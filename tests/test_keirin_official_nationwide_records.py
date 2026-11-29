@@ -145,6 +145,7 @@ class NationwideRecordTests(unittest.TestCase):
         meta=dict(kind='result',race_id='203001159802',producer_run_id='123456789',producer_commit='a'*40,
             evidence_sha256=envelope['evidence_plaintext_sha256'],cipher_sha256=sha256(raw).hexdigest(),observed_at=at)
         store=object.__new__(api.RecordStore);store.repo='/synthetic';store.head='a'*40;store.day=day
+        store._reuse_owner_key = False
         with patch.object(archive,'read_blob_bytes',return_value=raw):
             with self.assertRaises(ValueError):store.read(meta,self.private)
             meta.update(race_id=payload['race_id'],producer_run_id='999999999')
@@ -167,8 +168,20 @@ class NationwideRecordTests(unittest.TestCase):
                 private_source=b'PRIVATE_SOURCE_BYTES_NEVER_PUBLIC',safe_report={'day_jst':day})
             store=api.RecordStore(repo,day,synthetic_local=True)
             meta=store.append(kind='original',payload=payload,public_pem=self.public,observed_at=at,race_id=rid)
-            independent=api.RecordStore(repo,day,synthetic_local=True)
-            self.assertEqual(independent.read(meta,self.private),payload)
+            independent=api.RecordStore(repo,day,synthetic_local=True,index_commit=store.head,
+                                        reuse_owner_key=True)
+            history=api.history
+            with patch.object(history,'_checked_owner_private_key',wraps=history._checked_owner_private_key) as check_key:
+                self.assertEqual(independent.read(meta,self.private),payload)
+                self.assertEqual(independent.read(meta,self.private),payload)
+                self.assertEqual(check_key.call_count,1)
+                with self.assertRaisesRegex(ValueError,'EVIDENCE_OWNER_PRIVATE_PEM_INVALID'):
+                    independent.read(meta,b'invalid')
+                self.assertEqual(check_key.call_count,2)
+                with self.assertRaisesRegex(ValueError,'EVIDENCE_RACE'):
+                    independent.read(dict(meta,race_id='203001159802'),self.private)
+                self.assertEqual(independent.read(meta,self.private),payload)
+                self.assertEqual(check_key.call_count,2)
             before=git(origin,'rev-parse',archive.BRANCH)
             self.assertEqual(store.append(kind='original',payload=payload,public_pem=self.public,
                 observed_at=at,race_id=rid),meta)

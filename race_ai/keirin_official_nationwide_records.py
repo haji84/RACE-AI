@@ -283,7 +283,10 @@ def prefetch_original_sources(store, race_ids):
 class RecordStore:
     """Select bounded encrypted records without scanning all historical bytes."""
     def __init__(self, repo, day, *, synthetic_local=False, partial_read=False,
-                 retry_archive_timeout=False, blobless_fetch=False, index_commit=None):
+                 retry_archive_timeout=False, blobless_fetch=False, index_commit=None, reuse_owner_key=False):
+        need(not reuse_owner_key or index_commit is not None, 'KEY_REUSE_REQUIRES_PINNED_INDEX')
+        self._reuse_owner_key = reuse_owner_key
+        self._owner_key_reader = None
         self.repo=archive._remote(repo,synthetic_local=synthetic_local)
         self.day=history._day(day);self.path=ROOT+'/'+day+'/index.json'
         self.index_commit=index_commit
@@ -319,9 +322,21 @@ class RecordStore:
              envelope['observed_at']==meta['observed_at'],'EVIDENCE_ENVELOPE')
         return raw
 
+    def _decrypt_record(self, raw, owner_private_pem):
+        if not self._reuse_owner_key or type(owner_private_pem) is not bytes:
+            return history.decrypt_evidence(raw, owner_private_pem)
+        key_fingerprint = sha256(owner_private_pem).digest()
+        cached = self._owner_key_reader
+        if cached is not None and cached[0] == key_fingerprint:
+            return cached[1](raw)
+        read_verified = history.verified_evidence_reader(owner_private_pem)
+        payload = read_verified(raw)
+        self._owner_key_reader = (key_fingerprint, read_verified)
+        return payload
+
     def read(self, meta, owner_private_pem):
         raw = self.read_cipher(meta)
-        payload=pipeline.restore_private_snapshot_json(history.decrypt_evidence(raw,owner_private_pem))
+        payload=pipeline.restore_private_snapshot_json(self._decrypt_record(raw,owner_private_pem))
         need(payload.get('day_jst')==self.day and payload.get('schema')=={
             'registry':DAY_SCHEMA,'original':PRE_SCHEMA,'result':RESULT_SCHEMA}[meta['kind']] and
              payload.get('producer_run_id')==meta['producer_run_id'] and
