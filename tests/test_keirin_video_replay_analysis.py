@@ -178,6 +178,47 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertGreater(result['observed_start_ms'], 4000)
         self.assertEqual(resumes, 2)
 
+    def test_long_replay_uses_ordinary_seeks_and_checks_the_decoded_frame_time(self):
+        from PIL import Image
+
+        video = Mock()
+        page = Mock(url=URL)
+        clock, paused = 4., False
+        seeks, requested = [], []
+
+        def evaluate(expression, value=None):
+            nonlocal clock, paused
+            if expression == source.SEEK:
+                seeks.append(value)
+                clock, paused = value, True
+                return clock
+            if expression == source.OBSERVE_RENDERED_REPLAY:
+                self.assertFalse(paused)
+                requested.append(value['target'])
+                clock, paused = value['target'], True
+                return clock
+            if 'v.play()' in expression:
+                paused = False
+                return 'playing'
+            return {'v => v.currentTime':clock, analysis.PROTECTED:False, analysis.LIVE:True,
+                    analysis.PAUSED:paused}[expression]
+
+        def screenshot(*, animations, timeout):
+            self.assertTrue(paused)
+            out = BytesIO()
+            Image.new('L', (20, 12), color=len(seeks)*60).save(out, 'PNG')
+            return out.getvalue()
+
+        video.evaluate.side_effect = evaluate
+        video.screenshot.side_effect = screenshot
+        with patch.object(analysis,'MAX_SAMPLES',3):
+            result = analysis._sample(page, video, URL, 267., [], (), self.root/'stop.json')
+        self.assertEqual(result['sampling_method'], analysis.SEEK_SAMPLING_METHOD)
+        self.assertEqual(len(result['samples']), 3)
+        self.assertLess(result['observed_start_ms'], 3000)
+        self.assertGreater(result['observed_end_ms'], 265000)
+        self.assertAlmostEqual(requested[-1]-seeks[-1], .55)
+
     def test_scheduled_timeout_writes_unavailable_without_claiming_samples(self):
         self.approve()
         allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)

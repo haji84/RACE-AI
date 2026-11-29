@@ -25,10 +25,14 @@ from scripts.keirin_winticket_archive import FOLLOWING, REFUSALS, publish_source
 
 SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
 MAX_SECONDS = 180
+MAX_SEEK_REPLAY_SECONDS = 900
+SEEK_SAMPLING_SECONDS = 180
 MAX_SAMPLES = 16
 ARCHIVE_ATTEMPT_SECONDS = 300
 ARCHIVE_BROWSER_CLOSE_SECONDS = 8
 ARCHIVE_SAMPLING_METHOD = 'ordinary_pause_capture_resume'
+SEEK_SAMPLING_METHOD = 'ordinary_seek_pause_capture'
+OLD_DURATION_HOLD = 'visible replay exceeds the supported inspection duration'
 OLD_TIMING_HOLDS = frozenset({
     'ordinary replay images did not visibly advance',
     'ordinary replay sample time is unverified',
@@ -93,12 +97,14 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     from PIL import Image
     import numpy as np
 
-    # Use the ordinary forward player. The app never supplies a screenshot path.
+    # Use the ordinary player and never supply a screenshot path.
     start = video.evaluate('v => v.currentTime')
     scheduled = stop_marker is not None
+    seek_points = scheduled and duration > MAX_SECONDS
+    deadline = monotonic() + SEEK_SAMPLING_SECONDS if seek_points else None
     if not math.isfinite(start) or start < 0 or (not scheduled and start > 2):
         raise source.PlayerUnavailable('ordinary replay did not open at the start')
-    first = max(1.0, start + .5)
+    first = 1.0 if seek_points else max(1.0, start + .5)
     last = duration - .8
     if last - first < 2:
         raise source.PlayerUnavailable('ordinary replay was too short for inspection')
@@ -108,7 +114,19 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     numbers, takeo_frames = [], []
     for clock in clocks:
         _check_source_stop(stop_marker)
-        if scheduled and video.evaluate('v => v.currentTime') > clock + .35:
+        if seek_points:
+            if monotonic() >= deadline:
+                break
+            if video.evaluate(PROTECTED):
+                raise source.AccessDenied('protected player')
+            lead = clock - .55
+            seeked = video.evaluate(source.SEEK, lead)
+            if refused:
+                raise source.AccessDenied(f'source HTTP {refused[0]}')
+            _check_source_stop(stop_marker)
+            if seeked is None or not abs(seeked-lead) <= .15:
+                continue
+        elif scheduled and video.evaluate('v => v.currentTime') > clock + .35:
             continue
         if scheduled and video.evaluate(PAUSED):
             _resume_ordinary_playback(video, stop_marker)
@@ -152,6 +170,8 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     if scheduled:
         result.update(planned_samples=len(clocks), unverified_samples=len(clocks)-len(numbers),
                       observed_start_ms=numbers[0]['at_ms'], observed_end_ms=numbers[-1]['at_ms'])
+    if seek_points:
+        result['sampling_method'] = SEEK_SAMPLING_METHOD
     if takeo_frames:
         from scripts.keirin_video_tracking import track_frames
         result['takeo_candidate_tracks'] = track_frames(takeo_frames, cars)
@@ -186,8 +206,10 @@ def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=N
                 video, _, refused = source.open_player(page, key, url, analysis_only=True)
                 video = video.element_handle()
                 duration = video.evaluate('v => v.duration')
-                if not 1 < duration <= MAX_SECONDS:
-                    raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
+                if stop_marker is None and not 1 < duration <= MAX_SECONDS:
+                    raise source.PlayerUnavailable(OLD_DURATION_HOLD)
+                if stop_marker is not None and not 1 < duration <= MAX_SEEK_REPLAY_SECONDS:
+                    raise source.PlayerUnavailable('ordinary replay duration is outside the extended inspection range')
                 if stop_marker is None and video.evaluate('v => v.currentTime') > 2:
                     _restart_ordinary_playback(video, stop_marker)
                 observed = _sample(page, video, url, duration, refused, cars, stop_marker)
@@ -396,8 +418,9 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
                 or previous.get('status') not in ('SOURCE_REFUSED', 'REPLAY_UNAVAILABLE', 'NEEDS_INDEPENDENT_REVIEW')):
             raise ValueError('existing replay receipt does not match the approved queue race')
         if (stop_marker is not None and previous['status'] == 'REPLAY_UNAVAILABLE'
-                and previous.get('sampling_method') != ARCHIVE_SAMPLING_METHOD
-                and previous.get('reason') in OLD_TIMING_HOLDS):
+                and ((previous.get('sampling_method') != ARCHIVE_SAMPLING_METHOD
+                      and previous.get('reason') in OLD_TIMING_HOLDS)
+                     or previous.get('reason') == OLD_DURATION_HOLD)):
             pending.append((race, link, output, previous_bytes))
             continue
         if stop_marker is not None and previous['status'] == 'REPLAY_UNAVAILABLE':
