@@ -1,0 +1,69 @@
+{
+  "day_jst": "2026-11-29",
+  "earlier_same_source_originals": 46,
+  "earliest_official_cutoff_jst": "2026-11-29T08:47:00+09:00",
+  "earliest_original_deadline_jst": "2026-11-29T08:32:00+09:00",
+  "final_joint_archive_commit": "4b8359be14c53f9d235d71a1d7b5f8eefeb86321",
+  "matched_new_slots": 5,
+  "matched_total_slots": 51,
+  "models": {
+    "chatgpt-dt-r1": {
+      "archive_commit": "665f4f6b79c72d471afc53ed4d88244f12dc26e6",
+      "manifest_sha256": "350e5b9ec50e9e3992e90e44067a6af4ebba3da3db0f88c8ebbf960a95c73617",
+      "new_independently_timed_originals": 5,
+      "preserved_prior_pointer_count": 46,
+      "producer_code_commit": "115f69cf4a79d87ce0948ffb4787531699463eb0",
+      "receipt_evidence": {
+        "independent_reader": {
+          "artifact_id": 15288572938,
+          "run_id": 46208049318,
+          "sha256": "421fb008f706b91197f0b9f7d7202e20b5157859423cdebf953bb58a3e4a006d"
+        },
+        "producer": {
+          "artifact_id": 15286814205,
+          "run_id": 46204839211,
+          "sha256": "34fd8f674f8a7078cdf0f349a153eb4e46b6b662d8148c501139588e435df5b8"
+        },
+        "retention": {
+          "artifact_id": 15288512238,
+          "run_id": 46208254553,
+          "sha256": "bbbfebe9b6acd6024eb6619a5862a29f23da3430a621bec7a4febfcc82f946c0"
+        }
+      },
+      "retained_first_originals": 51,
+      "retention_code_commit": "115f69cf4a79d87ce0948ffb4787531699463eb0"
+    },
+    "keirin-conditional-order-trees-v1": {
+      "archive_commit": "4b8359be14c53f9d235d71a1d7b5f8eefeb86321",
+      "manifest_sha256": "f4fe833f6b41523e2ab32a93a357865f05e1e0ae64515eded05af32e7661705d",
+      "new_independently_timed_originals": 5,
+      "preserved_prior_pointer_count": 46,
+      "producer_code_commit": "115f69cf4a79d87ce0948ffb4787531699463eb0",
+      "receipt_evidence": {
+        "independent_reader": {
+          "artifact_id": 15289010929,
+          "run_id": 46208823556,
+          "sha256": "3fd18325e75aa4d39ee6fde88f4ae2cd441d7731242ddaf2fea8153cb08a61d4"
+        },
+        "producer": {
+          "artifact_id": 15288747901,
+          "run_id": 46208485106,
+          "sha256": "6ade30bfc4d4a0588d40621bacad986ac0702a3830878fa4df93c5c0a5e1c9cc"
+        },
+        "retention": {
+          "artifact_id": 15288773655,
+          "run_id": 46209044542,
+          "sha256": "6a2a33041b8ff9bba7c3c40a23ab26feb7ad43f4506e85b269b9a6fb74b2957d"
+        }
+      },
+      "retained_first_originals": 51,
+      "retention_code_commit": "115f69cf4a79d87ce0948ffb4787531699463eb0"
+    }
+  },
+  "official_source_archive_commit": "aeb15d19b14484f001391b66b26e56d4128a7aff",
+  "original_archive_before": "f5903b766ef50796914323efcfeadaac9e870278",
+  "registered_races": 54,
+  "result_reads_during_production": 0,
+  "schema": "DT_R1_CODEX_MATCHED_FIRST_ORIGINALS_V1",
+  "verified_official_sources_for_batch": 51
+}

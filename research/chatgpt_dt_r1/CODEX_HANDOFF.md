@@ -4,6 +4,10 @@
 
 ## 11月29日の締切前検証の再開地点
 
+10:03 JST、DT-R1とCodex独自の共通締切前原本を51/54枠に更新した。追加5枠は同じ公式資料で独立に生成し、別ランナーの読戻しとT−15認証を完了。両モデルの旧46枠の参照は維持した。両モデルの固定索引は `4b8359be14c53f9d235d71a1d7b5f8eefeb86321`。保存済み公式結果は共通2枠で、2件目の追加前後で初回結果の参照も一致した。[共通51枠の固定証跡](evidence/20261128-engine-history-followup/nov29-51-same-source-first-originals.json) · [追加枠の最終保全](https://github.com/haji84/RACE-AI/actions/runs/46209044542) · [後続の公式結果取得](https://github.com/haji84/RACE-AI/actions/runs/46207567146)
+
+最初の保護採点はCodex独自の復元後、DT-R1の復元中に15分上限に達した。原本1件の中で照合要求と公式資料の固定索引が一致する場合に限り、独立に認証済みの資料レシートを再利用する修正を [#478](https://github.com/haji84/RACE-AI/pull/478) で統合。対象回帰では、認証呼出しが3〜4回から2回になり、締切前原本の分布は完全に再現された。同日・共通51枠の実データ採点を修正版で起動済み。[初回の上限記録](evidence/20261128-engine-history-followup/nov29-first-paired-settlement-timeout.json) · [修正版の採点](https://github.com/haji84/RACE-AI/actions/runs/46209393414)
+
 09:20 JST、最初の共通対象の公式着順を暗号保存し、固定索引 `f37e0f904f75a13d786dbcd321c0e14f12dffa9b` から暗号文を読み戻した。初回観測は公式ページの受信後の着順検証で保留となった。公式スマートフォン版が09:05 JSTに更新された後の再観測で保存できた。保留した項目は特定していない。先に保全した共通46枠から `codex-settle` で最初の公式着順を照合する。追加5枠のDT-R1生成は認証済みで、再生成せず独立読戻しから再開する。最早T−15は10:59 JST。[初回観測の保留](evidence/20261128-engine-history-followup/nov29-first-official-observation-held.json) · [公式結果の暗号文読戻し](evidence/20261128-engine-history-followup/nov29-first-official-result-git-readback.json) · [採点](https://github.com/haji84/RACE-AI/actions/runs/46206025147)
 
 3〜5月の実レース6,857件で凍結モデルの条件付き2着確率を補正した。三連単1点は6月2,244件で223→219、7月2,393件で252→251。両券種のLog Lossは改善した。事前条件に従い今回の補正を打ち切った。[実学習の成績](evidence/20261128-engine-history-followup/RESULTS.md#凍結版の条件付き2着確率への勾配ブースティング補正)
