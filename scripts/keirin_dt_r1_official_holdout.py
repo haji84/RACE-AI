@@ -19,9 +19,11 @@ def _progress(stage, day, outcome):
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day=None, earlier_batch=False, winner_residual=False,
-        back_form_residual=False, now=continuation.now_utc):
+        back_form_residual=False, opponent_form_residual=False, now=continuation.now_utc):
     if back_form_residual and (day is not None or earlier_batch or winner_residual):
         raise ValueError('BACK_FORM_STUDY_OWNS_FIXED_DAYS')
+    if opponent_form_residual and (day is not None or earlier_batch or winner_residual or back_form_residual):
+        raise ValueError('OPPONENT_FORM_STUDY_OWNS_FIXED_DAYS')
     repo, root, _, _, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem,
         day=None, clock=now, mode='study')
@@ -34,13 +36,18 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day=None, ea
         archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         tip = records.fetch_partial_head(work, with_ancestry=True)
-        if back_form_residual:
-            from research.chatgpt_dt_r1 import official_back_training_study as study
+        if back_form_residual or opponent_form_residual:
+            if opponent_form_residual:
+                from research.chatgpt_dt_r1 import official_opponent_training_study as study
+            else:
+                from research.chatgpt_dt_r1 import official_back_training_study as study
 
             status, _ = archive._cmd(work, '--no-replace-objects', 'merge-base', '--is-ancestor',
                                      study.SOURCE_PIN, tip, okay=True)
             if status != 0:
-                raise ValueError('BACK_FORM_STUDY_SOURCE_PIN_UNVERIFIED')
+                reason = ('OPPONENT_FORM_STUDY_SOURCE_PIN_UNVERIFIED' if opponent_form_residual
+                          else 'BACK_FORM_STUDY_SOURCE_PIN_UNVERIFIED')
+                raise ValueError(reason)
             report = study.replay_official(work, private=owner_private_pem, trained=trained,
                                            client=GitHubEvidenceClient(), now=now, progress=_progress)
         else:
@@ -60,6 +67,7 @@ def main(argv=None):
     cohort.add_argument('--earlier-batch', action='store_true', help='Run the fixed November 23–26 batch.')
     cohort.add_argument('--winner-residual', action='store_true', help='Run the fixed November 21–22 winner comparison.')
     cohort.add_argument('--back-form-residual', action='store_true', help='Fit the official back-form residual study.')
+    cohort.add_argument('--opponent-form-residual', action='store_true', help='Compare opponent-adjusted and plain form.')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:
@@ -68,10 +76,13 @@ def main(argv=None):
         state, scope = 'HOLD_DT_R1_OFFICIAL_HOLDOUT_UNVERIFIED', 'RETROSPECTIVE_OFFICIAL_HOLDOUT'
         if args.back_form_residual:
             state, scope = 'HOLD_DT_R1_OFFICIAL_BACK_FORM_STUDY_UNVERIFIED', 'REUSED_OFFICIAL_DEVELOPMENT_T15_REPLAY'
+        if args.opponent_form_residual:
+            state, scope = 'HOLD_DT_R1_OFFICIAL_OPPONENT_STUDY_UNVERIFIED', 'REUSED_OFFICIAL_DEVELOPMENT_T15_REPLAY'
         print(json.dumps({'state': state, 'scope': scope, 'production_promoted': False}))
         return 2
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] in ('OFFICIAL_HOLDOUT_SCORED', 'DT_R1_OFFICIAL_PRIOR_B_STUDY_SCORED') else 2
+    return 0 if report['state'] in ('OFFICIAL_HOLDOUT_SCORED', 'DT_R1_OFFICIAL_PRIOR_B_STUDY_SCORED',
+                                    'DT_R1_OFFICIAL_OPPONENT_FORM_STUDY_SCORED') else 2
 
 
 if __name__ == '__main__':
