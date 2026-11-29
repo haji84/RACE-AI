@@ -1,0 +1,277 @@
+{
+  "audited_races": 46,
+  "audited_rider_rows": 318,
+  "code_commit": "944e1cdf28dd140975b98627aabde19cbf2fff38",
+  "codex_official_scorable": 11,
+  "codex_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 4
+  },
+  "codex_replay_holds": {
+    "CODEX_REPLAY_DISTRIBUTION": 4
+  },
+  "codex_replayed": 47,
+  "common_result_states": {
+    "MISSING_SAVED_RESULT": 33,
+    "VERIFIED_NORMAL": 9
+  },
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "dt_r1_forecast_holds": {
+    "FEATURE_OR_SOURCE_REPLAY_CHANGED": 1,
+    "FROZEN_FORECAST_REPLAY_CHANGED": 4,
+    "SAVED_ORIGINAL_MISSING": 3
+  },
+  "dt_r1_official_scorable": 11,
+  "dt_r1_replay_diagnostics": {
+    "NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED": 1,
+    "SMALL_NUMERIC_DIFFERENCE": 4
+  },
+  "dt_r1_replayed": 46,
+  "feature_groups": {
+    "agari": {
+      "columns": 91,
+      "columns_with_explicit_missing_flag": 0,
+      "explicit_missing_value_count": 0,
+      "top3_linear_contributing_columns": 0,
+      "top3_logit_rms_sum": 0.0,
+      "within_race_varying_column_exposures": 0,
+      "within_race_varying_columns": 0
+    },
+    "all": {
+      "columns": 462,
+      "columns_with_explicit_missing_flag": 51,
+      "explicit_missing_value_count": 11766,
+      "top3_linear_contributing_columns": 77,
+      "top3_logit_rms_sum": 3.56903294,
+      "within_race_varying_column_exposures": 3122,
+      "within_race_varying_columns": 86
+    },
+    "base_and_history": {
+      "columns": 106,
+      "columns_with_explicit_missing_flag": 5,
+      "explicit_missing_value_count": 954,
+      "top3_linear_contributing_columns": 53,
+      "top3_logit_rms_sum": 2.666997601,
+      "within_race_varying_column_exposures": 1803,
+      "within_race_varying_columns": 53
+    },
+    "external_context": {
+      "columns": 118,
+      "columns_with_explicit_missing_flag": 46,
+      "explicit_missing_value_count": 10812,
+      "top3_linear_contributing_columns": 12,
+      "top3_logit_rms_sum": 0.491999061,
+      "within_race_varying_column_exposures": 552,
+      "within_race_varying_columns": 12
+    },
+    "five_abilities": {
+      "columns": 147,
+      "columns_with_explicit_missing_flag": 0,
+      "explicit_missing_value_count": 0,
+      "top3_linear_contributing_columns": 12,
+      "top3_logit_rms_sum": 0.410036277,
+      "within_race_varying_column_exposures": 767,
+      "within_race_varying_columns": 21
+    }
+  },
+  "feature_line_availability": {
+    "races_with_full_line_order": 46,
+    "races_with_full_line_order_and_no_published_roles": 46,
+    "races_with_published_role": 0,
+    "rider_rows_with_line_order": 318,
+    "rider_rows_with_published_role": 0
+  },
+  "formal_three_way_races": 0,
+  "job_conclusion": "cancelled",
+  "job_end": "2026-11-29T03:55:22Z",
+  "job_id": 141216730810,
+  "job_seconds": 902,
+  "job_start": "2026-11-29T03:40:20Z",
+  "last_back": {
+    "back_leader_observations": 11,
+    "back_leader_top1": {
+      "evaluable": 11,
+      "hits": null
+    },
+    "back_mixture": {
+      "exacta": {
+        "1": 1,
+        "2": 4
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 5,
+        "2": 1,
+        "4": 3,
+        "9": 5
+      }
+    },
+    "direct": {
+      "exacta": {
+        "1": 1,
+        "2": 4
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 5,
+        "2": 1,
+        "4": 3,
+        "9": 4
+      }
+    },
+    "official_scorable_pairs": 11,
+    "paired_one_point": {
+      "baseline": "direct",
+      "comparison": "back_mixture",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3135248296566153,
+          0.3135248296566153
+        ],
+        "paired_races": 11
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3135248296566153,
+          0.3135248296566153
+        ],
+        "paired_races": 11
+      }
+    },
+    "retained_pairs": 46
+  },
+  "longer_official_history": {
+    "official_scorable_pairs": 10,
+    "paired_one_point": {
+      "baseline": "archive_seven",
+      "comparison": "seven_and_personal_days_8_to_30",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3343932538278083,
+          0.3343932538278083
+        ],
+        "paired_races": 10
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3343932538278083,
+          0.3343932538278083
+        ],
+        "paired_races": 10
+      }
+    },
+    "retained_pairs": 25
+  },
+  "matched_points": {
+    "codex": {
+      "exacta": {
+        "1": 2,
+        "2": 2
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 2,
+        "2": 1,
+        "4": 2,
+        "9": 2
+      }
+    },
+    "dt_r1": {
+      "exacta": {
+        "1": 1,
+        "2": 3
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 3,
+        "2": 1,
+        "4": 1,
+        "9": 2
+      }
+    }
+  },
+  "official_history_race_exposures": 151,
+  "official_result_states": {
+    "MISSING_SAVED_RESULT": 38,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 3,
+    "VERIFIED_NORMAL": 13
+  },
+  "paired_one_point": {
+    "baseline": "codex",
+    "comparison": "dt_r1",
+    "exacta": {
+      "difference": -0.1111111111111111,
+      "difference_ci95": [
+        -0.48449865915976886,
+        0.34188483776345213
+      ],
+      "paired_races": 9
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.35823780371657454,
+        0.35823780371657454
+      ],
+      "paired_races": 9
+    }
+  },
+  "payout_evaluation": "NOT_RUN",
+  "placing_pdca": {
+    "fixed_trifecta_points": 4,
+    "flow_checked": 0,
+    "grade_counts": {
+      "E": 11
+    },
+    "placing_checked": 11
+  },
+  "plaintext_cleanup_succeeded": true,
+  "production_promoted": false,
+  "races_with_official_history": 36,
+  "receipt_artifact_id": 15294333839,
+  "receipt_sha256": "2a9b9e991d4f713e8fd1896363b88cc87124fe623b6b9c487d0b815c743b8f01",
+  "receipt_zip_sha256": "c96865f41964c1ea8fdaa42a675b17d275d95417209f0bd879da24162dd642af",
+  "registered_races": 54,
+  "result_archive_commit": "d899f5f324f1a34b1f3a3c499e111845ddfcc6c2",
+  "rider_rows_with_official_history": 166,
+  "run_id": "46221226104",
+  "same_source_originals_replayed": 42,
+  "schema": "DT_R1_NOV29_FIXED_ORIGINAL_SETTLEMENT_READBACK_V1",
+  "scorable_common_races": 9,
+  "seven_day_history": {
+    "paired_one_point": {
+      "baseline": "no_history",
+      "comparison": "official_history",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3343932538278083,
+          0.3343932538278083
+        ],
+        "paired_races": 10
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.3343932538278083,
+          0.3343932538278083
+        ],
+        "paired_races": 10
+      }
+    },
+    "retained_pairs": 36,
+    "scorable": 10
+  },
+  "successful_artifact_step_end": "2026-11-29T03:55:19Z",
+  "successful_scoring_step_end": "2026-11-29T03:55:17Z",
+  "timed_originals_each": 51,
+  "unaudited_replayed_races": 0
+}
