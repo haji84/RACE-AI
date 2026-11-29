@@ -1,0 +1,129 @@
+{
+  "added_common": 3,
+  "arms": {
+    "frozen_dt_r1": {
+      "exacta": {
+        "1": {
+          "common_scorable": 13,
+          "hits": 6,
+          "rate": 0.46153846153846156
+        },
+        "2": {
+          "common_scorable": 13,
+          "hits": 6,
+          "rate": 0.46153846153846156
+        }
+      },
+      "trifecta": {
+        "1": {
+          "common_scorable": 13,
+          "hits": 3,
+          "rate": 0.23076923076923078
+        },
+        "12": {
+          "common_scorable": 13,
+          "hits": 9,
+          "rate": 0.6923076923076923
+        },
+        "2": {
+          "common_scorable": 13,
+          "hits": 4,
+          "rate": 0.3076923076923077
+        },
+        "4": {
+          "common_scorable": 13,
+          "hits": 5,
+          "rate": 0.38461538461538464
+        },
+        "9": {
+          "common_scorable": 13,
+          "hits": 9,
+          "rate": 0.6923076923076923
+        }
+      }
+    },
+    "order_only_dt_r1": {
+      "exacta": {
+        "1": {
+          "common_scorable": 13,
+          "hits": 5,
+          "rate": 0.38461538461538464
+        },
+        "2": {
+          "common_scorable": 13,
+          "hits": 6,
+          "rate": 0.46153846153846156
+        }
+      },
+      "trifecta": {
+        "1": {
+          "common_scorable": 13,
+          "hits": 2,
+          "rate": 0.15384615384615385
+        },
+        "12": {
+          "common_scorable": 13,
+          "hits": 8,
+          "rate": 0.6153846153846154
+        },
+        "2": {
+          "common_scorable": 13,
+          "hits": 3,
+          "rate": 0.23076923076923078
+        },
+        "4": {
+          "common_scorable": 13,
+          "hits": 6,
+          "rate": 0.46153846153846156
+        },
+        "9": {
+          "common_scorable": 13,
+          "hits": 7,
+          "rate": 0.5384615384615384
+        }
+      }
+    }
+  },
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "common_scorable": 13,
+  "day_jst": "2026-11-29",
+  "first_originals_with_prior_numeric_replay_hold": 3,
+  "formal_three_way_races": 0,
+  "never_frozen_races": 35,
+  "prior_combined_common": 11,
+  "production_promoted": false,
+  "refresh_pending_after_result_revision": 1,
+  "registered_races": 54,
+  "retained_first_originals": 19,
+  "schema": "DT_R1_NOV29_PROSPECTIVE_FIXED_106_REPLAY_ROLLUP_V1",
+  "unchanged_policy_cohorts": {
+    "common_scorable": 5,
+    "producers": [
+      "46240980432",
+      "46242305393"
+    ],
+    "stored_receipt_sha256": "3ccefb57fa5430686e9ab60b5b5a77d7f62a1e5898690866c83a45634ef25f6d"
+  },
+  "unscored_first_originals": 6,
+  "updated_cohorts": [
+    {
+      "added_scorable": 3,
+      "first_originals": 7,
+      "official_scorable": 7,
+      "producer_run_id": "46225123304",
+      "reader_run_id": "46319266555",
+      "result_archive_commit": "e75062b81c00d272dd3c9939b9c050fdbb034c23",
+      "stored_receipt_sha256": "6555874179eb9e67043979f4a116376b3667f55171827e7b64f77c0670c20105"
+    },
+    {
+      "added_scorable": 0,
+      "first_originals": 2,
+      "official_scorable": 1,
+      "producer_run_id": "46236157999",
+      "reader_run_id": "46239996263",
+      "result_archive_commit": "0f43479914067de99ef65e6a4126657cceb32d7e",
+      "stored_receipt_sha256": "dd613ac94bbfe3e2033156fb443155ed786867ab4e5890b5b470f4bd57731cdc"
+    }
+  ]
+}
