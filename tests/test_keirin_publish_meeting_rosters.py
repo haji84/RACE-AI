@@ -1,5 +1,6 @@
 from datetime import datetime
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,6 +28,17 @@ def directory():
 
 
 class MeetingRosterPublicationTests(unittest.TestCase):
+    def test_live_roster_step_passes_only_the_existing_archive_opt_in(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    '.github/workflows/keirin-public-site-results.yml').read_text(encoding='utf-8')
+        result_step, roster_step = workflow.split("      - name: Publish today's display rosters", 1)
+        binding = 'RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}'
+        gate = "if: ${{ !cancelled() && vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' }}"
+        self.assertIn(binding, roster_step)
+        self.assertIn(gate, roster_step)
+        self.assertNotIn(binding, result_step)
+        self.assertNotIn(gate, result_step)
+
     def test_publication_keeps_exact_id_and_uses_only_unambiguous_directory_matches(self):
         storage = PublicStore()
         lookup = directory()
