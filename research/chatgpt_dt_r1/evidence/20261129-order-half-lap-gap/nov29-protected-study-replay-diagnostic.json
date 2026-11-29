@@ -1,0 +1,131 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 0,
+  "common_official_scorable": 0,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 2
+  },
+  "formal_three_way_races": 0,
+  "job_conclusion": "failure",
+  "job_end": "2026-11-29T09:43:38Z",
+  "job_id": 141301813977,
+  "job_start": "2026-11-29T09:42:42Z",
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      }
+    },
+    "predicted_evaluable": 0
+  },
+  "new_forecasts": 0,
+  "order_half_lap_study": {
+    "arms": {
+      "order_only_106": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      },
+      "order_only_106_with_half_lap": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      }
+    },
+    "backed_originals": 0,
+    "common_official_scorable": 0,
+    "exacta_top_one_changed_races": 0,
+    "features_changed_races": 0,
+    "history_policy": "DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1",
+    "holds": {},
+    "prior_timed_race_exposures": 0,
+    "prior_timed_rider_finish_exposures": 0,
+    "production_promoted": false,
+    "prospectively_sealed": false,
+    "races_with_timing_support": 0,
+    "replayed_pairs": 0,
+    "result_states": {},
+    "scope": "AFTER_THE_FACT_ORDER_ONLY_OFFICIAL_HALF_LAP",
+    "trifecta_top_one_changed_races": 0
+  },
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": null,
+      "difference_ci95": null,
+      "paired_races": 0
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": null,
+      "difference_ci95": null,
+      "paired_races": 0
+    }
+  },
+  "paired_result_states": {},
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "provider_source_requests": 0,
+  "reader_code_commit": "7e1de0da9183136701b70d46080eff766fa57bee",
+  "reader_run_id": "46248543761",
+  "receipt_id": 15305355532,
+  "receipt_sha256": "a367e99ccf54f0dc1708aebb8e697249bb1c720a1e39603c432ec5190eee7ad1",
+  "receipt_zip_sha256": "e1d56aba230d20bf1ebd59dc0f6cde78a731a00253954579599d26678edc5325",
+  "registered_races": 54,
+  "replay_holds": {
+    "FROZEN_FORECAST_REPLAY_CHANGED": 2
+  },
+  "result_archive_commit": "f43cadbc88238008dcaef27c56731869dac15e30",
+  "retained_frozen_first_originals_for_trial": 2,
+  "retained_trial_first_originals": 2,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "scope": "DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS",
+  "state": "HOLD_NO_VERIFIED_PREDICTED_RESULT",
+  "state_writes": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46236157999",
+  "video_required": false
+}
