@@ -4,6 +4,10 @@
 
 ## 11月29日の締切前検証の再開地点
 
+15:11 JST、14:52締切分の公式観測は7回で公式結果の検証段階が保留。固定暗号索引 `1910849fb5be3d24b9b4996bee07b99519a1ccb9` で当該着順の未保存を確認し、前向き採点済みを共通1件のまま保った。15:06締切分の保護監視 `46232337355` を起動済み。同実行の終了と対象着順の暗号索引追加を確認し、保全済みの第1対象を累積採点する。 [14:52締切分の照合](evidence/20261128-engine-history-followup/nov29-order-only-second-result-hold.json) · [15:06締切分の監視](https://github.com/haji84/RACE-AI/actions/runs/46232337355)
+
+4月の実データ共通2,323件で、役割タグなしの同じ入力から106特徴候補と462特徴凍結版を直接比較した。三連単1点は凍結版278件・候補292件で、二車単1点は579件・593件。等重みの組み合わせは三連単1点293件、二車単1点581件で、二車単1点の事前条件を満たさず研究を打ち切った。4月は凍結版の学習期間に含まれ、少点数の差の日単位95%区間はどちらも0を含む。106特徴候補の締切前原本10件の前向き比較を続ける。 [固定集計](evidence/20261128-engine-history-followup/fixed-order-frozen-april-comparison.json)
+
 14:50 JST、初回の未来レースの保護採点 `46230265954` が6分45秒で成功。第1対象の締切前原本7件を候補・凍結DT-R1とも完全再現し、通常の公式着順が揃った共通1件を採点した。三連単1点は各0/1、二車単1点は各1/1。三連単4点は並び順候補1/1、凍結DT-R1 0/1。未保存着順6件を同じ原本の分母に保つ。次は14:52・15:06 JST締切枠の公式着順追加を確認して累積採点する。公開情報は固定点数の集計。実レース1件、正式3者0件の時点で、予想能力の優位性は引き続き検証する。 [実レースの固定集計](evidence/20261128-engine-history-followup/nov29-order-only-first-live-score.json) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46230265954)
 
 14:42 JST、第1対象の最初の公式着順を認証済み結果索引で確認した。観測時刻は14:38:17 JST。固定暗号索引 `3459bc1dee7fc4edc296b38aaf855f95c4b9dde5` で新規暗号文を検証し、従来20件の着順改訂と既存事前資料51件を照合した。登録済み公式着順は21件。候補と凍結版の前向き採点を `46230265954` に投入した。 [公式着順の固定照合](evidence/20261128-engine-history-followup/nov29-order-only-first-official-result-readback.json) · [14件から20件への固定照合](evidence/20261128-engine-history-followup/nov29-twenty-official-result-readback.json) · [実レース採点](https://github.com/haji84/RACE-AI/actions/runs/46230265954)
