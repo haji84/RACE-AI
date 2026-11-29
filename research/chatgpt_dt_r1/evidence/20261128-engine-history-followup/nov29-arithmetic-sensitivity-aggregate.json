@@ -1,0 +1,28 @@
+{
+  "architecture": "arm64",
+  "counts": {
+    "exactas_first_pick_changed": 0,
+    "exactas_order_changed": 0,
+    "exactas_values_changed": 92,
+    "races_with_any_value_change": 92,
+    "trifectas_first_pick_changed": 0,
+    "trifectas_order_changed": 0,
+    "trifectas_values_changed": 92
+  },
+  "dataset_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+  "mathematical_change": "frozen scaled-feature matrix product via unoptimized NumPy einsum instead of matmul",
+  "maximum_absolute_probability_delta": {
+    "exactas": 4.440892098500626e-16,
+    "trifectas": 1.942890293094024e-16
+  },
+  "model_file_sha256": "dab8c7f014c41ac18e4fed1ae28ac9b36e994611d1fcf5992f8b06e31a4c618b",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "numpy": "2.3.5",
+  "official_retained_originals_tested": false,
+  "os": "Darwin",
+  "races": 92,
+  "results_used_for_features": false,
+  "retrospective_day": "2026-06-01",
+  "schema": "DT_R1_ARITHMETIC_SENSITIVITY_STUDY_V1",
+  "seconds": 11.332
+}

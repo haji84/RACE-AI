@@ -9,6 +9,17 @@ DISTRIBUTIONS = {*MARKETS, 'riders'}
 RIDER_PROBABILITIES = ('win_probability', 'top2_probability', 'top3_probability', 'expected_rank')
 
 
+def classify_control_difference(saved, replayed):
+    """Check whether only the market digest changed in a retained no-history control."""
+    if isinstance(saved, dict) and isinstance(replayed, dict):
+        original_hash = saved.get('markets_sha256')
+        replay_hash = replayed.get('markets_sha256')
+        if (isinstance(original_hash, str) and isinstance(replay_hash, str) and original_hash != replay_hash
+                and digest(dict(saved, markets_sha256=replay_hash)) == digest(replayed)):
+            return 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'
+    return 'NO_HISTORY_CONTROL_CHANGED'
+
+
 def _market(distribution, width):
     if not isinstance(distribution, list) or not distribution:
         raise ValueError('invalid market')
