@@ -4,6 +4,10 @@
 
 ## 11月29日の締切前検証の再開地点
 
+16:33 JST、第3対象の16:12締切分の公式着順を暗号索引 `607c734ea36ce6657f6dccfbccd1e4e797509f11` から読み戻した。当日全体は27→28枠。公式監視 `46237320647` の公開反映は保留だった。第3対象の両版を保全原本から再現する採点 `46238487666` を開始した。 [公式着順の固定照合](evidence/20261128-engine-history-followup/nov29-order-only-third-result-readback.json) · [公式監視の安全な集計](evidence/20261128-engine-history-followup/nov29-order-only-third-result-observer.json) · [第3対象の採点](https://github.com/haji84/RACE-AI/actions/runs/46238487666)
+
+16:29 JST、106特徴の短期候補を再現し、役割欠損と直前7日の条件を固定したまま、2024年1月〜2025年9月の着順付き47,998件を追加して54,534件で学習した。同じ4月共通2,323件で三連単1点292→279、二車単1点593→564、三連単Log Loss 4.13661→4.15690。独立再採点は同じ結果。事前条件に従って旧資料の一律追加は打ち切り、固定106特徴候補の前向き検証を継続する。4月は既知の開発期間。 [旧資料追加の固定比較](evidence/20261129-order-history-extension/RESULTS.md) · [独立再採点](evidence/20261129-order-history-extension/independent-recheck.json)
+
 16:18 JST、事前指定した第4対象は保護生成 `46236157999` の2件とも独立読戻し `46236822238` でT−15を認証し、保全 `46237086913` で暗号索引 `2a79ff793462503a67bb81640015edd3e593a01f` から読み戻した。対象の締切は16:30と17:21 JST、最も遅いサーバー証跡は16:14:10 JST。最短15分50秒の余裕を照合し、候補初回原本は累計14件。第3対象の16:12締切分は、公式着順監視 `46237320647` を開始済み。対象着順を暗号索引で確認した後、第3対象の生成 `46233283514` を指定して保全原本を採点する。 [第4対象の固定集計](evidence/20261128-engine-history-followup/nov29-order-only-fourth-retention.json) · [第4対象の暗号保全](https://github.com/haji84/RACE-AI/actions/runs/46237086913) · [第3対象の公式着順監視](https://github.com/haji84/RACE-AI/actions/runs/46237320647)
 
 16:02 JST、保護採点 `46235502860` で第1対象の両版を7件とも完全再現し、通常の公式着順が揃った共通4件を累積採点した。三連単1点は両版0/4、二車単1点は両版1/4、三連単4点は106特徴候補1/4・凍結版0/4。公式着順未保存3件を保全原本の分母に残した。比較の固定暗号索引は `d9b75c28878d5059b0d230d183f5b83489b249cc`、再現と採点は6分41秒。両券種の1点差は0で、優位性は追加の前向きデータ待ち。正式3者対戦は0件。第4対象は事前指定した凍結バッチ `46200504248` の16:30・17:21締切枠で、候補の保護生成 `46236157999` を開始済み。 [前向き4件の固定集計](evidence/20261128-engine-history-followup/nov29-order-only-cumulative-live-score.json) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46235502860) · [第4対象の保護生成](https://github.com/haji84/RACE-AI/actions/runs/46236157999)
