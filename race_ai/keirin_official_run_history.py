@@ -186,9 +186,7 @@ def seal_evidence(payload, owner_public_pem, day, observed_at):
     return sealed
 
 
-def decrypt_evidence(raw, owner_private_pem):
-    """Authenticate and return the private payload in memory for its owner."""
-    envelope = _checked_cipher(raw)
+def _checked_owner_private_key(owner_private_pem):
     _need(type(owner_private_pem) is bytes and 0 < len(owner_private_pem) <= 20000,
           "EVIDENCE_OWNER_PRIVATE_PEM_REQUIRED")
     try:
@@ -201,6 +199,10 @@ def decrypt_evidence(raw, owner_private_pem):
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     _need(_sha(public_der) == storage.PINNED_OWNER_SPKI_SHA256,
           "EVIDENCE_OWNER_PRIVATE_PIN_MISMATCH")
+    return key
+
+
+def _decrypt_checked_evidence(envelope, key):
     try:
         aes = key.decrypt(_b64(envelope["rsa_oaep_sha256_wrapped_key_b64"]), _oaep())
         _need(len(aes) == 32, "EVIDENCE_AES_256_KEY_REQUIRED")
@@ -218,6 +220,25 @@ def decrypt_evidence(raw, owner_private_pem):
     _need(_sha(_report_bytes(payload.get("safe_report"), envelope["day_jst"])) ==
           envelope["report_sha256"], "EVIDENCE_REPORT_SHA_MISMATCH")
     return payload
+
+
+def decrypt_evidence(raw, owner_private_pem):
+    """Authenticate and return the private payload in memory for its owner."""
+    return _decrypt_checked_evidence(_checked_cipher(raw), _checked_owner_private_key(owner_private_pem))
+
+
+def verified_evidence_reader(owner_private_pem):
+    """Reuse the pinned RSA key for one in-memory batch, authenticating every envelope."""
+    key = None
+
+    def read(raw):
+        nonlocal key
+        envelope = _checked_cipher(raw)
+        if key is None:
+            key = _checked_owner_private_key(owner_private_pem)
+        return _decrypt_checked_evidence(envelope, key)
+
+    return read
 
 
 def _refs(day, digest):

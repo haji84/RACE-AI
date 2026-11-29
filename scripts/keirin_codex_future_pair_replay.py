@@ -34,7 +34,8 @@ def _need(ok):
         raise ValueError('Codex replay mismatch')
 
 
-def replay_codex_original(entry, raw, manifest, source, rid, private, candidate, client, cache):
+def replay_codex_original(entry, raw, manifest, source, rid, private, candidate, client, cache, *,
+                          read_forecast_evidence=None):
     """Verify and reproduce one sealed original from the caller's admitted batch.
 
     The caller verifies the producer/readback GitHub witness and matches the
@@ -75,7 +76,8 @@ def replay_codex_original(entry, raw, manifest, source, rid, private, candidate,
         envelope = codec._checked_cipher(raw)
         _need(envelope['evidence_plaintext_sha256'] == cipher['plaintext_sha256'] and
               envelope['day_jst'] == source.day and envelope['observed_at'] == clocks['seal_started_at'])
-        saved = codec.decrypt_evidence(raw, private)
+        saved = (read_forecast_evidence(raw) if read_forecast_evidence is not None
+                 else codec.decrypt_evidence(raw, private))
     with _stage('CODEX_REPLAY_PRIVATE_BINDING'):
         binding = dict(schema=shadow.CODEX_PRIVATE_SCHEMA, day_jst=source.day, race_id=rid,
             observed_at=clocks['seal_started_at'], reader_code_commit=summary['reader_code_commit'],

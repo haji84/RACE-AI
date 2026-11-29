@@ -104,6 +104,17 @@ class EncryptedOfficialEvidence(EvidenceTestFixture, unittest.TestCase):
                     history.OfficialRunHistoryError, "DECRYPTION_FAILED"):
                 history.decrypt_evidence(canonical(doc), self.private)
 
+    def test_batch_reader_checks_one_key_and_authenticates_each_cipher(self):
+        first, second = self.seal(payload(1)), self.seal(payload(2))
+        altered = canonical(dict(json.loads(first), observed_at="2026-11-19T19:00:00+09:00"))
+        with patch.object(serialization, "load_pem_private_key", wraps=serialization.load_pem_private_key) as load:
+            read = history.verified_evidence_reader(self.private)
+            self.assertEqual(read(first), payload(1))
+            with self.assertRaisesRegex(history.OfficialRunHistoryError, "DECRYPTION_FAILED"):
+                read(altered)
+            self.assertEqual(read(second), payload(2))
+        load.assert_called_once_with(self.private, password=None)
+
     def test_wrong_owner_key_is_rejected_before_decryption_or_resealing(self):
         other = rsa.generate_private_key(public_exponent=65537, key_size=3072)
         private = other.private_bytes(serialization.Encoding.PEM,
@@ -113,6 +124,8 @@ class EncryptedOfficialEvidence(EvidenceTestFixture, unittest.TestCase):
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
         with self.assertRaises(ValueError):
             history.decrypt_evidence(self.seal(), private)
+        with self.assertRaisesRegex(history.OfficialRunHistoryError, "PRIVATE_PIN_MISMATCH"):
+            history.verified_evidence_reader(private)(self.seal())
         with self.assertRaises(ValueError):
             history.seal_evidence(payload(), public, DAY, AT)
 
