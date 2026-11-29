@@ -139,6 +139,40 @@ class OfficialHistoryTests(unittest.TestCase):
         final['source_sha256'] = '0' * 64 if wrong_digest else sha256(raw).hexdigest()
         self.captures[race[-1]['evidence_sha256']] = {'raw_result': raw}
 
+    def test_paired_half_lap_reuses_one_authentication_with_identical_projections(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        late = dict(race[-1], observed_at=stamp(DAY, '02:02'), evidence_sha256='5' * 64)
+        self.add(race, versions=[(late, None)])
+        control = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+        expected = [history.arguments(self.payload, self.target, AT)
+                    for history in (self.history, control)]
+        self.stub_replay.reset_mock()
+        baseline = official_history.OfficialHistory(self.scope, b'fixture-only')
+        half_lap = baseline.with_half_lap(self.scope)
+        for history, prior in zip((baseline, half_lap), expected):
+            pair = history.arguments(self.payload, self.target, AT)
+            self.assertEqual(pair['history_records'], prior['history_records'])
+            target = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+            proof = dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=AT,
+                         target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
+                         identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=pair['history_records'])
+            self.assertEqual(pair['history_verifier'](proof), prior['history_verifier'](proof))
+        self.stub_replay.assert_called_once()
+
+    def test_failed_half_lap_projection_leaves_paired_baseline_authenticated(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        self.add(race)
+        half_lap = self.history.with_half_lap(self.scope)
+        with patch.object(official_history, 'verified_half_laps', side_effect=RuntimeError('fixture parser failure')):
+            baseline = self.history.arguments(self.payload, self.target, AT)
+            comparison = half_lap.arguments(self.payload, self.target, AT)
+        row, = baseline['history_records']
+        self.assertTrue(all(finish['half_lap_seconds'] is None for finish in row['result_rows']))
+        self.assertEqual(comparison['history_records'], [])
+        self.stub_replay.assert_called_once()
+
     def test_opt_in_projects_only_the_same_verified_subject_at_available_clock(self):
         race = prior_race(self.target)
         self.native_capture(race)
