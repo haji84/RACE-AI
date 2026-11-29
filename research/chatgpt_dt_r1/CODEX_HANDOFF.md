@@ -4,6 +4,10 @@
 
 ## 11月29日の締切前検証の再開地点
 
+11:48 JST、採用条件を満たさなかった3着補正の固定重みを再計算した。三連単1点が変わったのは6月297件、7月346件。1・2着まで変わった枠の的中の純増は両月とも−1件。3着だけが変わった枠は6月−2件、7月+5件だった。二車単の各候補の確率を維持しても、三連単全体の最上位に出る1・2着は条件付き3着確率によって変わることを確認した。[固定重みの集計](evidence/20261128-engine-history-followup/third-residual-failure-audit.json)
+
+11:42 JST、承認済みの公式取得 `46215556103` が正常に終了し、暗号保全された公式結果を6→10件へ追加した。最終索引 `21023600aec89cda9c212806164599c162ace427` で新規4件を読み戻し、旧6結果と事前資料51件の参照の一致を確認した。履歴なし対照の診断を追加した [#483](https://github.com/haji84/RACE-AI/pull/483) の版で、同じ先行原本の採点を [実行 46217006422](https://github.com/haji84/RACE-AI/actions/runs/46217006422) に投入。次は公式結果との一致数、再現保留内訳、実行時間を同じ固定版で確認する。[公式取得](https://github.com/haji84/RACE-AI/actions/runs/46215556103) · [暗号保全の固定集計](evidence/20261128-engine-history-followup/nov29-ten-official-result-readback.json)
+
 11:23 JST、承認済みの監視が次の公式取得 `46215556103` を起動した。新規結果が固定索引に保存された時点で、保全済みの予想原本を同じ点数で採点する。再現差の切り分けでは、保存資料の92件で凍結版の行列積の計算方法だけを変え、両券種とも買い目の順位を維持したまま約 `1e-16` の確率差が出ることを確認した。保護ランナーの8件で数値差を生じた条件の照合は継続する。[次の公式取得](https://github.com/haji84/RACE-AI/actions/runs/46215556103) · [再現差の集計](evidence/20261128-engine-history-followup/nov29-arithmetic-sensitivity-aggregate.json)
 
 11:18 JST、時間短縮版 `5f117743cd9e891b4cd42760c7bfcb5ce6bf692f` の保護採点が14分30秒で完了した。登録54枠、両モデルの締切前原本各51枠、完全再現はDT-R1 46枠・Codex独自47枠、共通42枠。公式通常着順が揃った共通6件で三連単1点、二車単1点とも両モデル各1/6だった。1点的中率差の探索的95%区間は両券種とも−45.6〜+45.6ポイント。7日履歴の有無、8〜30日履歴の追加、最終バック混合も各6件で両券種の1点成績差は0。公式B印6件、着順PDCA6件、展開PDCAの採点0件。[保護採点](https://github.com/haji84/RACE-AI/actions/runs/46213829846) · [固定集計](evidence/20261128-engine-history-followup/nov29-protected-replay-and-official-scoring.json)
