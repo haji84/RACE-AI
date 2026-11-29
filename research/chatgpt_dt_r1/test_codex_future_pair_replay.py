@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
+from math import nextafter
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -135,6 +136,15 @@ class CodexFuturePairReplayTests(TestCase):
         entry['clocks']['local_readback_at'] = self.fixture.cutoff
         with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_CLOCKS$'):
             self.call(entry=entry, manifest=dict(self.manifest, entries=[entry]))
+
+    def test_small_numeric_difference_remains_a_distribution_hold(self):
+        def change(saved):
+            ticket = saved['forecast']['exactas'][0]
+            ticket['probability'] = nextafter(ticket['probability'], 1.)
+
+        with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$') as caught:
+            self.call(**self.rewrite(change))
+        self.assertEqual(caught.exception.diagnostic, 'SMALL_NUMERIC_DIFFERENCE')
 
     def test_wrong_candidate_day_and_official_cutoff_fail_closed(self):
         with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$'):
