@@ -774,5 +774,90 @@
     "scope": "ordinary playback and in-memory measurements on the Mac; nationwide auto-label validation pending",
     "source_media_saved": false
   },
+  "rolling_confirmed_winticket_replay": {
+    "archive_remaining_queued": 36864,
+    "calendar_fixtures_include_jst_rollover": true,
+    "first_following_board_sha256": "8f4750f7b07ad28fe8cb109ef1922df90d6bd1d13cf1fa41e8005b5d3364d186",
+    "first_joint_replay_batch": {
+      "following": {
+        "duration_ms": 226000,
+        "observed_at_jst": "2026-11-29T23:54:14.779925+09:00",
+        "observed_points": 15,
+        "race_id": "20261129-35-01",
+        "receipt_sha256": "a393f7a759a9ac7f6b47cfa33dbc54337678e4e27dfc378956305adabe50aea1",
+        "sampling_method": "ordinary_seek_pause_capture",
+        "source_url": "https://www.winticket.jp/keirin/hiratsuka/raceresult/2026112735/3/1",
+        "started_at_jst": "2026-11-29T23:52:43.714437+09:00",
+        "status": "NEEDS_INDEPENDENT_REVIEW"
+      },
+      "history": {
+        "duration_ms": 71851,
+        "observed_at_jst": "2026-11-29T23:56:53.815209+09:00",
+        "observed_points": 15,
+        "race_id": "20240101-35-03",
+        "receipt_sha256": "cac23be0fb2795cbd11f6af3b776c66079d3fe33d1976a492ac1603fbd185084",
+        "sampling_method": "ordinary_pause_capture_resume",
+        "source_url": "https://www.winticket.jp/keirin/hiratsuka/raceresult/2024010135/1/3",
+        "started_at_jst": "2026-11-29T23:54:32.361895+09:00",
+        "status": "NEEDS_INDEPENDENT_REVIEW"
+      }
+    },
+    "first_joint_replay_batch_sha256": "606fabfc7b5caec16e44ae83e8851f60b0a7123f3809db429422c39a5d56c431",
+    "first_recent_result": {
+      "observed_at_jst": "2026-11-29T23:47:06.106620+09:00",
+      "race_id": "20261129-35-01",
+      "sha256": "dbc5df4b7c98bbed58142f2cca8d6c96acba5c9802452aea6768ee9ec26641e2",
+      "status": "RESULT_OBSERVED"
+    },
+    "first_updated_daily_source_calls": {
+      "following": 1,
+      "history": 23,
+      "shared_cap": 24
+    },
+    "from_day": "2026-11-29",
+    "independent_review_required": true,
+    "independent_runtime_verification": true,
+    "installed_plist_sha256": {
+      "history": "e4faf8ffb5f88915ba8ee9c1112a08f1510fb669c0b6ef9ed14720c049d11f77",
+      "replay": "953defe6cdfc51dd940ccc753f0f165bb4fb99808f2c72c7bb43a83fdfb33bbb"
+    },
+    "new_day_with_unsettled_or_unlisted_races_not_admitted": true,
+    "old_duration_failure_reason": "visible replay exceeds the supported inspection duration",
+    "old_duration_failure_sha256": "c81c79ffb137f0be3910c158aae01559d8878b406d3a40db29018a989c9d9a04",
+    "production_promoted": false,
+    "readback_at_jst": "2026-11-29T23:57:16.244182+09:00",
+    "recent_calendar_coverage": {
+      "by_venue": {
+        "35": 12,
+        "53": 12,
+        "61": 12,
+        "81": 11,
+        "85": 7
+      },
+      "date": "2026-11-29",
+      "independent_settled_ids": 54,
+      "queue_ids": 54,
+      "queue_sha256": "d4f8c3ac9e80e3bff8fd95e4116a9b625a1bbb6496dbe2a9fcba7b8c1964e871",
+      "source_commits": [
+        "3d14e8c9ddcc04cb1a15bc98a2d34052ebbbb607"
+      ]
+    },
+    "recent_result_receipts": 4,
+    "runtime_code": {
+      "history": "79eeaec2667765a0fa15b6babbbd5c5f1aaec93d",
+      "replay": "975d7bca04f976193e8cf9a78cd9020bc6bf0ee4"
+    },
+    "shared_stop_gate": true,
+    "source_media_saved": false,
+    "source_refusal_present": false,
+    "switched_from": {
+      "history": "6fc6646432bc66102fee49792490df4b3b2da87c608f4f30674635e239cee010",
+      "replay": "105c4ff151fa598a87ffc9a539ce1e61832e34c63e3f55953bd597cb20746e21"
+    },
+    "tests": {
+      "focused": 86,
+      "video": 119
+    }
+  },
   "schema": "RACE_AI_KEIRIN_PAST_RACE_HISTORY_MAC_EVIDENCE_V1"
 }
