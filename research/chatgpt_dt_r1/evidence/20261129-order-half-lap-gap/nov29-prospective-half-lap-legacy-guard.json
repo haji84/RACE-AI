@@ -1,0 +1,42 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 2,
+  "common_official_scorable": 2,
+  "day_jst": "2026-11-29",
+  "formal_three_way_races": 0,
+  "legacy_exclusion_verified": true,
+  "new_forecasts": 0,
+  "order_half_lap_study": {
+    "backed_originals": 2,
+    "common_official_scorable": 0,
+    "history_policy": "DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1",
+    "holds": {
+      "ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED": 2
+    },
+    "prospectively_sealed": false,
+    "replayed_pairs": 0,
+    "scope": "PROSPECTIVELY_SEALED_ORDER_ONLY_OFFICIAL_HALF_LAP"
+  },
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-29T11:58:35Z",
+  "protected_job_conclusion": "failure",
+  "protected_job_id": 141335114062,
+  "protected_job_started_at": "2026-11-29T11:51:50Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "d04f24fa38d9e26bf6326d42b24f4d4cb5581a0c",
+  "reader_run_id": "46259139577",
+  "receipt_id": 15309825900,
+  "receipt_sha256": "48731b4b2c454e3241e324e684d5cce7b1b64ed90054b8d5645b86fd8c92d4f0",
+  "receipt_zip_sha256": "e768ad7210260a15f3505528bd5d3058e7eceeb96d92a4a1607c6e1cfc6fc4c6",
+  "registered_races": 54,
+  "replay_holds": {},
+  "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+  "retained_trial_first_originals": 2,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "state": "HOLD_NO_VERIFIED_PROSPECTIVE_HALF_LAP_PAIR",
+  "state_writes": 0,
+  "tests_job_id": 141334557109,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46242305393"
+}

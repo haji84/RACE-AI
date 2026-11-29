@@ -4,6 +4,12 @@
 
 ## 11月29日の締切前検証の再開地点
 
+20:58 JST、保護実行 `46259139577` で固定106特徴候補と凍結DT-R1の旧原本2枠を完全再現し、通常の公式着順2枠を照合。両枠とも半周版の締切前保全がないため、新しい比較は0枠で専用保留となった。今回の実測は旧原本の除外を確認したもので、半周による改善は次開催以降の検証を要する。次回の前向き採点には、両方式と公式着順が揃う枠について三連単・二車単の1点差と探索的95%区間を記録する。正式3モデル対戦は0件。 [保護実行](https://github.com/haji84/RACE-AI/actions/runs/46259139577) · [照合した固定集計](evidence/20261129-order-half-lap-gap/nov29-prospective-half-lap-legacy-guard.json)
+
+[#505](https://github.com/haji84/RACE-AI/pull/505) をmain `d04f24fa38d9e26bf6326d42b24f4d4cb5581a0c` に統合した。同じ公式事前資料から固定106特徴の通常版・公式上がり半周版を生成し、同じ初回暗号原本を別ランナーで照合する。基準の凍結DT-R1は従来の原本を使う。20:48 JSTに固定索引 `35df701174ad33fe43b7a1f86c71836acbfb445c` で確認したところ、11月29日の事前原本51枠に未締切は0枠、11月30日の索引は未作成。11月30日00:00 JST以降に、既存の公式取得で当日台帳・事前資料・凍結版の初回保全が揃った枠を確認する。106特徴候補の初回生成は、半周あり・なしを保全するモードから開始する。 [main確認](https://github.com/haji84/RACE-AI/actions/runs/46258877223) · [締切前比較の手順](evidence/20261129-order-half-lap-gap/RESULTS.md#次の開催での締切前比較)
+
+展開と着順を結ぶDraft #485の17入力を締切前資料と照合した。公式出走表から計算できる8列、認証済み直前7日の範囲で計算できるが学習時との一致が未確認の4列、同じ定義を再現できない5列。11月29日の保護実行では公式ライン順46/46枠・318/318選手行、7日履歴36/46枠・166/318選手行。5列のうち相手補正・連携相手補正には対象選手の範囲を越えた時系列レーティング、Bの率・件数と他ラインからの圧力には過去最大30走の認証済みB印が必要。公式結果で観測できたB印は現在の履歴投影に入らない。次の確認では既存保護再現の原本時刻を固定し、対象着順を開く前に同場の上がり・数値着順の支持件数を集計する。Draftの重みはこの入力監査に使用しない。 [固定したDraftの定義](https://github.com/haji84/RACE-AI/blob/fd899a694996c6c12654f1b332f7b62c2b8b191e/research/chatgpt_dt_r1/tactics_learning.py#L14) · [11月29日の入力集計](evidence/20261128-engine-history-followup/nov29-protected-replay-line-readiness.json) · [公式B印の観測集計](evidence/20261128-engine-history-followup/nov28-official-native-phase-observations.json)
+
 20:18 JST、公式上がり半周の保護比較 `46255453257` で残る2原本を完全再現し、公式着順を採点した。同じ索引で先の3枠と重複なく、締切前に保全した選定規則の共通5枠は三連単1点が両方式1/5件。半周の事後比較は2枠で公式上がり6列が変わり、両方式とも三連単1点0/2件、二車単1点0/2件。独立した次開催では半周あり・なしを締切前に保全し、固定点数で確認する。正式3モデル対戦は0件。 [5枠の公式集計](evidence/20261129-trifecta-prefix-rule/nov29-five-policy-official-score.json) · [公式上がりの事後比較](evidence/20261129-order-half-lap-gap/nov29-second-policy-half-lap-official-score.json)
 
 20:03 JST、保護数値診断 `46254613682` は、前に保留した2原本を同じ索引 `35df701174ad33fe43b7a1f86c71836acbfb445c` で完全再現した。同じ特徴・重みで履歴なし対照を計算し直し、既定と単一スレッドは各2/2一致、NumPyのAVX-512制限とOpenBLASの別方式は各0/2。対象着順の読取りは0件。前回保留時の方式は未計測。続いて同じ2原本を指定した公式上がり半周の保護比較 `46255453257` を開始した。 [数値診断の固定レシート](evidence/20261129-trifecta-prefix-rule/nov29-protected-numerical-diagnostic.json) · [半周の保護実行](https://github.com/haji84/RACE-AI/actions/runs/46255453257)
