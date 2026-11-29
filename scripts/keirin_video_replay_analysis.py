@@ -10,6 +10,9 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
@@ -21,6 +24,7 @@ from scripts.keirin_winticket_archive import REFUSALS, publish_source_stop, sour
 SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
 MAX_SECONDS = 180
 MAX_SAMPLES = 16
+ARCHIVE_ATTEMPT_SECONDS = 300
 PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
 LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
 TAKEO_SAMPLE = '202611258401'
@@ -30,6 +34,27 @@ HTTP_REFUSAL_REASONS = {f'source HTTP {code}' for code in REFUSALS}
 def _check_source_stop(marker):
     if marker is not None and source_is_stopped(marker):
         raise source.AccessDenied('shared WINTICKET source stop')
+
+
+def _restart_ordinary_playback(video, stop_marker):
+    _check_source_stop(stop_marker)
+    if video.evaluate(PROTECTED):
+        raise source.AccessDenied('protected player')
+    clock = video.evaluate(source.SEEK, 0)
+    if clock is None or not math.isfinite(clock) or not 0 <= clock <= .10:
+        raise source.PlayerUnavailable('ordinary replay could not rewind to its start')
+    _check_source_stop(stop_marker)
+    started = video.evaluate("""async v => {
+        if (v.mediaKeys || window.__raceEncrypted) return 'protected';
+        return Promise.race([
+            v.play().then(() => 'playing', () => 'unavailable'),
+            new Promise(resolve => setTimeout(() => resolve('unavailable'), 5000))
+        ]);
+    }""")
+    if started == 'protected':
+        raise source.AccessDenied('protected player')
+    if started != 'playing':
+        raise source.PlayerUnavailable('ordinary replay could not restart')
 
 
 def _sample(page, video, url, duration, refused, cars, stop_marker=None):
@@ -115,6 +140,8 @@ def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=N
                 duration = video.evaluate('v => v.duration')
                 if not 1 < duration <= MAX_SECONDS:
                     raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
+                if video.evaluate('v => v.currentTime') > 2:
+                    _restart_ordinary_playback(video, stop_marker)
                 return _sample(page, video, url, duration, refused, cars, stop_marker)
             finally:
                 browser.close()
@@ -151,33 +178,15 @@ def _approved_replay(approval, race, url):
     return key, link
 
 
-def run(approval_path, race, url, output, *, executable=None, cars=(), headless=False, stop_marker=None):
-    approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
-    key, link = _approved_replay(approval, race, url)
-    if cars and (key != TAKEO_SAMPLE or tuple(cars) != (1, 2, 3, 4, 5, 6)):
-        raise ValueError('the available rider tracker is calibrated only for the reviewed Takeo replay')
-    output = Path(output)
-    if output.suffix != '.json':
-        raise ValueError('an absolute private JSON output path is required')
-    _private_root(output.parent)
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
-
-    result = dict(
+def _receipt(approval, race, link):
+    return dict(
         schema=SCHEMA, race_id=race, source_ref=link, decision_sha256=approval.decision_sha256,
         rights_sha256=approval.rights_sha256, permission_basis=approval.permission_basis,
         source_media_saved=False, eligible_for_training=False, started_at_utc=datetime.now(timezone.utc).isoformat(),
     )
-    try:
-        observed = observe(key, link, executable=executable, cars=cars, headless=headless, stop_marker=stop_marker)
-    except source.AccessDenied as exc:
-        result.update(status='SOURCE_REFUSED', reason=str(exc))
-        if stop_marker is not None and result['reason'] in HTTP_REFUSAL_REASONS:
-            publish_source_stop(stop_marker, dict(result, observed_at_utc=datetime.now(timezone.utc).isoformat()))
-    except source.PlayerUnavailable as exc:
-        result.update(status='REPLAY_UNAVAILABLE', reason=str(exc))
-    else:
-        result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
+
+
+def _save_receipt(output, result):
     result['observed_at_utc'] = datetime.now(timezone.utc).isoformat()
     raw = (json.dumps(result, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
     with NamedTemporaryFile(dir=output.parent, prefix='.replay-', delete=False) as saved:
@@ -190,6 +199,70 @@ def run(approval_path, race, url, output, *, executable=None, cars=(), headless=
         finally:
             temporary.unlink(missing_ok=True)
     return result
+
+
+def run(approval_path, race, url, output, *, executable=None, cars=(), headless=False, stop_marker=None):
+    approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
+    key, link = _approved_replay(approval, race, url)
+    if cars and (key != TAKEO_SAMPLE or tuple(cars) != (1, 2, 3, 4, 5, 6)):
+        raise ValueError('the available rider tracker is calibrated only for the reviewed Takeo replay')
+    output = Path(output)
+    if output.suffix != '.json':
+        raise ValueError('an absolute private JSON output path is required')
+    _private_root(output.parent)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+
+    result = _receipt(approval, race, link)
+    try:
+        observed = observe(key, link, executable=executable, cars=cars, headless=headless, stop_marker=stop_marker)
+    except source.AccessDenied as exc:
+        result.update(status='SOURCE_REFUSED', reason=str(exc))
+        if stop_marker is not None and result['reason'] in HTTP_REFUSAL_REASONS:
+            publish_source_stop(stop_marker, dict(result, observed_at_utc=datetime.now(timezone.utc).isoformat()))
+    except source.PlayerUnavailable as exc:
+        result.update(status='REPLAY_UNAVAILABLE', reason=str(exc))
+    else:
+        result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
+    return _save_receipt(output, result)
+
+
+def _stop_worker(worker):
+    if worker.poll() is None:
+        try:
+            os.killpg(worker.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    worker.wait()
+
+
+def _run_archive_clip(approval_path, approval, race, link, output, *, executable, headless, stop_marker):
+    """Bound the lifetime of each replay browser and preserve the queue on timeout."""
+    command = [sys.executable, '-B', '-m', 'scripts.keirin_video_replay_analysis',
+               '--source-approval', str(approval_path), '--race-id', race, '--source-url', link,
+               '--output', str(output), '--archive-stop-marker', str(stop_marker)]
+    if executable is not None:
+        command.extend(('--browser', executable))
+    if headless:
+        command.append('--headless')
+    result = _receipt(approval, race, link)
+    worker = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True)
+    try:
+        worker.wait(timeout=ARCHIVE_ATTEMPT_SECONDS)
+    except subprocess.TimeoutExpired:
+        _stop_worker(worker)
+        if not output.exists():
+            if source_is_stopped(stop_marker):
+                result.update(status='SOURCE_REFUSED', reason='shared WINTICKET source stop')
+            else:
+                result.update(status='REPLAY_UNAVAILABLE', reason='ordinary replay browser exceeded its runtime limit')
+            return _save_receipt(output, result)
+    finally:
+        if worker.poll() is None:
+            _stop_worker(worker)
+    if not output.is_file() or output.is_symlink():
+        raise RuntimeError('ordinary replay worker exited without a private receipt')
+    return json.loads(output.read_bytes())
 
 
 def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
@@ -246,8 +319,11 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
                 report['status'] = 'SOURCE_REFUSED'
                 report['source_refused'] += 1
                 break
-            result = run(approval_path, race, link, output, executable=executable,
-                         headless=headless, stop_marker=stop_marker)
+            if stop_marker is None:
+                result = run(approval_path, race, link, output, executable=executable, headless=headless)
+            else:
+                result = _run_archive_clip(approval_path, approval, race, link, output, executable=executable,
+                                           headless=headless, stop_marker=stop_marker)
             report['attempted'] += 1
             report['races'].append(dict(race_id=race, status=result['status'],
                                         numeric_samples=len(result.get('samples', ()))))
@@ -285,6 +361,10 @@ def run_archive_queue(approval_path, state, *, limit=1, executable=None, headles
                      executable=executable, headless=headless, stop_marker=marker, archive_queue=True)
 
 
+def _shutdown_archive(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--source-approval', type=Path, required=True)
@@ -298,18 +378,20 @@ def main():
     parser.add_argument('--limit', type=int, default=1, help='Maximum queued races to inspect in this invocation')
     parser.add_argument('--browser', help='Existing isolated Chromium or Chrome executable')
     parser.add_argument('--headless', action='store_true', help='Use the ordinary player without opening a browser window')
+    parser.add_argument('--archive-stop-marker', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--cars', nargs='+', type=int, default=[],
                         help='Only the independently reviewed Takeo 1R replay has calibrated bib candidates.')
     args = parser.parse_args()
     if args.archive_state is not None:
-        if args.output_directory or args.source_url or args.output or args.cars:
+        if args.output_directory or args.source_url or args.output or args.cars or args.archive_stop_marker:
             parser.error('--archive-state uses its own verified queue and private replay receipt directory')
+        signal.signal(signal.SIGTERM, _shutdown_archive)
         report = run_archive_queue(args.source_approval, args.archive_state, limit=args.limit,
                                    executable=args.browser)
         print(json.dumps(report))
         return 2 if report['status'] == 'SOURCE_REFUSED' else 0
     if args.queue is not None:
-        if not args.output_directory or args.source_url or args.output or args.cars:
+        if not args.output_directory or args.source_url or args.output or args.cars or args.archive_stop_marker:
             parser.error('--queue requires --output-directory and uses only queue race URLs')
         report = run_queue(args.source_approval, args.queue, args.output_directory,
                            limit=args.limit, executable=args.browser, headless=args.headless)
@@ -317,8 +399,12 @@ def main():
         return 2 if report['status'] == 'SOURCE_REFUSED' else 0
     if not args.source_url or not args.output or args.output_directory or args.limit != 1:
         parser.error('--race-id requires --source-url and --output')
+    if args.archive_stop_marker is not None:
+        expected = args.output.parent.parent / 'observed-results' / 'source-stop.json'
+        if args.output.parent.name != 'replay-analysis' or args.archive_stop_marker != expected:
+            parser.error('archive replay stop marker must be in the same archive state')
     result = run(args.source_approval, args.race_id, args.source_url, args.output,
-                 executable=args.browser, cars=args.cars, headless=args.headless)
+                 executable=args.browser, cars=args.cars, headless=args.headless, stop_marker=args.archive_stop_marker)
     print(json.dumps({key: result[key] for key in ('race_id', 'status', 'source_media_saved', 'eligible_for_training')}
                      | {'sample_count': len(result.get('samples', ())), 'reason': result.get('reason')}))
     return 0 if result['status'] == 'NEEDS_INDEPENDENT_REVIEW' else 2

@@ -2,6 +2,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -12,6 +13,10 @@ from scripts import keirin_video_sources as source
 
 RACE = '20240101-73-01'
 URL = 'https://www.winticket.jp/keirin/komatsushima/raceresult/2023123173/2/1'
+
+
+def inline_replay(approval_path, _approval, race, link, output, **options):
+    return analysis.run(approval_path, race, link, output, **options)
 
 
 class ReplayAnalysisTest(unittest.TestCase):
@@ -122,6 +127,26 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual(set(result['samples'][0]), {'at_ms', 'mean_luma', 'frame_change'})
         self.assertFalse(self.output.exists())
 
+    def test_an_already_playing_replay_can_rewind_with_the_ordinary_player(self):
+        video = Mock()
+        video.evaluate.side_effect = [False, 0.0, 'playing']
+        analysis._restart_ordinary_playback(video, None)
+        self.assertEqual(video.evaluate.call_args_list[1].args, (source.SEEK, 0))
+
+    def test_scheduled_timeout_writes_unavailable_without_claiming_samples(self):
+        self.approve()
+        allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        stub = Mock(pid=12345)
+        stub.poll.side_effect = (None, -9)
+        stub.wait.side_effect = (subprocess.TimeoutExpired('fixture', 1), -9)
+        with patch.object(analysis.subprocess, 'Popen', return_value=stub), patch.object(analysis.os, 'killpg') as kill:
+            result = analysis._run_archive_clip(self.approval, allowed, RACE, URL, self.output,
+                                                executable=None, headless=True, stop_marker=self.root/'stop.json')
+        kill.assert_called_once_with(stub.pid, analysis.signal.SIGKILL)
+        self.assertEqual(result['status'], 'REPLAY_UNAVAILABLE')
+        self.assertNotIn('samples', result)
+        self.assertEqual(json.loads(self.output.read_bytes()), result)
+
     def test_real_source_refusal_is_terminal_and_no_samples_are_written(self):
         self.approve()
         with patch.object(analysis, 'observe', side_effect=source.AccessDenied('source HTTP 429')) as observe:
@@ -183,7 +208,8 @@ class ReplayAnalysisTest(unittest.TestCase):
             pending.replace(queue)
             return {'samples': [{'at_ms': 1000}]}
 
-        with patch.object(analysis, 'observe', side_effect=add_result_link) as observed:
+        with patch.object(analysis, '_run_archive_clip', side_effect=inline_replay), \
+                patch.object(analysis, 'observe', side_effect=add_result_link) as observed:
             initial = analysis.run_archive_queue(self.approval, self.root, limit=2)
             resumed = analysis.run_archive_queue(self.approval, self.root, limit=2)
         self.assertEqual(initial['races'][0]['race_id'], RACE)
@@ -214,7 +240,8 @@ class ReplayAnalysisTest(unittest.TestCase):
                 (private / 'replay-queue.jsonl').write_text(json.dumps({
                     'race_id': RACE, 'race_detail_url': URL, 'status': 'RESULT_URL_LINKED', 'calendar_race': True,
                 }) + '\n')
-                with patch.object(analysis, 'observe', side_effect=source.AccessDenied(reason)) as observe:
+                with patch.object(analysis, '_run_archive_clip', side_effect=inline_replay), \
+                        patch.object(analysis, 'observe', side_effect=source.AccessDenied(reason)) as observe:
                     refused = analysis.run_archive_queue(self.approval, private, limit=2)
                     repeated = analysis.run_archive_queue(self.approval, private, limit=2)
                 self.assertEqual(refused['status'], 'SOURCE_REFUSED')
