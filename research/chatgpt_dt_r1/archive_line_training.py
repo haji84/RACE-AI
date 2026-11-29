@@ -47,15 +47,21 @@ def fit_line_arm(rows, *, before, use_lines, max_iter=160):
 ARCHIVE_LINE_MODEL_SCHEMA = 'dt-r1-archived-line-research-model-v1'
 
 
+def _validate_archive_line_model(model):
+    from .bundle import _validate_model_parameters
+    from .rider_line_history import LINE_RELATIONSHIP_NAMES
+
+    if tuple(model['feature_names']) not in (FEATURE_NAMES, FEATURE_NAMES + LINE_RELATIONSHIP_NAMES):
+        raise ValueError('ARCHIVE_LINE_MODEL_FEATURE_SCHEMA_INVALID')
+    _validate_model_parameters(model, FEATURE_NAMES + LINE_RELATIONSHIP_NAMES)
+
+
 def seal_archive_line_model(model, owner_public_pem, *, observed_at):
     """Save research parameters with the existing owner-encrypted envelope."""
     from race_ai import keirin_official_run_history as codec
-    from .bundle import validate_public_model
     from .policy import RACE_TIMEZONE, clock
 
-    validate_public_model(model)
-    if tuple(model['feature_names']) != FEATURE_NAMES:
-        raise ValueError('CORE_FEATURE_SCHEMA_REQUIRED_FOR_LINE_COMPARISON')
+    _validate_archive_line_model(model)
     day = clock(observed_at).astimezone(RACE_TIMEZONE).date().isoformat()
     report = {'day_jst': day, 'scope': ARCHIVE_LINE_MODEL_SCHEMA, 'model_sha256': model['model_sha256']}
     payload = {'day_jst': day, 'schema': ARCHIVE_LINE_MODEL_SCHEMA, 'safe_report': report, 'model': model}
@@ -65,7 +71,6 @@ def seal_archive_line_model(model, owner_public_pem, *, observed_at):
 def open_archive_line_model(cipher, owner_private_pem, *, expected_sha256):
     """Read a pinned research model without touching the live model selection."""
     from race_ai import keirin_official_run_history as codec
-    from .bundle import validate_public_model
 
     if sha256(cipher).hexdigest() != expected_sha256:
         raise ValueError('LINE_MODEL_ENVELOPE_DIGEST_MISMATCH')
@@ -75,7 +80,5 @@ def open_archive_line_model(cipher, owner_private_pem, *, expected_sha256):
             payload['safe_report'].get('scope') != ARCHIVE_LINE_MODEL_SCHEMA or
             payload['safe_report'].get('model_sha256') != model.get('model_sha256')):
         raise ValueError('LINE_MODEL_PAYLOAD_MISMATCH')
-    validate_public_model(model)
-    if tuple(model['feature_names']) != FEATURE_NAMES:
-        raise ValueError('CORE_FEATURE_SCHEMA_REQUIRED_FOR_LINE_COMPARISON')
+    _validate_archive_line_model(model)
     return RankModel.from_dict(model)

@@ -8,8 +8,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.archive_line_training import open_archive_line_model, seal_archive_line_model
+from research.chatgpt_dt_r1.bundle import validate_public_model
 from research.chatgpt_dt_r1.features import FEATURE_NAMES
 from research.chatgpt_dt_r1.model import RankModel
+from research.chatgpt_dt_r1.rider_line_history import LINE_RELATIONSHIP_NAMES
 
 
 class ArchiveLineModelRetentionTest(unittest.TestCase):
@@ -20,7 +22,9 @@ class ArchiveLineModelRetentionTest(unittest.TestCase):
         private = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                     serialization.NoEncryption())
         pin = sha256(public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
-        model = RankModel.zero(FEATURE_NAMES).to_dict()
+        model = RankModel.zero(FEATURE_NAMES + LINE_RELATIONSHIP_NAMES).to_dict()
+        with self.assertRaisesRegex(ValueError, 'PUBLIC_FEATURE_NAMES_INVALID'):
+            validate_public_model(model)
         with patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', pin):
             sealed = seal_archive_line_model(model, pub_pem, observed_at='2026-11-29T03:00:00+00:00')
             self.assertNotIn(b'feature_names', sealed)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
+from itertools import groupby
 import os
 from pathlib import Path
 import sys
@@ -166,7 +167,7 @@ def main(argv=None):
         write_private_json(args.output, report)
         print(json.dumps({'status': 'COMPARISON_SAVED', 'expected_models': args.model_id}))
     elif args.command == 'forecast':
-        from .features import build_features, require_history_available
+        from .features import FEATURE_NAMES, build_features, require_history_available
         from .model import RankModel, digest
         if (args.sealed_line_model is None) != (args.sealed_line_model_sha256 is None):
             raise ValueError('SEALED_LINE_MODEL_AND_DIGEST_REQUIRED_TOGETHER')
@@ -200,6 +201,13 @@ def main(argv=None):
         from .abilities import augment_abilities, uses_abilities, favorite_failure
         if uses_abilities(model.feature_names):
             target=augment_abilities([target])[0]
+        from .rider_line_history import LINE_RELATIONSHIP_NAMES, LineRelationshipHistory
+        if model.feature_names == FEATURE_NAMES + LINE_RELATIONSHIP_NAMES:
+            lineup_history = LineRelationshipHistory()
+            for _, day_history in groupby(sorted(history, key=lambda race: race['day']),
+                                          key=lambda race: race['day']):
+                lineup_history.update_day(day_history)
+            target = lineup_history.augment(target)
         prediction = forecast_row(model, target, prediction_at=args.at, full=True)
         prediction['explanation'] = model.explain(target) if prediction['status'] == 'READY' else []
         if prediction['status'] == 'READY':
