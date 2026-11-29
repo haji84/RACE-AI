@@ -4,6 +4,8 @@
 
 ## 11月29日の締切前検証の再開地点
 
+17:22 JST、事前指定した三連単1点規則の初回3枠を保護生成 `46240980432`、独立読戻し `46241725382`、暗号保全 `46242000015` で確認した。最短15分30秒の余裕でT−15を満たし、候補の初回原本は17件。初回の公式着順は17:34締切分の確定後に確認する。追加対象は暗号索引で初回原本が未保全の凍結バッチ `46165414359` の17:47・18:00・18:13締切枠。公式着順を読む前に対象を記録し、保護生成 `46242305393` を同じmainで開始した。 [初回の固定保全レシート](evidence/20261129-trifecta-prefix-rule/nov29-first-protected-retention.json) · [追加対象の保護生成](https://github.com/haji84/RACE-AI/actions/runs/46242305393)
+
 17:06 JST、固定106特徴候補と凍結版の第4対象を [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46239996263) で2件とも完全再現し、公式通常着順1件を追加採点した。3対象の初回原本11件の重複がないことを暗号索引 `0f43479914067de99ef65e6a4126657cceb32d7e` で確認。公式着順が揃う共通6件で、凍結版／候補の三連単1点は0／0、二車単1点は2／2、三連単4点は1／2。採点対象内の公式着順未保存は5件、別の対象に3件。正式3者対戦は0件。 [共通6件の固定集計](evidence/20261128-engine-history-followup/nov29-order-only-disjoint-six-score.json) · [第4対象の固定集計](evidence/20261128-engine-history-followup/nov29-order-only-fourth-live-score.json)
 
 第4対象16:30締切分は、別の公開結果ページで照合済み。観測時点の所有者向け暗号表示には対象結果が未反映で、公式暗号原本は保存済み。次は後続の固定表示索引で結果と暗号SHAを照合する。 [公開結果と暗号表示の独立照合](evidence/20261128-engine-history-followup/nov29-order-only-fourth-result-display-readback.json)
