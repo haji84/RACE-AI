@@ -339,6 +339,8 @@ def main():
     parser.add_argument('--limit-days', type=int, default=1, help='maximum new date boards in this run')
     parser.add_argument('--limit-results', type=int, default=0,
                         help='maximum linked settled result tables to inspect after date boards')
+    parser.add_argument('--daily-ledger-config', type=Path,
+                        help='pin the four inputs used to reconcile the private history once per JST day')
     parser.add_argument('--browser', help='existing Chromium binary for ordinary dated-board browsing')
     parser.add_argument('--headless', action='store_true', help='read date boards without opening a window')
     parser.add_argument('--retry-unresolved', action='store_true',
@@ -352,6 +354,8 @@ def main():
         parser.error('--headless requires --browser')
     if args.limit_days < 0 or args.limit_results < 0:
         parser.error('archive limits must be nonnegative')
+    if args.daily_ledger_config and not args.limit_results:
+        parser.error('--daily-ledger-config requires --limit-results')
 
     def scan(fetch):
         result_dir = args.state_dir / 'observed-results'
@@ -369,6 +373,10 @@ def main():
             )
             if report['settled_results']['status'] == 'SOURCE_REFUSED':
                 report['status'] = 'SOURCE_REFUSED'
+            if args.daily_ledger_config and report['status'] != 'SOURCE_REFUSED':
+                from scripts.keirin_race_history_ledger import refresh_daily
+                report['daily_history'] = refresh_daily(args.daily_ledger_config, args.source_approval,
+                                                        result_dir, args.state_dir / 'daily-ledgers')
         return report
 
     if args.browser and (args.limit_days or args.limit_results):

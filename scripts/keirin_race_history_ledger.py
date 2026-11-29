@@ -2,7 +2,8 @@
 
 import argparse
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
+import fcntl
 import gzip
 from hashlib import file_digest, sha256
 import json
@@ -10,13 +11,19 @@ import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from unicodedata import normalize
+from zoneinfo import ZoneInfo
 
-from race_ai.keirin_note_view import _private_root
+from race_ai.keirin_note_view import _create, _private_root
 from scripts.keirin_video_replay_analysis import _approved_replay
 from scripts.keirin_video_sources import load_source_approval
 from scripts.keirin_winticket_archive import _calendar
 from scripts.keirin_winticket_result import SCHEMA
+
+
+JST = ZoneInfo('Asia/Tokyo')
+PIN_TYPES = ('base', 'reports', 'supplement', 'calendar')
 
 
 def _read_pinned(path, expected):
@@ -137,21 +144,7 @@ def build_ledger(base, reports, observed, supplemental, calendar, target):
     return dict(counts)
 
 
-def main():
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument('--base', type=Path, required=True)
-    args.add_argument('--base-sha256', required=True)
-    args.add_argument('--reports', type=Path, required=True)
-    args.add_argument('--reports-sha256', required=True)
-    args.add_argument('--supplement', type=Path, required=True)
-    args.add_argument('--supplement-sha256', required=True)
-    args.add_argument('--calendar', type=Path, required=True)
-    args.add_argument('--calendar-sha256', required=True)
-    args.add_argument('--observed-results', type=Path, required=True)
-    args.add_argument('--source-approval', type=Path, required=True)
-    args.add_argument('--output', type=Path, required=True)
-    opts = args.parse_args()
-    os.umask(0o077)
+def reconcile_files(opts):
     _private_root(opts.output.parent)
     if opts.output.exists() or opts.output.is_symlink():
         raise FileExistsError(opts.output)
@@ -180,8 +173,70 @@ def main():
     finally:
         path.unlink(missing_ok=True)
     with opts.output.open('rb') as completed:
-        print(json.dumps(dict(stats=stats, sha256=file_digest(completed, sha256).hexdigest(),
-                              supplemental_git_commit=supplemental['source_commit']), sort_keys=True))
+        return dict(stats=stats, sha256=file_digest(completed, sha256).hexdigest(),
+                    supplemental_git_commit=supplemental['source_commit'])
+
+
+def refresh_daily(config, approval_path, observed, state, *, now=None):
+    """Write one verified, timestamped private history snapshot per JST day."""
+    state = _private_root(Path(state))
+    config = Path(config)
+    if config.is_symlink():
+        raise ValueError('daily history configuration cannot be a symbolic link')
+    config_data = config.read_bytes()
+    config_sha = sha256(config_data).hexdigest()
+    inputs = json.loads(config_data)
+    if set(inputs) != set(PIN_TYPES):
+        raise ValueError('daily history must pin its four source files')
+    options = dict(observed_results=Path(observed), source_approval=Path(approval_path))
+    for key in PIN_TYPES:
+        path = Path(inputs[key]['path'])
+        if not path.is_absolute() or path.is_symlink():
+            raise ValueError('daily history source must be an absolute nonsymbolic path')
+        options[key], options[key+'_sha256'] = path, inputs[key]['sha256']
+    now = datetime.now(JST) if now is None else now.astimezone(JST)
+    day = now.date().isoformat()
+    receipt = state / f'{day}.json'
+    output = state / f'{day}.private.jsonl.gz'
+    lock_fd = os.open(state / '.daily-history.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if receipt.exists() or receipt.is_symlink():
+            if receipt.is_symlink() or output.is_symlink():
+                raise ValueError('daily history output must be a private regular file')
+            previous = json.loads(receipt.read_bytes())
+            with output.open('rb') as ledger:
+                if (file_digest(ledger, sha256).hexdigest() != previous['sha256'] or previous['date'] != day
+                        or previous.get('config_sha256') != config_sha):
+                    raise ValueError('daily history did not match its receipt')
+            return dict(status='REUSED_DAILY_LEDGER', **previous)
+        if output.is_symlink():
+            raise ValueError('daily history output may not be a symbolic link')
+        if output.exists():
+            with output.open('rb') as ledger:
+                digest = file_digest(ledger, sha256).hexdigest()
+            uncommitted = state / f'{day}.{digest}.uncommitted.private.jsonl.gz'
+            if not uncommitted.exists():
+                os.link(output, uncommitted, follow_symlinks=False)
+            elif uncommitted.is_symlink() or not uncommitted.samefile(output):
+                raise ValueError('uncommitted history snapshot differs')
+            output.unlink()
+        report = dict(date=day, at=now.isoformat(), config_sha256=config_sha,
+                      **reconcile_files(SimpleNamespace(output=output, **options)))
+        _create(receipt, (json.dumps(report, sort_keys=True) + '\n').encode())
+        return dict(status='UPDATED_DAILY_LEDGER', **report)
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    for key in PIN_TYPES:
+        args.add_argument('--'+key, type=Path, required=True)
+        args.add_argument('--'+key+'-sha256', required=True)
+    args.add_argument('--observed-results', type=Path, required=True)
+    args.add_argument('--source-approval', type=Path, required=True)
+    args.add_argument('--output', type=Path, required=True)
+    os.umask(0o077)
+    print(json.dumps(reconcile_files(args.parse_args()), sort_keys=True))
 
 
 if __name__ == '__main__':
