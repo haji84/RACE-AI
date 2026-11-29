@@ -34,6 +34,28 @@ class TacticsReportTest(unittest.TestCase):
 
 
 class TacticsLearningTest(unittest.TestCase):
+    def test_finish_only_races_change_shared_strength_without_inventing_moves(self):
+        events = []
+        finish = []
+        for i, day in enumerate(('2025-12-10','2025-12-11','2025-12-12','2025-12-13')):
+            row = archived_profile_target(card(day), [])
+            outcome = card(day, [3, 4, 2, 1])
+            result = tactics.finish_training_example(row, outcome)
+            finish.append(result)
+            if i < 2:
+                kind = 'KAMASHI' if i == 0 else 'TSUPPARI'
+                events.append(dict(row, events=[dict(car=1+i, kind=kind, phase=None)]))
+        separate = tactics.fit(events, before='2026-01-01', min_count=1)
+        all_races = tactics.fit(events, before='2026-01-01', min_count=1, finish=finish)
+        self.assertEqual(all_races['event_counts'], separate['event_counts'])
+        self.assertEqual(all_races['fit_races'], 2)
+        self.assertEqual(all_races['shared_finish']['training_races'], 4)
+        future = archived_profile_target(card('2026-01-03'), [])
+        self.assertNotEqual(tactics.forecast(all_races, future), tactics.forecast(separate, future))
+        bogus = (finish[0][0], '2026-01-01', *finish[0][2:])
+        with self.assertRaisesRegex(ValueError, 'TACTICS_FINISH_FIT_TIME_BOUNDARY'):
+            tactics.fit(events, before='2026-01-01', min_count=1, finish=[bogus])
+
     def test_time_split_and_joint_event_probabilities(self):
         def row(day, car, tactic, phase):
             target=archived_profile_target(card(day), [])
