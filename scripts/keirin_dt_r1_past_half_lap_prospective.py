@@ -13,7 +13,7 @@ from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1 import order_only_future_candidate, public_shortlists
 from research.chatgpt_dt_r1.features import FEATURE_INDEX
 from research.chatgpt_dt_r1.official_history import OfficialHistory
-from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock, digest
 from scripts import keirin_dt_r1_back_auxiliary_prospective as auxiliary
 from scripts import keirin_dt_r1_future_settle as settlement
 from scripts import keirin_dt_r1_future_shadow as shadow
@@ -31,11 +31,11 @@ def _need(ok, reason):
     settlement.need(ok, 'PAST_HALF_LAP_' + reason)
 
 
-def _scope(model_sha):
+def _scope(model_sha, day, base_producer, base_report):
     _need(set(model_sha) == set(ARMS) and len(set(model_sha.values())) == len(ARMS), 'MODEL_PINS')
-    return dict(schema=SCHEMA, scope=SCOPE, day_jst=auxiliary.DAY, base_producer_run_id=auxiliary.BASE_RUN,
+    return dict(schema=SCHEMA, scope=SCOPE, day_jst=day, base_producer_run_id=base_producer,
         base_model_sha256=public_shortlists.MODEL_SHA, model_sha256={arm: checked_sha(model_sha[arm]) for arm in ARMS},
-        registered_races=auxiliary.REGISTERED, forecast_races=auxiliary.COMMON)
+        registered_races=base_report['registered_races'], forecast_races=base_report['forecast_races'])
 
 
 def _selection_changes(arms):
@@ -46,8 +46,10 @@ def _selection_changes(arms):
         for arm, forecasts in arms.items() if arm != 'timed_106'}
 
 
-def freeze(current, *, repo, model_repo, private, public, destination, client, models_api, now):
-    source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private, client=client, now=now)
+def freeze(current, *, repo, model_repo, private, public, destination, client, models_api, now,
+           base_producer=auxiliary.BASE_RUN):
+    source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private, client=client,
+                                                         now=now, base_run=base_producer)
     deadline = min(clock(forecast['cutoff_at']) for forecast in baseline.values()) - auxiliary.MARGIN
     _need(now() <= deadline, 'T15')
     models = models_api.load_models(model_repo, private)
@@ -64,7 +66,7 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
         row = order_only_future_candidate.prepare(payload, original, prediction_at=at,
             source_verifier=shadow._source_verifier(source, payload, private, client, cache, {}),
             **history.arguments(payload, original, at))
-        _need(row['race_id'] == rid and row['day'] == auxiliary.DAY and row['result_rows'] == [] and
+        _need(row['race_id'] == rid and row['day'] == current.day and row['result_rows'] == [] and
               row['input_sha256'] == comparator['input_sha256'] and
               row['source_attestation_sha256'] == comparator['source_attestation_sha256'] and
               clock(row['cutoff_at']) == clock(comparator['cutoff_at']) and
@@ -82,12 +84,11 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
     checked = models_api.validate_arms(dict(frozen_dt_r1=baseline, **arms))
     frozen = now()
     _need(frozen <= deadline, 'T15')
-    headers = dict(_scope(models_api.MODEL_SHA256), **auxiliary._base_pins(report),
+    headers = dict(_scope(models_api.MODEL_SHA256, current.day, base_producer, report), **auxiliary._base_pins(report),
                    forecasts_frozen_at=frozen.isoformat())
     packet = dict(headers, arms={arm: checked[arm] for arm in ARMS},
-        safe_report=dict(day_jst=auxiliary.DAY, registered_races=auxiliary.REGISTERED,
-                         forecast_races=auxiliary.COMMON))
-    cipher = codec.seal_evidence(packet, public, auxiliary.DAY, headers['forecasts_frozen_at'])
+        safe_report={key: headers[key] for key in auxiliary._COHORT_FIELDS})
+    cipher = codec.seal_evidence(packet, public, current.day, headers['forecasts_frozen_at'])
     _need(now() <= deadline, 'T15')
     with destination.open('xb') as handle:
         handle.write(cipher)
@@ -95,7 +96,7 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
         os.fsync(handle.fileno())
     _need(now() <= deadline, 'T15')
     return dict(headers, state=SAVED_STATE, forecast_cipher_sha256=sha256(cipher).hexdigest(),
-        packet_sha256=digest(packet), target_result_reads=0, new_forecasts=auxiliary.COMMON,
+        packet_sha256=digest(packet), target_result_reads=0, new_forecasts=len(baseline),
         provider_source_requests=0, state_writes=0, production_promoted=False,
         timing_support=dict(races=timed_races, timed_rider_rows=timed_rider_rows, rider_rows=rider_rows),
         top1_changes_vs_timed_106=_selection_changes(checked))
@@ -115,11 +116,13 @@ def _validated_trial(doc, baseline, base_report, lineage, models_api):
     return models_api.validate_arms(dict(frozen_dt_r1=baseline, **arms)), earliest
 
 
-def evaluate(current, *, repo, private, producer_run, client, models_api, now, readback_run=None):
-    scope = _scope(models_api.MODEL_SHA256)
+def evaluate(current, *, repo, private, producer_run, client, models_api, now, readback_run=None,
+             base_producer=auxiliary.BASE_RUN):
+    source, races, baseline, report = auxiliary._restore_base(current, repo=repo, private=private, client=client,
+                                                             now=now, base_run=base_producer)
+    scope = _scope(models_api.MODEL_SHA256, current.day, base_producer, report)
     doc, lineage = auxiliary._restore_trial(client, producer_run, private, models_api, now,
                                            scope=scope, saved_state=SAVED_STATE)
-    source, races, baseline, report = auxiliary._restore_base(current, repo=repo, private=private, client=client, now=now)
     arms, earliest = _validated_trial(doc, baseline, report, lineage, models_api)
     support = lineage['timing_support']
     top1_changes = _selection_changes(arms)
@@ -156,10 +159,16 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
         cipher_output=None, rescore_producer=None, readback_run=None, now=continuation.now_utc):
     from research.chatgpt_dt_r1 import past_half_lap_prospective as models_api
 
-    _need(day == auxiliary.DAY and ((base_producer == auxiliary.BASE_RUN and cipher_output is not None and
-                            rescore_producer is None and readback_run is None) or
-                            (base_producer is None and cipher_output is None and rescore_producer is not None and
-                             (readback_run is None or readback_run != rescore_producer))), 'FIXED_TRIAL_ARGUMENTS')
+    trial_day = checked_day(day)
+    if day == auxiliary.DAY and base_producer is None and rescore_producer is not None:
+        base_producer = auxiliary.BASE_RUN
+    run_ids = [value for value in (base_producer, rescore_producer, readback_run) if value is not None]
+    valid_ids = all(type(value) is str and archive.RUN.fullmatch(value) for value in run_ids)
+    _need(valid_ids and len(run_ids) == len(set(run_ids)) and base_producer is not None and
+          (day == auxiliary.DAY and base_producer == auxiliary.BASE_RUN or trial_day > checked_day(auxiliary.DAY)) and
+          ((cipher_output is not None and rescore_producer is None and readback_run is None) or
+           (cipher_output is None and rescore_producer is not None)), 'FIXED_TRIAL_ARGUMENTS')
+    _need(trial_day <= now().astimezone(RACE_TIMEZONE).date(), 'FUTURE_DAY')
     repo, root, day, public, revision = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     with TemporaryDirectory(prefix='dt-r1-past-half-lap-', dir=root) as folder:
@@ -173,10 +182,10 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
         client = GitHubEvidenceClient()
         if cipher_output is not None:
             report = freeze(current, repo=work, model_repo=repo, private=owner_private_pem, public=public,
-                destination=cipher_output, client=client, models_api=models_api, now=now)
+                destination=cipher_output, client=client, models_api=models_api, now=now, base_producer=base_producer)
         else:
             report = evaluate(current, repo=work, private=owner_private_pem, producer_run=rescore_producer,
-                client=client, models_api=models_api, now=now, readback_run=readback_run)
+                client=client, models_api=models_api, now=now, readback_run=readback_run, base_producer=base_producer)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -187,9 +196,8 @@ def main(argv=None):
     parser.add_argument('--owner-public-pem', type=Path, required=True)
     parser.add_argument('--day', required=True)
     parser.add_argument('--cipher-output', type=Path)
-    operation = parser.add_mutually_exclusive_group(required=True)
-    operation.add_argument('--base-producer')
-    operation.add_argument('--rescore-producer')
+    parser.add_argument('--base-producer', help='Frozen DT-R1 blind-day run used by both operations')
+    parser.add_argument('--rescore-producer', help='Past half-lap forecast run to read back or score')
     parser.add_argument('--readback-run')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()

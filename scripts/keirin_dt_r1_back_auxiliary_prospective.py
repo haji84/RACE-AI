@@ -29,6 +29,7 @@ COMMON = 30
 MARGIN = timedelta(minutes=15)
 ARMS = ('direct', 'back_auxiliary')
 _BASE_FIELDS = ('source_archive_commit', 'base_forecast_cipher_sha256', 'base_projection_sha256')
+_COHORT_FIELDS = ('day_jst', 'registered_races', 'forecast_races')
 
 
 def _need(ok, reason):
@@ -49,16 +50,21 @@ def _base_pins(report):
         base_projection_sha256=checked_sha(report['projection_sha256']))
 
 
-def _restore_base(current, *, repo, private, client, now):
-    packet, forecasts, report = blind._restore_private_projection(client, BASE_RUN, DAY, private, now)
-    source = blind._frozen_source(repo, DAY, report['source_archive_commit'], current.head)
+def _restore_base(current, *, repo, private, client, now, base_run=BASE_RUN):
+    day = current.day
+    packet, forecasts, report = blind._restore_private_projection(client, base_run, day, private, now)
+    source = blind._frozen_source(repo, day, report['source_archive_commit'], current.head)
     races = sorted(settlement._load_registry(source, private)['registered_race_ids'])
-    _need(len(races) == REGISTERED and len(forecasts) == COMMON and
-          set(source.index['originals']) == set(forecasts), 'FIXED_COHORT')
-    blind._verify_frozen_races(packet, forecasts, report, races, source.index['originals'])
+    originals = source.index['originals']
+    _need(type(report['registered_races']) is int and type(forecasts) is dict and 0 < len(forecasts) <= len(races) and
+          forecasts.keys() <= originals.keys(), 'FIXED_COHORT')
+    if day == DAY:
+        _need(base_run == BASE_RUN and (len(races), len(forecasts)) == (REGISTERED, COMMON) and
+              forecasts.keys() == originals.keys(), 'FIXED_COHORT')
+    blind._verify_frozen_races(packet, forecasts, report, races, originals)
     _need(races == sorted(settlement._load_registry(current, private)['registered_race_ids']) and
           current.index['originals'].keys() <= set(races) and
-          all(current.index['originals'].get(rid) == meta for rid, meta in source.index['originals'].items()),
+          all(current.index['originals'].get(rid) == meta for rid, meta in originals.items()),
           'SOURCE_INDEX_LINEAGE')
     return source, races, forecasts, report
 
@@ -109,20 +115,22 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
 
 def _restore_trial(client, producer_run, private, models_api, now, *, scope=None,
                    saved_state='BACK_AUXILIARY_PROSPECTIVE_CIPHER_SAVED'):
+    scope = _scope(models_api.MODEL_SHA256) if scope is None else scope
+    cohort = {key: scope[key] for key in _COHORT_FIELDS}
     bundle = client.read_run_bundle(producer_run, policy=blind._RESCORE_POLICY)
     producer = bundle['producer']
     readback = origin._bundle(bundle['readback'], role='readback', policy=blind._RESCORE_POLICY)
     report = readback['report']
-    _need(str(readback['run_id']) == producer_run != BASE_RUN and
+    _need(str(readback['run_id']) == producer_run != scope['base_producer_run_id'] and
           report['reader_run_id'] == producer_run and report['reader_code_commit'] == readback['commit'] and
           all(producer[key] == bundle['readback'][key] for key in ('run', 'job')) and
           all(bundle[role]['run'].get('status') == 'completed' and
               bundle[role]['run'].get('conclusion') == 'success' for role in ('producer', 'readback')),
           'PRODUCER_LINEAGE')
-    scope = _scope(models_api.MODEL_SHA256) if scope is None else scope
     _need(all(report[key] == value for key, value in scope.items()) and
           report['state'] == saved_state and
-          report['production_promoted'] is False and report['new_forecasts'] == COMMON and
+          report['production_promoted'] is False and report['new_forecasts'] == cohort['forecast_races'] and
+          all(type(report[key]) is int for key in ('registered_races', 'forecast_races', 'new_forecasts')) and
           all(type(report[key]) is int and report[key] == 0 for key in
               ('target_result_reads', 'provider_source_requests', 'state_writes')), 'PRODUCER_RECEIPT')
     frozen_at = report['forecasts_frozen_at']
@@ -135,13 +143,12 @@ def _restore_trial(client, producer_run, private, models_api, now, *, scope=None
     raw = blind._cipher_member(producer)
     envelope = origin._json_report(raw)
     _need(sha256(raw).hexdigest() == checked_sha(report['forecast_cipher_sha256']) and
-          envelope['day_jst'] == DAY and envelope['observed_at'] == frozen_at, 'PRODUCER_CIPHER')
+          envelope['day_jst'] == cohort['day_jst'] and envelope['observed_at'] == frozen_at, 'PRODUCER_CIPHER')
     private_doc = codec.decrypt_evidence(raw, private)
     base_pins = {key: report[key] for key in _BASE_FIELDS}
     _need(digest(private_doc) == checked_sha(report['packet_sha256']) and
           private_doc == dict(scope, **base_pins, forecasts_frozen_at=frozen_at,
-            arms=private_doc['arms'], safe_report=dict(day_jst=DAY, registered_races=REGISTERED,
-                                                        forecast_races=COMMON)), 'PRIVATE_PACKET')
+            arms=private_doc['arms'], safe_report=cohort), 'PRIVATE_PACKET')
     return private_doc, dict(report, server_witness_at=witnessed.isoformat(), producer_job_id=readback['job_id'],
                              producer_started_at=readback['started_at'].isoformat())
 

@@ -24,3 +24,9 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
   -f mode=dt-r1-official-past-half-lap-rescore -f dossier_day=2026-11-30 \
   -f dt_r1_producer_run=46315654528 -f dt_r1_readback_run=46316983028
 ```
+
+## 後続開催日
+
+当日の公式出走資料を認証した結果非参照DT-R1の実行を、比較予想の生成前に記録する。その実行の登録全件を分母に含め、予想可能と確認済みの全件を比較する。個別予想を保留した枠と、元の実行後に資料が追加された枠も登録分母に残す。同一日に複数の試行があった場合は、最初に締切条件と独立読戻しを満たした組を使う。資格を満たさなかった日は不足理由を記録する。 [継続記録](https://github.com/haji84/RACE-AI/issues/67)
+
+`dt-r1-official-past-half-lap-freeze` の `dt_r1_producer_run` にその日の結果非参照DT-R1の実行IDを指定する。最早締切の15分前までに、`dt-r1-official-past-half-lap-rescore` に先の実行IDを `dt_r1_blind_base_run`、比較予想の実行IDを `dt_r1_producer_run` として指定し、別ランナーで読戻しする。確定着順が保全された後は、同じ二つのIDに `dt_r1_readback_run` を加えて採点する。
