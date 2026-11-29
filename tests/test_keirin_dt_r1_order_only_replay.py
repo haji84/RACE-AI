@@ -117,7 +117,9 @@ class OrderOnlyReplayTests(unittest.TestCase):
             return self._half_lap_variant()
 
         timed = SimpleNamespace(arguments=from_pinned_history)
-        report = self._produce_order_only('order-half-lap', half_lap_history=timed)
+        with patch.object(self.history, 'with_half_lap', create=True, return_value=timed) as prepare:
+            report = self._produce_order_only('order-half-lap', seal_order_half_lap=True)
+        prepare.assert_called_once_with(self.fixture.store)
         pair = self.saved['shared_material']['half_lap_trial']
         self.assertEqual(pair['state'], 'READY')
         self.assertEqual(pair['prior_timed_rider_finish_exposures'], 1)
@@ -173,7 +175,7 @@ class OrderOnlyReplayTests(unittest.TestCase):
                          {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_DEADLINE_RESERVE': 1}})
 
     def test_half_lap_history_initialization_error_preserves_the_base_original(self):
-        with patch.object(self.fixture.api, 'OfficialHistory', side_effect=ValueError('synthetic history failure')):
+        with patch.object(self.history, 'with_half_lap', create=True, side_effect=ValueError('synthetic history failure')):
             report = self._produce_order_only('order-half-lap-no-init', seal_order_half_lap=True)
         self.assertEqual(report['locally_saved_before_t15'], 1)
         self.assertEqual(report['half_lap_trial_counts'],

@@ -401,7 +401,10 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
               'ACTUAL_JST_DAY_CHANGED' if not _same_day(readback_at, store.day) else
               'POST_SAVE_T15_MARGIN' if not _timely(readback_at, cutoff) else None)
     if reason is None and half_lap_trial is not None:
-        half_lap_counts[half_lap_trial.get('reason', 'READY')] += 1
+        trial_state = half_lap_trial.get('reason', 'READY')
+        half_lap_counts[trial_state] += 1
+        if trial_state == 'READY' and half_lap_counts['READY'] == 1 and source_diagnostics is not None:
+            print('DT_R1_ORDER_HALF_LAP_FIRST_PAIR_LOCAL_READBACK', flush=True, file=sys.stderr)
     return dict(entry, state='HOLD' if reason else READY, reason=reason,
         cipher=dict(file=filename, bytes=len(restored), sha256=sha256(restored).hexdigest(),
                     plaintext_sha256=envelope['evidence_plaintext_sha256']), clocks=clocks,
@@ -468,7 +471,7 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
     need(not half_lap_enabled or order_only, 'HALF_LAP_TRIAL_REQUIRES_ORDER_ONLY')
     if half_lap_enabled and half_lap_history is None:
         try:
-            half_lap_history = OfficialHistory(store, owner_private_pem, include_half_lap=True)
+            half_lap_history = official_history.with_half_lap(store)
         except Exception:
             # An unavailable study projection must not discard the ordinary original.
             pass
@@ -856,6 +859,8 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
         archive._cmd(reader, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(reader, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         head = records.fetch_partial_head(reader, with_ancestry=True)
+        if seal_order_half_lap and source_diagnostics is not None:
+            print('DT_R1_ORDER_HALF_LAP_ARCHIVE_READY', flush=True, file=sys.stderr)
         from research.chatgpt_dt_r1.future_batch_retention import read_retained_forecasts, retained_slots
         from research.chatgpt_dt_r1.future_retention_gate import legacy_timely_slots
         from scripts.keirin_dt_r1_future_readback import verify_saved_batch
@@ -879,6 +884,8 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
                              if slot_sha in bases and
                              bases[slot_sha]['manifest']['summary']['reader_run_id'] == dt_producer_run}
             need(bool(shared_inputs), 'ORDER_ONLY_BASELINE_FIRST_ORIGINAL_REQUIRED')
+            if seal_order_half_lap and source_diagnostics is not None:
+                print(f'DT_R1_ORDER_HALF_LAP_BASELINES_VERIFIED {len(shared_inputs)}', flush=True, file=sys.stderr)
         model_sha = shadow_identity(codex=codex, order_only=order_only)['model_sha256']
         provisioned = {slot(day, rid) for rid in store.index['originals']}
         accepted = retained_slots(reader, head, day, model_sha, provisioned,

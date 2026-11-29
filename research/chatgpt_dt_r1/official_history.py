@@ -40,7 +40,7 @@ def _need(ok):
         raise _HistoryHold('DT_R1_OFFICIAL_HISTORY_UNVERIFIED')
 
 
-def _project(store, meta, revision, private_pem, *, include_half_lap=False, include_back=False):
+def _project_authenticated(store, meta, revision, private_pem, *, include_back=False):
     original, replay, final_capture = records._replay_saved_result(
         store, meta, revision, private_pem, strict_archive_reads=True)
     final = replay['official_result']
@@ -74,10 +74,6 @@ def _project(store, meta, revision, private_pem, *, include_half_lap=False, incl
     for place, count in sorted(places.items()):
         _need(place == next_place)
         next_place += count
-    if include_half_lap and isinstance(final_capture, dict):
-        half_laps = verified_half_laps(final_capture.get('raw_result'), final)
-        for result in finishes:
-            result['half_lap_seconds'] = half_laps.get(result['car'])
     starter = dict(race_id=rid, source_at=snapshot['cutoff_source']['captured_at'],
                    riders=[dict(number=car, registration=registration) for car, registration in field.items()])
     riders = _riders(snapshot, starter, rid)
@@ -100,7 +96,21 @@ def _project(store, meta, revision, private_pem, *, include_half_lap=False, incl
         leader = OfficialPhaseFieldAudit().add(raw, final)
         row['official_back_leader_car'] = leader if type(leader) is int and leader in field else None
     row['input_sha256'] = input_digest(row)
-    return row, updated, observed
+    return (row, updated, observed), final_capture, final
+
+
+def _with_half_laps(projection, final_capture, final):
+    if not isinstance(final_capture, dict):
+        return projection
+    half_laps = verified_half_laps(final_capture.get('raw_result'), final)
+    row, updated, observed = projection
+    finishes = [dict(result, half_lap_seconds=half_laps.get(result['car'])) for result in row['result_rows']]
+    return dict(row, result_rows=finishes), updated, observed
+
+
+def _project(store, meta, revision, private_pem, *, include_half_lap=False, include_back=False):
+    projection, capture, final = _project_authenticated(store, meta, revision, private_pem, include_back=include_back)
+    return _with_half_laps(projection, capture, final) if include_half_lap else projection
 
 
 class ArchiveHistoryCache:
@@ -185,6 +195,7 @@ class OfficialHistory:
         self._verified = {}
         self._prefetch_attempted = False
         self._shared_replays = shared_replays
+        self._paired_half_lap = False
 
     def for_day(self, store):
         """Share immutable archive replays across targets without sharing their clocks."""
@@ -193,6 +204,18 @@ class OfficialHistory:
                                    include_half_lap=self._include_half_lap, include_back=self._include_back)
         selected._days = self._days
         selected._verified = self._verified
+        selected._paired_half_lap = self._paired_half_lap
+        return selected
+
+    def with_half_lap(self, store):
+        """Share authenticated results with the timing projection of the same pinned day."""
+        _need(not self._include_half_lap and store.repo == self._repo and store.head == self._head and
+              store.day == self._day.isoformat())
+        selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays,
+                                   include_half_lap=True, include_back=self._include_back)
+        selected._days = self._days
+        selected._verified = self._verified
+        self._paired_half_lap = selected._paired_half_lap = True
         return selected
 
     def _store(self, day):
@@ -202,8 +225,28 @@ class OfficialHistory:
             self._days[day] = selected
         return self._days[day]
 
-    def _cache_key(self, store, original, revision):
-        return self._policy, store.day, original['evidence_sha256'], revision['evidence_sha256']
+    def _cache_key(self, store, original, revision, *, policy=None):
+        return policy or self._policy, store.day, original['evidence_sha256'], revision['evidence_sha256']
+
+    def _load_projection(self, store, original, revision):
+        if not self._paired_half_lap:
+            return _project(store, original, revision, self._private_pem,
+                            include_half_lap=self._include_half_lap, include_back=self._include_back)
+        baseline, capture, final = _project_authenticated(store, original, revision, self._private_pem,
+                                                         include_back=self._include_back)
+        try:
+            timed = _with_half_laps(baseline, capture, final)
+        except Exception:
+            # An optional timing parser failure cannot withhold an authenticated baseline.
+            timed = None
+        if self._include_half_lap:
+            own_projection, other_projection = timed, baseline
+        else:
+            own_projection, other_projection = baseline, timed
+        other_policy = _PROJECTIONS[not self._include_half_lap, self._include_back][0]
+        other_key = self._cache_key(store, original, revision, policy=other_policy)
+        self._verified[other_key] = other_projection
+        return own_projection
 
     def _latest(self, store, original, versions, at):
         # A future correction is invisible at this clock, even if the pinned
@@ -224,15 +267,14 @@ class OfficialHistory:
                     self._verified[key] = shared[shared_key]
                 else:
                     try:
-                        self._verified[key] = _project(store, original, revision, self._private_pem,
-                            include_half_lap=self._include_half_lap, include_back=self._include_back)
+                        self._verified[key] = self._load_projection(store, original, revision)
                     except GitCipherArchiveError:
                         # A failed archive read must not produce a smaller forecast history.
                         raise
                     except (ValueError, KeyError, TypeError, OverflowError):
                         self._verified[key] = None
                     else:
-                        if shared is not None:
+                        if shared is not None and self._verified[key] is not None:
                             shared[shared_key] = self._verified[key]
             _need(self._verified[key] is not None)
             row, updated, observed = self._verified[key]
