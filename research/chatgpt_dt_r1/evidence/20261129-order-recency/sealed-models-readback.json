@@ -1,0 +1,21 @@
+{
+  "envelope_checked": true,
+  "models": {
+    "q4_plus_recent": {
+      "model_sha256": "393181f12c5683c4e30a88effa3b59e3d7cd932bbd3fce0d68bb8bd4e1051817",
+      "sealed_file_sha256": "e0d1687ebe4d78d200e70d6dd6106a3cc1bbe12011c2011375bbb4808e262866",
+      "sealed_model_file": "q4_plus_recent.sealed.json",
+      "sealed_payload_sha256": "e7b7ab1caeefdefc006fe9838c012605493adab2225f2b5900de54a466e48d6d"
+    },
+    "recent_only": {
+      "model_sha256": "3a44197c75895e794fb16ecff835109fc5886232f46e9d4cc4a0c95b2c2349d9",
+      "sealed_file_sha256": "add834e8a49cc78b6226b0cc40a7b85efdede3cdd5a9c6358561e19d07dc7dcb",
+      "sealed_model_file": "recent_only.sealed.json",
+      "sealed_payload_sha256": "18f8e32f8108e795827ee73645eab24c00f046b0934e94566449fe97b5bbcefa"
+    }
+  },
+  "owner_public_key_fingerprint": "1963d13558d115ce261f224b97d385bd09c65a70c91fb23237f91aa9840bb3a1",
+  "private_key_readback_performed": false,
+  "schema": "DT_R1_RESEARCH_VARIANT_SEAL_READBACK_V1",
+  "wrapped_at": "2026-11-29T07:42:47.219751+00:00"
+}

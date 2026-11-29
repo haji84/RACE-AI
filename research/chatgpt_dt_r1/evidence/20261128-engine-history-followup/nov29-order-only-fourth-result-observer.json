@@ -1,0 +1,24 @@
+{
+  "actor_job": "observe-results",
+  "artifact_id": 15300848512,
+  "artifact_zip_sha256": "32601156b11ff4442fbc9e8573882f978fec296ed9de9475910296f55057dc18",
+  "code_commit": "2078ca6b6d2cd746361f880dc094f032db82e1e9",
+  "day_jst": "2026-11-29",
+  "observer_completed_at": "2026-11-29T07:52:42Z",
+  "observer_started_at": "2026-11-29T07:43:19Z",
+  "ordered_result_endpoint_accepted": true,
+  "provider_denied": false,
+  "publication_acks": 0,
+  "published_races": 0,
+  "requested_slot_count": 1,
+  "run": "46239106877",
+  "safe_hold_counts": {
+    "RESULT_PUBLICATION/RESULT_STAGE_VALIDATION_OR_OPERATION_HELD": 1
+  },
+  "schema": "DT_R1_SCOPED_OFFICIAL_RESULT_OBSERVED_V1",
+  "source_lease_finish_failed": false,
+  "source_unavailable": false,
+  "state": "RESULT_OBSERVER_WINDOW_ENDED",
+  "summary_sha256": "04f7b17164da6b1361a2e69a5eb19f1917326f5f85ebbc6f264b55e896eff83c",
+  "ticks": 4
+}

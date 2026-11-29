@@ -64,6 +64,14 @@ server receipt must verify the T−15 cutoff. Use `dt-r1-order-retain` with both
 run IDs to retain accepted encrypted originals. The producer reads only the
 saved official sources and eligible prior results.
 
+New order-only originals can also seal a private trifecta one-point pair from
+the same complete distribution. The first choice is the highest joint triple.
+The research choice takes the highest exacta pair and then the highest joint
+triple with that prefix. The two choices are bound to the same encrypted
+original and checked during settlement replay before an outcome is opened.
+Older originals remain eligible for the ordinary comparison. The research
+comparison uses only the originals that contain the policy evidence.
+
 Use `dt-r1-order-settle` with the JST day and the order-only producer run after
 official results are saved. It authenticates both retained first-slot records
 and replays the same prior history, then opens the official results for

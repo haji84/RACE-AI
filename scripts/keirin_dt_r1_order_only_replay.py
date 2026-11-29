@@ -74,7 +74,7 @@ def _check_feature_bindings(row, entry, rid, day, cutoff, input_at, count):
 
 def replay_order_only(entry, raw, manifest, source, rid, private, trained, client, cache, *,
                       baseline_entry, baseline_manifest, baseline_row,
-                      official_history=None, read_forecast_evidence=None):
+                      official_history=None, read_forecast_evidence=None, prefix_trials=None):
     """Verify both slot bindings and restore the candidate's exact sealed forecast in memory.
 
     The caller authenticates both retained namespaces and independently replays
@@ -133,6 +133,8 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
             source_archive_commit=source.head, source_projection_sha256=digest(official_inputs.source_projection(payload, original)),
             source_original_reference=meta, source_verification=proof,
             input_sha256=row['input_sha256'], history=support)
+        if 'trifecta_prefix_trial' in saved['shared_material']:
+            shared['trifecta_prefix_trial'] = order_only_future_candidate.prefix_trial(saved['forecast'])
         shared_sha = digest(shared)
         _need(shared_sha == entry['bindings']['shared_material_sha256'] == digest(saved['shared_material']),
               'MATERIAL_CHANGED')
@@ -146,4 +148,6 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
             scope=report['scope'] + '_PENDING_INDEPENDENT_READBACK',
             forecast_original_independently_read_back=False, production_promoted=False)
         _need(digest(records.wire(expected)) == digest(saved['forecast']), 'FORECAST_CHANGED')
+        if prefix_trials is not None and 'trifecta_prefix_trial' in shared:
+            prefix_trials[rid] = shared['trifecta_prefix_trial']
         return saved['forecast']

@@ -790,7 +790,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     read_evidence = codec.verified_evidence_reader(private)
     sources, histories, cache = {}, {}, {}
     replay_holds, result_states = Counter(), Counter()
-    replayed = {}
+    replayed, prefix_trials = {}, {}
     for slot_sha, item in selected.items():
         rid = races[slot_sha]
         peer = baseline.get(slot_sha)
@@ -814,7 +814,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
                 read_forecast_evidence=read_evidence)
             trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
                 candidate, client, cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'],
-                baseline_row=rows[rid][0], official_history=histories[source_head], read_forecast_evidence=read_evidence)
+                baseline_row=rows[rid][0], official_history=histories[source_head],
+                read_forecast_evidence=read_evidence, prefix_trials=prefix_trials)
         except (ValueError, TypeError, KeyError, OSError) as error:
             if isinstance(error, SettlementError):
                 reason = error.reason
@@ -844,12 +845,21 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     scores = {name: _fixed_point_hits(list(rows.values()), outcomes, 'ORDER_ONLY_SCORE_DENOMINATOR')
               for name, rows in (('frozen_dt_r1', baseline_forecasts), ('order_only_dt_r1', candidate_forecasts))}
     need(len(selected) == sum(result_states.values()) + sum(replay_holds.values()), 'ORDER_ONLY_REPLAY_DENOMINATOR')
-    return dict(registered_races=len(races), trial_producer_run_id=producer_run,
+    report = dict(registered_races=len(races), trial_producer_run_id=producer_run,
         baseline_model_sha256=shadow.MODEL_SHA, trial_model_sha256=candidate_identity['model_sha256'],
         retained_trial_first_originals=len(selected), retained_frozen_first_originals_for_trial=len(baseline),
         both_replayed=sum(result_states.values()), common_official_scorable=len(outcomes),
         replay_holds=dict(replay_holds), paired_result_states=dict(result_states), paired_one_point=paired,
         metrics=dict(predicted_evaluable=len(outcomes), arms=scores))
+    if prefix_trials:
+        comparable = [(prefix_trials[row['race_id']], row['top3']) for row in outcomes
+                      if row['race_id'] in prefix_trials]
+        report['trifecta_prefix_trial'] = dict(
+            policy=order_only_future_candidate.PREFIX_TRIAL_POLICY,
+            replayed_policy_originals=len(prefix_trials), common_official_scorable=len(comparable),
+            joint_top_hits=sum(trial['joint_best'] == result for trial, result in comparable),
+            exacta_prefix_rule_hits=sum(trial['exacta_first'] == result for trial, result in comparable))
+    return report
 
 
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,

@@ -1,0 +1,63 @@
+{
+  "candidate_first_originals": 14,
+  "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "cohorts": [
+    {
+      "official_scorable": 4,
+      "producer": "46225123304",
+      "protected_aggregate_sha256": "d8ff3d7550b18f4dd2b4e3e15d9c214b327256c8aa6f1a3b781bb2efa5efb7c4",
+      "receipt_sha256": "e8c751d28045db2e3608538fc1ddada379b6cad9a3f31d9a10b127f6ebf96f14",
+      "replayed": 7,
+      "result_archive_commit": "d9b75c28878d5059b0d230d183f5b83489b249cc",
+      "run_id": "46235502860"
+    },
+    {
+      "official_scorable": 1,
+      "producer": "46233283514",
+      "protected_aggregate_sha256": "c8e73cb37dfba20f7ac00c3f4a6972e18a8ec67f05ac4e1dc046c00349f6f089",
+      "receipt_sha256": "830e77e5cf20c506e03d9f63464fcc6b1428b377741d5d1413145f140a670c5c",
+      "replayed": 2,
+      "result_archive_commit": "a7325160ca44ca563a59660cc7e6205694ba5b12",
+      "run_id": "46238487666"
+    }
+  ],
+  "common_official_scorable": 5,
+  "day_jst": "2026-11-29",
+  "first_slot_archive_commit": "a7325160ca44ca563a59660cc7e6205694ba5b12",
+  "formal_three_way_races": 0,
+  "frozen_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "independent_first_slots_verified": 9,
+  "official_result_pending_in_scored_cohorts": 4,
+  "outside_scored_cohorts": 5,
+  "point_counts": {
+    "frozen_dt_r1": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 2,
+        "2": 0,
+        "4": 0,
+        "9": 2
+      }
+    },
+    "order_only_dt_r1": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 2,
+        "2": 0,
+        "4": 1,
+        "9": 1
+      }
+    }
+  },
+  "registered": 54,
+  "schema": "DT_R1_DISJOINT_PROSPECTIVE_POINT_COUNTS_V1",
+  "scored_cohort_originals": 9
+}

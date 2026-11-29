@@ -1,0 +1,493 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "candidates": {
+    "q4_plus_recent": {
+      "duration_seconds": 10.428,
+      "fit": {
+        "cohort": "retrospective_archived_inputs_no_pre_cutoff_attestation",
+        "created_at": "2026-11-29T07:39:30.326201+00:00",
+        "feature_digest_required": true,
+        "feature_mask": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          true,
+          true,
+          true
+        ],
+        "fit_before_day": "2026-05-01",
+        "input_races": 15505,
+        "iterations": 109,
+        "no_top3_label": 0,
+        "objective": 4.93984759788901,
+        "optimizer_converged": true,
+        "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+        "ridge": 0.01,
+        "training_fingerprint": "2def039d007520e0720de3fde5c68d139a1ee5334912197e990f2fda05198d4a",
+        "training_first_day": "2025-10-01",
+        "training_last_day": "2026-04-30",
+        "training_races": 15505,
+        "use_pairs": true
+      },
+      "model_file_sha256": "c313a899f31ed8fe0f7a572ba10c8a6bb548ea7deac55bda90a52908e0c51200",
+      "model_sha256": "393181f12c5683c4e30a88effa3b59e3d7cd932bbd3fce0d68bb8bd4e1051817"
+    },
+    "recent_only": {
+      "duration_seconds": 5.874,
+      "fit": {
+        "cohort": "retrospective_archived_inputs_no_pre_cutoff_attestation",
+        "created_at": "2026-11-29T07:39:36.200567+00:00",
+        "feature_digest_required": true,
+        "feature_mask": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          true,
+          true,
+          true
+        ],
+        "fit_before_day": "2026-05-01",
+        "input_races": 8969,
+        "iterations": 97,
+        "no_top3_label": 0,
+        "objective": 4.940427682942217,
+        "optimizer_converged": true,
+        "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+        "ridge": 0.01,
+        "training_fingerprint": "d0ee2959954a88b35742f15b7426f7fb4be56a69248c7c4b5e65f77183e8fc69",
+        "training_first_day": "2026-01-01",
+        "training_last_day": "2026-04-30",
+        "training_races": 8969,
+        "use_pairs": true
+      },
+      "model_file_sha256": "c083abb2b5ad1c408449341e3d74d81bcb539b9798a882f338532d3c769e7a40",
+      "model_sha256": "3a44197c75895e794fb16ecff835109fc5886232f46e9d4cc4a0c95b2c2349d9"
+    }
+  },
+  "code_sha256": "ba2ac05130ffe465072404e6e82bf5c30a0316431dc44473a5b946204477d636",
+  "cohort": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "coverage": {
+    "common": 2292,
+    "registered": 2312,
+    "result_held": 20,
+    "with_published_order": 2051
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 44.316,
+  "evaluation": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "history_days": 7,
+  "metrics": {
+    "fixed_106": {
+      "hits": {
+        "ex1": 522,
+        "ex2": 843,
+        "tri1": 268,
+        "tri2": 433,
+        "tri4": 637
+      },
+      "n": 2292,
+      "proper": {
+        "ex_brier": 0.8825545800022141,
+        "ex_log_loss": 2.8027958622728706,
+        "tri_brier": 0.960187916610838,
+        "tri_log_loss": 4.201533991606498
+      }
+    },
+    "q4_plus_recent": {
+      "hits": {
+        "ex1": 529,
+        "ex2": 851,
+        "tri1": 264,
+        "tri2": 431,
+        "tri4": 647
+      },
+      "n": 2292,
+      "proper": {
+        "ex_brier": 0.8827119876328458,
+        "ex_log_loss": 2.8003678534233916,
+        "tri_brier": 0.9599982721038538,
+        "tri_log_loss": 4.197778341354559
+      }
+    },
+    "recent_only": {
+      "hits": {
+        "ex1": 530,
+        "ex2": 854,
+        "tri1": 265,
+        "tri2": 423,
+        "tri4": 642
+      },
+      "n": 2292,
+      "proper": {
+        "ex_brier": 0.8834079265583188,
+        "ex_log_loss": 2.803520948972999,
+        "tri_brier": 0.9601471484279639,
+        "tri_log_loss": 4.2014873128435895
+      }
+    }
+  },
+  "paired_differences": {
+    "q4_plus_recent": {
+      "ex1": {
+        "ci95": [
+          -0.0017025852207732783,
+          0.007700297687385116
+        ],
+        "delta": 0.0030541012216404886
+      },
+      "ex2": {
+        "ci95": [
+          -0.0026432009288184163,
+          0.009356928190011063
+        ],
+        "delta": 0.0034904013961605585
+      },
+      "ex_brier": {
+        "ci95": [
+          -0.0006326766265894724,
+          0.0009058946084848998
+        ],
+        "delta": 0.00015740763063155322
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -0.006705951304633743,
+          0.0018889516497803123
+        ],
+        "delta": -0.0024280088494791057
+      },
+      "tri1": {
+        "ci95": [
+          -0.006290231820545831,
+          0.0030332257714340404
+        ],
+        "delta": -0.0017452006980802793
+      },
+      "tri2": {
+        "ci95": [
+          -0.00613537365089976,
+          0.003963099218517576
+        ],
+        "delta": -0.0008726003490401396
+      },
+      "tri4": {
+        "ci95": [
+          -0.003033126570670971,
+          0.011363636363636364
+        ],
+        "delta": 0.004363001745200698
+      },
+      "tri_brier": {
+        "ci95": [
+          -0.0004953285139835227,
+          0.00011148000824414324
+        ],
+        "delta": -0.00018964450698407277
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -0.008321626289274431,
+          0.0006688711186378528
+        ],
+        "delta": -0.0037556502519395436
+      }
+    },
+    "recent_only": {
+      "ex1": {
+        "ci95": [
+          -0.0025896954658885057,
+          0.009190674041159332
+        ],
+        "delta": 0.0034904013961605585
+      },
+      "ex2": {
+        "ci95": [
+          -0.004305290334208688,
+          0.013141291542376539
+        ],
+        "delta": 0.004799301919720768
+      },
+      "ex_brier": {
+        "ci95": [
+          -0.00044911257479401045,
+          0.002084554585450406
+        ],
+        "delta": 0.0008533465561048782
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -0.006458441496229894,
+          0.007815603013519542
+        ],
+        "delta": 0.0007250867001290151
+      },
+      "tri1": {
+        "ci95": [
+          -0.007353579452614379,
+          0.004776794878707982
+        ],
+        "delta": -0.0013089005235602095
+      },
+      "tri2": {
+        "ci95": [
+          -0.010503627475610669,
+          0.001361394706580252
+        ],
+        "delta": -0.004363001745200698
+      },
+      "tri4": {
+        "ci95": [
+          -0.0048658072987576755,
+          0.009217226234554001
+        ],
+        "delta": 0.002181500872600349
+      },
+      "tri_brier": {
+        "ci95": [
+          -0.0005435558704638026,
+          0.00045003969961167426
+        ],
+        "delta": -4.076818287443348e-05
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -0.007456997663428101,
+          0.007236397666119543
+        ],
+        "delta": -4.667876290920403e-05
+      }
+    }
+  },
+  "passed": {
+    "q4_plus_recent": false,
+    "recent_only": false
+  },
+  "pre_cutoff_authenticated": false,
+  "preregistered_issue_comment": 7244060730,
+  "production_promoted": false,
+  "q4_fingerprint": "76449c97a4c378d15434d2e36c23d505c77466110df654d75cce9e952c3c8078",
+  "q4_period": [
+    "2025-10-01",
+    "2025-12-31"
+  ],
+  "recent_period": [
+    "2026-01-01",
+    "2026-04-30"
+  ],
+  "schema": "DT_R1_FIXED_106_RECENT_ARCHIVE_V1",
+  "selected_for_prospective_research": null,
+  "training_q4": {
+    "labeled": 6536,
+    "registered": 6589,
+    "with_published_order": 5904
+  },
+  "training_recent": {
+    "labeled": 8969,
+    "registered": 9078,
+    "with_published_order": 8121
+  }
+}

@@ -345,12 +345,14 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
     else:
         feature_row = dict(row, features=row['features'].tolist(), feature_names=list(row['feature_names']))
         if order_only:
+            from research.chatgpt_dt_r1 import order_only_future_candidate
             need(codex_peer is not None and parse_clock(baseline_input_at) <= parse_clock(input_at), 'ORDER_ONLY_SOURCE_CLOCK')
             frozen = dict(schema=ORDER_ONLY_MATERIAL_SCHEMA, **codex_peer,
                 baseline_input_at=baseline_input_at, source_archive_commit=store.head,
                 source_projection_sha256=digest(official_inputs.source_projection(payload, original)),
                 source_original_reference=store.index['originals'][row['race_id']], source_verification=proof,
-                input_sha256=row['input_sha256'], history=row['history_evidence']['official_support'])
+                input_sha256=row['input_sha256'], history=row['history_evidence']['official_support'],
+                trifecta_prefix_trial=order_only_future_candidate.prefix_trial(forecast))
         else:
             frozen = _shared_material(row, payload, original, store, proof, control=control, back_study=back_study)
     shared = frozen if personal_study is None else dict(schema=PERSONAL_STUDY_MATERIAL_SCHEMA,

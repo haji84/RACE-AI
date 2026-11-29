@@ -1,0 +1,54 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "code_sha256": "1ca41da00ccf04a9c1724f7f41c50912c2e25b6dbb8a816e919cad8a6722d6a4",
+  "cohort": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30,
+    "with_published_order": 2021
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "differences": {
+    "selected_different_triple": 180
+  },
+  "elapsed_seconds": 12.294,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "exacta_selection_identical": true,
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "gate_passed": true,
+  "history_days": 7,
+  "paired_difference": {
+    "tri1": {
+      "ci95": [
+        -0.00043980717682764027,
+        0.007191416135236358
+      ],
+      "delta": 0.0035650623885918
+    }
+  },
+  "paired_hit_changes": {
+    "gained_hit": 13,
+    "lost_hit": 5
+  },
+  "pre_cutoff_authenticated": false,
+  "preregistered_issue_comment": 7244060730,
+  "probabilities_identical": true,
+  "production_promoted": false,
+  "schema": "DT_R1_FIXED_106_TRIFECTA_PREFIX_RULE_V1",
+  "scores": {
+    "best_exacta_then_conditional_third": {
+      "ex1": 511,
+      "n": 2244,
+      "tri1": 224
+    },
+    "joint_top_triple": {
+      "ex1": 511,
+      "n": 2244,
+      "tri1": 216
+    }
+  }
+}
