@@ -4,6 +4,8 @@
 
 ## 11月29日の締切前検証の再開地点
 
+18:57 JST、別の3原本の上がり半周比較 `46248964995` は、半周側の計算より前に入力・資料の再現で3件保留。同じ版の通常採点ではその3原本を再現済み。入力の照合理由を既存の固定カテゴリで集計する。新規三連単1点規則の残り3枠は締切を過ぎ、公式監視 `46249900142` を開始した。 [半周比較の保留集計](evidence/20261129-order-half-lap-gap/nov29-alternative-protected-input-replay-hold.json) · [残り3枠の公式監視](https://github.com/haji84/RACE-AI/actions/runs/46249900142)
+
 18:46 JST、第4対象の半周診断 `46248543761` の再現差2件は、候補順位と付帯情報が一致する1×10⁻¹²以下の数値差だった。既存の完全一致条件で保留。続いて、直前の公式着順照合で全3原本が完全再現できた三連単1点規則の初回バッチ `46240980432` を対象とし、半周6列の保護比較 `46248964995` を同じ固定コードで開始した。 [診断の固定集計](evidence/20261129-order-half-lap-gap/nov29-protected-study-replay-diagnostic.json) · [半周の保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248964995)
 
 18:41 JST、三連単1点規則の二つ目の保護採点 `46247696571` を確認。二つの実行で、同じ固定索引 `f43cadbc88238008dcaef27c56731869dac15e30` の初回原本5件を完全再現した。公式通常着順が揃った共通2件の三連単1点は両方式1/2件。3件の結果は未保存。第4対象の上がり半周は、同じmain `7e1de0da9183136701b70d46080eff766fa57bee` の分類付き保護実行 `46248543761` を開始した。 [共通2件の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-two-policy-official-score.json) · [続く保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248543761)
