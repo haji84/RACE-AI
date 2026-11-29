@@ -66,8 +66,15 @@ class FutureSettlementTests(unittest.TestCase):
             order_of_replay.append((args[1], 'result'))
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
-        def score(opt_in):
+        def score(opt_in, *, frozen_mismatch=False):
             order_of_replay.clear()
+
+            def frozen_with_diagnostic(*args, **kwargs):
+                if frozen_mismatch and args[4] == RACES[2]:
+                    order_of_replay.append((args[4], 'frozen'))
+                    raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED', 'MARKET_ORDER_CHANGED')
+                return frozen_replay(*args, **kwargs)
+
             with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
                   patch.object(settle.batch_retention, 'read_retained_forecasts',
                                side_effect=(candidate_slots, frozen_slots)),
@@ -75,7 +82,7 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(settle, 'OfficialHistory'), patch.object(settle, '_prefetch_result_ciphers'),
                   patch.object(order_only_future_candidate, 'load_frozen'),
                   patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
-                  patch.object(settle, '_forecast_from_original', side_effect=frozen_replay),
+                  patch.object(settle, '_forecast_from_original', side_effect=frozen_with_diagnostic),
                   patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
                   patch.object(settle, '_result_row', side_effect=result)):
                 return settle._score_order_only_day(None, current, b'private', None, None, None,
@@ -104,6 +111,12 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertEqual((timing_report['backed_originals'], timing_report['replayed_pairs'],
                           timing_report['common_official_scorable']), (2, 1, 1))
         self.assertEqual(timing_report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1})
+
+        frozen_hold = score(False, frozen_mismatch=True)
+        self.assertEqual(order_of_replay, [*expected[:5], *expected[6:]])
+        self.assertEqual(frozen_hold['replay_holds'], {'FROZEN_FORECAST_REPLAY_CHANGED': 1})
+        self.assertEqual(frozen_hold['forecast_replay_diagnostics'], {'MARKET_ORDER_CHANGED': 1})
+        self.assertEqual(frozen_hold['common_official_scorable'], 2)
 
     def test_order_half_lap_flag_requires_day_and_existing_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']

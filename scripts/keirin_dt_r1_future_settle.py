@@ -874,6 +874,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         except (ValueError, TypeError, KeyError, OSError) as error:
             if isinstance(error, SettlementError):
                 reason = error.reason
+                if reason == 'FROZEN_FORECAST_REPLAY_CHANGED' and error.diagnostic is not None:
+                    forecast_diagnostics[error.diagnostic] += 1
             elif isinstance(error, OrderOnlyReplayError):
                 reason = str(error)
                 if error.diagnostic is not None:
