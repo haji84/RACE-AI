@@ -224,6 +224,10 @@ GitHubの初回CIでは、テストをディレクトリから検出する入口
 
 再学習なしの独立再採点で、対象件数、固定点数の的中、両券種のLog Loss・Brierと日単位区間が一致した。事前登録のGitHub更新時刻は13:01:19 JST、固定した両モデルの作成時刻は13:03:12・13:03:16 JST。 [事前登録の記録](https://github.com/haji84/RACE-AI/issues/67#issuecomment-7244060730)
 
+11月29日、凍結DT-R1の保全済みバッチ `46170584446` を対照に選び、候補7件の初回原本を独立読戻しとT−15の条件で保全した。最も遅いサーバー証跡は13:44:06 JST、最早締切は14:25 JST。候補は凍結版と同じ資料・同じ履歴時点で作成し、既存の凍結DT-R1・Codex独自の原本ツリーの一致を確認した。採点対象は双方を完全再現でき、公式着順を照合した枠。 [締切前の固定証跡](nov29-order-only-first-retention.json) · [保全実行](https://github.com/haji84/RACE-AI/actions/runs/46226126667)
+
+結果公表前の保護実行で、両モデルの原本7件を完全再現した。入力または予想の再現保留は0件。照合した索引では候補の対象の公式着順は全7件が未保存。ジョブの実行時間は8分32秒で、未公表時の保留状態と件数を出力した。 [復元の固定集計](nov29-first-prospective-replay-preflight.json) · [保護実行](https://github.com/haji84/RACE-AI/actions/runs/46226408856)
+
 ## 公開画面と正式未来の入力差
 
 22:24 JSTの公開配信を読み戻した。DT-R1の公開予想78件に対し、公開結果ファイルは71件。うち出走表と結び付いた2媒体一致の結果は68件、確認保留2件、未確定1件。画面と同じ出走車番・締切・取得時刻の条件を当てると、締切前保存A・Bはそれぞれ11/43、DT-R1の当日照合は13/68。DT-R1の当日照合には締切後に掲載・再計算した公開候補も含まれる。正式原本の成績は同資料の保護採点で確認した。[公開結果](https://github.com/haji84/RACE-AI/blob/eb99e6e7e2261001c0899cd243d50fa41433314c/results/2026-11-28.json) · [照合用の出走表](https://github.com/haji84/RACE-AI/blob/c27a9494818a42bf94a5ffec244eec7d17aec1ba/rosters/2026-11-28.json) · [A/B公開予想](https://github.com/haji84/RACE-AI/blob/fe5bb2cdf3f77bc3a5a64123f06a88637d035318/forecasts/2026-11-28.json)
