@@ -39,6 +39,7 @@ class FutureSettlementTests(unittest.TestCase):
         candidate_slots = {slot: entry for slot in slots}
         frozen_slots = dict(candidate_slots)
         order_of_replay = []
+        timed_history = object()
 
         def frozen_replay(*args, **kwargs):
             rid = args[4]
@@ -56,6 +57,7 @@ class FutureSettlementTests(unittest.TestCase):
                 kwargs['prefix_trials'][rid] = dict(policy='dt-r1-best-exacta-then-third-v1',
                     joint_best=[1, 2, 3], exacta_first=[1, 3, 2])
             if 'half_lap_trials' in kwargs:
+                self.assertIs(kwargs['half_lap_history'], timed_history)
                 order_of_replay.append((rid, 'after-the-fact study'))
                 kwargs['half_lap_trials'][rid] = (dict(
                     forecast=forecast(rid), features_changed=False, prior_timed_race_exposures=0,
@@ -68,8 +70,18 @@ class FutureSettlementTests(unittest.TestCase):
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
         def score(opt_in, *, frozen_mismatch=None, diagnose_order_numerics=False,
-                  prospective_order_half_lap=False):
+                  prospective_order_half_lap=False, half_lap_init_fails=False):
             order_of_replay.clear()
+
+            def with_half_lap(store):
+                self.assertIs(store, source)
+                order_of_replay.append(('history', 'optional view'))
+                if half_lap_init_fails:
+                    raise ValueError('fixture optional view failed')
+                return timed_history
+
+            history = Mock()
+            history.with_half_lap.side_effect = with_half_lap
 
             def frozen_with_diagnostic(*args, **kwargs):
                 if frozen_mismatch and args[4] == RACES[2]:
@@ -81,16 +93,23 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(settle.batch_retention, 'read_retained_forecasts',
                                side_effect=(candidate_slots, frozen_slots)),
                   patch.object(settle.records, 'RecordStore', return_value=source),
-                  patch.object(settle, 'OfficialHistory'), patch.object(settle, '_prefetch_result_ciphers'),
+                  patch.object(settle, 'OfficialHistory', return_value=history) as create_history,
+                  patch.object(settle, '_prefetch_result_ciphers'),
                   patch.object(order_only_future_candidate, 'load_frozen'),
                   patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
                   patch.object(settle, '_forecast_from_original', side_effect=frozen_with_diagnostic),
                   patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
                   patch.object(settle, '_result_row', side_effect=result)):
-                return settle._score_order_only_day(None, current, b'private', None, None, None,
+                report = settle._score_order_only_day(None, current, b'private', None, None, None,
                     lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in,
                     diagnose_order_numerics=diagnose_order_numerics,
                     prospective_order_half_lap=prospective_order_half_lap)
+            create_history.assert_called_once_with(source, b'private')
+            if opt_in or prospective_order_half_lap:
+                history.with_half_lap.assert_called_once_with(source)
+            else:
+                history.with_half_lap.assert_not_called()
+            return report
 
         expected = [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
                     (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
@@ -108,13 +127,21 @@ class FutureSettlementTests(unittest.TestCase):
             common_official_scorable=1, joint_top_hits=1, exacta_prefix_rule_hits=0))
         self.assertNotIn('exacta_first', json.dumps(report))
         timed = score(True)
-        self.assertEqual(order_of_replay, [*expected[:2], (RACES[0], 'after-the-fact study'),
+        self.assertEqual(order_of_replay, [('history', 'optional view'), *expected[:2],
+            (RACES[0], 'after-the-fact study'),
             *expected[2:4], (RACES[1], 'after-the-fact study'), *expected[4:]])
         timing_report = timed.pop('order_half_lap_study')
         self.assertEqual(timed, report)
         self.assertEqual((timing_report['backed_originals'], timing_report['replayed_pairs'],
                           timing_report['common_official_scorable']), (2, 1, 1))
         self.assertEqual(timing_report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1})
+
+        init_failed = score(True, half_lap_init_fails=True)
+        self.assertEqual(order_of_replay, [('history', 'optional view'), *expected])
+        failed_timing_report = init_failed.pop('order_half_lap_study')
+        self.assertEqual(init_failed, report)
+        self.assertEqual(failed_timing_report['replayed_pairs'], 0)
+        self.assertEqual(failed_timing_report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 2})
 
         frozen_mismatches = (
             ('FROZEN_FORECAST_REPLAY_CHANGED', 'MARKET_ORDER_CHANGED'),
@@ -137,7 +164,8 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertNotIn('trifecta_prefix_trial', diagnosis)
 
         prospective = score(False, prospective_order_half_lap=True)
-        self.assertEqual(order_of_replay, [*expected[:2], (RACES[0], 'after-the-fact study'),
+        self.assertEqual(order_of_replay, [('history', 'optional view'), *expected[:2],
+            (RACES[0], 'after-the-fact study'),
             *expected[2:4], (RACES[1], 'after-the-fact study'), *expected[4:]])
         report = prospective['order_half_lap_study']
         self.assertEqual(report['scope'], 'PROSPECTIVELY_SEALED_ORDER_ONLY_OFFICIAL_HALF_LAP')
