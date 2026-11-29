@@ -228,6 +228,10 @@ GitHubの初回CIでは、テストをディレクトリから検出する入口
 
 結果公表前の保護実行で、両モデルの原本7件を完全再現した。入力または予想の再現保留は0件。照合した索引では候補の対象の公式着順は全7件が未保存。ジョブの実行時間は8分32秒で、未公表時の保留状態と件数を出力した。 [復元の固定集計](nov29-first-prospective-replay-preflight.json) · [保護実行](https://github.com/haji84/RACE-AI/actions/runs/46226408856)
 
+事前に別の凍結バッチ `46162009617` を選び、候補3件を追加で独立読戻し・保全した。最も遅いサーバー証跡14:15:33 JST、対象締切16:42〜17:08 JST。追加後の候補の初回原本は10件で、先の7件と元2モデルの原本は照合して維持した。 [第2対象の固定集計](nov29-order-only-second-retention.json) · [第2対象の保全](https://github.com/haji84/RACE-AI/actions/runs/46228395819)
+
+最初の公式着順が届いた後、元の両モデルの締切前原本を全7件再現し、共通1件を採点した。三連単1点は各0/1、二車単1点は各1/1、三連単4点は役割欠損の候補1/1、凍結版0/1。未保存の公式結果は6件で原本の分母に保持した。固定結果索引は `192987912918f8a2762d194a6eda1bca45f5c1c8`、保護採点は6分45秒。1点差の探索的95%区間は両券種で−83.4〜+83.4ポイント。実レースでの優位性の判断には追加の同条件結果が必要。 [公式着順の暗号文照合](nov29-order-only-first-official-result-readback.json) · [前向き採点の固定集計](nov29-order-only-first-live-score.json) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46230265954)
+
 ## 公開画面と正式未来の入力差
 
 22:24 JSTの公開配信を読み戻した。DT-R1の公開予想78件に対し、公開結果ファイルは71件。うち出走表と結び付いた2媒体一致の結果は68件、確認保留2件、未確定1件。画面と同じ出走車番・締切・取得時刻の条件を当てると、締切前保存A・Bはそれぞれ11/43、DT-R1の当日照合は13/68。DT-R1の当日照合には締切後に掲載・再計算した公開候補も含まれる。正式原本の成績は同資料の保護採点で確認した。[公開結果](https://github.com/haji84/RACE-AI/blob/eb99e6e7e2261001c0899cd243d50fa41433314c/results/2026-11-28.json) · [照合用の出走表](https://github.com/haji84/RACE-AI/blob/c27a9494818a42bf94a5ffec244eec7d17aec1ba/rosters/2026-11-28.json) · [A/B公開予想](https://github.com/haji84/RACE-AI/blob/fe5bb2cdf3f77bc3a5a64123f06a88637d035318/forecasts/2026-11-28.json)
