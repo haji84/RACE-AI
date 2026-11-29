@@ -486,5 +486,130 @@
     "future_adoption": "pre-cutoff paired prospective forecasts and existing production acceptance"
   },
   "observed_at_jst": "2026-11-29T20:33:49.384209+09:00",
+  "parallel_date_results_and_recording_free_replay": {
+    "archive_restart_interval_seconds": 60,
+    "automatic_model_admissions": 0,
+    "automatic_next_launch_observed": true,
+    "clips_per_replay_batch": 2,
+    "concurrent_archive_writes": {
+      "RESULT_OBSERVED": 12,
+      "VERIFIED_BOARD": 2
+    },
+    "earlier_bounded_pilot": {
+      "duration_ms": 71808,
+      "numeric_samples": 16,
+      "overlapping_result_days_saved": 13,
+      "race_id": "20240101-24-02",
+      "receipt_sha256": "1c58dc9df97dcdc74b559cd79e44b2ffcb57924357564bfe44c9f4b7c0ebe3a3"
+    },
+    "existing_receipts_skipped": 9,
+    "independent_runtime_verification": true,
+    "installed_configuration_sha256": {
+      "history": "6fc6646432bc66102fee49792490df4b3b2da87c608f4f30674635e239cee010",
+      "replay": "334163f2281bfc3f4652ed0e113c6474e8f2ab37745d22302747b347846eb244"
+    },
+    "mac_readback_sha256": "fcafea4e4bc843ee0b8151a679ee2dd0a0f9107b3435162be262a1d9da46bf4e",
+    "new_private_replay_receipts": [
+      {
+        "duration_ms": 71338,
+        "example_overlaps": [
+          {
+            "at_utc": "2026-11-29T12:56:15.931877+00:00",
+            "id": "20240106-61-04",
+            "receipt_sha256": "4d78eb206120e6135fc83a08688561ea74a00f35192b3eb71a3b8d409677f55c",
+            "state": "RESULT_OBSERVED"
+          },
+          {
+            "at_utc": "2026-11-29T12:56:22.261068+00:00",
+            "id": "20240106-61-05",
+            "receipt_sha256": "66f8045b5624be9de2d11f73f6826fbd5e8cb8615992214159ac0ed62cd2d026",
+            "state": "RESULT_OBSERVED"
+          }
+        ],
+        "first_point_ms": 34684,
+        "last_point_ms": 70944,
+        "overlapping_counts": {
+          "RESULT_OBSERVED": 11
+        },
+        "played_from_utc": "2026-11-29T12:55:14.529066+00:00",
+        "points": 4,
+        "race_id": "20240101-24-07",
+        "reason": null,
+        "receipt_at_utc": "2026-11-29T12:56:50.589522+00:00",
+        "receipt_sha256": "cd0aca9e83ab86cbd2f2106418c4a551a2d0e5f816825b8ac4e273299675d8a0",
+        "source_url": "https://www.winticket.jp/keirin/utsunomiya/raceresult/2024010124/1/7",
+        "status": "NEEDS_INDEPENDENT_REVIEW",
+        "unverified_samples": 12
+      },
+      {
+        "duration_ms": 65066,
+        "example_overlaps": [
+          {
+            "at_utc": "2026-11-29T12:58:03.494469+00:00",
+            "id": "2024-09-10",
+            "receipt_sha256": "27148edf0eb919fd715d613f468bbaf780e863689169634ed36fe6ea1c6f559e",
+            "state": "VERIFIED_BOARD"
+          },
+          {
+            "at_utc": "2026-11-29T12:57:53.567577+00:00",
+            "id": "2024-09-09",
+            "receipt_sha256": "f5f498ba597ae60059115791a1bbc38af021c763646d06a3a8fc052f91151ab3",
+            "state": "VERIFIED_BOARD"
+          }
+        ],
+        "first_point_ms": 1438,
+        "last_point_ms": 64682,
+        "overlapping_counts": {
+          "VERIFIED_BOARD": 2
+        },
+        "played_from_utc": "2026-11-29T12:56:52.306299+00:00",
+        "points": 11,
+        "race_id": "20240101-24-08",
+        "reason": null,
+        "receipt_at_utc": "2026-11-29T12:58:12.036304+00:00",
+        "receipt_sha256": "b2f7ed58e6d224956c24ecf2a6f915ea6b0540e3aa97d9a838509883160221b4",
+        "source_url": "https://www.winticket.jp/keirin/utsunomiya/raceresult/2024010124/1/8",
+        "status": "NEEDS_INDEPENDENT_REVIEW",
+        "unverified_samples": 5
+      }
+    ],
+    "observed_blockers_and_recovery": [
+      "A replay worker stalled during Chrome teardown. The numeric receipt is now committed before teardown and each worker has a bounded lifetime.",
+      "Unverified media-clock samples are excluded. The saved receipt records its actual time window and skipped samples."
+    ],
+    "ordinary_playback_local_protection_preserved": true,
+    "real_scheduled_batch": {
+      "already_processed": 9,
+      "analyzed": 2,
+      "attempted": 2,
+      "queued": 19661,
+      "races": [
+        {
+          "numeric_samples": 4,
+          "race_id": "20240101-24-07",
+          "status": "NEEDS_INDEPENDENT_REVIEW"
+        },
+        {
+          "numeric_samples": 11,
+          "race_id": "20240101-24-08",
+          "status": "NEEDS_INDEPENDENT_REVIEW"
+        }
+      ],
+      "remaining": 19650,
+      "source_refused": 0,
+      "status": "IN_PROGRESS",
+      "unavailable": 0
+    },
+    "replay_qualification": "verified playback moments only; rider and phase labels await separate review",
+    "replay_restart_interval_seconds": 30,
+    "runtime_code": {
+      "archive_and_results": "3bd30c4599da5cf6b8fb39aef54704b250c4c4c6",
+      "replay": "71e0d555832bee48a46db28364b56295e1d596cf"
+    },
+    "shared_provider_refusal_gate": true,
+    "source_media_saved": false,
+    "unavailable_previous_attempts_preserved": 4,
+    "verified_at_jst": "2026-11-29T21:58:47.019101+09:00"
+  },
   "schema": "RACE_AI_KEIRIN_PAST_RACE_HISTORY_MAC_EVIDENCE_V1"
 }
