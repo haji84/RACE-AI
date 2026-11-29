@@ -328,7 +328,8 @@ jobs:
          inputs.mode == 'codex-shadow' || inputs.mode == 'codex-readback' || inputs.mode == 'codex-retain' ||
          inputs.mode == 'codex-settle')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Full exact replay finishes authenticating the original batch before reading results.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'dt-r1-exact-settle' && 22 || 15 }}
     permissions:
       contents: write
       actions: read

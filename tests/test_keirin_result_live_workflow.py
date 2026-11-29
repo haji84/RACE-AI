@@ -13,6 +13,20 @@ class LiveWorkflowTests(unittest.TestCase):
 
     def job(self): return self.text().split('  observe-results:\n',1)[1].split('  publish-rider-dossiers:\n',1)[0]
 
+    def test_exact_manual_settlement_has_its_own_bounded_time(self):
+        expression = self.job().split('    timeout-minutes: ', 1)[1].splitlines()[0]
+        self.assertTrue(expression.startswith('${{ ') and expression.endswith(' }}'))
+        expression = expression[4:-3].replace('&&', ' and ').replace('||', ' or ')
+        for event, mode, limit in (
+            ('workflow_dispatch', 'dt-r1-exact-settle', 22),
+            ('workflow_dispatch', 'dt-r1-settle', 15),
+            ('workflow_dispatch', 'dt-r1-shadow', 15),
+            ('schedule', 'dt-r1-exact-settle', 15),
+        ):
+            with self.subTest(event=event, mode=mode):
+                context = dict(github=NS(event_name=event), inputs=NS(mode=mode))
+                self.assertEqual(eval(expression, {'__builtins__': {}}, context), limit)
+
     def test_observer_runs_independently_of_forecast_capture_with_same_permissions(self):
         block = self.job()
         self.assertNotIn('github-only-owner-capture', block)
