@@ -1,0 +1,115 @@
+{
+  "continuation_against": {
+    "fixed_106": false,
+    "pooled_free_107": false
+  },
+  "freeze_sha256": "b39d94cb07e2774206c26b11635efdb4e6cd6347af8daf1acc441e51eb1ddfcd",
+  "hits": {
+    "fixed_106": {
+      "ex1": 522,
+      "n": 2292,
+      "tri1": 268,
+      "winner1": 1071
+    },
+    "pooled_free_107": {
+      "ex1": 522,
+      "n": 2292,
+      "tri1": 266,
+      "winner1": 1069
+    },
+    "pooled_role_107": {
+      "ex1": 527,
+      "n": 2292,
+      "tri1": 269,
+      "winner1": 1068
+    }
+  },
+  "independently_verified_model_files": true,
+  "passed": false,
+  "pre_cutoff_authenticated": false,
+  "production_promoted": false,
+  "result_held": 20,
+  "role_conditioned_differences": {
+    "fixed_106": {
+      "ex_log_loss": -6.650366870708524e-05,
+      "first": -0.00013614441553855272,
+      "second_given_first": 6.964074683191157e-05,
+      "third_given_first_two": 0.0008482030943928187,
+      "tri_log_loss": 0.0007816994256861776
+    },
+    "pooled_free_107": {
+      "ex_log_loss": 0.00021598991830007463,
+      "first": 4.715781390296492e-05,
+      "second_given_first": 0.00016883210439733176,
+      "third_given_first_two": -0.00013796604668470103,
+      "tri_log_loss": 7.802387161515156e-05
+    }
+  },
+  "schema": "DT_R1_ARCHIVE_POOLED_ROLE_FORM_INDEPENDENT_SCORE_V1",
+  "scoring_races": 2292,
+  "stage_log_losses": {
+    "fixed_106": {
+      "ex_log_loss": 2.8027958622728706,
+      "first": 1.415461922519305,
+      "second_given_first": 1.3873339397535653,
+      "third_given_first_two": 1.3987381293336278,
+      "tri_log_loss": 4.201533991606498
+    },
+    "pooled_free_107": {
+      "ex_log_loss": 2.8025133686858634,
+      "first": 1.4152786202898635,
+      "second_given_first": 1.387234748396,
+      "third_given_first_two": 1.3997242984747054,
+      "tri_log_loss": 4.202237667160569
+    },
+    "pooled_role_107": {
+      "ex_log_loss": 2.8027293586041635,
+      "first": 1.4153257781037665,
+      "second_given_first": 1.3874035805003972,
+      "third_given_first_two": 1.3995863324280207,
+      "tri_log_loss": 4.202315691032184
+    }
+  },
+  "support_cohorts": {
+    "no_same_role_support": {
+      "fixed_106": {
+        "ex1": 93,
+        "n": 359,
+        "tri1": 53,
+        "winner1": 223
+      },
+      "pooled_free_107": {
+        "ex1": 93,
+        "n": 359,
+        "tri1": 52,
+        "winner1": 223
+      },
+      "pooled_role_107": {
+        "ex1": 94,
+        "n": 359,
+        "tri1": 53,
+        "winner1": 223
+      }
+    },
+    "same_role_supported": {
+      "fixed_106": {
+        "ex1": 429,
+        "n": 1933,
+        "tri1": 215,
+        "winner1": 848
+      },
+      "pooled_free_107": {
+        "ex1": 429,
+        "n": 1933,
+        "tri1": 214,
+        "winner1": 846
+      },
+      "pooled_role_107": {
+        "ex1": 433,
+        "n": 1933,
+        "tri1": 216,
+        "winner1": 845
+      }
+    }
+  }
+}
