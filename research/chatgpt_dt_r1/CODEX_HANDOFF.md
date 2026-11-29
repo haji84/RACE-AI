@@ -4,6 +4,10 @@
 
 ## 11月29日の締切前検証の再開地点
 
+13:21 JST、並び順候補の最初の前向き比較に、凍結DT-R1の保全済みバッチ `46170584446` を選んだ。対象の選定は事前資料と締切に基づく。候補7枠のうち確認時点で全7枠が60分超先の締切。最早締切14:25 JST、候補の独立した読戻しの最早期限14:10 JST。候補を別のモデルSHAで封印し、独立読戻し・保全の実行IDを確認する。 [固定凍結バッチ](https://github.com/haji84/RACE-AI/actions/runs/46170584446) · [前向き比較の保全方法](FUTURE_SHADOW.md#order-only-research-forecasts)
+
+13:11 JST、定期監視 `46221258911` の公式着順ジョブは15分の上限で終了。固定暗号索引 `f5d3cf143132e478747f0bcd295675c18da4ee2e` から追加1件の暗号文を照合した。保全済み着順は14件、既存13件の改訂履歴、公式事前資料51件、両モデルの締切前原本ツリーは一致。既存の採点は公式通常13件・共通9件まで。 [定期監視](https://github.com/haji84/RACE-AI/actions/runs/46221258911) · [固定索引の照合](evidence/20261128-engine-history-followup/nov29-fourteen-official-result-readback.json)
+
 13:04 JST、公式入力で欠損していた掲載役割4列を学習時から欠損させる候補を、2025年10〜12月の同じ実レース6,536件で学習した。両モデルに同じ役割欠損入力と直前7 JST日の履歴を渡した4月の共通2,323件で、三連単1点281→292、二車単1点586→593、三連単Log Loss 4.17209→4.13661、Brier 0.95905→0.95624。事前条件を通過した。三連単の1点差+0.47ポイントの日単位95%区間は−0.30〜+1.29ポイント。二車単2点は908→899。研究候補 `293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0` を固定し、次は凍結462特徴版と同じ認証済み資料・同じ締切条件で未使用データ及び将来レースを検証する。 [事前登録](https://github.com/haji84/RACE-AI/issues/67#issuecomment-7244060730) · [学習・評価集計](evidence/20261128-engine-history-followup/line-order-only-aggregate.json) · [固定候補](evidence/20261128-engine-history-followup/line-order-only-candidate.json)
 
 12:56 JST、保護採点 `46221226104` の採点・集計保全・一時平文削除が成功した。ランナー終了処理が実行上限に達し、ジョブ全体は取消。固定コード `944e1cdf28dd140975b98627aabde19cbf2fff38` と索引 `d899f5f324f1a34b1f3a3c499e111845ddfcc6c2`、保存ZIPと集計のSHA-256を照合した。登録54枠の締切前原本は各51、完全再現はDT-R1 46、Codex独自47、共通42。公式通常着順13枠のうち各11、共通9を採点した。三連単1点は各1/9、二車単1点はDT-R1 1/9・Codex独自2/9。差の探索的95%区間は三連単−35.8〜+35.8ポイント、二車単−48.4〜+34.2ポイント。 [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46221226104) · [固定集計](evidence/20261128-engine-history-followup/nov29-protected-replay-line-readiness.json)
