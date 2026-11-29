@@ -97,10 +97,22 @@ def compare(inputs, results, *, frozen_model_sha, source_pin):
 
 def replay_official(work, *, private, trained, client, now, progress=None):
     """Read authentic prior-day inputs and official truth from the same immutable encrypted index."""
+    return replay_with_form(work, private=private, trained=trained, client=client, now=now,
+                            progress=progress, form=_back_projection, measure=compare, include_back=True)
+
+
+def _back_projection(row, history_records):
+    cars = (r['car'] for r in row['riders'])
+    return dict(back_form=dict(zip(cars, _back_form(row, history_records), strict=True)))
+
+
+def replay_with_form(work, *, private, trained, client, now, progress, form, measure, include_back):
+    """Replay the fixed cohort with a form projection bound to each original input time."""
     _need(trained.to_dict()['model_sha256'] == shadow.MODEL_SHA, 'BACK_TRAINING_FROZEN_MODEL_BINDING')
     stores, cache = {}, {}
     history = None
     venues = VenueStore.from_records(())
+    stage = 'OFFICIAL_BACK' if include_back else 'OFFICIAL_OPPONENT'
 
     def inputs(day):
         nonlocal history
@@ -109,7 +121,7 @@ def replay_official(work, *, private, trained, client, now, progress=None):
         registry = settlement._load_registry(store, private)
         ids = registry['registered_race_ids']
         _prefetch_targets(store, ids)
-        history = (OfficialHistory(store, private, include_back=True) if history is None else history.for_day(store))
+        history = (OfficialHistory(store, private, include_back=include_back) if history is None else history.for_day(store))
         cases, holds = {}, Counter()
         for rid in ids:
             meta = store.index['originals'].get(rid)
@@ -133,14 +145,14 @@ def replay_official(work, *, private, trained, client, now, progress=None):
                     clock=lambda: input_at, official_history=SimpleNamespace(arguments=lambda *_: prior))
                 _need(row['race_id'] == rid and clock(replay_at) == input_at and not row['result_rows'] and
                       row['feature_status'] == 'READY', 'BACK_TRAINING_SOURCE_CHANGED')
-                form = dict(zip((r['car'] for r in row['riders']), _back_form(row, prior['history_records']), strict=True))
-                cases[rid] = dict(day=day, race_id=rid, joint=_joint(trained, row), back_form=form)
+                projected = form(row, prior['history_records'])
+                cases[rid] = dict(day=day, race_id=rid, joint=_joint(trained, row), **projected)
             except HoldoutError as error:
                 holds[str(error)] += 1
             except (ValueError, KeyError, TypeError, OSError) as error:
                 holds[shadow._source_failure('BACK_TRAINING_SOURCE_UNVERIFIED', error)] += 1
         if progress is not None:
-            progress('OFFICIAL_BACK_INPUTS_READY', day, len(cases))
+            progress(stage + '_INPUTS_READY', day, len(cases))
         return cases, holds, len(ids)
 
     def results(day, ids):
@@ -161,9 +173,9 @@ def replay_official(work, *, private, trained, client, now, progress=None):
                 continue
             truths[rid] = tuple(result['top3'])
         if progress is not None:
-            progress('OFFICIAL_BACK_RESULTS_READY', day, len(truths))
+            progress(stage + '_RESULTS_READY', day, len(truths))
         return truths, holds
 
-    result = compare(inputs, results, frozen_model_sha=shadow.MODEL_SHA, source_pin=SOURCE_PIN)
+    result = measure(inputs, results, frozen_model_sha=shadow.MODEL_SHA, source_pin=SOURCE_PIN)
     return dict(result, frozen_model_created_at=trained.fit_meta['created_at'],
                 frozen_model_information_end_day=trained.fit_meta['parameter_information_end_day'])
