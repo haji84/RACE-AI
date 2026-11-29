@@ -1,0 +1,40 @@
+{
+  "common_official_scorable": 2,
+  "day_jst": "2026-11-29",
+  "exacta_prefix_rule_hits": 1,
+  "fixed_106_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "formal_three_way_races": 0,
+  "frozen_dt_r1_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "joint_top_hits": 1,
+  "official_result_pending": 3,
+  "policy": "dt-r1-best-exacta-then-third-v1",
+  "production_promoted": false,
+  "prospectively_sealed": true,
+  "reader_code_commit": "7e1de0da9183136701b70d46080eff766fa57bee",
+  "registered": 54,
+  "result_archive_commit": "f43cadbc88238008dcaef27c56731869dac15e30",
+  "schema": "DT_R1_FIXED_ONE_POINT_POLICY_TWO_OFFICIAL_V1",
+  "scopes": [
+    {
+      "common_official": 1,
+      "exacta_prefix_rule_hits": 1,
+      "joint_top_hits": 1,
+      "producer_run": "46240980432",
+      "protected_aggregate_sha256": "5d2bfab94c66051dc11229e2bf86ba7e29b98755bed6489b4acb645096c9f3fd",
+      "receipt_sha256": "5ac78b4e8e3c59f2ee7d1e31fdf73870764f43cfcc8c48951678442c15f621fb",
+      "replayed": 3,
+      "scorer_run": "46246985755"
+    },
+    {
+      "common_official": 1,
+      "exacta_prefix_rule_hits": 0,
+      "joint_top_hits": 0,
+      "producer_run": "46242305393",
+      "protected_aggregate_sha256": "d80f84dc1baba61752180c8069bbae37ee289445d7de405761d2e7e687cd541c",
+      "receipt_sha256": "3d8286b26ddb7cbe7f6af9bfe07beb3981a16a5634ac165cf370ce25e414ee43",
+      "replayed": 2,
+      "scorer_run": "46247696571"
+    }
+  ],
+  "verified_disjoint_first_originals": 5
+}

@@ -66,13 +66,13 @@ class FutureSettlementTests(unittest.TestCase):
             order_of_replay.append((args[1], 'result'))
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
-        def score(opt_in, *, frozen_mismatch=False):
+        def score(opt_in, *, frozen_mismatch=None):
             order_of_replay.clear()
 
             def frozen_with_diagnostic(*args, **kwargs):
                 if frozen_mismatch and args[4] == RACES[2]:
                     order_of_replay.append((args[4], 'frozen'))
-                    raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED', 'MARKET_ORDER_CHANGED')
+                    raise settle.SettlementError(*frozen_mismatch)
                 return frozen_replay(*args, **kwargs)
 
             with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
@@ -112,11 +112,17 @@ class FutureSettlementTests(unittest.TestCase):
                           timing_report['common_official_scorable']), (2, 1, 1))
         self.assertEqual(timing_report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1})
 
-        frozen_hold = score(False, frozen_mismatch=True)
-        self.assertEqual(order_of_replay, [*expected[:5], *expected[6:]])
-        self.assertEqual(frozen_hold['replay_holds'], {'FROZEN_FORECAST_REPLAY_CHANGED': 1})
-        self.assertEqual(frozen_hold['forecast_replay_diagnostics'], {'MARKET_ORDER_CHANGED': 1})
-        self.assertEqual(frozen_hold['common_official_scorable'], 2)
+        frozen_mismatches = (
+            ('FROZEN_FORECAST_REPLAY_CHANGED', 'MARKET_ORDER_CHANGED'),
+            ('FEATURE_OR_SOURCE_REPLAY_CHANGED', 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'),
+        )
+        for reason, diagnostic in frozen_mismatches:
+            with self.subTest(reason=reason):
+                frozen_hold = score(False, frozen_mismatch=(reason, diagnostic))
+                self.assertEqual(order_of_replay, [*expected[:5], *expected[6:]])
+                self.assertEqual(frozen_hold['replay_holds'], {reason: 1})
+                self.assertEqual(frozen_hold['forecast_replay_diagnostics'], {diagnostic: 1})
+                self.assertEqual(frozen_hold['common_official_scorable'], 2)
 
     def test_order_half_lap_flag_requires_day_and_existing_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']

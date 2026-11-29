@@ -16,3 +16,7 @@ JST日単位の探索的95%区間は、欠損にしたときの三連単1点差�
 ## 保護環境の初回照合
 
 18:05 JST、main `52d259a6539788a703fa49699659ab876f3f5d89` の [保護実行 `46245388005`](https://github.com/haji84/RACE-AI/actions/runs/46245388005) で、第4対象の双方に締切前原本がある2枠を検査した。半周を追加する前に凍結DT-R1の完全再現が2枠とも保留となり、実データ比較は0件。18:05時点の公式着順は2枠とも保全済み。16:30分を含む同一の2原本は先行実行で完全再現に成功している。次の保護実行で、完全一致を維持したまま数値・順位・メタデータのどの差かを分類する。 [固定保留集計](nov29-first-protected-study-hold.json) · [同じ原本の先行採点](../20261128-engine-history-followup/nov29-order-only-fourth-live-score.json)
+
+18:43 JST、[分類付きの保護実行](https://github.com/haji84/RACE-AI/actions/runs/46248543761) で同じ2枠を再現し、凍結版の差はいずれも `SMALL_NUMERIC_DIFFERENCE`。買い目の集合・順位と付帯情報は一致し、判定閾値1×10⁻¹²以下の数値差が残った。完全一致条件を適用して2枠とも保留した。続く実データ比較は、同じ固定コードで直前に完全再現した3枠のバッチ `46240980432` を使う。直前資料に履歴の延べ参照11件があり、保護実行 `46248964995` を開始した。 [分類結果の固定集計](nov29-protected-study-replay-diagnostic.json) · [別の原本を使う保護実行](https://github.com/haji84/RACE-AI/actions/runs/46248964995)
+
+18:56 JST、[別の原本を使った保護実行](https://github.com/haji84/RACE-AI/actions/runs/46248964995) は、先に同じ版で完全再現した3原本を指定した。半周側の計算より先に凍結予想の入力・資料の照合が `FEATURE_OR_SOURCE_REPLAY_CHANGED` で3件保留。着順成績は0枠。予想分布の数値差と区別し、従来の入力の照合で判定した理由を固定カテゴリ別に数える変更を追加した。 [別原本の固定保留集計](nov29-alternative-protected-input-replay-hold.json)

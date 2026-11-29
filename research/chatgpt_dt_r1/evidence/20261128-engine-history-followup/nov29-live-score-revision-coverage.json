@@ -1,0 +1,46 @@
+{
+  "combined_score_state": "HOLD_OFFICIAL_RESULT_REVISIONS_REQUIRE_REPLAY",
+  "day_jst": "2026-11-29",
+  "latest_archive_commit": "f43cadbc88238008dcaef27c56731869dac15e30",
+  "latest_index_sha256": "ad42a67768f0cc90d85e049d987e16f78af3648d0dcc03d12c970387c50afd07",
+  "latest_official_result_slots": 41,
+  "previous_original_scopes": [
+    {
+      "original_common_official_scorable": 4,
+      "original_producer": "46225123304",
+      "original_score_commit": "d9b75c28878d5059b0d230d183f5b83489b249cc",
+      "original_score_index_sha256": "7553e2db51029a872ea562d88b6ce6901a0a1d196090a847d6879b48a0e87517",
+      "original_score_run": "46235502860",
+      "readback": {
+        "official_result_absent": 3,
+        "official_result_chain_unchanged": 4
+      },
+      "retained_forecast_scope": 7
+    },
+    {
+      "original_common_official_scorable": 1,
+      "original_producer": "46233283514",
+      "original_score_commit": "a7325160ca44ca563a59660cc7e6205694ba5b12",
+      "original_score_index_sha256": "a2fc83c6a04cfc27e00660a9974804ce08b70c70ad7fc219946498f9dcb4acd9",
+      "original_score_run": "46238487666",
+      "readback": {
+        "official_result_absent": 1,
+        "official_result_revision_appended": 1
+      },
+      "retained_forecast_scope": 2
+    },
+    {
+      "original_common_official_scorable": 1,
+      "original_producer": "46236157999",
+      "original_score_commit": "0f43479914067de99ef65e6a4126657cceb32d7e",
+      "original_score_index_sha256": "bb625a6d882311293912d06176323c9955c9f091a346f3d518a9889d6f609dc8",
+      "original_score_run": "46239996263",
+      "readback": {
+        "official_result_added_after_scope_score": 1,
+        "official_result_chain_unchanged": 1
+      },
+      "retained_forecast_scope": 2
+    }
+  ],
+  "schema": "DT_R1_OFFICIAL_RESULT_REVISION_READBACK_BEFORE_POOLING_V1"
+}

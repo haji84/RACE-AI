@@ -4,6 +4,26 @@
 
 ## 11月29日の締切前検証の再開地点
 
+18:57 JST、別の3原本の上がり半周比較 `46248964995` は、半周側の計算より前に入力・資料の再現で3件保留。同じ版の通常採点ではその3原本を再現済み。入力の照合理由を既存の固定カテゴリで集計する。新規三連単1点規則の残り3枠は締切を過ぎ、公式監視 `46249900142` を開始した。 [半周比較の保留集計](evidence/20261129-order-half-lap-gap/nov29-alternative-protected-input-replay-hold.json) · [残り3枠の公式監視](https://github.com/haji84/RACE-AI/actions/runs/46249900142)
+
+18:46 JST、第4対象の半周診断 `46248543761` の再現差2件は、候補順位と付帯情報が一致する1×10⁻¹²以下の数値差だった。既存の完全一致条件で保留。続いて、直前の公式着順照合で全3原本が完全再現できた三連単1点規則の初回バッチ `46240980432` を対象とし、半周6列の保護比較 `46248964995` を同じ固定コードで開始した。 [診断の固定集計](evidence/20261129-order-half-lap-gap/nov29-protected-study-replay-diagnostic.json) · [半周の保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248964995)
+
+18:41 JST、三連単1点規則の二つ目の保護採点 `46247696571` を確認。二つの実行で、同じ固定索引 `f43cadbc88238008dcaef27c56731869dac15e30` の初回原本5件を完全再現した。公式通常着順が揃った共通2件の三連単1点は両方式1/2件。3件の結果は未保存。第4対象の上がり半周は、同じmain `7e1de0da9183136701b70d46080eff766fa57bee` の分類付き保護実行 `46248543761` を開始した。 [共通2件の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-two-policy-official-score.json) · [続く保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248543761)
+
+18:31 JST、[初回保護採点](https://github.com/haji84/RACE-AI/actions/runs/46246985755) で新規規則を封印した3枠を完全再現し、17:34締切の公式着順1件を採点した。三連単1点は同時確率首位と二車単首位から選ぶ方式が各1件的中。2枠は固定結果索引で未保存。18:00締切分の保護採点 `46247696571` を同じmainで開始した。 [初回公式採点の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-first-policy-protected-official-score.json) · [続く採点](https://github.com/haji84/RACE-AI/actions/runs/46247696571)
+
+先行の共通6件の固定成績と新規結果を集計する前に、現行の結果索引を確認した。第1対象の保存済み公式着順4件は同じ。第3対象は公式結果改訂1件、第4対象は保存着順の追加1件。旧集計は各回の固定原本で保持し、改訂または追加がある対象を優先して再採点する。 [公式結果改訂の固定照合](evidence/20261128-engine-history-followup/nov29-live-score-revision-coverage.json)
+
+18:21 JST、新規三連単規則を保全した17:34・18:00締切の2枠で、公式結果の暗号文SHAと候補の初回原本参照を固定索引 `fc4c4b9373e611c20176b240c3101e5d2ff5fb27` で確認した。日全体の公式結果は38→41枠、対象の追加は2枠。最初の17:34締切分の採点 `46246985755` をmain `7e1de0da9183136701b70d46080eff766fa57bee` で開始した。終端後に18:00締切分の保全バッチを採点する。 [公式暗号文の照合](evidence/20261129-trifecta-prefix-rule/nov29-prefix-two-official-cipher-readback.json) · [監視の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-prefix-two-official-target-observer.json) · [先に開始した採点](https://github.com/haji84/RACE-AI/actions/runs/46246985755)
+
+18:12 JST、新しい三連単1点規則の17:34締切分について、固定暗号索引 `cb23b2729790ecb46b911678ec2ea4a96007c88d` で公式着順を確認した。日全体38→39枠。対象の公式結果暗号文SHAと当該候補の初回参照も照合した。17:34と18:00の対象公式監視 `46245795413` の終端とmain確認 `46246185881` の後、1点の二方式を保全済み原本から独立採点する。 [公式暗号文の固定照合](evidence/20261129-trifecta-prefix-rule/nov29-prefix-first-official-cipher-readback.json) · [公式監視](https://github.com/haji84/RACE-AI/actions/runs/46245795413) · [main確認](https://github.com/haji84/RACE-AI/actions/runs/46246185881)
+
+18:08 JST、上がり半周の初回保護比較 `46245388005` は、半周入力を作る前に凍結DT-R1が2原本とも完全再現保留で共通採点0件。別の第2対象 `46244557530` も、固定106特徴側が3原本とも分布再現保留だった。同じ第4対象2原本が以前は完全再現されている。成功・失敗で公開依存版は一致し、演算設定などの実行条件は未確認。 [保護比較の固定保留集計](evidence/20261129-order-half-lap-gap/nov29-first-protected-study-hold.json) · [第2対象の固定保留集計](evidence/20261128-engine-history-followup/nov29-order-only-second-score-hold.json) · [診断 #500](https://github.com/haji84/RACE-AI/pull/500)
+
+17:56 JST、上がり半周について、同じ締切前の公式入力・原本時計・固定106特徴モデルで6列だけを変える保護比較を [#499](https://github.com/haji84/RACE-AI/pull/499) のmain `52d259a6539788a703fa49699659ab876f3f5d89` に反映した。研究用 `dt-r1-order-half-lap-settle` は原本を完全再現した後に公式結果より先に半周対照を再計算し、共通の公式着順で採点する。main確認 `46244925026` の終端後、第4対象の保全2枠で実測する。これは同じ時点の資料の事後再現で、締切前に保存した半周対照の件数には加えない。 [main確認](https://github.com/haji84/RACE-AI/actions/runs/46244925026)
+
+17:52 JST、新規三連単規則の最初の17:34締切分は、公式取得先の応答後に最終着順が確認できず保留。公式監視 `46243622652` では第4対象17:21分の公式着順を保存し、暗号索引は37→38枠。公式着順が既に3件揃った第2対象は保護採点 `46244557530` を開始した。新規規則の対象は18:00・18:13以降の保存結果も確認する。 [監視の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-first-prefix-target-observer.json) · [暗号索引の固定照合](evidence/20261129-trifecta-prefix-rule/nov29-first-prefix-target-result-readback.json) · [第2対象の採点](https://github.com/haji84/RACE-AI/actions/runs/46244557530)
+
 17:38 JST、新規三連単1点規則の追加生産3枠のうち、18:00・18:13は独立T−15認証を通過し、保全 `46243239274` で固定索引を読戻した。17:47は独立読戻し時刻で保留。新規規則の認証済みは累計5枠、固定106特徴原本は19枠。17:39以降に最初の17:34締切分と、以前の第2・第4対象の公式結果の保存状況を確認し、成熟した未保存枠だけを既存経路で観測する。 [追加の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-second-protected-retention.json) · [追加保全](https://github.com/haji84/RACE-AI/actions/runs/46243239274)
 
 17:34 JST、固定106特徴の6月共通2,244件で半周6列だけが欠損になる入力差を調べた。学習では延べ46,516選手行のうち35,760行で半周があり、正式な公式履歴投影では未入力だった。半周あり／なしの三連単1点は216／210件、二車単1点は511／503件。別の再計算で一致し、半周以外の特徴とペア特徴を固定した。次の研究入力は公式値を保存済み原本・登録番号・時計に結び、保護環境で確認する。 [半周の入力差](evidence/20261129-order-half-lap-gap/RESULTS.md)
