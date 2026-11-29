@@ -325,6 +325,53 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual(json.loads(prior.read_bytes()),old)
         self.assertEqual(json.loads(receipt.read_bytes())['sampling_method'],analysis.ARCHIVE_SAMPLING_METHOD)
 
+    def test_only_an_independent_review_bound_to_both_receipts_adds_a_retro_fact(self):
+        from scripts.keirin_dt_r1_race_history_study import add_winticket_review
+        from scripts.keirin_winticket_result import SCHEMA as RESULT_SCHEMA
+
+        def write(path, record):
+            path.write_text(json.dumps(record))
+            return sha256(path.read_bytes()).hexdigest()
+
+        self.approve()
+        allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        for directory in ('replay-analysis', 'observed-results'):
+            (self.root / directory).mkdir()
+        numeric = write(self.root / 'replay-analysis' / f'{RACE}.json',
+                        dict(analysis._receipt(allowed, RACE, URL), status='NEEDS_INDEPENDENT_REVIEW',
+                             duration_ms=80000))
+        result = write(self.root / 'observed-results' / f'{RACE}.json',
+                       dict(schema=RESULT_SCHEMA, status='RESULT_OBSERVED', race_id=RACE, source_url=URL,
+                            decision_sha256=allowed.decision_sha256, recorded_b=1,
+                            riders=[dict(car=car, finish_rank=car, status='finished',
+                                         registration=f'{car:06d}') for car in range(1, 4)]))
+        review = dict(race_id=RACE, race_date='2024-01-01', field_size=3, source_media_retained=False,
+                      winticket_result_page=URL, availability='retrospective_after_event',
+                      authorization_receipt_sha256=allowed.decision_sha256, observed_at='2026-11-29T20:00:00+09:00',
+                      independent_visual_readback='independently reviewed fixture',
+                      other_result_page='https://keirin.kdreams.jp/komatsushima/racedetail/7320231231020001/?pageType=showResult',
+                      numeric_replay_sha256=numeric, winticket_result_receipt_sha256=result, result_order=[1, 2, 3],
+                      back_range_s=[50, 51], fourth_corner_range_s=[60, 62], registration_no='000001',
+                      visual_back_car=1, published_back_car=1, visual_fourth_corner_car=2)
+        for overrides, expected in (
+            ({'independent_visual_readback': ''}, 'missing independent readback'),
+            ({'numeric_replay_sha256': '0'*64}, 'digest mismatch'),
+            ({'registration_no': '000002'}, 'does not match'),
+            ({'result_order': [2, 1, 3]}, 'does not match'),
+            ({'fourth_corner_range_s': [37, 40]}, 'ordered within'),
+        ):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, expected):
+                pin = write(self.output, dict(review, **overrides))
+                add_winticket_review({}, {}, {}, allowed, self.root, self.output, pin)
+        pin = write(self.output, review)
+        facts, corners, pins = {}, {}, {}
+        key = add_winticket_review(facts, corners, pins, allowed, self.root, self.output, pin)
+        self.assertEqual(facts, {key: ('000001', 1, 0)})
+        self.assertEqual(corners, {key: (2,)})
+        self.assertEqual(pins, {f'winticket-review-{RACE}': pin})
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            add_winticket_review(facts, corners, pins, allowed, self.root, self.output, pin)
+
     def test_archive_worker_shares_http_refusal_and_keeps_protected_content_in_review_lane(self):
         self.approve()
         for directory, reason, shared in (('rate-limit', 'source HTTP 429', True),

@@ -2,10 +2,12 @@
 
 import argparse
 from collections import Counter
+from datetime import date, datetime
 import gzip
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import tempfile
@@ -14,7 +16,11 @@ from time import monotonic
 import numpy as np
 
 from scripts.keirin_race_history_analysis import RiderLeadOutcomes, analyze_race
+from scripts.keirin_video_checkpoint_study import checked_json, review_url
+from scripts.keirin_video_replay_analysis import SCHEMA as REPLAY_SCHEMA
+from scripts.keirin_video_sources import load_source_approval, target
 from scripts.keirin_winticket_archive import _calendar
+from scripts.keirin_winticket_result import SCHEMA as RESULT_SCHEMA
 
 
 LEAD_FEATURES = ('history_recorded_back_lead_win_lift', 'history_reviewed_corner_lead_win_lift')
@@ -49,6 +55,57 @@ def review_corners(base, facts, pins):
                                        for key, cars in corners.items()):
         raise ValueError('reviewed fourth corner does not match the accepted B-to-corner facts')
     return corners
+
+
+def add_winticket_review(facts, corners, pins, approved, state, path, digest):
+    review = checked_json(path, digest)
+    race, day = review['race_id'], review['race_date']
+    url = review['winticket_result_page']
+    target_row = dict(race_id=race, race_date=day, race_detail_url=url)
+    key, _ = target(target_row, analysis_only=True)
+    if (key in facts or not approved.covers(target_row)
+            or approved.settled_replay_url not in (None, url)
+            or review['authorization_receipt_sha256'] != approved.decision_sha256
+            or review['source_media_retained'] is not False
+            or review['availability'] != 'retrospective_after_event'
+            or not review.get('independent_visual_readback')):
+        raise ValueError('replay review is duplicate, outside scope or missing independent readback')
+    reviewed_at = datetime.fromisoformat(review['observed_at'])
+    if reviewed_at.utcoffset() is None or date.fromisoformat(day) > reviewed_at.date():
+        raise ValueError('invalid replay review observation time')
+    review_url(review['other_result_page'], key)
+    replay = checked_json(state/'replay-analysis'/f'{race}.json', review['numeric_replay_sha256'])
+    result = checked_json(state/'observed-results'/f'{race}.json', review['winticket_result_receipt_sha256'])
+    if (replay['schema'] != REPLAY_SCHEMA or replay['status'] != 'NEEDS_INDEPENDENT_REVIEW'
+            or replay['source_media_saved'] is not False or replay['eligible_for_training'] is not False
+            or result['schema'] != RESULT_SCHEMA or result['status'] != 'RESULT_OBSERVED'
+            or replay['race_id'] != race or result['race_id'] != race
+            or replay['source_ref'] != url or result['source_url'] != url
+            or replay['decision_sha256'] != approved.decision_sha256
+            or result['decision_sha256'] != approved.decision_sha256):
+        raise ValueError('replay and result receipts must bind to the same authorized race')
+    riders = result['riders']
+    ranks = {rider['finish_rank']: rider['car'] for rider in riders if rider['status'] == 'finished'}
+    if len(ranks) != len(riders) or set(ranks) != set(range(1, len(riders) + 1)):
+        raise ValueError('partial or tied result needs further review')
+    back = review['visual_back_car']
+    fourth = review['visual_fourth_corner_car']
+    registration = next((rider['registration'] for rider in riders if rider['car'] == back), None)
+    points = (*review['back_range_s'], *review['fourth_corner_range_s'])
+    if (review['result_order'] != [ranks[rank] for rank in sorted(ranks)]
+            or review['field_size'] != len(riders)
+            or not (type(back) is int and back == review['published_back_car'] == result['recorded_b'])
+            or not (type(fourth) is int and fourth in ranks.values())
+            or registration is None or registration != review['registration_no']
+            or len(points) != 4 or not all(type(second) in (int, float) and isfinite(second) for second in points)):
+        raise ValueError('replay observation does not match the independently compared result and roster')
+    start, end, bend_start, bend_end = points
+    if not 0 < start <= end < bend_start <= bend_end < replay['duration_ms'] / 1000:
+        raise ValueError('replay phase windows must be ordered within the observed video')
+    facts[key] = (registration, back, int(back == fourth))
+    corners[key] = (fourth,)
+    pins[f'winticket-review-{race}'] = digest
+    return key
 
 
 def indexed_reports(path, pin):
@@ -186,13 +243,13 @@ def export_existing_history(base, replay):
                            base.lines(directory / f'history-2026-{label}.jsonl'), primary))
 
 
-def compare_previous(base, projections, previous):
+def compare_previous(base, projections, previous, *, pair_name='paired-185-187'):
     readback = base.data(previous / 'forecast-freeze.json')
     prior = previous / 'same-race-projections.private.jsonl'
     if base.file_sha(prior) != readback['sha256']:
         raise ValueError('existing DT-R1 projections changed')
     trial = base.TRIAL
-    pair_dir = trial / 'paired-185-187'
+    pair_dir = trial / pair_name
     pair_dir.mkdir(mode=0o700)
     path = pair_dir / 'same-race-projections.private.jsonl'
     with path.open('x', encoding='utf-8') as dest:
@@ -223,8 +280,14 @@ def main():
     parser.add_argument('--technical-reports', type=Path, required=True)
     parser.add_argument('--technical-reports-sha256', required=True)
     parser.add_argument('--calendar', type=Path, required=True)
+    parser.add_argument('--compare-to', type=Path, help='use the frozen projections from a prior extension')
+    parser.add_argument('--winticket-state', type=Path)
+    parser.add_argument('--winticket-approval', type=Path)
+    parser.add_argument('--reviewed-winticket-replay', nargs=2, action='append', metavar=('PATH', 'SHA256'))
     parser.add_argument('--ledger-only', action='store_true', help='export accounts without refitting model weights')
     args = parser.parse_args()
+    if args.reviewed_winticket_replay and not (args.winticket_state and args.winticket_approval):
+        parser.error('reviewed WINTICKET replay requires the existing archive state and source approval')
     os.umask(0o077)
     args.output.mkdir(mode=0o700)
     os.environ['dt_trial_dir'] = str(args.previous_study.resolve())
@@ -235,11 +298,15 @@ def main():
     started = monotonic()
     facts, pins = base.load_facts()
     corners = review_corners(base, facts, pins)
+    reviews = set()
+    if args.reviewed_winticket_replay:
+        approved = load_source_approval(args.winticket_approval, continuous=False, analysis_only=True)
+        for path, digest in args.reviewed_winticket_replay:
+            reviews.add(add_winticket_review(facts, corners, pins, approved, args.winticket_state, path, digest))
     reports = indexed_reports(args.technical_reports, args.technical_reports_sha256)
     base.TRIAL = args.output.resolve()
     published_path = base.TRIAL / 'race-accounts.private.jsonl.gz'
     calendar = args.calendar.read_bytes()
-    from datetime import date
     scope = _calendar(calendar, date(2024, 1, 1), date(2026, 11, 28))
     with tempfile.NamedTemporaryFile(dir=base.TRIAL, prefix='accounts-', delete=False) as raw_out:
         temporary = Path(raw_out.name)
@@ -276,10 +343,18 @@ def main():
         lead_feature_names=LEAD_FEATURES, production_promoted=False, prospective_pairs=0,
     )
     if not args.ledger_only:
-        metrics, outcome_pin = compare_previous(base, projections, args.previous_study)
+        comparison = args.compare_to or args.previous_study
+        pair_name = 'paired-previous-replay' if args.compare_to else 'paired-185-187'
+        metrics, outcome_pin = compare_previous(base, projections, comparison, pair_name=pair_name)
         finished.update(fit=base.data(base.TRIAL / 'fit-readback.json'), metrics=metrics,
-                        paired_against_previous_replay_model=base.data(args.previous_study / 'fit-readback.json')['candidate_model'],
+                        paired_against_previous_replay_model=base.data(comparison / 'fit-readback.json')['candidate_model'],
                         outcomes_sha256=outcome_pin)
+    if reviews:
+        finished['added_reviewed_winticket_replays'] = {key: replay.states.get(key, 'not_in_existing_model_archive')
+                                                      for key in sorted(reviews)}
+        if not args.ledger_only:
+            available = sum(key[:4] in ('2024', '2025') and replay.states.get(key) == 'accepted' for key in reviews)
+            finished['fit']['direct_winticket_fact_races'] += available
     base.write_private_json(base.TRIAL / 'race-history-study-receipt.json', finished)
     print('RACE_HISTORY_STUDY', json.dumps({'exported': exported, 'archived': replay.counts,
                                           'model_fit': not args.ledger_only}, sort_keys=True), flush=True)

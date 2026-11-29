@@ -611,5 +611,62 @@
     "unavailable_previous_attempts_preserved": 4,
     "verified_at_jst": "2026-11-29T21:58:47.019101+09:00"
   },
+  "recording_free_paused_replay_comparison": {
+    "automatic_training_admissions": 0,
+    "changed_plist_key": "WorkingDirectory",
+    "concurrent_result_tables_in_utsunomiya_3r_attempt": 15,
+    "independent_phase_review": {
+      "exact_phase_crossing_times_measured": false,
+      "race_id": "20240101-35-08",
+      "result_receipt_sha256": "1d322c936cd1078f972fb6d718267ab49403c06e99e2cc63c13b3b78218ec8f4",
+      "review_sha256": "cce9016bfdeabf22b128401260e0c758d0990cb733d4612a0b9e1adb36f01b6d",
+      "visual_back_leader": 3,
+      "visual_last_bend_leader": 3
+    },
+    "installed_plist_sha256": "105c4ff151fa598a87ffc9a539ce1e61832e34c63e3f55953bd597cb20746e21",
+    "paired_pilot_sha256": "222e46f466f4259f0d92f9fad65ac855b2e6a1f29b22c47db87cb323380a93cd",
+    "paired_pilots": [
+      {
+        "new_receipt_sha256": "bcdd5258dd7e52c02e35f708979ea25e6424170b6f21554c7d3ea52b0fe6956f",
+        "old_receipt_sha256": "6e41f58fe9436d290b03103d569fdafa9a19f2a3f1007580eaef6f26d1683ea1",
+        "race_id": "20240101-35-08",
+        "verified_points_after": 11,
+        "verified_points_before": 0
+      },
+      {
+        "new_receipt_sha256": "00ae035fdc18f9c3fc0b72b9af0bc4ad07f2052c9d123e32671348001fdaa7d7",
+        "old_receipt_sha256": "ab622b3abc32c5fc399153c21c6ce561fbb2e607f9411b78e50b0057b92c6eac",
+        "race_id": "20240101-35-10",
+        "verified_points_after": 11,
+        "verified_points_before": 0
+      }
+    ],
+    "previous_plist_sha256": "334163f2281bfc3f4652ed0e113c6474e8f2ab37745d22302747b347846eb244",
+    "refusal_marker_present_at_readback": false,
+    "runtime_code_commit": "1644a7870d9e50189b06eda3edd2613abc10b076",
+    "scheduled_batch_log_entry_sha256": "5b31a1d813e3ac13eb6e72ca7516ab51e28635c3212596d817de34b55512f70a",
+    "scheduled_replays": [
+      {
+        "new_receipt_sha256": "99a54aab82ecdd3edbebc54e0ac95c661e5d68719c3f12edb38503d760894a79",
+        "observed_end_ms": 64042,
+        "observed_start_ms": 2120,
+        "prior_receipt_sha256": "e30bc2f4b4602a95cf132e3c703f4420253544a2ade983c81acae70743aedebc",
+        "race_id": "20240101-24-03",
+        "recorded_at_jst": "2026-11-29T23:10:15.111349+09:00",
+        "verified_points": 11
+      },
+      {
+        "new_receipt_sha256": "101d9cfe5ba6933fc39e63c258357df7c2c64109036fc5bd13aa002cd2fe7576",
+        "observed_end_ms": 67432,
+        "observed_start_ms": 1888,
+        "prior_receipt_sha256": "6a2c14d9edfdd039d6862683b1da181527948df2b7265b45d307581fa469f516",
+        "race_id": "20240101-24-04",
+        "recorded_at_jst": "2026-11-29T23:12:23.928631+09:00",
+        "verified_points": 11
+      }
+    ],
+    "scope": "ordinary playback and in-memory measurements on the Mac; nationwide auto-label validation pending",
+    "source_media_saved": false
+  },
   "schema": "RACE_AI_KEIRIN_PAST_RACE_HISTORY_MAC_EVIDENCE_V1"
 }
