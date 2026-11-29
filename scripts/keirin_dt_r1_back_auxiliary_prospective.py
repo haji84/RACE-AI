@@ -15,6 +15,7 @@ from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1 import official_inputs, public_shortlists
 from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 from scripts import keirin_dt_r1_blind_day as blind
+from scripts import keirin_dt_r1_future_readback as readback_runtime
 from scripts import keirin_dt_r1_future_settle as settlement
 from scripts import keirin_dt_r1_future_shadow as shadow
 from scripts import keirin_official_nationwide_continuation as continuation
@@ -140,7 +141,7 @@ def _restore_trial(client, producer_run, private, models_api, now):
           private_doc == dict(scope, **base_pins, forecasts_frozen_at=frozen_at,
             arms=private_doc['arms'], safe_report=dict(day_jst=DAY, registered_races=REGISTERED,
                                                         forecast_races=COMMON)), 'PRIVATE_PACKET')
-    return private_doc, dict(report, server_witness_at=witnessed.isoformat())
+    return private_doc, dict(report, server_witness_at=witnessed.isoformat(), producer_job_id=readback['job_id'])
 
 
 def _validated_trial(document, baseline, base_report, lineage, models_api):
@@ -153,18 +154,48 @@ def _validated_trial(document, baseline, base_report, lineage, models_api):
     return models_api.validate_arms(dict(frozen_dt_r1=baseline, **arms)), earliest
 
 
-def evaluate(current, *, repo, private, producer_run, client, models_api, now):
+def _authenticate_independent_readback(client, run_id, *, producer, expected, latest):
+    policy = readback_runtime.POLICY
+    bundle = client.read_run_bundle(run_id, policy=policy)['readback']
+    reader = origin._bundle(bundle, role='readback', policy=policy)
+    report = reader['report']
+    _need(str(reader['run_id']) == run_id != expected['producer_run_id'] and
+          reader['job_id'] != producer['producer_job_id'] and
+          reader['commit'] == producer['reader_code_commit'] == report['reader_code_commit'] and
+          bundle['run']['status'] == 'completed' and bundle['run']['conclusion'] == 'success',
+          'INDEPENDENT_READBACK_LINEAGE')
+    _need(report == dict(expected, reader_run_id=run_id, reader_code_commit=reader['commit'],
+                         readback_verified_at=report['readback_verified_at'],
+                         state='BACK_AUXILIARY_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS',
+                         target_result_reads=0, target_result_lookups=0, common_scorable=0),
+          'INDEPENDENT_READBACK_BINDING')
+    observed = clock(report['readback_verified_at'])
+    upload = origin._time(bundle['artifact']['created_at'])
+    _need(clock(producer['server_witness_at']) <= reader['started_at'] <= observed <= upload <=
+          reader['completed_at'] <= latest, 'INDEPENDENT_READBACK_DEADLINE')
+    return dict(independent_readback_run_id=run_id, independent_readback_job_id=reader['job_id'],
+                independent_readback_completed_at=reader['completed_at'].isoformat(),
+                independent_readback_receipt_sha256=reader['archive_sha256'])
+
+
+def evaluate(current, *, repo, private, producer_run, client, models_api, now, readback_run=None):
     document, lineage = _restore_trial(client, producer_run, private, models_api, now)
     source, races, baseline, report = _restore_base(current, repo=repo, private=private, client=client, now=now)
     arms, earliest = _validated_trial(document, baseline, report, lineage, models_api)
     safe = dict(_scope(models_api.MODEL_SHA256), **_base_pins(report), producer_run_id=producer_run,
         forecast_cipher_sha256=lineage['forecast_cipher_sha256'], packet_sha256=lineage['packet_sha256'],
         forecasts_frozen_at=document['forecasts_frozen_at'], server_witness_at=lineage['server_witness_at'],
-        result_archive_commit=current.head, provider_source_requests=0, new_forecasts=0,
-        state_writes=0, production_promoted=False)
-    if now() < earliest:
+        provider_source_requests=0, new_forecasts=0, state_writes=0, production_promoted=False)
+    observed = now()
+    deadline = earliest - MARGIN
+    if readback_run is None:
+        _need(observed <= deadline, 'INDEPENDENT_READBACK_DEADLINE')
         return dict(safe, state='BACK_AUXILIARY_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS',
-                    target_result_reads=0, target_result_lookups=0, common_scorable=0)
+                    readback_verified_at=observed.isoformat(), target_result_reads=0,
+                    target_result_lookups=0, common_scorable=0)
+    readback_proof = _authenticate_independent_readback(client, readback_run, producer=lineage,
+                                                       expected=safe, latest=deadline)
+    _need(earliest <= now(), 'SCORE_BEFORE_FIRST_CUTOFF')
     settlement._prefetch_result_ciphers(current, races)
     outcomes = [settlement._result_row(current, rid, private, source.index['originals'].get(rid), now())
                 for rid in races]
@@ -172,14 +203,16 @@ def evaluate(current, *, repo, private, producer_run, client, models_api, now):
     state = ('BACK_AUXILIARY_PROSPECTIVE_SCORED' if metrics['common_scorable'] else
              'BACK_AUXILIARY_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS')
     saved_results = sum(bool(current.index['results'].get(rid)) for rid in races)
-    return dict(metrics, **safe, state=state, target_result_reads=saved_results, target_result_lookups=len(races))
+    return dict(metrics, **safe, **readback_proof, state=state, result_archive_commit=current.head,
+                target_result_reads=saved_results, target_result_lookups=len(races))
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_producer=None,
-        cipher_output=None, rescore_producer=None, now=continuation.now_utc):
+        cipher_output=None, rescore_producer=None, readback_run=None, now=continuation.now_utc):
     from research.chatgpt_dt_r1 import back_auxiliary_prospective as models_api
 
-    _need(day == DAY and ((base_producer == BASE_RUN and cipher_output is not None and rescore_producer is None) or
+    _need(day == DAY and ((base_producer == BASE_RUN and cipher_output is not None and
+                          rescore_producer is None and readback_run is None) or
                          (base_producer is None and cipher_output is None and rescore_producer is not None)),
           'FIXED_TRIAL_ARGUMENTS')
     repo, root, day, public, revision = continuation._runtime(repo=repo, private_root=private_root,
@@ -198,7 +231,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
                             destination=cipher_output, client=client, models_api=models_api, now=now)
         else:
             report = evaluate(current, repo=work, private=owner_private_pem, producer_run=rescore_producer,
-                              client=client, models_api=models_api, now=now)
+                              client=client, models_api=models_api, now=now, readback_run=readback_run)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -212,6 +245,7 @@ def main(argv=None):
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument('--base-producer')
     operation.add_argument('--rescore-producer')
+    parser.add_argument('--readback-run', help='Independent prereace receipt required to read official results')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:

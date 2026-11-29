@@ -393,6 +393,11 @@ jobs:
               auxiliary_args=(--base-producer "$producer_run" --cipher-output "$root/safe/dt-r1-blind-day.sealed.json")
             else
               auxiliary_args=(--rescore-producer "$producer_run")
+              auxiliary_readback_run=$(jq -r '.inputs.dt_r1_readback_run // empty' "$GITHUB_EVENT_PATH")
+              if [ -n "$auxiliary_readback_run" ]; then
+                [[ "$auxiliary_readback_run" =~ ^[1-9][0-9]{0,17}$ && "$auxiliary_readback_run" != "$producer_run" ]]
+                auxiliary_args+=(--readback-run "$auxiliary_readback_run")
+              fi
             fi
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
               python -m pip install --disable-pip-version-check --only-binary=:all: \
