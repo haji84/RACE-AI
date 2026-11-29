@@ -32,7 +32,7 @@ from research.chatgpt_dt_r1.official_feature_audit import OfficialFeatureAudit
 from research.chatgpt_dt_r1.official_phase_source_audit import OfficialPhaseFieldAudit
 from research.chatgpt_dt_r1.pipeline import forecast_row, summarize_predictions
 from research.chatgpt_dt_r1.policy import clock, digest, validate_forecast
-from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_difference
+from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_control_difference, classify_difference
 from scripts import keirin_dt_r1_future_shadow as shadow
 from scripts import keirin_dt_r1_future_readback as reader
 from scripts import keirin_official_nationwide_continuation as continuation
@@ -158,8 +158,9 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     if not _same(base, expected):
         changed = {key for key in base.keys() | expected.keys()
                    if not _same(base.get(key), expected.get(key)) or (key in base) != (key in expected)}
-        diagnostic = ('NO_HISTORY_CONTROL_CHANGED' if changed == {'no_history_control'}
-                      else 'REBUILT_SHARED_MATERIAL_CHANGED')
+        diagnostic = 'REBUILT_SHARED_MATERIAL_CHANGED'
+        if changed == {'no_history_control'}:
+            diagnostic = classify_control_difference(base.get('no_history_control'), expected.get('no_history_control'))
         raise SettlementError(input_replay_hold, diagnostic)
     replay = forecast_row(trained, row, prediction_at=clocks['prediction_started_at'], full=True)
     replay.update(prediction_at=clocks['prediction_at'],

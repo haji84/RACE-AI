@@ -2,7 +2,7 @@ from copy import deepcopy
 from math import nextafter
 import unittest
 
-from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_difference
+from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_control_difference, classify_difference
 
 
 class ForecastReplayDiagnosticsTests(unittest.TestCase):
@@ -37,3 +37,13 @@ class ForecastReplayDiagnosticsTests(unittest.TestCase):
         self.assertEqual(classify_difference(self.saved, replay), 'DISTRIBUTION_STRUCTURE_CHANGED')
         del replay['exactas']
         self.assertEqual(classify_difference(self.saved, replay), 'DISTRIBUTION_STRUCTURE_CHANGED')
+
+    def test_no_history_control_hash_is_distinguished_from_a_rank_or_feature_difference(self):
+        saved = dict(markets_sha256='a' * 64, feature_input_sha256='b' * 64,
+                     policy='pinned', exacta_top2=[[1, 2], [2, 3]], trifecta_top12=[[1, 2, 3]])
+        replay = dict(saved, markets_sha256='c' * 64)
+        self.assertEqual(classify_control_difference(saved, replay), 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED')
+        self.assertEqual(classify_control_difference(saved, dict(replay, exacta_top2=[[2, 3], [1, 2]])),
+                         'NO_HISTORY_CONTROL_CHANGED')
+        self.assertEqual(classify_control_difference(saved, dict(replay, feature_input_sha256='d' * 64)),
+                         'NO_HISTORY_CONTROL_CHANGED')

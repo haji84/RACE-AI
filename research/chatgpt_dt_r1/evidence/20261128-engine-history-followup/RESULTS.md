@@ -307,6 +307,8 @@ DT-R1とCodex独自の差は三連単1点−12.5ポイント、二車単1点0ポ
 
 ## 11月29日の締切前対照
 
+保存資料の6月1日92レースで、凍結モデルの数値計算の影響を一つずつ確認した。`winner_residual_study._frames` で対象日より前の7日間の着順を履歴付き特徴量に使った。`RankModel._prepared` の標準化済み行列と重みとの積 `x @ weights.T` を `np.einsum('ij,kj->ik', x, weights, optimize=False)` にだけ置き換え、着順分布を再計算した。macOS arm64、NumPy 2.3.5。両券種で92件とも確率値が変わり、買い目順序の変化は各0件。最大絶対差は三連単 `1.94e-16`、二車単 `4.44e-16`。公式原本の8件で生じた差の原因の照合は継続する。[入力・凍結モデルのSHAと集計](nov29-arithmetic-sensitivity-aggregate.json)
+
 11:18 JSTの保護採点では、登録54枠のうち51枠で両モデルの締切前原本を保全し、同一の公式資料と予想を両モデルで完全再現できた42枠から、公式通常着順が揃った6件を採点した。DT-R1とCodex独自は、三連単1点・二車単1点とも各1/6。1点の差は0ポイント（探索的95%区間−45.6〜+45.6ポイント）。7日履歴の有無、8〜30日履歴の追加、最終バック混合の三つの比較でも、各6件で1点の差は0件だった。上限15分の保護ジョブは14分30秒で終了した。[保護採点](https://github.com/haji84/RACE-AI/actions/runs/46213829846) · [固定集計](nov29-protected-replay-and-official-scoring.json)
 
 登録54件のうち、公式事前資料11件を固定した時点で、DT-R1とCodex独自の同資料7件を所有者鍵で再現した。最早締切は08:47 JST。両モデルの予想時計、共通資料、原本は各保全runで独立認証済み。4件は公式事前資料を保全済みで予想の後続バッチ、43件は公式事前資料の保存待ち。再現時点の公式着順は0件。[DT-R1の保全](nov29-first-dt-r1-prospective-retention.json) · [Codex独自の保全](nov29-first-codex-prospective-retention.json) · [固定した公式資料](https://github.com/haji84/RACE-AI/commit/9ee2d1714bd044bc69a911fe59640df01111b696)
