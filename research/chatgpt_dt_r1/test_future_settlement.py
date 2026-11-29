@@ -130,7 +130,7 @@ class FutureSettlementTests(unittest.TestCase):
         from research.chatgpt_dt_r1 import codex_future_candidate as candidate
         from scripts import keirin_codex_future_pair_replay as replay
 
-        first, codex_only, _ = RACES
+        first, codex_only, held = RACES
         slot = {rid: shadow.slot(DAY, rid) for rid in RACES}
         metadata = {rid: {'source_version': index} for index, rid in enumerate(RACES)}
         source = SimpleNamespace(day=DAY, head='b' * 40, index={'originals': metadata})
@@ -138,7 +138,7 @@ class FutureSettlementTests(unittest.TestCase):
         dt_manifest = dict(summary={'reader_run_id': '10'})
         manifest = dict(summary=dict(source_archive_commit=source.head, reader_run_id='11',
             dt_producer_run_id='10', dt_manifest_sha256=sha256(settle.codec._canonical(dt_manifest)).hexdigest()))
-        retained = {slot[rid]: dict(manifest=manifest, entry=entry, cipher_path=slot[rid]) for rid in (first, codex_only)}
+        retained = {slot[rid]: dict(manifest=manifest, entry=entry, cipher_path=slot[rid]) for rid in RACES}
         dt = {slot[first]: dict(manifest=dt_manifest, entry=entry)}
         seen = []
 
@@ -146,6 +146,8 @@ class FutureSettlementTests(unittest.TestCase):
             seen.append(rid)
             self.assertIs(saved_manifest, manifest)
             self.assertIs(saved_source, source)
+            if rid == held:
+                raise replay.CodexReplayError('CODEX_REPLAY_DISTRIBUTION', 'SMALL_NUMERIC_DIFFERENCE')
             return dict(forecast(rid), **candidate.model_identity())
 
         with (patch.object(settle.batch_retention, 'read_retained_forecasts', return_value=retained),
@@ -156,11 +158,14 @@ class FutureSettlementTests(unittest.TestCase):
             score = settle._prepare_codex_pair(work=object(), current=source, private=b'', repo=object(), client=object(),
                 slots={value: rid for rid, value in slot.items()}, dt_selected=dt, loaded={source.head: source},
                 packet_cache={})
-        self.assertEqual(seen, [first, codex_only])
+        self.assertEqual(seen, [first, codex_only, held])
         outcomes = [dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3],
                          input_sha256='a' * 64) for rid in RACES]
         metrics = score({rid: forecast(rid) for rid in (first, codex_only)}, outcomes)
         self.assertEqual((metrics['codex_replayed'], metrics['official_scorable_pairs']), (2, 1))
+        self.assertEqual(metrics['replay_holds'], {'CODEX_REPLAY_DISTRIBUTION': 1})
+        self.assertEqual(metrics['replay_diagnostics'], {'SMALL_NUMERIC_DIFFERENCE': 1})
+        self.assertNotIn(held, str(metrics))
 
     def test_originals_before_results_and_holds_remain_in_denominator(self):
         events = []
@@ -188,6 +193,20 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertEqual(report['pdca'], {
             'fixed_trifecta_points': 4, 'placing_checked': 1, 'flow_checked': 0,
             'grade_counts': {'E': 1}})
+
+    def test_replay_diagnostic_counts_do_not_admit_held_originals(self):
+        def held_forecast(entry, rid):
+            raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED', 'SMALL_NUMERIC_DIFFERENCE')
+
+        report = settle._score_registered(RACES, DAY, self.entries(),
+            [shadow.slot(DAY, rid) for rid in RACES[:2]], {}, held_forecast,
+            lambda rid: dict(race_id=rid, day=DAY, top3=[1, 2, 3], result_status='VERIFIED_NORMAL'))
+        self.assertEqual(report['owner_originals_replayed'], 0)
+        self.assertEqual(report['forecast_holds'], {
+            'FROZEN_FORECAST_REPLAY_CHANGED': 2, 'SAVED_ORIGINAL_MISSING': 1})
+        self.assertEqual(report['forecast_replay_diagnostics'], {'SMALL_NUMERIC_DIFFERENCE': 2})
+        self.assertEqual(report['metrics']['predicted_evaluable'], 0)
+        self.assertNotIn(RACES[0], str(report))
 
     def late_slots(self):
         return {shadow.slot(DAY, rid): 'SERVER_READBACK_AFTER_T15' for rid in RACES[:2]}

@@ -32,6 +32,7 @@ from research.chatgpt_dt_r1.official_feature_audit import OfficialFeatureAudit
 from research.chatgpt_dt_r1.official_phase_source_audit import OfficialPhaseFieldAudit
 from research.chatgpt_dt_r1.pipeline import forecast_row, summarize_predictions
 from research.chatgpt_dt_r1.policy import clock, digest, validate_forecast
+from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_difference
 from scripts import keirin_dt_r1_future_shadow as shadow
 from scripts import keirin_dt_r1_future_readback as reader
 from scripts import keirin_official_nationwide_continuation as continuation
@@ -47,14 +48,15 @@ FINAL_RESULT_STATES = {'VERIFIED_NORMAL', 'NON_UNIQUE_TOP3', 'OFFICIAL_REFUND', 
 
 
 class SettlementError(ValueError):
-    def __init__(self, reason):
+    def __init__(self, reason, diagnostic=None):
         super().__init__('DT_R1_SETTLEMENT_' + reason)
         self.reason = reason
+        self.diagnostic = diagnostic
 
 
-def need(ok, reason):
+def need(ok, reason, diagnostic=None):
     if not ok:
-        raise SettlementError(reason)
+        raise SettlementError(reason, diagnostic)
 
 
 @contextmanager
@@ -96,8 +98,9 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     need(original['race_id'] == rid and original['day_jst'] == source.day and
          original['snapshot']['published_cutoff_at'] == clocks['cutoff_at'], 'SOURCE_REPLAY_CHANGED')
     sealed = saved['shared_material']
+    input_replay_hold = 'FEATURE_OR_SOURCE_REPLAY_CHANGED'
     need(type(sealed) is dict and digest(sealed) == entry['bindings']['shared_material_sha256'],
-         'FEATURE_OR_SOURCE_REPLAY_CHANGED')
+         input_replay_hold, 'SEALED_SHARED_MATERIAL_CHANGED')
     personal_material = sealed.get('schema') == shadow.PERSONAL_STUDY_MATERIAL_SCHEMA
     shared = sealed.get('frozen_material') if personal_material else sealed
     if personal_material:
@@ -139,24 +142,34 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     feature_row = dict(row, features=row['features'].tolist(),
                        feature_names=list(row['feature_names']))
     need(clock(replay_at) == clock(clocks['input_at']) and
-         _same(feature_row, saved['feature_row']) and
          row['input_sha256'] == entry['bindings']['input_sha256'] and
          row['feature_input_sha256'] == entry['bindings']['feature_input_sha256'] and
          row['source_attestation_sha256'] == entry['bindings']['source_receipt_sha256'],
-         'FEATURE_OR_SOURCE_REPLAY_CHANGED')
+         input_replay_hold, 'INPUT_CLOCK_OR_BINDINGS_CHANGED')
+    need(_same(feature_row, saved['feature_row']), input_replay_hold, 'FEATURE_ROW_CHANGED')
     expected = shadow._shared_material(row, payload, original, source, proof, control=control)
     if back_material:
         base = {key: value for key, value in shared.items() if key != 'back_study'}
         base['schema'] = expected['schema']
     else:
         base = shared
-    need(_same(base, expected), 'FEATURE_OR_SOURCE_REPLAY_CHANGED')
+    if not _same(base, expected):
+        changed = {key for key in base.keys() | expected.keys()
+                   if not _same(base.get(key), expected.get(key)) or (key in base) != (key in expected)}
+        diagnostic = ('NO_HISTORY_CONTROL_CHANGED' if changed == {'no_history_control'}
+                      else 'REBUILT_SHARED_MATERIAL_CHANGED')
+        raise SettlementError(input_replay_hold, diagnostic)
     replay = forecast_row(trained, row, prediction_at=clocks['prediction_started_at'], full=True)
     replay.update(prediction_at=clocks['prediction_at'],
         scope='DT_ONLY_FUTURE_SHADOW_PENDING_INDEPENDENT_READBACK',
         forecast_original_independently_read_back=False, production_promoted=False)
-    need(replay['status'] == 'READY' and replay['model_sha256'] == shadow.MODEL_SHA and
-         _same(replay, saved['forecast']), 'FROZEN_FORECAST_REPLAY_CHANGED')
+    forecast_replay_hold = 'FROZEN_FORECAST_REPLAY_CHANGED'
+    need(replay['status'] == 'READY' and replay['model_sha256'] == shadow.MODEL_SHA,
+         forecast_replay_hold, 'PREDICTION_NOT_READY')
+    replay = records.wire(replay)
+    sealed_forecast = records.wire(saved['forecast'])
+    if digest(replay) != digest(sealed_forecast):
+        raise SettlementError(forecast_replay_hold, classify_difference(sealed_forecast, replay))
     checked = validate_forecast(saved['forecast'])
     need(checked['starters'] == sorted(r['car'] for r in original['snapshot']['riders']),
          'FORECAST_ROSTER_CHANGED')
@@ -377,7 +390,7 @@ def _score_personal_pairs(admitted, outcomes, personal_pairs, personal_holds):
             comparison='seven_and_personal_days_8_to_30', comparison_forecasts=personal_pairs))
 
 
-def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds):
+def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *, replay_diagnostics=None):
     comparable = admitted.keys() & codex.keys() & same_source
     registered = [dict(row, input_sha256=codex[row['race_id']]['input_sha256']) if row['race_id'] in codex else row
                   for row in outcomes]
@@ -389,6 +402,7 @@ def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds):
     return dict(registered_day=len(outcomes), codex_independently_timed=retained, codex_replayed=len(codex),
         dt_r1_replayed=len(admitted), same_source_originals=len(comparable), official_scorable_pairs=len(scorable),
         common_result_states=dict(Counter(row['result_status'] for row in common)), replay_holds=holds,
+        replay_diagnostics=replay_diagnostics or {},
         codex_all_targets=codex_total, formal_three_way_races=0,
         common={name: _fixed_point_hits([forecasts[rid] for rid in sorted(comparable)], scorable,
                                          'CODEX_COMMON_RESULT_DENOMINATOR')
@@ -414,6 +428,7 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
     need(ready_slots - eligible_slots == late_slots and not eligible_slots & late_slots,
          'READER_SLOT_PARTITION')
     holds = Counter(e['reason'] for e in entries if e['state'] == 'HOLD')
+    diagnostics = Counter()
     if late_slots:
         holds['SERVER_READBACK_AFTER_T15'] = len(late_slots)
     admitted = {}
@@ -427,6 +442,8 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
             admitted[rid] = f
         except SettlementError as error:
             holds[error.reason] += 1
+            if error.diagnostic is not None:
+                diagnostics[error.diagnostic] += 1
         except Exception:
             holds['FORECAST_REPLAY_UNVERIFIED'] += 1
     need(len(admitted) + sum(holds.values()) == len(race_ids), 'FORECAST_COUNT_PARTITION')
@@ -483,6 +500,7 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
             metrics['paired_codex'] = dict(state='HOLD_CODEX_PAIR_SCORING_UNVERIFIED', formal_three_way_races=0)
     return dict(registered_races=len(race_ids), independently_timed_candidates=len(eligible),
                 owner_originals_replayed=len(admitted), forecast_holds=dict(holds),
+                forecast_replay_diagnostics=dict(diagnostics),
                 result_states=dict(Counter(row['result_status'] for row in outcomes)),
                 result_replay_holds=dict(Counter(row['result_hold_reason'] for row in outcomes
                                                  if 'result_hold_reason' in row)),
@@ -531,6 +549,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
         with _stage('CODEX_FROZEN_MODEL_UNVERIFIED'):
             trained = codex_future_candidate.load_frozen(repo, private, current.day)
     forecasts, compatible, holds, checked = {}, set(), Counter(), set()
+    diagnostics = Counter()
     for slot, record in retained.items():
         rid, manifest = slots[slot], record['manifest']
         info = manifest['summary']
@@ -556,9 +575,12 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             forecasts[rid] = forecast
         except (SettlementError, CodexReplayError) as error:
             holds[error.reason] += 1
+            if error.diagnostic is not None:
+                diagnostics[error.diagnostic] += 1
         except Exception:
             holds['CODEX_ORIGINAL_REPLAY_UNVERIFIED'] += 1
-    return partial(_score_codex_pair, codex=forecasts, same_source=compatible, retained=len(retained), holds=dict(holds))
+    return partial(_score_codex_pair, codex=forecasts, same_source=compatible, retained=len(retained),
+                   holds=dict(holds), replay_diagnostics=dict(diagnostics))
 
 
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,

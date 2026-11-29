@@ -6,23 +6,27 @@ from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs
 from research.chatgpt_dt_r1.policy import clock, digest
+from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_difference
 from scripts import keirin_dt_r1_future_shadow as shadow
 
 
 class CodexReplayError(ValueError):
     """One static reason suitable for a run's aggregate hold counts."""
 
-    def __init__(self, reason):
+    def __init__(self, reason, diagnostic=None):
         self.reason = reason
+        self.diagnostic = diagnostic
         super().__init__(reason)
 
 
 @contextmanager
-def _stage(reason):
+def _stage(reason, diagnostic=None):
     try:
         yield
+    except CodexReplayError:
+        raise
     except Exception:
-        raise CodexReplayError(reason) from None
+        raise CodexReplayError(reason, diagnostic) from None
 
 
 def _need(ok):
@@ -100,10 +104,13 @@ def replay_codex_original(entry, raw, manifest, source, rid, private, candidate,
         _need(entry['bindings'] == expected_bindings and
               digest(saved['feature_row']) == digest(records.wire(row)) and
               digest(saved['shared_material']) == expected_bindings['shared_material_sha256'])
-    with _stage('CODEX_REPLAY_DISTRIBUTION'):
+    distribution_hold = 'CODEX_REPLAY_DISTRIBUTION'
+    with _stage(distribution_hold, 'PREDICTION_EXECUTION_FAILED'):
         reproduced = codex_future_candidate.forecast(candidate, row,
             generated_or_started_at=clocks['prediction_started_at'])
         reproduced.update(prediction_at=clocks['prediction_at'], scope=scope + '_PENDING_INDEPENDENT_READBACK',
                           forecast_original_independently_read_back=False, production_promoted=False)
-        _need(digest(saved['forecast']) == digest(records.wire(reproduced)))
+        reproduced = records.wire(reproduced)
+        if digest(saved['forecast']) != digest(reproduced):
+            raise CodexReplayError(distribution_hold, classify_difference(saved['forecast'], reproduced))
         return saved['forecast']
