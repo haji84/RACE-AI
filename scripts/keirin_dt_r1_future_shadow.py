@@ -28,7 +28,7 @@ from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEvidenceError
 from race_ai.keirin_github_origin_evidence import MAX_ARCHIVE_BYTES, OriginEvidenceError
-from research.chatgpt_dt_r1 import back_official_shadow, codex_future_candidate, official_inputs
+from research.chatgpt_dt_r1 import back_official_shadow, codex_future_candidate, official_inputs, order_only_half_lap
 from research.chatgpt_dt_r1.abilities import augment_abilities
 from research.chatgpt_dt_r1.agari import augment_agari
 from research.chatgpt_dt_r1.context import augment_features
@@ -62,6 +62,7 @@ PERSONAL_STUDY_MATERIAL_SCHEMA = 'DT_R1_SHARED_FUTURE_MATERIAL_V5'
 HISTORY_CONTROL_POLICY = 'DT_R1_FROZEN_SAME_SOURCE_NO_PRIOR_HISTORY_V1'
 # Skip optional extra inference shortly before the mandatory production seal boundary.
 PERSONAL_TRIAL_SEAL_RESERVE = timedelta(seconds=30)
+HALF_LAP_TRIAL_SEAL_RESERVE = timedelta(seconds=45)
 PERSONAL_TRIAL_SOURCE_HOLDS = frozenset(('NO_REPLAYED_SEVEN_DAY_HISTORY', 'NO_AUTHENTICATED_PROFILE',
     'PROFILE_NOT_AVAILABLE_AT_PREDICTION', 'NO_ELIGIBLE_FINISHES', 'PROFILE_EVIDENCE_OR_FEATURE_REPLAY_UNVERIFIED',
     'PERSONAL_STUDY_DEADLINE_RESERVE', 'PERSONAL_STUDY_COMPUTE_UNVERIFIED', 'PERSONAL_STUDY_BINDING_UNVERIFIED'))
@@ -327,7 +328,7 @@ def _shared_material(row, payload, original, store, proof, *, control=None, back
 def _save_forecast(*, output, entry, row, forecast, payload, original, store, public, private,
                    code_commit, input_at, prediction_started_at, proof, clock, remaining_cipher_bytes,
                    control=None, back_study=None, personal_study=None, source_diagnostics=None, codex_peer=None,
-                   baseline_input_at=None):
+                   baseline_input_at=None, half_lap_trial=None, half_lap_counts=None):
     seal_at = _observe(clock)
     cutoff = row['cutoff_at']
     if not _same_day(seal_at, store.day):
@@ -355,6 +356,8 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
                 source_original_reference=store.index['originals'][row['race_id']], source_verification=proof,
                 input_sha256=row['input_sha256'], history=row['history_evidence']['official_support'],
                 trifecta_prefix_trial=order_only_future_candidate.prefix_trial(forecast))
+            if half_lap_trial is not None:
+                frozen['half_lap_trial'] = half_lap_trial
         else:
             frozen = _shared_material(row, payload, original, store, proof, control=control, back_study=back_study)
     shared = frozen if personal_study is None else dict(schema=PERSONAL_STUDY_MATERIAL_SCHEMA,
@@ -376,6 +379,11 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
         shared = private_payload['shared_material'] = frozen
         plaintext = records.wire(private_payload)
         raw = codec.seal_evidence(plaintext, public, store.day, seal_at.isoformat())
+    if len(raw) > remaining_cipher_bytes and half_lap_trial is not None and half_lap_trial['state'] == 'READY':
+        half_lap_trial = frozen['half_lap_trial'] = order_only_half_lap.trial_hold(
+            'ORDER_ONLY_REPLAY_HALF_LAP_UPLOAD_RESERVE')
+        plaintext = records.wire(private_payload)
+        raw = codec.seal_evidence(plaintext, public, store.day, seal_at.isoformat())
     if len(raw) > remaining_cipher_bytes:
         return dict(entry, reason=UPLOAD_BUDGET_HOLD)
     filename = entry['slot_sha256'] + '.sealed.json'
@@ -392,6 +400,8 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
     reason = ('CLOCK_REGRESSION' if readback_at < seal_at else
               'ACTUAL_JST_DAY_CHANGED' if not _same_day(readback_at, store.day) else
               'POST_SAVE_T15_MARGIN' if not _timely(readback_at, cutoff) else None)
+    if reason is None and half_lap_trial is not None:
+        half_lap_counts[half_lap_trial.get('reason', 'READY')] += 1
     return dict(entry, state='HOLD' if reason else READY, reason=reason,
         cipher=dict(file=filename, bytes=len(restored), sha256=sha256(restored).hexdigest(),
                     plaintext_sha256=envelope['evidence_plaintext_sha256']), clocks=clocks,
@@ -431,7 +441,8 @@ def _source_failure(stage, error):
 def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, code_commit,
                 origin_client, clock=continuation.now_utc, source_diagnostics=None,
                 _ciphertext_byte_cap=None, accepted_slots=(), official_history=None, back_trial=None,
-                compare_personal_history=False, codex_peer=None, codex_inputs=None, order_only=False):
+                compare_personal_history=False, codex_peer=None, codex_inputs=None, order_only=False,
+                half_lap_history=None, seal_order_half_lap=False):
     """Internal protected owner-job worker. A private cap can lower the default budget."""
     started = _observe(clock)
     need(_same_day(started, store.day), 'ACTUAL_JST_DAY_REQUIRED')
@@ -453,6 +464,15 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
     paired = codex_peer is not None
     codex = paired and not order_only
     need(not order_only or paired and official_history is not None, 'ORDER_ONLY_PEER_REQUIRED')
+    half_lap_enabled = seal_order_half_lap or half_lap_history is not None
+    need(not half_lap_enabled or order_only, 'HALF_LAP_TRIAL_REQUIRES_ORDER_ONLY')
+    if half_lap_enabled and half_lap_history is None:
+        try:
+            half_lap_history = OfficialHistory(store, owner_private_pem, include_half_lap=True)
+        except Exception:
+            # An unavailable study projection must not discard the ordinary original.
+            pass
+    half_lap_counts = Counter()
     if paired:
         _check_codex_peer(codex_peer, os.environ['GITHUB_RUN_ID'])
         need((official_history is None) == codex and back_trial is None and not compare_personal_history and
@@ -536,9 +556,10 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
                     baseline_input_at = projection_at
                     proof = {}
                     history = official_history.arguments(payload, original, baseline_input_at)
+                    source_verifier = _source_verifier(store, payload, owner_private_pem, origin_client, cache, proof,
+                        verified_source_receipts={} if half_lap_enabled else None)
                     row = order_only_future_candidate.prepare(payload, original, prediction_at=baseline_input_at,
-                        source_verifier=_source_verifier(store, payload, owner_private_pem, origin_client, cache, proof),
-                        **history)
+                        source_verifier=source_verifier, **history)
                     need(digest(row['history_evidence']['official_support']) == expected_history, 'ORDER_ONLY_HISTORY_CHANGED')
                 else:
                     row = codex_future_candidate.project(payload, original, day=store.day, cutoff_at=meta['cutoff_at'],
@@ -579,6 +600,22 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
                 back_study = _back_study_pair(back_trial, store=store, payload=payload, original=original,
                     private=owner_private_pem, client=origin_client, cache=cache, input_at=input_at,
                     official_history=official_history)
+            half_lap_trial = None
+            if half_lap_enabled:
+                try:
+                    if half_lap_history is None:
+                        half_lap_trial = order_only_half_lap.trial_hold('ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED')
+                    elif not _timely(_observe(clock) + HALF_LAP_TRIAL_SEAL_RESERVE, row['cutoff_at']):
+                        half_lap_trial = order_only_half_lap.trial_hold('ORDER_ONLY_REPLAY_HALF_LAP_DEADLINE_RESERVE')
+                    else:
+                        timed = half_lap_history.arguments(payload, original, baseline_input_at)
+                        assessment = order_only_half_lap.compare(row, history, timed, source_verifier,
+                            payload=payload, original=original, input_at=baseline_input_at,
+                            prediction_at=prediction_started.isoformat(), trained=trained)
+                        half_lap_trial = order_only_half_lap.trial_material(assessment)
+                except Exception as error:
+                    reason = str(error) if isinstance(error, order_only_half_lap.HalfLapComparisonError) else None
+                    half_lap_trial = order_only_half_lap.trial_hold(reason)
             personal, personal_hold = None, None
             if compare_personal_history:
                 try:
@@ -621,7 +658,7 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
             prediction_started_at=prediction_started.isoformat(), proof=proof, clock=clock,
             remaining_cipher_bytes=remaining_cipher_bytes, control=control, back_study=back_study,
             personal_study=personal_study, source_diagnostics=source_diagnostics, codex_peer=codex_peer,
-            baseline_input_at=baseline_input_at)
+            baseline_input_at=baseline_input_at, half_lap_trial=half_lap_trial, half_lap_counts=half_lap_counts)
         if saved['cipher'] is not None:
             remaining_cipher_bytes -= saved['cipher']['bytes']
             if not codex:
@@ -642,6 +679,9 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
         provider_source_requests=0, result_reads=0, training_runs=0, state_writes=0, production_promoted=False)
     if paired:
         report.update(codex_peer)
+    if half_lap_enabled:
+        report['half_lap_trial_counts'] = dict(ready=half_lap_counts.pop('READY', 0),
+                                              holds=dict(sorted(half_lap_counts.items())))
     manifest = dict(schema=SCHEMA, model=identity, summary=report,
         registry={key: store.index['registry'][key] for key in ('evidence_sha256', 'cipher_sha256')}, entries=entries)
     manifest_raw = codec._canonical(manifest)
@@ -669,6 +709,8 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False, orde
     report, entries = manifest['summary'], manifest['entries']
     paired = codex or order_only
     fields = SUMMARY_FIELDS | CODEX_PEER_FIELDS if paired else SUMMARY_FIELDS
+    if order_only and type(report) is dict and 'half_lap_trial_counts' in report:
+        fields |= {'half_lap_trial_counts'}
     summary_schema = shadow_summary_schema(codex=codex, order_only=order_only)
     need(type(report) is dict and set(report) == fields and report['schema'] == summary_schema and
          report['scope'] == _report_scope(codex, order_only) and report['confidence'] == 'HOLD' and
@@ -748,6 +790,14 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False, orde
          report['hold_reasons'] == dict(Counter(r['reason'] for r in entries if r['state'] == 'HOLD')), 'SUMMARY_COUNT_MISMATCH')
     need(type(report['history_races']) is int and 0 <= report['history_races'] <=
          (0 if codex else 100_000 * counts['new_encrypted_forecasts']), 'HISTORY_COUNT_BOUND')
+    if 'half_lap_trial_counts' in report:
+        trial = report['half_lap_trial_counts']
+        need(type(trial) is dict and set(trial) == {'ready', 'holds'} and
+             type(trial['ready']) is int and trial['ready'] >= 0 and type(trial['holds']) is dict and
+             all(order_only_half_lap.trial_hold(reason)['reason'] == reason and type(n) is int and n > 0
+                 for reason, n in trial['holds'].items()) and
+             trial['ready'] + sum(trial['holds'].values()) == counts['locally_saved_before_t15'],
+             'HALF_LAP_TRIAL_COUNT_MISMATCH')
     expected_state = _report_state(counts['locally_saved_before_t15'], codex, order_only)
     need(report['state'] == expected_state and
          (report['frozen_model_verified'] or counts['new_encrypted_forecasts'] == 0), 'PUBLIC_SUMMARY_STATE')
@@ -789,13 +839,15 @@ def _codex_source(day, dt_producer_run, client, *, order_only_private=None, at=N
 
 def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_private_pem,
                       day=None, clock=continuation.now_utc, source_diagnostics=None, compare_back=False,
-                      compare_personal_history=False, dt_producer_run=None, order_only=False):
+                      compare_personal_history=False, dt_producer_run=None, order_only=False,
+                      seal_order_half_lap=False):
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=clock, mode='study')
     need(_same_day(_observe(clock), day), 'ACTUAL_JST_DAY_REQUIRED')
     paired = dt_producer_run is not None
     codex = paired and not order_only
     need(not order_only or paired, 'ORDER_ONLY_PEER_REQUIRED')
+    need(not seal_order_half_lap or order_only, 'HALF_LAP_TRIAL_REQUIRES_ORDER_ONLY')
     need(not paired or not (compare_back or compare_personal_history), 'CODEX_PAIR_SCOPE')
     with TemporaryDirectory(prefix='dt-future-reader-', dir=root) as folder, ExitStack() as research:
         reader = Path(folder)
@@ -843,7 +895,7 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
             accepted_slots=accepted | (legacy & provisioned),
             official_history=None if codex else OfficialHistory(store, owner_private_pem), back_trial=back_trial,
             compare_personal_history=compare_personal_history, codex_peer=peer, codex_inputs=shared_inputs,
-            order_only=order_only)
+            order_only=order_only, seal_order_half_lap=seal_order_half_lap)
 
 
 def main(argv=None):
@@ -856,8 +908,12 @@ def main(argv=None):
     parser.add_argument('--compare-back', action='store_true')
     parser.add_argument('--compare-personal-history', action='store_true')
     parser.add_argument('--order-only', action='store_true')
+    parser.add_argument('--seal-order-half-lap', action='store_true',
+                        help='Seal the official half-lap variant in the same order-only original')
     parser.add_argument('--dt-producer-run', help='Use a verified frozen DT-R1 producer to pin a comparison input')
     args = parser.parse_args(argv)
+    if args.seal_order_half_lap and (not args.order_only or not args.dt_producer_run):
+        parser.error('--seal-order-half-lap requires --order-only and --dt-producer-run')
     codex = args.dt_producer_run is not None and not args.order_only
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     source_diagnostics = Counter()
@@ -866,7 +922,7 @@ def main(argv=None):
             owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
             source_diagnostics=source_diagnostics, compare_back=args.compare_back,
             compare_personal_history=args.compare_personal_history, dt_producer_run=args.dt_producer_run,
-            order_only=args.order_only)
+            order_only=args.order_only, seal_order_half_lap=args.seal_order_half_lap)
     except Exception as error:
         model = 'DT_R1_ORDER_ONLY' if args.order_only else ('CODEX' if codex else 'DT')
         report = dict(schema=shadow_summary_schema(codex=codex, order_only=args.order_only),

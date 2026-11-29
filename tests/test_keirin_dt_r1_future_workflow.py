@@ -99,6 +99,18 @@ class FutureWorkflowTests(unittest.TestCase):
                       '                day_arg+=(--diagnose-order-numerics)', branch)
         self.assertNotIn('scripts.keirin_result_watch', branch)
 
+    def test_order_half_lap_pair_uses_the_existing_protected_cipher_lifecycle(self):
+        options = self.text.split('  schedule:', 1)[0]
+        self.assertIn('dt-r1-order-half-lap-shadow', options)
+        self.assertIn('dt-r1-order-half-lap-prospective-settle', options)
+        self.assertIn("inputs.mode == 'dt-r1-order-half-lap-shadow'", self.text)
+        self.assertIn("inputs.mode == 'dt-r1-order-half-lap-prospective-settle'", self.text)
+        self.assertIn('model_args+=(--seal-order-half-lap)', self.job)
+        self.assertIn('day_arg+=(--settle-prospective-order-half-lap)', self.job)
+        artifact = self.text.split('Retain the separately sealed DT-R1 order-only research forecasts', 1)[1]
+        self.assertIn("inputs.mode == 'dt-r1-order-half-lap-shadow'", artifact)
+        self.assertIn('keirin-dt-r1-order-only-future-cipher-', artifact)
+
     def test_earlier_holdout_batch_is_distinct_from_the_single_day_argument(self):
         start = self.job.index(HOLDOUT_BRANCH)
         end = self.job.index('if [[ "$RESULT_MODE" = dt-r1-retain', start)

@@ -1,6 +1,6 @@
 """Exact settlement readback of protected synthetic DT-R1 order-only originals."""
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from itertools import permutations
 import os
@@ -31,6 +31,7 @@ class OrderOnlyReplayTests(unittest.TestCase):
         self.base_clock = fixture.current.isoformat()
         self.history = SimpleNamespace(arguments=self._history_arguments)
         baseline_report = fixture.produce(official_history=self.history)
+        self.baseline_report = baseline_report
         self.baseline_manifest = fixture.manifest()
         self.baseline_entry = next(e for e in self.baseline_manifest['entries'] if e['cipher'])
         baseline_raw = (fixture.output / self.baseline_entry['cipher']['file']).read_bytes()
@@ -42,20 +43,26 @@ class OrderOnlyReplayTests(unittest.TestCase):
                 fixture.store, fixture.rid, fixture.private, trained, venues, self.client, self.cache,
                 feature_rows=rows)
         self.baseline_row, _ = rows[fixture.rid]
+        self.trained = order_only_future_candidate.load_frozen(fixtures.ROOT)
+        self._produce_order_only()
+
+    def _produce_order_only(self, output='order-only', **options):
+        fixture = self.fixture
         fixture.current += timedelta(seconds=1)
-        fixture.output = fixture.root / 'order-only'
+        fixture.output = fixture.root / output
         with patch.dict(os.environ, {'GITHUB_RUN_ID': '789'}):
-            fixture.produce(order_only=True, official_history=self.history,
-                codex_peer=dict(dt_producer_run_id=baseline_report['reader_run_id'],
-                                dt_manifest_sha256=baseline_report['manifest_sha256']),
+            report = fixture.produce(order_only=True, official_history=self.history,
+                codex_peer=dict(dt_producer_run_id=self.baseline_report['reader_run_id'],
+                                dt_manifest_sha256=self.baseline_report['manifest_sha256']),
                 codex_inputs={self.baseline_entry['slot_sha256']: (
                     self.baseline_row['input_sha256'], self.baseline_entry['clocks']['cutoff_at'],
-                    self.base_clock, fixtures.digest(self.baseline_row['history_evidence']['official_support']))})
+                    self.base_clock, fixtures.digest(self.baseline_row['history_evidence']['official_support']))},
+                **options)
         self.manifest = fixture.manifest()
-        self.entry = next(e for e in self.manifest['entries'] if e['cipher'])
-        self.raw = (fixture.output / self.entry['cipher']['file']).read_bytes()
-        self.trained = order_only_future_candidate.load_frozen(fixtures.ROOT)
-        self.saved = fixtures.codec.decrypt_evidence(self.raw, fixture.private)
+        self.entry = next((e for e in self.manifest['entries'] if e['cipher']), None)
+        self.raw = (fixture.output / self.entry['cipher']['file']).read_bytes() if self.entry else None
+        self.saved = fixtures.codec.decrypt_evidence(self.raw, fixture.private) if self.raw else None
+        return report
 
     def _history_arguments(self, payload, original, at):
         self.assertEqual(at, self.base_clock)
@@ -102,6 +109,90 @@ class OrderOnlyReplayTests(unittest.TestCase):
         self.assertTrue(plan['features_changed'])
         self.assertEqual(plan['forecast']['input_sha256'], restored['input_sha256'])
         self.assertNotIn('result', self.fixture.reads)
+
+    def test_sealed_half_lap_pair_replays_and_tampering_holds_only_the_study(self):
+        def from_pinned_history(payload, original, at):
+            self.assertEqual(at, self.base_clock)
+            self.assertEqual(original['race_id'], self.fixture.rid)
+            return self._half_lap_variant()
+
+        timed = SimpleNamespace(arguments=from_pinned_history)
+        report = self._produce_order_only('order-half-lap', half_lap_history=timed)
+        pair = self.saved['shared_material']['half_lap_trial']
+        self.assertEqual(pair['state'], 'READY')
+        self.assertEqual(pair['prior_timed_rider_finish_exposures'], 1)
+        self.assertEqual(report['half_lap_trial_counts'], {'ready': 1, 'holds': {}})
+        self.assertNotIn('half_lap_trial', self.entry)
+        trials = {}
+        restored = self._replay(half_lap_history=timed, half_lap_trials=trials, prospective_half_lap=True)
+        self.assertEqual(restored, self.saved['forecast'])
+        self.assertEqual(trials[self.fixture.rid]['forecast'], pair['forecast'])
+        self.assertNotIn('result', self.fixture.reads)
+
+        saved = deepcopy(self.saved)
+        saved['shared_material']['half_lap_trial']['forecast']['trifectas'][0]['probability'] = 0
+        trials.clear()
+        recovered = self._replay(**self._reseal_material(saved), half_lap_history=timed,
+                                  half_lap_trials=trials, prospective_half_lap=True)
+        self.assertEqual(restored, recovered)
+        self.assertEqual(trials[self.fixture.rid], {'hold': 'ORDER_ONLY_REPLAY_HALF_LAP_MATERIAL_CHANGED'})
+
+    def test_held_or_older_half_lap_original_cannot_become_prospective(self):
+        timed = SimpleNamespace(arguments=lambda *_: self._half_lap_variant())
+        trials = {}
+        self._replay(half_lap_history=timed, half_lap_trials=trials, prospective_half_lap=True)
+        self.assertEqual(trials[self.fixture.rid], {'hold': 'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED'})
+        report = self._produce_order_only('order-half-lap-held', half_lap_history=self.history)
+        self.assertEqual(report['half_lap_trial_counts'],
+                         {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_UNAVAILABLE': 1}})
+        tried_late = SimpleNamespace(arguments=lambda *_: self.fail('Must honor the fixed HOLD'))
+        trials.clear()
+        self._replay(half_lap_history=tried_late, half_lap_trials=trials, prospective_half_lap=True)
+        self.assertEqual(trials[self.fixture.rid], {'hold': 'ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_UNAVAILABLE'})
+        self.assertNotIn('result', self.fixture.reads)
+
+    def test_half_lap_upload_budget_preserves_the_base_original(self):
+        timed = SimpleNamespace(arguments=lambda *_: self._half_lap_variant())
+        cap_with_space_for_hold = len(self.raw) + 1024
+        report = self._produce_order_only('order-half-lap-limited', half_lap_history=timed,
+                                          _ciphertext_byte_cap=cap_with_space_for_hold)
+        self.assertEqual(report['locally_saved_before_t15'], 1)
+        self.assertEqual(report['half_lap_trial_counts'],
+                         {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_UPLOAD_RESERVE': 1}})
+        self.assertEqual(self._replay(), self.saved['forecast'])
+
+    def test_half_lap_does_not_start_at_the_base_seal_deadline(self):
+        cutoff = datetime.fromisoformat(self.baseline_entry['clocks']['cutoff_at'])
+        self.fixture.current = cutoff - timedelta(minutes=15, seconds=1)
+        arguments = unittest.mock.Mock(side_effect=AssertionError('Should reserve time for the base seal'))
+        report = self._produce_order_only('order-half-lap-deadline',
+                                          half_lap_history=SimpleNamespace(arguments=arguments))
+        arguments.assert_not_called()
+        self.assertEqual(report['locally_saved_before_t15'], 1)
+        self.assertEqual(report['half_lap_trial_counts'],
+                         {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_DEADLINE_RESERVE': 1}})
+
+    def test_half_lap_history_initialization_error_preserves_the_base_original(self):
+        with patch.object(self.fixture.api, 'OfficialHistory', side_effect=ValueError('synthetic history failure')):
+            report = self._produce_order_only('order-half-lap-no-init', seal_order_half_lap=True)
+        self.assertEqual(report['locally_saved_before_t15'], 1)
+        self.assertEqual(report['half_lap_trial_counts'],
+                         {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1}})
+        self.assertEqual(self._replay(), self.saved['forecast'])
+
+    def test_slow_half_lap_history_cannot_seal_either_forecast_after_t15(self):
+        cutoff = datetime.fromisoformat(self.baseline_entry['clocks']['cutoff_at'])
+
+        def slow_history(*_):
+            self.fixture.current = cutoff - timedelta(minutes=15) + timedelta(seconds=1)
+            return self._half_lap_variant()
+
+        report = self._produce_order_only('order-half-lap-too-late',
+                                          half_lap_history=SimpleNamespace(arguments=slow_history))
+        self.assertEqual(report['locally_saved_before_t15'], 0)
+        self.assertEqual(report['hold_reasons']['POST_GENERATION_T15_MARGIN'], 1)
+        self.assertEqual(report['half_lap_trial_counts'], {'ready': 0, 'holds': {}})
+        self.assertIsNone(self.raw)
 
     def test_half_lap_optional_support_change_holds_only_the_extra_comparison(self):
         def changed_placement(*_):

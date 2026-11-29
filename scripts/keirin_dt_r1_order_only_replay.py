@@ -2,12 +2,9 @@
 from contextlib import contextmanager
 from hashlib import sha256
 
-import numpy as np
-
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
-from research.chatgpt_dt_r1 import official_inputs, order_only_future_candidate
-from research.chatgpt_dt_r1.features import FEATURE_NAMES
+from research.chatgpt_dt_r1 import official_inputs, order_only_future_candidate, order_only_half_lap
 from research.chatgpt_dt_r1.future_batch_retention import _check_cipher
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.pipeline import validate_prediction_inputs
@@ -16,14 +13,12 @@ from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_differen
 from scripts import keirin_dt_r1_future_shadow as shadow
 
 
-HALF_LAP_COLUMNS = frozenset((
-    'history_half_lap_mean', 'history_half_lap_log', 'history_half_lap_missing',
-    'history_venue_half_lap_mean', 'history_venue_half_lap_log', 'history_venue_half_lap_missing',
-))
-HALF_LAP_UNCHANGED_COLUMNS = tuple(i for i, name in enumerate(FEATURE_NAMES) if name not in HALF_LAP_COLUMNS)
-HALF_LAP_HOLD_REASONS = frozenset('ORDER_ONLY_REPLAY_' + reason for reason in (
-    'HALF_LAP_HISTORY_CHANGED', 'HALF_LAP_CARD_CHANGED', 'HALF_LAP_FEATURES_CHANGED', 'HALF_LAP_UNVERIFIED',
-))
+HALF_LAP_HOLD_REASONS = order_only_half_lap.HALF_LAP_HOLD_REASONS
+PROSPECTIVE_HALF_LAP_HOLD_REASONS = HALF_LAP_HOLD_REASONS | {
+    'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED', 'ORDER_ONLY_REPLAY_HALF_LAP_MATERIAL_CHANGED',
+    'ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_UNAVAILABLE', 'ORDER_ONLY_REPLAY_HALF_LAP_DEADLINE_RESERVE',
+    'ORDER_ONLY_REPLAY_HALF_LAP_UPLOAD_RESERVE',
+}
 
 
 class OrderOnlyReplayError(ValueError):
@@ -90,46 +85,31 @@ def _check_feature_bindings(row, entry, rid, day, cutoff, input_at, count):
           'FEATURE_BINDINGS')
 
 
-def _half_lap_support(ordinary, timed, target):
-    ordinary_rows, timed_rows = ordinary['history_records'], timed['history_records']
-    without_timing = [dict(item, result_rows=[dict(result, half_lap_seconds=None)
-                      for result in item['result_rows']]) for item in timed_rows]
-    _need(ordinary_rows == without_timing, 'HALF_LAP_HISTORY_CHANGED')
-    target_ids = {rider['official_registration_id'] for rider in target['riders']}
-    race_exposures = finish_exposures = 0
-    for past in timed_rows:
-        cars = {rider['car'] for rider in past['riders'] if rider['official_registration_id'] in target_ids}
-        present = sum(item.get('half_lap_seconds') is not None and item['car'] in cars
-                      for item in past['result_rows'])
-        race_exposures += present > 0
-        finish_exposures += present
-    return race_exposures, finish_exposures
-
-
-def _half_lap_comparison(row, ordinary, timed, source_verifier, *, payload, original, input_at,
-                         prediction_at, trained):
-    race_exposures, finish_exposures = _half_lap_support(ordinary, timed, row)
-    comparison = order_only_future_candidate.prepare(payload, original, prediction_at=input_at,
-        source_verifier=source_verifier, **timed)
-    excluded = {'features', 'feature_input_sha256', 'history_evidence'}
-    _need({k: v for k, v in row.items() if k not in excluded} ==
-          {k: v for k, v in comparison.items() if k not in excluded}, 'HALF_LAP_CARD_CHANGED')
-    base_support = row['history_evidence']['official_support']
-    alternate_support = comparison['history_evidence']['official_support']
-    _need(all(base_support[key] == alternate_support[key] for key in ('history_races', 'status')),
-          'HALF_LAP_HISTORY_CHANGED')
-    _need(len(FEATURE_NAMES) - len(HALF_LAP_UNCHANGED_COLUMNS) == len(HALF_LAP_COLUMNS) and
-          np.array_equal(row['features'][:, HALF_LAP_UNCHANGED_COLUMNS],
-                         comparison['features'][:, HALF_LAP_UNCHANGED_COLUMNS]), 'HALF_LAP_FEATURES_CHANGED')
-    forecast = order_only_future_candidate.forecast(trained, comparison, prediction_at=prediction_at)
-    return dict(forecast=forecast, features_changed=not np.array_equal(row['features'], comparison['features']),
-                prior_timed_race_exposures=race_exposures, prior_timed_rider_finish_exposures=finish_exposures)
+def _replay_half_lap(row, ordinary, half_lap_history, source_verifier, *, payload, original, input_at,
+                     prediction_at, trained, prospective, sealed):
+    if prospective and sealed is None:
+        return dict(hold='ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED')
+    try:
+        if prospective and type(sealed) is dict and sealed.get('state') == 'HOLD':
+            _need(sealed == order_only_half_lap.trial_hold(sealed.get('reason')), 'HALF_LAP_MATERIAL_CHANGED')
+            return dict(hold=sealed['reason'])
+        timed = half_lap_history.arguments(payload, original, input_at)
+        assessment = order_only_half_lap.compare(row, ordinary, timed, source_verifier,
+            payload=payload, original=original, input_at=input_at, prediction_at=prediction_at, trained=trained)
+        if prospective:
+            _need(digest(records.wire(order_only_half_lap.trial_material(assessment))) == digest(sealed),
+                  'HALF_LAP_MATERIAL_CHANGED')
+        return assessment
+    except Exception as error:
+        reason = str(error) if isinstance(error, (OrderOnlyReplayError, order_only_half_lap.HalfLapComparisonError)) else None
+        return dict(hold=reason if reason in PROSPECTIVE_HALF_LAP_HOLD_REASONS
+                    else 'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED')
 
 
 def replay_order_only(entry, raw, manifest, source, rid, private, trained, client, cache, *,
                       baseline_entry, baseline_manifest, baseline_row,
                       official_history=None, read_forecast_evidence=None, prefix_trials=None,
-                      half_lap_history=None, half_lap_trials=None):
+                      half_lap_history=None, half_lap_trials=None, prospective_half_lap=False):
     """Verify both slot bindings and restore the candidate's exact sealed forecast in memory.
 
     The caller authenticates both retained namespaces and independently replays
@@ -192,6 +172,12 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
             input_sha256=row['input_sha256'], history=support)
         if 'trifecta_prefix_trial' in saved['shared_material']:
             shared['trifecta_prefix_trial'] = order_only_future_candidate.prefix_trial(saved['forecast'])
+        has_half_lap = 'half_lap_trial' in saved['shared_material']
+        _need(has_half_lap == ('half_lap_trial_counts' in report), 'MATERIAL_CHANGED')
+        if has_half_lap:
+            sealed = saved['shared_material']['half_lap_trial']
+            _need(type(sealed) is dict and sealed.get('schema') == order_only_half_lap.TRIAL_SCHEMA, 'MATERIAL_CHANGED')
+            shared['half_lap_trial'] = sealed
         shared_sha = digest(shared)
         _need(shared_sha == entry['bindings']['shared_material_sha256'] == digest(saved['shared_material']),
               'MATERIAL_CHANGED')
@@ -211,13 +197,7 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
         if prefix_trials is not None and 'trifecta_prefix_trial' in shared:
             prefix_trials[rid] = shared['trifecta_prefix_trial']
     if half_lap_trials is not None:
-        try:
-            timed = half_lap_history.arguments(payload, original, input_at)
-            half_lap_trials[rid] = _half_lap_comparison(row, ordinary, timed, source_verifier,
-                payload=payload, original=original, input_at=input_at,
-                prediction_at=clocks['prediction_started_at'], trained=trained)
-        except Exception as error:
-            reason = str(error) if isinstance(error, OrderOnlyReplayError) else None
-            half_lap_trials[rid] = dict(hold=reason if reason in HALF_LAP_HOLD_REASONS
-                                        else 'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED')
+        half_lap_trials[rid] = _replay_half_lap(row, ordinary, half_lap_history, source_verifier,
+            payload=payload, original=original, input_at=input_at, prediction_at=clocks['prediction_started_at'],
+            trained=trained, prospective=prospective_half_lap, sealed=shared.get('half_lap_trial'))
     return saved['forecast']

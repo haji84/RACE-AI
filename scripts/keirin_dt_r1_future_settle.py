@@ -779,19 +779,24 @@ ORDER_NUMERICS_SCHEMA = 'DT_R1_ORDER_ONLY_NUMERICS_REPLAY_V1'
 ORDER_NUMERICS_SCOPE = 'RETAINED_DT_R1_NO_HISTORY_CONTROL_NUMERICS'
 
 ORDER_ONLY_HALF_LAP_SCOPE = 'AFTER_THE_FACT_ORDER_ONLY_OFFICIAL_HALF_LAP'
+ORDER_ONLY_PROSPECTIVE_HALF_LAP_SCOPE = 'PROSPECTIVELY_SEALED_ORDER_ONLY_OFFICIAL_HALF_LAP'
 ORDER_ONLY_HALF_LAP_UNVERIFIED = 'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED'
 
+def _half_lap_scope(prospectively_sealed):
+    return ORDER_ONLY_PROSPECTIVE_HALF_LAP_SCOPE if prospectively_sealed else ORDER_ONLY_HALF_LAP_SCOPE
 
-def _order_half_lap_report(baseline, assessments, outcomes):
-    from scripts.keirin_dt_r1_order_only_replay import HALF_LAP_HOLD_REASONS
+
+def _order_half_lap_report(baseline, assessments, outcomes, *, prospectively_sealed=False):
+    from scripts.keirin_dt_r1_order_only_replay import HALF_LAP_HOLD_REASONS, PROSPECTIVE_HALF_LAP_HOLD_REASONS
 
     computed, held = {}, Counter()
     counts = Counter()
+    allowed_holds = PROSPECTIVE_HALF_LAP_HOLD_REASONS if prospectively_sealed else HALF_LAP_HOLD_REASONS
     for rid, original in baseline.items():
         assessment = assessments.get(rid, {})
         if 'forecast' not in assessment:
             reason = assessment.get('hold')
-            held[reason if reason in HALF_LAP_HOLD_REASONS else ORDER_ONLY_HALF_LAP_UNVERIFIED] += 1
+            held[reason if reason in allowed_holds else ORDER_ONLY_HALF_LAP_UNVERIFIED] += 1
             continue
         forecast = assessment['forecast']
         need(forecast['race_id'] == rid and forecast['input_sha256'] == original['input_sha256'],
@@ -812,7 +817,8 @@ def _order_half_lap_report(baseline, assessments, outcomes):
     scores = {name: _fixed_point_hits([forecasts[row['race_id']] for row in common], common,
                                     'ORDER_ONLY_HALF_LAP_SCORE_DENOMINATOR')
               for name, forecasts in (('order_only_106', baseline), ('order_only_106_with_half_lap', computed))}
-    return dict(scope=ORDER_ONLY_HALF_LAP_SCOPE, history_policy=HALF_LAP_POLICY, prospectively_sealed=False,
+    return dict(scope=_half_lap_scope(prospectively_sealed), history_policy=HALF_LAP_POLICY,
+        prospectively_sealed=prospectively_sealed and bool(computed),
         production_promoted=False, backed_originals=len(baseline), replayed_pairs=len(computed), holds=dict(held),
         common_official_scorable=len(common), result_states=dict(Counter(row['result_status'] for row in results)),
         races_with_timing_support=counts['races_with_timing_support'],
@@ -824,7 +830,8 @@ def _order_half_lap_report(baseline, assessments, outcomes):
 
 
 def _score_order_only_day(work, current, private, trained, venues, client, now, *, repo, producer_run,
-                          progress=None, compare_order_half_lap=False, diagnose_order_numerics=False):
+                          progress=None, compare_order_half_lap=False, diagnose_order_numerics=False,
+                          prospective_order_half_lap=False):
     from research.chatgpt_dt_r1 import order_only_future_candidate
     from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
     from scripts.keirin_dt_r1_future_readback import verify_saved_batch
@@ -849,6 +856,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     replay_holds, result_states, forecast_diagnostics = Counter(), Counter(), Counter()
     replayed, prefix_trials = {}, {}
     half_lap_histories, half_lap_trials, half_lap_results = {}, {}, []
+    half_lap_enabled = compare_order_half_lap or prospective_order_half_lap
     for slot_sha, item in selected.items():
         rid = races[slot_sha]
         peer = baseline.get(slot_sha)
@@ -871,12 +879,13 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
                 trained, venues, client, cache, history_sources=histories, feature_rows=rows,
                 read_forecast_evidence=read_evidence, numerical_probe=numerical_probe)
             half_lap_options = {}
-            if compare_order_half_lap:
+            if half_lap_enabled:
                 try:
                     if source_head not in half_lap_histories:
                         half_lap_histories[source_head] = OfficialHistory(source, private, include_half_lap=True)
                     half_lap_options = dict(half_lap_history=half_lap_histories[source_head],
-                                            half_lap_trials=half_lap_trials)
+                                            half_lap_trials=half_lap_trials,
+                                            prospective_half_lap=prospective_order_half_lap)
                 except Exception:
                     half_lap_trials[rid] = dict(hold=ORDER_ONLY_HALF_LAP_UNVERIFIED)
             trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
@@ -912,7 +921,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     for rid, (frozen, trial, original_meta) in replayed.items():
         result = _result_row(current, rid, private, original_meta, now())
         result_states[result['result_status']] += 1
-        if compare_order_half_lap:
+        if half_lap_enabled:
             half_lap_results.append(result)
         if result['result_status'] != 'VERIFIED_NORMAL':
             continue
@@ -942,13 +951,15 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
             replayed_policy_originals=len(prefix_trials), common_official_scorable=len(comparable),
             joint_top_hits=sum(trial['joint_best'] == result for trial, result in comparable),
             exacta_prefix_rule_hits=sum(trial['exacta_first'] == result for trial, result in comparable))
-    if compare_order_half_lap:
+    if half_lap_enabled:
         backed = {rid: item[1] for rid, item in replayed.items()}
         try:
-            report['order_half_lap_study'] = _order_half_lap_report(backed, half_lap_trials, half_lap_results)
+            report['order_half_lap_study'] = _order_half_lap_report(backed, half_lap_trials, half_lap_results,
+                                                                  prospectively_sealed=prospective_order_half_lap)
         except Exception:
-            report['order_half_lap_study'] = dict(scope=ORDER_ONLY_HALF_LAP_SCOPE, history_policy=HALF_LAP_POLICY,
-                prospectively_sealed=False, production_promoted=False, backed_originals=len(backed),
+            report['order_half_lap_study'] = dict(scope=_half_lap_scope(prospective_order_half_lap),
+                history_policy=HALF_LAP_POLICY, prospectively_sealed=False,
+                production_promoted=False, backed_originals=len(backed),
                 state='HOLD_ORDER_ONLY_HALF_LAP_SCORE_UNVERIFIED')
     return report
 
@@ -956,11 +967,13 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
                    order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
-                   now=continuation.now_utc, progress=None):
-    need(not compare_order_half_lap or (archived_day and day is not None and order_only_producer is not None),
+                   prospective_order_half_lap=False, now=continuation.now_utc, progress=None):
+    need(not (compare_order_half_lap or prospective_order_half_lap) or
+         (archived_day and day is not None and order_only_producer is not None),
          'ORDER_HALF_LAP_REQUIRES_EXPLICIT_DAY_AND_ORDER_ONLY_PRODUCER')
+    need(not (compare_order_half_lap and prospective_order_half_lap), 'ORDER_HALF_LAP_SCOPE_AMBIGUOUS')
     need(not diagnose_order_numerics or (archived_day and day is not None and order_only_producer is not None
-         and not any((compare_order_half_lap, compare_personal_history, compare_codex))),
+         and not any((compare_order_half_lap, prospective_order_half_lap, compare_personal_history, compare_codex))),
          'ORDER_NUMERICS_REQUIRES_ONLY_EXPLICIT_DAY_AND_PRODUCER')
     with _stage('PROTECTED_RUNTIME_UNVERIFIED'):
         repo, root, day, _, commit = continuation._runtime(repo=repo, private_root=private_root,
@@ -990,7 +1003,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             result = _score_order_only_day(work, current, owner_private_pem, trained, venues, client, now,
                                            repo=repo, producer_run=order_only_producer, progress=progress,
                                            compare_order_half_lap=compare_order_half_lap,
-                                           diagnose_order_numerics=diagnose_order_numerics)
+                                           diagnose_order_numerics=diagnose_order_numerics,
+                                           prospective_order_half_lap=prospective_order_half_lap)
             scope_fields = dict(schema=ORDER_ONLY_SCHEMA, scope=ORDER_ONLY_SCOPE)
         elif archived_day:
             if progress is not None:
@@ -1029,6 +1043,10 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             state = ('DT_ORDER_NUMERICS_DIAGNOSED' if any(
                 profile['evaluated'] for profile in result['numerics']['profiles'].values())
                 else 'HOLD_NO_NUMERICAL_CONTROL_EVALUATED')
+        elif prospective_order_half_lap:
+            state = ('DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED'
+                     if result['order_half_lap_study'].get('common_official_scorable', 0)
+                     else 'HOLD_NO_VERIFIED_PROSPECTIVE_HALF_LAP_PAIR')
         else:
             state = ('DT_OFFICIAL_RESULTS_SCORED' if result['metrics']['predicted_evaluable']
                      else 'HOLD_NO_VERIFIED_PREDICTED_RESULT')
@@ -1050,15 +1068,22 @@ def main(argv=None):
                         help='In-memory retrospective comparison on that explicit day')
     parser.add_argument('--compare-codex', action='store_true', help='Score both independently retained first originals')
     parser.add_argument('--order-only-producer', help='Score this independently retained order-only comparison batch')
-    parser.add_argument('--compare-order-half-lap', action='store_true',
+    half_lap = parser.add_mutually_exclusive_group()
+    half_lap.add_argument('--compare-order-half-lap', action='store_true',
                         help='In-memory after-the-fact comparison on retained order-only originals')
+    half_lap.add_argument('--settle-prospective-order-half-lap', action='store_true',
+                        help='Compare only half-lap alternatives sealed in their first originals')
     parser.add_argument('--diagnose-order-numerics', action='store_true',
                         help='Probe archived control markets without opening target race results')
     args = parser.parse_args(argv)
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
+    if args.settle_prospective_order_half_lap and (not args.day or not args.order_only_producer or
+            args.compare_personal_history or args.compare_codex):
+        parser.error('--settle-prospective-order-half-lap requires --day and --order-only-producer only')
     if args.diagnose_order_numerics and (not args.day or not args.order_only_producer or any(
-            (args.compare_order_half_lap, args.compare_personal_history, args.compare_codex))):
+            (args.compare_order_half_lap, args.settle_prospective_order_half_lap,
+             args.compare_personal_history, args.compare_codex))):
         parser.error('--diagnose-order-numerics requires --day and --order-only-producer only')
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
 
@@ -1072,6 +1097,7 @@ def main(argv=None):
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
+            prospective_order_half_lap=args.settle_prospective_order_half_lap,
             progress=report_stage)
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
@@ -1089,7 +1115,8 @@ def main(argv=None):
     finally:
         private = b''
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED') else 2
+    return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
+                                    'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED') else 2
 
 
 if __name__ == '__main__':

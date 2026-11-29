@@ -155,7 +155,8 @@ class FutureReadbackTests(unittest.TestCase):
             _, _, peer, inputs = shadow._codex_source(producer.day, '456', client,
                                                      order_only_private=producer.private, at=now)
             report = producer.produce(order_only=True, codex_peer=peer, codex_inputs=inputs,
-                official_history=SimpleNamespace(arguments=lambda *_: {}))
+                official_history=SimpleNamespace(arguments=lambda *_: {}),
+                half_lap_history=SimpleNamespace(arguments=lambda *_: {}))
         self.assertEqual(report['new_encrypted_forecasts'], 1)
         packets = [peer_receipt, peer_cipher, *self.producer_packets(producer, report, '610', order_only=True, minute=3)]
         with self.assertRaisesRegex(ValueError, 'PRODUCER_SUMMARY_REQUIRED'):
@@ -164,6 +165,19 @@ class FutureReadbackTests(unittest.TestCase):
         with self.api.verified_producer('610', client=FixtureAPI(packets).client, order_only=True) as verified:
             self.assertEqual(verified['manifest']['model'], shadow.shadow_identity(order_only=True))
             self.assertEqual(verified['manifest']['summary']['dt_producer_run_id'], '456')
+            self.assertEqual(verified['manifest']['summary']['half_lap_trial_counts'],
+                             {'ready': 0, 'holds': {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1}})
+        receipt = self.api.readback('610', reader_run_id='799', reader_code_commit='d' * 40,
+            client=FixtureAPI(packets).client, order_only=True,
+            clock=lambda: datetime.fromisoformat('2030-01-15T02:04:30+00:00'))
+        second = packet('799', report=receipt, head='d' * 40, minute=4)
+        with self.api.verified_producer('610', client=FixtureAPI(packets).client, order_only=True) as verified:
+            timely = self.api.verify_readback(verified, '799', client=FixtureAPI([*packets, second]).client)
+            self.assertEqual(len(timely['eligible_slots']), 1)
+            second['job']['completed_at'] = '2030-01-15T03:33:00Z'
+            late = self.api.verify_readback(verified, '799', client=FixtureAPI([*packets, second]).client)
+            self.assertEqual(late['eligible_slots'], [])
+            self.assertEqual(late['held_slots'], {timely['eligible_slots'][0]: 'SERVER_READBACK_AFTER_T15'})
 
     def test_codex_uses_the_same_peer_input_and_independent_ciphertext_reader(self):
         from research.chatgpt_dt_r1 import codex_future_candidate as candidate
