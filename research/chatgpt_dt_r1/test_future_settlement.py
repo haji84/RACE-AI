@@ -5,11 +5,12 @@ from hashlib import sha256
 from itertools import permutations
 from io import StringIO
 import json
+from math import nextafter, inf
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from scripts import keirin_dt_r1_future_settle as settle
 from scripts import keirin_dt_r1_future_shadow as shadow
 
@@ -179,6 +180,21 @@ class FutureSettlementTests(unittest.TestCase):
               redirect_stdout(StringIO())):
             self.assertEqual(settle.main([*args, *scope]), 0)
             self.assertIs(run.call_args.kwargs['diagnose_order_numerics'], True)
+
+    def test_exact_numeric_recovery_requires_only_an_explicit_day(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--recover-exact-numerics']
+        for extra in ([], ['--day', DAY, '--compare-codex'],
+                      ['--day', DAY, '--compare-personal-history'],
+                      ['--day', DAY, '--order-only-producer', '123']):
+            with (self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run,
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                settle.main([*args, *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_OFFICIAL_RESULTS_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, '--day', DAY]), 0)
+            self.assertTrue(run.call_args.kwargs['recover_exact_numerics'])
 
     def test_prospective_half_lap_cli_requires_a_distinct_scope_and_real_pair(self):
         root = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
@@ -679,6 +695,9 @@ class FutureSettlementTests(unittest.TestCase):
                         self.assertEqual(pairs[fixture.rid]['direct']['input_sha256'], replayed['input_sha256'])
                         self.assertIn(pairs[fixture.rid]['back_mixture']['back_leader_top1'],
                                       [rider['car'] for rider in saved['forecast']['riders']])
+                        if probe is not None:
+                            self._check_exact_numeric_recovery(fixture, entry, sealed, manifest, prior,
+                                                               trained, venues, trial, saved['forecast'])
                         tampered = deepcopy(entry)
                         if personal:
                             material['back_study']['back_leader_estimate']['estimate_sha256'] = '0' * 64
@@ -713,6 +732,52 @@ class FutureSettlementTests(unittest.TestCase):
                         self.assertEqual(study_holds, {fixture.rid: 'BACK_STUDY_RESTORE_UNVERIFIED'})
                 finally:
                     fixture.doCleanups()
+
+    def _check_exact_numeric_recovery(self, fixture, entry, sealed, manifest, prior,
+                                      trained, venues, trial, saved):
+        predict = settle.forecast_row
+
+        def drift(model, row, **kwargs):
+            result = predict(model, row, **kwargs)
+            first = result['trifectas'][0]
+            first['probability'] = nextafter(first['probability'], inf)
+            return result
+
+        def exact_candidate(model, row, *, role, prediction_started_at, prediction_at, matches):
+            recovered = (saved if role == 'forecast'
+                         else predict(model, row, prediction_at=prediction_started_at))
+            self.assertTrue(matches(recovered))
+            return recovered
+
+        def replay(recovery, **kwargs):
+            return settle._forecast_from_original(entry, sealed, manifest, fixture.store, fixture.rid,
+                fixture.private, trained, venues, object(), {}, back_trial=lambda: trial,
+                exact_replay=recovery, **kwargs)
+
+        with (patch.object(settle, 'OfficialHistory', return_value=prior),
+              patch.object(settle, 'forecast_row', side_effect=drift),
+              patch.object(shadow, 'forecast_row', side_effect=drift)):
+            recovery = SimpleNamespace(recover=Mock(side_effect=exact_candidate))
+            pairs, controls = {}, {}
+            self.assertEqual(replay(recovery, history_controls=controls, back_pairs=pairs), saved)
+            self.assertEqual([call.kwargs['role'] for call in recovery.recover.call_args_list],
+                             ['no_history_control', 'forecast'])
+            self.assertEqual(set(pairs), {fixture.rid})
+            self.assertEqual(set(controls), {fixture.rid})
+
+            false_match = SimpleNamespace(recover=Mock(return_value=dict(saved, status='HOLD')))
+            with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
+                replay(false_match)
+
+        def changed_metadata(model, row, **kwargs):
+            return dict(predict(model, row, **kwargs), confidence={'label': 'CHANGED'})
+
+        with (patch.object(settle, 'OfficialHistory', return_value=prior),
+              patch.object(settle, 'forecast_row', side_effect=changed_metadata)):
+            recovery = SimpleNamespace(recover=Mock())
+            with self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED'):
+                replay(recovery)
+            recovery.recover.assert_not_called()
 
     def test_back_restore_is_lazy_once_even_after_a_failed_restore(self):
         for fails in (False, True):
