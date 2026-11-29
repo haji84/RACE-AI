@@ -1,0 +1,42 @@
+{
+  "schema": "DT_R1_NOV30_CODEX_COMMON_FIRST_ORIGINALS_V1",
+  "day_jst": "2026-11-30",
+  "archive_commit": "ac8532994626ab97487f419361f18730db74d96d",
+  "dt_r1_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "codex_model_sha256": "17d8fddfbe4f6ba25871c9e869175e5ca2ca5e7475e96ab5f5b6a19e1bf0d7c6",
+  "registered_races": 35,
+  "combined_same_input_originals": 30,
+  "target_results_read": 0,
+  "official_scored": 0,
+  "formal_three_way": 0,
+  "minimum_combined_margin_seconds": 24604.0,
+  "batches": [
+    {
+      "dt_producer_run_id": "46277892836",
+      "codex_producer_run_id": "46298693629",
+      "codex_readback_run_id": "46299182158",
+      "codex_retention_run_id": "46299607628",
+      "source_archive_commit": "dd013299674c320a51152132e18c27728611b792",
+      "dt_manifest_sha256": "1373dcad0d73751519ed34ee15e51e39037140dd6b77b8c1faf75d3c8a407e77",
+      "codex_manifest_sha256": "34c24cd1b06155c5657cfa1d6e005220094b98d0cd2d81ebf62c504c8731f3d9",
+      "codex_readback_sha256": "af46d6d23ccdfcb584b4f533320353e5af2c9da58f7dd8398922d5c06f28406b",
+      "same_material_cutoff_and_input_count": 7,
+      "minimum_combined_margin_seconds": 24604.0
+    },
+    {
+      "dt_producer_run_id": "46292049258",
+      "codex_producer_run_id": "46300633475",
+      "codex_readback_run_id": "46301215829",
+      "codex_retention_run_id": "46301538219",
+      "source_archive_commit": "5d0f62bb683151dc726b7e03d944ed8f53480880",
+      "dt_manifest_sha256": "85e01c65a3a081c0a9e7d6f231cdb284ef104e906e91eea569d881d00ecf4ce1",
+      "codex_manifest_sha256": "9812546f9589c79c60fc8745a52e3b7e92b6dcccb80a4e92f660ef4213900162",
+      "codex_readback_sha256": "6bed457e91c48076d3186027432f48b859bff1fdb534675e37d17f30432d8515",
+      "same_material_cutoff_and_input_count": 23,
+      "minimum_combined_margin_seconds": 28157.0
+    }
+  ],
+  "first_cohort_archive_commit": "ddb23d915333480aeb51dc73ef8f2fcad7976b6a",
+  "preserved_first_cohort_originals": 7,
+  "archive_readback_verified_at": "2026-11-30T04:37:12.293497+09:00"
+}
