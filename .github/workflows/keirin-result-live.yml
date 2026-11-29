@@ -10,6 +10,8 @@ on:
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_blind_day.py'
+      - 'scripts/keirin_dt_r1_line_hold_settle.py'
+      - 'research/chatgpt_dt_r1/line_hold_public_score.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -81,6 +83,8 @@ on:
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_blind_day.py'
+      - 'scripts/keirin_dt_r1_line_hold_settle.py'
+      - 'research/chatgpt_dt_r1/line_hold_public_score.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -156,7 +160,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -172,6 +176,10 @@ on:
       dt_r1_producer_run:
         type: string
         description: Actual main producer run for readback, retention, a comparison shadow or an official day study
+        required: false
+      dt_r1_blind_base_run:
+        type: string
+        description: Frozen original day run to combine with the supplement for full-day publication
         required: false
       dt_r1_readback_run:
         type: string
@@ -318,6 +326,7 @@ jobs:
          inputs.mode == 'dt-r1-exact-settle' ||
          inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-blind-day' ||
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-blind-supplement' ||
+         inputs.mode == 'dt-r1-official-blind-supplement-rescore' || inputs.mode == 'dt-r1-official-blind-publish' ||
          inputs.mode == 'dt-r1-official-tactics-audit' ||
          inputs.mode == 'dt-r1-official-tactics-back-audit' ||
          inputs.mode == 'dt-r1-official-holdout' ||
@@ -398,6 +407,27 @@ jobs:
               "${blind_args[@]}" > "$root/safe/summary.json"
             jq '{state,day_jst,registered_races,forecast_races,official_scorable,common_scorable,projection_sha256,audited_races:.tactics_input_support.audited_races} | with_entries(select(.value != null))' \
               "$root/safe/summary.json" | tee "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$RESULT_MODE" = dt-r1-official-blind-supplement-rescore || "$RESULT_MODE" = dt-r1-official-blind-publish ]]; then
+            umask 077
+            [[ "$DOSSIER_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+            producer_run=$(jq -r '.inputs.dt_r1_producer_run // empty' "$GITHUB_EVENT_PATH")
+            [[ "$producer_run" =~ ^[1-9][0-9]{0,17}$ ]]
+            supplement_args=()
+            if [ "$RESULT_MODE" = dt-r1-official-blind-publish ]; then
+              base_run=$(jq -r '.inputs.dt_r1_blind_base_run // empty' "$GITHUB_EVENT_PATH")
+              [[ "$base_run" =~ ^[1-9][0-9]{0,17}$ && "$base_run" != "$producer_run" ]]
+              supplement_args=(--public-base-run "$base_run")
+            fi
+            env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+            python -m scripts.keirin_dt_r1_line_hold_settle --repo "$GITHUB_WORKSPACE" \
+              --private-root "$root/private" --day "$DOSSIER_DAY" --producer-run "$producer_run" \
+              --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              "${supplement_args[@]}" \
+              | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then

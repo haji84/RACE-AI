@@ -1,0 +1,39 @@
+{
+  "run_id": 46306580255,
+  "code_sha": "1251397249146226ec2fd117d318cffe7fe659d9",
+  "official-sp-capture": {
+    "day_jst": "2026-11-30",
+    "registered_races": 35,
+    "new_A_B_git_archived": 0,
+    "unadmitted_line_cards_archived": 5,
+    "new_unadmitted_line_cards_archived": 5,
+    "line_hold_registry_archive_commit": "3a1ca30d9b4687d74f7ec188866433ee7c3cf5f1",
+    "line_hold_registry_cipher_sha256": "506f1fd0ab56ca89ddf29e13c541e56d3a18d3ec727b65937430399edfcc8dae",
+    "line_hold_archive_limit_holds": 0,
+    "baseline_hold_reasons": {
+      "OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED": 2,
+      "OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH": 3
+    },
+    "provider_denied": false,
+    "artifact_id": 15328456715,
+    "zip_sha256": "c5c4d274f15b00e0d2dca8f781a66e1ac893c895a3935a361ec8e6bcd2f3e6ae",
+    "job_id": 141483917177,
+    "completed_at": "2026-11-29T20:30:37Z"
+  },
+  "official-sp-independent-readback": {
+    "day_jst": "2026-11-30",
+    "new_archived": 0,
+    "independently_verified": 0,
+    "line_hold_registry": {
+      "archive_commit": "3a1ca30d9b4687d74f7ec188866433ee7c3cf5f1",
+      "cipher_sha256": "506f1fd0ab56ca89ddf29e13c541e56d3a18d3ec727b65937430399edfcc8dae",
+      "producer_run_id": "46306580255",
+      "state": "SECOND_RUNNER_LINE_HOLD_REGISTRY_SHA_CONFIRMED",
+      "total": 5
+    },
+    "artifact_id": 15327834245,
+    "zip_sha256": "77930b1a59a9a013bcc8a87f7c8052f29e0cebb7b42cab3ad21a67b4aed7668d",
+    "job_id": 141484196432,
+    "completed_at": "2026-11-29T20:31:00Z"
+  }
+}
