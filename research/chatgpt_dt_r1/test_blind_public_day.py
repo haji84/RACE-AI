@@ -4,8 +4,8 @@ import unittest
 
 from scripts import keirin_dt_r1_blind_day as blind
 
-from . import blind_public_day, public_shortlists
-from . import test_blind_day as fixtures
+from research.chatgpt_dt_r1 import blind_public_day, public_shortlists
+from research.chatgpt_dt_r1 import test_blind_day as fixtures
 
 
 DAY = fixtures.DAY

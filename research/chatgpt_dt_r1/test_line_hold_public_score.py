@@ -2,9 +2,9 @@
 from copy import deepcopy
 import unittest
 
-from . import line_hold_public_score as scorer
-from . import public_shortlists
-from .test_public_shortlists import sample
+from research.chatgpt_dt_r1 import line_hold_public_score as scorer
+from research.chatgpt_dt_r1 import public_shortlists
+from research.chatgpt_dt_r1.test_public_shortlists import sample
 
 
 DAY = '2030-01-15'
