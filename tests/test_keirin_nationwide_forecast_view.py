@@ -465,6 +465,45 @@ class PublicReferenceForecastTests(unittest.TestCase):
         self.assertEqual(store.run(['rev-list','--parents','-n','1',appended['commit']]).decode().split(),
             [appended['commit'],receipt['commit']])
 
+    def test_public_registry_retains_races_from_saved_references(self):
+        public = self.public
+        repo, remote = self.root/'display-repo', self.root/'display.git'
+        subprocess.run(['git', 'init', '--bare', str(remote)], check=True, capture_output=True)
+        subprocess.run(['git', 'init', str(repo)], check=True, capture_output=True)
+        subprocess.run(['git', 'remote', 'add', 'origin', str(remote)], cwd=repo, check=True)
+
+        class LocalStore(public.PublicForecastGit):
+            def _remote(self):
+                return 'origin'
+
+        store = LocalStore(repo)
+        packet = self.project()
+        first, second = packet['races']
+        original = dict(first, status='saved', a=first['a'][:1], b=first['b'][:1])
+        official = dict(schema=public.SCHEMA, day=self.day, published_at=packet['published_at'],
+                        races=[original])
+        public.publish(repo, official, store=store)
+        reference = public.publish_reference(repo, packet, store=store)
+        reference_bytes = store.read_previous(reference['commit'], self.reference_key)
+        path = f'forecasts/{self.day}.json'
+
+        updated = public.publish(repo, official, store=store)
+        self.assertEqual(updated['registered_races'], 2)
+        self.assertEqual(updated['published_races'], 1)
+        projected = json.loads(store.read_previous(updated['commit'], path))
+        self.assertEqual(projected['races'], [original,
+            dict(race_id=second['race_id'], cutoff_at=second['cutoff_at'], status='pending',
+                 saved_at=None, a=[], b=[])])
+        self.assertEqual(public.publish(repo, official, store=store), dict(updated, state='PUBLIC_FORECASTS_CURRENT'))
+
+        saved = dict(second, status='saved', a=second['a'][:2], b=second['b'][:2])
+        saved_at = (self.now+timedelta(seconds=4)).isoformat()
+        finished = public.publish(repo, dict(official, races=[original, saved], published_at=saved_at),
+                                  store=store)
+        stored = json.loads(store.read_previous(finished['commit'], path))
+        self.assertEqual(stored['races'], [original, saved])
+        self.assertEqual(store.read_previous(finished['commit'], self.reference_key), reference_bytes)
+
     def test_reference_retries_fast_forward_and_keeps_the_concurrent_first_pick(self):
         public = self.public
         repo, remote = self.root/'retry-repo', self.root/'retry.git'
