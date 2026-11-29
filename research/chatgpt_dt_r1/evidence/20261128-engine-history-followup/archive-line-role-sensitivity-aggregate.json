@@ -1,0 +1,27 @@
+{
+  "counts": {
+    "exactas_first_pick_changed": 9,
+    "exactas_values_changed": 84,
+    "races": 92,
+    "races_with_projected_role": 84,
+    "records_with_projected_role": 599,
+    "trifectas_first_pick_changed": 14,
+    "trifectas_values_changed": 84
+  },
+  "dataset_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+  "draft_commit": "163775147defa63883836dc1f5c743f1d3f9cc5e",
+  "elapsed_seconds": 10.82,
+  "max_absolute_probability_change": {
+    "exactas": 0.04782596175580095,
+    "trifectas": 0.05312811664715303
+  },
+  "model_file_sha256": "bed03bc1101b0cc4c7085ef4d9fcc6cb96fa7a7728dc8938decd42698e9f6a9a",
+  "model_fit_or_candidate_selection": false,
+  "model_sha256": "5c0c31c0ea314253276c5f493c37c049f6492f7cd00f7e330f4a39b4c391c0fe",
+  "official_prerace_authentication": false,
+  "original_result_used_only_for_common_cohort": true,
+  "prior_history_scope": "seven_preceding_JST_days",
+  "retrospective_day": "2026-06-01",
+  "schema": "DT_R1_ARCHIVE_LINE_ROLE_SENSITIVITY_V1",
+  "treatment": "set archived published_line_role to null; all other 102 features fixed"
+}
