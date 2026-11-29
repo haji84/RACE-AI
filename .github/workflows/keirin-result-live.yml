@@ -330,7 +330,7 @@ jobs:
          inputs.mode == 'codex-settle')))
     runs-on: ubuntu-24.04
     # Full exact replay finishes authenticating the original batch before reading results.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'dt-r1-exact-settle' && 22 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-official-opponent-residual') && 22 || 15 }}
     permissions:
       contents: write
       actions: read
