@@ -1,0 +1,259 @@
+"""Inspect one approved ordinary WINTICKET replay and keep only private numeric evidence."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime, timezone
+import fcntl
+from io import BytesIO
+import json
+import math
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from race_ai.keirin_note_view import _create, _private_root
+from scripts import keirin_video_sources as source
+
+
+SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
+MAX_SECONDS = 180
+MAX_SAMPLES = 16
+PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
+LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
+TAKEO_SAMPLE = '202611258401'
+
+
+def _sample(page, video, url, duration, refused, cars):
+    from PIL import Image
+    import numpy as np
+
+    # Use the ordinary forward player. The app never supplies a screenshot path.
+    start = video.evaluate('v => v.currentTime')
+    if not math.isfinite(start) or start < 0 or start > 2:
+        raise source.PlayerUnavailable('ordinary replay did not open at the start')
+    first = max(1.0, start + .5)
+    last = duration - .8
+    if last - first < 2:
+        raise source.PlayerUnavailable('ordinary replay was too short for inspection')
+    spacing = max(.5, (last-first)/(MAX_SAMPLES-1))
+    clocks = [first + n*spacing for n in range(MAX_SAMPLES) if first+n*spacing <= last + .001]
+    previous = None
+    numbers, takeo_frames = [], []
+    for clock in clocks:
+        actual = video.evaluate(source.OBSERVE_RENDERED_REPLAY, clock)
+        if refused:
+            raise source.AccessDenied(f'source HTTP {refused[0]}')
+        if video.evaluate(PROTECTED):
+            raise source.AccessDenied('protected player')
+        if actual is None or not clock - .06 <= actual <= clock + .35:
+            raise source.PlayerUnavailable(source.REPLAY_FRAME_UNOBSERVED)
+        still = video.screenshot(animations='allow', timeout=9000)
+        if refused:
+            raise source.AccessDenied(f'source HTTP {refused[0]}')
+        if video.evaluate(PROTECTED):
+            raise source.AccessDenied('protected player')
+        if page.url != url or not video.evaluate(LIVE):
+            raise source.PlayerUnavailable('ordinary replay changed during inspection')
+        after = video.evaluate('v => v.currentTime')
+        if not actual <= after <= duration or after - actual > source.MAX_REPLAY_STILL_WINDOW:
+            raise source.PlayerUnavailable('ordinary replay sample time is unverified')
+        at_ms = round((actual + after)*500)
+        with Image.open(BytesIO(still)) as frame:
+            tiny = np.asarray(frame.convert('L').resize((32, 18)), dtype=np.int16)
+            if cars:
+                takeo_frames.append((at_ms, np.asarray(frame.convert('RGB').resize((640, 360)))))
+        variation = None if previous is None else round(float(np.abs(tiny-previous).mean()), 4)
+        numbers.append(dict(at_ms=at_ms, mean_luma=round(float(tiny.mean()), 4), frame_change=variation))
+        previous = tiny
+    if len(numbers) < 2 or not any(row['frame_change'] for row in numbers):
+        raise source.PlayerUnavailable('ordinary replay images did not visibly advance')
+    result = {'duration_ms': round(duration*1000), 'samples': numbers}
+    if takeo_frames:
+        from scripts.keirin_video_tracking import track_frames
+        result['takeo_candidate_tracks'] = track_frames(takeo_frames, cars)
+    return result
+
+
+def observe(key, url, *, executable=None, cars=()):
+    from playwright.sync_api import Error, TimeoutError, sync_playwright
+
+    refused = []
+    try:
+        with sync_playwright() as api:
+            browser = api.chromium.launch(executable_path=executable, headless=False, chromium_sandbox=True)
+            try:
+                context = browser.new_context(
+                    locale='ja-JP', timezone_id='Asia/Tokyo', viewport={'width': 1360, 'height': 860},
+                    service_workers='block', accept_downloads=False,
+                )
+                # Routing disables Chromium's HTTP cache. Requests continue without mutation.
+                context.route('**/*', lambda route: route.continue_())
+                page = context.new_page()
+                page.add_init_script(
+                    "document.addEventListener('encrypted', () => { window.__raceEncrypted = true; }, true);")
+                video, _, refused = source.open_player(page, key, url, analysis_only=True)
+                video = video.element_handle()
+                duration = video.evaluate('v => v.duration')
+                if not 1 < duration <= MAX_SECONDS:
+                    raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
+                return _sample(page, video, url, duration, refused, cars)
+            finally:
+                browser.close()
+    except TimeoutError as exc:
+        operation = str(exc).partition(':')[0].strip()
+        reason = {
+            'Page.goto': 'result page did not finish loading',
+            'Page.wait_for_load_state': 'result page application did not finish loading',
+            'Locator.click': 'replay button could not be clicked',
+            'Locator.wait_for': 'replay player did not become visible',
+            'Page.wait_for_function': 'visible replay did not start decoding',
+            'Locator.evaluate': 'visible replay metadata could not be read',
+            'ElementHandle.screenshot': 'in-memory replay sample timed out',
+        }.get(operation, 'ordinary player timeout')
+        raise source.PlayerUnavailable(reason) from None
+    except Error as exc:
+        if source.BROWSER_REFUSAL.search(str(exc)):
+            raise source.AccessDenied('browser access refused') from None
+        raise source.PlayerUnavailable('ordinary browser error') from None
+    finally:
+        if refused:
+            raise source.AccessDenied(f'source HTTP {refused[0]}')
+
+
+def _approved_replay(approval, race, url):
+    match = source.RACE.fullmatch(race)
+    if not match or urlsplit(url).netloc != source.WINTICKET_HOST:
+        raise ValueError('a single dated WINTICKET replay is required')
+    row = dict(race_id=race, race_date=date.fromisoformat(match[1]).isoformat(), race_detail_url=url)
+    key, link = source.target(row, analysis_only=True)
+    if not approval.covers(row) or approval.settled_replay_url not in (None, link):
+        raise ValueError('race outside approved replay analysis scope')
+    return key, link
+
+
+def run(approval_path, race, url, output, *, executable=None, cars=()):
+    approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
+    key, link = _approved_replay(approval, race, url)
+    if cars and (key != TAKEO_SAMPLE or tuple(cars) != (1, 2, 3, 4, 5, 6)):
+        raise ValueError('the available rider tracker is calibrated only for the reviewed Takeo replay')
+    output = Path(output)
+    if output.suffix != '.json':
+        raise ValueError('an absolute private JSON output path is required')
+    _private_root(output.parent)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+
+    result = dict(
+        schema=SCHEMA, race_id=race, source_ref=link, decision_sha256=approval.decision_sha256,
+        rights_sha256=approval.rights_sha256, permission_basis=approval.permission_basis,
+        source_media_saved=False, eligible_for_training=False,
+    )
+    try:
+        observed = observe(key, link, executable=executable, cars=cars)
+    except source.AccessDenied as exc:
+        result.update(status='SOURCE_REFUSED', reason=str(exc))
+    except source.PlayerUnavailable as exc:
+        result.update(status='REPLAY_UNAVAILABLE', reason=str(exc))
+    else:
+        result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
+    result['observed_at_utc'] = datetime.now(timezone.utc).isoformat()
+    raw = (json.dumps(result, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
+    _create(output, raw)
+    return result
+
+
+def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None):
+    """Advance an existing dated race queue with private, resumable receipts."""
+    if type(limit) is not int or limit < 1:
+        raise ValueError('a positive replay attempt limit is required')
+    output_dir = Path(output_dir)
+    _private_root(output_dir)
+    approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
+    entries = {}
+    with Path(queue).open(encoding='utf-8') as lines:
+        for line in lines:
+            if line.strip():
+                row = json.loads(line)
+                race, url = row['race_id'], row['race_detail_url']
+                _, link = _approved_replay(approval, race, url)
+                if entries.setdefault(race, link) != link:
+                    raise ValueError('one queue race has conflicting replay URLs')
+    lock_fd = os.open(output_dir / '.replay-analysis.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _advance_queue(approval_path, approval, sorted(entries.items()), output_dir, limit, executable)
+
+
+def _advance_queue(approval_path, approval, entries, output_dir, limit, executable):
+    report = dict(queued=len(entries), attempted=0, analyzed=0, unavailable=0, source_refused=0,
+                  already_processed=0, status='IN_PROGRESS')
+    pending = []
+    for race, link in entries:
+        output = output_dir / (race + '.json')
+        if output.is_symlink():
+            raise ValueError('existing replay receipt may not be a symbolic link')
+        if not output.exists():
+            pending.append((race, link, output))
+            continue
+        previous = json.loads(output.read_bytes())
+        if (previous.get('schema') != SCHEMA or previous.get('race_id') != race
+                or previous.get('source_ref') != link or previous.get('decision_sha256') != approval.decision_sha256
+                or previous.get('source_media_saved') is not False or previous.get('eligible_for_training') is not False
+                or previous.get('status') not in ('SOURCE_REFUSED', 'REPLAY_UNAVAILABLE', 'NEEDS_INDEPENDENT_REVIEW')):
+            raise ValueError('existing replay receipt does not match the approved queue race')
+        report['already_processed'] += 1
+        if previous['status'] == 'SOURCE_REFUSED':
+            report['source_refused'] += 1
+    if report['source_refused']:
+        report['status'] = 'SOURCE_REFUSED'
+    else:
+        for race, link, output in pending[:limit]:
+            result = run(approval_path, race, link, output, executable=executable)
+            report['attempted'] += 1
+            if result['status'] == 'SOURCE_REFUSED':
+                report['status'] = 'SOURCE_REFUSED'
+                report['source_refused'] += 1
+                break
+            if result['status'] == 'NEEDS_INDEPENDENT_REVIEW':
+                report['analyzed'] += 1
+            else:
+                report['unavailable'] += 1
+    report['remaining'] = len(pending) - report['attempted']
+    if not report['remaining'] and report['status'] != 'SOURCE_REFUSED':
+        report['status'] = 'QUEUE_INSPECTION_FINISHED'
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--source-approval', type=Path, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--race-id')
+    selection.add_argument('--queue', type=Path, help='Existing JSONL queue of dated WINTICKET result pages')
+    parser.add_argument('--source-url')
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--output-directory', type=Path, help='Private directory of per-race queue receipts')
+    parser.add_argument('--limit', type=int, default=1, help='Maximum queued races to inspect in this invocation')
+    parser.add_argument('--browser', help='Existing isolated Chromium or Chrome executable')
+    parser.add_argument('--cars', nargs='+', type=int, default=[],
+                        help='Only the independently reviewed Takeo 1R replay has calibrated bib candidates.')
+    args = parser.parse_args()
+    if args.queue is not None:
+        if not args.output_directory or args.source_url or args.output or args.cars:
+            parser.error('--queue requires --output-directory and uses only queue race URLs')
+        report = run_queue(args.source_approval, args.queue, args.output_directory,
+                           limit=args.limit, executable=args.browser)
+        print(json.dumps(report))
+        return 2 if report['status'] == 'SOURCE_REFUSED' else 0
+    if not args.source_url or not args.output or args.output_directory or args.limit != 1:
+        parser.error('--race-id requires --source-url and --output')
+    result = run(args.source_approval, args.race_id, args.source_url, args.output,
+                 executable=args.browser, cars=args.cars)
+    print(json.dumps({key: result[key] for key in ('race_id', 'status', 'source_media_saved', 'eligible_for_training')}
+                     | {'sample_count': len(result.get('samples', ())), 'reason': result.get('reason')}))
+    return 0 if result['status'] == 'NEEDS_INDEPENDENT_REVIEW' else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

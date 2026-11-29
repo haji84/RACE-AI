@@ -1,0 +1,169 @@
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from scripts import keirin_video_replay_analysis as analysis
+from scripts import keirin_video_sources as source
+
+
+RACE = '20240101-73-01'
+URL = 'https://www.winticket.jp/keirin/komatsushima/raceresult/2023123173/2/1'
+
+
+class ReplayAnalysisTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.rights = self.root / 'origin.txt'
+        self.rights.write_text('Offline fictional approval evidence.')
+        self.approval = self.root / 'approval.json'
+        self.output = self.root / 'output.json'
+        self.document = {
+            'source_host': source.WINTICKET_HOST, 'reviewer': 'test reviewer',
+            'permission_basis': 'owner_attestation', 'rights_ref': self.rights.name,
+            'rights_sha256': sha256(self.rights.read_bytes()).hexdigest(),
+            'first_race_date': '2024-01-01', 'last_race_date': '2024-01-02',
+            'will_write_source_media': False,
+            'allowed_uses': ['ordinary_playback_analysis', 'history_analysis', 'private_model_training'],
+        }
+
+    def approve(self, **overrides):
+        self.approval.write_text(json.dumps({**self.document, **overrides}))
+
+    def test_denies_bad_scope_before_browser_or_output(self):
+        for overrides, race, url in (
+            ({'first_race_date': '2024-01-02'}, RACE, URL),
+            ({'race_ids': ['20240101-73-02']}, RACE, URL),
+            ({'rights_sha256': '0'*64}, RACE, URL),
+            ({'rights_ref': self.approval.name}, RACE, URL),
+            ({'valid_until': '2023-12-31T13:00:00+00:00'}, RACE, URL),
+            ({'allowed_uses': ['automated_fetch', 'history_analysis', 'private_retention', 'video_recording']}, RACE, URL),
+            ({'allowed_uses': ['ordinary_playback_analysis', 'history_analysis']}, RACE, URL),
+            ({'will_write_source_media': True}, RACE, URL),
+            ({}, '20231231-73-01', URL),
+            ({}, '20240101-73-02', URL),
+            ({}, RACE, URL + '?token=fixture'),
+            ({}, RACE, URL.replace('www.winticket.jp', 'other.invalid')),
+        ):
+            self.approve(**overrides)
+            with self.subTest(overrides=overrides, race=race, url=url), \
+                    patch.object(analysis, 'observe') as observe, self.assertRaises(ValueError):
+                analysis.run(self.approval, race, url, self.output)
+            observe.assert_not_called()
+            self.assertFalse(self.output.exists())
+
+    def test_analysis_scope_cannot_be_used_to_save_media(self):
+        self.approve()
+        for continuous in (False, True):
+            with self.assertRaises(ValueError):
+                source.load_source_approval(self.approval, continuous)
+
+    def test_no_storage_flag_blocks_legacy_capture_even_with_mixed_uses(self):
+        self.approve(allowed_uses=self.document['allowed_uses'] +
+                     ['automated_fetch', 'private_retention', 'video_recording'])
+        with self.assertRaisesRegex(ValueError, 'recording-free'):
+            source.load_source_approval(self.approval, True)
+
+    def test_replay_button_waits_for_the_loaded_result_page(self):
+        events = []
+        page = Mock(url=URL)
+        page.goto.return_value.status = 200
+        page.title.return_value = '小松島競輪 (2024年1月1日)1レース 結果'
+        page.wait_for_load_state.side_effect = lambda *_args, **_kwargs: events.append('load')
+        button = page.get_by_role.return_value
+        button.count.return_value = 1
+        button.is_visible.return_value = True
+        button.click.side_effect = lambda **_kwargs: events.append('click')
+        player = page.locator.return_value
+        player.count.side_effect = [0, 1, 1]
+        player.evaluate.side_effect = ['started', False]
+
+        observed, _, refused = source.open_player(page, RACE.replace('-', ''), URL, analysis_only=True)
+
+        self.assertIs(observed, player)
+        self.assertEqual(events, ['load', 'click'])
+        self.assertEqual(refused, [])
+        self.assertEqual(player.first.wait_for.call_args.kwargs['state'], 'visible')
+
+    def test_two_rendered_images_become_only_numeric_values(self):
+        from PIL import Image
+
+        video = Mock()
+        page = Mock(url=URL)
+        clock = tick = 0
+        with patch.object(analysis, 'MAX_SAMPLES', 3):
+            def evaluate(expression, value=None):
+                nonlocal clock
+                if expression == source.OBSERVE_RENDERED_REPLAY:
+                    clock = value
+                    return value
+                values = {'v => v.currentTime': clock, analysis.PROTECTED: False, analysis.LIVE: True}
+                return values[expression]
+
+            def screenshot(*, animations, timeout):
+                nonlocal tick
+                tick += 1
+                out = BytesIO()
+                Image.new('RGB', (20, 12), color=(tick * 60,)*3).save(out, 'PNG')
+                return out.getvalue()
+
+            video.evaluate.side_effect = evaluate
+            video.screenshot.side_effect = screenshot
+            result = analysis._sample(page, video, URL, 4., [], ())
+        self.assertEqual(result['duration_ms'], 4000)
+        self.assertEqual(len(result['samples']), 3)
+        self.assertEqual(result['samples'][-1]['at_ms'], 3200)
+        self.assertEqual(result['samples'][-1]['frame_change'], 60.)
+        self.assertEqual(set(result['samples'][0]), {'at_ms', 'mean_luma', 'frame_change'})
+        self.assertFalse(self.output.exists())
+
+    def test_real_source_refusal_is_terminal_and_no_samples_are_written(self):
+        self.approve()
+        with patch.object(analysis, 'observe', side_effect=source.AccessDenied('source HTTP 429')) as observe:
+            result = analysis.run(self.approval, RACE, URL, self.output)
+        observe.assert_called_once()
+        self.assertEqual(result['status'], 'SOURCE_REFUSED')
+        self.assertEqual(result['reason'], 'source HTTP 429')
+        self.assertNotIn('samples', result)
+
+    def test_numeric_samples_are_private_require_review_and_do_not_overwrite(self):
+        self.approve()
+        sample = {'at_ms': 2000, 'mean_luma': 103.5, 'frame_change': None}
+        with patch.object(analysis, 'observe', return_value={'duration_ms': 84000, 'samples': [sample]}) as observe:
+            result = analysis.run(self.approval, RACE, URL, self.output)
+            with self.assertRaises(FileExistsError):
+                analysis.run(self.approval, RACE, URL, self.output)
+        self.assertEqual(json.loads(self.output.read_text()), result)
+        self.assertEqual(result['samples'], [sample])
+        self.assertEqual(result['status'], 'NEEDS_INDEPENDENT_REVIEW')
+        self.assertFalse(result['eligible_for_training'])
+        self.assertFalse(result['source_media_saved'])
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+        observe.assert_called_once()
+
+    def test_queue_resumes_without_repeating_a_seen_race_and_stops_on_refusal(self):
+        self.approve()
+        other_race, other_url = '20240101-73-02', URL[:-1] + '2'
+        third_race, third_url = '20240101-73-03', URL[:-1] + '3'
+        queue = self.root / 'queue.jsonl'
+        queue.write_text(''.join(json.dumps({'race_id': key, 'race_detail_url': url}) + '\n'
+                                 for key, url in ((RACE, URL), (other_race, other_url), (third_race, third_url))))
+        with patch.object(analysis, 'observe', return_value={'samples': []}) as first:
+            initial = analysis.run_queue(self.approval, queue, self.root, limit=1)
+        self.assertEqual(initial['analyzed'], 1)
+        self.assertEqual(first.call_count, 1)
+        with patch.object(analysis, 'observe', side_effect=source.AccessDenied('source HTTP 429')) as denied:
+            refused = analysis.run_queue(self.approval, queue, self.root, limit=3)
+        self.assertEqual(refused['source_refused'], 1)
+        self.assertEqual(refused['already_processed'], 1)
+        self.assertEqual(denied.call_count, 1)
+        self.assertFalse((self.root / (third_race + '.json')).exists())
+        with patch.object(analysis, 'observe') as blocked:
+            resumed = analysis.run_queue(self.approval, queue, self.root, limit=3)
+        self.assertEqual(resumed['status'], 'SOURCE_REFUSED')
+        blocked.assert_not_called()
