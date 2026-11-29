@@ -1,0 +1,67 @@
+{
+  "candidate_file_sha256": "680ed96c3f3f67839d370105c7f4cf36269b84a766edf64269bc855cb3278439",
+  "candidate_sha256": "5f3b64493be3a965d4d37244d9b00d372eecd9c23d93189c7e4b97a74f7a31a2",
+  "conditions": {
+    "ex1_not_worse": false,
+    "optimizer_converged": true,
+    "tri1_improved": false,
+    "tri_brier_not_worse": false,
+    "tri_log_loss_not_worse": false
+  },
+  "coverage": {
+    "common": 2323,
+    "registered": 2341,
+    "result_held": 18,
+    "with_published_order": 2114
+  },
+  "date_blocks": 30,
+  "earliest_prior_day": "2026-03-25",
+  "elapsed_seconds": 15.282403,
+  "fixed_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "gate_passed": false,
+  "largest_absolute_proper_score_difference": 1.7763568394002505e-15,
+  "latest_prior_day": "2026-04-29",
+  "metrics": {
+    "fixed_106": {
+      "hits": {
+        "ex1": 593,
+        "ex2": 899,
+        "tri1": 292,
+        "tri2": 468,
+        "tri4": 676
+      },
+      "n": 2323,
+      "proper": {
+        "ex_brier": 0.8740345804226344,
+        "ex_log_loss": 2.7584631983800607,
+        "tri_brier": 0.9562418247907595,
+        "tri_log_loss": 4.136611718347082
+      }
+    },
+    "older_extension": {
+      "hits": {
+        "ex1": 564,
+        "ex2": 882,
+        "tri1": 279,
+        "tri2": 460,
+        "tri4": 669
+      },
+      "n": 2323,
+      "proper": {
+        "ex_brier": 0.8766702291066282,
+        "ex_log_loss": 2.772998129992145,
+        "tri_brier": 0.9579265255337378,
+        "tri_log_loss": 4.1569017840991
+      }
+    }
+  },
+  "pre_cutoff_clock_attested": false,
+  "prior_update_entries_including_reuse": 16192,
+  "reference_aggregate_sha256": "80594c494d5f65514eeffe6e23bc2bdb6f360182b1ca45fa30d8b5dacd4805f4",
+  "rows_with_nonprior_history": 0,
+  "schema": "DT_R1_EXTENSION_APRIL_INDEPENDENT_REPLAY_V1",
+  "script_sha256": "32f2a76eb44440616ecc84155a7e8058c92ced43a1a84fe98e99bce65a497dba",
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "status": "PASS",
+  "target_card_allowlist_checks": 2341
+}
