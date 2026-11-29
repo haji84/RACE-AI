@@ -35,6 +35,24 @@ CAPTURE_ARCHIVE_FETCH_HOLD = 'HOLD_OFFICIAL_SP_CAPTURE_ARCHIVE_FETCH_TIMEOUT'
 WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-nationwide-ab-auto.yml@refs/heads/main'
 WATCH_WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-result-live.yml@refs/heads/main'
 
+_FINAL_RESULT_DIAGNOSTIC_CODES = frozenset({
+    'OFFICIAL_FORM_EMBEDDED_RESULT_INVALID',
+    'OFFICIAL_FORM_RESULT_NOT_FINAL_OR_UNAVAILABLE',
+    'OFFICIAL_FORM_RACE_CANCELLED',
+    'OFFICIAL_FORM_FINAL_RACE_OR_CUTOFF_MISMATCH',
+    'OFFICIAL_FORM_FINAL_PUBLISHED_IDENTIFIERS_DISAGREE',
+    'OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED',
+    'OFFICIAL_FORM_UPDATE_TIME_MISSING',
+    'OFFICIAL_FORM_UPDATE_TIME_INVALID',
+    'OFFICIAL_FORM_SOURCE_UPDATED_AFTER_OBSERVATION',
+    'OFFICIAL_FORM_FINAL_UPDATE_NOT_AFTER_CUTOFF',
+    'OFFICIAL_FORM_FINAL_ROSTER_INCOMPLETE',
+    'OFFICIAL_FORM_FINAL_CAR_INVALID',
+    'OFFICIAL_FORM_FINAL_REGISTRATION_OR_CAR_MISMATCH',
+    'OFFICIAL_FORM_FINAL_RANK_OUT_OF_RANGE',
+    'OFFICIAL_FORM_FINAL_ORDER_AND_PAYOUT_DISAGREE',
+})
+
 
 def now_utc():return datetime.now(timezone.utc)
 
@@ -623,8 +641,7 @@ def _publish_result(repo,doc,commit,private):
 
 
 def _hold(context,stage,code,race_id=None):
-    # stage/code are local literals; exception text and source values never
-    # become public diagnostics.
+    # Fixed stage labels and allowlisted codes form the public diagnostics.
     row=dict(stage=stage,code=code)
     if race_id is not None:row['race_id']=race_id
     context.safe_holds.append(row);context.safe_holds=context.safe_holds[-32:]
@@ -837,8 +854,13 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                     report['published_races']+=ack['published_races'];report['publication_acks']+=1
                 context.published_revisions.add((day,rid,meta['evidence_sha256']))
             except (ValueError,KeyError,TypeError,OSError) as error:
-                code=('OFFICIAL_RESULT_NOT_YET_PUBLISHED' if type(error) is sources.SourceError and
-                      str(error)=='OFFICIAL_CONTINUATION_RESULT_NOT_PUBLISHED' else 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD')
+                code = 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD'
+                if type(error) is sources.SourceError and error.args == ('OFFICIAL_CONTINUATION_RESULT_NOT_PUBLISHED',):
+                    code = 'OFFICIAL_RESULT_NOT_YET_PUBLISHED'
+                elif (slot_hashes is not None and stage == 'OFFICIAL_FINAL_RESULT' and
+                      type(error) is form.OfficialFormHistoryError and len(error.args) == 1 and
+                      type(error.args[0]) is str and error.args[0] in _FINAL_RESULT_DIAGNOSTIC_CODES):
+                    code = error.args[0]
                 _hold(context,stage,code,rid)
                 if session.halted:break
                 report['origin_held']+=1
