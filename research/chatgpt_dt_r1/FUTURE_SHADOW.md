@@ -62,9 +62,14 @@ it a separate first-slot namespace in the same encrypted archive.
 Use `dt-r1-order-readback` with the new producer run. The independent
 server receipt must verify the T−15 cutoff. Use `dt-r1-order-retain` with both
 run IDs to retain accepted encrypted originals. The producer reads only the
-saved official sources and eligible prior results. A protected result comparison
-also needs the exact official result and a replay of each model's retained
-first-slot evidence and bound history.
+saved official sources and eligible prior results.
+
+Use `dt-r1-order-settle` with the JST day and the order-only producer run after
+official results are saved. It authenticates both retained first-slot records
+and replays the same prior history, then opens the official results for
+replayed pairs. The protected receipt publishes fixed-point counts and the
+registered, retained, replayed, and official-result denominators. The forecasts
+and their probability distributions stay in the owner-encrypted archive.
 
 Each usable original must pass the existing `records.admit_original` with the
 real `GitHubEvidenceClient`. `official_inputs.prepare` then requires a second

@@ -10,6 +10,8 @@ on:
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_dt_r1_order_only_replay.py'
+      - 'tests/test_keirin_dt_r1_order_only_replay.py'
       - 'research/chatgpt_dt_r1/order_only_future_candidate.py'
       - 'research/chatgpt_dt_r1/test_order_only_future_candidate.py'
       - 'race_ai/keirin_result_*.py'
@@ -76,6 +78,8 @@ on:
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_dt_r1_order_only_replay.py'
+      - 'tests/test_keirin_dt_r1_order_only_replay.py'
       - 'research/chatgpt_dt_r1/order_only_future_candidate.py'
       - 'research/chatgpt_dt_r1/test_order_only_future_candidate.py'
       - 'race_ai/keirin_result_*.py'
@@ -146,7 +150,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-retain, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-readback, dt-r1-order-retain, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-retain, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, codex-shadow, codex-readback, codex-retain, codex-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -308,6 +312,7 @@ jobs:
          inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-holdout' ||
          inputs.mode == 'dt-r1-official-residual-holdout' ||
          inputs.mode == 'dt-r1-order-shadow' || inputs.mode == 'dt-r1-order-readback' || inputs.mode == 'dt-r1-order-retain' ||
+         inputs.mode == 'dt-r1-order-settle' ||
          inputs.mode == 'codex-shadow' || inputs.mode == 'codex-readback' || inputs.mode == 'codex-retain' ||
          inputs.mode == 'codex-settle')))
     runs-on: ubuntu-24.04
@@ -354,7 +359,7 @@ jobs:
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = codex-settle ]]; then
+          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle ]]; then
             umask 077
             extra_deps=()
             if [ "$RESULT_MODE" = codex-settle ]; then extra_deps+=('lightgbm==4.6.0'); fi
@@ -373,6 +378,12 @@ jobs:
             if [ "$RESULT_MODE" = codex-settle ]; then
               [[ -n "$DOSSIER_DAY" ]]
               day_arg+=(--compare-codex)
+            fi
+            if [ "$RESULT_MODE" = dt-r1-order-settle ]; then
+              [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
+              producer_run=$(jq -r '.inputs.dt_r1_producer_run // empty' "$GITHUB_EVENT_PATH")
+              [[ "$producer_run" =~ ^[1-9][0-9]{0,17}$ ]]
+              day_arg+=(--order-only-producer "$producer_run")
             fi
             python -m scripts.keirin_dt_r1_future_settle --repo "$GITHUB_WORKSPACE" \
               --private-root "$root/private" "${day_arg[@]}" \

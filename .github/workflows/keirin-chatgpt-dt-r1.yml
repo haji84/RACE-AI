@@ -9,6 +9,8 @@ on:
       - .github/workflows/keirin-chatgpt-dt-r1.yml
       - scripts/keirin_dt_r1_future_*.py
       - tests/test_keirin_dt_r1_future_*.py
+      - scripts/keirin_dt_r1_order_only_replay.py
+      - tests/test_keirin_dt_r1_order_only_replay.py
   pull_request:
     branches: [main]
     paths:
@@ -16,6 +18,8 @@ on:
       - .github/workflows/keirin-chatgpt-dt-r1.yml
       - scripts/keirin_dt_r1_future_*.py
       - tests/test_keirin_dt_r1_future_*.py
+      - scripts/keirin_dt_r1_order_only_replay.py
+      - tests/test_keirin_dt_r1_order_only_replay.py
   workflow_dispatch:
 
 permissions:
@@ -49,7 +53,8 @@ jobs:
           python -m pip install --disable-pip-version-check 'beautifulsoup4>=4.12,<5'
           python -m unittest -v tests.test_keirin_dt_r1_future_shadow \
             tests.test_keirin_dt_r1_future_readback \
-            tests.test_keirin_dt_r1_future_workflow
+            tests.test_keirin_dt_r1_future_workflow \
+            tests.test_keirin_dt_r1_order_only_replay
       - name: Verify documented command interface
         run: |
           python -m research.chatgpt_dt_r1.cli --help

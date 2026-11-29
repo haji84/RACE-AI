@@ -766,8 +766,95 @@ def _lazy_back_trial(contexts, repo, root, private):
     return restore
 
 
+ORDER_ONLY_SCHEMA = 'DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1'
+ORDER_ONLY_SCOPE = 'DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS'
+
+
+def _score_order_only_day(work, current, private, trained, venues, client, now, *, repo, producer_run,
+                          progress=None):
+    from research.chatgpt_dt_r1 import order_only_future_candidate
+    from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
+    from scripts.keirin_dt_r1_future_readback import verify_saved_batch
+
+    registry = _load_registry(current, private)
+    races = {shadow.slot(current.day, rid): rid for rid in registry['registered_race_ids']}
+    candidate_identity = order_only_future_candidate.model_identity()
+    retained = batch_retention.read_retained_forecasts(work, current.head, current.day,
+        candidate_identity['model_sha256'], races, authenticate_batch=partial(verify_saved_batch,
+            client=client, order_only=True), verify_registry=True, prefetch_blobs=True)
+    selected = {slot_sha: original for slot_sha, original in retained.items()
+                if original['manifest']['summary']['reader_run_id'] == producer_run}
+    baseline = batch_retention.read_retained_forecasts(work, current.head, current.day, shadow.MODEL_SHA,
+        selected, authenticate_batch=partial(verify_saved_batch, client=client), prefetch_blobs=True)
+    candidate = order_only_future_candidate.load_frozen(repo)
+    read_evidence = codec.verified_evidence_reader(private)
+    sources, histories, cache = {}, {}, {}
+    replay_holds, result_states = Counter(), Counter()
+    replayed = {}
+    for slot_sha, item in selected.items():
+        rid = races[slot_sha]
+        peer = baseline.get(slot_sha)
+        if peer is None:
+            replay_holds['FROZEN_FIRST_ORIGINAL_MISSING'] += 1
+            continue
+        source_head = item['manifest']['summary']['source_archive_commit']
+        if source_head not in sources:
+            sources[source_head] = records.RecordStore(work, current.day, index_commit=source_head, reuse_owner_key=True)
+            histories[source_head] = OfficialHistory(sources[source_head], private)
+        source = sources[source_head]
+        if peer['manifest']['summary']['source_archive_commit'] != source_head:
+            replay_holds['OFFICIAL_INPUT_ARCHIVE_CHANGED'] += 1
+            continue
+        try:
+            peer_raw = archive.read_blob_bytes(work, current.head, peer['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
+            candidate_raw = archive.read_blob_bytes(work, current.head, item['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
+            rows = {}
+            frozen = _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
+                trained, venues, client, cache, history_sources=histories, feature_rows=rows,
+                read_forecast_evidence=read_evidence)
+            trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
+                candidate, client, cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'],
+                baseline_row=rows[rid][0], official_history=histories[source_head], read_forecast_evidence=read_evidence)
+        except (ValueError, TypeError, KeyError, OSError) as error:
+            if isinstance(error, SettlementError):
+                reason = error.reason
+            elif isinstance(error, OrderOnlyReplayError):
+                reason = str(error)
+            else:
+                reason = 'ORDER_ONLY_REPLAY_UNVERIFIED'
+            replay_holds[reason] += 1
+            continue
+        replayed[rid] = (frozen, trial, source.index['originals'][rid])
+    if progress is not None:
+        progress('ORDER_ONLY_ORIGINAL_REPLAY_FINISHED')
+    _prefetch_result_ciphers(current, replayed)
+    baseline_forecasts, candidate_forecasts, outcomes = {}, {}, []
+    for rid, (frozen, trial, original_meta) in replayed.items():
+        result = _result_row(current, rid, private, original_meta, now())
+        result_states[result['result_status']] += 1
+        if result['result_status'] != 'VERIFIED_NORMAL':
+            continue
+        result['input_sha256'] = frozen['input_sha256']
+        baseline_forecasts[rid], candidate_forecasts[rid] = frozen, trial
+        outcomes.append(result)
+    if progress is not None:
+        progress('ORDER_ONLY_RESULT_REPLAY_FINISHED')
+    paired = _paired_one_point(outcomes, baseline='frozen_dt_r1', baseline_forecasts=baseline_forecasts,
+        comparison='order_only_dt_r1', comparison_forecasts=candidate_forecasts)
+    scores = {name: _fixed_point_hits(list(rows.values()), outcomes, 'ORDER_ONLY_SCORE_DENOMINATOR')
+              for name, rows in (('frozen_dt_r1', baseline_forecasts), ('order_only_dt_r1', candidate_forecasts))}
+    need(len(selected) == sum(result_states.values()) + sum(replay_holds.values()), 'ORDER_ONLY_REPLAY_DENOMINATOR')
+    return dict(registered_races=len(races), trial_producer_run_id=producer_run,
+        baseline_model_sha256=shadow.MODEL_SHA, trial_model_sha256=candidate_identity['model_sha256'],
+        retained_trial_first_originals=len(selected), retained_frozen_first_originals_for_trial=len(baseline),
+        both_replayed=sum(result_states.values()), common_official_scorable=len(outcomes),
+        replay_holds=dict(replay_holds), paired_result_states=dict(result_states), paired_one_point=paired,
+        metrics=dict(predicted_evaluable=len(outcomes), arms=scores))
+
+
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
+                   order_only_producer=None,
                    now=continuation.now_utc, progress=None):
     with _stage('PROTECTED_RUNTIME_UNVERIFIED'):
         repo, root, day, _, commit = continuation._runtime(repo=repo, private_root=private_root,
@@ -776,6 +863,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
     need(archived_day or day == DAY, 'FIRST_BATCH_ONLY')
     need(not compare_personal_history or archived_day, 'PROFILE_STUDY_REQUIRES_EXPLICIT_DAY')
     need(not compare_codex or archived_day, 'CODEX_PAIR_REQUIRES_EXPLICIT_DAY')
+    if order_only_producer is not None:
+        need(archived_day and not compare_personal_history and not compare_codex and
+             type(order_only_producer) is str and archive.RUN.fullmatch(order_only_producer), 'ORDER_ONLY_SETTLEMENT_SCOPE')
     with _stage('FROZEN_MODEL_UNVERIFIED'):
         trained, venues = shadow.load_frozen(repo)
     client = GitHubEvidenceClient()
@@ -787,10 +877,14 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
             archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
             tip = records.fetch_partial_head(work, with_ancestry=True)
-        legacy = _legacy_batch(work, tip, client, contexts) if day == DAY else None
+        legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
-        if archived_day:
+        if order_only_producer is not None:
+            result = _score_order_only_day(work, current, owner_private_pem, trained, venues, client, now,
+                                           repo=repo, producer_run=order_only_producer, progress=progress)
+            scope_fields = dict(schema=ORDER_ONLY_SCHEMA, scope=ORDER_ONLY_SCOPE)
+        elif archived_day:
             if progress is not None:
                 progress('ARCHIVE_LOADED')
             personal = None
@@ -841,6 +935,7 @@ def main(argv=None):
     parser.add_argument('--compare-personal-history', action='store_true',
                         help='In-memory retrospective comparison on that explicit day')
     parser.add_argument('--compare-codex', action='store_true', help='Score both independently retained first originals')
+    parser.add_argument('--order-only-producer', help='Score this independently retained order-only comparison batch')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
 
@@ -852,12 +947,14 @@ def main(argv=None):
             owner_public_pem=args.owner_public_pem, owner_private_pem=private,
             day=args.day if args.day is not None else DAY, archived_day=args.day is not None,
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
+            order_only_producer=args.order_only_producer,
             progress=report_stage)
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        report = dict(schema=DAY_SCHEMA if args.day is not None else SCHEMA,
-            scope=DAY_SCOPE if args.day is not None else FIRST_SCOPE,
+        schema = ORDER_ONLY_SCHEMA if args.order_only_producer else (DAY_SCHEMA if args.day is not None else SCHEMA)
+        scope = ORDER_ONLY_SCOPE if args.order_only_producer else (DAY_SCOPE if args.day is not None else FIRST_SCOPE)
+        report = dict(schema=schema, scope=scope,
             state='HOLD_SETTLEMENT_RUNTIME_OR_ORIGIN_UNVERIFIED', registered_races=None,
             reason=reason, production_promoted=False,
             formal_three_way_races=0, provider_source_requests=0, state_writes=0)

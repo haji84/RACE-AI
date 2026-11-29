@@ -25,6 +25,56 @@ def forecast(rid):
 
 
 class FutureSettlementTests(unittest.TestCase):
+    def test_order_only_reads_a_result_only_after_both_first_originals_replay(self):
+        from research.chatgpt_dt_r1 import order_only_future_candidate
+        from scripts import keirin_dt_r1_order_only_replay
+
+        current = SimpleNamespace(day=DAY, head='9' * 40)
+        source = SimpleNamespace(index={'originals': {rid: {'cutoff_at': 'sealed'} for rid in RACES}})
+        slots = [shadow.slot(DAY, rid) for rid in RACES]
+        entry = dict(manifest=dict(summary=dict(reader_run_id='123', source_archive_commit='8' * 40)),
+                     cipher_path='fixture.sealed.json', entry={})
+        candidate_slots = {slot: entry for slot in slots}
+        frozen_slots = dict(candidate_slots)
+        order_of_replay = []
+
+        def frozen_replay(*args, **kwargs):
+            rid = args[4]
+            order_of_replay.append((rid, 'frozen'))
+            kwargs['feature_rows'][rid] = ({}, {})
+            return forecast(rid)
+
+        def candidate_replay(*args, **kwargs):
+            rid = args[4]
+            order_of_replay.append((rid, 'candidate'))
+            if rid == RACES[2]:
+                raise keirin_dt_r1_order_only_replay.OrderOnlyReplayError('ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED')
+            return forecast(rid)
+
+        def result(*args):
+            order_of_replay.append((args[1], 'result'))
+            return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
+
+        with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
+              patch.object(settle.batch_retention, 'read_retained_forecasts', side_effect=(candidate_slots, frozen_slots)),
+              patch.object(settle.records, 'RecordStore', return_value=source),
+              patch.object(settle, 'OfficialHistory'), patch.object(settle, '_prefetch_result_ciphers'),
+              patch.object(order_only_future_candidate, 'load_frozen'),
+              patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
+              patch.object(settle, '_forecast_from_original', side_effect=frozen_replay),
+              patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
+              patch.object(settle, '_result_row', side_effect=result)):
+            report = settle._score_order_only_day(None, current, b'private', None, None, None,
+                lambda: None, repo=None, producer_run='123')
+        self.assertEqual(order_of_replay, [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
+            (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
+            (RACES[0], 'result'), (RACES[1], 'result')])
+        self.assertEqual(report['registered_races'], 3)
+        self.assertEqual(report['retained_trial_first_originals'], 3)
+        self.assertEqual(report['common_official_scorable'], 2)
+        self.assertNotIn('proper_scores', json.dumps(report))
+        self.assertEqual(report['replay_holds'], {'ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED': 1})
+
     def test_phase_source_audit_preserves_only_verified_aggregate_field_shapes(self):
         rows = [dict(syaban=str(car), sensyuRegistNo=f'00000{car}',
                      markerText=mark, back=' Ｂ ' if car == 2 else '',
