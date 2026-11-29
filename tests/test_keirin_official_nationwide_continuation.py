@@ -805,6 +805,58 @@ class RunnerTests(unittest.TestCase):
                                                 8, days=[day], slot_hashes=slots)
         self.assertEqual((held, [row['original']['race_id'] for row in rows]), (0, [due]))
 
+    def test_scoped_final_result_hold_reports_only_known_parser_codes(self):
+        api = self.api()
+        day, race_id = '2030-01-15', '203001159801'
+        clock = lambda: datetime.fromisoformat(day + 'T15:00:00+09:00')
+        store = FakeStore('/synthetic', day)
+        store.index['originals'][race_id] = dict(
+            race_id=race_id, cutoff_at=day + 'T12:00:00+09:00', evidence_sha256='a'*64)
+        original = dict(race_id=race_id, day_jst=day)
+        store.read = Mock(return_value=original)
+        slots = {api.model.digest(dict(day_jst=day, race_id=race_id))}
+        generic = 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD'
+        from tests import test_keirin_official_form_history as form_fixture
+
+        reference = form_fixture.OfficialFormHistoryTests().final_reference()
+        raw = form_fixture.final_result()
+        parse_error = api.form.OfficialFormHistoryError
+        with self.assertRaises(parse_error) as wrong_cutoff:
+            api.form.parse_final_result(raw.replace(b'202611102027', b'202611102028'),
+                expected_race_id='202611108101', observed_at=form_fixture.NOW, expected_reference=reference)
+        with self.assertRaises(parse_error) as unfinished:
+            api.form.parse_final_result(raw.replace(b'"tyakujyunDispFlg": true', b'"tyakujyunDispFlg": false'),
+                expected_race_id='202611108101', observed_at=form_fixture.NOW, expected_reference=reference)
+        cutoff_code = 'OFFICIAL_FORM_FINAL_RACE_OR_CUTOFF_MISMATCH'
+        cases = (
+            (slots, wrong_cutoff.exception, cutoff_code),
+            (slots, unfinished.exception, 'OFFICIAL_FORM_RESULT_NOT_FINAL_OR_UNAVAILABLE'),
+            (slots, parse_error('unexpected source response or token'), generic),
+            (slots, ValueError(cutoff_code), generic),
+            (None, wrong_cutoff.exception, generic),
+            (slots, api.sources.SourceError('OFFICIAL_CONTINUATION_RESULT_NOT_PUBLISHED'),
+             'OFFICIAL_RESULT_NOT_YET_PUBLISHED'),
+        )
+        for selection, error, expected in cases:
+            with self.subTest(selection=bool(selection), error=type(error), expected=expected):
+                context = api.SettlementContext()
+                context.client = object()
+                context.ensure = Mock(return_value=Mock(halted=False, provider_denied=False,
+                    count=0, safe_diagnostics=[]))
+                with (patch.object(api.records, 'RecordStore', return_value=store),
+                      patch.object(api.records, 'admit_original', return_value=(original, {})),
+                      patch.object(api.extension, 'collect_day_inventory', return_value={'registry': {}}),
+                      patch.object(api.sources, 'collect_final', side_effect=error) as collect,
+                      patch.object(api, '_publish_result') as publish):
+                    report = api.settle_tick(repo='/synthetic', owner_private_pem=self.private,
+                        private_root='/private', clock=clock, context=context, days=[day],
+                        publish=False, source_commit='a'*40, slot_hashes=selection)
+                collect.assert_called_once()
+                publish.assert_not_called()
+                self.assertEqual(report['settled_races'], 0)
+                self.assertEqual(report['safe_holds'], [
+                    dict(stage='OFFICIAL_FINAL_RESULT', code=expected, race_id=race_id)])
+
     def test_archive_success_publication_failure_recovers_on_next_tick_without_result_fetch(self):
         api=self.api();day='2030-01-15';rid='203001159801';clock=lambda:datetime.fromisoformat(day+'T15:00:00+09:00')
         store=FakeStore('/synthetic',day);meta=dict(race_id=rid,cutoff_at=day+'T12:00:00+09:00',evidence_sha256='a'*64)
