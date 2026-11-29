@@ -324,6 +324,9 @@ class OfficialHistory:
         """Return kwargs for official_inputs.prepare scoped to this exact target."""
         target = official_inputs.verification_payload(
             payload, original, prediction_at=prediction_at)['normalized_input']
+        return self._arguments_for_target(target, prediction_at)
+
+    def _arguments_for_target(self, target, prediction_at):
         _need(target['day'] == self._day.isoformat())
         at = clock(prediction_at)
         identities = {r['official_registration_id'] for r in target['riders']}

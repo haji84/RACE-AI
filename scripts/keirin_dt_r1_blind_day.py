@@ -33,6 +33,8 @@ SCOPE = 'RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY'
 TACTICS_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V1'
 TACTICS_BACK_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V2'
 TACTICS_SCOPE = 'SAVED_OFFICIAL_PRE_RACE_TACTICS_INPUT_AUDIT'
+LINE_HOLD_SCHEMA = 'DT_R1_BLIND_DAY_LINE_HOLD_SUPPLEMENT_V1'
+LINE_HOLD_SCOPE = 'RESULT_BLIND_OFFICIAL_STARTERS_WITH_UNRESOLVED_LINE'
 
 _CIPHER_MEMBER = 'dt-r1-blind-day.sealed.json'
 _WORKFLOW = '.github/workflows/keirin-result-live.yml'
@@ -297,12 +299,67 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
         formal_three_way_races=0, production_promoted=False)
 
 
+def _line_hold_supplement(*, repo, store, day, source_run, public, private, cipher_output, now):
+    from research.chatgpt_dt_r1 import official_line_hold_inputs as line_hold
+
+    client = GitHubEvidenceClient()
+    cards, source_holds = line_hold.restore_cards(store, source_run, private, client=client, now=now())
+    registered = set(settlement._load_registry(store, private)['registered_race_ids'])
+    settlement.need(set(cards) <= registered, 'LINE_HOLD_CURRENT_DAY_REGISTRY')
+    model, venues = shadow.load_frozen(repo)
+    history = OfficialHistory(store, private)
+    forecasts, selections, origins = {}, {}, {}
+    for rid, (card, evidence) in cards.items():
+        try:
+            calculated_at = now()
+            input_deadline = clock(card['official_cutoff_at']) - line_hold.MARGIN
+            input_at = min(calculated_at, input_deadline).isoformat()
+            target = line_hold._target(card, evidence, prediction_at=input_at)
+            # The source was witnessed by T−15. This supplement does not yet
+            # have an independent server-time proof for the forecast itself.
+            target['cohort'] = 'retrospective'
+            forecast = validate_forecast(line_hold.forecast_target(target, input_at, model, venues, history=history))
+            shortlist = public_shortlists.select(forecast, cutoff_at=card['official_cutoff_at'],
+                source_at=target['available_at'], selected_at=now().isoformat())
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        forecasts[rid], selections[rid] = forecast, shortlist
+        origins[rid] = dict(evidence, calculated_at=calculated_at.isoformat(), inputs_as_of=input_at,
+                            line_status=card['line_status'], source_sha256=card['source_sha256'])
+
+    frozen_at = now().isoformat()
+    summary = dict(day_jst=day, registered_races=len(registered), forecast_races=len(forecasts),
+                   source_cards_verified=len(cards), source_cards_held=source_holds,
+                   forecast_holds=len(cards)-len(forecasts))
+    safe = dict(summary, schema=LINE_HOLD_SCHEMA, scope=LINE_HOLD_SCOPE,
+        state='LINE_HOLD_BLIND_FORECASTS_FROZEN' if forecasts else 'HOLD_NO_VERIFIED_LINE_HOLD_FORECAST',
+        model_sha256=shadow.MODEL_SHA, source_archive_commit=store.head, line_hold_source_run_id=source_run,
+        source_registry_archive_commit=next((proof.get('store_sha') for _, proof in cards.values()), None),
+        forecasts_frozen_at=frozen_at, adaptive_point_counts=dict(Counter(str(len(row['tickets']))
+            for row in selections.values())), results_read=0, target_result_reads_before_freeze=0,
+        provider_source_requests=0, state_writes=0, prospective_forecasts=0, production_promoted=False)
+    if not forecasts:
+        return safe
+    private_doc = dict(schema=LINE_HOLD_SCHEMA, scope=LINE_HOLD_SCOPE, day_jst=day,
+        model_sha256=shadow.MODEL_SHA, source_archive_commit=store.head, line_hold_source_run_id=source_run,
+        forecasts_frozen_at=frozen_at, forecasts=forecasts, selections=selections, source_evidence=origins,
+        safe_report=summary)
+    cipher = codec.seal_evidence(private_doc, public, day, frozen_at)
+    with cipher_output.open('xb') as file:
+        file.write(cipher)
+        file.flush()
+        os.fsync(file.fileno())
+    return dict(safe, forecast_cipher_sha256=sha256(cipher).hexdigest(), packet_sha256=digest(private_doc))
+
+
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_output=None, rescore_producer=None,
-        audit_tactics_producer=None, audit_tactics_back=False, now=continuation.now_utc):
+        audit_tactics_producer=None, audit_tactics_back=False, line_hold_source_run=None, now=continuation.now_utc):
     settlement.need(sum(operation is not None for operation in (cipher_output, rescore_producer,
         audit_tactics_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
     settlement.need(type(audit_tactics_back) is bool and (not audit_tactics_back or audit_tactics_producer is not None),
                     'TACTICS_BACK_AUDIT_REQUIRES_PRODUCER')
+    settlement.need(line_hold_source_run is None or (cipher_output is not None and
+        re.fullmatch(r'[1-9][0-9]{0,17}', line_hold_source_run) is not None), 'LINE_HOLD_SOURCE_RUN_REQUIRED')
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     settlement.need(day <= now().astimezone(continuation.form.JST).date().isoformat(), 'BLIND_DAY_FUTURE')
@@ -320,6 +377,10 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
             return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
                         audit_tactics_producer_run_id=audit_tactics_producer)
         store = records.RecordStore(work, day, index_commit=pin, reuse_owner_key=True)
+        if line_hold_source_run is not None:
+            supplement = _line_hold_supplement(repo=repo, store=store, day=day, source_run=line_hold_source_run,
+                public=public, private=owner_private_pem, cipher_output=cipher_output, now=now)
+            return dict(supplement, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'])
         if rescore_producer is not None:
             result, source_pin = _rescore(store, repo=work, day=day, private=owner_private_pem,
                 producer_run=rescore_producer, client=GitHubEvidenceClient(), now=now)
@@ -373,7 +434,8 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
 
 
 def _exit_status(report):
-    finished = (report['state'] in {'RESULT_BLIND_DAY_SCORED', 'OFFICIAL_TACTICS_INPUTS_AUDITED'} or
+    finished = (report['state'] in {'RESULT_BLIND_DAY_SCORED', 'OFFICIAL_TACTICS_INPUTS_AUDITED',
+                    'LINE_HOLD_BLIND_FORECASTS_FROZEN'} or
                 (report['state'] == 'HOLD_NO_VERIFIED_COMMON_RACE' and report['forecast_races'] > 0))
     return 0 if finished else 2
 
@@ -388,6 +450,7 @@ def main():
     operation.add_argument('--rescore-producer', metavar='RUN_ID')
     operation.add_argument('--audit-tactics-producer', metavar='RUN_ID')
     parser.add_argument('--audit-tactics-back', action='store_true')
+    parser.add_argument('--line-hold-source-run', metavar='CAPTURE_RUN_ID')
     parser.add_argument('--day', required=True)
     args = parser.parse_args()
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
@@ -396,6 +459,8 @@ def main():
     except Exception as exc:
         reason = exc.reason if isinstance(exc, settlement.SettlementError) else 'BLIND_DAY_RUNTIME_UNVERIFIED'
         schema, scope = SCHEMA, SCOPE
+        if args.line_hold_source_run is not None:
+            schema, scope = LINE_HOLD_SCHEMA, LINE_HOLD_SCOPE
         if args.audit_tactics_producer is not None:
             schema, scope = (TACTICS_BACK_SCHEMA if args.audit_tactics_back else TACTICS_SCHEMA), TACTICS_SCOPE
         report = dict(schema=schema, scope=scope, state='HOLD_BLIND_DAY_UNVERIFIED', reason=reason,

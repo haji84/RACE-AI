@@ -1,6 +1,6 @@
 """Synthetic verification for the result-blind date replay."""
 from contextlib import redirect_stderr
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import StringIO
 from itertools import permutations
 from pathlib import Path
@@ -29,6 +29,38 @@ def forecast(rid):
 
 
 class BlindDayTests(unittest.TestCase):
+    def test_line_hold_supplement_freezes_only_bound_forecasts_without_results(self):
+        from research.chatgpt_dt_r1 import official_line_hold_inputs as line_hold
+
+        rid = RACES[-1]
+        card = dict(official_cutoff_at=CUTOFF, line_status='CONTESTED', source_sha256='b'*64)
+        archived = dict(forecast(rid), cohort='retrospective', prediction_at=None, cutoff_at=None)
+        target = dict(cohort='prospective', available_at='2026-11-29T11:00:00+09:00')
+        store = SimpleNamespace(head='c'*40)
+        with (TemporaryDirectory() as directory,
+              patch.object(line_hold, 'restore_cards', return_value=({rid: (card, {})}, 0)),
+              patch.object(line_hold, '_target', return_value=target),
+              patch.object(line_hold, 'forecast_target', return_value=archived) as score,
+              patch.object(blind.settlement, '_load_registry', return_value={'registered_race_ids': list(RACES)}),
+              patch.object(blind.settlement, '_prefetch_result_ciphers') as prefetch,
+              patch.object(blind.settlement, '_result_row') as result_row,
+              patch.object(blind.shadow, 'load_frozen', return_value=(object(), object())),
+              patch.object(blind, 'OfficialHistory'),
+              patch.object(blind.codec, 'seal_evidence', return_value=b'cipher') as seal):
+            destination = Path(directory) / 'forecast.sealed.json'
+            report = blind._line_hold_supplement(repo=Path('.'), store=store, day=DAY, source_run='123', public=b'pub',
+                private=b'key', cipher_output=destination, now=lambda: NOW)
+            self.assertEqual(destination.read_bytes(), b'cipher')
+        prefetch.assert_not_called()
+        result_row.assert_not_called()
+        self.assertEqual(score.call_args.args[0]['cohort'], 'retrospective')
+        self.assertEqual(datetime.fromisoformat(score.call_args.args[1]), datetime.fromisoformat(CUTOFF) - timedelta(minutes=15))
+        self.assertEqual(set(seal.call_args.args[0]['forecasts']), {rid})
+        self.assertEqual(report['registered_races'], 3)
+        self.assertEqual(report['forecast_races'], 1)
+        self.assertEqual(report['results_read'], 0)
+        self.assertNotIn(rid, str(report))
+
     def test_tactics_audit_binds_each_row_to_frozen_source_and_clock_before_counting(self):
         for include_back in (False, True):
             with self.subTest(include_back=include_back):
