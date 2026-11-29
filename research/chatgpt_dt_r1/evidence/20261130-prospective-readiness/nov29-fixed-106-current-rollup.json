@@ -1,99 +1,99 @@
 {
-  "added_common": 3,
+  "added_common": 4,
   "arms": {
     "frozen_dt_r1": {
       "exacta": {
         "1": {
-          "common_scorable": 13,
-          "hits": 6,
-          "rate": 0.46153846153846156
+          "common_scorable": 15,
+          "hits": 7,
+          "rate": 0.4666666666666667
         },
         "2": {
-          "common_scorable": 13,
-          "hits": 6,
-          "rate": 0.46153846153846156
+          "common_scorable": 15,
+          "hits": 7,
+          "rate": 0.4666666666666667
         }
       },
       "trifecta": {
         "1": {
-          "common_scorable": 13,
-          "hits": 3,
-          "rate": 0.23076923076923078
+          "common_scorable": 15,
+          "hits": 4,
+          "rate": 0.26666666666666666
         },
         "12": {
-          "common_scorable": 13,
-          "hits": 9,
-          "rate": 0.6923076923076923
+          "common_scorable": 15,
+          "hits": 10,
+          "rate": 0.6666666666666666
         },
         "2": {
-          "common_scorable": 13,
-          "hits": 4,
-          "rate": 0.3076923076923077
+          "common_scorable": 15,
+          "hits": 5,
+          "rate": 0.3333333333333333
         },
         "4": {
-          "common_scorable": 13,
-          "hits": 5,
-          "rate": 0.38461538461538464
+          "common_scorable": 15,
+          "hits": 6,
+          "rate": 0.4
         },
         "9": {
-          "common_scorable": 13,
-          "hits": 9,
-          "rate": 0.6923076923076923
+          "common_scorable": 15,
+          "hits": 10,
+          "rate": 0.6666666666666666
         }
       }
     },
     "order_only_dt_r1": {
       "exacta": {
         "1": {
-          "common_scorable": 13,
-          "hits": 5,
-          "rate": 0.38461538461538464
+          "common_scorable": 15,
+          "hits": 6,
+          "rate": 0.4
         },
         "2": {
-          "common_scorable": 13,
-          "hits": 6,
-          "rate": 0.46153846153846156
+          "common_scorable": 15,
+          "hits": 7,
+          "rate": 0.4666666666666667
         }
       },
       "trifecta": {
         "1": {
-          "common_scorable": 13,
-          "hits": 2,
-          "rate": 0.15384615384615385
+          "common_scorable": 15,
+          "hits": 3,
+          "rate": 0.2
         },
         "12": {
-          "common_scorable": 13,
-          "hits": 8,
-          "rate": 0.6153846153846154
+          "common_scorable": 15,
+          "hits": 9,
+          "rate": 0.6
         },
         "2": {
-          "common_scorable": 13,
-          "hits": 3,
-          "rate": 0.23076923076923078
+          "common_scorable": 15,
+          "hits": 4,
+          "rate": 0.26666666666666666
         },
         "4": {
-          "common_scorable": 13,
-          "hits": 6,
-          "rate": 0.46153846153846156
+          "common_scorable": 15,
+          "hits": 7,
+          "rate": 0.4666666666666667
         },
         "9": {
-          "common_scorable": 13,
-          "hits": 7,
-          "rate": 0.5384615384615384
+          "common_scorable": 15,
+          "hits": 8,
+          "rate": 0.5333333333333333
         }
       }
     }
   },
   "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
   "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
-  "common_scorable": 13,
+  "common_scorable": 15,
   "day_jst": "2026-11-29",
   "first_originals_with_prior_numeric_replay_hold": 3,
   "formal_three_way_races": 0,
   "never_frozen_races": 35,
   "prior_combined_common": 11,
   "production_promoted": false,
-  "refresh_pending_after_result_revision": 1,
+  "refresh_pending_after_result_revision": 0,
   "registered_races": 54,
   "retained_first_originals": 19,
   "schema": "DT_R1_NOV29_PROSPECTIVE_FIXED_106_REPLAY_ROLLUP_V1",
@@ -105,7 +105,7 @@
     ],
     "stored_receipt_sha256": "3ccefb57fa5430686e9ab60b5b5a77d7f62a1e5898690866c83a45634ef25f6d"
   },
-  "unscored_first_originals": 6,
+  "unscored_first_originals": 4,
   "updated_cohorts": [
     {
       "added_scorable": 3,
@@ -115,6 +115,15 @@
       "reader_run_id": "46319266555",
       "result_archive_commit": "e75062b81c00d272dd3c9939b9c050fdbb034c23",
       "stored_receipt_sha256": "6555874179eb9e67043979f4a116376b3667f55171827e7b64f77c0670c20105"
+    },
+    {
+      "added_scorable": 1,
+      "first_originals": 2,
+      "official_scorable": 2,
+      "producer_run_id": "46233283514",
+      "reader_run_id": "46320392351",
+      "result_archive_commit": "e75062b81c00d272dd3c9939b9c050fdbb034c23",
+      "stored_receipt_sha256": "da7ddef696b6c379f710a35122c6100a4740c4bc98638856ace932454c2b5add"
     },
     {
       "added_scorable": 0,
