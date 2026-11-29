@@ -65,7 +65,8 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
 
     # Use the ordinary forward player. The app never supplies a screenshot path.
     start = video.evaluate('v => v.currentTime')
-    if not math.isfinite(start) or start < 0 or start > 2:
+    scheduled = stop_marker is not None
+    if not math.isfinite(start) or start < 0 or (not scheduled and start > 2):
         raise source.PlayerUnavailable('ordinary replay did not open at the start')
     first = max(1.0, start + .5)
     last = duration - .8
@@ -77,12 +78,16 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     numbers, takeo_frames = [], []
     for clock in clocks:
         _check_source_stop(stop_marker)
+        if scheduled and video.evaluate('v => v.currentTime') > clock + .35:
+            continue
         actual = video.evaluate(source.OBSERVE_RENDERED_REPLAY, clock)
         if refused:
             raise source.AccessDenied(f'source HTTP {refused[0]}')
         if video.evaluate(PROTECTED):
             raise source.AccessDenied('protected player')
         if actual is None or not clock - .06 <= actual <= clock + .35:
+            if scheduled and video.evaluate(LIVE):
+                continue
             raise source.PlayerUnavailable(source.REPLAY_FRAME_UNOBSERVED)
         still = video.screenshot(animations='allow', timeout=9000)
         if refused:
@@ -94,6 +99,8 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
             raise source.PlayerUnavailable('ordinary replay changed during inspection')
         after = video.evaluate('v => v.currentTime')
         if not actual <= after <= duration or after - actual > source.MAX_REPLAY_STILL_WINDOW:
+            if scheduled:
+                continue
             raise source.PlayerUnavailable('ordinary replay sample time is unverified')
         at_ms = round((actual + after)*500)
         with Image.open(BytesIO(still)) as frame:
@@ -106,6 +113,9 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     if len(numbers) < 2 or not any(row['frame_change'] for row in numbers):
         raise source.PlayerUnavailable('ordinary replay images did not visibly advance')
     result = {'duration_ms': round(duration*1000), 'samples': numbers}
+    if scheduled:
+        result.update(planned_samples=len(clocks), unverified_samples=len(clocks)-len(numbers),
+                      observed_start_ms=numbers[0]['at_ms'], observed_end_ms=numbers[-1]['at_ms'])
     if takeo_frames:
         from scripts.keirin_video_tracking import track_frames
         result['takeo_candidate_tracks'] = track_frames(takeo_frames, cars)
@@ -142,7 +152,7 @@ def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=N
                 duration = video.evaluate('v => v.duration')
                 if not 1 < duration <= MAX_SECONDS:
                     raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
-                if video.evaluate('v => v.currentTime') > 2:
+                if stop_marker is None and video.evaluate('v => v.currentTime') > 2:
                     _restart_ordinary_playback(video, stop_marker)
                 observed = _sample(page, video, url, duration, refused, cars, stop_marker)
                 _check_source_stop(stop_marker)

@@ -133,6 +133,39 @@ class ReplayAnalysisTest(unittest.TestCase):
         analysis._restart_ordinary_playback(video, None)
         self.assertEqual(video.evaluate.call_args_list[1].args, (source.SEEK, 0))
 
+    def test_scheduled_replay_keeps_verified_points_when_one_image_is_late(self):
+        from PIL import Image
+
+        video = Mock()
+        page = Mock(url=URL)
+        clock = 3.0
+        frames = 0
+
+        def evaluate(expression, value=None):
+            nonlocal clock
+            if expression == source.OBSERVE_RENDERED_REPLAY:
+                clock = value
+                return value
+            return {'v => v.currentTime': clock, analysis.PROTECTED: False, analysis.LIVE: True}[expression]
+
+        def screenshot(*, animations, timeout):
+            nonlocal clock, frames
+            frames += 1
+            if frames == 1:
+                clock += 1.
+            out = BytesIO()
+            Image.new('RGB', (20, 12), color=(frames*75,)*3).save(out, 'PNG')
+            return out.getvalue()
+
+        video.evaluate.side_effect = evaluate
+        video.screenshot.side_effect = screenshot
+        with patch.object(analysis, 'MAX_SAMPLES', 3):
+            result = analysis._sample(page, video, URL, 8., [], (), self.root/'stop.json')
+        self.assertEqual(len(result['samples']), 2)
+        self.assertEqual(result['planned_samples'], 3)
+        self.assertEqual(result['unverified_samples'], 1)
+        self.assertGreater(result['observed_start_ms'], 4000)
+
     def test_scheduled_timeout_writes_unavailable_without_claiming_samples(self):
         self.approve()
         allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
