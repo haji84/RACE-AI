@@ -1,0 +1,177 @@
+{
+  "code_commit": "72c26775d511d7a597553b52570fefb14d58d633",
+  "codex_replay_holds": {
+    "CODEX_REPLAY_DISTRIBUTION": 4
+  },
+  "codex_replayed": 47,
+  "common_result_states": {
+    "MISSING_SAVED_RESULT": 40,
+    "VERIFIED_NORMAL": 2
+  },
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "dt_r1_forecast_holds": {
+    "FEATURE_OR_SOURCE_REPLAY_CHANGED": 1,
+    "FROZEN_FORECAST_REPLAY_CHANGED": 4,
+    "SAVED_ORIGINAL_MISSING": 3
+  },
+  "dt_r1_replayed": 46,
+  "formal_three_way_races": 0,
+  "job_end": "2026-11-29T01:22:49Z",
+  "job_id": 141180444192,
+  "job_seconds": 894,
+  "job_start": "2026-11-29T01:07:55Z",
+  "last_back": {
+    "direct": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    },
+    "leader_top1": {
+      "evaluable": 2,
+      "hits": null
+    },
+    "mixed": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    },
+    "observations": 2,
+    "retained_pairs": 46,
+    "scored": 2
+  },
+  "longer_official_history": {
+    "days_8_to_30": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    },
+    "retained_pairs": 25,
+    "scored": 2,
+    "seven_days": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    }
+  },
+  "matched_points": {
+    "codex": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    },
+    "dt_r1": {
+      "exacta": {
+        "1": 0,
+        "2": 0
+      },
+      "trifecta": {
+        "1": 0,
+        "12": 0,
+        "2": 0,
+        "4": 0,
+        "9": 0
+      }
+    }
+  },
+  "official_result_states": {
+    "MISSING_SAVED_RESULT": 49,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 3,
+    "VERIFIED_NORMAL": 2
+  },
+  "paired_one_point": {
+    "baseline": "codex",
+    "comparison": "dt_r1",
+    "exacta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.7152573451984471,
+        0.7152573451984471
+      ],
+      "paired_races": 2
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.7152573451984471,
+        0.7152573451984471
+      ],
+      "paired_races": 2
+    }
+  },
+  "payout_evaluation": "NOT_RUN",
+  "placing_pdca": {
+    "fixed_trifecta_points": 4,
+    "flow_checked": 0,
+    "grade_counts": {
+      "E": 2
+    },
+    "placing_checked": 2
+  },
+  "production_promoted": false,
+  "receipt_artifact_id": 15289926991,
+  "receipt_sha256": "af37b2dcee1e45d1cce5b8c76148a4ad98284165824446b3a411d09ce0bc9c07",
+  "receipt_zip_sha256": "e6853c77a5608b033a41d76fcc8c7539ea5f86e175d8c77295946d8a49dd7775",
+  "registered_races": 54,
+  "run_id": 46209393414,
+  "same_source_originals_replayed": 42,
+  "schema": "DT_R1_NOV29_INITIAL_PROSPECTIVE_SETTLEMENT_EVIDENCE_V1",
+  "scorable_common_races": 2,
+  "seven_day_history": {
+    "frozen_history_one_point": {
+      "exacta": 0,
+      "trifecta": 0
+    },
+    "frozen_history_trifecta_12": 0,
+    "no_history_one_point": {
+      "exacta": 0,
+      "trifecta": 0
+    },
+    "no_history_trifecta_12": 1,
+    "retained_pairs": 36,
+    "scored": 2
+  },
+  "source_and_results_git_commit": "4b8359be14c53f9d235d71a1d7b5f8eefeb86321",
+  "timed_originals_each": 51
+}

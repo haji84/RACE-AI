@@ -4,6 +4,8 @@
 
 ## 11月29日の締切前検証の再開地点
 
+10:22 JST、修正版を保護ランナーで14分54秒実行し、両モデルの締切前原本がそろう公式通常着順2件を採点した。三連単1点と二車単1点は両モデルとも0/2。同日登録54枠、各モデルの保全51枠、完全再現はDT-R1 46枠・Codex独自47枠、同じ公式資料で両方を完全再現できたのは42枠。DT-R1は入力または資料の再現差1件と予想分布の再現差4件、Codex独自は予想分布の再現差4件を保留した。次は原本と照合条件を固定して再現差の種類を切り分ける。公式最終バックの観測は2件。7日履歴の有無、8〜30日個人履歴の追加、最終バック混合と直接方式は、いずれもこの2件で両券種の1点成績に差がなかった。[保護採点の実行](https://github.com/haji84/RACE-AI/actions/runs/46209393414) · [日全体と共通枠の固定集計](evidence/20261128-engine-history-followup/nov29-initial-two-pair-official-settlement.json)
+
 10:03 JST、DT-R1とCodex独自の共通締切前原本を51/54枠に更新した。追加5枠は同じ公式資料で独立に生成し、別ランナーの読戻しとT−15認証を完了。両モデルの旧46枠の参照は維持した。両モデルの固定索引は `4b8359be14c53f9d235d71a1d7b5f8eefeb86321`。保存済み公式結果は共通2枠で、2件目の追加前後で初回結果の参照も一致した。[共通51枠の固定証跡](evidence/20261128-engine-history-followup/nov29-51-same-source-first-originals.json) · [追加枠の最終保全](https://github.com/haji84/RACE-AI/actions/runs/46209044542) · [後続の公式結果取得](https://github.com/haji84/RACE-AI/actions/runs/46207567146)
 
 最初の保護採点はCodex独自の復元後、DT-R1の復元中に15分上限に達した。原本1件の中で照合要求と公式資料の固定索引が一致する場合に限り、独立に認証済みの資料レシートを再利用する修正を [#478](https://github.com/haji84/RACE-AI/pull/478) で統合。対象回帰では、認証呼出しが3〜4回から2回になり、締切前原本の分布は完全に再現された。同日・共通51枠の実データ採点を修正版で起動済み。[初回の上限記録](evidence/20261128-engine-history-followup/nov29-first-paired-settlement-timeout.json) · [修正版の採点](https://github.com/haji84/RACE-AI/actions/runs/46209393414)
