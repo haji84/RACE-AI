@@ -1,0 +1,235 @@
+{
+  "archive": {
+    "commit": "2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2",
+    "dataset_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+    "files": {
+      "keirin.db": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+      "keirin_2026q4.db": "d915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d"
+    }
+  },
+  "base_commit": "f6cba297bb50d3ebef30bc68fa25d59a50db015d",
+  "code_sha256": "4307fd0801e2b7ba91aa683f301181dd3d9f16e06539b8577b74f9dde91a2001",
+  "elapsed_seconds": 45.139,
+  "exacta_absolute_tolerance": 1e-12,
+  "fitted_or_tuned": false,
+  "frozen_model_digest": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "frozen_model_file_sha256": "dab8c7f014c41ac18e4fed1ae28ac9b36e994611d1fcf5992f8b06e31a4c618b",
+  "loaded_weights_digest": "a3bc3644d4c42dd913f7b2e8fec6594ec9e1cfd6b37e0de74e3545eaa4f8448d",
+  "periods": {
+    "july": {
+      "by_change": {
+        "first_two_changed": {
+          "both_hit": 0,
+          "both_miss": 127,
+          "fields": {
+            "field_7": {
+              "both_hit": 0,
+              "both_miss": 115,
+              "gain": 5,
+              "loss": 5,
+              "n": 125
+            },
+            "field_9": {
+              "both_hit": 0,
+              "both_miss": 7,
+              "gain": 0,
+              "loss": 1,
+              "n": 8
+            },
+            "other_field_size": {
+              "both_hit": 0,
+              "both_miss": 5,
+              "gain": 1,
+              "loss": 1,
+              "n": 7
+            }
+          },
+          "gain": 6,
+          "loss": 7,
+          "n": 140
+        },
+        "third_only_changed": {
+          "both_hit": 0,
+          "both_miss": 179,
+          "fields": {
+            "field_7": {
+              "both_hit": 0,
+              "both_miss": 158,
+              "gain": 15,
+              "loss": 10,
+              "n": 183
+            },
+            "field_9": {
+              "both_hit": 0,
+              "both_miss": 12,
+              "gain": 1,
+              "loss": 1,
+              "n": 14
+            },
+            "other_field_size": {
+              "both_hit": 0,
+              "both_miss": 9,
+              "gain": 0,
+              "loss": 0,
+              "n": 9
+            }
+          },
+          "gain": 16,
+          "loss": 11,
+          "n": 206
+        },
+        "unchanged": {
+          "both_hit": 234,
+          "both_miss": 1813,
+          "fields": {
+            "field_7": {
+              "both_hit": 217,
+              "both_miss": 1580,
+              "gain": 0,
+              "loss": 0,
+              "n": 1797
+            },
+            "field_9": {
+              "both_hit": 8,
+              "both_miss": 134,
+              "gain": 0,
+              "loss": 0,
+              "n": 142
+            },
+            "other_field_size": {
+              "both_hit": 9,
+              "both_miss": 99,
+              "gain": 0,
+              "loss": 0,
+              "n": 108
+            }
+          },
+          "gain": 0,
+          "loss": 0,
+          "n": 2047
+        }
+      },
+      "candidate_top1_hits": 256,
+      "changed_n": 346,
+      "combined": {
+        "both_hit": 234,
+        "both_miss": 2119,
+        "gain": 22,
+        "loss": 18,
+        "n": 2393
+      },
+      "frozen_top1_hits": 252,
+      "max_exacta_probability_error": 1.1102230246251565e-16,
+      "max_exacta_score_error": 8.881784197001252e-16
+    },
+    "june": {
+      "by_change": {
+        "first_two_changed": {
+          "both_hit": 0,
+          "both_miss": 94,
+          "fields": {
+            "field_7": {
+              "both_hit": 0,
+              "both_miss": 79,
+              "gain": 5,
+              "loss": 6,
+              "n": 90
+            },
+            "field_9": {
+              "both_hit": 0,
+              "both_miss": 6,
+              "gain": 0,
+              "loss": 0,
+              "n": 6
+            },
+            "other_field_size": {
+              "both_hit": 0,
+              "both_miss": 9,
+              "gain": 0,
+              "loss": 0,
+              "n": 9
+            }
+          },
+          "gain": 5,
+          "loss": 6,
+          "n": 105
+        },
+        "third_only_changed": {
+          "both_hit": 0,
+          "both_miss": 170,
+          "fields": {
+            "field_7": {
+              "both_hit": 0,
+              "both_miss": 146,
+              "gain": 9,
+              "loss": 10,
+              "n": 165
+            },
+            "field_9": {
+              "both_hit": 0,
+              "both_miss": 11,
+              "gain": 0,
+              "loss": 2,
+              "n": 13
+            },
+            "other_field_size": {
+              "both_hit": 0,
+              "both_miss": 13,
+              "gain": 1,
+              "loss": 0,
+              "n": 14
+            }
+          },
+          "gain": 10,
+          "loss": 12,
+          "n": 192
+        },
+        "unchanged": {
+          "both_hit": 205,
+          "both_miss": 1742,
+          "fields": {
+            "field_7": {
+              "both_hit": 166,
+              "both_miss": 1403,
+              "gain": 0,
+              "loss": 0,
+              "n": 1569
+            },
+            "field_9": {
+              "both_hit": 15,
+              "both_miss": 198,
+              "gain": 0,
+              "loss": 0,
+              "n": 213
+            },
+            "other_field_size": {
+              "both_hit": 24,
+              "both_miss": 141,
+              "gain": 0,
+              "loss": 0,
+              "n": 165
+            }
+          },
+          "gain": 0,
+          "loss": 0,
+          "n": 1947
+        }
+      },
+      "candidate_top1_hits": 220,
+      "changed_n": 297,
+      "combined": {
+        "both_hit": 205,
+        "both_miss": 2006,
+        "gain": 15,
+        "loss": 18,
+        "n": 2244
+      },
+      "frozen_top1_hits": 223,
+      "max_exacta_probability_error": 1.1102230246251565e-16,
+      "max_exacta_score_error": 8.881784197001252e-16
+    }
+  },
+  "prior_aggregate_sha256": "73c4476eccab728d56a77ffdceb5758b3ae83622403e9ffdbe4ed71b223c9327",
+  "schema": "DT_R1_THIRD_RESIDUAL_POSTMORTEM_V1",
+  "scope": "JUNE_JULY_DEVELOPMENTAL"
+}
