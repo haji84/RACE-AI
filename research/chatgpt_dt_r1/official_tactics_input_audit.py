@@ -7,11 +7,10 @@ import re
 import numpy as np
 
 from research.chatgpt_dt_r1 import official_inputs
-from research.chatgpt_dt_r1.features import FEATURE_INDEX
+from research.chatgpt_dt_r1.features import FEATURE_INDEX, _log_count
 from research.chatgpt_dt_r1.model import _cars, _verify_feature_binding
 from research.chatgpt_dt_r1.official_history import HALF_LAP_POLICY, LOOKBACK_DAYS, POLICY
 from research.chatgpt_dt_r1.order_only_future_candidate import _check_projection
-from research.chatgpt_dt_r1.order_only_half_lap import HALF_LAP_UNCHANGED_COLUMNS
 from research.chatgpt_dt_r1.pipeline import validate_prediction_inputs
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
@@ -92,52 +91,33 @@ def _row_evidence(row):
               _bounded_int(venue, overall))
         latest = item['latest_day']
         _need(day - timedelta(days=LOOKBACK_DAYS) <= checked_day(latest) < day if entries else latest is None)
-        _need(row['features'][index, FEATURE_INDEX['history_count_last10']] == min(numeric, 10) / 10 and
-              row['features'][index, FEATURE_INDEX['history_venue_half_lap_missing']] == (venue == 0))
+        feature = row['features'][index]
+        _need(feature[FEATURE_INDEX['history_count_last10']] == min(numeric, 10) / 10)
+        for prefix, count in (('history_half_lap', overall), ('history_venue_half_lap', venue)):
+            mean, log, missing = (feature[FEATURE_INDEX[f'{prefix}_{name}']]
+                                  for name in ('mean', 'log', 'missing'))
+            _need(missing == (count == 0) and log == _log_count(count, 20) and
+                  (0 < mean <= 6 if count else mean == 0))
         checked_sha(item['history_input_sha256'])
     return starters
 
 
-def _without_timing(evidence):
-    result = dict(evidence)
-    result['official_support'] = {key: value for key, value in evidence['official_support'].items()
-                                  if key not in ('history_snapshot_sha256', 'verification_receipt_sha256')}
-    result['rider_evidence'] = {
-        car: {key: value for key, value in item.items() if key not in ('timing_counts', 'history_input_sha256')}
-        for car, item in evidence['rider_evidence'].items()
-    }
-    return result
+def _coverage(row, timing_verified):
+    _need(type(timing_verified) is bool)
+    riders = _row_evidence(row)
+    _need(timing_verified or all(item['timing_counts']['half_lap'] == 0 for item in riders))
 
+    def col(name):
+        return row['features'][:, FEATURE_INDEX[name]]
 
-def _validate_pair(row, timed_row):
-    excluded = {'features', 'feature_input_sha256', 'history_evidence'}
-    _need({key: value for key, value in row.items() if key not in excluded} ==
-          {key: value for key, value in timed_row.items() if key not in excluded} and
-          _without_timing(row['history_evidence']) == _without_timing(timed_row['history_evidence']) and
-          np.array_equal(row['features'][:, HALF_LAP_UNCHANGED_COLUMNS],
-                         timed_row['features'][:, HALF_LAP_UNCHANGED_COLUMNS]))
-
-
-def _coverage(row, timed_row):
-    ordinary = _row_evidence(row)
-    _need(all(item['timing_counts']['half_lap'] == 0 for item in ordinary))
-    timed = None
-    if timed_row is not None:
-        timed = _row_evidence(timed_row)
-        _validate_pair(row, timed_row)
-
-    def col(name, projection=row):
-        return projection['features'][:, FEATURE_INDEX[name]]
-
-    n = len(ordinary)
+    n = len(riders)
     all_rows, no_rows = np.ones(n, dtype=bool), np.zeros(n, dtype=bool)
     points = col('points_missing') == 0
     styles = col('style_unknown') == 0
     lines = col('line_known') == 1
-    numeric = np.array([item['numeric_finishes'] for item in ordinary])
+    numeric = np.array([item['numeric_finishes'] for item in riders])
     venue_form = col('history_same_venue_missing') == 0
-    timing_counts = (np.array([item['timing_counts']['venue_half_lap'] for item in timed])
-                     if timed is not None else np.zeros(n, dtype=int))
+    timing_counts = np.array([item['timing_counts']['venue_half_lap'] for item in riders])
     zero_gap = no_rows.copy()
     gap_supported = no_rows
     if lines.all() and len(row['line_groups']) > 1:
@@ -155,11 +135,9 @@ def _coverage(row, timed_row):
         'line_known': all_rows, 'line_size_fraction': lines, 'line_position_fraction': lines,
         'history_form_last10': numeric > 0, 'history_same_venue_form': venue_form,
         'history_venue_half_lap_mean': timing_counts > 0,
-        'history_venue_half_lap_missing': all_rows if timed is not None else no_rows,
+        'history_venue_half_lap_missing': all_rows if timing_verified else no_rows,
     }
-    masks = {name: (eligible, eligible & (col(name, timed_row if timed is not None and
-                    name.startswith('history_venue_half_lap_') else row) == 0))
-             for name, eligible in support.items()}
+    masks = {name: (eligible, eligible & (col(name) == 0)) for name, eligible in support.items()}
     masks['history_dt_rival_strength_gap'] = (gap_supported, zero_gap)
     masks.update({name: (no_rows, no_rows) for name in HOLD_REASONS})
     counts = dict(same_venue_timed_finish_exposures=int(timing_counts.sum()))
@@ -179,18 +157,22 @@ class OfficialTacticsInputAudit:
         self._columns = {name: Counter(dict.fromkeys(_STATS, 0)) for name in COLUMNS}
         self._history = Counter(dict.fromkeys(_HISTORY_COUNTS, 0))
 
-    def add(self, row, timed_row=None):
-        """Add one ordinary replay, optionally its independently certified timing variant."""
+    def add(self, row, *, timing_verified=False):
+        """Add one replay built from independently admitted source material.
+
+        Only the trusted caller can attest that it used the opt-in official
+        timing projection at the same authenticated input clock.
+        """
         try:
             rid = row['race_id']
             _need(rid not in self._seen)
-            masks, history = _coverage(row, timed_row)
+            masks, history = _coverage(row, timing_verified)
         except (KeyError, ValueError, TypeError, AttributeError, IndexError):
             raise ValueError('DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_INVALID') from None
         self._seen.add(rid)
         n = len(row['riders'])
-        self._totals.update(rider_rows=n, timed_projection_races=int(timed_row is not None),
-                            timed_projection_rider_rows=n if timed_row is not None else 0)
+        self._totals.update(rider_rows=n, timed_projection_races=int(timing_verified),
+                            timed_projection_rider_rows=n if timing_verified else 0)
         self._history.update(history)
         for name, (support, zero) in masks.items():
             missing = ~support

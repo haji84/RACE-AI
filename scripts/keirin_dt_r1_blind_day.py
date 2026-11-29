@@ -19,7 +19,7 @@ from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, MAX_BYTES as MAX_BUNDLE_BYTES
-from research.chatgpt_dt_r1 import public_shortlists
+from research.chatgpt_dt_r1 import official_inputs, public_shortlists
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.pipeline import forecast_row, summarize_predictions
 from research.chatgpt_dt_r1.policy import checked_sha, clock, digest, validate_forecast
@@ -30,6 +30,8 @@ from scripts import keirin_official_nationwide_continuation as continuation
 
 SCHEMA = 'DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1'
 SCOPE = 'RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY'
+TACTICS_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V1'
+TACTICS_SCOPE = 'SAVED_OFFICIAL_PRE_RACE_TACTICS_INPUT_AUDIT'
 
 _CIPHER_MEMBER = 'dt-r1-blind-day.sealed.json'
 _WORKFLOW = '.github/workflows/keirin-result-live.yml'
@@ -214,13 +216,17 @@ def _verify_frozen_races(packet, forecasts, report, race_ids, originals):
             'BLIND_DAY_PRODUCER_SELECTION_BINDING')
 
 
+def _frozen_source(repo, day, pin, current_head):
+    status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                             pin, current_head, okay=True)
+    settlement.need(status == 0, 'BLIND_DAY_PRODUCER_SOURCE_ANCESTRY')
+    return records.RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
+
+
 def _rescore(current, *, repo, day, private, producer_run, client, now):
     packet, forecasts, report = _restore_private_projection(client, producer_run, day, private, now)
     pin = report['source_archive_commit']
-    status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
-                             pin, current.head, okay=True)
-    settlement.need(status == 0, 'BLIND_DAY_PRODUCER_SOURCE_ANCESTRY')
-    source = records.RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
+    source = _frozen_source(repo, day, pin, current.head)
     races = sorted(settlement._load_registry(source, private)['registered_race_ids'])
     latest_races = sorted(settlement._load_registry(current, private)['registered_race_ids'])
     originals = source.index['originals']
@@ -239,9 +245,59 @@ def _rescore(current, *, repo, day, private, producer_run, client, now):
     return result, pin
 
 
+def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now):
+    """Measure source support at frozen clocks without opening target results or fitting a model."""
+    from research.chatgpt_dt_r1.official_tactics_input_audit import OfficialTacticsInputAudit
+
+    packet, forecasts, receipt = _restore_private_projection(client, producer_run, day, private, now)
+    pin = receipt['source_archive_commit']
+    source = _frozen_source(repo, day, pin, head)
+    race_ids = settlement._load_registry(source, private)['registered_race_ids']
+    originals = source.index['originals']
+    _verify_frozen_races(packet, forecasts, receipt, race_ids, originals)
+    records.prefetch_original_sources(source, forecasts)
+    print(f'DT_R1_TACTICS_AUDIT_SOURCE_VERIFIED {len(forecasts)} {pin}', file=sys.stderr, flush=True)
+
+    audit = OfficialTacticsInputAudit()
+    prior = OfficialHistory(source, private, include_half_lap=True)
+    cache, holds = {}, Counter()
+    for rid, frozen in forecasts.items():
+        stage = 'OFFICIAL_PRERACE_SOURCE_UNVERIFIED'
+        try:
+            payload = source.read(originals[rid], private)
+            original, _ = records.admit_original(source, payload, private,
+                origin_client=client, packet_cache=cache)
+            at = frozen['prediction_at']
+            stage = 'OFFICIAL_HISTORY_PROJECTION_UNVERIFIED'
+            history = prior.arguments(payload, original, at)
+            row = official_inputs.prepare(payload, original, prediction_at=at,
+                source_verifier=shadow._source_verifier(source, payload, private, client, cache, {}), **history)
+            stage = 'FROZEN_SOURCE_OR_CLOCK_CHANGED'
+            settlement.need(row['race_id'] == rid and row['day'] == day and not row['result_rows'] and
+                clock(row['context_as_of']) == clock(at) and all(row[key] == frozen[key] for key in
+                    ('input_sha256', 'source_attestation_sha256')), 'BLIND_DAY_TACTICS_SOURCE_BINDING')
+            stage = 'TACTICS_INPUT_COVERAGE_UNVERIFIED'
+            audit.add(row, timing_verified=True)
+        except (ValueError, KeyError, TypeError, OSError):
+            holds[stage] += 1
+
+    support = audit.report()
+    count = support['audited_races']
+    settlement.need(count + sum(holds.values()) == len(forecasts), 'BLIND_DAY_TACTICS_DENOMINATOR')
+    return dict(schema=TACTICS_SCHEMA, scope=TACTICS_SCOPE, day_jst=day,
+        state='OFFICIAL_TACTICS_INPUTS_AUDITED' if count else 'HOLD_NO_VERIFIED_TACTICS_INPUTS',
+        registered_races=len(race_ids), producer_forecast_races=len(forecasts),
+        producer_unforecasted_races=len(race_ids) - len(forecasts), audit_holds=dict(holds),
+        source_archive_commit=pin, tactics_input_support=support,
+        forecast_cipher_sha256=receipt['forecast_cipher_sha256'], projection_sha256=receipt['projection_sha256'],
+        target_result_reads=0, new_forecasts=0, provider_source_requests=0, state_writes=0,
+        formal_three_way_races=0, production_promoted=False)
+
+
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_output=None, rescore_producer=None,
-        now=continuation.now_utc):
-    settlement.need((cipher_output is None) != (rescore_producer is None), 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
+        audit_tactics_producer=None, now=continuation.now_utc):
+    settlement.need(sum(operation is not None for operation in (cipher_output, rescore_producer,
+        audit_tactics_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     settlement.need(day <= now().astimezone(continuation.form.JST).date().isoformat(), 'BLIND_DAY_FUTURE')
@@ -252,6 +308,11 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
         archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         pin = records.fetch_partial_head(work, with_ancestry=True)
+        if audit_tactics_producer is not None:
+            result = _audit_tactics_inputs(pin, repo=work, day=day, private=owner_private_pem,
+                producer_run=audit_tactics_producer, client=GitHubEvidenceClient(), now=now)
+            return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                        audit_tactics_producer_run_id=audit_tactics_producer)
         store = records.RecordStore(work, day, index_commit=pin, reuse_owner_key=True)
         if rescore_producer is not None:
             result, source_pin = _rescore(store, repo=work, day=day, private=owner_private_pem,
@@ -305,7 +366,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
 
 
 def _exit_status(report):
-    finished = (report['state'] == 'RESULT_BLIND_DAY_SCORED' or
+    finished = (report['state'] in {'RESULT_BLIND_DAY_SCORED', 'OFFICIAL_TACTICS_INPUTS_AUDITED'} or
                 (report['state'] == 'HOLD_NO_VERIFIED_COMMON_RACE' and report['forecast_races'] > 0))
     return 0 if finished else 2
 
@@ -318,6 +379,7 @@ def main():
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument('--cipher-output', type=Path)
     operation.add_argument('--rescore-producer', metavar='RUN_ID')
+    operation.add_argument('--audit-tactics-producer', metavar='RUN_ID')
     parser.add_argument('--day', required=True)
     args = parser.parse_args()
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
@@ -325,7 +387,8 @@ def main():
         report = run(**vars(args), owner_private_pem=private)
     except Exception as exc:
         reason = exc.reason if isinstance(exc, settlement.SettlementError) else 'BLIND_DAY_RUNTIME_UNVERIFIED'
-        report = dict(schema=SCHEMA, scope=SCOPE, state='HOLD_BLIND_DAY_UNVERIFIED', reason=reason,
+        schema, scope = (TACTICS_SCHEMA, TACTICS_SCOPE) if args.audit_tactics_producer is not None else (SCHEMA, SCOPE)
+        report = dict(schema=schema, scope=scope, state='HOLD_BLIND_DAY_UNVERIFIED', reason=reason,
                       production_promoted=False)
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return _exit_status(report)

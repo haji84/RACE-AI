@@ -6,7 +6,7 @@ import unittest
 
 from research.chatgpt_dt_r1 import official_inputs
 from research.chatgpt_dt_r1.data import input_digest
-from research.chatgpt_dt_r1.features import _bind_feature_input, FeatureBuilder
+from research.chatgpt_dt_r1.features import _bind_feature_input, FeatureBuilder, FEATURE_INDEX
 from research.chatgpt_dt_r1.official_tactics_input_audit import OfficialTacticsInputAudit
 from research.chatgpt_dt_r1.policy import digest
 
@@ -53,7 +53,7 @@ def projection(*, timed=False, known_order=True, missing_rival=False, race_id='2
 class OfficialTacticsInputAuditTests(unittest.TestCase):
     def test_support_and_verified_zero_are_distinct_from_missing(self):
         audit = OfficialTacticsInputAudit()
-        audit.add(projection(), projection(timed=True))
+        audit.add(projection(timed=True), timing_verified=True)
         report = audit.report()
         self.assertEqual((report['audited_races'], report['rider_rows'], report['timed_projection_races']), (1, 3, 1))
         columns = report['columns']
@@ -75,7 +75,7 @@ class OfficialTacticsInputAuditTests(unittest.TestCase):
     def test_optional_timed_projection_and_no_line_or_unknown_rival(self):
         audit = OfficialTacticsInputAudit()
         audit.add(projection(known_order=False, race_id='202611294302'))
-        audit.add(projection(missing_rival=True), projection(missing_rival=True))
+        audit.add(projection(missing_rival=True), timing_verified=True)
         report = audit.report()
         self.assertEqual(report['timed_projection_races'], 1)
         columns = report['columns']
@@ -98,9 +98,16 @@ class OfficialTacticsInputAuditTests(unittest.TestCase):
             row = deepcopy(timed)
             change(row)
             with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
-                audit.add(good, _bind_feature_input(row))
+                audit.add(_bind_feature_input(row), timing_verified=True)
         self.assertEqual(audit.report()['audited_races'], 0)
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+            audit.add(timed)
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+            audit.add(good, timing_verified=1)
         bad = projection()
+        bad['features'][0, FEATURE_INDEX['history_venue_half_lap_mean']] = 0.123
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+            audit.add(_bind_feature_input(bad))
         bad['features'][0, 0] = 0.123
         with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
             audit.add(bad)
