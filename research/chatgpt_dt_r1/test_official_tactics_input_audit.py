@@ -11,7 +11,8 @@ from research.chatgpt_dt_r1.official_tactics_input_audit import OfficialTacticsI
 from research.chatgpt_dt_r1.policy import digest
 
 
-def projection(*, timed=False, known_order=True, missing_rival=False, race_id='202611294301'):
+def projection(*, timed=False, known_order=True, lines_applicable=True, missing_rival=False,
+               race_id='202611294301'):
     at = '2026-11-29T11:00:00+09:00'
     close = '2026-11-29T11:15:00+09:00'
     riders = []
@@ -32,7 +33,7 @@ def projection(*, timed=False, known_order=True, missing_rival=False, race_id='2
         pre_cutoff_authenticated=True, source_available_at_verified=True, cohort='prospective',
         identity_scope=official_inputs.IDENTITY_NAMESPACE, result_status='PENDING', result_rows=[],
         top3=None, finish=None, official_result_authenticated=False,
-        lines_known=known_order, lines_applicable=True, line_status='KNOWN' if known_order else 'MISSING',
+        lines_known=known_order, lines_applicable=lines_applicable, line_status='KNOWN' if known_order else 'MISSING',
         line_groups=[[1, 2], [3]] if known_order else [],
         published_line_groups=[[1, 2], [3]] if known_order else [])
     target['input_sha256'] = input_digest(target)
@@ -66,6 +67,70 @@ def with_prior(row, history):
 
 
 class OfficialTacticsInputAuditTests(unittest.TestCase):
+    def test_official_line_history_uses_registration_order_and_finished_pairs(self):
+        row = projection()
+        reverse = dict(prior_back(row, day='2026-11-27', result_at='2026-11-27T21:01:00+09:00'),
+                       lines_known=True, lines_applicable=True, line_status='KNOWN', line_groups=[[2, 3], [1]])
+        same = dict(prior_back(row), lines_known=True, lines_applicable=True, line_status='KNOWN',
+                    line_groups=[[3, 2], [1]])
+        same['result_rows'][1].update(status='DNF', rank=None, incident=True)
+        history = [reverse, same]
+        audit = OfficialTacticsInputAudit()
+        audit.add(with_prior(row, history), line_history_records=history)
+        report = audit.report()['line_history_coverage']
+        self.assertEqual(report['published_line_races'], 1)
+        self.assertEqual(report['published_line_rider_rows'], 3)
+        self.assertEqual(report['same_role_rider_rows'], 2)
+        self.assertEqual(report['same_and_other_role_rider_rows'], 1)
+        self.assertEqual(report['published_teammate_pairs'], 1)
+        self.assertEqual(report['matched_teammate_pairs'], 1)
+        self.assertEqual(report['published_adjacent_pairs'], 1)
+        self.assertEqual(report['matched_directional_adjacent_pairs'], 0)
+        for private in ('000001', '202611284801', '21:01:00'):
+            self.assertNotIn(private, json.dumps(report))
+        same['result_rows'][1].update(status='FINISHED', rank=2, incident=False)
+        audit = OfficialTacticsInputAudit()
+        audit.add(with_prior(row, history), line_history_records=history)
+        report = audit.report()['line_history_coverage']
+        self.assertEqual(report['same_role_rider_rows'], 3)
+        self.assertEqual(report['same_and_other_role_rider_rows'], 2)
+        self.assertEqual(report['matched_directional_adjacent_pairs'], 1)
+        self.assertEqual(report['repeated_same_role_rider_rows'], 1)
+        self.assertEqual(report['repeated_teammate_pairs'], 1)
+        self.assertEqual(report['repeated_directional_adjacent_pairs'], 0)
+
+    def test_nonfinishing_middle_rider_does_not_make_outside_riders_adjacent(self):
+        row = projection()
+        past = dict(prior_back(row), lines_known=True, lines_applicable=True, line_status='KNOWN',
+                    line_groups=[[3, 1, 2]])
+        past['result_rows'][2].update(status='DNF', rank=None, incident=True)
+        audit = OfficialTacticsInputAudit()
+        audit.add(with_prior(row, [past]), line_history_records=[past])
+        report = audit.report()['line_history_coverage']
+        self.assertEqual(report['matched_teammate_pairs'], 1)
+        self.assertEqual(report['matched_directional_adjacent_pairs'], 0)
+
+    def test_line_audit_separates_inapplicable_and_missing_and_rejects_late_or_changed_history(self):
+        audit = OfficialTacticsInputAudit()
+        no_line = projection(known_order=False, lines_applicable=False, race_id='202611294302')
+        missing = projection(known_order=False, race_id='202611294303')
+        for row in (no_line, missing):
+            history = [prior_back(row)]
+            audit.add(with_prior(row, history), line_history_records=history)
+        report = audit.report()['line_history_coverage']
+        self.assertEqual(report['line_not_applicable_races'], 1)
+        self.assertEqual(report['unavailable_line_races'], 1)
+        self.assertEqual(report['published_line_races'], 0)
+        row = projection()
+        late = [prior_back(row, result_at='2026-11-29T11:00:01+09:00')]
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_INVALID'):
+            audit.add(with_prior(row, late), line_history_records=late)
+        history = [prior_back(row)]
+        changed = [dict(history[0], line_groups=[[1], [2], [3]])]
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_INVALID'):
+            audit.add(with_prior(row, history), line_history_records=changed)
+        self.assertEqual(audit.report()['audited_races'], 2)
+
     def test_verified_back_form_matches_registration_and_keeps_unknowns(self):
         from research.chatgpt_dt_r1.official_tactics_input_audit import _back_form
 

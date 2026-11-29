@@ -279,7 +279,8 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
                     ('input_sha256', 'source_attestation_sha256')), 'BLIND_DAY_TACTICS_SOURCE_BINDING')
             stage = 'TACTICS_INPUT_COVERAGE_UNVERIFIED'
             audit.add(row, timing_verified=True,
-                      back_history_records=history['history_records'] if include_back else None)
+                      back_history_records=history['history_records'] if include_back else None,
+                      line_history_records=history['history_records'])
         except (ValueError, KeyError, TypeError, OSError):
             holds[stage] += 1
 

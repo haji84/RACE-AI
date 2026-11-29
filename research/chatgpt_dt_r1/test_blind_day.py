@@ -74,7 +74,8 @@ class BlindDayTests(unittest.TestCase):
         self.assertEqual([call.kwargs['prediction_at'] for call in prepare.call_args_list], [AS_OF, AS_OF])
         audit.assert_called_once_with(include_back=include_back)
         audit.return_value.add.assert_called_once_with(ready, timing_verified=True,
-                                                       back_history_records=records if include_back else None)
+                                                       back_history_records=records if include_back else None,
+                                                       line_history_records=records)
         self.assertEqual(report['schema'], blind.TACTICS_BACK_SCHEMA if include_back else blind.TACTICS_SCHEMA)
         self.assertEqual(report['registered_races'], 3)
         self.assertEqual(report['producer_forecast_races'], 2)
