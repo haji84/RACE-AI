@@ -103,6 +103,8 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     if personal_material:
         need(type(shared) is dict and shared.get('schema') in (shadow.PAIRED_HISTORY_MATERIAL_SCHEMA,
              shadow.BACK_STUDY_MATERIAL_SCHEMA) and 'no_history_control' in shared, 'FEATURE_MATERIAL_SCHEMA')
+    # The retained comparison arms ask the same authority about this one pinned original.
+    verified_source_receipts = {}
     # The old input clock is used ONLY to reproduce already sealed bytes.
     with _stage('FEATURE_REPLAY_UNVERIFIED'):
         material_schema = shared['schema']
@@ -126,12 +128,14 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
         row, replay_at, proof = shadow._candidate(
             store=source, payload=payload, original=original, trained=trained,
             venues=venues, private=private, client=client, cache=cache,
-            clock=lambda: clock(clocks['input_at']), official_history=prior)
+            clock=lambda: clock(clocks['input_at']), official_history=prior,
+            verified_source_receipts=verified_source_receipts)
         control = None
         if has_control:
             control = shadow._no_history_forecast(store=source, payload=payload, original=original,
                 trained=trained, venues=venues, private=private, client=client, cache=cache,
-                input_at=clocks['input_at'], prediction_started_at=clocks['prediction_started_at'])
+                input_at=clocks['input_at'], prediction_started_at=clocks['prediction_started_at'],
+                verified_source_receipts=verified_source_receipts)
     feature_row = dict(row, features=row['features'].tolist(),
                        feature_names=list(row['feature_names']))
     need(clock(replay_at) == clock(clocks['input_at']) and
@@ -170,7 +174,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
             with _stage('BACK_STUDY_REPLAY_UNVERIFIED'):
                 pair = shadow._back_study_pair(restored, store=source, payload=payload, original=original,
                     private=private, client=client, cache=cache, input_at=clocks['input_at'],
-                    official_history=prior)
+                    official_history=prior, verified_source_receipts=verified_source_receipts)
                 expected = shadow._shared_material(row, payload, original, source, proof,
                                                    control=control, back_study=pair)
                 need(_same(shared, expected), 'BACK_STUDY_MATERIAL_CHANGED')
