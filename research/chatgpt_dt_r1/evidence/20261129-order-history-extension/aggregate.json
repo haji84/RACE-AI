@@ -1,0 +1,293 @@
+{
+  "code_sha256": "4d98d4c12c4da14206b9f45f6bc60f7667c645f0fecc38d38217a4227685a89c",
+  "cohort": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "coverage": {
+    "common": 2323,
+    "registered": 2341,
+    "result_held": 18,
+    "with_published_order": 2114
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 94.77,
+  "evaluation": [
+    "2026-04-01",
+    "2026-04-30"
+  ],
+  "fitting_seconds": 34.783,
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "gate_passed": false,
+  "history_days": 7,
+  "legacy_file_sha256": {
+    "cards-2023.jsonl": "4d5319352aaac08596d7ee83520ba3ce7543b52a4f963bee586ebaf98153e8b4",
+    "cards-2024.jsonl": "3f545063a75c91a1bc94ddbfd34c6b85a4ed90c214daf6ffd1fb5748c2a65bbe",
+    "cards-2025.jsonl": "992f7265ee6a25cac290f81ef6644cb8951bccc474254b3509303005670bcf16",
+    "history-2023.jsonl": "fd29b875a8ec2a5e09d3e385eef94604b2e652630ac76d5bd50f002abbc017b6",
+    "history-2024.jsonl": "f6a3e5f6e48cb96a017d9943d3d3eeea8d3339f7013ee898ad430cdbc789cb6a",
+    "history-2025.jsonl": "d9b2fb3d49508679e96f1fbc38bd79d1b8658be7b7a0cc0eb9c0a7487fd0895a",
+    "replay.py": "b139a53004f21f35f62cfa2788dabd50190a3499c6f8477d814943a9cbdf974f"
+  },
+  "legacy_official_id_authenticated": false,
+  "lineup_loader_revision": "4f85f64cb95f2f1f5825fd33e2ed88f5bbc1051b",
+  "lineup_loader_sha256": {
+    "archive_line_training": "5423dd77a69ece0af19ef308373db93edaf31a17c8a65c2c53c383aa8aabbb5e",
+    "netkeirin_archive_lineup": "7da8e6fce79894342a75acb86658f058f38c5c3acf3961e5b31d1259d6476747"
+  },
+  "lineup_release_sha256": "188a04241809a41ae9f7bfac3861225666361c6d3cb81e3387ddf4815e6b14e0",
+  "longer_fit": {
+    "cohort": "retrospective_archived_inputs_no_pre_cutoff_attestation",
+    "created_at": "2026-11-29T07:28:22.206511+00:00",
+    "feature_digest_required": true,
+    "feature_mask": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ],
+    "fit_before_day": "2026-01-01",
+    "input_races": 54534,
+    "iterations": 100,
+    "no_top3_label": 0,
+    "objective": 5.263797325293152,
+    "optimizer_converged": true,
+    "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+    "ridge": 0.01,
+    "training_fingerprint": "3ea4b732206b932c4ea487514e21262b2afbcb97c275e4917c8ab20da5f372b0",
+    "training_first_day": "2024-01-01",
+    "training_last_day": "2025-12-31",
+    "training_races": 54534,
+    "use_pairs": true
+  },
+  "longer_model_file_sha256": "680ed96c3f3f67839d370105c7f4cf36269b84a766edf64269bc855cb3278439",
+  "longer_model_sha256": "5f3b64493be3a965d4d37244d9b00d372eecd9c23d93189c7e4b97a74f7a31a2",
+  "metrics": {
+    "fixed_106": {
+      "hits": {
+        "ex1": 593,
+        "ex2": 899,
+        "tri1": 292,
+        "tri2": 468,
+        "tri4": 676
+      },
+      "n": 2323,
+      "proper": {
+        "ex_brier": 0.8740345804226346,
+        "ex_log_loss": 2.758463198380061,
+        "tri_brier": 0.9562418247907595,
+        "tri_log_loss": 4.136611718347082
+      }
+    },
+    "older_extension": {
+      "hits": {
+        "ex1": 564,
+        "ex2": 882,
+        "tri1": 279,
+        "tri2": 460,
+        "tri4": 669
+      },
+      "n": 2323,
+      "proper": {
+        "ex_brier": 0.8766702291066281,
+        "ex_log_loss": 2.7729981299921445,
+        "tri_brier": 0.9579265255337378,
+        "tri_log_loss": 4.156901784099098
+      }
+    }
+  },
+  "older_period": [
+    "2024-01-01",
+    "2025-09-30"
+  ],
+  "paired_difference": {
+    "ex1": {
+      "ci95": [
+        -0.021785584991982458,
+        -0.003072769902454102
+      ],
+      "delta": -0.01248385708136031
+    },
+    "ex2": {
+      "ci95": [
+        -0.01828223594058133,
+        0.004037077536253594
+      ],
+      "delta": -0.007318123116659492
+    },
+    "ex_brier": {
+      "ci95": [
+        0.0010635518629058763,
+        0.004097110092368589
+      ],
+      "delta": 0.00263564868399372
+    },
+    "ex_log_loss": {
+      "ci95": [
+        0.006491492732072774,
+        0.02140741837745302
+      ],
+      "delta": 0.014534931612084011
+    },
+    "tri1": {
+      "ci95": [
+        -0.011755586034368286,
+        0.0008567534285796342
+      ],
+      "delta": -0.005596211795092553
+    },
+    "tri2": {
+      "ci95": [
+        -0.010642826734780758,
+        0.003962102164547433
+      ],
+      "delta": -0.0034438226431338786
+    },
+    "tri4": {
+      "ci95": [
+        -0.013210702388298455,
+        0.00691817417421476
+      ],
+      "delta": -0.003013344812742144
+    },
+    "tri_brier": {
+      "ci95": [
+        0.0010306097437894882,
+        0.0023817069680234647
+      ],
+      "delta": 0.00168470074297838
+    },
+    "tri_log_loss": {
+      "ci95": [
+        0.011839498494011384,
+        0.027401342538869108
+      ],
+      "delta": 0.020290065752018676
+    }
+  },
+  "pre_cutoff_authenticated": false,
+  "preparation_seconds": 53.788,
+  "preregistered_issue_comment": 7244060730,
+  "production_promoted": false,
+  "q4_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "q4_fingerprint": "76449c97a4c378d15434d2e36c23d505c77466110df654d75cce9e952c3c8078",
+  "q4_period": [
+    "2025-10-01",
+    "2025-12-31"
+  ],
+  "schema": "DT_R1_FIXED_106_OLDER_ARCHIVE_EXTENSION_V1",
+  "training_older": {
+    "ambiguous_order": 1048,
+    "archive_missing": 33348,
+    "labeled": 47998,
+    "matched": 8430,
+    "registered": 48475,
+    "roster_cars": 772,
+    "roster_names": 1146,
+    "with_published_order": 8372
+  },
+  "training_q4": {
+    "labeled": 6536,
+    "registered": 6589,
+    "with_published_order": 5904
+  }
+}
