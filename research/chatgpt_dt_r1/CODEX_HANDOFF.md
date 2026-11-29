@@ -12,11 +12,13 @@
 
 02:28 JST、公式履歴の重複認証を除いた保護生成 `46288235694` で同じ7レースの上がり半周あり・なしを固定した。暗号文の独立読戻し `46289253979`、初回原本の保全 `46289562803` と保存先からの暗号文照合は7/7。生成時の当日結果読取りは0件。最終締切は16:40 JST。公式着順の保存後に同じ生成IDを `dt-r1-order-half-lap-prospective-settle` で採点する。 [比較原本の固定照合](evidence/20261130-prospective-readiness/half-lap-archive-readback.json)
 
+03:46 JST、保護確認 `46296019469` で着順の到着前に、半周あり・なしの7組をすべて完全再現した。7組で三連単・二車単の1点候補は一致し、公式着順は0件で採点保留。最終締切16:40 JSTの後、着順が揃ったら同じ生成46288235694を採点する。 [採点前の完全再現](evidence/20261130-prospective-readiness/half-lap-prospective-pre-score.json)
+
 03:17:20 JST、凍結DT-R1の締切前原本23枠を追加保全し、先に保存した7枠も含めて登録35枠中30枠を確認した。追加時の当日結果読取りは0件。別ランナーで暗号文23件を確認し、保全索引の初回参照とハッシュを照合した。最終締切は20:27 JST。公式着順が揃ったら、結果非参照の30枠と締切前原本の30枠をそれぞれ元の原本から採点する。 [初回原本の固定照合](evidence/20261130-prospective-readiness/cumulative-dt-r1-first-originals.json)
 
 02:08 JST、公式B履歴の1着補正候補を11月27日の55件で学習し、既使用の11月28日の共通51件で評価した。三連単1点は両方式2件、二車単1点は両方式9件。三連単1点の改善条件を満たさず、この候補の追加試験を終了した。 [B履歴の学習と比較](evidence/20261130-prospective-readiness/nov27-official-b-residual.json)
 
-02:50 JST、相手の強さによる成績補正の実データ試験は、11月27日の公式学習着順55件と、既使用の11月28日の開発入力52件を確認した後、15分の上限で中断した。集計は0バイト。凍結版と同じ履歴を使う相手補正なしの方式を対照とし、手動の研究枠を22分にして同じ条件で一度だけ再試行を開始した。 [再試行](https://github.com/haji84/RACE-AI/actions/runs/46294282991) · [固定した比較条件](https://github.com/haji84/RACE-AI/pull/521) · [中断時の固定照合](evidence/20261130-prospective-readiness/nov27-official-opponent-timeout.json)
+03:33 JST、相手の強さによる成績補正を公式着順55件で学習し、既使用の開発51件で採点した。凍結・補正なし・補正ありの三連単1点は各2件、二車単1点は各9件。改善条件を満たさず試験終了。15分で中断した初回と、22分枠で採点まで終えた再試行の証跡を保全した。 [学習・採点の固定集計](evidence/20261130-prospective-readiness/nov27-official-opponent-retry.json) · [初回の中断](evidence/20261130-prospective-readiness/nov27-official-opponent-timeout.json)
 
 01:18 JST、11月29日の締切前原本は手動時間枠の修正後に全51件を完全再現し、公式着順51件を採点した。最終バック条件付きと直接方式の共通46件で三連単1点は両方9件、二車単1点は14対12件。条件付きの原本5件は完全再現できず比較を保留。初回の時間超過と修正後の差は実行記録に保存した。 [再採点の固定集計](evidence/20261130-prospective-readiness/nov29-exact-settlement-verified.json)
 
