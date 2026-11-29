@@ -496,14 +496,19 @@ def main():
             return dict(status='SOURCE_REFUSED', source_calls=0)
         following = None
         if args.following_source_approval:
-            approved = load_source_approval(args.following_source_approval, continuous=False, analysis_only=True)
-            if approved.first != args.end + timedelta(days=1):
-                raise ValueError('the following date range must begin after the existing archive range')
-            following = run_following_archive(
-                args.following_source_approval, args.following_calendar_ledger, args.state_dir, fetch=fetch,
-                limit_days=min(2, args.limit_days - 1), limit_results=min(4, args.limit_results - 1),
-            )
-            if following['status'] == 'SOURCE_REFUSED':
+            following_days, following_results = min(2, args.limit_days - 1), min(4, args.limit_results - 1)
+            try:
+                approved = load_source_approval(args.following_source_approval, continuous=False, analysis_only=True)
+                if approved.first != args.end + timedelta(days=1):
+                    raise ValueError('the following date range must begin after the existing archive range')
+                following = run_following_archive(
+                    args.following_source_approval, args.following_calendar_ledger, args.state_dir, fetch=fetch,
+                    limit_days=following_days, limit_results=following_results,
+                )
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+                following = dict(status='FOLLOWING_ARCHIVE_ERROR', error_type=type(error).__name__,
+                                 source_calls=following_days, settled_results={'attempted': following_results})
+            if following['status'] == 'SOURCE_REFUSED' or source_is_stopped(stop):
                 return dict(status='SOURCE_REFUSED', source_calls=0, following=following)
         following = following or {}
         report = run_archive(args.source_approval, args.calendar, args.state_dir, args.start, args.end,

@@ -389,6 +389,13 @@ class ReplayAnalysisTest(unittest.TestCase):
                                                   limit=2, executable=None)
         self.assertEqual(report['status'],'SOURCE_REFUSED')
         inspect.assert_called_once()
+        with patch.object(analysis, 'run_archive_queue', side_effect=[
+            RuntimeError('fixture missing private receipt'), {'status':'IN_PROGRESS', 'attempted':1},
+        ]) as inspect:
+            report = analysis.run_scheduled_queue(self.approval, self.root, following_approval=self.rights,
+                                                  limit=2, executable=None)
+        self.assertEqual(report['following']['status'], 'FOLLOWING_REPLAY_ERROR')
+        self.assertEqual(inspect.call_args_list[1].kwargs['limit'],1)
 
     def test_transient_replay_failure_waits_and_retries_without_touching_protected_media(self):
         self.approve()
@@ -439,9 +446,13 @@ class ReplayAnalysisTest(unittest.TestCase):
                         patch.object(analysis, 'observe', side_effect=source.AccessDenied(reason)) as observe:
                     refused = analysis.run_archive_queue(self.approval, private, limit=2)
                     repeated = analysis.run_archive_queue(self.approval, private, limit=2)
-                self.assertEqual(refused['status'], 'SOURCE_REFUSED')
-                self.assertEqual(repeated['status'], 'SOURCE_REFUSED')
+                expected = 'SOURCE_REFUSED' if shared else 'QUEUE_REVIEW_REQUIRED'
+                self.assertEqual(refused['status'], expected)
+                self.assertEqual(repeated['status'], expected)
                 self.assertEqual(stop.exists(), shared)
                 if shared:
                     self.assertEqual(json.loads(stop.read_bytes())['reason'], reason)
+                else:
+                    self.assertEqual(refused['unavailable'], 1)
+                    self.assertEqual(repeated['held_unavailable'], 1)
                 observe.assert_called_once()

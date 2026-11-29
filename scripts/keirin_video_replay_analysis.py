@@ -37,6 +37,8 @@ OLD_TIMING_HOLDS = frozenset({
 })
 RETRY_AFTER = timedelta(hours=6)
 RETRYABLE_PLAYBACK = OLD_TIMING_HOLDS | frozenset({
+    source.DIGEST_BUTTON_UNAVAILABLE,
+    source.RESULT_PAGE_UNPUBLISHED,
     'no source response',
     'ordinary browser error',
     'ordinary player timeout',
@@ -283,8 +285,9 @@ def run(approval_path, race, url, output, *, executable=None, cars=(), headless=
         if saved is not None:
             return saved
         if issue is not None:
-            status = 'SOURCE_REFUSED' if isinstance(issue, source.AccessDenied) else 'REPLAY_UNAVAILABLE'
-            result.update(status=status, reason=str(issue))
+            per_race_protection = stop_marker is not None and str(issue) == 'protected player'
+            refused = isinstance(issue, source.AccessDenied) and not per_race_protection
+            result.update(status='SOURCE_REFUSED' if refused else 'REPLAY_UNAVAILABLE', reason=str(issue))
         else:
             result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
         saved = _save_receipt(output, result)
@@ -408,7 +411,10 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
                 report['held_unavailable'] = report.get('held_unavailable', 0) + 1
         report['already_processed'] += 1
         if previous['status'] == 'SOURCE_REFUSED':
-            report['source_refused'] += 1
+            if stop_marker is not None and previous.get('reason') == 'protected player':
+                report['held_unavailable'] = report.get('held_unavailable', 0) + 1
+            else:
+                report['source_refused'] += 1
     if report['source_refused']:
         report['status'] = 'SOURCE_REFUSED'
     else:
@@ -480,10 +486,15 @@ def run_archive_queue(approval_path, state, *, limit=1, executable=None, headles
 def run_scheduled_queue(approval, state, *, following_approval, limit, executable):
     if following_approval is None:
         return run_archive_queue(approval, state, limit=limit, executable=executable)
-    new = run_archive_queue(following_approval, state / FOLLOWING, limit=1, executable=executable)
-    if new['status'] == 'SOURCE_REFUSED':
+    try:
+        new = run_archive_queue(following_approval, state / FOLLOWING, limit=1, executable=executable)
+        remaining = limit - new['attempted']
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        new = dict(status='FOLLOWING_REPLAY_ERROR', attempted=0, error_type=type(error).__name__)
+        remaining = limit - 1
+    if new['status'] == 'SOURCE_REFUSED' or source_is_stopped(source_stop_marker(state)):
         return dict(status='SOURCE_REFUSED', attempted=0, following=new)
-    old = run_archive_queue(approval, state, limit=limit - new['attempted'], executable=executable)
+    old = run_archive_queue(approval, state, limit=remaining, executable=executable)
     return dict(old, following=new)
 
 
