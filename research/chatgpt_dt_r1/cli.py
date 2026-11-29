@@ -167,6 +167,7 @@ def main(argv=None):
         write_private_json(args.output, report)
         print(json.dumps({'status': 'COMPARISON_SAVED', 'expected_models': args.model_id}))
     elif args.command == 'forecast':
+        from .archive_rider_profile import ARCHIVE_PROFILE_LAYOUT, archived_profile_target
         from .features import FEATURE_NAMES, build_features, require_history_available
         from .model import RankModel, digest
         if (args.sealed_line_model is None) != (args.sealed_line_model_sha256 is None):
@@ -188,18 +189,22 @@ def main(argv=None):
             raise ValueError('HISTORY_MUST_PRECEDE_TARGET_DAY')
         if row.get('cohort') == 'prospective':
             require_history_available(history, args.at)
-        features = build_features(history + [row])
-        target = next(r for r in features if r['race_id'] == row['race_id'])
+        archive_profile = model.feature_names == ARCHIVE_PROFILE_LAYOUT
+        if archive_profile:
+            target = archived_profile_target(row, history)
+        else:
+            features = build_features(history + [row])
+            target = next(r for r in features if r['race_id'] == row['race_id'])
         from .agari import augment_agari, uses_agari
         declared = model.fit_meta.get('context', {})
         if (declared.get('venue_file_sha256') and not args.venues) or (declared.get('timing_file_sha256') and not args.timings):
             raise ValueError('FEATURE_SCHEMA_CONTEXT_SIDECARS_REQUIRED')
         target = _context([target], args, args.at or args.analysis_at,
             force=bool(declared.get('weather_file_sha256')) and any(n.startswith(('context_', 'history_observed_')) for n in model.feature_names))[0]
-        if uses_agari(model.feature_names):
+        if not archive_profile and uses_agari(model.feature_names):
             target = augment_agari([target])[0]
         from .abilities import augment_abilities, uses_abilities, favorite_failure
-        if uses_abilities(model.feature_names):
+        if not archive_profile and uses_abilities(model.feature_names):
             target=augment_abilities([target])[0]
         from .rider_line_context import LINE_CONTEXT_NAMES, augment_line_context
         from .rider_line_history import LINE_RELATIONSHIP_NAMES, LineRelationshipHistory

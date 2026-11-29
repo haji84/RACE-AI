@@ -48,15 +48,16 @@ ARCHIVE_LINE_MODEL_SCHEMA = 'dt-r1-archived-line-research-model-v1'
 
 
 def _validate_archive_line_model(model):
+    from .archive_rider_profile import ARCHIVE_PROFILE_LAYOUT
     from .bundle import _validate_model_parameters
     from .rider_line_context import LINE_CONTEXT_NAMES
     from .rider_line_history import LINE_RELATIONSHIP_NAMES
 
     relationships = FEATURE_NAMES + LINE_RELATIONSHIP_NAMES
     context = relationships + LINE_CONTEXT_NAMES
-    if tuple(model['feature_names']) not in (FEATURE_NAMES, relationships, context):
+    if tuple(model['feature_names']) not in (FEATURE_NAMES, relationships, context, ARCHIVE_PROFILE_LAYOUT):
         raise ValueError('ARCHIVE_LINE_MODEL_FEATURE_SCHEMA_INVALID')
-    _validate_model_parameters(model, context)
+    _validate_model_parameters(model, (*context, *ARCHIVE_PROFILE_LAYOUT))
 
 
 def seal_archive_line_model(model, owner_public_pem, *, observed_at):
