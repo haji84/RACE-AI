@@ -107,3 +107,146 @@ class BlindDayTests(unittest.TestCase):
             self.assertEqual(seal.call_args.args[0]['forecasts'][rid]['race_id'], rid)
             before_result.assert_called_once_with(store, [rid])
             read_result.assert_called_once_with(store, rid, b'private', original, NOW)
+
+    def test_verified_hold_can_be_revisited_without_zero_forecast_success(self):
+        self.assertEqual(blind._exit_status({'state': 'HOLD_NO_VERIFIED_COMMON_RACE', 'forecast_races': 2}), 0)
+        self.assertEqual(blind._exit_status({'state': 'HOLD_NO_VERIFIED_COMMON_RACE', 'forecast_races': 0}), 2)
+
+    def test_runtime_reports_rescore_producer_without_creating_a_new_cipher(self):
+        pin, prior = 'd' * 40, 'c' * 40
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (patch.object(blind.continuation, '_runtime', return_value=(root, root, DAY, b'public', pin)),
+                  patch.object(blind.archive, '_cmd'), patch.object(blind.records, 'fetch_partial_head', return_value=pin),
+                  patch.object(blind.records, 'RecordStore'),
+                  patch.object(blind, '_rescore', return_value=({'state': 'RESULT_BLIND_DAY_SCORED'}, prior)),
+                  patch.object(blind.codec, 'seal_evidence') as seal,
+                  patch.object(blind.shadow, 'load_frozen') as model,
+                  patch.dict(blind.os.environ, {'GITHUB_RUN_ID': '456'})):
+                result = blind.run(repo=root, private_root=root, owner_public_pem=root/'owner.pem',
+                    owner_private_pem=b'test-only', day=DAY, rescore_producer='123', now=lambda: NOW)
+        self.assertEqual((result['reader_run_id'], result['rescore_producer_run_id']), ('456', '123'))
+        self.assertEqual((result['source_archive_commit'], result['result_archive_commit']), (prior, pin))
+        self.assertEqual(result['state_writes'], 0)
+        seal.assert_not_called()
+        model.assert_not_called()
+
+    def test_cipher_member_uses_codec_bound_instead_of_report_bound(self):
+        from hashlib import sha256
+        from tests.test_keirin_github_origin_evidence import archive_bytes
+
+        value = b'x' * (blind.origin.MAX_REPORT_BYTES + 1)
+        raw = archive_bytes('dt-r1-blind-day.sealed.json', value)
+        packet = {'archive_bytes': raw, 'artifact': {'digest': 'sha256:' + sha256(raw).hexdigest()}}
+        self.assertEqual(blind._cipher_member(packet), value)
+        with patch.object(blind.codec, 'MAX_CIPHER_BYTES', len(value) - 1):
+            with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_PRODUCER_CIPHER_ZIP$'):
+                blind._cipher_member(packet)
+
+    def test_rescore_reuses_seal_and_forecasts_before_result_read(self):
+        from hashlib import sha256
+        from zipfile import ZipFile
+        from io import BytesIO
+        from tests.test_keirin_github_origin_evidence import archive_bytes, evidence_fixture, report_bytes
+
+        run_fixture = evidence_fixture()
+        run_id = str(run_fixture[0]['run']['id'])
+        code = run_fixture[0]['run']['head_sha']
+        pin, latest = 'c' * 40, 'd' * 40
+        cipher = dict(day_jst=DAY, observed_at=NOW.isoformat())
+        raw = report_bytes(cipher)
+        original_meta = {rid: dict(race_id=rid, cutoff_at=CUTOFF) for rid in RACES[:2]}
+        before = {RACES[0]: [{'revision': 1}]}
+        after = {RACES[0]: [{'revision': 1}, {'revision': 2}], RACES[1]: [{'revision': 1}],
+                 RACES[2]: [{'revision': 1}]}
+        source = SimpleNamespace(head=pin, index=dict(originals=original_meta, results=before))
+        added_meta = dict(original_meta, **{RACES[2]: dict(race_id=RACES[2], cutoff_at=CUTOFF)})
+        current = SimpleNamespace(head=latest, index=dict(originals=added_meta, results=after))
+        saved = {}
+
+        def freeze(packet, forecasts):
+            saved.update(schema=blind.SCHEMA, scope=blind.SCOPE, day_jst=DAY,
+                         source_archive_commit=pin, model_sha256=public_shortlists.MODEL_SHA,
+                         safety_projection=packet, forecasts=forecasts,
+                         safe_report=dict(day_jst=DAY, registered_races=3, forecast_races=2))
+            return sha256(raw).hexdigest()
+
+        def result(rid):
+            return dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
+
+        def predict(rid):
+            return (forecast(rid), AS_OF) if rid in original_meta else None
+
+        def old_result(rid):
+            return dict(race_id=rid, day=DAY, result_status='MISSING_SAVED_RESULT')
+
+        producer_summary = blind.evaluate_day(DAY, RACES, predict, freeze, old_result, now=lambda: NOW)
+        expected = blind.evaluate_day(DAY, RACES, predict, freeze, result, now=lambda: NOW)
+        receipt = dict(producer_summary, reader_run_id=run_id, reader_code_commit=code, source_archive_commit=pin,
+                       result_archive_commit=pin, provider_source_requests=0, state_writes=0)
+        for roles, member, contents, name in zip(run_fixture, ('dt-r1-blind-day.sealed.json', 'summary.json'),
+                (raw, report_bytes(receipt)), ('keirin-dt-r1-blind-day-cipher-', 'keirin-result-live-receipt-')):
+            roles['run'].update(event='workflow_dispatch', path='.github/workflows/keirin-result-live.yml',
+                                created_at='2026-11-29T11:59:00Z')
+            roles['job'].update(name='observe-results', started_at='2026-11-29T11:59:00Z',
+                                completed_at='2026-11-29T12:03:00Z')
+            roles['archive_bytes'] = archive_bytes(member, contents)
+            roles['artifact'].update(name=name+run_id, created_at='2026-11-29T12:02:00Z',
+                                       digest='sha256:'+sha256(roles['archive_bytes']).hexdigest())
+        run_fixture[1]['job'] = run_fixture[0]['job'].copy()
+        client = Mock()
+        client.read_run_bundle.return_value = dict(zip(('producer', 'readback'), run_fixture))
+
+        with (patch.object(blind.codec, 'decrypt_evidence', return_value=saved),
+              patch.object(blind.archive, '_cmd', return_value=(0, '')),
+              patch.object(blind.records, 'RecordStore', return_value=source),
+              patch.object(blind.settlement, '_load_registry', return_value={'registered_race_ids': RACES}),
+              patch.object(blind.settlement, '_prefetch_result_ciphers'),
+              patch.object(blind.settlement, '_result_row', side_effect=lambda _, rid, *_a: result(rid)) as reads,
+              patch.object(blind.shadow, 'load_frozen') as model):
+            report, source_pin = blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                producer_run=run_id, client=client, now=lambda: NOW)
+            self.assertEqual((report, source_pin), (expected, pin))
+            self.assertEqual((producer_summary['common_scorable'], report['common_scorable']), (0, 2))
+            for key in ('forecast_cipher_sha256', 'projection_sha256', 'forecasts_frozen_at'):
+                self.assertEqual(producer_summary[key], report[key])
+            self.assertEqual(reads.call_count, 3)
+            model.assert_not_called()
+            reads.reset_mock()
+            current.index['originals'] = {}
+            with self.assertRaises(blind.settlement.SettlementError):
+                blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                    producer_run=run_id, client=client, now=lambda: NOW)
+            reads.assert_not_called()
+            current.index['originals'] = dict(added_meta, **{'202611293511': {'race_id': '202611293511'}})
+            with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_RESULT_INDEX_LINEAGE$'):
+                blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                    producer_run=run_id, client=client, now=lambda: NOW)
+            reads.assert_not_called()
+            current.index['originals'] = added_meta
+            current.index['results'] = {RACES[0]: [{'revision': 2}]}
+            with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_RESULT_INDEX_LINEAGE$'):
+                blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                    producer_run=run_id, client=client, now=lambda: NOW)
+            reads.assert_not_called()
+            current.index['results'] = after
+
+            original_zip = run_fixture[0]['archive_bytes']
+            stream = BytesIO()
+            with ZipFile(stream, 'w') as archive:
+                archive.writestr('dt-r1-blind-day.sealed.json', raw)
+                archive.writestr('unexpected.json', b'{}')
+            run_fixture[0]['archive_bytes'] = stream.getvalue()
+            run_fixture[0]['artifact']['digest'] = 'sha256:' + sha256(stream.getvalue()).hexdigest()
+            with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_PRODUCER_CIPHER_ZIP$'):
+                blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                    producer_run=run_id, client=client, now=lambda: NOW)
+            reads.assert_not_called()
+            run_fixture[0]['archive_bytes'] = original_zip
+            run_fixture[0]['artifact']['digest'] = 'sha256:' + sha256(original_zip).hexdigest()
+
+            saved['safety_projection']['races'][0]['trifecta_top12'][0] = [2, 1, 3]
+            with self.assertRaises(blind.settlement.SettlementError):
+                blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
+                    producer_run=run_id, client=client, now=lambda: NOW)
+            reads.assert_not_called()

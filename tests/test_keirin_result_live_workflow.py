@@ -44,6 +44,8 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-holdout','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-day','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-day','ref':'refs/heads/feature'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-rescore','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-rescore','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'test'},False),
                 ({'event':'push'},False),({'cancelled':True},False),
                 ({'prefix':'external-source'},False),
@@ -52,6 +54,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'combined-study'},True),
                 ({'event':'workflow_dispatch','mode':'learned-replay'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-day'},True),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-rescore'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-holdout'},True)]:
             v=dict(event='schedule',ref='refs/heads/main',repo='haji84/RACE-AI',id='1416489937',
                    source='true',store='true',mode='observe',tests='success',cancelled=False,prefix='');v.update(changes)
