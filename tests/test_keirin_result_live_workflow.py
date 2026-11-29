@@ -52,6 +52,8 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','ref':'refs/heads/feature'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'test'},False),
                 ({'event':'push'},False),({'cancelled':True},False),
                 ({'prefix':'external-source'},False),
@@ -64,6 +66,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle'},True),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-holdout'},True)]:
             v=dict(event='schedule',ref='refs/heads/main',repo='haji84/RACE-AI',id='1416489937',
                    source='true',store='true',mode='observe',tests='success',cancelled=False,prefix='');v.update(changes)

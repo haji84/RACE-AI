@@ -19,7 +19,9 @@ def _progress(stage, day, outcome):
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day=None, earlier_batch=False, winner_residual=False,
-        now=continuation.now_utc):
+        back_form_residual=False, now=continuation.now_utc):
+    if back_form_residual and (day is not None or earlier_batch or winner_residual):
+        raise ValueError('BACK_FORM_STUDY_OWNS_FIXED_DAYS')
     repo, root, _, _, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem,
         day=None, clock=now, mode='study')
@@ -31,10 +33,20 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day=None, ea
         archive._cmd(work, 'remote', 'add', 'origin', f'https://github.com/{archive.REPO}.git')
         archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
-        records.fetch_partial_head(work, with_ancestry=True)
-        report = official_holdout_study.run_holdout(work, owner_private_pem=owner_private_pem,
-            trained=trained, client=GitHubEvidenceClient(), now=now, day=day, earlier_batch=earlier_batch,
-            progress=_progress, residual_context=residual)
+        tip = records.fetch_partial_head(work, with_ancestry=True)
+        if back_form_residual:
+            from research.chatgpt_dt_r1 import official_back_training_study as study
+
+            status, _ = archive._cmd(work, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                     study.SOURCE_PIN, tip, okay=True)
+            if status != 0:
+                raise ValueError('BACK_FORM_STUDY_SOURCE_PIN_UNVERIFIED')
+            report = study.replay_official(work, private=owner_private_pem, trained=trained,
+                                           client=GitHubEvidenceClient(), now=now, progress=_progress)
+        else:
+            report = official_holdout_study.run_holdout(work, owner_private_pem=owner_private_pem,
+                trained=trained, client=GitHubEvidenceClient(), now=now, day=day, earlier_batch=earlier_batch,
+                progress=_progress, residual_context=residual)
     return dict(report, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -47,16 +59,19 @@ def main(argv=None):
     cohort.add_argument('--day')
     cohort.add_argument('--earlier-batch', action='store_true', help='Run the fixed November 23–26 batch.')
     cohort.add_argument('--winner-residual', action='store_true', help='Run the fixed November 21–22 winner comparison.')
+    cohort.add_argument('--back-form-residual', action='store_true', help='Fit the official back-form residual study.')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:
         report = run(**vars(args), owner_private_pem=private)
     except Exception:
-        print(json.dumps({'state': 'HOLD_DT_R1_OFFICIAL_HOLDOUT_UNVERIFIED',
-                          'scope': 'RETROSPECTIVE_OFFICIAL_HOLDOUT', 'production_promoted': False}))
+        state, scope = 'HOLD_DT_R1_OFFICIAL_HOLDOUT_UNVERIFIED', 'RETROSPECTIVE_OFFICIAL_HOLDOUT'
+        if args.back_form_residual:
+            state, scope = 'HOLD_DT_R1_OFFICIAL_BACK_FORM_STUDY_UNVERIFIED', 'REUSED_OFFICIAL_DEVELOPMENT_T15_REPLAY'
+        print(json.dumps({'state': state, 'scope': scope, 'production_promoted': False}))
         return 2
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] == 'OFFICIAL_HOLDOUT_SCORED' else 2
+    return 0 if report['state'] in ('OFFICIAL_HOLDOUT_SCORED', 'DT_R1_OFFICIAL_PRIOR_B_STUDY_SCORED') else 2
 
 
 if __name__ == '__main__':
