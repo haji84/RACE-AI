@@ -235,6 +235,27 @@ class PublicForecastGit(feed.NoteFeedGit):
         return raw
 
 
+def _with_reference_registrations(body, store, head):
+    """Include the saved reference schedule in the public display registry."""
+    try:
+        raw = store.read_previous(head, f"references/{body['day']}.json")
+        reference = checked_reference(_json(raw)) if raw is not None else None
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return body
+    if (reference is None or reference['day'] != body['day'] or
+            when(reference['published_at']) > when(body['published_at'])):
+        return body
+
+    registered = {row['race_id'] for row in body['races']}
+    additional = [dict(race_id=row['race_id'], cutoff_at=row['cutoff_at'],
+                       status='pending', saved_at=None, a=[], b=[])
+                  for row in reference['races'] if row['race_id'] not in registered]
+    if not additional or len(registered) + len(additional) > official.MAX_RACES:
+        return body
+    races = sorted(body['races'] + additional, key=lambda row: row['race_id'])
+    return dict(body, races=races)
+
+
 def publish(repo, body, *, store=None):
     """Update only this day's public projection; saved public rows are immutable."""
     checked(body)
@@ -245,6 +266,7 @@ def publish(repo, body, *, store=None):
     if parent is not None:
         store.fetch(parent)
         previous_bytes = store.read_previous(parent,path)
+        body = _with_reference_registrations(body, store, parent)
     if previous_bytes is not None:
         previous = checked(json.loads(previous_bytes))
         need(previous['day'] == body['day'], 'PREVIOUS_DAY')
