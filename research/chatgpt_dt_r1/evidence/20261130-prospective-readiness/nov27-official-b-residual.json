@@ -1,0 +1,105 @@
+{
+  "beta_bounds": [
+    -2.0,
+    2.0
+  ],
+  "candidate_sha256": "45c031ac84270f6ab08f8aa9b72c2fc604e5a053ed4f3321a3f0ded66a750c16",
+  "continuation_condition": false,
+  "development": {
+    "b_residual": {
+      "ex1": 9,
+      "ex2": 12,
+      "ex_brier": 0.9205824412348864,
+      "ex_log_loss": 2.9654738644273047,
+      "tri1": 2,
+      "tri2": 5,
+      "tri4": 11,
+      "tri_brier": 0.9812387184368496,
+      "tri_log_loss": 4.485540284464199
+    },
+    "common_scored_races": 51,
+    "frozen": {
+      "ex1": 9,
+      "ex2": 12,
+      "ex_brier": 0.9210178423500761,
+      "ex_log_loss": 2.967281418751904,
+      "tri1": 2,
+      "tri2": 5,
+      "tri4": 11,
+      "tri_brier": 0.9813864576977127,
+      "tri_log_loss": 4.487347838788801
+    },
+    "matched_races_with_b_history": 48,
+    "matched_t15_inputs": 52,
+    "one_point_difference": {
+      "ex1": {
+        "difference": 0.0,
+        "gained": 0,
+        "interval95": [
+          -0.08967400387965978,
+          0.08967400387965978
+        ],
+        "lost": 0
+      },
+      "tri1": {
+        "difference": 0.0,
+        "gained": 0,
+        "interval95": [
+          -0.08967400387965978,
+          0.08967400387965978
+        ],
+        "lost": 0
+      }
+    },
+    "registered_races": 78,
+    "result_holds": {
+      "NON_UNIQUE_TOP3": 1
+    },
+    "source_holds": {
+      "SAVED_ORIGINAL_MISSING": 26
+    }
+  },
+  "development_day": "2026-11-28",
+  "frozen_model_created_at": "2026-11-27T18:40:35.383151+00:00",
+  "frozen_model_information_end_day": "2026-07-31",
+  "frozen_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "host_workflow_head": "b0943363021a1f7d4cd89ffccb7ec00b497956ff",
+  "independent_future_verified": false,
+  "production_promoted": false,
+  "prospectively_sealed": false,
+  "protected_job_completed_at": "2026-11-29T17:08:34Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141420380699,
+  "protected_job_started_at": "2026-11-29T16:54:04Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "b0943363021a1f7d4cd89ffccb7ec00b497956ff",
+  "reader_run_id": "46286319554",
+  "receipt_artifact_id": 15320481918,
+  "receipt_sha256": "35361510a5bcbf19855c162cad15a586d640732ade9c171fcdf4568b591a85e4",
+  "receipt_zip_sha256": "30025f25c517ce793fd99f8e232f5d1133b78c40e778854faf164b17b7a4a59b",
+  "ridge": 0.05,
+  "schema": "DT_R1_OFFICIAL_PRIOR_B_TRAINING_STUDY_V1",
+  "scope": "REUSED_OFFICIAL_DEVELOPMENT_T15_REPLAY",
+  "source_archive_commit": "02cebfa4fb53c5be7c763c5db770d5abe869bf67",
+  "state": "DT_R1_OFFICIAL_PRIOR_B_STUDY_SCORED",
+  "state_writes": 0,
+  "target_input_clock": "OFFICIAL_CUTOFF_MINUS_15_MINUTES",
+  "training": {
+    "matched_races_with_b_history": 47,
+    "matched_t15_inputs": 57,
+    "registered_races": 79,
+    "result_holds": {
+      "MISSING_SAVED_RESULT": 1,
+      "NON_UNIQUE_TOP3": 1
+    },
+    "source_holds": {
+      "GITHUB_SOURCE_EVIDENCE_FAILED": 3,
+      "SAVED_ORIGINAL_MISSING": 19
+    },
+    "usable_races_with_b_history": 45,
+    "used_races": 55
+  },
+  "training_day": "2026-11-27",
+  "training_label_cutoff": "2026-11-28T00:00:00+09:00",
+  "workflow_run_id": "46286319554"
+}
