@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import fcntl
 from hashlib import sha256
 from io import BytesIO
@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from race_ai.keirin_note_view import _private_root
 from scripts import keirin_video_sources as source
-from scripts.keirin_winticket_archive import REFUSALS, publish_source_stop, source_is_stopped
+from scripts.keirin_winticket_archive import FOLLOWING, REFUSALS, publish_source_stop, source_is_stopped, source_stop_marker
 
 
 SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
@@ -34,6 +34,21 @@ OLD_TIMING_HOLDS = frozenset({
     'ordinary replay sample time is unverified',
     'ordinary replay did not open at the start',
     source.REPLAY_FRAME_UNOBSERVED,
+})
+RETRY_AFTER = timedelta(hours=6)
+RETRYABLE_PLAYBACK = OLD_TIMING_HOLDS | frozenset({
+    'no source response',
+    'ordinary browser error',
+    'ordinary player timeout',
+    'ordinary replay browser exceeded its runtime limit',
+    'ordinary replay could not restart',
+    'ordinary replay player declined to play',
+    'replay button could not be clicked',
+    'replay player did not become visible',
+    'result page application did not finish loading',
+    'result page did not finish loading',
+    'visible replay did not start decoding',
+    'visible replay metadata could not be read',
 })
 PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
 LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
@@ -361,7 +376,8 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
 def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker):
     report = dict(queued=len(entries), attempted=0, analyzed=0, unavailable=0, source_refused=0,
                   already_processed=0, retried=0, status='IN_PROGRESS', races=[])
-    pending = []
+    pending, retries = [], []
+    retry_after = datetime.now(timezone.utc) - RETRY_AFTER
     for race, link in entries:
         output = output_dir / (race + '.json')
         if output.is_symlink():
@@ -381,13 +397,25 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
                 and previous.get('reason') in OLD_TIMING_HOLDS):
             pending.append((race, link, output, previous_bytes))
             continue
+        if stop_marker is not None and previous['status'] == 'REPLAY_UNAVAILABLE':
+            if previous.get('reason') in RETRYABLE_PLAYBACK:
+                stamp = datetime.fromisoformat(previous.get('observed_at_utc') or previous['started_at_utc'])
+                if stamp <= retry_after:
+                    retries.append((race, link, output, previous_bytes))
+                    continue
+                report['retry_cooldown'] = report.get('retry_cooldown', 0) + 1
+            else:
+                report['held_unavailable'] = report.get('held_unavailable', 0) + 1
         report['already_processed'] += 1
         if previous['status'] == 'SOURCE_REFUSED':
             report['source_refused'] += 1
     if report['source_refused']:
         report['status'] = 'SOURCE_REFUSED'
     else:
-        for race, link, output, previous_bytes in pending[:limit]:
+        work = pending + retries
+        if pending and retries and limit > 1:
+            work = pending[:limit - 1] + retries[:1]
+        for race, link, output, previous_bytes in work[:limit]:
             if stop_marker is not None and source_is_stopped(stop_marker):
                 report['status'] = 'SOURCE_REFUSED'
                 report['source_refused'] += 1
@@ -418,12 +446,17 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
                 report['analyzed'] += 1
             else:
                 report['unavailable'] += 1
-    report['remaining'] = len(pending) - report['attempted']
+    report['remaining'] = len(pending) + len(retries) - report['attempted']
     if stop_marker is not None and source_is_stopped(stop_marker):
         report['status'] = 'SOURCE_REFUSED'
         report['source_refused'] = max(1, report['source_refused'])
     elif not report['remaining'] and report['status'] != 'SOURCE_REFUSED':
-        report['status'] = 'QUEUE_INSPECTION_FINISHED'
+        if report.get('retry_cooldown'):
+            report['status'] = 'WAITING_FOR_REPLAY_RETRY'
+        elif report.get('held_unavailable') or report['unavailable']:
+            report['status'] = 'QUEUE_REVIEW_REQUIRED'
+        else:
+            report['status'] = 'QUEUE_INSPECTION_FINISHED'
     return report
 
 
@@ -433,7 +466,7 @@ def run_archive_queue(approval_path, state, *, limit=1, executable=None, headles
         raise ValueError('a positive replay attempt limit is required')
     state = _private_root(Path(state))
     queue = state / 'replay-queue.jsonl'
-    marker = state / 'observed-results' / 'source-stop.json'
+    marker = source_stop_marker(state)
     if source_is_stopped(marker):
         return dict(status='SOURCE_REFUSED', attempted=0)
     if queue.is_symlink():
@@ -442,6 +475,16 @@ def run_archive_queue(approval_path, state, *, limit=1, executable=None, headles
         return dict(status='WAITING_FOR_REPLAY_LINKS', attempted=0)
     return run_queue(approval_path, queue, state / 'replay-analysis', limit=limit,
                      executable=executable, headless=headless, stop_marker=marker, archive_queue=True)
+
+
+def run_scheduled_queue(approval, state, *, following_approval, limit, executable):
+    if following_approval is None:
+        return run_archive_queue(approval, state, limit=limit, executable=executable)
+    new = run_archive_queue(following_approval, state / FOLLOWING, limit=1, executable=executable)
+    if new['status'] == 'SOURCE_REFUSED':
+        return dict(status='SOURCE_REFUSED', attempted=0, following=new)
+    old = run_archive_queue(approval, state, limit=limit - new['attempted'], executable=executable)
+    return dict(old, following=new)
 
 
 def _shutdown_archive(signum, _frame):
@@ -462,15 +505,19 @@ def main():
     parser.add_argument('--browser', help='Existing isolated Chromium or Chrome executable')
     parser.add_argument('--headless', action='store_true', help='Use the ordinary player without opening a browser window')
     parser.add_argument('--archive-stop-marker', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--following-source-approval', type=Path)
     parser.add_argument('--cars', nargs='+', type=int, default=[],
                         help='Only the independently reviewed Takeo 1R replay has calibrated bib candidates.')
     args = parser.parse_args()
+    if args.following_source_approval and (args.archive_state is None or args.limit < 2):
+        parser.error('following replays need a shared archive worker with at least two slots')
     if args.archive_state is not None:
         if args.output_directory or args.source_url or args.output or args.cars or args.archive_stop_marker:
             parser.error('--archive-state uses its own verified queue and private replay receipt directory')
         signal.signal(signal.SIGTERM, _shutdown_archive)
-        report = run_archive_queue(args.source_approval, args.archive_state, limit=args.limit,
-                                   executable=args.browser)
+        report = run_scheduled_queue(args.source_approval, args.archive_state,
+                                     following_approval=args.following_source_approval,
+                                     limit=args.limit, executable=args.browser)
         print(json.dumps(report))
         return 2 if report['status'] == 'SOURCE_REFUSED' else 0
     if args.queue is not None:
@@ -483,7 +530,7 @@ def main():
     if not args.source_url or not args.output or args.output_directory or args.limit != 1:
         parser.error('--race-id requires --source-url and --output')
     if args.archive_stop_marker is not None:
-        expected = args.output.parent.parent / 'observed-results' / 'source-stop.json'
+        expected = source_stop_marker(args.output.parent.parent)
         if args.output.parent.name != 'replay-analysis' or args.archive_stop_marker != expected:
             parser.error('archive replay stop marker must be in the same archive state')
     result = run(args.source_approval, args.race_id, args.source_url, args.output,

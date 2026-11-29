@@ -567,11 +567,14 @@ class SourceApproval:
     settled_replay_url: str | None = None
     analysis_only: bool = False
 
+    def covers_day(self, day):
+        return (self.first is None or self.first <= day) and (self.last is None or day <= self.last)
+
     def covers(self, row):
         if self.valid_until and datetime.now(timezone.utc) >= self.valid_until:
             raise ValueError('source approval expired')
         day = date.fromisoformat(row['race_date'])
-        if self.first is not None and not self.first <= day <= self.last:
+        if not self.covers_day(day):
             return False
         return (urlsplit(row['race_detail_url']).netloc == self.source_host
                 and (self.race_ids is None or row['race_id'] in self.race_ids))
@@ -614,7 +617,13 @@ def load_source_approval(path, continuous, *, analysis_only=False):
     if actual != doc['rights_sha256']:
         raise ValueError('source permission evidence digest mismatch')
     first = last = None
-    if 'first_race_date' in doc or 'last_race_date' in doc:
+    if doc.get('rolling_calendar') is True:
+        if not analysis_only or 'first_race_date' not in doc or 'last_race_date' in doc:
+            raise ValueError('a rolling calendar requires an open-ended analysis-only date scope')
+        first = date.fromisoformat(doc['first_race_date'])
+    elif 'first_race_date' in doc or 'last_race_date' in doc:
+        if 'first_race_date' not in doc or 'last_race_date' not in doc:
+            raise ValueError('both dates are required for a fixed source approval')
         first = date.fromisoformat(doc['first_race_date'])
         last = date.fromisoformat(doc['last_race_date'])
         if first > last:

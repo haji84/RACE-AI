@@ -1,7 +1,8 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -181,3 +182,65 @@ class WinticketArchiveTests(unittest.TestCase):
         self.assertEqual(seen[0].read_bytes(), original)
         result = self.run_archive(lambda url: self.fail(f'retried successful date {url}'), retry_unresolved=True)
         self.assertEqual(result['source_calls'], 0)
+
+    def test_new_result_and_a_new_jst_day_enter_the_same_following_queue(self):
+        config = json.loads(self.approval.read_bytes())
+        del config['last_race_date']
+        self.approval.write_text(json.dumps(dict(config, rolling_calendar=True)))
+        ledger = self.root / 'corpus.sqlite'
+        stamp = '2024-01-01T11:00:00+09:00'
+        with sqlite3.connect(ledger) as db:
+            db.execute('CREATE TABLE replay_calendar (id, day, state, result_commit, result_observed_at)')
+            db.executemany('INSERT INTO replay_calendar VALUES (?,?,?,?,?)', [
+                ('20240101-73-01', DAY.isoformat(), 'ended_cross_source', 'a'*40, stamp),
+                ('20240101-73-02', DAY.isoformat(), 'scheduled', None, None),
+                ('20240101-73-03', DAY.isoformat(), 'cancelled', None, None),
+            ])
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if url == archive.board_url(DAY):
+                return board(DAY, [(RESULT+str(n), f'{n}R') for n in range(1, 4)])
+            self.assertEqual(url, archive.board_url(NEXT))
+            return board(NEXT, [(RESULT.replace('/2/', '/3/')+'1', '1R')])
+
+        result = archive.run_following_archive(
+            self.approval, ledger, self.state, fetch=fetch, limit_days=1, limit_results=0,
+            now=datetime.fromisoformat('2024-01-01T23:55:00+09:00'),
+        )
+        self.assertEqual(result['published_calendar_states'], {'ended_cross_source': 1, 'scheduled': 1, 'cancelled': 1})
+        queue = self.state / archive.FOLLOWING / 'replay-queue.jsonl'
+        self.assertEqual([row['race_id'] for row in read_rows(queue)], ['20240101-73-01'])
+        with sqlite3.connect(ledger) as db:
+            db.execute("UPDATE replay_calendar SET state='ended_cross_source', result_commit=?, result_observed_at=? "
+                       "WHERE id='20240101-73-02'", ('b'*40, stamp))
+            db.execute('INSERT INTO replay_calendar VALUES (?,?,?,?,?)',
+                       ('20240102-73-01', NEXT.isoformat(), 'ended_cross_source', 'c'*40, '2024-01-02T11:00:00+09:00'))
+        result = archive.run_following_archive(
+            self.approval, ledger, self.state, fetch=fetch, limit_days=1, limit_results=0,
+            now=datetime.fromisoformat('2024-01-02T12:00:00+09:00'),
+        )
+        self.assertEqual(calls, [archive.board_url(DAY), archive.board_url(NEXT)])
+        self.assertEqual([row['race_id'] for row in read_rows(queue)],
+                         ['20240101-73-01', '20240101-73-02', '20240102-73-01'])
+        marker = archive.source_stop_marker(self.state)
+        archive.publish_source_stop(marker, {'status':'SOURCE_REFUSED'})
+        blocked = archive.run_following_archive(
+            self.approval, ledger, self.state, fetch=lambda url: self.fail(url), limit_days=1, limit_results=0,
+            now=datetime.fromisoformat('2024-01-02T12:01:00+09:00'),
+        )
+        self.assertEqual(blocked['status'], 'SOURCE_REFUSED')
+
+    def test_gap_retry_keeps_the_existing_route_if_the_updated_board_is_incomplete(self):
+        self.run_archive(lambda _: board(DAY, [(RESULT+'1', '1R')]))
+        path = self.state / 'days' / (DAY.isoformat()+'.json')
+        old = path.read_bytes()
+        stats = self.run_archive(
+            lambda _: board(DAY, [(RESULT+'2', '2R')]), gap_retry_after=timedelta(days=1),
+            now=datetime.now(timezone.utc)+timedelta(days=2),
+        )
+        self.assertEqual(stats['source_calls'], 1)
+        self.assertEqual(read_rows(path)[0]['last_refresh_status'], 'VERIFIED_BOARD')
+        self.assertEqual([r['race_id'] for r in read_rows(self.state/'replay-queue.jsonl')], ['20240101-73-01'])
+        self.assertEqual(list((self.state/'attempts').glob('*.json'))[0].read_bytes(), old)

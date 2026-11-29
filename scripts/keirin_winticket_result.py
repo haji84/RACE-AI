@@ -117,7 +117,7 @@ def _status(receipt, race, url, approval):
     return row['status']
 
 
-def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry_review=False):
+def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry_review=False, stop_marker=None):
     """Advance the date-linked results queue while keeping source evidence private."""
     if type(limit) is not int or limit < 1:
         raise ValueError('a positive result attempt limit is required')
@@ -135,7 +135,7 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
                 raise ValueError('conflicting result URLs for the same race')
 
     stats = Counter()
-    stop = state / 'source-stop.json'
+    stop = stop_marker if stop_marker is not None else state / 'source-stop.json'
     lock_fd = os.open(state / '.results.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

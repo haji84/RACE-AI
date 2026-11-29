@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -371,6 +372,57 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual(pins, {f'winticket-review-{RACE}': pin})
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             add_winticket_review(facts, corners, pins, allowed, self.root, self.output, pin)
+
+    def test_following_and_archive_share_the_worker_limit_and_source_stop(self):
+        with patch.object(analysis, 'run_archive_queue', side_effect=[
+            {'status':'IN_PROGRESS', 'attempted':1}, {'status':'IN_PROGRESS', 'attempted':1},
+        ]) as inspect:
+            report = analysis.run_scheduled_queue(self.approval, self.root, following_approval=self.rights,
+                                                  limit=2, executable=None)
+        self.assertEqual(report['following']['attempted'],1)
+        self.assertEqual([(call.args[1].name,call.kwargs['limit']) for call in inspect.call_args_list],
+                         [(analysis.FOLLOWING,1),(self.root.name,1)])
+        self.assertEqual(analysis.source_stop_marker(self.root/analysis.FOLLOWING),
+                         analysis.source_stop_marker(self.root))
+        with patch.object(analysis, 'run_archive_queue', return_value={'status':'SOURCE_REFUSED','attempted':1}) as inspect:
+            report = analysis.run_scheduled_queue(self.approval, self.root, following_approval=self.rights,
+                                                  limit=2, executable=None)
+        self.assertEqual(report['status'],'SOURCE_REFUSED')
+        inspect.assert_called_once()
+
+    def test_transient_replay_failure_waits_and_retries_without_touching_protected_media(self):
+        self.approve()
+        allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        queue = self.root/'replay-queue.jsonl'
+        other = '20240101-73-02'
+        other_url = URL.rsplit('/',1)[0] + '/2'
+        queue.write_text(''.join(json.dumps(dict(race_id=race, race_detail_url=url, status='RESULT_URL_LINKED',
+                                                  calendar_race=True))+'\n'
+                                 for race,url in ((RACE,URL),(other,other_url))))
+        target = self.root/'replay-analysis'
+        target.mkdir(mode=0o700)
+        failed = target/f'{RACE}.json'
+        blocked = target/f'{other}.json'
+        expired = (datetime.now(timezone.utc)-timedelta(hours=7)).isoformat()
+        blocked.write_text(json.dumps(dict(analysis._receipt(allowed, other, other_url), status='REPLAY_UNAVAILABLE',
+                                           reason='protected player', observed_at_utc=expired)))
+        protected_bytes = blocked.read_bytes()
+        transient = dict(analysis._receipt(allowed, RACE, URL), status='REPLAY_UNAVAILABLE',
+                         reason='ordinary player timeout', sampling_method=analysis.ARCHIVE_SAMPLING_METHOD)
+        failed.write_text(json.dumps(transient))
+        with patch.object(analysis, '_run_archive_clip', side_effect=inline_replay), \
+                patch.object(analysis, 'observe', side_effect=source.PlayerUnavailable(transient['reason'])) as observed:
+            current = analysis.run_archive_queue(self.approval,self.root)
+            self.assertEqual(current['status'],'WAITING_FOR_REPLAY_RETRY')
+            self.assertEqual(current['attempted'],0)
+            failed.write_text(json.dumps(dict(transient, observed_at_utc=expired)))
+            old = failed.read_bytes()
+            due = analysis.run_archive_queue(self.approval,self.root)
+        self.assertEqual(due['retried'],1)
+        self.assertEqual(due['held_unavailable'],1)
+        self.assertEqual(blocked.read_bytes(),protected_bytes)
+        self.assertEqual((target/'attempts'/f'{RACE}.{sha256(old).hexdigest()}.json').read_bytes(),old)
+        observed.assert_called_once()
 
     def test_archive_worker_shares_http_refusal_and_keeps_protected_content_in_review_lane(self):
         self.approve()
