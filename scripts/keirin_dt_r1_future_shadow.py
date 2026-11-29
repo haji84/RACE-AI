@@ -176,29 +176,36 @@ def _timely(at, cutoff):
     return at <= parse_clock(cutoff) - timedelta(minutes=15)
 
 
-def _source_verifier(store, payload, private, client, cache, proof_sink):
+def _source_verifier(store, payload, private, client, cache, proof_sink, *, verified_source_receipts=None):
     def verify(packet):
-        # Re-run the existing independent authority. A self-hash or echo is
-        # never accepted as source evidence, even if its field names look right.
-        fresh, _ = records.admit_original(store, payload, private, origin_client=client, packet_cache=cache)
-        expected = official_inputs.verification_payload(payload, fresh, prediction_at=packet['prediction_at'])
-        need(digest(expected) == digest(packet), 'SOURCE_REPLAY_CHANGED')
-        receipt = dict(schema='DT_R1_EXISTING_OFFICIAL_SOURCE_REVALIDATION_V1',
-            source_archive_commit=store.head, payload_sha256=digest(expected),
-            origin_receipt=fresh['origin_receipts']['baseline_origin'])
+        packet_sha = digest(packet)
+        key = store.head, packet_sha
+        receipt = verified_source_receipts.get(key) if verified_source_receipts is not None else None
+        if receipt is None:
+            # An exact request can be reused only after this independent re-admission.
+            fresh, _ = records.admit_original(store, payload, private, origin_client=client, packet_cache=cache)
+            expected = official_inputs.verification_payload(payload, fresh, prediction_at=packet['prediction_at'])
+            need(digest(expected) == packet_sha, 'SOURCE_REPLAY_CHANGED')
+            receipt = dict(schema='DT_R1_EXISTING_OFFICIAL_SOURCE_REVALIDATION_V1',
+                source_archive_commit=store.head, payload_sha256=packet_sha,
+                origin_receipt=fresh['origin_receipts']['baseline_origin'])
+            if verified_source_receipts is not None:
+                verified_source_receipts[key] = receipt
         proof_sink.update(receipt)
         return dict(verified=True, independent=True,
             verifier='race_ai.keirin_official_nationwide_records.admit_original',
-            receipt_sha256=digest(receipt), payload_sha256=digest(expected))
+            receipt_sha256=digest(receipt), payload_sha256=packet_sha)
     return verify
 
 
-def _candidate(*, store, payload, original, trained, venues, private, client, cache, clock, official_history=None):
+def _candidate(*, store, payload, original, trained, venues, private, client, cache, clock, official_history=None,
+               verified_source_receipts=None):
     at = _observe(clock).isoformat()
     proofs = {}
     history = official_history.arguments(payload, original, at) if official_history is not None else {}
     row = official_inputs.prepare(payload, original, prediction_at=at,
-        source_verifier=_source_verifier(store, payload, private, client, cache, proofs), **history)
+        source_verifier=_source_verifier(store, payload, private, client, cache, proofs,
+            verified_source_receipts=verified_source_receipts), **history)
     # The actual fixed sidecar must already exist by this input clock. The
     # existing store handles absent venues as explicit missing feature values.
     need(all(parse_clock(v.retrieved_at) <= parse_clock(at) for v in venues.records), 'CONTEXT_FROM_FUTURE')
@@ -210,19 +217,21 @@ def _candidate(*, store, payload, original, trained, venues, private, client, ca
 
 
 def _no_history_forecast(*, store, payload, original, trained, venues, private, client, cache,
-                         input_at, prediction_started_at):
+                         input_at, prediction_started_at, verified_source_receipts=None):
     row, _, _ = _candidate(store=store, payload=payload, original=original, trained=trained,
-        venues=venues, private=private, client=client, cache=cache, clock=lambda: parse_clock(input_at))
+        venues=venues, private=private, client=client, cache=cache, clock=lambda: parse_clock(input_at),
+        verified_source_receipts=verified_source_receipts)
     forecast = forecast_row(trained, row, prediction_at=prediction_started_at)
     need(forecast['status'] == 'READY' and forecast['model_sha256'] == MODEL_SHA, 'HISTORY_CONTROL_UNVERIFIED')
     return forecast
 
 
 def _back_study_pair(back_trial, *, store, payload, original, private, client, cache, input_at,
-                     official_history):
+                     official_history, verified_source_receipts=None):
     history = official_history.arguments(payload, original, input_at) if official_history is not None else {}
     return back_trial(payload=payload, original=original, prediction_at=input_at,
-        source_verifier=_source_verifier(store, payload, private, client, cache, {}), **history)
+        source_verifier=_source_verifier(store, payload, private, client, cache, {},
+            verified_source_receipts=verified_source_receipts), **history)
 
 
 def _personal_study_material(trial, baseline, trained, prediction_at):

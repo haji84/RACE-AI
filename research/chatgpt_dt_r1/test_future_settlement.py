@@ -430,12 +430,15 @@ class FutureSettlementTests(unittest.TestCase):
                         self.assertEqual('no_history_control' in material, warm)
                         trained, venues = shadow.load_frozen(shadow_fixtures.ROOT)
                         pairs, controls, personal_pairs = {}, {}, {}
-                        with patch.object(settle, 'OfficialHistory', return_value=prior) as source:
+                        with (patch.object(settle, 'OfficialHistory', return_value=prior) as source,
+                              patch.object(settle.records, 'admit_original',
+                                           wraps=settle.records.admit_original) as admit):
                             replayed = settle._forecast_from_original(entry, sealed, manifest,
                                 fixture.store, fixture.rid, fixture.private, trained, venues, object(), {},
                                 history_controls=controls, back_trial=lambda: trial, back_pairs=pairs,
                                 personal_pairs=personal_pairs)
                         self.assertEqual(replayed, saved['forecast'])
+                        self.assertEqual(admit.call_count, 2)
                         self.assertEqual(source.call_count, int(warm))
                         self.assertEqual(bool(controls), warm)
                         self.assertEqual(bool(personal_pairs), personal)
