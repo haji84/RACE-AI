@@ -39,6 +39,7 @@ class FutureSettlementTests(unittest.TestCase):
         candidate_slots = {slot: entry for slot in slots}
         frozen_slots = dict(candidate_slots)
         order_of_replay = []
+        candidate_probes = []
         timed_history = object()
 
         def frozen_replay(*args, **kwargs):
@@ -50,6 +51,8 @@ class FutureSettlementTests(unittest.TestCase):
         def candidate_replay(*args, **kwargs):
             rid = args[4]
             order_of_replay.append((rid, 'candidate'))
+            if kwargs.get('numerical_probe') is not None:
+                candidate_probes.append(kwargs['numerical_probe'])
             if rid == RACES[2]:
                 raise keirin_dt_r1_order_only_replay.OrderOnlyReplayError(
                     'ORDER_ONLY_REPLAY_FORECAST_CHANGED', diagnostic='SMALL_NUMERIC_DIFFERENCE')
@@ -160,6 +163,9 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertEqual(diagnosis['target_result_reads'], 0)
         self.assertEqual(diagnosis['both_replayed'], 2)
         self.assertEqual(diagnosis['replay_holds'], report['replay_holds'])
+        self.assertEqual(len(candidate_probes), 3)
+        self.assertTrue(all(probe is candidate_probes[0] for probe in candidate_probes))
+        self.assertEqual(diagnosis['order_only_numerics'], candidate_probes[0].report())
         self.assertNotIn('metrics', diagnosis)
         self.assertNotIn('trifecta_prefix_trial', diagnosis)
 
@@ -208,6 +214,19 @@ class FutureSettlementTests(unittest.TestCase):
               redirect_stdout(StringIO())):
             self.assertEqual(settle.main([*args, *scope]), 0)
             self.assertIs(run.call_args.kwargs['diagnose_order_numerics'], True)
+
+    def test_order_numerics_reports_candidate_evidence_separately(self):
+        cases = (
+            (1, 0, 0, 'DT_ORDER_NUMERICS_DIAGNOSED', 'HOLD_NO_ELIGIBLE_FORECAST'),
+            (0, 1, 1, 'DT_ORDER_NUMERICS_DIAGNOSED', 'EVALUATED'),
+            (0, 0, 1, 'HOLD_NO_NUMERICAL_CONTROL_EVALUATED', 'HOLD_NO_PROFILE_EVALUATED'),
+        )
+        for frozen, candidate, eligible, state, candidate_state in cases:
+            with self.subTest(frozen=frozen, candidate=candidate, eligible=eligible):
+                report = dict(numerics=dict(profiles={'default': {'evaluated': frozen}}),
+                    order_only_numerics=dict(eligible_forecasts=eligible,
+                        profiles={'default': {'evaluated': candidate}}))
+                self.assertEqual(settle._numerical_diagnosis_state(report), (state, candidate_state))
 
     def test_exact_numeric_recovery_requires_only_an_explicit_day(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',

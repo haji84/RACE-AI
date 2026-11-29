@@ -106,10 +106,20 @@ def _replay_half_lap(row, ordinary, half_lap_history, source_verifier, *, payloa
                     else 'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED')
 
 
+def _candidate_wire_forecast(trained, row, *, prediction_started_at, prediction_at):
+    forecast = order_only_future_candidate.forecast(trained, row, prediction_at=prediction_started_at, full=True)
+    validate_prediction_inputs(row, prediction_at=prediction_at, model_meta=trained.fit_meta)
+    forecast.update(prediction_at=prediction_at,
+        scope=shadow._report_scope(False, order_only=True) + '_PENDING_INDEPENDENT_READBACK',
+        forecast_original_independently_read_back=False, production_promoted=False)
+    return records.wire(forecast)
+
+
 def replay_order_only(entry, raw, manifest, source, rid, private, trained, client, cache, *,
                       baseline_entry, baseline_manifest, baseline_row,
                       official_history=None, read_forecast_evidence=None, prefix_trials=None,
-                      half_lap_history=None, half_lap_trials=None, prospective_half_lap=False):
+                      half_lap_history=None, half_lap_trials=None, prospective_half_lap=False,
+                      numerical_probe=None):
     """Verify both slot bindings and restore the candidate's exact sealed forecast in memory.
 
     The caller authenticates both retained namespaces and independently replays
@@ -184,14 +194,14 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
         feature_row = dict(row, features=row['features'].tolist(), feature_names=list(row['feature_names']))
         _need(digest(records.wire(feature_row)) == digest(saved['feature_row']), 'FEATURE_ROW_CHANGED')
     with _stage('FORECAST_UNVERIFIED'):
-        expected = order_only_future_candidate.forecast(
-            trained, row, prediction_at=clocks['prediction_started_at'], full=True)
-        validate_prediction_inputs(row, prediction_at=clocks['prediction_at'], model_meta=trained.fit_meta)
-        expected.update(prediction_at=clocks['prediction_at'],
-            scope=report['scope'] + '_PENDING_INDEPENDENT_READBACK',
-            forecast_original_independently_read_back=False, production_promoted=False)
-        replayed_forecast = records.wire(expected)
-        if digest(replayed_forecast) != digest(saved['forecast']):
+        replayed_forecast = _candidate_wire_forecast(trained, row,
+            prediction_started_at=clocks['prediction_started_at'], prediction_at=clocks['prediction_at'])
+        sealed_sha = digest(saved['forecast'])
+        replay_sha = digest(replayed_forecast)
+        if numerical_probe is not None:
+            numerical_probe.observe(trained, row, sealed_sha, replay_sha,
+                prediction_started_at=clocks['prediction_started_at'], prediction_at=clocks['prediction_at'])
+        if replay_sha != sealed_sha:
             raise OrderOnlyReplayError('ORDER_ONLY_REPLAY_FORECAST_CHANGED',
                                        diagnostic=classify_difference(saved['forecast'], replayed_forecast))
         if prefix_trials is not None and 'trifecta_prefix_trial' in shared:
