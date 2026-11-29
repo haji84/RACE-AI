@@ -1,0 +1,93 @@
+{
+  "adaptive_point_counts": {
+    "1": 3,
+    "2": 14,
+    "3": 10,
+    "4": 11,
+    "5": 4,
+    "6": 4,
+    "7": 2,
+    "8": 3
+  },
+  "adaptive_trifecta": {
+    "all_target_rate": 0.29411764705882354,
+    "hits": 15,
+    "predicted_rate": 0.29411764705882354
+  },
+  "common_scorable": 51,
+  "day_jst": "2026-11-29",
+  "exacta": {
+    "1": {
+      "all_target_rate": 0.23529411764705882,
+      "hits": 12,
+      "predicted_rate": 0.23529411764705882
+    },
+    "2": {
+      "all_target_rate": 0.4117647058823529,
+      "hits": 21,
+      "predicted_rate": 0.4117647058823529
+    }
+  },
+  "forecast_cipher_sha256": "50691add9efff1fb635cbb9628405e5cfe0b2a181435e3912bc4e68af8c82cb2",
+  "forecast_holds": {
+    "SAVED_PRERACE_SOURCE_MISSING": 3
+  },
+  "forecast_races": 51,
+  "forecasts_frozen_at": "2026-11-29T12:36:59.588238+00:00",
+  "formal_three_way_races": 0,
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_scorable": 51,
+  "original_freeze_matched": true,
+  "production_promoted": false,
+  "projection_sha256": "beea85b8be503521a25ffdccb434cbedaf4a7c70422f27842d618da9b310b887",
+  "protected_job_completed_at": "2026-11-29T13:26:02Z",
+  "protected_job_id": 141359687846,
+  "protected_job_started_at": "2026-11-29T13:23:24Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "78e247bf97a00c8a40545e5dea9078d19ebaead2",
+  "reader_run_id": "46266991750",
+  "receipt_artifact_id": 15311564672,
+  "receipt_sha256": "567c0194731041ccbadbbfdfb075e31f7d83514bece5a62194ff36135cc6c9df",
+  "receipt_zip_sha256": "2832dd3424289d2f4c860750696da52ba3d1ae59c291b86be3cffd263307aabe",
+  "registered_races": 54,
+  "rescore_producer_run_id": "46262228480",
+  "result_archive_commit": "94508b565b3d46b6b79213d2b18c4e869f14f45d",
+  "result_holds": {
+    "NO_SAVED_OFFICIAL_ORIGINAL": 3
+  },
+  "schema": "DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1",
+  "scope": "RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY",
+  "selection_policy": "dt-r1-public-ranked-mass-v1",
+  "source_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+  "state": "RESULT_BLIND_DAY_SCORED",
+  "state_writes": 0,
+  "target_result_reads_before_freeze": 0,
+  "trifecta": {
+    "1": {
+      "all_target_rate": 0.17647058823529413,
+      "hits": 9,
+      "predicted_rate": 0.17647058823529413
+    },
+    "12": {
+      "all_target_rate": 0.5294117647058824,
+      "hits": 27,
+      "predicted_rate": 0.5294117647058824
+    },
+    "2": {
+      "all_target_rate": 0.19607843137254902,
+      "hits": 10,
+      "predicted_rate": 0.19607843137254902
+    },
+    "4": {
+      "all_target_rate": 0.2549019607843137,
+      "hits": 13,
+      "predicted_rate": 0.2549019607843137
+    },
+    "9": {
+      "all_target_rate": 0.49019607843137253,
+      "hits": 25,
+      "predicted_rate": 0.49019607843137253
+    }
+  }
+}
