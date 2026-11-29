@@ -8,6 +8,7 @@ measured drafting, power, fatigue or a video-verified race trajectory.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from hashlib import sha256
@@ -178,6 +179,20 @@ class RankModel:
                 for i, car in enumerate(cars)]
         return out
 
+    def back_leader_probabilities(self, row):
+        """Research diagnostic from pre-race inputs and the optional auxiliary head."""
+        auxiliary = self.fit_meta.get('back_leader_auxiliary')
+        if auxiliary is None:
+            raise ValueError('BACK_LEADER_AUXILIARY_UNAVAILABLE')
+        residual = np.asarray(auxiliary['residual_weights'], dtype=float)
+        if residual.shape != self.weights[0].shape or not np.isfinite(residual).all():
+            raise ValueError('BACK_LEADER_RESIDUAL_INVALID')
+        cars, base, _ = self._prepared(row)
+        standardized = np.clip((np.asarray(row['features'], dtype=float) - self.mean) / self.scale, -12., 12.)
+        scores = base[:, 0] + standardized @ residual
+        probabilities = np.exp(scores - logsumexp(scores))
+        return dict(zip(cars, map(float, probabilities), strict=True))
+
     def order_probability(self, row, order):
         cars, base, pairs = self._prepared(row)
         order = list(order)
@@ -250,12 +265,15 @@ class RankModel:
 
 
 def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
-               max_iter=160, feature_mask=None):
+               max_iter=160, feature_mask=None, back_leader_labels=None, back_leader_weight=.25):
     """Fit first three and (downweighted) observed tail choices on older days.
 
     Date filtering is a hard validation, not an internal random train/test split.
     The caller must select the model on a separate later period. Records without
     usable top-three labels are explicitly counted, not assigned invented ranks.
+
+    Optional earlier B labels add a separate softmax sharing only the first
+    finish weights. Its ridge-regularized residual allows different effects.
     """
     before = _day(before)
     if not rows or not np.isfinite(ridge) or ridge <= 0 or type(max_iter) is not int or max_iter < 1:
@@ -281,6 +299,15 @@ def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
         raise ValueError('FEATURE_MASK_INVALID')
     from .features import retired_timing_feature
     mask_features = mask_features & np.asarray([not retired_timing_feature(name) for name in names])
+    if back_leader_labels is not None:
+        if not isinstance(back_leader_labels, Mapping) or not back_leader_labels:
+            raise ValueError('BACK_LEADER_LABELS_REQUIRED')
+        back_leader_labels = dict(back_leader_labels)
+        if not back_leader_labels.keys() <= {row['race_id'] for row in valid}:
+            raise ValueError('BACK_LEADER_LABEL_RACE_OUTSIDE_TRAINING')
+        if (not isinstance(back_leader_weight, (int, float)) or isinstance(back_leader_weight, bool)
+                or not np.isfinite(back_leader_weight) or back_leader_weight <= 0):
+            raise ValueError('BACK_LEADER_WEIGHT_INVALID')
     samples = []
     for row in valid:
         cars = _cars(row)
@@ -299,9 +326,16 @@ def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
     labels = np.zeros((8, rcount), dtype=int)
     decision = np.zeros((8, rcount), dtype=float)
     context = np.zeros((8, rcount, 9, len(PAIR_NAMES)))
+    back_rows, back_indices = [], []
     for ri, (row, raw) in enumerate(zip(valid, samples)):
         cars = _cars(row)
         x[ri, :len(cars)] = np.clip((raw - mean) / scale, -12., 12.) * mask_features
+        if back_leader_labels is not None and row['race_id'] in back_leader_labels:
+            leader = back_leader_labels[row['race_id']]
+            if type(leader) is not int or leader not in cars:
+                raise ValueError('BACK_LEADER_LABEL_OUTSIDE_ROSTER')
+            back_rows.append(ri)
+            back_indices.append(cars.index(leader))
         order = row.get('finish') or row['top3']
         if row.get('finish') and (sorted(order) != sorted(cars) or order[:3] != row['top3']):
             raise ValueError('FINISH_LABEL_INVALID')
@@ -324,10 +358,16 @@ def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
     chosen = np.arange(rcount)
     normalizer = float(rcount)
     pcount = len(PAIR_NAMES)
+    rank_size = 4 * (f + pcount)
+    if back_rows:
+        back_features = x[back_rows].reshape(-1, f)
+        back_remaining = remaining[0, back_rows]
+        back_races = np.arange(len(back_rows))
+        back_factor = back_leader_weight / len(back_rows)
 
     def objective(theta):
         weights = theta[:4 * f].reshape(4, f)
-        pairw = theta[4 * f:].reshape(4, pcount)
+        pairw = theta[4 * f:rank_size].reshape(4, pcount)
         base = (flat_x @ weights.T).reshape(rcount, 9, 4)
         grad_base = np.zeros_like(base)
         grad_pair = np.zeros_like(pairw)
@@ -345,16 +385,27 @@ def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
             grad_pair[group] += np.einsum('ri,rip->p', diff, context[pos], optimize=True)
         grad_weight = grad_base.reshape(-1, 4).T @ flat_x
         gradient = np.concatenate((grad_weight.ravel(), grad_pair.ravel())) / normalizer
+        loss /= normalizer
+        if back_rows:
+            residual_scores = (back_features @ theta[rank_size:]).reshape(-1, 9)
+            z = np.where(back_remaining, base[back_rows, :, 0] + residual_scores, -np.inf)
+            normal = logsumexp(z, axis=1)
+            loss += back_factor * float((normal - z[back_races, back_indices]).sum())
+            diff = np.exp(z - normal[:, None])
+            diff[back_races, back_indices] -= 1.
+            back_gradient = back_factor * (diff.ravel() @ back_features)
+            gradient[:f] += back_gradient
+            gradient = np.concatenate((gradient, back_gradient))
         penalty = ridge * float(theta @ theta) / 2
-        return loss / normalizer + penalty, gradient + ridge * theta
+        return loss + penalty, gradient + ridge * theta
 
-    start = np.zeros(4 * (f + pcount))
+    start = np.zeros(rank_size + (f if back_rows else 0))
     fitted = minimize(objective, start, method='L-BFGS-B', jac=True,
                       options={'maxiter': max_iter, 'ftol': 1e-9, 'gtol': 1e-5, 'maxls': 30})
     if not np.isfinite(fitted.x).all() or not np.isfinite(fitted.fun):
         raise ValueError('OPTIMIZATION_FAILED_NONFINITE')
     weights = fitted.x[:4 * f].reshape(4, f) * mask_features
-    pairw = fitted.x[4 * f:].reshape(4, pcount)
+    pairw = fitted.x[4 * f:rank_size].reshape(4, pcount)
     if not use_pairs:
         pairw[:] = 0
     meta = {'fit_before_day': before, 'training_first_day': min(r['day'] for r in valid),
@@ -369,6 +420,14 @@ def fit_ranker(rows: Sequence[dict], *, before: str, ridge=.01, use_pairs=True,
             'feature_digest_required': any(r.get('feature_version') for r in valid),
             'created_at': datetime.now(timezone.utc).isoformat(),
             'cohort': 'retrospective_archived_inputs_no_pre_cutoff_attestation'}
+    if back_rows:
+        meta['back_leader_auxiliary'] = {
+            'weight': float(back_leader_weight), 'training_races': len(back_rows),
+            'residual_weights': (fitted.x[rank_size:] * mask_features).tolist(),
+            'training_label_fingerprint': digest([
+                (row['race_id'], back_leader_labels[row['race_id']]) for row in valid
+                if row['race_id'] in back_leader_labels]),
+        }
     return RankModel(names, mean, scale, weights, pairw, fit_meta=meta)
 
 
