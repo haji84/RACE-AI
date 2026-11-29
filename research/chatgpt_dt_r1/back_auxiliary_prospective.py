@@ -76,9 +76,9 @@ def predict(models, row, *, prediction_at):
     return forecasts
 
 
-def validate_arms(arms):
+def validate_arms(arms, *, pins=ARM_PINS):
     """Bind every forecast to the same card, observation clock and starter list."""
-    if arms.keys() != ARM_PINS.keys():
+    if arms.keys() != pins.keys():
         raise ValueError('BACK_AUXILIARY_ARMS_REQUIRED')
     baseline = arms['frozen_dt_r1']
     if not baseline or any(forecasts.keys() != baseline.keys() for forecasts in arms.values()):
@@ -89,7 +89,7 @@ def validate_arms(arms):
         for arm, forecasts in validated.items():
             other = forecasts[rid]
             if (other['race_id'] != rid or other['cohort'] != 'prospective' or other['model_id'] != MODEL or
-                    other['model_sha256'] != ARM_PINS[arm] or any(other[key] != frozen[key] for key in
+                    other['model_sha256'] != pins[arm] or any(other[key] != frozen[key] for key in
                     ('day', 'input_sha256', 'source_attestation_sha256', 'starters')) or
                     any(clock(other[key]) != clock(frozen[key]) for key in ('prediction_at', 'cutoff_at'))):
                 raise ValueError('BACK_AUXILIARY_COMMON_INPUT_REQUIRED')
@@ -97,11 +97,11 @@ def validate_arms(arms):
     return validated
 
 
-def _paired_top1(arms, common):
+def _paired_top1(arms, common, pins):
     labels = {(True, True): 'both_hit', (True, False): 'candidate_only',
               (False, True): 'comparator_only', (False, False): 'both_miss'}
     out = {}
-    for comparator, candidate in combinations(ARM_PINS, 2):
+    for comparator, candidate in combinations(pins, 2):
         metrics = {}
         for market, count in (('trifecta', 3), ('exacta', 2)):
             cells = dict.fromkeys(labels.values(), 0)
@@ -114,8 +114,8 @@ def _paired_top1(arms, common):
     return out
 
 
-def score(arms, outcomes):
-    validated = validate_arms(arms)
+def score(arms, outcomes, *, pins=ARM_PINS):
+    validated = validate_arms(arms, pins=pins)
     baseline = validated['frozen_dt_r1']
     days = {forecast['day'] for forecast in baseline.values()}
     rows, common = {}, {}
@@ -137,4 +137,4 @@ def score(arms, outcomes):
     scores = {arm: summarize_predictions(forecasts.values(), list(rows.values()))
               for arm, forecasts in validated.items()}
     return dict(registered_races=len(rows), official_scorable=scores['frozen_dt_r1']['evaluable'],
-        common_scorable=len(common), arms=scores, paired_top1=_paired_top1(validated, common))
+        common_scorable=len(common), arms=scores, paired_top1=_paired_top1(validated, common, pins))

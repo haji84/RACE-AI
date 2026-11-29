@@ -107,7 +107,8 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
         state_writes=0, production_promoted=False)
 
 
-def _restore_trial(client, producer_run, private, models_api, now):
+def _restore_trial(client, producer_run, private, models_api, now, *, scope=None,
+                   saved_state='BACK_AUXILIARY_PROSPECTIVE_CIPHER_SAVED'):
     bundle = client.read_run_bundle(producer_run, policy=blind._RESCORE_POLICY)
     producer = bundle['producer']
     readback = origin._bundle(bundle['readback'], role='readback', policy=blind._RESCORE_POLICY)
@@ -118,9 +119,9 @@ def _restore_trial(client, producer_run, private, models_api, now):
           all(bundle[role]['run'].get('status') == 'completed' and
               bundle[role]['run'].get('conclusion') == 'success' for role in ('producer', 'readback')),
           'PRODUCER_LINEAGE')
-    scope = _scope(models_api.MODEL_SHA256)
+    scope = _scope(models_api.MODEL_SHA256) if scope is None else scope
     _need(all(report[key] == value for key, value in scope.items()) and
-          report['state'] == 'BACK_AUXILIARY_PROSPECTIVE_CIPHER_SAVED' and
+          report['state'] == saved_state and
           report['production_promoted'] is False and report['new_forecasts'] == COMMON and
           all(type(report[key]) is int and report[key] == 0 for key in
               ('target_result_reads', 'provider_source_requests', 'state_writes')), 'PRODUCER_RECEIPT')
@@ -154,7 +155,8 @@ def _validated_trial(document, baseline, base_report, lineage, models_api):
     return models_api.validate_arms(dict(frozen_dt_r1=baseline, **arms)), earliest
 
 
-def _authenticate_independent_readback(client, run_id, *, producer, expected, latest):
+def _authenticate_independent_readback(client, run_id, *, producer, expected, latest,
+                                       ready_state='BACK_AUXILIARY_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS'):
     policy = readback_runtime.POLICY
     bundle = client.read_run_bundle(run_id, policy=policy)['readback']
     reader = origin._bundle(bundle, role='readback', policy=policy)
@@ -166,7 +168,7 @@ def _authenticate_independent_readback(client, run_id, *, producer, expected, la
           'INDEPENDENT_READBACK_LINEAGE')
     _need(report == dict(expected, reader_run_id=run_id, reader_code_commit=reader['commit'],
                          readback_verified_at=report['readback_verified_at'],
-                         state='BACK_AUXILIARY_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS',
+                         state=ready_state,
                          target_result_reads=0, target_result_lookups=0, common_scorable=0),
           'INDEPENDENT_READBACK_BINDING')
     observed = clock(report['readback_verified_at'])
