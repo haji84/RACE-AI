@@ -140,29 +140,46 @@ def _public_observations(day, forecasts, results, roster):
                         created, cutoff, compared, winners['3t'] in tickets)
 
 
+def _forecast_packets(store, parent, day):
+    raw = store.read_previous(parent, f'forecasts/{day}.json')
+    if not raw:
+        return {}
+    registry = public.checked(public._json(raw))
+    public.need(registry['day'] == day, 'CONFIDENCE_PREDICTION_DAY')
+    saved = [row for row in registry['races'] if row['status'] == 'saved']
+    pending = {row['race_id']: row['cutoff_at'] for row in registry['races'] if row['status'] == 'pending'}
+    forecasts = {'official': dict(registry, races=saved)} if saved else {}
+    for lane, folder, check in (('reference', 'references', public.checked_reference),
+                                ('racecard', 'research', public.checked_research)):
+        raw = store.read_previous(parent, f'{folder}/{day}.json')
+        if raw is None:
+            continue
+        packet = check(public._json(raw))
+        public.need(packet['day'] == day, 'CONFIDENCE_PREDICTION_DAY')
+        rows = [row for row in packet['races'] if row['race_id'] in pending and
+                (pending[row['race_id']] is None or
+                 model.when(pending[row['race_id']]) == model.when(row['cutoff_at']))]
+        if rows:
+            forecasts[lane] = dict(packet, races=rows)
+        for row in rows:
+            del pending[row['race_id']]
+    return forecasts
+
+
+def _displayed_groups(forecasts):
+    return {(lane, arm, len(row[arm.lower()]))
+            for lane, packet in forecasts.items() for row in packet['races'] for arm in confidence.ARMS
+            if row[arm.lower()]}
+
+
 def _published_observations(repo, store, parent, result_store, result_head, days):
     if result_head is None:
         return
     result_store.fetch(result_head)
     store.fetch(parent)
     for day in days:
-        raw = store.read_previous(parent, f'forecasts/{day}.json')
-        if not raw:
-            continue
-        registry = public.checked(public._json(raw))
-        pending = {row['race_id']: row['cutoff_at'] for row in registry['races'] if row['status'] == 'pending'}
-        forecasts = {}
-        for lane, folder, check in (('reference', 'references', public.checked_reference),
-                                    ('racecard', 'research', public.checked_research)):
-            raw = store.read_previous(parent, f'{folder}/{day}.json')
-            if raw is not None:
-                packet = check(public._json(raw))
-                rows = [row for row in packet['races'] if row['race_id'] in pending and
-                        (pending[row['race_id']] is None or
-                         model.when(pending[row['race_id']]) == model.when(row['cutoff_at']))]
-                forecasts[lane] = dict(packet, races=rows)
-                for row in rows:
-                    del pending[row['race_id']]
+        forecasts = _forecast_packets(store, parent, day)
+        forecasts.pop('official', None)
         if not forecasts:
             continue
         documents = []
@@ -204,13 +221,19 @@ def run(repo, root, private, day, clock, *, skip_current):
     parent = public_store.head()
     public.need(parent is not None, 'CONFIDENCE_FORECAST_BRANCH')
     path = f'measurements/confidence-{day}.json'
+    public_store.fetch(parent)
+    target_groups = _displayed_groups(_forecast_packets(public_store, parent, day))
     if skip_current:
-        public_store.fetch(parent)
+        if not target_groups:
+            return dict(schema=confidence.SCHEMA, day=day,
+                        publication=dict(state='CONFIDENCE_WAITING_FOR_PUBLIC_FORECASTS', commit=parent))
         prior = public_store.read_previous(parent, path)
         if prior:
             data = public._json(prior)
             public.need(data['schema'] == confidence.SCHEMA and data['day'] == day, 'CONFIDENCE_SCHEMA')
-            return dict(data, publication=dict(state='CONFIDENCE_CURRENT', commit=parent))
+            current = {(row['lane'], row['arm'], row['points']) for row in data['rows']}
+            if target_groups <= current:
+                return dict(data, publication=dict(state='CONFIDENCE_CURRENT', commit=parent))
     coverage = {}
     observations = []
     with TemporaryDirectory(prefix='shortlist-archive-', dir=root) as folder:
@@ -241,7 +264,8 @@ def run(repo, root, private, day, clock, *, skip_current):
         observations.extend(list(_published_observations(repo, public_store, parent, result_store, result_head, days)))
     except (ValueError, TypeError, KeyError, OSError, TimeoutExpired):
         secondary_state = 'PUBLIC_REFERENCE_RESULTS_HELD'
-    report = confidence.build(observations, day=day, assessed_at=at.isoformat(), archive_commit=head)
+    report = confidence.build(observations, day=day, assessed_at=at.isoformat(), archive_commit=head,
+                              target_groups=target_groups)
     # Legacy public reference packets bind dates and tickets, but carry no
     # model revision. Their measured results can be shown without certifying
     # a probability across a potential model change.

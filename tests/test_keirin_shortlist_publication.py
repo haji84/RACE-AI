@@ -107,6 +107,31 @@ class KeirinShortlistPublicationTests(unittest.TestCase):
         self.assertEqual([(r.lane, r.arm, r.race_id, r.points, r.hit) for r in actual],
                          [('reference', 'A', RACE, 2, True), ('reference', 'B', RACE, 1, False)])
 
+    def test_current_groups_follow_the_displayed_model_and_exact_ticket_count(self):
+        reference, _, _ = _public_fixture()
+        ids = [RACE, RACE[:-2] + '02', RACE[:-2] + '03']
+        first = reference['races'][0]
+        reference['races'] = [first, dict(first, race_id=ids[1]),
+                              dict(first, race_id=ids[2], cutoff_at=DAY + 'T17:30:00+09:00')]
+        registry = dict(schema=publication.public.SCHEMA, day=DAY, published_at=FORECAST_AT,
+                        races=[dict(first, status='saved', a=[[1, 2, 3]]),
+                               *(dict(race_id=rid, cutoff_at=CUTOFF, status='pending',
+                                      saved_at=None, a=[], b=[]) for rid in ids[1:])])
+        research = dict(schema=publication.public.RESEARCH_SCHEMA, day=DAY, published_at=FORECAST_AT,
+                        races=[dict(race_id=rid, cutoff_at=CUTOFF, generated_at=FORECAST_AT,
+                                    starter_cars=CARDS, a=[], b=[[3, 2, 1], [2, 1, 3]])
+                               for rid in ids[1:]])
+        store = Mock()
+        store.read_previous.side_effect = [json.dumps(packet).encode()
+                                           for packet in (registry, reference, research)]
+        packets = publication._forecast_packets(store, 'a' * 40, DAY)
+        self.assertEqual({lane: [row['race_id'] for row in packet['races']]
+                          for lane, packet in packets.items()},
+                         {'official': ids[:1], 'reference': ids[1:2], 'racecard': ids[2:]})
+        self.assertEqual(publication._displayed_groups(packets),
+                         {('official', 'A', 1), ('official', 'B', 1), ('reference', 'A', 2),
+                          ('reference', 'B', 1), ('racecard', 'B', 2)})
+
     def test_public_scorer_holds_cutoff_conflict_late_forecast_and_changed_roster(self):
         reference, results, roster = _public_fixture()
         research = dict(schema=publication.public.RESEARCH_SCHEMA, day=DAY, published_at=FORECAST_AT,

@@ -852,7 +852,7 @@ jobs:
           umask 077
           scope=()
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            [[ "$(TZ=Asia/Tokyo date +%H)" == "08" ]] || exit 0
+            # A delayed scheduled run can still publish today's evidence.
             scope=(--skip-current)
           elif [ -n "$MEASUREMENT_DAY" ]; then
             scope=(--day "$MEASUREMENT_DAY")
