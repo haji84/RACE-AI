@@ -60,6 +60,29 @@ class OfficialFeatureAuditTests(unittest.TestCase):
         self.assertNotIn('sha256', raw)
         self.assertNotIn('probability', raw)
 
+    def test_verified_line_order_and_published_roles_are_counted_separately(self):
+        worker = audit.OfficialFeatureAudit(self.model)
+        missing = self.row()
+        order_only = self.row()
+        order_only['features'][:, audit.INDEX['line_known']] = 1.
+        with_roles = self.row()
+        with_roles['features'][:, audit.INDEX['line_known']] = 1.
+        with_roles['features'][0, audit.INDEX['line_role_attack']] = 1.
+        with_roles['features'][1, audit.INDEX['line_role_follow']] = 1.
+        for row in (missing, order_only, with_roles):
+            worker.add(row)
+        report = worker.report()
+        self.assertEqual(report['line_input_availability'], {
+            'races_with_full_line_order': 2,
+            'rider_rows_with_line_order': 6,
+            'races_with_published_role': 1,
+            'rider_rows_with_published_role': 2,
+            'races_with_full_line_order_and_no_published_roles': 1,
+        })
+        raw = json.dumps(report)
+        self.assertNotIn(self.private_name, raw)
+        self.assertNotIn('line_role_attack', raw)
+
     def test_invalid_history_shape_is_rejected_before_counters_change(self):
         worker = audit.OfficialFeatureAudit(self.model)
         row = self.row(4)
