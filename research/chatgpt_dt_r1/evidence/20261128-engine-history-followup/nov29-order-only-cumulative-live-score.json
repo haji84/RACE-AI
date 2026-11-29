@@ -1,0 +1,90 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 7,
+  "common_official_scorable": 4,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "formal_three_way_races": 0,
+  "job_conclusion": "success",
+  "job_end": "2026-11-29T07:02:19Z",
+  "job_id": 141260993226,
+  "job_start": "2026-11-29T06:55:38Z",
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 1,
+          "2": 1
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 2,
+          "2": 0,
+          "4": 0,
+          "9": 2
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 1,
+          "2": 1
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 2,
+          "2": 0,
+          "4": 1,
+          "9": 1
+        }
+      }
+    },
+    "predicted_evaluable": 4
+  },
+  "new_forecasts": 0,
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.5567319980583418,
+        0.5567319980583418
+      ],
+      "paired_races": 4
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.5567319980583418,
+        0.5567319980583418
+      ],
+      "paired_races": 4
+    }
+  },
+  "paired_result_states": {
+    "MISSING_SAVED_RESULT": 3,
+    "VERIFIED_NORMAL": 4
+  },
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "provider_source_requests": 0,
+  "reader_code_commit": "fdfe0fad8cf29b8b9bcf879208e6ca70f8dac688",
+  "reader_run_id": "46235502860",
+  "receipt_id": 15300142008,
+  "receipt_sha256": "e8c751d28045db2e3608538fc1ddada379b6cad9a3f31d9a10b127f6ebf96f14",
+  "receipt_zip_sha256": "5d6c027539872295f6788a5a89ebc97c7a4a0fed226687b470fe99b34eb82e4c",
+  "registered_races": 54,
+  "replay_holds": {},
+  "result_archive_commit": "d9b75c28878d5059b0d230d183f5b83489b249cc",
+  "retained_frozen_first_originals_for_trial": 7,
+  "retained_trial_first_originals": 7,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "scope": "DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "state_writes": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46225123304",
+  "video_required": false
+}
