@@ -59,14 +59,15 @@ def _evaluate(key, fit, validation, *, fit_end, assessment):
     return row
 
 
-def build(observations, *, day, assessed_at, archive_commit):
+def build(observations, *, day, assessed_at, archive_commit, target_groups=()):
     """Group admitted hit observations without importing outcomes or forecasts.
 
     The fitting dates are target minus 10 through minus 4 in JST. Fitting
     results precede validation midnight. Validation uses only forecasts after
     that boundary and outcomes available strictly before the target day and
     assessment. Race grouping follows the official or reference cutoff date,
-    including a shortlist captured the previous evening.
+    including a shortlist captured the previous evening. A target group with
+    no eligible observations still receives an explicit hold.
     """
     target = date.fromisoformat(day)
     if day != target.isoformat() or not re.fullmatch(r'[0-9a-f]{40}', archive_commit):
@@ -77,7 +78,10 @@ def build(observations, *, day, assessed_at, archive_commit):
     fit_end = datetime.combine(validation_start, time.min, JST)
     validation_end = min(assessment, datetime.combine(target, time.min, JST))
     fitting, verifying = defaultdict(list), defaultdict(list)
-    seen, groups = set(), set()
+    seen, groups = set(), set(target_groups)
+    if any(lane not in LANES or arm not in ARMS or type(points) is not int or not 1 <= points <= 8
+           for lane, arm, points in groups):
+        raise ValueError('PUBLIC_CONFIDENCE_TARGET_GROUP')
     for item in observations:
         if (not isinstance(item, ShortlistObservation) or item.lane not in LANES or item.arm not in ARMS or
                 type(item.points) is not int or not 1 <= item.points <= 8 or type(item.hit) is not bool or
