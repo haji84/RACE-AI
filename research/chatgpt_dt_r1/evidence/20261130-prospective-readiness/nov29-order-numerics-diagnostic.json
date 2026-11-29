@@ -1,0 +1,195 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 0,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 3
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "b331c7be226f7163b9112417a984f24e9e89c7d9",
+  "new_forecasts": 0,
+  "numerics": {
+    "eligible_controls": 2,
+    "max_controls": 3,
+    "probed_controls": 2,
+    "profiles": {
+      "default": {
+        "errors": 0,
+        "evaluated": 2,
+        "expected_matches": 2,
+        "native_matches": 2,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 4,
+            "cases": 2,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "numpy_without_avx512": {
+        "errors": 0,
+        "evaluated": 2,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 4,
+            "cases": 2,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_haswell": {
+        "errors": 0,
+        "evaluated": 2,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 2,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "openblas_nehalem": {
+        "errors": 0,
+        "evaluated": 2,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Nehalem",
+            "blas_threads": 4,
+            "cases": 2,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "single_thread": {
+        "errors": 0,
+        "evaluated": 2,
+        "expected_matches": 2,
+        "native_matches": 2,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 1,
+            "cases": 2,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      }
+    }
+  },
+  "order_only_numerics": {
+    "eligible_forecasts": 3,
+    "max_forecasts": 3,
+    "probed_forecasts": 3,
+    "profiles": {
+      "default": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "numpy_without_avx512": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_haswell": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "openblas_nehalem": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Nehalem",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "single_thread": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 1,
+            "cases": 3,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      }
+    }
+  },
+  "order_only_numerics_state": "EVALUATED",
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-29T23:38:08Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141537658309,
+  "protected_job_started_at": "2026-11-29T23:31:14Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "b331c7be226f7163b9112417a984f24e9e89c7d9",
+  "reader_run_id": "46323354074",
+  "receipt_artifact_id": 15335431073,
+  "receipt_sha256": "ed3bc1036834cdba7ded8fcbbf52d6db8eeb9fd9161ba12688deea7564a06b18",
+  "receipt_zip_sha256": "28e569f467525d984ee521b019f1352cf8dfc21ea1bfeebbc5ea0fe6cc467c6d",
+  "registered_races": 54,
+  "replay_holds": {
+    "ORDER_ONLY_REPLAY_FORECAST_CHANGED": 3
+  },
+  "result_archive_commit": "b1498cdda47f148339e74c407b1678f525183c91",
+  "retained_trial_first_originals": 3,
+  "schema": "DT_R1_ORDER_ONLY_NUMERICS_REPLAY_V1",
+  "scope": "RETAINED_DT_R1_NO_HISTORY_CONTROL_NUMERICS",
+  "state": "DT_ORDER_NUMERICS_DIAGNOSED",
+  "state_writes": 0,
+  "target_result_reads": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46227342793",
+  "video_required": false,
+  "workflow_run_id": "46323354074"
+}
