@@ -1,0 +1,315 @@
+{
+  "automatic_archive": {
+    "daily_ledger_refresh": {
+      "first": {
+        "at": "2026-11-29T20:24:26.245185+09:00",
+        "config_sha256": "b0ebf4c1bf93d78c0c838143152b13fbb753d251a16d3039e4a16d25f2e58040",
+        "date": "2026-11-29",
+        "sha256": "a3a66e3a2f9e3c3159aa15311e40355fa2ecaff1986855fbd4b7d2b32c196b9f",
+        "stats": {
+          "jka_actions": 1307,
+          "jka_actions_with_phase": 280,
+          "jka_races": 956,
+          "result_cancelled": 7,
+          "result_ended_cross_source": 389,
+          "result_not_in_existing_model_archive": 575,
+          "result_resolved": 79174,
+          "result_result_held": 7,
+          "result_result_pending": 1,
+          "result_unobserved": 184,
+          "rows": 80337,
+          "winticket_held": 1,
+          "winticket_matched_races": 61,
+          "winticket_registered_slots": 422
+        },
+        "status": "UPDATED_DAILY_LEDGER",
+        "supplemental_git_commit": "83b89b46558c6d11daa2b37e75028c8896d749da"
+      },
+      "restarted": {
+        "at": "2026-11-29T20:24:26.245185+09:00",
+        "config_sha256": "b0ebf4c1bf93d78c0c838143152b13fbb753d251a16d3039e4a16d25f2e58040",
+        "date": "2026-11-29",
+        "sha256": "a3a66e3a2f9e3c3159aa15311e40355fa2ecaff1986855fbd4b7d2b32c196b9f",
+        "stats": {
+          "jka_actions": 1307,
+          "jka_actions_with_phase": 280,
+          "jka_races": 956,
+          "result_cancelled": 7,
+          "result_ended_cross_source": 389,
+          "result_not_in_existing_model_archive": 575,
+          "result_resolved": 79174,
+          "result_result_held": 7,
+          "result_result_pending": 1,
+          "result_unobserved": 184,
+          "rows": 80337,
+          "winticket_held": 1,
+          "winticket_matched_races": 61,
+          "winticket_registered_slots": 422
+        },
+        "status": "REUSED_DAILY_LEDGER",
+        "supplemental_git_commit": "83b89b46558c6d11daa2b37e75028c8896d749da"
+      }
+    },
+    "daily_schedule": {
+      "changed_keys": [
+        "ProgramArguments",
+        "WorkingDirectory"
+      ],
+      "cron_seconds": 900,
+      "maximum_boards": 24,
+      "maximum_result_tables": 48,
+      "plist_sha256": "eb7f6b5758b067bf8d7a630139eec91d320cdb612ed7bbd4c617815714db767a",
+      "previous_plist_sha256": "c8dc4fdc2f7d73916ec04468716f01a8389bfbd8e199445720f4faba6f93bf8d",
+      "runtime_git_sha": "d03a7365b9648fa0761fa7d98e155da14dd4762e"
+    },
+    "first_launchd_exit_code": 0,
+    "first_launchd_tick": {
+      "calendar_dates_with_entries": 1063,
+      "calendar_races": 80337,
+      "calendar_sha256": "e5d670260784adc416cae78c41e1af84ab09353cabbe39107f82c1e0ff0a00b9",
+      "date_counts": {
+        "DATE_NOT_CHECKED": 996,
+        "VERIFIED_BOARD": 67
+      },
+      "dates_with_verified_board_but_no_calendar": 0,
+      "decision_sha256": "6e4faeb7ab19bad54624f945b18fdacb8ddcc95456e5a64c4f880d6d90b99173",
+      "first": "2024-01-01",
+      "last": "2026-11-28",
+      "queued_candidates": 5025,
+      "race_status_counts": {
+        "CANCELLED": 7,
+        "DATE_NOT_CHECKED": 75293,
+        "NOT_LISTED": 12,
+        "RESULT_URL_LINKED": 5025
+      },
+      "schema": "KEIRIN_WINTICKET_DATED_LINKS_V1",
+      "settled_results": {
+        "RESULT_NEEDS_REVIEW": 5,
+        "RESULT_OBSERVED": 68,
+        "attempted": 48,
+        "queued": 5025,
+        "status": "RESULT_QUEUE_CHECKED"
+      },
+      "source_calls": 24,
+      "status": "PENDING_DATES"
+    },
+    "first_tick_log_sha256": "42c7986edb31d020370b8c2f3fc8a56557ebc444925bf6f5263bb9edd268e3be",
+    "provider_protected_media_saved": false
+  },
+  "calendar": {
+    "cancelled": 7,
+    "complete_archived_order_observed": 73323,
+    "current_held_archive_or_supplement_results": 767,
+    "published_supplement": 397,
+    "published_supplement_commit": "83b89b46558c6d11daa2b37e75028c8896d749da",
+    "total_scheduled_including_cancelled": 80337
+  },
+  "checks": {
+    "independent_same_race_scoring_and_rider_visual_readback": true,
+    "just_added_archive_analysis_and_daily_tests": 16,
+    "mac_tests": 48,
+    "video_tests": 106
+  },
+  "dates": [
+    "2024-01-01",
+    "2026-11-28"
+  ],
+  "dt_r1": {
+    "adopted": false,
+    "candidate_feature_count": 187,
+    "candidate_input_sha256": "1e209f8fd738054ba57e216be9a98651b3917922f9b895901fb0199e9fb46787",
+    "candidate_model_sha256": "ede03f7cb02aa19e95d5101eee822e7795689692bfff4b42c2fc9adf9e9031f2",
+    "candidate_weights_file_sha256": "ea43bbff083035b32901bf9be2b6d1e6373055f2da69405971f02e3837d0ed07",
+    "comparison_field_sizes": {
+      "5": 26,
+      "6": 118,
+      "8": 19
+    },
+    "coverage": {
+      "paired_forecasts": 3508,
+      "schedules": 3508,
+      "trifecta_MISSING": 5,
+      "trifecta_VALID": 3503
+    },
+    "new_feature_names": [
+      "history_recorded_back_lead_win_lift",
+      "history_reviewed_corner_lead_win_lift"
+    ],
+    "normalization_unchanged_observation_totals": true,
+    "paired_forecasts_sha256": "d615134ca78fc0bd0cf531c2ff1c83278e689cd0b0582f5235d06f238a9f520f",
+    "paired_jst_day_bootstrap": {
+      "1": {
+        "day_count": 48,
+        "hit_pp_ci95": [
+          -0.22818026240730174,
+          0.22695196464365924
+        ],
+        "resamples": 8000,
+        "roi_pp_ci95": [
+          -3.1178267045454544,
+          2.6533847138783426
+        ]
+      },
+      "2": {
+        "day_count": 48,
+        "hit_pp_ci95": [
+          -0.4821327283040272,
+          0.056869077217570445
+        ],
+        "resamples": 8000,
+        "roi_pp_ci95": [
+          -3.570716053110826,
+          0.08118989957629642
+        ]
+      },
+      "4": {
+        "day_count": 48,
+        "hit_pp_ci95": [
+          -0.6711691387964582,
+          -0.08695526222983527
+        ],
+        "resamples": 8000,
+        "roi_pp_ci95": [
+          -2.2328306991955995,
+          1.1438658079161237
+        ]
+      },
+      "8": {
+        "day_count": 48,
+        "hit_pp_ci95": [
+          -0.14351423331233584,
+          0.493196801724567
+        ],
+        "resamples": 8000,
+        "roi_pp_ci95": [
+          -2.590322455836283,
+          1.2607563756099296
+        ]
+      }
+    },
+    "paired_outcomes_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+    "prior_historical_observation_totals": {
+      "history_recorded_back_lead_win_lift": {
+        "leads": 30485,
+        "riders": 1519,
+        "wins": 9752
+      },
+      "history_reviewed_corner_lead_win_lift": {
+        "leads": 92,
+        "riders": 71,
+        "wins": 42
+      }
+    },
+    "prospective_pairs": 0,
+    "reference_feature_count": 185,
+    "reference_model_sha256": "e0e08b3aa439815320456bd7f22b02c4e59c6d4b2e3454ee7e91ffb17059deaa",
+    "retrospective_evaluation_days": [
+      "2026-10-01",
+      "2026-11-22"
+    ],
+    "scores": {
+      "reference": {
+        "trifecta": {
+          "1": {
+            "hit_percent": 12.04681701398801,
+            "hits": 422,
+            "return_percent": 93.42848986582929
+          },
+          "2": {
+            "hit_percent": 19.469026548672566,
+            "hits": 682,
+            "return_percent": 89.99326291749928
+          },
+          "4": {
+            "hit_percent": 28.14730231230374,
+            "hits": 986,
+            "return_percent": 85.2778761061947
+          },
+          "8": {
+            "hit_percent": 39.93719668855267,
+            "hits": 1399,
+            "return_percent": 82.84373394233513
+          }
+        },
+        "winner_brier": 0.678491491390328,
+        "winner_hits": 1585,
+        "winner_races": 3497
+      },
+      "replay": {
+        "trifecta": {
+          "1": {
+            "hit_percent": 12.04681701398801,
+            "hits": 422,
+            "return_percent": 93.38281473023123
+          },
+          "2": {
+            "hit_percent": 19.269197830431057,
+            "hits": 675,
+            "return_percent": 88.40742220953469
+          },
+          "4": {
+            "hit_percent": 27.776191835569513,
+            "hits": 973,
+            "return_percent": 84.69928632600627
+          },
+          "8": {
+            "hit_percent": 40.10847844704539,
+            "hits": 1405,
+            "return_percent": 82.37270910648016
+          }
+        },
+        "winner_brier": 0.6790824924855269,
+        "winner_hits": 1580,
+        "winner_races": 3497
+      }
+    },
+    "study_elapsed_seconds": 422.847,
+    "training_rows": 54709
+  },
+  "independent_utsunomiya_replay": {
+    "broad_lead_change_reviewed": true,
+    "exact_fourth_corner_order_verified": false,
+    "exact_visual_final_back_time_verified": false,
+    "finish_order": [
+      1,
+      4,
+      7,
+      3,
+      2,
+      5,
+      6
+    ],
+    "new_video_automatically_accepted_for_training": false,
+    "numeric_replay_receipt_sha256": "ac3a4b50ec557d8332cf0c047dc7a46a978e9a6649a1348571203320c80abdd8",
+    "numeric_samples": 16,
+    "published_final_back_car": 4,
+    "race_id": "20240101-24-01",
+    "result_crosscheck": "https://keirin.kdreams.jp/utsunomiya/racedetail/2420240101010001/?pageType=showResult",
+    "source_url": "https://www.winticket.jp/keirin/utsunomiya/raceresult/2024010124/1/1",
+    "verified_registration_slots": 7,
+    "winning_method": "捲",
+    "winticket_result_html_sha256": "6b89ca202bd5b47691d6021b2816216d3e5fc59a6dad07ce76d7aa2723ee7a31"
+  },
+  "ledger_sources": {
+    "existing_reviewed_corner_races": 92,
+    "existing_reviewed_corner_venues": 28,
+    "normalized_archive_sha256": "36151d7f9051f1d5987bf32d4ae4a5b2f21442202750d6c3307dafa2c8a82e7d",
+    "published_supplement_sha256": "0767aa1a24cc7fd716ed6bbfcbf1196f181b0037a7c3ffaeb936612c402ab0ad",
+    "raw_report_sha256": "842c0f3d3b683c4f9e4e9d3273b7d8514b49e9e78f4c3df646484f350524c61b",
+    "reviewed_corner_by_field_size": {
+      "5": 2,
+      "6": 4,
+      "7": 63,
+      "8": 1,
+      "9": 22
+    }
+  },
+  "mac_runtime_code_commit": "d03a7365b9648fa0761fa7d98e155da14dd4762e",
+  "next_runtime_signals": {
+    "board_inventory": "daily Mac archive journal; pending dates and provider refusals are retained",
+    "cross_venue_video": "independent car and phase labels on changed-camera scenes; exact phase times absent in Utsunomiya spot check",
+    "future_adoption": "pre-cutoff paired prospective forecasts and existing production acceptance"
+  },
+  "observed_at_jst": "2026-11-29T20:26:29.881125+09:00",
+  "schema": "RACE_AI_KEIRIN_PAST_RACE_HISTORY_MAC_EVIDENCE_V1"
+}
