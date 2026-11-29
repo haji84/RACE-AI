@@ -128,8 +128,18 @@ class BlindDayTests(unittest.TestCase):
         result.assert_not_called()
 
     def test_runtime_writes_encrypted_artifact_before_target_prefetch(self):
+        early = datetime.fromisoformat('2026-11-29T12:00:00+09:00')
+        for now, input_at, result_status in (
+            (early, early, 'MISSING_SAVED_RESULT'),
+            (NOW, datetime.fromisoformat(AS_OF), 'VERIFIED_NORMAL'),
+        ):
+            with self.subTest(now=now):
+                self._check_runtime_freeze(now, input_at, result_status)
+
+    def _check_runtime_freeze(self, now, input_at, result_status):
         rid = RACES[0]
         pin = 'c' * 40
+        source_at = '2026-11-29T11:00:00+09:00'
         original = {'cutoff_at': CUTOFF}
         store = SimpleNamespace(index={'originals': {rid: original}}, read=Mock(return_value={}))
         with TemporaryDirectory() as directory:
@@ -139,29 +149,39 @@ class BlindDayTests(unittest.TestCase):
             def prefetch_result(*_):
                 self.assertEqual(cipher.read_bytes(), b'encrypted-fixture')
 
-            ready = ({'result_rows': []}, AS_OF, {})
-            result = {'race_id': rid, 'day': DAY, 'result_status': 'VERIFIED_NORMAL', 'top3': [1, 2, 3]}
+            def candidate(*, clock, **_):
+                return {'result_rows': []}, clock().isoformat(), {}
+
+            def make_forecast(*_, prediction_at):
+                return dict(forecast(rid), prediction_at=prediction_at)
+
+            result = {'race_id': rid, 'day': DAY, 'result_status': result_status}
+            if result_status == 'VERIFIED_NORMAL':
+                result['top3'] = [1, 2, 3]
             with (patch.object(blind.continuation, '_runtime', return_value=(root, root, DAY, b'public', pin)),
                   patch.object(blind.archive, '_cmd'), patch.object(blind, 'OfficialHistory'),
                   patch.object(blind.records, 'fetch_partial_head', return_value=pin),
                   patch.object(blind.records, 'RecordStore', return_value=store),
                   patch.object(blind.records, 'prefetch_original_sources'),
-                  patch.object(blind.records, 'admit_original', return_value=({'snapshot': {'as_of': AS_OF}}, {})),
+                  patch.object(blind.records, 'admit_original', return_value=({'snapshot': {'as_of': source_at}}, {})),
                   patch.object(blind.shadow, 'load_frozen', return_value=(object(), object())),
-                  patch.object(blind.shadow, '_candidate', return_value=ready),
-                  patch.object(blind, 'forecast_row', return_value=forecast(rid)),
+                  patch.object(blind.shadow, '_candidate', side_effect=candidate),
+                  patch.object(blind, 'forecast_row', side_effect=make_forecast),
                   patch.object(blind.settlement, '_load_registry', return_value={'registered_race_ids': [rid]}),
                   patch.object(blind.settlement, '_prefetch_result_ciphers', side_effect=prefetch_result) as before_result,
                   patch.object(blind.settlement, '_result_row', return_value=result) as read_result,
                   patch.object(blind.codec, 'seal_evidence', return_value=b'encrypted-fixture') as seal,
                   patch.dict(blind.os.environ, {'GITHUB_RUN_ID': '123'}), redirect_stderr(StringIO())):
                 summary = blind.run(repo=root, private_root=root, owner_public_pem=root / 'key.pem',
-                    owner_private_pem=b'private', day=DAY, cipher_output=cipher, now=lambda: NOW)
-            self.assertEqual(summary['common_scorable'], 1)
+                    owner_private_pem=b'private', day=DAY, cipher_output=cipher, now=lambda: now)
+            self.assertEqual(summary['forecast_races'], 1)
+            self.assertEqual(summary['common_scorable'], int(result_status == 'VERIFIED_NORMAL'))
             self.assertEqual(summary['source_archive_commit'], pin)
-            self.assertEqual(seal.call_args.args[0]['forecasts'][rid]['race_id'], rid)
+            sealed_forecast = seal.call_args.args[0]['forecasts'][rid]
+            self.assertEqual(sealed_forecast['race_id'], rid)
+            self.assertEqual(datetime.fromisoformat(sealed_forecast['prediction_at']), input_at)
             before_result.assert_called_once_with(store, [rid])
-            read_result.assert_called_once_with(store, rid, b'private', original, NOW)
+            read_result.assert_called_once_with(store, rid, b'private', original, now)
 
     def test_verified_hold_can_be_revisited_without_zero_forecast_success(self):
         self.assertEqual(blind._exit_status({'state': 'HOLD_NO_VERIFIED_COMMON_RACE', 'forecast_races': 2}), 0)
