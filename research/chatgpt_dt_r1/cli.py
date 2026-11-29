@@ -67,7 +67,12 @@ def main(argv=None):
                          help='Strict comparison: bind every forecast to the registry source/history/context snapshots; missing evidence is a counted HOLD.')
     compare.add_argument('--output', type=Path, required=True)
     forecast = sub.add_parser('forecast', help='Predict a normalized record using a pinned model and earlier history.')
-    forecast.add_argument('--model', type=Path, required=True)
+    forecast_model = forecast.add_mutually_exclusive_group(required=True)
+    forecast_model.add_argument('--model', type=Path)
+    forecast_model.add_argument('--sealed-line-model', type=Path,
+                                help='An owner-encrypted archive line research candidate.')
+    forecast.add_argument('--sealed-line-model-sha256', help='Pinned SHA-256 of the encrypted candidate.')
+    forecast.add_argument('--private-key-env', default='RACE_AI_KEIRIN_PRIVATE_RSA_PEM')
     forecast.add_argument('--record', type=Path, required=True)
     forecast.add_argument('--history', type=Path, required=True)
     forecast.add_argument('--at', help='Authenticated current prediction time; never use on retrospective inputs.')
@@ -163,7 +168,19 @@ def main(argv=None):
     elif args.command == 'forecast':
         from .features import build_features, require_history_available
         from .model import RankModel, digest
-        model = RankModel.from_dict(json.loads(args.model.read_text()))
+        if (args.sealed_line_model is None) != (args.sealed_line_model_sha256 is None):
+            raise ValueError('SEALED_LINE_MODEL_AND_DIGEST_REQUIRED_TOGETHER')
+        if args.sealed_line_model is not None:
+            from .archive_line_training import open_archive_line_model
+            from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
+            key = os.environ.get(args.private_key_env)
+            if not key:
+                raise ValueError('OWNER_RSA_PRIVATE_KEY_REQUIRED')
+            with args.sealed_line_model.open('rb') as handle:
+                cipher = handle.read(MAX_CIPHER_BYTES + 1)
+            model = open_archive_line_model(cipher, key.encode(), expected_sha256=args.sealed_line_model_sha256)
+        else:
+            model = RankModel.from_dict(json.loads(args.model.read_text()))
         row = json.loads(args.record.read_text())
         history = json.loads(args.history.read_text())
         if any(r['day'] >= row['day'] for r in history):
