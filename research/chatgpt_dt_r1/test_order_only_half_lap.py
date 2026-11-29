@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import order_only_half_lap as half_lap
-from .features import FEATURE_NAMES
-from .official_history import HALF_LAP_POLICY
+from research.chatgpt_dt_r1 import order_only_half_lap as half_lap
+from research.chatgpt_dt_r1.features import FEATURE_NAMES
+from research.chatgpt_dt_r1.official_history import HALF_LAP_POLICY
 
 
 class HalfLapComparisonTests(unittest.TestCase):
