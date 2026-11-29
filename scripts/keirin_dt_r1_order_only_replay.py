@@ -12,6 +12,7 @@ from research.chatgpt_dt_r1.future_batch_retention import _check_cipher
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.pipeline import validate_prediction_inputs
 from research.chatgpt_dt_r1.policy import clock, digest
+from research.chatgpt_dt_r1.replay_forecast_diagnostics import classify_difference
 from scripts import keirin_dt_r1_future_shadow as shadow
 
 
@@ -27,6 +28,10 @@ HALF_LAP_HOLD_REASONS = frozenset('ORDER_ONLY_REPLAY_' + reason for reason in (
 
 class OrderOnlyReplayError(ValueError):
     """A safe reason code for withholding an unreplayable research forecast."""
+
+    def __init__(self, reason, *, diagnostic=None):
+        super().__init__(reason)
+        self.diagnostic = diagnostic
 
 
 def _need(ok, reason):
@@ -199,7 +204,10 @@ def replay_order_only(entry, raw, manifest, source, rid, private, trained, clien
         expected.update(prediction_at=clocks['prediction_at'],
             scope=report['scope'] + '_PENDING_INDEPENDENT_READBACK',
             forecast_original_independently_read_back=False, production_promoted=False)
-        _need(digest(records.wire(expected)) == digest(saved['forecast']), 'FORECAST_CHANGED')
+        replayed_forecast = records.wire(expected)
+        if digest(replayed_forecast) != digest(saved['forecast']):
+            raise OrderOnlyReplayError('ORDER_ONLY_REPLAY_FORECAST_CHANGED',
+                                       diagnostic=classify_difference(saved['forecast'], replayed_forecast))
         if prefix_trials is not None and 'trifecta_prefix_trial' in shared:
             prefix_trials[rid] = shared['trifecta_prefix_trial']
     if half_lap_trials is not None:

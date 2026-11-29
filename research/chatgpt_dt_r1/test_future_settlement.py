@@ -49,7 +49,8 @@ class FutureSettlementTests(unittest.TestCase):
             rid = args[4]
             order_of_replay.append((rid, 'candidate'))
             if rid == RACES[2]:
-                raise keirin_dt_r1_order_only_replay.OrderOnlyReplayError('ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED')
+                raise keirin_dt_r1_order_only_replay.OrderOnlyReplayError(
+                    'ORDER_ONLY_REPLAY_FORECAST_CHANGED', diagnostic='SMALL_NUMERIC_DIFFERENCE')
             if rid == RACES[0]:
                 kwargs['prefix_trials'][rid] = dict(policy='dt-r1-best-exacta-then-third-v1',
                     joint_best=[1, 2, 3], exacta_first=[1, 3, 2])
@@ -89,7 +90,8 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertEqual(report['retained_trial_first_originals'], 3)
         self.assertEqual(report['common_official_scorable'], 2)
         self.assertNotIn('proper_scores', json.dumps(report))
-        self.assertEqual(report['replay_holds'], {'ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED': 1})
+        self.assertEqual(report['replay_holds'], {'ORDER_ONLY_REPLAY_FORECAST_CHANGED': 1})
+        self.assertEqual(report['forecast_replay_diagnostics'], {'SMALL_NUMERIC_DIFFERENCE': 1})
         self.assertEqual(report['trifecta_prefix_trial'], dict(
             policy='dt-r1-best-exacta-then-third-v1', replayed_policy_originals=1,
             common_official_scorable=1, joint_top_hits=1, exacta_prefix_rule_hits=0))
