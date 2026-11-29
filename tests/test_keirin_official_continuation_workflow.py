@@ -19,7 +19,8 @@ class ContinuationWorkflowTests(unittest.TestCase):
             expr = expr.replace('needs.'+old, 'needs.'+new)
         v = dict(repo='haji84/RACE-AI', repo_id='1416489937', ref='refs/heads/main',
                  event='workflow_dispatch', mode='official-continue', tests='success',
-                 capture='success', archived='true', readback='success', prefix='', cancelled=False)
+                 capture='success', archived='true', line_cards_archived='false',
+                 readback='success', prefix='', cancelled=False)
         v.update(changes)
         context = dict(github=NS(repository=v['repo'],repository_id=v['repo_id'],
                                 ref=v['ref'],event_name=v['event']),
@@ -27,7 +28,8 @@ class ContinuationWorkflowTests(unittest.TestCase):
                        cancelled=lambda:v['cancelled'],
                        vars=NS(RACE_AI_AB_SOURCE_S3_PREFIX=v['prefix']),
                        needs=NS(tests=NS(result=v['tests']),
-                                capture=NS(result=v['capture'],outputs=NS(archived=v['archived'])),
+                                capture=NS(result=v['capture'],outputs=NS(archived=v['archived'],
+                                    line_cards_archived=v['line_cards_archived'])),
                                 readback=NS(result=v['readback'])))
         return bool(eval(expr, {'__builtins__':{}}, context))
 
@@ -66,6 +68,16 @@ class ContinuationWorkflowTests(unittest.TestCase):
                 with self.subTest(job=name,changes=changes):
                     self.assertFalse(self.allowed(name,**changes))
         self.assertFalse(self.allowed('official-sp-publish',event='push'))
+
+    def test_new_line_evidence_triggers_readback_without_changing_ab_publication_gate(self):
+        self.assertTrue(self.allowed('official-sp-independent-readback',
+                                     archived='false', line_cards_archived='true'))
+        self.assertFalse(self.allowed('official-sp-independent-readback',
+                                      capture='failure', archived='false', line_cards_archived='true'))
+        self.assertTrue(self.allowed('official-sp-publish', archived='false',
+                                     line_cards_archived='true', readback='failure'))
+        self.assertFalse(self.allowed('official-sp-publish', archived='true',
+                                      line_cards_archived='true', readback='failure'))
 
     def test_capture_and_readback_artifacts_keep_the_dynamic_origin_contract(self):
         _, blocks = jobs()

@@ -329,9 +329,10 @@ def collect_day_inventory(*, request, clock, event_day, prior_race_ids=()):
         execution_requires_verified_canary_pass=True,model_generation=0)
 
 
-def parse_extension_card(*, list_raw, detail_raw, expected_day, venue_code, race_number,
-                         calendar_receipt, list_observed_at, detail_observed_at,
-                         list_sha256, detail_sha256, now, line_view_source=None):
+def parse_extension_starter(*, list_raw, detail_raw, expected_day, venue_code, race_number,
+                            calendar_receipt, list_observed_at, detail_observed_at,
+                            list_sha256, detail_sha256, now):
+    """Verify the linked future starter roster and cutoff independently of the line."""
     now, at = form._aware(now), form._aware(detail_observed_at)
     calendar_receipt = dict(calendar_receipt,
                             observed_at=form._aware(calendar_receipt['observed_at']))
@@ -358,13 +359,23 @@ def parse_extension_card(*, list_raw, detail_raw, expected_day, venue_code, race
     grades = [receipt._norm(r['kyuhan']) for r in embedded['SJ0315']['sensyuTypeInfo']]
     pattern = RIDER_GRADE_PATTERNS[competition]
     _need(all(re.fullmatch(pattern,g) for g in grades), 'CARD_CLASS_DISAGREEMENT')
+    card.update(competition=competition, round_stage_raw=label, round_rule=None, model_generation=0)
+    return card
+
+
+def parse_extension_card(*, list_raw, detail_raw, expected_day, venue_code, race_number,
+                         calendar_receipt, list_observed_at, detail_observed_at,
+                         list_sha256, detail_sha256, now, line_view_source=None):
+    now = form._aware(now)
+    card = parse_extension_starter(list_raw=list_raw, detail_raw=detail_raw, expected_day=expected_day,
+        venue_code=venue_code, race_number=race_number, calendar_receipt=calendar_receipt,
+        list_observed_at=list_observed_at, detail_observed_at=detail_observed_at,
+        list_sha256=list_sha256, detail_sha256=detail_sha256, now=now)
     if line_view_source is not None:
         _need(form._aware(line_view_source['observed_at']) <= now, 'LINE_VIEW_AFTER_INPUT')
-    lines = parse_published_lines(detail_raw, detail_sha256=detail_sha256,
-        starters=[r['car'] for r in card['riders']], competition=competition,
+    card['line_prediction'] = parse_published_lines(detail_raw, detail_sha256=detail_sha256,
+        starters=[r['car'] for r in card['riders']], competition=card['competition'],
         line_view_source=line_view_source)
-    card.update(competition=competition, round_stage_raw=label, round_rule=None,
-                line_prediction=lines, model_generation=0)
     return card
 
 

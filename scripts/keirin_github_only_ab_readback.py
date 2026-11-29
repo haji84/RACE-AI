@@ -1,4 +1,4 @@
-"""Independent GitHub runner verifies newly archived A/B ciphertext by SHA.
+"""Independent GitHub runner verifies archived A/B and line-hold ciphertext by SHA.
 
 This does not decrypt the RSA envelope or certify official result/cutoff.
 """
@@ -15,6 +15,8 @@ from race_ai import keirin_official_nationwide_records as official_archive
 from scripts import keirin_github_only_ab_day as day
 
 SCHEMA = "RACE_AI_KEIRIN_GITHUB_ONLY_AB_SECOND_RUNNER_V1"
+LINE_REGISTRY_VERIFIED = "SECOND_RUNNER_LINE_HOLD_REGISTRY_SHA_CONFIRMED"
+LINE_REGISTRY_HOLD = "HOLD_LINE_HOLD_REGISTRY_SECOND_RUNNER_READBACK"
 
 
 def _archived_rows(report):
@@ -23,6 +25,34 @@ def _archived_rows(report):
                 type(report.get("new_encrypted_originals")) is list,
                 "PRIOR_GITHUB_ONLY_REPORT_SCHEMA_REQUIRED")
     return report["new_encrypted_originals"]
+
+
+def _line_registry(report, repo, archive_head):
+    try:
+        new = report["new_unadmitted_line_cards_archived"]
+        total = report["unadmitted_line_cards_archived"]
+        pin = report["line_hold_registry_archive_commit"]
+        cipher_sha = report["line_hold_registry_cipher_sha256"]
+        producer_run, producer_commit = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
+        day.require(type(new) is int and 1 <= new <= 8 and
+                    type(total) is int and new <= total <= official_archive.MAX_RACES and
+                    archive_head is not None and archive.COMMIT.fullmatch(archive_head) and
+                    type(pin) is str and archive.COMMIT.fullmatch(pin) and
+                    type(cipher_sha) is str and archive.SHA.fullmatch(cipher_sha) and
+                    archive.RUN.fullmatch(producer_run) and archive.COMMIT.fullmatch(producer_commit),
+                    "LINE_HOLD_REGISTRY_RECEIPT")
+        # RecordStore checks the pinned commit is in the fetched official branch.
+        store = official_archive.RecordStore(repo, report["day_jst"], index_commit=pin)
+        registry = store.index["registry"]
+        day.require(store.head == pin and type(registry) is dict and
+                    registry["kind"] == "registry" and registry["cipher_sha256"] == cipher_sha and
+                    registry["producer_run_id"] == producer_run and registry["producer_commit"] == producer_commit,
+                    "LINE_HOLD_REGISTRY_METADATA")
+        store.read_cipher(registry)
+        return dict(state=LINE_REGISTRY_VERIFIED, archive_commit=pin, cipher_sha256=cipher_sha,
+                    producer_run_id=producer_run, total=total)
+    except (ValueError, TypeError, KeyError, OSError):
+        return dict(state=LINE_REGISTRY_HOLD)
 
 
 def verify(*, report, repo, archive_head=None):
@@ -98,22 +128,32 @@ def verify(*, report, repo, archive_head=None):
     if 'condition_trials_frozen' in report:
         result['independently_verified_condition_trials'] = sum(row.get('condition_trial_state') ==
             'SECOND_RUNNER_CONDITION_TRIAL_SHA_CONFIRMED' for row in rows)
+    line_cards = report.get("new_unadmitted_line_cards_archived", 0)
+    if type(line_cards) is not int or line_cards != 0:
+        result["line_hold_registry"] = _line_registry(report, repo, archive_head)
     return result
 
 
 def _verify_independently(report, checkout, temp_root):
-    if not _archived_rows(report):
+    originals = _archived_rows(report)
+    line_cards = report.get("new_unadmitted_line_cards_archived", 0)
+    if not originals and not (type(line_cards) is int and 1 <= line_cards <= 8):
         return verify(report=report, repo=checkout)
-    archive._remote(checkout, synthetic_local=False)
-    # Keep the reader isolated from the checkout and hydrate only the immutable objects checked below.
-    with TemporaryDirectory(prefix="keirin-independent-cipher-", dir=temp_root) as folder:
-        reader = Path(folder)
-        archive._cmd(reader, "init", "--quiet", "--template=")
-        archive._cmd(reader, "remote", "add", "origin", f"https://github.com/{archive.REPO}.git")
-        archive._cmd(reader, "config", "--local", "remote.origin.promisor", "true")
-        archive._cmd(reader, "config", "--local", "remote.origin.partialclonefilter", "blob:none")
-        head = official_archive.fetch_partial_head(reader, with_ancestry=True)
-        return verify(report=report, repo=reader, archive_head=head)
+    try:
+        archive._remote(checkout, synthetic_local=False)
+        # Keep the reader isolated and hydrate only the immutable objects checked below.
+        with TemporaryDirectory(prefix="keirin-independent-cipher-", dir=temp_root) as folder:
+            reader = Path(folder)
+            archive._cmd(reader, "init", "--quiet", "--template=")
+            archive._cmd(reader, "remote", "add", "origin", f"https://github.com/{archive.REPO}.git")
+            archive._cmd(reader, "config", "--local", "remote.origin.promisor", "true")
+            archive._cmd(reader, "config", "--local", "remote.origin.partialclonefilter", "blob:none")
+            head = official_archive.fetch_partial_head(reader, with_ancestry=True)
+            return verify(report=report, repo=reader, archive_head=head)
+    except (ValueError, OSError):
+        if originals:
+            raise
+        return verify(report=report, repo=checkout)
 
 
 def main(argv=None):

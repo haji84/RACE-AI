@@ -253,12 +253,12 @@ def _read_capture_card(*, session, inventory, race):
                    if int(cards.receipt._norm(r['strRaceNo']))==number)
     label = cards.receipt._norm(current['strSyumokuName'])
     need(label in extension.OBSERVED_CLASSES,'CLASS_OR_ROUND_NOT_OBSERVED')
-    return args, label
+    return args, label, raw.get('receipt')
 
 
 def collect_capture_cutoff(*, session, inventory, race, clock):
     """Read the current official card cutoff within the source budget."""
-    args, _ = _read_capture_card(session=session, inventory=inventory, race=race)
+    args, _, _ = _read_capture_card(session=session, inventory=inventory, race=race)
     observed = form._aware(args['detail_observed_at'])
     need(form._aware(args['list_observed_at']) <= observed <= form._aware(clock()), 'CUTOFF_CARD_CLOCK_INVALID')
     detail = cards.receipt.parse_race_detail(args['detail_raw'], expected_day=args['expected_day'],
@@ -268,15 +268,35 @@ def collect_capture_cutoff(*, session, inventory, race, clock):
     return None if detail['race_cancelled'] else form._aware(detail['official_cutoff_at'])
 
 
+class LineHoldEvidence(extension.OfficialExtensionError):
+    """A verified starter source accompanying a supported line rejection."""
+
+    def __init__(self, record):
+        super().__init__(record['reason'])
+        self.record = record
+
+
 def collect_candidate(*, session, inventory, race, clock):
-    args, label = _read_capture_card(session=session, inventory=inventory, race=race)
+    args, label, detail_receipt = _read_capture_card(session=session, inventory=inventory, race=race)
     detail_raw = args['detail_raw']
     if extension.OBSERVED_CLASSES[label] != 'GIRLS':
         doc = cards.browser_source._document(detail_raw)
         need(any(n.tag=='script' and n.attrs.get('src')==extension.LINE_VIEW_PATH for n in doc.nodes),
              'LINE_VIEW_NOT_LINKED')
         args['line_view_source'] = session.fetch('https://keirin.jp'+extension.LINE_VIEW_PATH)
-    card = extension.parse_extension_card(**args,now=clock())
+    checked_at = clock()
+    try:
+        card = extension.parse_extension_card(**args, now=checked_at)
+    except extension.OfficialExtensionError as error:
+        from . import keirin_official_line_hold_evidence as line_hold
+
+        if str(error) not in line_hold.LINE_STATUS:
+            raise
+        try:
+            fallback = line_hold.build(args, detail_receipt, str(error), now=checked_at)
+        except (ValueError, KeyError, TypeError, OSError):
+            raise error from None
+        raise LineHoldEvidence(fallback) from None
     need((form._aware(card['official_cutoff_at'])-form._aware(clock())).total_seconds()
          >= CAPTURE_START_MARGIN_SECONDS,
          'CAPTURE_START_MARGIN_REQUIRED')

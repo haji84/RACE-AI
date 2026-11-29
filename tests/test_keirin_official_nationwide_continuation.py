@@ -257,7 +257,8 @@ class RunnerTests(unittest.TestCase):
                     cutoffs = api._probe_capture_cutoffs(session, inventory, store, 23, lambda: AT)
                 self.assertEqual(list(cutoffs), [f'{prefix}{i:02d}01' for i in range(1, expected+1)])
 
-    def run_fixture(self,folder,*,condition_error=True,existing=False,capacity=(300,900),history_unavailable=False,history_cutoff_margin=None):
+    def run_fixture(self,folder,*,condition_error=True,existing=False,capacity=(300,900),history_unavailable=False,
+                    history_cutoff_margin=None,hold_line=False):
         from race_ai import keirin_official_nationwide_sources as sources
         args=NationwideExtensionTests().baseline_arguments();now=args.pop('now')
         candidate=extension.build_baseline_candidate(**args,now=now)
@@ -279,6 +280,11 @@ class RunnerTests(unittest.TestCase):
         captured_at = now
         def collect_baseline(**kwargs):
             nonlocal captured_at
+            if hold_line:
+                raise sources.LineHoldEvidence(dict(race_id=kwargs['race']['race_id'],
+                    reason='OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED',
+                    official_cutoff_at=candidate['snapshot']['published_cutoff_at'],
+                    validated_at=now.isoformat(), detail_receipt={'private_control': 'marker-only-in-encrypted-registry'}))
             if history_cutoff_margin is not None:
                 cutoff = datetime.fromisoformat(candidate['snapshot']['published_cutoff_at'])
                 captured_at = cutoff - timedelta(seconds=history_cutoff_margin)
@@ -303,6 +309,33 @@ class RunnerTests(unittest.TestCase):
             out=self.api().run_capture(repo='/synthetic',private_root=root,owner_public_pem=public,
                 owner_private_pem=self.private,day='2030-01-15',clock=lambda:captured_at,max_races=1)
         return out,store,collect,lease
+
+    def test_line_hold_archive_preserves_starter_evidence_without_an_ab_forecast(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report, store, collect, lease = self.run_fixture(folder, hold_line=True)
+        self.assertEqual(report['registered_races'], 3)
+        self.assertEqual(report['new_A_B_git_archived'], 0)
+        self.assertEqual(report['new_unadmitted_line_cards_archived'], 1)
+        self.assertEqual(report['baseline_hold_reasons'],
+                         {'OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED': 1})
+        self.assertEqual({row['kind'] for row in store.saved}, {'registry'})
+        records = store.saved[-1]['payload']['unadmitted_line_evidence']
+        record, = records.values()
+        self.assertEqual(record['detail_receipt']['private_control'], 'marker-only-in-encrypted-registry')
+        self.assertNotIn('marker-only-in-encrypted-registry', json.dumps(report))
+        self.assertEqual(report['line_hold_registry_cipher_sha256'], 'c'*64)
+
+    def test_line_evidence_archive_budget_prioritizes_previously_saved_cards(self):
+        api = self.api()
+        prior = {'7': {'opaque': b'previous'}}
+        additions = {'1': {'opaque': b'latest-first'}, '2': {'opaque': b'latest-second'}}
+        payload = dict(day_jst=DAY, safe_report={'day_jst': DAY})
+        cap = len(api.history._canonical(api.records.wire(dict(payload,
+            unadmitted_line_evidence=prior | {'1': additions['1']}))))
+        with patch.object(api.history, 'MAX_PLAINTEXT_BYTES', cap):
+            archived, n = api._fit_line_evidence(payload, prior, additions)
+        self.assertEqual(archived, prior | {'1': additions['1']})
+        self.assertEqual(n, 1)
 
     def test_condition_failure_still_archives_baseline_and_keeps_full_day_denominator(self):
         with tempfile.TemporaryDirectory() as folder:
