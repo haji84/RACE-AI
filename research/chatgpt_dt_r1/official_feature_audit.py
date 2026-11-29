@@ -17,6 +17,7 @@ GROUPS = dict(base_and_history=FEATURE_NAMES, external_context=EXTRA_NAMES,
               agari=AGARI_NAMES, five_abilities=ABILITY_NAMES)
 NAMES = tuple(name for group in GROUPS.values() for name in group)
 INDEX = {name: i for i, name in enumerate(NAMES)}
+LINE_ROLE_COLUMNS = tuple(INDEX[f'line_role_{role}'] for role in ('attack', 'follow', 'flexible'))
 
 
 def _need(valid):
@@ -58,6 +59,9 @@ class OfficialFeatureAudit:
         self._with_history = 0
         self._riders_with_history = 0
         self._history_exposures = 0
+        self._line_inputs = Counter(races_with_full_line_order=0, rider_rows_with_line_order=0,
+                                    races_with_published_role=0, rider_rows_with_published_role=0,
+                                    races_with_full_line_order_and_no_published_roles=0)
         self._conditioned = Counter(races=0, rider_rows_with_finishes_days_8_to_30=0,
                                     finish_exposures_days_8_to_30=0, finish_exposures_older_than_30_days=0)
 
@@ -75,6 +79,15 @@ class OfficialFeatureAudit:
         _need(all(r['official_identity_verified'] is True and type(r['entries']) is int and
                   0 <= r['entries'] <= prior for r in riders.values()))
         self._audit.add(matrix)
+        line_order = matrix[:, INDEX['line_known']] == 1.
+        published_roles = line_order & np.any(matrix[:, LINE_ROLE_COLUMNS] == 1., axis=1)
+        full_order = bool(line_order.all())
+        has_published_role = bool(published_roles.any())
+        self._line_inputs.update(
+            races_with_full_line_order=int(full_order), rider_rows_with_line_order=int(np.count_nonzero(line_order)),
+            races_with_published_role=int(has_published_role),
+            rider_rows_with_published_role=int(np.count_nonzero(published_roles)),
+            races_with_full_line_order_and_no_published_roles=int(full_order and not has_published_role))
         self._with_history += int(bool(prior))
         self._riders_with_history += sum(r['entries'] > 0 for r in riders.values())
         self._history_exposures += prior
@@ -101,4 +114,5 @@ class OfficialFeatureAudit:
                     rider_rows=audit.observations, races_with_official_history=self._with_history,
                     rider_rows_with_official_history=self._riders_with_history,
                     official_history_race_exposures=self._history_exposures,
+                    line_input_availability=dict(self._line_inputs),
                     conditioned_profile_history_availability=dict(self._conditioned), groups=output)
