@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODES = ('dt-r1-shadow', 'dt-r1-readback', 'dt-r1-settle', 'dt-r1-retain',
          'dt-r1-official-holdout', 'dt-r1-official-residual-holdout',
          'dt-r1-order-shadow', 'dt-r1-order-readback', 'dt-r1-order-retain', 'dt-r1-order-settle',
-         'codex-shadow', 'codex-readback', 'codex-retain', 'codex-settle')
+         'dt-r1-order-half-lap-settle', 'codex-shadow', 'codex-readback', 'codex-retain', 'codex-settle')
 HOLDOUT_BRANCH = 'if [[ "$RESULT_MODE" == dt-r1-official-holdout ||'
 
 
@@ -74,6 +74,18 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('[[ -n "$DOSSIER_DAY" ]]', self.job[shadow_start:shadow_end])
         self.assertIn('if [[ "$DT_R1_COMPARE_PERSONAL" == true ]]; then', self.job[shadow_start:shadow_end])
         self.assertIn('dt_shadow_args+=(--compare-personal-history)', self.job[shadow_start:shadow_end])
+
+    def test_order_half_lap_is_manual_research_on_an_explicit_retained_batch(self):
+        start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle')
+        end = self.job.index(HOLDOUT_BRANCH, start)
+        branch = self.job[start:end]
+        self.assertIn('|| "$RESULT_MODE" = dt-r1-order-half-lap-settle', branch)
+        self.assertIn('[[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]', branch)
+        self.assertIn('day_arg+=(--order-only-producer "$producer_run")', branch)
+        self.assertIn('if [ "$RESULT_MODE" = dt-r1-order-half-lap-settle ]; then\n'
+                      '                day_arg+=(--compare-order-half-lap)', branch)
+        self.assertEqual(self.job.count('--compare-order-half-lap'), 1)
+        self.assertNotIn('scripts.keirin_result_watch', branch)
 
     def test_earlier_holdout_batch_is_distinct_from_the_single_day_argument(self):
         start = self.job.index(HOLDOUT_BRANCH)

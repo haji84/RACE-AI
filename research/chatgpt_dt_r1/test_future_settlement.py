@@ -1,8 +1,9 @@
 """Synthetic checks only, never actual-race evidence."""
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from copy import deepcopy
 from hashlib import sha256
 from itertools import permutations
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,26 +53,38 @@ class FutureSettlementTests(unittest.TestCase):
             if rid == RACES[0]:
                 kwargs['prefix_trials'][rid] = dict(policy='dt-r1-best-exacta-then-third-v1',
                     joint_best=[1, 2, 3], exacta_first=[1, 3, 2])
+            if 'half_lap_trials' in kwargs:
+                order_of_replay.append((rid, 'after-the-fact study'))
+                kwargs['half_lap_trials'][rid] = (dict(
+                    forecast=forecast(rid), features_changed=False, prior_timed_race_exposures=0,
+                    prior_timed_rider_finish_exposures=0) if rid == RACES[0] else
+                    dict(hold='ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED'))
             return forecast(rid)
 
         def result(*args):
             order_of_replay.append((args[1], 'result'))
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
-        with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
-              patch.object(settle.batch_retention, 'read_retained_forecasts', side_effect=(candidate_slots, frozen_slots)),
-              patch.object(settle.records, 'RecordStore', return_value=source),
-              patch.object(settle, 'OfficialHistory'), patch.object(settle, '_prefetch_result_ciphers'),
-              patch.object(order_only_future_candidate, 'load_frozen'),
-              patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
-              patch.object(settle, '_forecast_from_original', side_effect=frozen_replay),
-              patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
-              patch.object(settle, '_result_row', side_effect=result)):
-            report = settle._score_order_only_day(None, current, b'private', None, None, None,
-                lambda: None, repo=None, producer_run='123')
-        self.assertEqual(order_of_replay, [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
-            (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
-            (RACES[0], 'result'), (RACES[1], 'result')])
+        def score(opt_in):
+            order_of_replay.clear()
+            with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
+                  patch.object(settle.batch_retention, 'read_retained_forecasts',
+                               side_effect=(candidate_slots, frozen_slots)),
+                  patch.object(settle.records, 'RecordStore', return_value=source),
+                  patch.object(settle, 'OfficialHistory'), patch.object(settle, '_prefetch_result_ciphers'),
+                  patch.object(order_only_future_candidate, 'load_frozen'),
+                  patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
+                  patch.object(settle, '_forecast_from_original', side_effect=frozen_replay),
+                  patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
+                  patch.object(settle, '_result_row', side_effect=result)):
+                return settle._score_order_only_day(None, current, b'private', None, None, None,
+                    lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in)
+
+        expected = [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
+                    (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
+                    (RACES[0], 'result'), (RACES[1], 'result')]
+        report = score(False)
+        self.assertEqual(order_of_replay, expected)
         self.assertEqual(report['registered_races'], 3)
         self.assertEqual(report['retained_trial_first_originals'], 3)
         self.assertEqual(report['common_official_scorable'], 2)
@@ -81,6 +94,55 @@ class FutureSettlementTests(unittest.TestCase):
             policy='dt-r1-best-exacta-then-third-v1', replayed_policy_originals=1,
             common_official_scorable=1, joint_top_hits=1, exacta_prefix_rule_hits=0))
         self.assertNotIn('exacta_first', json.dumps(report))
+        timed = score(True)
+        self.assertEqual(order_of_replay, [*expected[:2], (RACES[0], 'after-the-fact study'),
+            *expected[2:4], (RACES[1], 'after-the-fact study'), *expected[4:]])
+        timing_report = timed.pop('order_half_lap_study')
+        self.assertEqual(timed, report)
+        self.assertEqual((timing_report['backed_originals'], timing_report['replayed_pairs'],
+                          timing_report['common_official_scorable']), (2, 1, 1))
+        self.assertEqual(timing_report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED': 1})
+
+    def test_order_half_lap_flag_requires_day_and_existing_producer(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        for extra in ([], ['--day', DAY], ['--order-only-producer', '123']):
+            with (self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run,
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                settle.main([*args, '--compare-order-half-lap', *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_OFFICIAL_RESULTS_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, '--compare-order-half-lap', '--day', DAY,
+                                         '--order-only-producer', '123']), 0)
+            self.assertIs(run.call_args.kwargs['compare_order_half_lap'], True)
+
+    def test_order_half_lap_report_scores_a_matched_subset_without_private_rows(self):
+        one, two, three = RACES
+        baseline = {rid: forecast(rid) for rid in RACES}
+        timed = forecast(one)
+        timed['trifectas'] = [dict(ticket, probability=.4 if i == 5 else .12)
+                               for i, ticket in enumerate(timed['trifectas'])]
+        assessments = {
+            one: dict(forecast=timed, prior_timed_race_exposures=2,
+                      prior_timed_rider_finish_exposures=3, features_changed=True),
+            two: dict(hold='ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_CHANGED'),
+            three: dict(forecast=forecast(three), prior_timed_race_exposures=0,
+                        prior_timed_rider_finish_exposures=0, features_changed=False),
+        }
+        outcomes = [dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3],
+                         input_sha256=baseline[rid]['input_sha256']) for rid in (one, two)]
+        report = settle._order_half_lap_report(baseline, assessments, outcomes)
+        self.assertEqual(report['scope'], 'AFTER_THE_FACT_ORDER_ONLY_OFFICIAL_HALF_LAP')
+        self.assertEqual((report['backed_originals'], report['replayed_pairs'], report['common_official_scorable']),
+                         (3, 2, 1))
+        self.assertEqual(report['prior_timed_race_exposures'], 2)
+        self.assertEqual(report['prior_timed_rider_finish_exposures'], 3)
+        self.assertEqual(report['features_changed_races'], 1)
+        self.assertEqual(report['trifecta_top_one_changed_races'], 1)
+        self.assertEqual(report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_CHANGED': 1})
+        public = json.dumps(report)
+        for value in (*RACES, 'probability', 'cars', 'top3', 'slot_sha256'):
+            self.assertNotIn(value, public)
 
     def test_phase_source_audit_preserves_only_verified_aggregate_field_shapes(self):
         rows = [dict(syaban=str(car), sensyuRegistNo=f'00000{car}',

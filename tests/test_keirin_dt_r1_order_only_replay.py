@@ -79,6 +79,61 @@ class OrderOnlyReplayTests(unittest.TestCase):
         self.assertEqual(self.saved['shared_material']['history']['status'], 'INDEPENDENTLY_VERIFIED')
         self.assertNotIn('result', self.fixture.reads)
 
+    def _half_lap_variant(self):
+        data = dict(self.history_args, history_records=deepcopy(self.history_args['history_records']))
+        prior = data['history_records'][0]
+        prior['result_rows'][0]['half_lap_seconds'] = 13.7
+        return data
+
+    def test_half_lap_research_reuses_exact_clock_and_preserves_retained_forecast(self):
+        def from_pinned_history(payload, original, at):
+            self.assertEqual(at, self.base_clock)
+            self.assertEqual(original['race_id'], self.fixture.rid)
+            return self._half_lap_variant()
+
+        trials = {}
+        restored = self._replay(half_lap_history=SimpleNamespace(arguments=from_pinned_history),
+                                half_lap_trials=trials)
+        self.assertEqual(restored, self.saved['forecast'])
+        plan = trials[self.fixture.rid]
+        self.assertIsNone(plan.get('hold'))
+        self.assertEqual(plan['prior_timed_race_exposures'], 1)
+        self.assertEqual(plan['prior_timed_rider_finish_exposures'], 1)
+        self.assertTrue(plan['features_changed'])
+        self.assertEqual(plan['forecast']['input_sha256'], restored['input_sha256'])
+        self.assertNotIn('result', self.fixture.reads)
+
+    def test_half_lap_optional_support_change_holds_only_the_extra_comparison(self):
+        def changed_placement(*_):
+            data = self._half_lap_variant()
+            data['history_records'][0]['result_rows'][0]['rank'] = 9
+            return data
+
+        trials, prefix = {}, {}
+        restored = self._replay(half_lap_history=SimpleNamespace(arguments=changed_placement),
+                                half_lap_trials=trials, prefix_trials=prefix)
+        self.assertEqual(restored, self.saved['forecast'])
+        self.assertEqual(trials, {self.fixture.rid: dict(hold='ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_CHANGED')})
+        self.assertEqual(prefix[self.fixture.rid], self.saved['shared_material']['trifecta_prefix_trial'])
+        self.assertNotIn('result', self.fixture.reads)
+
+    def test_half_lap_does_not_allow_changes_to_any_other_feature(self):
+        prepare = order_only_future_candidate.prepare
+
+        def corrupted(*args, **kwargs):
+            row = prepare(*args, **kwargs)
+            if kwargs['history_records'][0]['result_rows'][0]['half_lap_seconds']:
+                row['features'][0, 0] += 1
+            return row
+
+        trials = {}
+        with patch.object(order_only_future_candidate, 'prepare', side_effect=corrupted):
+            restored = self._replay(
+                half_lap_history=SimpleNamespace(arguments=lambda *_: self._half_lap_variant()),
+                half_lap_trials=trials)
+        self.assertEqual(restored, self.saved['forecast'])
+        self.assertEqual(trials[self.fixture.rid]['hold'], 'ORDER_ONLY_REPLAY_HALF_LAP_FEATURES_CHANGED')
+
     def test_prefix_choice_is_private_and_independently_reproducible(self):
         trials = {}
         restored = self._replay(prefix_trials=trials)
