@@ -213,7 +213,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: keirin-result-live-${{ github.ref }}
+  # Confidence replays read pinned history and only write a public measurement.
+  group: keirin-result-live-${{ github.ref }}${{ github.event.inputs.mode == 'measure-confidence' && '-confidence' || '' }}
   cancel-in-progress: false
 
 jobs:
