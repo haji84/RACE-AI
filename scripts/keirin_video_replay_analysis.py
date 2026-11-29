@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+from time import monotonic
 from urllib.parse import urlsplit
 
 from race_ai.keirin_note_view import _private_root
@@ -25,6 +26,7 @@ SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
 MAX_SECONDS = 180
 MAX_SAMPLES = 16
 ARCHIVE_ATTEMPT_SECONDS = 300
+ARCHIVE_BROWSER_CLOSE_SECONDS = 8
 PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
 LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
 TAKEO_SAMPLE = '202611258401'
@@ -110,7 +112,7 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     return result
 
 
-def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=None):
+def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=None, on_outcome=None):
     from playwright.sync_api import Error, TimeoutError, sync_playwright
 
     refused = []
@@ -142,7 +144,18 @@ def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=N
                     raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
                 if video.evaluate('v => v.currentTime') > 2:
                     _restart_ordinary_playback(video, stop_marker)
-                return _sample(page, video, url, duration, refused, cars, stop_marker)
+                observed = _sample(page, video, url, duration, refused, cars, stop_marker)
+                _check_source_stop(stop_marker)
+                if refused:
+                    raise source.AccessDenied(f'source HTTP {refused[0]}')
+            except source.PlayerUnavailable as exc:
+                if on_outcome is not None:
+                    on_outcome(issue=exc)
+                raise
+            else:
+                if on_outcome is not None:
+                    on_outcome(observed=observed)
+                return observed
             finally:
                 browser.close()
     except TimeoutError as exc:
@@ -214,17 +227,29 @@ def run(approval_path, race, url, output, *, executable=None, cars=(), headless=
         raise FileExistsError(output)
 
     result = _receipt(approval, race, link)
+    saved = None
+
+    def record(*, observed=None, issue=None):
+        nonlocal saved
+        if isinstance(issue, source.AccessDenied) and stop_marker is not None and str(issue) in HTTP_REFUSAL_REASONS:
+            publish_source_stop(stop_marker, dict(result, status='SOURCE_REFUSED', reason=str(issue),
+                                                   observed_at_utc=datetime.now(timezone.utc).isoformat()))
+        if saved is not None:
+            return saved
+        if issue is not None:
+            status = 'SOURCE_REFUSED' if isinstance(issue, source.AccessDenied) else 'REPLAY_UNAVAILABLE'
+            result.update(status=status, reason=str(issue))
+        else:
+            result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
+        saved = _save_receipt(output, result)
+        return saved
+
     try:
-        observed = observe(key, link, executable=executable, cars=cars, headless=headless, stop_marker=stop_marker)
-    except source.AccessDenied as exc:
-        result.update(status='SOURCE_REFUSED', reason=str(exc))
-        if stop_marker is not None and result['reason'] in HTTP_REFUSAL_REASONS:
-            publish_source_stop(stop_marker, dict(result, observed_at_utc=datetime.now(timezone.utc).isoformat()))
+        observed = observe(key, link, executable=executable, cars=cars, headless=headless, stop_marker=stop_marker,
+                           on_outcome=record if stop_marker is not None else None)
     except source.PlayerUnavailable as exc:
-        result.update(status='REPLAY_UNAVAILABLE', reason=str(exc))
-    else:
-        result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
-    return _save_receipt(output, result)
+        return record(issue=exc)
+    return record(observed=observed)
 
 
 def _stop_worker(worker):
@@ -247,11 +272,21 @@ def _run_archive_clip(approval_path, approval, race, link, output, *, executable
         command.append('--headless')
     result = _receipt(approval, race, link)
     worker = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True)
+    deadline = monotonic() + ARCHIVE_ATTEMPT_SECONDS
     try:
-        worker.wait(timeout=ARCHIVE_ATTEMPT_SECONDS)
-    except subprocess.TimeoutExpired:
-        _stop_worker(worker)
-        if not output.exists():
+        while not output.exists() and monotonic() < deadline:
+            try:
+                worker.wait(timeout=min(1., max(0., deadline - monotonic())))
+            except subprocess.TimeoutExpired:
+                continue
+            break
+        if output.exists():
+            try:
+                worker.wait(timeout=ARCHIVE_BROWSER_CLOSE_SECONDS)
+            except subprocess.TimeoutExpired:
+                _stop_worker(worker)
+        elif worker.poll() is None:
+            _stop_worker(worker)
             if source_is_stopped(stop_marker):
                 result.update(status='SOURCE_REFUSED', reason='shared WINTICKET source stop')
             else:

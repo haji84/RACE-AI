@@ -137,15 +137,43 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.approve()
         allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
         stub = Mock(pid=12345)
-        stub.poll.side_effect = (None, -9)
-        stub.wait.side_effect = (subprocess.TimeoutExpired('fixture', 1), -9)
-        with patch.object(analysis.subprocess, 'Popen', return_value=stub), patch.object(analysis.os, 'killpg') as kill:
+        stub.poll.side_effect = (None, None, -9)
+        with patch.object(analysis.subprocess, 'Popen', return_value=stub), \
+                patch.object(analysis, 'ARCHIVE_ATTEMPT_SECONDS', 0), patch.object(analysis.os, 'killpg') as kill:
             result = analysis._run_archive_clip(self.approval, allowed, RACE, URL, self.output,
                                                 executable=None, headless=True, stop_marker=self.root/'stop.json')
         kill.assert_called_once_with(stub.pid, analysis.signal.SIGKILL)
         self.assertEqual(result['status'], 'REPLAY_UNAVAILABLE')
         self.assertNotIn('samples', result)
         self.assertEqual(json.loads(self.output.read_bytes()), result)
+
+    def test_scheduled_observation_is_saved_before_browser_teardown(self):
+        self.approve()
+
+        def sampled(*args, on_outcome, **kwargs):
+            on_outcome(observed={'samples': [{'at_ms': 1000}]})
+            self.assertTrue(self.output.exists())
+            raise source.PlayerUnavailable('browser cleanup failed')
+
+        with patch.object(analysis, 'observe', side_effect=sampled):
+            result = analysis.run(self.approval, RACE, URL, self.output, stop_marker=self.root/'stop.json')
+        self.assertEqual(result['status'], 'NEEDS_INDEPENDENT_REVIEW')
+        self.assertFalse(result['eligible_for_training'])
+        self.assertEqual(json.loads(self.output.read_bytes()), result)
+
+    def test_scheduler_releases_browser_that_hangs_after_saving_its_receipt(self):
+        self.approve()
+        allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        outcome = {'status': 'NEEDS_INDEPENDENT_REVIEW', 'samples': [{'at_ms': 1000}]}
+        fake = Mock(pid=12345)
+        fake.poll.side_effect = (None, -9)
+        fake.wait.side_effect = (subprocess.TimeoutExpired('fixture', 8), -9)
+        self.output.write_text(json.dumps(outcome))
+        with patch.object(analysis.subprocess, 'Popen', return_value=fake), patch.object(analysis.os, 'killpg') as kill:
+            result = analysis._run_archive_clip(self.approval, allowed, RACE, URL, self.output,
+                                                executable=None, headless=True, stop_marker=self.root/'stop.json')
+        kill.assert_called_once_with(fake.pid, analysis.signal.SIGKILL)
+        self.assertEqual(result, outcome)
 
     def test_real_source_refusal_is_terminal_and_no_samples_are_written(self):
         self.approve()
