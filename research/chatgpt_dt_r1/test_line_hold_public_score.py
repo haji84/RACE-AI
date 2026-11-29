@@ -139,6 +139,41 @@ class LineHoldPublicScoreTests(unittest.TestCase):
                 self.assertEqual(report['result_states']['roster_unverified'], 1)
                 self.assertEqual(report['common_scorable'], 0)
 
+    def test_day_review_with_two_cutoffs_requires_both_provider_observations_after_later_cutoff(self):
+        forecasts, selections, results = fixtures()
+        for displayed_cutoff in (f'{DAY}T12:58:00+09:00', f'{DAY}T13:02:00+09:00'):
+            roster = roster_for(selections)
+            roster['races'][0]['published_cutoff_at'] = displayed_cutoff
+            report = scorer.score(forecasts, selections, day=DAY, results=results, now=NOW, roster=roster,
+                                  allow_distinct_cutoffs=True)
+            self.assertEqual(report['common_scorable'], 1)
+            self.assertEqual(report['cutoff_evidence']['distinct_cutoffs_scored'], 1)
+            early_observation = deepcopy(results)
+            early_observation['races'][0]['comparison']['observed_at'] = max(CUTOFF, displayed_cutoff)
+            rejected = scorer.score(forecasts, selections, day=DAY, results=early_observation, now=NOW,
+                                    roster=roster, allow_distinct_cutoffs=True)
+            self.assertEqual(rejected['result_states']['malformed'], 1)
+            for source_time in (min(CUTOFF, displayed_cutoff), max(CUTOFF, displayed_cutoff)):
+                early = deepcopy(results)
+                early['races'][0]['comparison']['sources'][0]['checked_at'] = source_time
+                rejected = scorer.score(forecasts, selections, day=DAY, results=early, now=NOW, roster=roster,
+                                        allow_distinct_cutoffs=True)
+                self.assertEqual(rejected['result_states']['malformed'], 1)
+                self.assertEqual(rejected['common_scorable'], 0)
+            roster['races'][0]['observed_riders'][-1]['number'] = 7
+            wrong_starter = scorer.score(forecasts, selections, day=DAY, results=results, now=NOW, roster=roster,
+                                         allow_distinct_cutoffs=True)
+            self.assertEqual(wrong_starter['result_states']['roster_unverified'], 1)
+
+    def test_day_review_rejects_a_display_cutoff_from_another_jst_day(self):
+        forecasts, selections, results = fixtures()
+        roster = roster_for(selections)
+        roster['races'][0]['published_cutoff_at'] = '2030-01-14T23:58:00+09:00'
+        report = scorer.score(forecasts, selections, day=DAY, results=results, now=NOW, roster=roster,
+                              allow_distinct_cutoffs=True)
+        self.assertEqual(report['result_states']['malformed'], 1)
+        self.assertEqual(report['common_scorable'], 0)
+
     def test_absent_roster_does_not_change_existing_pending_state(self):
         forecasts, selections, results = fixtures()
         rid = next(iter(forecasts))

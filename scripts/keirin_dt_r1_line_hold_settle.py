@@ -104,7 +104,8 @@ def evaluate(client, producer_run, day, private, *, load_results, now):
     pin, snapshots = load_results()
     result_sha, packet = snapshots['results']
     roster_sha, roster = snapshots['rosters']
-    scored = line_hold_public_score.score(forecasts, selections, day=day, results=packet, roster=roster, now=now())
+    scored = line_hold_public_score.score(forecasts, selections, day=day, results=packet, roster=roster, now=now(),
+                                         allow_distinct_cutoffs=True)
     return dict(scored, schema=SCHEMA, day_jst=day, registered_races=receipt['registered_races'],
         forecast_races=receipt['forecast_races'], producer_run_id=producer_run, model_sha256=receipt['model_sha256'],
         forecast_cipher_sha256=receipt['forecast_cipher_sha256'], forecasts_frozen_at=receipt['forecasts_frozen_at'],

@@ -9,7 +9,7 @@ from scripts.keirin_public_site_results import validate_roster
 
 from . import public_shortlists
 from .pipeline import EXACTA_K, TRIFECTA_K, summarize_predictions
-from .policy import RACE_TIMEZONE, checked_day, clock, digest, validate_forecast
+from .policy import RACE_TIMEZONE, check_race_day, checked_day, clock, digest, validate_forecast
 
 SCHEMA = 'DT_R1_LINE_HOLD_PUBLIC_SCORE_V1'
 SCOPE = 'KDREAMS_NETKEIRIN_POST_CUTOFF_CORROBORATION'
@@ -82,7 +82,7 @@ def _index_roster(roster, day, checked_at):
     return {row['race_id']: row for row in roster['races']}
 
 
-def _result(row, selection, checked_at, roster_row):
+def _result(row, selection, checked_at, roster_row, *, allow_distinct_cutoffs):
     if row is None:
         return 'missing', None
     state = row.get('state')
@@ -92,26 +92,33 @@ def _result(row, selection, checked_at, roster_row):
         return state, None
     if state != 'matched':
         return 'malformed', None
-    if (roster_row is None or clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at']) or
+    if (roster_row is None or
             {rider['number'] for rider in roster_row['observed_riders']} != set(selection['starter_cars'])):
         return 'roster_unverified', None
     try:
+        official_cutoff = clock(selection['cutoff_at'])
+        displayed_cutoff = clock(roster_row['published_cutoff_at'])
+        if official_cutoff != displayed_cutoff:
+            if not allow_distinct_cutoffs:
+                return 'roster_unverified', None
+            check_race_day(roster_row['date'], roster_row['published_cutoff_at'])
+        cutoff = max(official_cutoff, displayed_cutoff)
         comparison = row['comparison']
-        cutoff = clock(selection['cutoff_at'])
         _need(cutoff < clock(comparison['observed_at']) and
               all(cutoff < clock(source['checked_at']) for source in comparison['sources']), 'SOURCE_NOT_POST_CUTOFF')
-        order = confirmed_order(row, selection['cutoff_at'], set(selection['starter_cars']), checked_at)
+        order = confirmed_order(row, cutoff.isoformat(), set(selection['starter_cars']), checked_at)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return 'malformed', None
     return 'matched', order
 
 
-def score(forecasts, selections, *, day, results, now, roster=None):
+def score(forecasts, selections, *, day, results, now, roster=None, allow_distinct_cutoffs=False):
     """Score authenticated forecast inputs on the common distinct-provider result subset.
 
     The caller authenticates the encrypted forecast and pins both public
     documents to the same state commit. This compares the frozen starters and
     cutoff with the published result roster before admitting a corroborated order.
+    Day review may score distinct published cutoffs after both clocks have passed.
     """
     as_of = clock(now.isoformat() if isinstance(now, datetime) else now)
     _need(checked_day(day) <= as_of.astimezone(RACE_TIMEZONE).date(), 'FUTURE_DAY')
@@ -121,14 +128,17 @@ def score(forecasts, selections, *, day, results, now, roster=None):
     states = Counter(dict.fromkeys(_RESULT_STATES, 0))
     shortfalls = {'trifecta': Counter(), 'exacta': Counter()}
     rows = []
-    adaptive_hits = adaptive_scored_points = 0
+    adaptive_hits = adaptive_scored_points = distinct_cutoffs_scored = 0
     for rid, prepared in checked.items():
         selection = selections[rid]
-        state, order = _result(outcomes.get(rid), selection, checked_at, roster_rows.get(rid))
+        roster_row = roster_rows.get(rid)
+        state, order = _result(outcomes.get(rid), selection, checked_at, roster_row,
+                               allow_distinct_cutoffs=allow_distinct_cutoffs)
         states[state] += 1
         rows.append(dict(race_id=rid, result_status=state, top3=order, input_sha256=prepared['input_sha256']))
         if state != 'matched':
             continue
+        distinct_cutoffs_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
         adaptive_hits += int(order in selection['tickets'])
         adaptive_scored_points += len(selection['tickets'])
         for market, sizes in (('trifecta', TRIFECTA_K), ('exacta', EXACTA_K)):
@@ -144,6 +154,8 @@ def score(forecasts, selections, *, day, results, now, roster=None):
         model_id=public_shortlists.MODEL, model_sha256=public_shortlists.MODEL_SHA,
         selection_policy=public_shortlists.POLICY, forecast_races=len(checked), common_scorable=common,
         results_checked_at=checked_at.isoformat() if checked_at is not None else None, result_states=dict(states),
+        cutoff_evidence=dict(same_cutoff_scored=common - distinct_cutoffs_scored,
+                             distinct_cutoffs_scored=distinct_cutoffs_scored),
         trifecta=metrics['trifecta'], exacta=metrics['exacta'],
         fixed_prefix_policy='UP_TO_K_AVAILABLE_OUTCOMES',
         fixed_prefix_shortfalls={market: dict(counts) for market, counts in shortfalls.items()},
