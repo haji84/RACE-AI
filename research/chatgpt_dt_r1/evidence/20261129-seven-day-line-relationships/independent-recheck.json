@@ -1,0 +1,41 @@
+{
+  "checks": {
+    "archive_file_sha256_matched": true,
+    "candidate_file_sha256_matched": true,
+    "dataset_sha256_matched": true,
+    "draft_module_bytes_sha256_matched_git": true,
+    "first_106_feature_names_matched": true,
+    "fixed_and_candidate_model_sha256_matched": true,
+    "may_support_and_hits_matched": true,
+    "preregistered_gate_not_met": true,
+    "proper_scores_paired_deltas_and_ci95_matched_at_absolute_1e_12": true,
+    "q4_base_training_fingerprint_and_support_matched": true,
+    "trial_code_sha256_matched": true
+  },
+  "elapsed_seconds": null,
+  "execution_head": "c5faf597822cc6022d25ce682017e35acdf1bad0",
+  "fixed_106": {
+    "ex1": 522,
+    "ex2": 843,
+    "tri1": 268,
+    "tri2": 433,
+    "tri4": 637,
+    "tri_log_loss": 4.201533991606498
+  },
+  "may_common": 2292,
+  "may_input_held": 0,
+  "may_registered": 2312,
+  "may_result_held": 20,
+  "q4_labeled": 6536,
+  "refit": false,
+  "schema": "DT_R1_ARCHIVE_SEVEN_DAY_ROLE_INDEPENDENT_RECHECK_V1",
+  "seven_day_113": {
+    "ex1": 522,
+    "ex2": 838,
+    "tri1": 269,
+    "tri2": 424,
+    "tri4": 630,
+    "tri_log_loss": 4.2016821429824835
+  },
+  "source_aggregate_sha256": "a27617c7519a01a284be5af027b8bc5bdc7515e4a72c0c1924096f69fee4209d"
+}

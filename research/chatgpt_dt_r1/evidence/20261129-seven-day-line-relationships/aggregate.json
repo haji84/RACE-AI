@@ -1,0 +1,342 @@
+{
+  "archive_history_time_authenticated": false,
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "base_training_fingerprint": "76449c97a4c378d15434d2e36c23d505c77466110df654d75cce9e952c3c8078",
+  "baseline_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "candidate_file_sha256": "629debe470b5710a309b2063f4265c1c527818c9c1c4fd2e641d7a24f45e39f9",
+  "candidate_model_sha256": "ee7701362c01018fcec4d2207bc21c2b912532e39d4b774725253885290ba82c",
+  "code_sha256": "0e3d68bc79ae0b1e4a4a97b82524df64f990888fb83394a1fb9e5bb37a8a1cb7",
+  "cohort": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "disposition": "RETAIN_FIXED_106_NO_CONTINUATION",
+  "draft_code_sha256": {
+    "netkeirin_archive_lineup": "7da8e6fce79894342a75acb86658f058f38c5c3acf3961e5b31d1259d6476747",
+    "rider_line_history": "affa694debdf9800e36c85443fe4188c8c55785416c5e11e7254a22d3156f1d2"
+  },
+  "draft_head": "c3b2e80d0a72ad58a6c2371846d8a671ed796e5b",
+  "duration_fit_seconds": 5.119,
+  "elapsed_seconds": 33.219,
+  "evaluation_support": {
+    "adjacent_races_with_support": 686,
+    "adjacent_rider_row_sample_exposures": 1970,
+    "adjacent_rider_rows_with_support": 1831,
+    "common": 2292,
+    "line_relationship_adjacent_ahead_edge_nonzero_rider_rows": 1781,
+    "line_relationship_adjacent_ahead_edge_varying_races": 680,
+    "line_relationship_adjacent_support_nonzero_rider_rows": 1831,
+    "line_relationship_adjacent_support_varying_races": 684,
+    "line_relationship_role_support_nonzero_rider_rows": 8244,
+    "line_relationship_role_support_varying_races": 1913,
+    "line_relationship_role_top3_lift_nonzero_rider_rows": 1375,
+    "line_relationship_role_top3_lift_varying_races": 946,
+    "line_relationship_role_win_lift_nonzero_rider_rows": 527,
+    "line_relationship_role_win_lift_varying_races": 433,
+    "line_relationship_team_support_nonzero_rider_rows": 2642,
+    "line_relationship_team_support_varying_races": 900,
+    "line_relationship_team_top3_lift_nonzero_rider_rows": 992,
+    "line_relationship_team_top3_lift_varying_races": 388,
+    "registered": 2312,
+    "result_held": 20,
+    "rider_rows": 16296,
+    "rider_rows_with_applicable_line": 14616,
+    "role_races_with_support": 1937,
+    "role_rider_row_sample_exposures": 13175,
+    "role_rider_rows_with_support": 8244,
+    "teammate_races_with_support": 901,
+    "teammate_rider_row_sample_exposures": 3024,
+    "teammate_rider_rows_with_support": 2642,
+    "with_published_order": 2051
+  },
+  "evaluation_window": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "execution_head": "c5faf597822cc6022d25ce682017e35acdf1bad0",
+  "finished_at_jst": "2026-11-29T19:57:02.504226+09:00",
+  "fit_meta": {
+    "cohort": "retrospective_archived_inputs_no_pre_cutoff_attestation",
+    "created_at": "2026-11-29T10:56:53.527049+00:00",
+    "feature_digest_required": true,
+    "feature_mask": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "fit_before_day": "2026-01-01",
+    "input_races": 6536,
+    "iterations": 107,
+    "no_top3_label": 0,
+    "objective": 4.920510896872635,
+    "optimizer_converged": true,
+    "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+    "ridge": 0.01,
+    "training_fingerprint": "0a56630c8dc59a09645889649ce4c48031e5b7f05614755b074435ff039b05d1",
+    "training_first_day": "2025-10-01",
+    "training_last_day": "2025-12-31",
+    "training_races": 6536,
+    "use_pairs": true
+  },
+  "history_half_lap": "BASE_106_ARCHIVED_AVAILABILITY_UNCHANGED",
+  "history_identity": "SQLITE_UNRESOLVED_NAME_TERM_PREFECTURE_HASH",
+  "history_policy": "PREVIOUS_7_JST_DATES_BY_ARCHIVED_EVENT_DAY",
+  "metrics": {
+    "fixed_106": {
+      "hits": {
+        "ex1": 522,
+        "ex2": 843,
+        "tri1": 268,
+        "tri2": 433,
+        "tri4": 637
+      },
+      "n": 2292,
+      "proper": {
+        "ex_brier": 0.8825545800022141,
+        "ex_log_loss": 2.8027958622728706,
+        "tri_brier": 0.960187916610838,
+        "tri_log_loss": 4.201533991606498
+      }
+    },
+    "seven_day_113": {
+      "hits": {
+        "ex1": 522,
+        "ex2": 838,
+        "tri1": 269,
+        "tri2": 424,
+        "tri4": 630
+      },
+      "n": 2292,
+      "proper": {
+        "ex_brier": 0.8825307839037653,
+        "ex_log_loss": 2.8025409909943138,
+        "tri_brier": 0.9601456102335341,
+        "tri_log_loss": 4.2016821429824835
+      }
+    }
+  },
+  "miss_reasons": [
+    "tri_log_loss_non_worse"
+  ],
+  "paired_differences": {
+    "ex1": {
+      "ci95": [
+        -0.0035463356973995273,
+        0.003435358133983077
+      ],
+      "delta": 0.0
+    },
+    "ex2": {
+      "ci95": [
+        -0.007225900476900219,
+        0.0025630620503802413
+      ],
+      "delta": -0.002181500872600349
+    },
+    "ex_brier": {
+      "ci95": [
+        -0.0005335918722813227,
+        0.0004775405926326853
+      ],
+      "delta": -2.3796098449042417e-05
+    },
+    "ex_log_loss": {
+      "ci95": [
+        -0.002732084421079739,
+        0.002268176852797246
+      ],
+      "delta": -0.00025487127855582965
+    },
+    "tri1": {
+      "ci95": [
+        -0.0030800390640429646,
+        0.0043234362868516596
+      ],
+      "delta": 0.0004363001745200698
+    },
+    "tri2": {
+      "ci95": [
+        -0.007870658876429253,
+        -0.0004045643153527537
+      ],
+      "delta": -0.003926701570680628
+    },
+    "tri4": {
+      "ci95": [
+        -0.006905854575702682,
+        0.0008533245390298978
+      ],
+      "delta": -0.0030541012216404886
+    },
+    "tri_brier": {
+      "ci95": [
+        -0.00030083207466431765,
+        0.00021005370241833137
+      ],
+      "delta": -4.2306377303933205e-05
+    },
+    "tri_log_loss": {
+      "ci95": [
+        -0.003084917564819098,
+        0.0035675000650095224
+      ],
+      "delta": 0.00014815137598496334
+    }
+  },
+  "passed": false,
+  "pre_cutoff_authenticated": false,
+  "preregistered_gate": {
+    "ex1_non_worse": true,
+    "tri1_strictly_better": true,
+    "tri_log_loss_non_worse": false
+  },
+  "preregistered_issue_comment": 7244060730,
+  "production_promoted": false,
+  "published_line_order": "RETAINED",
+  "published_text_roles": "MASKED",
+  "schema": "DT_R1_ARCHIVE_SEVEN_DAY_ROLE_RELATIONSHIPS_V1",
+  "started_at_jst": "2026-11-29T19:56:29.285206+09:00",
+  "training_support": {
+    "adjacent_races_with_support": 1996,
+    "adjacent_rider_row_sample_exposures": 5832,
+    "adjacent_rider_rows_with_support": 5422,
+    "labeled": 6536,
+    "line_relationship_adjacent_ahead_edge_nonzero_rider_rows": 5237,
+    "line_relationship_adjacent_ahead_edge_varying_races": 1977,
+    "line_relationship_adjacent_support_nonzero_rider_rows": 5422,
+    "line_relationship_adjacent_support_varying_races": 1991,
+    "line_relationship_role_support_nonzero_rider_rows": 23403,
+    "line_relationship_role_support_varying_races": 5385,
+    "line_relationship_role_top3_lift_nonzero_rider_rows": 4066,
+    "line_relationship_role_top3_lift_varying_races": 2663,
+    "line_relationship_role_win_lift_nonzero_rider_rows": 1633,
+    "line_relationship_role_win_lift_varying_races": 1312,
+    "line_relationship_team_support_nonzero_rider_rows": 8023,
+    "line_relationship_team_support_varying_races": 2658,
+    "line_relationship_team_top3_lift_nonzero_rider_rows": 3166,
+    "line_relationship_team_top3_lift_varying_races": 1190,
+    "registered": 6589,
+    "result_held": 53,
+    "rider_rows": 46516,
+    "rider_rows_with_applicable_line": 42171,
+    "role_races_with_support": 5430,
+    "role_rider_row_sample_exposures": 36509,
+    "role_rider_rows_with_support": 23403,
+    "teammate_races_with_support": 2660,
+    "teammate_rider_row_sample_exposures": 9296,
+    "teammate_rider_rows_with_support": 8023,
+    "with_published_order": 5904
+  },
+  "training_window": [
+    "2025-10-01",
+    "2025-12-31"
+  ]
+}
