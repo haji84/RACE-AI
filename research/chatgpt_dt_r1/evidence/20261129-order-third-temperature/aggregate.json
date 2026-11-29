@@ -1,0 +1,73 @@
+{
+  "code_sha256": "b0748c27201a828949e7a2b456f1df8a2f0be39f7ec260928fd6b1032cdbc5f1",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 19.888,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "evaluation_coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30
+  },
+  "evaluation_scope": "DEVELOPMENT_REUSED_NOT_FINAL_HOLDOUT",
+  "fit": {
+    "inverse_temperature": 1.0244034680272012,
+    "objective_evaluations": 11,
+    "training_conditional_log_loss_after": 1.3986261026314954,
+    "training_conditional_log_loss_before": 1.3987381293336278,
+    "training_races": 2292
+  },
+  "fit_bounds": [
+    0.5,
+    1.5
+  ],
+  "fit_gate_passed": false,
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "history_days": 7,
+  "maximum_exacta_mass_difference": 2.220446049250313e-16,
+  "paired_dev_tri1_delta_ci95": [
+    0.0,
+    0.0
+  ],
+  "preregistered_issue_comment": 7244060730,
+  "production_promoted": false,
+  "schema": "DT_R1_FIXED_106_THIRD_CONDITIONAL_TEMPERATURE_V1",
+  "scores": {
+    "fixed_exacta_first": {
+      "n": 2244,
+      "tri1": 224
+    },
+    "identical_exacta": {
+      "ex1": 511,
+      "n": 2244
+    },
+    "joint_top_triple": {
+      "brier": 0.9640106543198371,
+      "log_loss": 4.253636999197416,
+      "n": 2244,
+      "tri1": 216,
+      "tri2": 389,
+      "tri4": 605
+    },
+    "temperature": {
+      "brier": 0.9639846451137769,
+      "log_loss": 4.2540221395641105,
+      "n": 2244,
+      "tri1": 216,
+      "tri2": 390,
+      "tri4": 603
+    }
+  },
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "training": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "training_coverage": {
+    "common": 2292,
+    "registered": 2312,
+    "result_held": 20
+  }
+}
