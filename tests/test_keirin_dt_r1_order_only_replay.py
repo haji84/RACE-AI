@@ -237,5 +237,6 @@ class OrderOnlyReplayTests(unittest.TestCase):
         entry = next(e for e in manifest['entries'] if e['cipher'])
         entry['cipher'].update(sha256=sha256(raw).hexdigest(), bytes=len(raw),
             plaintext_sha256=fixtures.codec._checked_cipher(raw)['evidence_plaintext_sha256'])
-        with self.assertRaisesRegex(replay.OrderOnlyReplayError, 'FORECAST_CHANGED'):
+        with self.assertRaisesRegex(replay.OrderOnlyReplayError, 'FORECAST_CHANGED') as held:
             self._replay(entry=entry, raw=raw, manifest=manifest)
+        self.assertEqual(held.exception.diagnostic, 'FORECAST_METADATA_CHANGED')
