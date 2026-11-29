@@ -1,7 +1,8 @@
 """Aggregate as-of official input coverage for the Draft #485 research schema."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import timedelta
+from itertools import combinations
 import re
 
 import numpy as np
@@ -39,6 +40,13 @@ _HISTORY_COUNTS = ('numeric_finish_races', 'numeric_finish_rider_rows',
                    'same_venue_timed_finish_exposures')
 _BACK_COUNTS = ('observed_start_exposures', 'back_leader_exposures',
                 'full_last30_races', 'full_last30_rider_rows')
+_LINE_COUNTS = ('audited_races', 'audited_rider_rows', 'line_not_applicable_races', 'unavailable_line_races',
+                'published_line_races', 'published_line_rider_rows', 'same_role_races', 'same_role_rider_rows',
+                'multiple_same_role_races', 'repeated_same_role_rider_rows', 'same_and_other_role_races',
+                'same_and_other_role_rider_rows', 'published_teammate_pairs', 'matched_teammate_races',
+                'matched_teammate_pairs', 'repeated_teammate_pairs', 'published_adjacent_pairs',
+                'matched_directional_adjacent_races', 'matched_directional_adjacent_pairs',
+                'repeated_directional_adjacent_pairs')
 
 
 def _need(ok):
@@ -152,18 +160,87 @@ def _coverage(row, timing_verified):
     return masks, counts
 
 
-def _back_form(row, history_records):
-    """Use the independently bound history packet and keep unobserved starts out of the denominator."""
+def _bound_prior(row, history_records):
     _need(isinstance(history_records, (tuple, list)))
     prior = sorted(history_records, key=lambda race: (race['day'], race['race_id']))
     support = row['history_evidence']['official_support']
     _need(len(prior) == support['history_races'] and digest(prior) == support['history_snapshot_sha256'])
     day, at = checked_day(row['day']), clock(row['context_as_of'])
+    _need(all(day - timedelta(days=LOOKBACK_DAYS) <= checked_day(race['day']) < day and
+              clock(race['result_at']) <= at for race in prior))
+    return prior
+
+
+def _registration_lines(row):
+    if row['lines_applicable'] is False or row['lines_known'] is False:
+        return ()
+    registrations = {rider['car']: rider['official_registration_id'] for rider in row['riders']}
+    groups = row['line_groups']
+    cars = [car for group in groups for car in group]
+    _need(row['lines_applicable'] is True and row['lines_known'] is True and row['line_status'] == 'KNOWN' and
+          groups and all(groups) and len(cars) == len(registrations) and set(cars) == registrations.keys() and
+          len(set(registrations.values())) == len(registrations))
+    return tuple(tuple(registrations[car] for car in group) for group in groups)
+
+
+def _published_roles(groups):
+    return {registration: 'solo' if len(group) == 1 else ('leader', 'second', 'rear')[min(position, 2)]
+            for group in groups for position, registration in enumerate(group)}
+
+
+def _line_history_coverage(row, history_records):
+    """Count official-ID support at this card's clock, using published roles and finishers only."""
+    prior = _bound_prior(row, history_records)
+    counts = dict(audited_races=1, audited_rider_rows=len(row['riders']))
+    groups = _registration_lines(row)
+    if not groups:
+        bucket = 'line_not_applicable_races' if row['lines_applicable'] is False else 'unavailable_line_races'
+        return dict(counts, **{bucket: 1})
+
+    observed_roles, observed_teams, observed_adjacent = defaultdict(Counter), Counter(), Counter()
+    for race in prior:
+        past_groups = _registration_lines(race)
+        if not past_groups:
+            continue
+        riders = {item['car']: item['official_registration_id'] for item in race['riders']}
+        finished = {riders[item['car']] for item in race['result_rows']
+                    if item['status'] == 'FINISHED' and type(item['rank']) is int and
+                    1 <= item['rank'] <= len(riders) and
+                    not any(item.get(flag) for flag in ('incident', 'absence', 'cancelled'))}
+        for registration, role in _published_roles(past_groups).items():
+            if registration in finished:
+                observed_roles[registration][role] += 1
+        for group in past_groups:
+            observed_teams.update(frozenset(pair) for pair in combinations(group, 2) if finished.issuperset(pair))
+            observed_adjacent.update(pair for pair in zip(group, group[1:]) if finished.issuperset(pair))
+
+    roles = _published_roles(groups)
+    matched_roles = {registration for registration, role in roles.items()
+                     if role in observed_roles.get(registration, ())}
+    role_contrasts = sum(len(observed_roles[registration]) > 1 for registration in matched_roles)
+    teams = {frozenset(pair) for group in groups for pair in combinations(group, 2)}
+    adjacent = {pair for group in groups for pair in zip(group, group[1:])}
+    matched_teams, matched_adjacent = teams & observed_teams.keys(), adjacent & observed_adjacent.keys()
+    return dict(counts, published_line_races=1, published_line_rider_rows=len(roles),
+                same_role_races=int(bool(matched_roles)), same_role_rider_rows=len(matched_roles),
+                multiple_same_role_races=int(len(matched_roles) > 1),
+                repeated_same_role_rider_rows=sum(observed_roles[rider][roles[rider]] > 1 for rider in matched_roles),
+                same_and_other_role_races=int(role_contrasts > 0), same_and_other_role_rider_rows=role_contrasts,
+                published_teammate_pairs=len(teams), matched_teammate_races=int(bool(matched_teams)),
+                matched_teammate_pairs=len(matched_teams),
+                repeated_teammate_pairs=sum(observed_teams[pair] > 1 for pair in matched_teams),
+                published_adjacent_pairs=len(adjacent),
+                matched_directional_adjacent_races=int(bool(matched_adjacent)),
+                matched_directional_adjacent_pairs=len(matched_adjacent),
+                repeated_directional_adjacent_pairs=sum(observed_adjacent[pair] > 1 for pair in matched_adjacent))
+
+
+def _back_form(row, history_records):
+    """Use the independently bound history packet and keep unobserved starts out of the denominator."""
+    prior = _bound_prior(row, history_records)
     target_ids = {rider['official_registration_id'] for rider in row['riders']}
     observations = {registration: [] for registration in target_ids}
     for race in prior:
-        _need(day - timedelta(days=LOOKBACK_DAYS) <= checked_day(race['day']) < day and
-              clock(race['result_at']) <= at)
         leader = race['official_back_leader_car']
         if leader is None:
             continue
@@ -217,8 +294,9 @@ class OfficialTacticsInputAudit:
         self._columns = {name: Counter(dict.fromkeys(_STATS, 0)) for name in COLUMNS}
         self._history = Counter(dict.fromkeys(_HISTORY_COUNTS, 0))
         self._back = Counter(dict.fromkeys(_BACK_COUNTS, 0))
+        self._lines = Counter(dict.fromkeys(_LINE_COUNTS, 0))
 
-    def add(self, row, *, timing_verified=False, back_history_records=None):
+    def add(self, row, *, timing_verified=False, back_history_records=None, line_history_records=None):
         """Add one replay built from independently admitted source material.
 
         Only the trusted caller can attest that it used the opt-in official
@@ -233,6 +311,7 @@ class OfficialTacticsInputAudit:
             if self._include_back:
                 back_masks, back = _back_coverage(row, back_history_records)
                 masks.update(back_masks)
+            lines = {} if line_history_records is None else _line_history_coverage(row, line_history_records)
         except (KeyError, ValueError, TypeError, AttributeError, IndexError):
             raise ValueError('DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_INVALID') from None
         self._seen.add(rid)
@@ -241,6 +320,7 @@ class OfficialTacticsInputAudit:
                             timed_projection_rider_rows=n if timing_verified else 0)
         self._history.update(history)
         self._back.update(back)
+        self._lines.update(lines)
         for name, (support, zero) in masks.items():
             missing = ~support
             self._columns[name].update(
@@ -272,4 +352,7 @@ class OfficialTacticsInputAudit:
         if self._include_back:
             result.update(schema='DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_V2', back_history_policy=BACK_POLICY,
                           back_history_coverage=dict(self._back))
+        if self._lines['audited_races']:
+            result['line_history_coverage'] = dict(self._lines,
+                scope='PUBLISHED_LINE_AND_OFFICIAL_FINISH_WITHIN_SEVEN_PRIOR_JST_DAYS')
         return result
