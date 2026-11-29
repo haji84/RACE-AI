@@ -605,7 +605,7 @@ class FutureSettlementTests(unittest.TestCase):
             with (
                 patch.object(settle.batch_retention, 'read_retained_forecasts', return_value=additional),
                 patch.object(settle.records, 'replay_registry', side_effect=lambda payload: payload),
-                patch.object(settle.records, 'RecordStore', side_effect=lambda _, __, *, index_commit:
+                patch.object(settle.records, 'RecordStore', side_effect=lambda _, __, *, index_commit, reuse_owner_key:
                              {old.head: old, later.head: later}[index_commit]),
                 patch.object(settle.archive, 'read_blob_bytes', return_value=b'later'),
                 patch.object(settle.archive, 'prefetch_pinned_blobs', side_effect=prefetch),
