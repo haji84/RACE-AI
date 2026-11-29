@@ -10,10 +10,12 @@ import json
 import math
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
-from race_ai.keirin_note_view import _create, _private_root
+from race_ai.keirin_note_view import _private_root
 from scripts import keirin_video_sources as source
+from scripts.keirin_winticket_archive import REFUSALS, publish_source_stop, source_is_stopped
 
 
 SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
@@ -22,9 +24,15 @@ MAX_SAMPLES = 16
 PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
 LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
 TAKEO_SAMPLE = '202611258401'
+HTTP_REFUSAL_REASONS = {f'source HTTP {code}' for code in REFUSALS}
 
 
-def _sample(page, video, url, duration, refused, cars):
+def _check_source_stop(marker):
+    if marker is not None and source_is_stopped(marker):
+        raise source.AccessDenied('shared WINTICKET source stop')
+
+
+def _sample(page, video, url, duration, refused, cars, stop_marker=None):
     from PIL import Image
     import numpy as np
 
@@ -41,6 +49,7 @@ def _sample(page, video, url, duration, refused, cars):
     previous = None
     numbers, takeo_frames = [], []
     for clock in clocks:
+        _check_source_stop(stop_marker)
         actual = video.evaluate(source.OBSERVE_RENDERED_REPLAY, clock)
         if refused:
             raise source.AccessDenied(f'source HTTP {refused[0]}')
@@ -53,6 +62,7 @@ def _sample(page, video, url, duration, refused, cars):
             raise source.AccessDenied(f'source HTTP {refused[0]}')
         if video.evaluate(PROTECTED):
             raise source.AccessDenied('protected player')
+        _check_source_stop(stop_marker)
         if page.url != url or not video.evaluate(LIVE):
             raise source.PlayerUnavailable('ordinary replay changed during inspection')
         after = video.evaluate('v => v.currentTime')
@@ -75,20 +85,28 @@ def _sample(page, video, url, duration, refused, cars):
     return result
 
 
-def observe(key, url, *, executable=None, cars=()):
+def observe(key, url, *, executable=None, cars=(), headless=False, stop_marker=None):
     from playwright.sync_api import Error, TimeoutError, sync_playwright
 
     refused = []
     try:
+        _check_source_stop(stop_marker)
         with sync_playwright() as api:
-            browser = api.chromium.launch(executable_path=executable, headless=False, chromium_sandbox=True)
+            browser = api.chromium.launch(executable_path=executable, headless=headless, chromium_sandbox=True)
             try:
                 context = browser.new_context(
                     locale='ja-JP', timezone_id='Asia/Tokyo', viewport={'width': 1360, 'height': 860},
                     service_workers='block', accept_downloads=False,
                 )
-                # Routing disables Chromium's HTTP cache. Requests continue without mutation.
-                context.route('**/*', lambda route: route.continue_())
+
+                # Routing disables Chromium's HTTP cache and stops new requests on a shared source refusal.
+                def route_request(route):
+                    if stop_marker is not None and source_is_stopped(stop_marker):
+                        route.abort()
+                    else:
+                        route.continue_()
+
+                context.route('**/*', route_request)
                 page = context.new_page()
                 page.add_init_script(
                     "document.addEventListener('encrypted', () => { window.__raceEncrypted = true; }, true);")
@@ -97,7 +115,7 @@ def observe(key, url, *, executable=None, cars=()):
                 duration = video.evaluate('v => v.duration')
                 if not 1 < duration <= MAX_SECONDS:
                     raise source.PlayerUnavailable('visible replay exceeds the supported inspection duration')
-                return _sample(page, video, url, duration, refused, cars)
+                return _sample(page, video, url, duration, refused, cars, stop_marker)
             finally:
                 browser.close()
     except TimeoutError as exc:
@@ -119,6 +137,7 @@ def observe(key, url, *, executable=None, cars=()):
     finally:
         if refused:
             raise source.AccessDenied(f'source HTTP {refused[0]}')
+        _check_source_stop(stop_marker)
 
 
 def _approved_replay(approval, race, url):
@@ -132,7 +151,7 @@ def _approved_replay(approval, race, url):
     return key, link
 
 
-def run(approval_path, race, url, output, *, executable=None, cars=()):
+def run(approval_path, race, url, output, *, executable=None, cars=(), headless=False, stop_marker=None):
     approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
     key, link = _approved_replay(approval, race, url)
     if cars and (key != TAKEO_SAMPLE or tuple(cars) != (1, 2, 3, 4, 5, 6)):
@@ -147,23 +166,34 @@ def run(approval_path, race, url, output, *, executable=None, cars=()):
     result = dict(
         schema=SCHEMA, race_id=race, source_ref=link, decision_sha256=approval.decision_sha256,
         rights_sha256=approval.rights_sha256, permission_basis=approval.permission_basis,
-        source_media_saved=False, eligible_for_training=False,
+        source_media_saved=False, eligible_for_training=False, started_at_utc=datetime.now(timezone.utc).isoformat(),
     )
     try:
-        observed = observe(key, link, executable=executable, cars=cars)
+        observed = observe(key, link, executable=executable, cars=cars, headless=headless, stop_marker=stop_marker)
     except source.AccessDenied as exc:
         result.update(status='SOURCE_REFUSED', reason=str(exc))
+        if stop_marker is not None and result['reason'] in HTTP_REFUSAL_REASONS:
+            publish_source_stop(stop_marker, dict(result, observed_at_utc=datetime.now(timezone.utc).isoformat()))
     except source.PlayerUnavailable as exc:
         result.update(status='REPLAY_UNAVAILABLE', reason=str(exc))
     else:
         result.update(status='NEEDS_INDEPENDENT_REVIEW', **observed)
     result['observed_at_utc'] = datetime.now(timezone.utc).isoformat()
     raw = (json.dumps(result, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
-    _create(output, raw)
+    with NamedTemporaryFile(dir=output.parent, prefix='.replay-', delete=False) as saved:
+        temporary = Path(saved.name)
+        try:
+            saved.write(raw)
+            saved.flush()
+            os.fsync(saved.fileno())
+            os.link(temporary, output)
+        finally:
+            temporary.unlink(missing_ok=True)
     return result
 
 
-def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None):
+def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
+              headless=False, stop_marker=None, archive_queue=False):
     """Advance an existing dated race queue with private, resumable receipts."""
     if type(limit) is not int or limit < 1:
         raise ValueError('a positive replay attempt limit is required')
@@ -175,6 +205,8 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None):
         for line in lines:
             if line.strip():
                 row = json.loads(line)
+                if archive_queue and (row.get('status') != 'RESULT_URL_LINKED' or row.get('calendar_race') is not True):
+                    raise ValueError('replay queue entry has no verified archive link')
                 race, url = row['race_id'], row['race_detail_url']
                 _, link = _approved_replay(approval, race, url)
                 if entries.setdefault(race, link) != link:
@@ -182,12 +214,13 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None):
     lock_fd = os.open(output_dir / '.replay-analysis.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _advance_queue(approval_path, approval, sorted(entries.items()), output_dir, limit, executable)
+        return _advance_queue(approval_path, approval, sorted(entries.items()), output_dir, limit,
+                              executable, headless, stop_marker)
 
 
-def _advance_queue(approval_path, approval, entries, output_dir, limit, executable):
+def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker):
     report = dict(queued=len(entries), attempted=0, analyzed=0, unavailable=0, source_refused=0,
-                  already_processed=0, status='IN_PROGRESS')
+                  already_processed=0, status='IN_PROGRESS', races=[])
     pending = []
     for race, link in entries:
         output = output_dir / (race + '.json')
@@ -209,8 +242,15 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
         report['status'] = 'SOURCE_REFUSED'
     else:
         for race, link, output in pending[:limit]:
-            result = run(approval_path, race, link, output, executable=executable)
+            if stop_marker is not None and source_is_stopped(stop_marker):
+                report['status'] = 'SOURCE_REFUSED'
+                report['source_refused'] += 1
+                break
+            result = run(approval_path, race, link, output, executable=executable,
+                         headless=headless, stop_marker=stop_marker)
             report['attempted'] += 1
+            report['races'].append(dict(race_id=race, status=result['status'],
+                                        numeric_samples=len(result.get('samples', ()))))
             if result['status'] == 'SOURCE_REFUSED':
                 report['status'] = 'SOURCE_REFUSED'
                 report['source_refused'] += 1
@@ -220,9 +260,29 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
             else:
                 report['unavailable'] += 1
     report['remaining'] = len(pending) - report['attempted']
-    if not report['remaining'] and report['status'] != 'SOURCE_REFUSED':
+    if stop_marker is not None and source_is_stopped(stop_marker):
+        report['status'] = 'SOURCE_REFUSED'
+        report['source_refused'] = max(1, report['source_refused'])
+    elif not report['remaining'] and report['status'] != 'SOURCE_REFUSED':
         report['status'] = 'QUEUE_INSPECTION_FINISHED'
     return report
+
+
+def run_archive_queue(approval_path, state, *, limit=1, executable=None, headless=True):
+    """Use the existing producer's atomically published dated links."""
+    if type(limit) is not int or limit < 1:
+        raise ValueError('a positive replay attempt limit is required')
+    state = _private_root(Path(state))
+    queue = state / 'replay-queue.jsonl'
+    marker = state / 'observed-results' / 'source-stop.json'
+    if source_is_stopped(marker):
+        return dict(status='SOURCE_REFUSED', attempted=0)
+    if queue.is_symlink():
+        raise ValueError('archive replay queue may not be a symbolic link')
+    if not queue.exists():
+        return dict(status='WAITING_FOR_REPLAY_LINKS', attempted=0)
+    return run_queue(approval_path, queue, state / 'replay-analysis', limit=limit,
+                     executable=executable, headless=headless, stop_marker=marker, archive_queue=True)
 
 
 def main():
@@ -231,25 +291,34 @@ def main():
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--race-id')
     selection.add_argument('--queue', type=Path, help='Existing JSONL queue of dated WINTICKET result pages')
+    selection.add_argument('--archive-state', type=Path, help='Follow the archive queue and keep private replay receipts beside it')
     parser.add_argument('--source-url')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--output-directory', type=Path, help='Private directory of per-race queue receipts')
     parser.add_argument('--limit', type=int, default=1, help='Maximum queued races to inspect in this invocation')
     parser.add_argument('--browser', help='Existing isolated Chromium or Chrome executable')
+    parser.add_argument('--headless', action='store_true', help='Use the ordinary player without opening a browser window')
     parser.add_argument('--cars', nargs='+', type=int, default=[],
                         help='Only the independently reviewed Takeo 1R replay has calibrated bib candidates.')
     args = parser.parse_args()
+    if args.archive_state is not None:
+        if args.output_directory or args.source_url or args.output or args.cars:
+            parser.error('--archive-state uses its own verified queue and private replay receipt directory')
+        report = run_archive_queue(args.source_approval, args.archive_state, limit=args.limit,
+                                   executable=args.browser)
+        print(json.dumps(report))
+        return 2 if report['status'] == 'SOURCE_REFUSED' else 0
     if args.queue is not None:
         if not args.output_directory or args.source_url or args.output or args.cars:
             parser.error('--queue requires --output-directory and uses only queue race URLs')
         report = run_queue(args.source_approval, args.queue, args.output_directory,
-                           limit=args.limit, executable=args.browser)
+                           limit=args.limit, executable=args.browser, headless=args.headless)
         print(json.dumps(report))
         return 2 if report['status'] == 'SOURCE_REFUSED' else 0
     if not args.source_url or not args.output or args.output_directory or args.limit != 1:
         parser.error('--race-id requires --source-url and --output')
     result = run(args.source_approval, args.race_id, args.source_url, args.output,
-                 executable=args.browser, cars=args.cars)
+                 executable=args.browser, cars=args.cars, headless=args.headless)
     print(json.dumps({key: result[key] for key in ('race_id', 'status', 'source_media_saved', 'eligible_for_training')}
                      | {'sample_count': len(result.get('samples', ())), 'reason': result.get('reason')}))
     return 0 if result['status'] == 'NEEDS_INDEPENDENT_REVIEW' else 2

@@ -18,6 +18,7 @@ from race_ai.keirin_note_view import _create, _private_root
 from scripts.keirin_capture_public_two_sources import SourceCaptureError
 from scripts.keirin_video_replay_analysis import _approved_replay
 from scripts.keirin_video_sources import PlayerUnavailable, check_title, load_source_approval
+from scripts.keirin_winticket_archive import REFUSALS, publish_source_stop, source_is_stopped
 
 
 HEADERS = ('着', '車', '選手名', '着差', '上り', '決', 'SB')
@@ -138,7 +139,7 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
     lock_fd = os.open(state / '.results.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if stop.exists() or stop.is_symlink():
+        if source_is_stopped(stop):
             return dict(queued=len(races), attempted=0, status='SOURCE_REFUSED')
         for race, url in sorted(races.items()):
             path = state / (race + '.json')
@@ -153,6 +154,8 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
                 break
             if stats['attempted']:
                 pause(1)
+            if source_is_stopped(stop):
+                break
             stats['attempted'] += 1
             row = dict(schema=SCHEMA, race_id=race, source_url=url, decision_sha256=approval.decision_sha256,
                        observed_at=datetime.now(timezone.utc).isoformat())
@@ -161,12 +164,12 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
                 raw = fetched[0] if isinstance(fetched, tuple) else fetched
                 row.update(parse_result(raw, race, url), status='RESULT_OBSERVED')
             except SourceCaptureError as exc:
-                status = 'SOURCE_REFUSED' if exc.http_status in (401, 403, 407, 429, 451) else 'RESULT_NEEDS_REVIEW'
+                status = 'SOURCE_REFUSED' if exc.http_status in REFUSALS else 'RESULT_NEEDS_REVIEW'
                 row.update(status=status, http_status=exc.http_status, reason=str(exc))
             except (ValueError, PlayerUnavailable) as exc:
                 row.update(status='RESULT_NEEDS_REVIEW', reason=str(exc))
             if row['status'] == 'SOURCE_REFUSED':
-                _save(stop, row)
+                publish_source_stop(stop, row)
             if path.exists():
                 previous = path.read_bytes()
                 attempts = _private_root(state / 'attempts')
@@ -183,5 +186,5 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
             stats[row['status']] += 1
             if row['status'] == 'SOURCE_REFUSED':
                 break
-    return dict(queued=len(races), status='SOURCE_REFUSED' if stats['SOURCE_REFUSED'] else 'RESULT_QUEUE_CHECKED',
+    return dict(queued=len(races), status='SOURCE_REFUSED' if source_is_stopped(stop) else 'RESULT_QUEUE_CHECKED',
                 **stats)

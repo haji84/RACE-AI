@@ -1,6 +1,11 @@
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from scripts.keirin_winticket_result import parse_result
+from scripts.keirin_capture_public_two_sources import SourceCaptureError
+from scripts.keirin_winticket_result import parse_result, run_results
 
 
 RACE = '20240101-24-01'
@@ -56,3 +61,62 @@ class WinticketResultTest(TestCase):
         self.assertIsNone(third['finish_rank'])
         self.assertIsNone(third['marks'])
         self.assertIsNone(received['recorded_b'])
+
+
+class WinticketResultStopTest(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        rights = root / 'rights.txt'
+        rights.write_bytes(b'fictional offline receipt')
+        self.approval = root / 'approval.json'
+        self.approval.write_text(json.dumps({
+            'source_host': 'www.winticket.jp',
+            'reviewer': 'fixture',
+            'permission_basis': 'owner_attestation',
+            'rights_ref': rights.name,
+            'rights_sha256': sha256(rights.read_bytes()).hexdigest(),
+            'first_race_date': '2024-01-01',
+            'last_race_date': '2024-01-01',
+            'will_write_source_media': False,
+            'allowed_uses': ['ordinary_playback_analysis', 'history_analysis', 'private_model_training'],
+        }))
+        self.state = root / 'observed-results'
+        self.state.mkdir(mode=0o700)
+        self.stop = self.state / 'source-stop.json'
+        self.queue = root / 'queue.jsonl'
+        self.queue.write_text(''.join(
+            json.dumps({'race_id': race, 'race_detail_url': url,
+                        'status': 'RESULT_URL_LINKED', 'calendar_race': True}) + '\n'
+            for race, url in ((RACE, URL), (RACE[:-1] + '2', URL[:-1] + '2'))
+        ))
+
+    def test_shared_stop_during_pause_preserves_completed_result(self):
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return detail()
+
+        def refuse_from_replay(_):
+            self.stop.write_bytes(b'original replay refusal\n')
+
+        report = run_results(self.approval, self.queue, self.state, fetch=fetch, limit=2, pause=refuse_from_replay)
+        self.assertEqual(calls, [URL])
+        self.assertEqual(report['status'], 'SOURCE_REFUSED')
+        self.assertEqual(report['attempted'], 1)
+        self.assertEqual(report['RESULT_OBSERVED'], 1)
+        self.assertTrue((self.state / (RACE + '.json')).exists())
+        self.assertEqual(self.stop.read_bytes(), b'original replay refusal\n')
+
+    def test_concurrent_provider_denial_preserves_both_evidence_records(self):
+        def fetch(_):
+            self.stop.write_bytes(b'original replay refusal\n')
+            raise SourceCaptureError('fixture denial', http_status=429)
+
+        report = run_results(self.approval, self.queue, self.state, fetch=fetch, limit=2)
+        self.assertEqual(report['status'], 'SOURCE_REFUSED')
+        self.assertEqual(report['attempted'], 1)
+        self.assertEqual(self.stop.read_bytes(), b'original replay refusal\n')
+        self.assertEqual(json.loads((self.state / (RACE + '.json')).read_bytes())['http_status'], 429)

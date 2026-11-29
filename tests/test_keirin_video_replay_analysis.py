@@ -167,3 +167,59 @@ class ReplayAnalysisTest(unittest.TestCase):
             resumed = analysis.run_queue(self.approval, queue, self.root, limit=3)
         self.assertEqual(resumed['status'], 'SOURCE_REFUSED')
         blocked.assert_not_called()
+
+    def test_archive_worker_follows_new_published_links_and_keeps_receipts(self):
+        self.approve()
+        blank = analysis.run_archive_queue(self.approval, self.root, limit=2)
+        self.assertEqual(blank, {'status': 'WAITING_FOR_REPLAY_LINKS', 'attempted': 0})
+        queue = self.root / 'replay-queue.jsonl'
+        first = dict(race_id=RACE, race_detail_url=URL, status='RESULT_URL_LINKED', calendar_race=True)
+        second = dict(first, race_id='20240101-73-02', race_detail_url=URL[:-1] + '2')
+        queue.write_text(json.dumps(first) + '\n')
+
+        def add_result_link(*args, **kwargs):
+            pending = queue.with_suffix('.new')
+            pending.write_text('\n'.join(json.dumps(row) for row in (first, second)) + '\n')
+            pending.replace(queue)
+            return {'samples': [{'at_ms': 1000}]}
+
+        with patch.object(analysis, 'observe', side_effect=add_result_link) as observed:
+            initial = analysis.run_archive_queue(self.approval, self.root, limit=2)
+            resumed = analysis.run_archive_queue(self.approval, self.root, limit=2)
+        self.assertEqual(initial['races'][0]['race_id'], RACE)
+        self.assertEqual(resumed['already_processed'], 1)
+        self.assertEqual(resumed['races'][0]['race_id'], second['race_id'])
+        self.assertTrue(all(call.kwargs['headless'] for call in observed.call_args_list))
+        saved = self.root / 'replay-analysis' / (RACE + '.json')
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(json.loads(saved.read_bytes())['eligible_for_training'])
+
+    def test_archive_worker_refuses_links_other_than_confirmed_calendar_matches(self):
+        self.approve()
+        (self.root / 'replay-queue.jsonl').write_text(json.dumps({
+            'race_id': RACE, 'race_detail_url': URL, 'status': 'WINTICKET_ONLY_UNVERIFIED', 'calendar_race': False,
+        }) + '\n')
+        with patch.object(analysis, 'observe') as observe, self.assertRaisesRegex(ValueError, 'verified archive link'):
+            analysis.run_archive_queue(self.approval, self.root)
+        observe.assert_not_called()
+
+    def test_archive_worker_shares_http_refusal_and_keeps_protected_content_in_review_lane(self):
+        self.approve()
+        for directory, reason, shared in (('rate-limit', 'source HTTP 429', True),
+                                          ('protected', 'protected player', False)):
+            with self.subTest(reason=reason):
+                private = self.root / directory
+                private.mkdir(mode=0o700)
+                stop = private / 'observed-results' / 'source-stop.json'
+                (private / 'replay-queue.jsonl').write_text(json.dumps({
+                    'race_id': RACE, 'race_detail_url': URL, 'status': 'RESULT_URL_LINKED', 'calendar_race': True,
+                }) + '\n')
+                with patch.object(analysis, 'observe', side_effect=source.AccessDenied(reason)) as observe:
+                    refused = analysis.run_archive_queue(self.approval, private, limit=2)
+                    repeated = analysis.run_archive_queue(self.approval, private, limit=2)
+                self.assertEqual(refused['status'], 'SOURCE_REFUSED')
+                self.assertEqual(repeated['status'], 'SOURCE_REFUSED')
+                self.assertEqual(stop.exists(), shared)
+                if shared:
+                    self.assertEqual(json.loads(stop.read_bytes())['reason'], reason)
+                observe.assert_called_once()

@@ -23,11 +23,11 @@ from bs4 import BeautifulSoup
 
 from race_ai.keirin_note_view import _private_root
 from scripts.keirin_capture_public_two_sources import SourceCaptureError, fetch_once
-from scripts.keirin_video_sources import WINTICKET_DETAIL, WINTICKET_HOST, load_source_approval, target
+from scripts.keirin_video_sources import WINTICKET_DETAIL, WINTICKET_HOST, WINTICKET_HTTP_REFUSALS, load_source_approval, target
 
 BASE = f'https://{WINTICKET_HOST}'
 SCHEMA = 'KEIRIN_WINTICKET_DATED_LINKS_V1'
-REFUSALS = (401, 403, 407, 429, 451)
+REFUSALS = WINTICKET_HTTP_REFUSALS
 EMPTY_NOTICE = re.compile(r'(?:(?:本日|この日)の)?(?:競輪)?開催(?:は|が)?(?:ありません|ございません)[。.]?')
 
 
@@ -220,7 +220,7 @@ def _reuse(folder, approval):
     return records
 
 
-def _atomic(path, rows):
+def _atomic(path, rows, *, replace=True):
     with NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf-8') as out:
         temp = Path(out.name)
         try:
@@ -228,9 +228,25 @@ def _atomic(path, rows):
                 out.write(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n')
             out.flush()
             os.fsync(out.fileno())
-            os.replace(temp, path)
+            if replace:
+                os.replace(temp, path)
+            else:
+                os.link(temp, path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def source_is_stopped(path):
+    return path.exists() or path.is_symlink()
+
+
+def publish_source_stop(path, row):
+    """Publish the first explicit source refusal across archive workers."""
+    _private_root(path.parent)
+    try:
+        _atomic(path, [row], replace=False)
+    except FileExistsError:
+        pass
 
 
 def _reconcile(days, calendar, witnesses):
@@ -264,6 +280,7 @@ def run_archive(approval_path, calendar_path, state_dir, first, last, *, limit_d
         raise ValueError('dated archive range exceeds the calendar-wide analysis approval')
     state = _private_root(state_dir)
     checkpoints = _private_root(state / 'days')
+    stop = state / 'observed-results' / 'source-stop.json'
     calendar_bytes = Path(calendar_path).read_bytes()
     calendar = _calendar(calendar_bytes, first, last)
     days = [first + timedelta(days=i) for i in range((last-first).days + 1)]
@@ -271,13 +288,15 @@ def run_archive(approval_path, calendar_path, state_dir, first, last, *, limit_d
     with os.fdopen(os.open(state / '.date-inventory.lock', flags, 0o600), 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         witnesses = _reuse(checkpoints, approval)
-        refused = any(r['status'] == 'SOURCE_REFUSED' for r in witnesses.values())
+        prior_refusal = next((r for r in witnesses.values() if r['status'] == 'SOURCE_REFUSED'), None)
+        if prior_refusal is not None and not source_is_stopped(stop):
+            publish_source_stop(stop, prior_refusal)
         source_calls = 0
         pending = [day for day in (reversed(days) if newest_first else days) if day not in witnesses]
         if retry_unresolved:
             pending.extend(day for day in days if witnesses.get(day, {}).get('status') == 'DATE_UNRESOLVED')
         for day in pending:
-            if refused or source_calls >= limit_days:
+            if source_is_stopped(stop) or source_calls >= limit_days:
                 break
             if source_calls:
                 pause(1)
@@ -293,11 +312,14 @@ def run_archive(approval_path, calendar_path, state_dir, first, last, *, limit_d
                 except FileExistsError:
                     if preserved.is_symlink() or preserved.read_bytes() != prior:
                         raise ValueError('conflicting archived date attempt') from None
+            if source_is_stopped(stop):
+                break
             record = _witness(day, approval, fetch)
+            if record['status'] == 'SOURCE_REFUSED':
+                publish_source_stop(stop, record)
             _atomic(path, [record])
             witnesses[day] = record
             source_calls += 1
-            refused = record['status'] == 'SOURCE_REFUSED'
         counts = Counter()
         queue = []
 
@@ -317,7 +339,7 @@ def run_archive(approval_path, calendar_path, state_dir, first, last, *, limit_d
             dates_with_verified_board_but_no_calendar=sum(not calendar[day] and
                 witnesses.get(day, {}).get('status') == 'VERIFIED_BOARD' for day in days),
         )
-        status = ('SOURCE_REFUSED' if refused else
+        status = ('SOURCE_REFUSED' if source_is_stopped(stop) else
                   'PENDING_DATES' if date_counts['DATE_NOT_CHECKED'] else
                   'DATES_UNRESOLVED' if date_counts['DATE_UNRESOLVED'] else 'DATED_INVENTORY_FINISHED')
         report = dict(schema=SCHEMA, status=status, first=first.isoformat(), last=last.isoformat(),
@@ -360,7 +382,7 @@ def main():
     def scan(fetch):
         result_dir = args.state_dir / 'observed-results'
         stop = result_dir / 'source-stop.json'
-        if stop.exists() or stop.is_symlink():
+        if source_is_stopped(stop):
             return dict(status='SOURCE_REFUSED', source_calls=0)
         report = run_archive(args.source_approval, args.calendar, args.state_dir,
                              args.start, args.end, limit_days=args.limit_days, fetch=fetch,

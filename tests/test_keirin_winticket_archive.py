@@ -113,9 +113,48 @@ class WinticketArchiveTests(unittest.TestCase):
         stats = self.run_archive(refused, limit_days=2)
         self.assertEqual(stats['status'], 'SOURCE_REFUSED')
         self.assertEqual(len(calls), 1)
+        witness = self.state / 'days' / '2024-01-01.json'
+        marker = self.state / 'observed-results' / 'source-stop.json'
+        self.assertEqual(marker.read_bytes(), witness.read_bytes())
         stats = self.run_archive(lambda url: self.fail(f'request after refusal {url}'))
         self.assertEqual(stats['status'], 'SOURCE_REFUSED')
         self.assertEqual(stats['source_calls'], 0)
+
+    def test_replay_refusal_during_date_pause_blocks_the_next_page(self):
+        self.state.mkdir(mode=0o700)
+        marker = self.state / 'observed-results' / 'source-stop.json'
+        marker.parent.mkdir(parents=True, mode=0o700)
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return board(DAY, [(RESULT + '1', '1R')])
+
+        def refuse_from_replay(_):
+            marker.write_bytes(b'original replay refusal\n')
+
+        stats = self.run_archive(fetch, limit_days=2, pause=refuse_from_replay)
+        self.assertEqual(calls, [archive.board_url(DAY)])
+        self.assertEqual(stats['source_calls'], 1)
+        self.assertEqual(stats['status'], 'SOURCE_REFUSED')
+        self.assertEqual(stats['date_counts'], {'VERIFIED_BOARD': 1, 'DATE_NOT_CHECKED': 1})
+        self.assertEqual(marker.read_bytes(), b'original replay refusal\n')
+        self.assertEqual(len(read_rows(self.state / 'replay-queue.jsonl')), 1)
+
+    def test_shared_refusal_during_the_final_date_fetch_holds_the_result_phase(self):
+        self.state.mkdir(mode=0o700)
+        marker = self.state / 'observed-results' / 'source-stop.json'
+        marker.parent.mkdir(parents=True, mode=0o700)
+
+        def fetch(_):
+            marker.write_bytes(b'original replay refusal\n')
+            return board(DAY, [(RESULT + '1', '1R')])
+
+        report = self.run_archive(fetch)
+        self.assertEqual(report['source_calls'], 1)
+        self.assertEqual(report['status'], 'SOURCE_REFUSED')
+        self.assertEqual(read_rows(self.state / 'summary.json'), [report])
+        self.assertEqual(marker.read_bytes(), b'original replay refusal\n')
 
     def test_outside_approval_never_calls_source(self):
         with self.assertRaisesRegex(ValueError, 'approval'):

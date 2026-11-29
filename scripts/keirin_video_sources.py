@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 HOST = 'keirin.kdreams.jp'
 WINTICKET_HOST = 'www.winticket.jp'
 WINTICKET_VENUES = {'84': ('takeo', '武雄')}
+WINTICKET_HTTP_REFUSALS = (401, 403, 407, 429, 451)
 WINTICKET_PERMISSION_BASES = ('owner_attestation', 'provider_document')
 KOMATSUSHIMA_REPLAY_RACE = '20261126-73-01'
 KOMATSUSHIMA_REPLAY_KEY = KOMATSUSHIMA_REPLAY_RACE.replace('-', '')
@@ -229,7 +230,9 @@ def open_player(page, key, url, *, analysis_only=False):
         raise PlayerUnavailable('no source response')
     winticket = expected.netloc == WINTICKET_HOST
     exact = winticket and key == KOMATSUSHIMA_REPLAY_KEY and not analysis_only
-    denials = (401, 403, 407, 429) if exact or analysis_only else (401, 403, 429)
+    denials = (401, 403, 407, 429) if exact else (401, 403, 429)
+    if analysis_only:
+        denials = WINTICKET_HTTP_REFUSALS
     if response.status in denials:
         raise AccessDenied(f'source HTTP {response.status}')
     actual = urlsplit(page.url)
