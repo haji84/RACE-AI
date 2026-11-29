@@ -4,6 +4,12 @@
 
 ## 11月29日の締切前検証の再開地点
 
+20:18 JST、公式上がり半周の保護比較 `46255453257` で残る2原本を完全再現し、公式着順を採点した。同じ索引で先の3枠と重複なく、締切前に保全した選定規則の共通5枠は三連単1点が両方式1/5件。半周の事後比較は2枠で公式上がり6列が変わり、両方式とも三連単1点0/2件、二車単1点0/2件。独立した次開催では半周あり・なしを締切前に保全し、固定点数で確認する。正式3モデル対戦は0件。 [5枠の公式集計](evidence/20261129-trifecta-prefix-rule/nov29-five-policy-official-score.json) · [公式上がりの事後比較](evidence/20261129-order-half-lap-gap/nov29-second-policy-half-lap-official-score.json)
+
+20:03 JST、保護数値診断 `46254613682` は、前に保留した2原本を同じ索引 `35df701174ad33fe43b7a1f86c71836acbfb445c` で完全再現した。同じ特徴・重みで履歴なし対照を計算し直し、既定と単一スレッドは各2/2一致、NumPyのAVX-512制限とOpenBLASの別方式は各0/2。対象着順の読取りは0件。前回保留時の方式は未計測。続いて同じ2原本を指定した公式上がり半周の保護比較 `46255453257` を開始した。 [数値診断の固定レシート](evidence/20261129-trifecta-prefix-rule/nov29-protected-numerical-diagnostic.json) · [半周の保護実行](https://github.com/haji84/RACE-AI/actions/runs/46255453257)
+
+19:57 JST、直前7日の役割・連携7特徴を加えた113特徴候補を、固定106特徴版と同じ6,536件で学習した。5月の開発用共通2,292件で三連単1点268→269、二車単1点522→522、三連単Log Loss 4.201534→4.201682。事前条件を満たさず候補を終了し、固定106特徴版の公式検証を続ける。別の再採点で一致した。 [実データ比較](evidence/20261129-seven-day-line-relationships/RESULTS.md) · [独立再採点](evidence/20261129-seven-day-line-relationships/independent-recheck.json)
+
 19:32 JST、17:34・18:26・18:52締切分の追加採点 `46252069612` は原本3枠と選定規則を完全再現し、三連単1点は両方式1/3件。二つの追加採点は同じ実行版・結果索引を使い、重複のない初回5原本のうち公式採点3枠、保留2枠。先行2枠の実測は当時の索引と実行版にひも付けたまま保全した。次の検証は同じ締切前資料と固定した計算環境で、履歴なし対照に限って分布ハッシュ差の発生箇所を調べる。正式3モデル対戦は0件。 [追加採点の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-first-policy-protected-refresh.json) · [今回の独立突合](evidence/20261129-trifecta-prefix-rule/nov29-policy-official-settlement-refresh.json)
 
 19:29 JST、保全5枠すべての公式結果が固定索引 `35df701174ad33fe43b7a1f86c71836acbfb445c` に保存されたことを確認した。公式監視 `46249524585` が18:52締切分を追加し、18:13・18:26締切分の改訂を追記した。先行採点2枠の改訂列は一致。18:00・18:13の再採点 `46251110056` は、2枠とも履歴なし対照の確率分布ハッシュが異なり保留。17:34・18:26・18:52の再採点 `46252069612` を同じmain `c0e2081779c959caed54cad5de33d7e15053f533` で開始した。 [公式索引・暗号文の照合](evidence/20261129-trifecta-prefix-rule/nov29-policy-all-official-ciphers-readback.json) · [18:00・18:13の保留集計](evidence/20261129-trifecta-prefix-rule/nov29-second-policy-protected-refresh.json) · [続く保護採点](https://github.com/haji84/RACE-AI/actions/runs/46252069612)
