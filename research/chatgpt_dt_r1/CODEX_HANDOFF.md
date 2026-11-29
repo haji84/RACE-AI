@@ -4,6 +4,12 @@
 
 ## 11月29日の締切前検証の再開地点
 
+19:32 JST、17:34・18:26・18:52締切分の追加採点 `46252069612` は原本3枠と選定規則を完全再現し、三連単1点は両方式1/3件。二つの追加採点は同じ実行版・結果索引を使い、重複のない初回5原本のうち公式採点3枠、保留2枠。先行2枠の実測は当時の索引と実行版にひも付けたまま保全した。次の検証は同じ締切前資料と固定した計算環境で、履歴なし対照に限って分布ハッシュ差の発生箇所を調べる。正式3モデル対戦は0件。 [追加採点の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-first-policy-protected-refresh.json) · [今回の独立突合](evidence/20261129-trifecta-prefix-rule/nov29-policy-official-settlement-refresh.json)
+
+19:29 JST、保全5枠すべての公式結果が固定索引 `35df701174ad33fe43b7a1f86c71836acbfb445c` に保存されたことを確認した。公式監視 `46249524585` が18:52締切分を追加し、18:13・18:26締切分の改訂を追記した。先行採点2枠の改訂列は一致。18:00・18:13の再採点 `46251110056` は、2枠とも履歴なし対照の確率分布ハッシュが異なり保留。17:34・18:26・18:52の再採点 `46252069612` を同じmain `c0e2081779c959caed54cad5de33d7e15053f533` で開始した。 [公式索引・暗号文の照合](evidence/20261129-trifecta-prefix-rule/nov29-policy-all-official-ciphers-readback.json) · [18:00・18:13の保留集計](evidence/20261129-trifecta-prefix-rule/nov29-second-policy-protected-refresh.json) · [続く保護採点](https://github.com/haji84/RACE-AI/actions/runs/46252069612)
+
+19:09 JST、残り3枠を対象にした公式監視 `46249900142` が終了し、保存結果は41→43件。新規三連単1点規則の18:13・18:26締切に公式着順が追加され、暗号文SHAと候補の初回参照を固定索引で確認した。17:34・18:00の先行採点の結果改訂列は同じ。18:52締切の1枠は最終結果の検査で保留。main確認 `46250513586` を経て、追加着順のあるバッチだけを採点する。 [監視の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-final-policy-target-observer.json) · [当日索引の固定読戻し](evidence/20261129-trifecta-prefix-rule/nov29-last-policy-target-result-readback.json) · [追加公式暗号文の照合](evidence/20261129-trifecta-prefix-rule/nov29-prefix-additional-official-cipher-readback.json)
+
 18:57 JST、別の3原本の上がり半周比較 `46248964995` は、半周側の計算より前に入力・資料の再現で3件保留。同じ版の通常採点ではその3原本を再現済み。入力の照合理由を既存の固定カテゴリで集計する。新規三連単1点規則の残り3枠は締切を過ぎ、公式監視 `46249900142` を開始した。 [半周比較の保留集計](evidence/20261129-order-half-lap-gap/nov29-alternative-protected-input-replay-hold.json) · [残り3枠の公式監視](https://github.com/haji84/RACE-AI/actions/runs/46249900142)
 
 18:46 JST、第4対象の半周診断 `46248543761` の再現差2件は、候補順位と付帯情報が一致する1×10⁻¹²以下の数値差だった。既存の完全一致条件で保留。続いて、直前の公式着順照合で全3原本が完全再現できた三連単1点規則の初回バッチ `46240980432` を対象とし、半周6列の保護比較 `46248964995` を同じ固定コードで開始した。 [診断の固定集計](evidence/20261129-order-half-lap-gap/nov29-protected-study-replay-diagnostic.json) · [半周の保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248964995)
