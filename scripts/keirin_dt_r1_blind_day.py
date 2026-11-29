@@ -330,6 +330,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
         records.prefetch_original_sources(store, race_ids)
         client, cache = GitHubEvidenceClient(), {}
         prior = OfficialHistory(store, owner_private_pem)
+        input_ceiling = now()
 
         def predict(rid):
             meta = store.index['originals'].get(rid)
@@ -338,7 +339,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
             payload = store.read(meta, owner_private_pem)
             original, _ = records.admit_original(store, payload, owner_private_pem,
                 origin_client=client, packet_cache=cache)
-            as_of = clock(meta['cutoff_at']) - timedelta(minutes=15)
+            as_of = min(input_ceiling, clock(meta['cutoff_at']) - timedelta(minutes=15))
             row, at, _ = shadow._candidate(store=store, payload=payload, original=original,
                 trained=trained, venues=venues, private=owner_private_pem, client=client, cache=cache,
                 clock=lambda: as_of, official_history=prior)
