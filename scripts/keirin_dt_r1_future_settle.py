@@ -78,7 +78,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                             *, history_sources=None, history_controls=None, history_replay_cache=None,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
                             personal_add=None, personal_pairs=None, personal_holds=None, numerical_probe=None,
-                            read_forecast_evidence=None):
+                            read_forecast_evidence=None, exact_replay=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
     with _stage('FORECAST_DECRYPT_UNVERIFIED'):
@@ -111,7 +111,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
              shadow.BACK_STUDY_MATERIAL_SCHEMA) and 'no_history_control' in shared, 'FEATURE_MATERIAL_SCHEMA')
     # The retained comparison arms ask the same authority about this one pinned original.
     verified_source_receipts = {}
-    control_rows = [] if numerical_probe is not None else None
+    control_rows = [] if numerical_probe is not None or exact_replay is not None else None
     # The old input clock is used ONLY to reproduce already sealed bytes.
     with _stage('FEATURE_REPLAY_UNVERIFIED'):
         material_schema = shared['schema']
@@ -164,9 +164,23 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
         diagnostic = 'REBUILT_SHARED_MATERIAL_CHANGED'
         if changed == {'no_history_control'}:
             diagnostic = classify_control_difference(base.get('no_history_control'), expected.get('no_history_control'))
-    if control_rows and diagnostic in (None, 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'):
+    if numerical_probe is not None and control_rows and diagnostic in (None, 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'):
         numerical_probe.observe(trained, control_rows[0], base['no_history_control']['markets_sha256'],
                                 expected['no_history_control']['markets_sha256'])
+    if exact_replay is not None and control_rows and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED':
+        def matches_control(candidate):
+            try:
+                return (candidate['status'] == 'READY' and candidate['model_sha256'] == shadow.MODEL_SHA and
+                        _same(base, shadow._shared_material(row, payload, original, source, proof,
+                                                           control=candidate)))
+            except (ValueError, KeyError, TypeError):
+                return False
+
+        recovered = exact_replay.recover(trained, control_rows[0], role='no_history_control',
+            prediction_started_at=clocks['prediction_started_at'], prediction_at=clocks['prediction_at'],
+            matches=matches_control)
+        if recovered is not None and matches_control(recovered):
+            control, diagnostic = recovered, None
     if diagnostic is not None:
         raise SettlementError(input_replay_hold, diagnostic)
     replay = forecast_row(trained, row, prediction_at=clocks['prediction_started_at'], full=True)
@@ -179,7 +193,13 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     replay = records.wire(replay)
     sealed_forecast = records.wire(saved['forecast'])
     if digest(replay) != digest(sealed_forecast):
-        raise SettlementError(forecast_replay_hold, classify_difference(sealed_forecast, replay))
+        failure = classify_difference(sealed_forecast, replay)
+        recovered = None
+        if exact_replay is not None and failure == 'SMALL_NUMERIC_DIFFERENCE':
+            recovered = exact_replay.recover(trained, row, role='forecast',
+                prediction_started_at=clocks['prediction_started_at'], prediction_at=clocks['prediction_at'],
+                matches=lambda candidate: _same(candidate, sealed_forecast))
+        need(recovered is not None and _same(recovered, sealed_forecast), forecast_replay_hold, failure)
     checked = validate_forecast(saved['forecast'])
     need(checked['starters'] == sorted(r['car'] for r in original['snapshot']['riders']),
          'FORECAST_ROSTER_CHANGED')
@@ -597,7 +617,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
 
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
-                        phase_fields=None):
+                        phase_fields=None, exact_replay=None):
     day = current.day
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         registry = _load_registry(current, private)
@@ -643,6 +663,7 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     history_replay_cache = ArchiveHistoryCache(current.repo, private)
     personal_pairs, personal_holds = {}, {}
     read_forecast_evidence = codec.verified_evidence_reader(private)
+    replay_options = {'exact_replay': exact_replay} if exact_replay is not None else {}
     codex_report = None
     if codex_repo is not None:
         try:
@@ -698,7 +719,7 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                                        feature_rows=feature_rows,
                                        personal_add=add_personal if personal_study is not None else None,
                                        personal_pairs=personal_pairs, personal_holds=personal_holds,
-                                       read_forecast_evidence=read_forecast_evidence)
+                                       read_forecast_evidence=read_forecast_evidence, **replay_options)
 
     def prepare_result_reads():
         if progress is not None:
@@ -716,6 +737,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         prefetch_results=prepare_result_reads, back_day_closed=back_day_closed)
     if progress is not None:
         progress('RESULT_REPLAY_FINISHED')
+    if exact_replay is not None:
+        result['exact_numerical_replay'] = exact_replay.report()
     if phase_fields is not None:
         verified_count = result['result_states'].get('VERIFIED_NORMAL', 0)
         try:
@@ -971,7 +994,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
                    order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
-                   prospective_order_half_lap=False, now=continuation.now_utc, progress=None):
+                   prospective_order_half_lap=False, recover_exact_numerics=False,
+                   now=continuation.now_utc, progress=None):
     need(not (compare_order_half_lap or prospective_order_half_lap) or
          (archived_day and day is not None and order_only_producer is not None),
          'ORDER_HALF_LAP_REQUIRES_EXPLICIT_DAY_AND_ORDER_ONLY_PRODUCER')
@@ -979,6 +1003,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
     need(not diagnose_order_numerics or (archived_day and day is not None and order_only_producer is not None
          and not any((compare_order_half_lap, prospective_order_half_lap, compare_personal_history, compare_codex))),
          'ORDER_NUMERICS_REQUIRES_ONLY_EXPLICIT_DAY_AND_PRODUCER')
+    need(not recover_exact_numerics or (archived_day and day is not None and order_only_producer is None and
+         not any((compare_order_half_lap, prospective_order_half_lap, compare_personal_history,
+                  compare_codex, diagnose_order_numerics))), 'EXACT_NUMERICS_REQUIRES_ONLY_EXPLICIT_DAY')
     with _stage('PROTECTED_RUNTIME_UNVERIFIED'):
         repo, root, day, _, commit = continuation._runtime(repo=repo, private_root=private_root,
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
@@ -1017,12 +1044,16 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             if compare_personal_history:
                 from research.chatgpt_dt_r1.official_personal_study import OfficialPersonalStudy
                 personal = OfficialPersonalStudy(trained, venues)
+            exact_replay = None
+            if recover_exact_numerics:
+                from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
+                exact_replay = ExactReplayRecovery(repo)
             result = _score_archived_day(work, current, owner_private_pem, trained, venues,
                                          client, now, legacy[:2] if legacy else None,
                                          back_trial=_lazy_back_trial(contexts, repo, root, owner_private_pem),
                                          feature_audit=OfficialFeatureAudit(trained), personal_study=personal,
                                          codex_repo=repo if compare_codex else None, progress=progress,
-                                         phase_fields=OfficialPhaseFieldAudit())
+                                         phase_fields=OfficialPhaseFieldAudit(), exact_replay=exact_replay)
             scope_fields = dict(schema=DAY_SCHEMA, scope=DAY_SCOPE)
         else:
             verified, origin, retention = legacy
@@ -1079,6 +1110,8 @@ def main(argv=None):
                         help='Compare only half-lap alternatives sealed in their first originals')
     parser.add_argument('--diagnose-order-numerics', action='store_true',
                         help='Probe archived control markets without opening target race results')
+    parser.add_argument('--recover-exact-numerics', action='store_true',
+                        help='Try bounded numerical profiles on exact replay mismatches for the explicit day')
     args = parser.parse_args(argv)
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
@@ -1089,6 +1122,10 @@ def main(argv=None):
             (args.compare_order_half_lap, args.settle_prospective_order_half_lap,
              args.compare_personal_history, args.compare_codex))):
         parser.error('--diagnose-order-numerics requires --day and --order-only-producer only')
+    if args.recover_exact_numerics and (not args.day or any(
+            (args.order_only_producer, args.compare_order_half_lap, args.settle_prospective_order_half_lap,
+             args.compare_personal_history, args.compare_codex, args.diagnose_order_numerics))):
+        parser.error('--recover-exact-numerics requires --day without other comparisons')
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
 
     def report_stage(stage):
@@ -1102,6 +1139,7 @@ def main(argv=None):
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
+            recover_exact_numerics=args.recover_exact_numerics,
             progress=report_stage)
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)

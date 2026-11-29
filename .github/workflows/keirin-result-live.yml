@@ -156,7 +156,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -315,6 +315,7 @@ jobs:
         (inputs.mode == 'saved-only' || inputs.mode == 'observe' || inputs.mode == 'dossier-context' ||
          inputs.mode == 'combined-study' || inputs.mode == 'learned-replay' || inputs.mode == 'dt-r1-restore' ||
          inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' ||
+         inputs.mode == 'dt-r1-exact-settle' ||
          inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-blind-day' ||
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-tactics-audit' ||
          inputs.mode == 'dt-r1-official-tactics-back-audit' ||
@@ -343,7 +344,7 @@ jobs:
           persist-credentials: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: ${{ (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-retain' || startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') || startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
+          python-version: ${{ (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-retain' || startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') || startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
         shell: bash
         env:
@@ -395,7 +396,7 @@ jobs:
               "$root/safe/summary.json" | tee "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
+          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
             umask 077
             extra_deps=()
             if [ "$RESULT_MODE" = codex-settle ]; then extra_deps+=('lightgbm==4.6.0'); fi
@@ -414,6 +415,9 @@ jobs:
             if [ "$RESULT_MODE" = codex-settle ]; then
               [[ -n "$DOSSIER_DAY" ]]
               day_arg+=(--compare-codex)
+            elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then
+              [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
+              day_arg+=(--recover-exact-numerics)
             fi
             if [[ "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]

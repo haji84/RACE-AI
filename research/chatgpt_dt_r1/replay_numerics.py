@@ -1,4 +1,4 @@
-"""Compare exact control-market hashes under isolated numerical settings."""
+"""Diagnose and recover exact forecast replays under isolated numerical settings."""
 
 from collections import Counter
 import ctypes
@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from time import monotonic
 
 import numpy as np
 from numpy._core import _multiarray_umath as numpy_runtime
@@ -21,6 +22,10 @@ MARKETS = ('trifectas', 'exactas')
 NUMERIC_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OPENBLAS_DEFAULT_NUM_THREADS',
                'OPENBLAS_CORETYPE', 'NPY_DISABLE_CPU_FEATURES')
 MAX_CONTROLS = 3
+MAX_RECOVERY_CASES = 6
+RECOVERY_SECONDS = 40
+RECOVERY_ATTEMPT_SECONDS = 5
+RECOVERY_ROLES = ('forecast', 'no_history_control')
 
 
 def _profiles():
@@ -116,9 +121,109 @@ class OrderNumericalProbe:
                     max_controls=MAX_CONTROLS, profiles=profiles)
 
 
+def _recovery_worker():
+    from .pipeline import forecast_row
+
+    payload = json.load(sys.stdin)
+    role = payload['role']
+    if role not in RECOVERY_ROLES:
+        raise ValueError('INVALID_RECOVERY_ROLE')
+    row = payload['row']
+    row['features'] = np.asarray(row['features'], dtype=np.float64)
+    forecast = forecast_row(RankModel.from_dict(payload['model']), row,
+                            prediction_at=payload['prediction_started_at'], full=role == 'forecast')
+    if role == 'forecast':
+        forecast.update(prediction_at=payload['prediction_at'],
+                        scope='DT_ONLY_FUTURE_SHADOW_PENDING_INDEPENDENT_READBACK',
+                        forecast_original_independently_read_back=False, production_promoted=False)
+    return wire(forecast)
+
+
+class ExactReplayRecovery:
+    """Try alternate inference settings while retaining the caller's exact admission check."""
+
+    def __init__(self, repo):
+        self.repo = repo
+        self.environment = {key: os.environ[key] for key in NUMERIC_ENV if key in os.environ}
+        profiles = _profiles()
+        features = numpy_runtime.__cpu_features__
+        if all(features.get(key) for key in ('AVX512F', 'AVX512CD', 'AVX512DQ', 'AVX512BW', 'AVX512VL')):
+            profiles = {'openblas_skylakex': {'OPENBLAS_CORETYPE': 'SKYLAKEX'}, **profiles}
+        if 'openblas_haswell' in profiles and 'numpy_without_avx512' in profiles:
+            profiles['openblas_haswell_avx2'] = dict(profiles['openblas_haswell'], **profiles['numpy_without_avx512'])
+        try:
+            native_blas, native_threads = _openblas_runtime()
+        except OSError:
+            native_blas, native_threads = None, None
+        self.profiles = {}
+        for name, overrides in profiles.items():
+            if not overrides or all(self.environment.get(key) == value for key, value in overrides.items()):
+                continue
+            core = overrides.get('OPENBLAS_CORETYPE')
+            if name == 'single_thread' and native_threads == 1:
+                continue
+            if core and native_blas and core.casefold() == native_blas.casefold():
+                continue
+            self.profiles[name] = overrides
+        self.preferred_profile = None
+        self.remaining_seconds = RECOVERY_SECONDS
+        self.cases = 0
+        self.counts = Counter()
+
+    def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
+        if role not in RECOVERY_ROLES or not callable(matches):
+            raise ValueError('INVALID_RECOVERY_REQUEST')
+        if self.cases >= MAX_RECOVERY_CASES or self.remaining_seconds <= 0 or not self.profiles:
+            self.counts['skipped'] += 1
+            return None
+        self.cases += 1
+        started = monotonic()
+        try:
+            serialized_row = wire(dict(row, features=row['features'].tolist()))
+            request = json.dumps(dict(model=model.to_dict(), row=serialized_row, role=role,
+                                      prediction_started_at=prediction_started_at, prediction_at=prediction_at),
+                                 allow_nan=False).encode()
+            for profile in sorted(self.profiles, key=lambda name: name != self.preferred_profile):
+                remaining = self.remaining_seconds - (monotonic() - started)
+                if remaining <= 0:
+                    break
+                environment = dict(self.environment, **self.profiles[profile])
+                environment.update(PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1')
+                self.counts['attempted'] += 1
+                try:
+                    child = subprocess.run(
+                        [sys.executable, '-m', 'research.chatgpt_dt_r1.replay_numerics', '--recover'],
+                        cwd=self.repo, input=request, env=environment,
+                        timeout=min(RECOVERY_ATTEMPT_SECONDS, remaining), stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, check=True)
+                    candidate = json.loads(child.stdout)
+                    if type(candidate) is not dict or candidate.get('status') != 'READY':
+                        raise ValueError('INVALID_RECOVERY_RESPONSE')
+                    if matches(candidate) is True:
+                        self.preferred_profile = profile
+                        self.counts['matched'] += 1
+                        return candidate
+                except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+                    self.counts['errors'] += 1
+        except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
+            self.counts['errors'] += 1
+        finally:
+            self.remaining_seconds -= monotonic() - started
+        return None
+
+    def report(self):
+        return dict(cases=self.cases, max_cases=MAX_RECOVERY_CASES, max_seconds=RECOVERY_SECONDS,
+                    **{name: self.counts[name] for name in ('attempted', 'matched', 'errors', 'skipped')})
+
+
 if __name__ == '__main__':
     try:
-        receipt = _worker()
+        if sys.argv[1:] == ['--recover']:
+            receipt = _recovery_worker()
+        elif not sys.argv[1:]:
+            receipt = _worker()
+        else:
+            raise ValueError('INVALID_REPLAY_MODE')
     except (OSError, ValueError, KeyError, TypeError):
         raise SystemExit(2) from None
     print(json.dumps(receipt, sort_keys=True, allow_nan=False))

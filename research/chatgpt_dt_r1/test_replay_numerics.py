@@ -1,12 +1,15 @@
 """Synthetic checks for the source-free inference subprocess."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
+from research.chatgpt_dt_r1 import replay_numerics
 from research.chatgpt_dt_r1.model import RankModel
+from research.chatgpt_dt_r1.pipeline import forecast_row
 from research.chatgpt_dt_r1.policy import digest
 from research.chatgpt_dt_r1.replay_numerics import OrderNumericalProbe
 
@@ -32,3 +35,113 @@ class OrderNumericalProbeTests(unittest.TestCase):
         rendered = str(report)
         for value in ('fixture_token', 'fixture_key', expected, 'cars', 'probability'):
             self.assertNotIn(value, rendered)
+
+
+class ExactReplayRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(__file__).resolve().parents[2]
+        self.model = RankModel.zero(('synthetic',))
+        self.model.weights[:, 0] = [1., 2., -1., .25]
+        self.model.fit_meta.update(created_at='2029-01-01T00:00:00+00:00', training_last_day='2028-12-31')
+        self.row = dict(race_id='203001159801', day='2030-01-15', cohort='prospective',
+                        riders=[{'car': car} for car in (1, 2, 3, 4)],
+                        feature_names=self.model.feature_names, features=np.arange(4.).reshape(-1, 1),
+                        lines_known=False, input_sha256='a' * 64, source_attestation_sha256='b' * 64,
+                        cutoff_at='2030-01-15T03:00:00+00:00', available_at='2030-01-15T01:00:00+00:00')
+        self.start = '2030-01-15T02:00:00+00:00'
+        self.sealed = '2030-01-15T02:01:00+00:00'
+
+    def test_subprocess_matches_each_original_role_using_its_own_clock_and_shape(self):
+        with (
+            patch.object(replay_numerics, '_profiles', return_value={
+                'default': {}, 'alternative': {'OPENBLAS_NUM_THREADS': '1'}
+            }),
+            patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+            patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '2', 'GITHUB_TOKEN': 'fixture_token',
+                                      'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture_key'}),
+        ):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo)
+            for role in ('forecast', 'no_history_control'):
+                with self.subTest(role=role):
+                    expected = forecast_row(self.model, self.row, prediction_at=self.start, full=role == 'forecast')
+                    if role == 'forecast':
+                        expected.update(prediction_at=self.sealed,
+                                        scope='DT_ONLY_FUTURE_SHADOW_PENDING_INDEPENDENT_READBACK',
+                                        forecast_original_independently_read_back=False, production_promoted=False)
+                    recovered = recovery.recover(self.model, self.row, role=role,
+                                                 prediction_started_at=self.start, prediction_at=self.sealed,
+                                                 matches=lambda candidate: digest(candidate) == digest(expected))
+                    self.assertEqual(recovered, expected)
+        report = str(recovery.report())
+        for value in ('fixture_token', 'fixture_key', self.row['race_id'], 'probability'):
+            self.assertNotIn(value, report)
+
+    def test_nonmatching_attempts_use_only_alternate_profiles_and_stop_after_six_cases(self):
+        with (
+            patch.object(replay_numerics, '_profiles', return_value={
+                'default': {}, 'alternative': {'OPENBLAS_NUM_THREADS': '1'}
+            }),
+            patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+            patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '2', 'GITHUB_TOKEN': 'fixture_token',
+                                      'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture_key'}),
+            patch.object(replay_numerics.subprocess, 'run',
+                         return_value=SimpleNamespace(stdout=b'{"status":"READY"}')) as run,
+        ):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo)
+            for _ in range(7):
+                self.assertIsNone(recovery.recover(self.model, self.row, role='forecast',
+                                                   prediction_started_at=self.start, prediction_at=self.sealed,
+                                                   matches=lambda _: False))
+            self.assertEqual(run.call_count, 6)
+            for attempt in run.call_args_list:
+                self.assertEqual(attempt.kwargs['env']['OPENBLAS_NUM_THREADS'], '1')
+                self.assertNotIn('GITHUB_TOKEN', attempt.kwargs['env'])
+                self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', attempt.kwargs['env'])
+
+    def test_timeout_spends_recovery_budget_without_admitting_a_result(self):
+        with (
+            patch.object(replay_numerics, 'RECOVERY_SECONDS', 1),
+            patch.object(replay_numerics, 'monotonic', side_effect=[10., 10., 11.]),
+            patch.object(replay_numerics, '_profiles', return_value={'alternate': {'OPENBLAS_NUM_THREADS': '1'}}),
+            patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+            patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '2'}),
+            patch.object(replay_numerics.subprocess, 'run',
+                         side_effect=replay_numerics.subprocess.TimeoutExpired('fixture', 1)) as run,
+        ):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo)
+            for _ in range(2):
+                self.assertIsNone(recovery.recover(self.model, self.row, role='forecast',
+                                                   prediction_started_at=self.start, prediction_at=self.sealed,
+                                                   matches=lambda _: self.fail('no candidate produced')))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs['timeout'], 1)
+        self.assertEqual(recovery.report()['errors'], 1)
+        self.assertEqual(recovery.report()['skipped'], 1)
+
+    def test_hosts_with_both_kernels_can_replay_in_avx2_for_both_libraries(self):
+        with (patch.object(replay_numerics, '_profiles', return_value={
+                'default': {}, 'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512_SKX'},
+                'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'}}),
+              patch.object(replay_numerics, '_openblas_runtime', return_value=('SkylakeX', 4)),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.dict('os.environ', {}, clear=True)):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo)
+        self.assertEqual(recovery.profiles['openblas_haswell_avx2'], {
+            'NPY_DISABLE_CPU_FEATURES': 'AVX512_SKX', 'OPENBLAS_CORETYPE': 'HASWELL'})
+
+    def test_rejects_failed_and_malformed_subprocess_replies_before_matching(self):
+        with (
+            patch.object(replay_numerics, '_profiles', return_value={
+                'alternate': {'OPENBLAS_NUM_THREADS': '1'}, 'another': {'OMP_NUM_THREADS': '1'}
+            }),
+            patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+            patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '2', 'OMP_NUM_THREADS': '2'}),
+            patch.object(replay_numerics.subprocess, 'run', side_effect=[
+                SimpleNamespace(stdout=b'{"status":"HOLD"}'), SimpleNamespace(stdout=b'invalid JSON')
+            ]),
+        ):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo)
+            self.assertIsNone(recovery.recover(self.model, self.row, role='forecast',
+                                               prediction_started_at=self.start, prediction_at=self.sealed,
+                                               matches=lambda _: self.fail('reply was not a READY forecast')))
+        self.assertEqual(recovery.report()['errors'], 2)
