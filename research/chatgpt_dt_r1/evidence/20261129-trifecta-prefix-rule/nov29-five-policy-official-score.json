@@ -1,0 +1,51 @@
+{
+  "common_official_scorable": 5,
+  "day_jst": "2026-11-29",
+  "disjoint_scope_verification_sha256": "3ccefb57fa5430686e9ab60b5b5a77d7f62a1e5898690866c83a45634ef25f6d",
+  "exacta_prefix_rule_hits": 1,
+  "fixed_106_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "formal_three_way_races": 0,
+  "frozen_dt_r1_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "joint_top_hits": 1,
+  "official_result_pending": 0,
+  "official_slots_added_after_individual_scoring": {
+    "46240980432": 0,
+    "46242305393": 0
+  },
+  "paired_result_states": {
+    "VERIFIED_NORMAL": 5
+  },
+  "policy": "dt-r1-best-exacta-then-third-v1",
+  "production_promoted": false,
+  "prospectively_sealed": true,
+  "registered": 54,
+  "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+  "schema": "DT_R1_FIXED_ONE_POINT_POLICY_OFFICIAL_DISJOINT_V2",
+  "scopes": [
+    {
+      "common_official": 3,
+      "exacta_prefix_rule_hits": 1,
+      "joint_top_hits": 1,
+      "producer_run": "46240980432",
+      "protected_aggregate_sha256": "3ad56e097b258a7eca4dfdbc20693cb550356b4c158c2734dd6f7a6282dec1ee",
+      "reader_code_commit": "c0e2081779c959caed54cad5de33d7e15053f533",
+      "receipt_sha256": "8f02d9c782121fde1749320f434c46c7c6cd2b15a15a6737c16e063690c77aa0",
+      "replayed": 3,
+      "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+      "scorer_run": "46252069612"
+    },
+    {
+      "common_official": 2,
+      "exacta_prefix_rule_hits": 0,
+      "joint_top_hits": 0,
+      "producer_run": "46242305393",
+      "protected_aggregate_sha256": "5e0ab0e2aef515c27c2b965f7446452d49be8f2fb706902bf7d92efd183bb15e",
+      "reader_code_commit": "c5faf597822cc6022d25ce682017e35acdf1bad0",
+      "receipt_sha256": "9f2981b42cc00cd77de2ddfa12d0921f5634ec3f8310d3d6edc713b55219d8c1",
+      "replayed": 2,
+      "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+      "scorer_run": "46255453257"
+    }
+  ],
+  "verified_disjoint_first_originals": 5
+}
