@@ -91,12 +91,14 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('dt-r1-official-blind-day', self.text.split('  schedule:', 1)[0])
         self.assertIn("inputs.mode == 'dt-r1-official-blind-day'", self.text)
         self.assertIn("inputs.mode == 'dt-r1-official-blind-rescore'", self.text)
+        self.assertIn("inputs.mode == 'dt-r1-official-tactics-audit'", self.text)
         start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-official-blind-day')
         branch = self.job[start:self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle', start)]
         self.assertIn('[[ "$DOSSIER_DAY" =~', branch)
         self.assertIn('scripts.keirin_dt_r1_blind_day', branch)
         self.assertIn('--cipher-output "$root/safe/dt-r1-blind-day.sealed.json"', branch)
         self.assertIn('--rescore-producer "$producer_run"', branch)
+        self.assertIn('--audit-tactics-producer "$producer_run"', branch)
         self.assertNotIn('scripts.keirin_result_watch', branch)
         upload = self.text.split('Retain encrypted retrospective DT-R1 forecasts', 1)[1]
         self.assertIn("inputs.mode == 'dt-r1-official-blind-day'", upload.split('        uses:', 1)[0])

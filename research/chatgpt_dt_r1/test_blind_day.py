@@ -29,6 +29,52 @@ def forecast(rid):
 
 
 class BlindDayTests(unittest.TestCase):
+    def test_tactics_audit_binds_each_row_to_frozen_source_and_clock_before_counting(self):
+        source_pin, head = 'a' * 40, 'b' * 40
+        first, second = RACES[:2]
+        originals = {rid: {'race_id': rid} for rid in (first, second)}
+        source = SimpleNamespace(index={'originals': originals}, read=Mock(return_value={}))
+        source_hash = 'c' * 64
+        forecasts = {rid: dict(forecast(rid), source_attestation_sha256=source_hash) for rid in (first, second)}
+        receipt = dict(source_archive_commit=source_pin, forecast_cipher_sha256='d' * 64,
+                       projection_sha256='a' * 64)
+        ready = dict(race_id=first, day=DAY, input_sha256=forecasts[first]['input_sha256'],
+            source_attestation_sha256=source_hash, context_as_of=AS_OF, result_rows=[])
+        changed = dict(ready, race_id=second, source_attestation_sha256='e' * 64)
+
+        with (patch.object(blind, '_restore_private_projection', return_value=({}, forecasts, receipt)),
+              patch.object(blind.archive, '_cmd', return_value=(0, '')) as lineage,
+              patch.object(blind.records, 'RecordStore', return_value=source) as record_store,
+              patch.object(blind.records, 'prefetch_original_sources'),
+              patch.object(blind, '_verify_frozen_races'),
+              patch.object(blind.settlement, '_load_registry', return_value={'registered_race_ids': list(RACES)}),
+              patch.object(blind.records, 'admit_original', return_value=({'source': 'fixture'}, {})),
+              patch.object(blind.shadow, '_source_verifier', return_value=object()),
+              patch('research.chatgpt_dt_r1.official_tactics_input_audit.OfficialTacticsInputAudit') as audit,
+              patch('research.chatgpt_dt_r1.official_inputs.prepare', side_effect=(ready, changed)) as prepare,
+              patch.object(blind, 'OfficialHistory') as history,
+              patch.object(blind.settlement, '_prefetch_result_ciphers') as prefetch_result,
+              patch.object(blind.settlement, '_result_row') as target_result):
+            history.return_value.arguments.return_value = {}
+            audit.return_value.report.return_value = {'audited_races': 1}
+            report = blind._audit_tactics_inputs(head, repo=Path('/repo'), day=DAY,
+                private=b'private', producer_run='123', client=object(), now=lambda: NOW)
+        prefetch_result.assert_not_called()
+        target_result.assert_not_called()
+        record_store.assert_called_once_with(Path('/repo'), DAY, index_commit=source_pin, reuse_owner_key=True)
+        lineage.assert_called_once_with(Path('/repo'), '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                       source_pin, head, okay=True)
+        history.assert_called_once_with(source, b'private', include_half_lap=True)
+        self.assertEqual([call.kwargs['prediction_at'] for call in prepare.call_args_list], [AS_OF, AS_OF])
+        audit.return_value.add.assert_called_once_with(ready, timing_verified=True)
+        self.assertEqual(report['registered_races'], 3)
+        self.assertEqual(report['producer_forecast_races'], 2)
+        self.assertEqual(report['audit_holds'], {'FROZEN_SOURCE_OR_CLOCK_CHANGED': 1})
+        self.assertEqual(report['target_result_reads'], 0)
+        self.assertEqual(report['source_archive_commit'], source_pin)
+        self.assertEqual(report['forecast_cipher_sha256'], receipt['forecast_cipher_sha256'])
+        self.assertTrue(all(rid not in str(report) for rid in RACES))
+
     def test_every_forecast_and_hold_is_frozen_before_any_result(self):
         events = []
 
