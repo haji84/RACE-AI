@@ -1,0 +1,213 @@
+{
+  "code_commit": "5f117743cd9e891b4cd42760c7bfcb5ce6bf692f",
+  "codex_official_scorable": 6,
+  "codex_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 4
+  },
+  "codex_replay_holds": {
+    "CODEX_REPLAY_DISTRIBUTION": 4
+  },
+  "codex_replayed": 47,
+  "common_result_states": {
+    "MISSING_SAVED_RESULT": 36,
+    "VERIFIED_NORMAL": 6
+  },
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "dt_r1_forecast_holds": {
+    "FEATURE_OR_SOURCE_REPLAY_CHANGED": 1,
+    "FROZEN_FORECAST_REPLAY_CHANGED": 4,
+    "SAVED_ORIGINAL_MISSING": 3
+  },
+  "dt_r1_official_scorable": 6,
+  "dt_r1_replay_diagnostics": {
+    "NO_HISTORY_CONTROL_CHANGED": 1,
+    "SMALL_NUMERIC_DIFFERENCE": 4
+  },
+  "dt_r1_replayed": 46,
+  "formal_three_way_races": 0,
+  "job_end": "2026-11-29T02:18:12Z",
+  "job_id": 141193815093,
+  "job_seconds": 870,
+  "job_start": "2026-11-29T02:03:42Z",
+  "last_back": {
+    "back_leader_observations": 6,
+    "back_leader_top1": {
+      "evaluable": 6,
+      "hits": null
+    },
+    "back_mixture": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 1,
+        "2": 1,
+        "4": 1,
+        "9": 1
+      }
+    },
+    "direct": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 1,
+        "2": 1,
+        "4": 1,
+        "9": 1
+      }
+    },
+    "official_scorable_pairs": 6,
+    "paired_one_point": {
+      "baseline": "direct",
+      "comparison": "back_mixture",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      }
+    },
+    "retained_pairs": 46
+  },
+  "longer_official_history": {
+    "official_scorable_pairs": 6,
+    "paired_one_point": {
+      "baseline": "archive_seven",
+      "comparison": "seven_and_personal_days_8_to_30",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      }
+    },
+    "retained_pairs": 25
+  },
+  "matched_points": {
+    "codex": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 1,
+        "2": 1,
+        "4": 1,
+        "9": 1
+      }
+    },
+    "dt_r1": {
+      "exacta": {
+        "1": 1,
+        "2": 1
+      },
+      "trifecta": {
+        "1": 1,
+        "12": 1,
+        "2": 1,
+        "4": 1,
+        "9": 1
+      }
+    }
+  },
+  "official_result_states": {
+    "MISSING_SAVED_RESULT": 45,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 3,
+    "VERIFIED_NORMAL": 6
+  },
+  "paired_one_point": {
+    "baseline": "codex",
+    "comparison": "dt_r1",
+    "exacta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.45572732718302583,
+        0.45572732718302583
+      ],
+      "paired_races": 6
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.45572732718302583,
+        0.45572732718302583
+      ],
+      "paired_races": 6
+    }
+  },
+  "payout_evaluation": "NOT_RUN",
+  "placing_pdca": {
+    "fixed_trifecta_points": 4,
+    "flow_checked": 0,
+    "grade_counts": {
+      "E": 6
+    },
+    "placing_checked": 6
+  },
+  "production_promoted": false,
+  "receipt_artifact_id": 15291552073,
+  "receipt_sha256": "9d0085e154ddfebb2ecea7c1a636e08d08bbb937e86d528108613bb78768fac3",
+  "receipt_zip_sha256": "1ddd2ec8d28a858dcefd1acc4e1176515238cdac3578d407825a9ba704167bb4",
+  "registered_races": 54,
+  "result_archive_commit": "1503ba3248252113ac1f8e9766555cf1a49945b0",
+  "run_id": "46213829846",
+  "same_source_originals_replayed": 42,
+  "schema": "DT_R1_NOV29_FIXED_ORIGINAL_SETTLEMENT_READBACK_V1",
+  "scorable_common_races": 6,
+  "seven_day_history": {
+    "paired_one_point": {
+      "baseline": "no_history",
+      "comparison": "official_history",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.45572732718302583,
+          0.45572732718302583
+        ],
+        "paired_races": 6
+      }
+    },
+    "retained_pairs": 36,
+    "scorable": 6
+  },
+  "timed_originals_each": 51
+}
