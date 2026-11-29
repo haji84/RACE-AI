@@ -77,7 +77,7 @@ def _same(a, b):
 def _forecast_from_original(entry, raw, manifest, source, rid, private, trained, venues, client, cache,
                             *, history_sources=None, history_controls=None, history_replay_cache=None,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
-                            personal_add=None, personal_pairs=None, personal_holds=None,
+                            personal_add=None, personal_pairs=None, personal_holds=None, numerical_probe=None,
                             read_forecast_evidence=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
@@ -111,6 +111,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
              shadow.BACK_STUDY_MATERIAL_SCHEMA) and 'no_history_control' in shared, 'FEATURE_MATERIAL_SCHEMA')
     # The retained comparison arms ask the same authority about this one pinned original.
     verified_source_receipts = {}
+    control_rows = [] if numerical_probe is not None else None
     # The old input clock is used ONLY to reproduce already sealed bytes.
     with _stage('FEATURE_REPLAY_UNVERIFIED'):
         material_schema = shared['schema']
@@ -141,7 +142,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
             control = shadow._no_history_forecast(store=source, payload=payload, original=original,
                 trained=trained, venues=venues, private=private, client=client, cache=cache,
                 input_at=clocks['input_at'], prediction_started_at=clocks['prediction_started_at'],
-                verified_source_receipts=verified_source_receipts)
+                verified_source_receipts=verified_source_receipts, diagnostic_rows=control_rows)
     feature_row = dict(row, features=row['features'].tolist(),
                        feature_names=list(row['feature_names']))
     need(clock(replay_at) == clock(clocks['input_at']) and
@@ -156,12 +157,17 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
         base['schema'] = expected['schema']
     else:
         base = shared
+    diagnostic = None
     if not _same(base, expected):
         changed = {key for key in base.keys() | expected.keys()
                    if not _same(base.get(key), expected.get(key)) or (key in base) != (key in expected)}
         diagnostic = 'REBUILT_SHARED_MATERIAL_CHANGED'
         if changed == {'no_history_control'}:
             diagnostic = classify_control_difference(base.get('no_history_control'), expected.get('no_history_control'))
+    if control_rows and diagnostic in (None, 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'):
+        numerical_probe.observe(trained, control_rows[0], base['no_history_control']['markets_sha256'],
+                                expected['no_history_control']['markets_sha256'])
+    if diagnostic is not None:
         raise SettlementError(input_replay_hold, diagnostic)
     replay = forecast_row(trained, row, prediction_at=clocks['prediction_started_at'], full=True)
     replay.update(prediction_at=clocks['prediction_at'],
@@ -769,6 +775,8 @@ def _lazy_back_trial(contexts, repo, root, private):
 
 ORDER_ONLY_SCHEMA = 'DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1'
 ORDER_ONLY_SCOPE = 'DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS'
+ORDER_NUMERICS_SCHEMA = 'DT_R1_ORDER_ONLY_NUMERICS_REPLAY_V1'
+ORDER_NUMERICS_SCOPE = 'RETAINED_DT_R1_NO_HISTORY_CONTROL_NUMERICS'
 
 ORDER_ONLY_HALF_LAP_SCOPE = 'AFTER_THE_FACT_ORDER_ONLY_OFFICIAL_HALF_LAP'
 ORDER_ONLY_HALF_LAP_UNVERIFIED = 'ORDER_ONLY_REPLAY_HALF_LAP_UNVERIFIED'
@@ -816,11 +824,15 @@ def _order_half_lap_report(baseline, assessments, outcomes):
 
 
 def _score_order_only_day(work, current, private, trained, venues, client, now, *, repo, producer_run,
-                          progress=None, compare_order_half_lap=False):
+                          progress=None, compare_order_half_lap=False, diagnose_order_numerics=False):
     from research.chatgpt_dt_r1 import order_only_future_candidate
     from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
     from scripts.keirin_dt_r1_future_readback import verify_saved_batch
 
+    numerical_probe = None
+    if diagnose_order_numerics:
+        from research.chatgpt_dt_r1.replay_numerics import OrderNumericalProbe
+        numerical_probe = OrderNumericalProbe(repo)
     registry = _load_registry(current, private)
     races = {shadow.slot(current.day, rid): rid for rid in registry['registered_race_ids']}
     candidate_identity = order_only_future_candidate.model_identity()
@@ -857,7 +869,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
             rows = {}
             frozen = _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
                 trained, venues, client, cache, history_sources=histories, feature_rows=rows,
-                read_forecast_evidence=read_evidence)
+                read_forecast_evidence=read_evidence, numerical_probe=numerical_probe)
             half_lap_options = {}
             if compare_order_half_lap:
                 try:
@@ -888,6 +900,13 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         replayed[rid] = (frozen, trial, source.index['originals'][rid])
     if progress is not None:
         progress('ORDER_ONLY_ORIGINAL_REPLAY_FINISHED')
+    if numerical_probe is not None:
+        need(len(selected) == len(replayed) + sum(replay_holds.values()), 'ORDER_ONLY_REPLAY_DENOMINATOR')
+        return dict(registered_races=len(races), trial_producer_run_id=producer_run,
+                    baseline_model_sha256=shadow.MODEL_SHA, trial_model_sha256=candidate_identity['model_sha256'],
+                    retained_trial_first_originals=len(selected), both_replayed=len(replayed),
+                    target_result_reads=0, replay_holds=dict(replay_holds),
+                    forecast_replay_diagnostics=dict(forecast_diagnostics), numerics=numerical_probe.report())
     _prefetch_result_ciphers(current, replayed)
     baseline_forecasts, candidate_forecasts, outcomes = {}, {}, []
     for rid, (frozen, trial, original_meta) in replayed.items():
@@ -936,10 +955,13 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
 
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
-                   order_only_producer=None, compare_order_half_lap=False,
+                   order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
                    now=continuation.now_utc, progress=None):
     need(not compare_order_half_lap or (archived_day and day is not None and order_only_producer is not None),
          'ORDER_HALF_LAP_REQUIRES_EXPLICIT_DAY_AND_ORDER_ONLY_PRODUCER')
+    need(not diagnose_order_numerics or (archived_day and day is not None and order_only_producer is not None
+         and not any((compare_order_half_lap, compare_personal_history, compare_codex))),
+         'ORDER_NUMERICS_REQUIRES_ONLY_EXPLICIT_DAY_AND_PRODUCER')
     with _stage('PROTECTED_RUNTIME_UNVERIFIED'):
         repo, root, day, _, commit = continuation._runtime(repo=repo, private_root=private_root,
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
@@ -967,7 +989,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
         if order_only_producer is not None:
             result = _score_order_only_day(work, current, owner_private_pem, trained, venues, client, now,
                                            repo=repo, producer_run=order_only_producer, progress=progress,
-                                           compare_order_half_lap=compare_order_half_lap)
+                                           compare_order_half_lap=compare_order_half_lap,
+                                           diagnose_order_numerics=diagnose_order_numerics)
             scope_fields = dict(schema=ORDER_ONLY_SCHEMA, scope=ORDER_ONLY_SCOPE)
         elif archived_day:
             if progress is not None:
@@ -1001,9 +1024,15 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 independent_readback_run_id=READER, independent_server_evidence_at=origin['latest_server_evidence_at'],
                 minimum_margin_seconds=origin['minimum_margin_seconds'], latest_registry_races=len(latest),
                 added_after_frozen_registry=len(set(latest) - set(races)))
-        return dict(**scope_fields, day_jst=day,
-            state='DT_OFFICIAL_RESULTS_SCORED' if result['metrics']['predicted_evaluable']
-                  else 'HOLD_NO_VERIFIED_PREDICTED_RESULT',
+        if diagnose_order_numerics:
+            scope_fields = dict(schema=ORDER_NUMERICS_SCHEMA, scope=ORDER_NUMERICS_SCOPE)
+            state = ('DT_ORDER_NUMERICS_DIAGNOSED' if any(
+                profile['evaluated'] for profile in result['numerics']['profiles'].values())
+                else 'HOLD_NO_NUMERICAL_CONTROL_EVALUATED')
+        else:
+            state = ('DT_OFFICIAL_RESULTS_SCORED' if result['metrics']['predicted_evaluable']
+                     else 'HOLD_NO_VERIFIED_PREDICTED_RESULT')
+        return dict(**scope_fields, day_jst=day, state=state,
             **result, result_archive_commit=tip,
             reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
             video_required=False, provider_source_requests=0, state_writes=0,
@@ -1023,9 +1052,14 @@ def main(argv=None):
     parser.add_argument('--order-only-producer', help='Score this independently retained order-only comparison batch')
     parser.add_argument('--compare-order-half-lap', action='store_true',
                         help='In-memory after-the-fact comparison on retained order-only originals')
+    parser.add_argument('--diagnose-order-numerics', action='store_true',
+                        help='Probe archived control markets without opening target race results')
     args = parser.parse_args(argv)
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
+    if args.diagnose_order_numerics and (not args.day or not args.order_only_producer or any(
+            (args.compare_order_half_lap, args.compare_personal_history, args.compare_codex))):
+        parser.error('--diagnose-order-numerics requires --day and --order-only-producer only')
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
 
     def report_stage(stage):
@@ -1037,12 +1071,17 @@ def main(argv=None):
             day=args.day if args.day is not None else DAY, archived_day=args.day is not None,
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
+            diagnose_order_numerics=args.diagnose_order_numerics,
             progress=report_stage)
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        schema = ORDER_ONLY_SCHEMA if args.order_only_producer else (DAY_SCHEMA if args.day is not None else SCHEMA)
-        scope = ORDER_ONLY_SCOPE if args.order_only_producer else (DAY_SCOPE if args.day is not None else FIRST_SCOPE)
+        if args.diagnose_order_numerics:
+            schema, scope = ORDER_NUMERICS_SCHEMA, ORDER_NUMERICS_SCOPE
+        elif args.order_only_producer:
+            schema, scope = ORDER_ONLY_SCHEMA, ORDER_ONLY_SCOPE
+        else:
+            schema, scope = (DAY_SCHEMA, DAY_SCOPE) if args.day is not None else (SCHEMA, FIRST_SCOPE)
         report = dict(schema=schema, scope=scope,
             state='HOLD_SETTLEMENT_RUNTIME_OR_ORIGIN_UNVERIFIED', registered_races=None,
             reason=reason, production_promoted=False,
@@ -1050,7 +1089,7 @@ def main(argv=None):
     finally:
         private = b''
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] == 'DT_OFFICIAL_RESULTS_SCORED' else 2
+    return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED') else 2
 
 
 if __name__ == '__main__':

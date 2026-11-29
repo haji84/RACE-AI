@@ -87,6 +87,18 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertEqual(self.job.count('--compare-order-half-lap'), 1)
         self.assertNotIn('scripts.keirin_result_watch', branch)
 
+    def test_order_numerics_is_manual_and_targets_a_retained_producer(self):
+        options = self.text.split('  schedule:', 1)[0]
+        self.assertIn('dt-r1-order-numerics', options)
+        self.assertIn("inputs.mode == 'dt-r1-order-numerics'", self.text)
+        start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle')
+        branch = self.job[start:self.job.index(HOLDOUT_BRANCH, start)]
+        self.assertIn('|| "$RESULT_MODE" = dt-r1-order-numerics', branch)
+        self.assertIn('day_arg+=(--order-only-producer "$producer_run")', branch)
+        self.assertIn('elif [ "$RESULT_MODE" = dt-r1-order-numerics ]; then\n'
+                      '                day_arg+=(--diagnose-order-numerics)', branch)
+        self.assertNotIn('scripts.keirin_result_watch', branch)
+
     def test_earlier_holdout_batch_is_distinct_from_the_single_day_argument(self):
         start = self.job.index(HOLDOUT_BRANCH)
         end = self.job.index('if [[ "$RESULT_MODE" = dt-r1-retain', start)

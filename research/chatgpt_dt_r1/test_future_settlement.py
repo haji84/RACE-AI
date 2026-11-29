@@ -66,7 +66,7 @@ class FutureSettlementTests(unittest.TestCase):
             order_of_replay.append((args[1], 'result'))
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
-        def score(opt_in, *, frozen_mismatch=None):
+        def score(opt_in, *, frozen_mismatch=None, diagnose_order_numerics=False):
             order_of_replay.clear()
 
             def frozen_with_diagnostic(*args, **kwargs):
@@ -86,7 +86,8 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
                   patch.object(settle, '_result_row', side_effect=result)):
                 return settle._score_order_only_day(None, current, b'private', None, None, None,
-                    lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in)
+                    lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in,
+                    diagnose_order_numerics=diagnose_order_numerics)
 
         expected = [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
                     (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
@@ -124,6 +125,14 @@ class FutureSettlementTests(unittest.TestCase):
                 self.assertEqual(frozen_hold['forecast_replay_diagnostics'], {diagnostic: 1})
                 self.assertEqual(frozen_hold['common_official_scorable'], 2)
 
+        diagnosis = score(False, diagnose_order_numerics=True)
+        self.assertEqual(order_of_replay, expected[:-2])
+        self.assertEqual(diagnosis['target_result_reads'], 0)
+        self.assertEqual(diagnosis['both_replayed'], 2)
+        self.assertEqual(diagnosis['replay_holds'], report['replay_holds'])
+        self.assertNotIn('metrics', diagnosis)
+        self.assertNotIn('trifecta_prefix_trial', diagnosis)
+
     def test_order_half_lap_flag_requires_day_and_existing_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
         for extra in ([], ['--day', DAY], ['--order-only-producer', '123']):
@@ -136,6 +145,21 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual(settle.main([*args, '--compare-order-half-lap', '--day', DAY,
                                          '--order-only-producer', '123']), 0)
             self.assertIs(run.call_args.kwargs['compare_order_half_lap'], True)
+
+    def test_order_numerics_cannot_request_settlement_or_other_comparisons(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--diagnose-order-numerics']
+        scope = ['--day', DAY, '--order-only-producer', '123']
+        for extra in ([], scope + ['--compare-order-half-lap'], scope + ['--compare-personal-history'],
+                      scope + ['--compare-codex']):
+            with (self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run,
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                settle.main([*args, *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_ORDER_NUMERICS_DIAGNOSED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, *scope]), 0)
+            self.assertIs(run.call_args.kwargs['diagnose_order_numerics'], True)
 
     def test_order_half_lap_report_scores_a_matched_subset_without_private_rows(self):
         one, two, three = RACES
@@ -549,6 +573,7 @@ class FutureSettlementTests(unittest.TestCase):
     def test_encrypted_back_pair_replays_with_or_without_the_two_history_studies(self):
         from research.chatgpt_dt_r1 import official_personal_history as profiles
         from research.chatgpt_dt_r1 import test_back_official_shadow as back_fixtures
+        from research.chatgpt_dt_r1.replay_numerics import OrderNumericalProbe
         from tests import test_keirin_dt_r1_future_shadow as shadow_fixtures
 
         def profile(_, target, *, prediction_at):
@@ -589,16 +614,19 @@ class FutureSettlementTests(unittest.TestCase):
                         self.assertEqual('no_history_control' in material, warm)
                         trained, venues = shadow.load_frozen(shadow_fixtures.ROOT)
                         pairs, controls, personal_pairs = {}, {}, {}
+                        probe = OrderNumericalProbe(shadow_fixtures.ROOT) if warm and not personal else None
                         with (patch.object(settle, 'OfficialHistory', return_value=prior) as source,
                               patch.object(settle.records, 'admit_original',
                                            wraps=settle.records.admit_original) as admit):
                             replayed = settle._forecast_from_original(entry, sealed, manifest,
                                 fixture.store, fixture.rid, fixture.private, trained, venues, object(), {},
                                 history_controls=controls, back_trial=lambda: trial, back_pairs=pairs,
-                                personal_pairs=personal_pairs,
+                                personal_pairs=personal_pairs, numerical_probe=probe,
                                 read_forecast_evidence=settle.codec.verified_evidence_reader(fixture.private))
                         self.assertEqual(replayed, saved['forecast'])
                         self.assertEqual(admit.call_count, 2)
+                        if probe is not None:
+                            self.assertEqual(probe.report()['profiles']['default']['expected_matches'], 1)
                         self.assertEqual(source.call_count, int(warm))
                         self.assertEqual(bool(controls), warm)
                         self.assertEqual(bool(personal_pairs), personal)
