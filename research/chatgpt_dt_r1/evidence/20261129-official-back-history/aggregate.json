@@ -1,0 +1,213 @@
+{
+  "audit_holds": {},
+  "audit_tactics_producer_run_id": "46262228480",
+  "day_jst": "2026-11-29",
+  "forecast_cipher_sha256": "50691add9efff1fb635cbb9628405e5cfe0b2a181435e3912bc4e68af8c82cb2",
+  "formal_three_way_races": 0,
+  "new_forecasts": 0,
+  "producer_forecast_races": 51,
+  "producer_unforecasted_races": 3,
+  "production_promoted": false,
+  "projection_sha256": "beea85b8be503521a25ffdccb434cbedaf4a7c70422f27842d618da9b310b887",
+  "protected_job_completed_at": "2026-11-29T14:28:08Z",
+  "protected_job_id": 141374854019,
+  "protected_job_started_at": "2026-11-29T14:17:46Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "6e59679ed545363de3f01bd16bcd56b0d6d7c13c",
+  "reader_run_id": "46271794084",
+  "receipt_artifact_id": 15314932349,
+  "receipt_sha256": "c8bede59524a941d0b56192acf42a5e251ef11c0b30a4ad9c91865778aeaa284",
+  "receipt_zip_sha256": "5a6f2e1d3ccf08bce5b8f311bb08a07564a6c68604e49d35f4b069ec24a279c2",
+  "registered_races": 54,
+  "schema": "DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V2",
+  "scope": "SAVED_OFFICIAL_PRE_RACE_TACTICS_INPUT_AUDIT",
+  "source_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+  "state": "OFFICIAL_TACTICS_INPUTS_AUDITED",
+  "state_writes": 0,
+  "tactics_input_support": {
+    "audited_races": 51,
+    "back_history_coverage": {
+      "back_leader_exposures": 33,
+      "full_last30_races": 0,
+      "full_last30_rider_rows": 0,
+      "observed_start_exposures": 233
+    },
+    "back_history_policy": "DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_BACK_V1",
+    "columns": {
+      "history_dt_rival_pressure": {
+        "known_zero_races": 12,
+        "known_zero_rider_rows": 72,
+        "missing_races": 38,
+        "missing_rider_rows": 263,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS_BACK",
+        "supported_races": 13,
+        "supported_rider_rows": 90
+      },
+      "history_dt_rival_strength_gap": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "history_form_last10": {
+        "known_zero_races": 15,
+        "known_zero_rider_rows": 22,
+        "missing_races": 44,
+        "missing_rider_rows": 183,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS",
+        "supported_races": 37,
+        "supported_rider_rows": 170
+      },
+      "history_profile_b_count": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 44,
+        "missing_rider_rows": 183,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS_BACK",
+        "supported_races": 37,
+        "supported_rider_rows": 170
+      },
+      "history_profile_b_rate": {
+        "known_zero_races": 37,
+        "known_zero_rider_rows": 143,
+        "missing_races": 44,
+        "missing_rider_rows": 183,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS_BACK",
+        "supported_races": 37,
+        "supported_rider_rows": 170
+      },
+      "history_profile_opponent_strength_vs_field": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 51,
+        "missing_rider_rows": 353,
+        "reason": "NO_MATCHED_LONGITUDINAL_OPPONENT_RATING_HISTORY",
+        "scope": "STRUCTURAL_HOLD",
+        "supported_races": 0,
+        "supported_rider_rows": 0
+      },
+      "history_profile_teammate_strength_vs_field": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 51,
+        "missing_rider_rows": 353,
+        "reason": "NO_MATCHED_LONGITUDINAL_OPPONENT_RATING_HISTORY",
+        "scope": "STRUCTURAL_HOLD",
+        "supported_races": 0,
+        "supported_rider_rows": 0
+      },
+      "history_same_venue_form": {
+        "known_zero_races": 11,
+        "known_zero_rider_rows": 18,
+        "missing_races": 44,
+        "missing_rider_rows": 202,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS",
+        "supported_races": 28,
+        "supported_rider_rows": 151
+      },
+      "history_venue_half_lap_mean": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 45,
+        "missing_rider_rows": 205,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS",
+        "supported_races": 28,
+        "supported_rider_rows": 148
+      },
+      "history_venue_half_lap_missing": {
+        "known_zero_races": 28,
+        "known_zero_rider_rows": 148,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "PARTIAL_OFFICIAL_7_JST_DAYS",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "line_known": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "line_position_fraction": {
+        "known_zero_races": 51,
+        "known_zero_rider_rows": 162,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "line_size_fraction": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "points_relative": {
+        "known_zero_races": 0,
+        "known_zero_rider_rows": 0,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "style_nige": {
+        "known_zero_races": 51,
+        "known_zero_rider_rows": 257,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "style_oi": {
+        "known_zero_races": 51,
+        "known_zero_rider_rows": 173,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      },
+      "style_ryo": {
+        "known_zero_races": 51,
+        "known_zero_rider_rows": 276,
+        "missing_races": 0,
+        "missing_rider_rows": 0,
+        "scope": "OFFICIAL_CARD_OR_PUBLISHED_LINE",
+        "supported_races": 51,
+        "supported_rider_rows": 353
+      }
+    },
+    "draft_feature_parity_verified": false,
+    "history_coverage": {
+      "full_last10_races": 0,
+      "full_last10_rider_rows": 0,
+      "numeric_finish_races": 37,
+      "numeric_finish_rider_rows": 170,
+      "same_venue_form_races": 28,
+      "same_venue_form_rider_rows": 151,
+      "same_venue_timed_finish_exposures": 199,
+      "same_venue_timing_races": 28,
+      "same_venue_timing_rider_rows": 148
+    },
+    "history_policy": "DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_V1",
+    "rider_rows": 353,
+    "schema": "DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_V2",
+    "timed_projection_races": 51,
+    "timed_projection_rider_rows": 353,
+    "timing_history_policy": "DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1"
+  },
+  "target_result_reads": 0
+}
