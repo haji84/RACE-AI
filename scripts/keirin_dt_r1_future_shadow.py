@@ -239,12 +239,14 @@ def _candidate(*, store, payload, original, trained, venues, private, client, ca
 
 
 def _no_history_forecast(*, store, payload, original, trained, venues, private, client, cache,
-                         input_at, prediction_started_at, verified_source_receipts=None):
+                         input_at, prediction_started_at, verified_source_receipts=None, diagnostic_rows=None):
     row, _, _ = _candidate(store=store, payload=payload, original=original, trained=trained,
         venues=venues, private=private, client=client, cache=cache, clock=lambda: parse_clock(input_at),
         verified_source_receipts=verified_source_receipts)
     forecast = forecast_row(trained, row, prediction_at=prediction_started_at)
     need(forecast['status'] == 'READY' and forecast['model_sha256'] == MODEL_SHA, 'HISTORY_CONTROL_UNVERIFIED')
+    if diagnostic_rows is not None:
+        diagnostic_rows.append(row)
     return forecast
 
 
