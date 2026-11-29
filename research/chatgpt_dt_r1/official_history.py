@@ -14,10 +14,12 @@ from race_ai.keirin_official_rider_history import NUMERIC, NON_NUMERIC, _identit
 from . import official_inputs
 from .admission import _lines, _riders, _source_proof
 from .data import input_digest
+from .official_phase_source_audit import verified_half_laps
 from .policy import check_race_day, checked_sha, clock, digest
 
 
 POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_V1'
+HALF_LAP_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1'
 LOOKBACK_DAYS = 7
 
 
@@ -30,9 +32,9 @@ def _need(ok):
         raise _HistoryHold('DT_R1_OFFICIAL_HISTORY_UNVERIFIED')
 
 
-def _project(store, meta, revision, private_pem):
-    original, replay, _ = records._replay_saved_result(store, meta, revision, private_pem,
-                                                       strict_archive_reads=True)
+def _project(store, meta, revision, private_pem, *, include_half_lap=False):
+    original, replay, final_capture = records._replay_saved_result(
+        store, meta, revision, private_pem, strict_archive_reads=True)
     final = replay['official_result']
     snapshot = original['snapshot']
     rid = original['race_id']
@@ -64,6 +66,10 @@ def _project(store, meta, revision, private_pem):
     for place, count in sorted(places.items()):
         _need(place == next_place)
         next_place += count
+    if include_half_lap and isinstance(final_capture, dict):
+        half_laps = verified_half_laps(final_capture.get('raw_result'), final)
+        for result in finishes:
+            result['half_lap_seconds'] = half_laps.get(result['car'])
     starter = dict(race_id=rid, source_at=snapshot['cutoff_source']['captured_at'],
                    riders=[dict(number=car, registration=registration) for car, registration in field.items()])
     riders = _riders(snapshot, starter, rid)
@@ -96,19 +102,20 @@ class ArchiveHistoryCache:
         self._ancestors = {}
         self._projections = {}
 
-    def for_store(self, store, private_pem):
+    def for_store(self, store, private_pem, *, policy=POLICY):
+        _need(policy in (POLICY, HALF_LAP_POLICY))
         if store.repo != self._repo or sha256(private_pem).digest() != self._key_fingerprint:
             return None
-        scope = store.head, store.day
+        scope = store.head, store.day, policy
         if scope not in self._scopes:
             try:
-                self._scopes[scope] = self._matching_projections(store)
+                self._scopes[scope] = self._matching_projections(store, policy)
             except (ValueError, TypeError, KeyError):
                 # An unproven cache identity leaves verification at the original pin.
                 self._scopes[scope] = None
         return self._scopes[scope]
 
-    def _matching_projections(self, store):
+    def _matching_projections(self, store, policy):
         baseline = f'{archive.ROOT}/{store.day}'
         folders = (f'{records.ROOT}/{store.day}', baseline)
         _, listing = archive._cmd(self._repo, '--no-replace-objects', 'ls-tree', '--full-tree',
@@ -133,7 +140,7 @@ class ArchiveHistoryCache:
                 self._ancestors[ancestry] = status == 0
             if not self._ancestors[ancestry]:
                 return None
-        return self._projections.setdefault(identity, {})
+        return self._projections.setdefault((identity, policy), {})
 
     def _conditioned_parents(self, store, baseline):
         _, paths = archive._cmd(self._repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only',
@@ -149,9 +156,15 @@ class ArchiveHistoryCache:
 
 
 class OfficialHistory:
-    """Select only replayed results in the exact archive already read for this job."""
+    """Select only replayed results in the exact archive already read for this job.
 
-    def __init__(self, store, private_pem, *, shared_replays=None):
+    The separately pinned half-lap projection is opt-in for research callers.
+    """
+
+    def __init__(self, store, private_pem, *, shared_replays=None, include_half_lap=False):
+        _need(type(include_half_lap) is bool)
+        self._include_half_lap = include_half_lap
+        self._policy = HALF_LAP_POLICY if include_half_lap else POLICY
         _need(isinstance(store.head, str) and re.fullmatch('[0-9a-f]{40}', store.head) is not None)
         self._repo, self._head, self._day = store.repo, store.head, date.fromisoformat(store.day)
         self._private_pem = private_pem
@@ -163,7 +176,8 @@ class OfficialHistory:
     def for_day(self, store):
         """Share immutable archive replays across targets without sharing their clocks."""
         _need(store.repo == self._repo and store.head == self._head)
-        selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays)
+        selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays,
+                                   include_half_lap=self._include_half_lap)
         selected._days = self._days
         selected._verified = self._verified
         return selected
@@ -175,6 +189,9 @@ class OfficialHistory:
             self._days[day] = selected
         return self._days[day]
 
+    def _cache_key(self, store, original, revision):
+        return self._policy, store.day, original['evidence_sha256'], revision['evidence_sha256']
+
     def _latest(self, store, original, versions, at):
         # A future correction is invisible at this clock, even if the pinned
         # commit contains it. Invalid eligible revisions hold the entire race.
@@ -185,16 +202,17 @@ class OfficialHistory:
                 continue
             _need(previous_clock is None or previous_clock < sealed)
             previous_clock = sealed
-            key = (store.day, original['evidence_sha256'], revision['evidence_sha256'])
+            key = self._cache_key(store, original, revision)
             if key not in self._verified:
-                shared = (self._shared_replays.for_store(store, self._private_pem)
+                shared = (self._shared_replays.for_store(store, self._private_pem, policy=self._policy)
                           if self._shared_replays is not None else None)
                 shared_key = digest(dict(original=original, revision=revision)) if shared is not None else None
                 if shared is not None and shared_key in shared:
                     self._verified[key] = shared[shared_key]
                 else:
                     try:
-                        self._verified[key] = _project(store, original, revision, self._private_pem)
+                        self._verified[key] = _project(store, original, revision, self._private_pem,
+                                                       include_half_lap=self._include_half_lap)
                     except GitCipherArchiveError:
                         # A failed archive read must not produce a smaller forecast history.
                         raise
@@ -209,8 +227,13 @@ class OfficialHistory:
             if previous is not None:
                 prior, prior_updated, prior_observed = previous
                 _need(prior_updated <= updated and prior_observed <= observed)
-                if prior['result_rows'] != row['result_rows']:
-                    _need(prior_updated < updated and prior['result_source_sha256'] != row['result_source_sha256'])
+                revised_source = prior_updated < updated and prior['result_source_sha256'] != row['result_source_sha256']
+                if prior['result_rows'] != row['result_rows'] and not revised_source:
+                    _need(self._include_half_lap)
+                    # An unadvanced timing-only change cannot replace already authenticated finishes.
+                    finishes = [dict(item, half_lap_seconds=None) for item in row['result_rows']]
+                    _need([dict(item, half_lap_seconds=None) for item in prior['result_rows']] == finishes)
+                    row = dict(row, result_rows=finishes)
             previous = row, updated, observed
         return previous[0] if previous is not None else None
 
@@ -223,7 +246,7 @@ class OfficialHistory:
             for rid, versions in store.index['results'].items():
                 original = store.index['originals'][rid]
                 available = [revision for revision in versions if clock(revision['observed_at']) <= at and
-                    (store.day, original['evidence_sha256'], revision['evidence_sha256']) not in self._verified]
+                    self._cache_key(store, original, revision) not in self._verified]
                 if not available:
                     continue
                 paths.update(archive._refs(rid))
@@ -260,11 +283,12 @@ class OfficialHistory:
         expected = digest(dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=prediction_at,
             target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
             identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=history))
-        receipt = digest(dict(policy=POLICY, archive_commit=self._head, payload_sha256=expected))
+        receipt = digest(dict(policy=self._policy, archive_commit=self._head, payload_sha256=expected))
+        verifier = 'official-archive-half-lap-replay' if self._include_half_lap else 'official-archive-replay'
 
         def verify(packet):
             _need(digest(packet) == expected)
-            return dict(verified=True, independent=True, verifier='official-archive-replay',
+            return dict(verified=True, independent=True, verifier=verifier,
                         payload_sha256=expected, receipt_sha256=receipt)
 
         return dict(history_records=deepcopy(history), history_verifier=verify)

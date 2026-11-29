@@ -1,6 +1,7 @@
 """Synthetic encrypted-archive boundaries for DT-R1's official prior form."""
 from copy import deepcopy
 from datetime import date, datetime
+from hashlib import sha256
 import json
 from types import SimpleNamespace
 import unittest
@@ -58,7 +59,7 @@ class OfficialHistoryTests(unittest.TestCase):
     def setUp(self):
         self.payload, self.target = _original()
         self.scope = SimpleNamespace(head=HEAD, day=DAY, repo='existing-authorized-reader')
-        self.indexes, self.replays = {}, {}
+        self.indexes, self.replays, self.captures = {}, {}, {}
         self.stub_archive = patch.object(records, 'RecordStore', side_effect=self.read_day).start()
         self.stub_replay = patch.object(records, '_replay_saved_result', side_effect=self.replay).start()
         self.addCleanup(patch.stopall)
@@ -75,7 +76,8 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertTrue(strict_archive_reads)
         original, replay = self.replays[revision['race_id'], revision['evidence_sha256']]
         self.assertEqual(original_meta['race_id'], original['race_id'])
-        return deepcopy(original), deepcopy(replay), {}
+        capture = self.captures.get(revision['evidence_sha256'], {})
+        return deepcopy(original), deepcopy(replay), deepcopy(capture)
 
     def add(self, race, *, versions=()):
         rid, original, meta, replay, first = race
@@ -104,6 +106,122 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertNotIn('rival-private', str(rows))
         self.assertEqual(self.history.arguments(self.payload, self.target, AT)['history_records'], rows)
         self.stub_replay.assert_called_once()
+
+    def native_capture(self, race, *, renderer=True, corrupt_registration=False, wrong_digest=False):
+        final = race[-2]['official_result']
+        rows = [dict(syaban=str(rider['car']), sensyuRegistNo=rider['registration_id'],
+                     tyaku=str(rider['place'] or ''), kojinStateItemSubData=[],
+                     agari='１２．４０' if i == 0 else 'NaN' if i == 2 else '11.9', back='B' if i == 0 else '')
+                for i, rider in enumerate(final['finishes'])]
+        final['finishes'][1]['status'] = 'FALL_FINISHED'
+        rows[1]['kojinStateItemSubData'] = [{'kojinState': '落車'}]
+        rows[3].pop('agari')
+        final['finishes'][-1].update(status='OTHER_DNF', place=None)
+        rows[-1].update(tyaku='', kojinStateItemSubData=[{'kojinState': '棄権'}])
+        if corrupt_registration:
+            rows[0]['sensyuRegistNo'] = '000000'
+        script = '/sp/static/js/SJ0326_v.js' if renderer else '/sp/static/js/SJ0326_other.js'
+        raw = (f'<html><head><script src="{script}"></script></head><body><script>var jsonData = {{}};'
+               "jsonData['SJ0326'] = " + json.dumps(dict(resultCd=0, tyakujyunItemSubData=rows)) +
+               ';</script></body></html>').encode()
+        final['source_sha256'] = '0' * 64 if wrong_digest else sha256(raw).hexdigest()
+        self.captures[race[-1]['evidence_sha256']] = {'raw_result': raw}
+
+    def test_opt_in_projects_only_the_same_verified_subject_at_available_clock(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        late = dict(race[-1], observed_at=stamp(DAY, '02:02'), evidence_sha256='5' * 64)
+        self.add(race, versions=[(late, None)])
+        self.add(prior_race(self.target, DAY, '02'))
+        self.add(prior_race(self.target, '2030-01-16', '03'))
+        timed = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+        args = timed.arguments(self.payload, self.target, AT)
+        row, = args['history_records']
+        self.assertEqual(row['result_rows'][0]['half_lap_seconds'], 12.4)
+        self.assertTrue(all(rider['half_lap_seconds'] is None for rider in row['result_rows'][1:4]))
+        self.assertIsNone(row['result_rows'][-1]['half_lap_seconds'])
+        self.assertTrue(all(rider['sb_mark'] is None and rider['final_lap_seconds'] is None
+                            for rider in row['result_rows']))
+        self.assertEqual(row['riders'][0]['official_registration_id'],
+                         race[-2]['official_result']['finishes'][0]['registration_id'])
+        projected = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+        packet = dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=AT, target_race_id=projected['race_id'],
+                      target_input_sha256=projected['input_sha256'], identity_namespace=official_inputs.IDENTITY_NAMESPACE,
+                      history_records=args['history_records'])
+        timed_receipt = args['history_verifier'](packet)
+        featured = official_inputs.prepare(self.payload, self.target, prediction_at=AT, **args,
+            source_verifier=lambda packet: dict(verified=True, independent=True, verifier='synthetic',
+                payload_sha256=digest(packet), receipt_sha256='6' * 64))
+        self.assertGreater(featured['features'][0, FEATURE_INDEX['history_half_lap_mean']], 0.)
+        self.assertEqual(featured['features'][0, FEATURE_INDEX['history_final_lap_mean']], 0.)
+        self.assertEqual(featured['features'][0, FEATURE_INDEX['history_sb_missing']], 1.)
+        self.assertEqual(timed_receipt['receipt_sha256'], digest(dict(
+            policy=official_history.HALF_LAP_POLICY, archive_commit=HEAD, payload_sha256=digest(packet))))
+        ordinary = self.history.arguments(self.payload, self.target, AT)
+        ordinary_row, = ordinary['history_records']
+        self.assertTrue(all(rider['half_lap_seconds'] is None for rider in ordinary_row['result_rows']))
+        ordinary_receipt = ordinary['history_verifier'](dict(packet, history_records=ordinary['history_records']))
+        self.assertNotEqual(ordinary_receipt['verifier'], timed_receipt['verifier'])
+        self.assertNotEqual(ordinary_receipt['receipt_sha256'], timed_receipt['receipt_sha256'])
+        self.assertEqual(self.stub_replay.call_count, 2)
+
+    def test_invalid_capture_bindings_leave_only_finish_history(self):
+        for fault in ('wrong_digest', 'corrupt_registration', 'renderer', 'absent'):
+            with self.subTest(fault=fault):
+                race = prior_race(self.target)
+                if fault == 'renderer':
+                    self.native_capture(race, renderer=False)
+                elif fault == 'absent':
+                    self.captures.clear()
+                else:
+                    self.native_capture(race, **{fault: True})
+                self.add(race)
+                history = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+                row, = history.arguments(self.payload, self.target, AT)['history_records']
+                self.assertEqual(row['result_rows'][0]['rank'], 1)
+                self.assertTrue(all(rider['half_lap_seconds'] is None for rider in row['result_rows']))
+
+    def test_unadvanced_timing_revision_drops_timing_without_discarding_finish(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        revision = dict(race[-1], observed_at=stamp(PRIOR, '04:04'), evidence_sha256='5' * 64)
+        corrected = deepcopy(race[-2])
+        correction = (*race[:3], corrected, revision)
+        self.native_capture(correction, renderer=False)
+        self.add(race, versions=[(revision, corrected)])
+        timed = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+        row, = timed.arguments(self.payload, self.target, AT)['history_records']
+        self.assertEqual(row['result_revision_evidence_sha256'], revision['evidence_sha256'])
+        self.assertEqual(row['result_rows'][0]['rank'], 1)
+        self.assertTrue(all(r['half_lap_seconds'] is None for r in row['result_rows']))
+
+    def test_timing_opt_in_is_preserved_across_days_and_isolates_shared_cache(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        self.add(race)
+        before = datetime.fromisoformat(stamp(PRIOR, '04:01'))
+        after = datetime.fromisoformat(stamp(PRIOR, '04:03'))
+        store = SimpleNamespace(head=HEAD, day=PRIOR, repo=self.scope.repo, index=self.indexes[PRIOR])
+        official_folder, base_folder = f'{records.ROOT}/{PRIOR}', f'{official_history.archive.ROOT}/{PRIOR}'
+        branches = f'040000 tree {"e" * 40}\t{official_folder}\n040000 tree {"f" * 40}\t{base_folder}'
+        cache = official_history.ArchiveHistoryCache(self.scope.repo, b'fixture-only')
+
+        def git_command(repo, _no_replace, operation, *arguments):
+            self.assertEqual((repo, operation), (self.scope.repo, 'ls-tree'))
+            return 0, '' if '-r' in arguments else branches
+
+        with patch.object(official_history.archive, '_cmd', side_effect=git_command):
+            for enabled in (False, True, False, True):
+                expected = 12.4 if enabled else None
+                history = official_history.OfficialHistory(self.scope, b'fixture-only', shared_replays=cache,
+                                                            include_half_lap=enabled)
+                row = history._latest(store, race[2], [race[-1]], after)
+                self.assertEqual(row['result_rows'][0]['half_lap_seconds'], expected)
+                next_day = history.for_day(SimpleNamespace(head=HEAD, day='2030-01-16', repo=self.scope.repo))
+                self.assertIsNone(next_day._latest(store, race[2], [race[-1]], before))
+                row = next_day._latest(store, race[2], [race[-1]], after)
+                self.assertEqual(row['result_rows'][0]['half_lap_seconds'], expected)
+        self.assertEqual(self.stub_replay.call_count, 2)
 
     def test_invalid_order_of_future_revisions_does_not_erase_an_available_result(self):
         race = prior_race(self.target)

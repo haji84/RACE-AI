@@ -38,6 +38,56 @@ def _marker_tokens(values):
     return observed if all(count == 1 for count in observed.values()) else {}
 
 
+def _verified_result_capture(raw, final):
+    if type(raw) is not bytes or sha256(raw).hexdigest() != final['source_sha256']:
+        raise ValueError('RESULT_SOURCE_DIGEST')
+    document = form._document(raw)
+    result = receipt._embedded(document)['SJ0326']
+    rows = result['tyakujyunItemSubData']
+    expected = {str(row['car']): row['registration_id'] for row in final['starters']}
+    if (type(result['resultCd']) is not int or result['resultCd'] != 0 or
+            type(rows) is not list or len(rows) != len(expected) or
+            not expected or {row['syaban']: row['sensyuRegistNo'] for row in rows} != expected):
+        raise ValueError('RESULT_SOURCE_ROSTER')
+    scripts = {node.attrs['src'] for node in document.nodes if node.tag == 'script' and
+               _RESULT_SCRIPT.fullmatch(node.attrs.get('src') or '')}
+    return rows, scripts
+
+
+def _agari_seconds(value):
+    if type(value) is str:
+        value = unicodedata.normalize('NFKC', value).strip()
+        if _AGARI.fullmatch(value):
+            seconds = float(value)
+            if seconds > 0:
+                return seconds
+    return None
+
+
+def verified_half_laps(raw, final):
+    """Extract native half-laps from an already independently replayed official result."""
+    try:
+        rows, scripts = _verified_result_capture(raw, final)
+        if _RESULT_RENDERER not in scripts:
+            return {}
+        finishes = {str(item['car']): item for item in final['finishes']}
+        if len(finishes) != len(rows) or len(final['finishes']) != len(rows):
+            return {}
+        times = {}
+        for row in rows:
+            finish = finishes[row['syaban']]
+            status, place, _ = form._state(row)
+            if (finish['registration_id'], finish['status'], finish['place']) != (
+                    row['sensyuRegistNo'], status, place):
+                return {}
+            seconds = _agari_seconds(row.get('agari'))
+            if status == 'FINISHED' and seconds is not None:
+                times[finish['car']] = seconds
+        return times
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {}
+
+
 def _native_observations(rows):
     # The official result renderer binds the back marker and the official
     # half-lap time directly to these two fields. Other shapes remain unbound.
@@ -51,10 +101,7 @@ def _native_observations(rows):
             leaders.append(int(row['syaban']))
         elif mark not in (None, '', '-', '―'):
             back_unrecognized = True
-        elapsed = row.get('agari')
-        if type(elapsed) is str:
-            elapsed = unicodedata.normalize('NFKC', elapsed).strip()
-            agari_count += bool(_AGARI.fullmatch(elapsed) and float(elapsed) > 0)
+        agari_count += _agari_seconds(row.get('agari')) is not None
     return (leaders[0] if len(leaders) == 1 and not back_unrecognized else None), agari_count
 
 
@@ -72,16 +119,7 @@ class OfficialPhaseFieldAudit:
 
     def add(self, raw, final):
         try:
-            if type(raw) is not bytes or sha256(raw).hexdigest() != final['source_sha256']:
-                raise ValueError('RESULT_SOURCE_DIGEST')
-            document = form._document(raw)
-            result = receipt._embedded(document)['SJ0326']
-            rows = result['tyakujyunItemSubData']
-            expected = {str(row['car']): row['registration_id'] for row in final['starters']}
-            if (type(result['resultCd']) is not int or result['resultCd'] != 0 or
-                    type(rows) is not list or len(rows) != len(expected) or
-                    not expected or {row['syaban']: row['sensyuRegistNo'] for row in rows} != expected):
-                raise ValueError('RESULT_SOURCE_ROSTER')
+            rows, scripts = _verified_result_capture(raw, final)
             names = set().union(*(row.keys() for row in rows))
             fields, tokens, unlisted_tokens = set(), defaultdict(set), set()
             for name in names:
@@ -94,8 +132,6 @@ class OfficialPhaseFieldAudit:
                 else:
                     fields.add(key)
                     tokens[key].update(marks)
-            scripts = {node.attrs['src'] for node in document.nodes if node.tag == 'script' and
-                       _RESULT_SCRIPT.fullmatch(node.attrs.get('src') or '')}
             back_car, agari_riders = _native_observations(rows) if _RESULT_RENDERER in scripts else (None, 0)
         except (KeyError, TypeError, ValueError):
             self._unverified += 1
