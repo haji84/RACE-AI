@@ -863,10 +863,11 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
     from scripts.keirin_dt_r1_future_readback import verify_saved_batch
 
-    numerical_probe = None
+    numerical_probe = candidate_probe = None
     if diagnose_order_numerics:
         from research.chatgpt_dt_r1.replay_numerics import OrderNumericalProbe
         numerical_probe = OrderNumericalProbe(repo)
+        candidate_probe = OrderNumericalProbe(repo, order_only=True)
     registry = _load_registry(current, private)
     races = {shadow.slot(current.day, rid): rid for rid in registry['registered_race_ids']}
     candidate_identity = order_only_future_candidate.model_identity()
@@ -922,7 +923,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
             trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
                 candidate, client, cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'],
                 baseline_row=rows[rid][0], official_history=histories[source_head],
-                read_forecast_evidence=read_evidence, prefix_trials=prefix_trials, **half_lap_options)
+                read_forecast_evidence=read_evidence, prefix_trials=prefix_trials,
+                numerical_probe=candidate_probe, **half_lap_options)
         except (ValueError, TypeError, KeyError, OSError) as error:
             if isinstance(error, SettlementError):
                 reason = error.reason
@@ -946,7 +948,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
                     baseline_model_sha256=shadow.MODEL_SHA, trial_model_sha256=candidate_identity['model_sha256'],
                     retained_trial_first_originals=len(selected), both_replayed=len(replayed),
                     target_result_reads=0, replay_holds=dict(replay_holds),
-                    forecast_replay_diagnostics=dict(forecast_diagnostics), numerics=numerical_probe.report())
+                    forecast_replay_diagnostics=dict(forecast_diagnostics), numerics=numerical_probe.report(),
+                    order_only_numerics=candidate_probe.report())
     _prefetch_result_ciphers(current, replayed)
     baseline_forecasts, candidate_forecasts, outcomes = {}, {}, []
     for rid, (frozen, trial, original_meta) in replayed.items():
@@ -993,6 +996,19 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
                 production_promoted=False, backed_originals=len(backed),
                 state='HOLD_ORDER_ONLY_HALF_LAP_SCORE_UNVERIFIED')
     return report
+
+
+def _numerical_diagnosis_state(result):
+    candidate = result['order_only_numerics']
+    candidate_evaluated = any(profile['evaluated'] for profile in candidate['profiles'].values())
+    control_evaluated = any(profile['evaluated'] for profile in result['numerics']['profiles'].values())
+    state = ('DT_ORDER_NUMERICS_DIAGNOSED' if candidate_evaluated or control_evaluated
+             else 'HOLD_NO_NUMERICAL_CONTROL_EVALUATED')
+    if candidate_evaluated:
+        return state, 'EVALUATED'
+    if not candidate['eligible_forecasts']:
+        return state, 'HOLD_NO_ELIGIBLE_FORECAST'
+    return state, 'HOLD_NO_PROFILE_EVALUATED'
 
 
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
@@ -1079,9 +1095,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 added_after_frozen_registry=len(set(latest) - set(races)))
         if diagnose_order_numerics:
             scope_fields = dict(schema=ORDER_NUMERICS_SCHEMA, scope=ORDER_NUMERICS_SCOPE)
-            state = ('DT_ORDER_NUMERICS_DIAGNOSED' if any(
-                profile['evaluated'] for profile in result['numerics']['profiles'].values())
-                else 'HOLD_NO_NUMERICAL_CONTROL_EVALUATED')
+            state, result['order_only_numerics_state'] = _numerical_diagnosis_state(result)
         elif prospective_order_half_lap:
             state = ('DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED'
                      if result['order_half_lap_study'].get('common_official_scorable', 0)

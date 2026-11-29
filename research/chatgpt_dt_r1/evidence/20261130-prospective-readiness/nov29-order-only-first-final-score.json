@@ -1,0 +1,91 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 7,
+  "common_official_scorable": 7,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "986c047c4a5e33d430c26ae0934ef393dc3ca3e3",
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 4,
+          "2": 4
+        },
+        "trifecta": {
+          "1": 2,
+          "12": 5,
+          "2": 3,
+          "4": 3,
+          "9": 5
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 3,
+          "2": 4
+        },
+        "trifecta": {
+          "1": 1,
+          "12": 5,
+          "2": 2,
+          "4": 4,
+          "9": 4
+        }
+      }
+    },
+    "predicted_evaluable": 7
+  },
+  "new_forecasts": 0,
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": -0.14285714285714285,
+      "difference_ci95": [
+        -0.5630601006419425,
+        0.3967245275299826
+      ],
+      "paired_races": 7
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": -0.14285714285714285,
+      "difference_ci95": [
+        -0.5630601006419425,
+        0.3967245275299826
+      ],
+      "paired_races": 7
+    }
+  },
+  "paired_result_states": {
+    "VERIFIED_NORMAL": 7
+  },
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-29T22:54:02Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141524579104,
+  "protected_job_started_at": "2026-11-29T22:46:45Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "986c047c4a5e33d430c26ae0934ef393dc3ca3e3",
+  "reader_run_id": "46319266555",
+  "receipt_artifact_id": 15332809111,
+  "receipt_sha256": "fdec3fb277f66f036cbf3a01c685189a528a1d51a82273bcc106005141f3abe0",
+  "receipt_zip_sha256": "b0cef698431c285eedbbf9e54d16db3655d5f9c632ba71786d10f486c5ac6517",
+  "registered_races": 54,
+  "replay_holds": {},
+  "result_archive_commit": "e75062b81c00d272dd3c9939b9c050fdbb034c23",
+  "retained_frozen_first_originals_for_trial": 7,
+  "retained_trial_first_originals": 7,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "scope": "DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "state_writes": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46225123304",
+  "video_required": false,
+  "workflow_run_id": "46319266555"
+}

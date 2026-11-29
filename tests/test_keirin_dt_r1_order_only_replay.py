@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from research.chatgpt_dt_r1 import order_only_future_candidate
+from research.chatgpt_dt_r1 import order_only_future_candidate, replay_numerics
 from research.chatgpt_dt_r1 import test_official_inputs
 from scripts import keirin_dt_r1_future_settle as settlement
 from scripts import keirin_dt_r1_order_only_replay as replay
@@ -84,6 +84,28 @@ class OrderOnlyReplayTests(unittest.TestCase):
         self.assertEqual(restored['prediction_at'], self.entry['clocks']['prediction_at'])
         self.assertGreater(restored['prediction_at'], self.base_clock)
         self.assertEqual(self.saved['shared_material']['history']['status'], 'INDEPENDENTLY_VERIFIED')
+        self.assertNotIn('result', self.fixture.reads)
+
+    def test_numerical_diagnosis_compares_the_full_saved_forecast_without_admitting_a_mismatch(self):
+        native_forecast = order_only_future_candidate.forecast
+
+        def change_only_expected_rank(*args, **kwargs):
+            forecast = native_forecast(*args, **kwargs)
+            forecast['riders'][0]['expected_rank'] += 1e-13
+            return forecast
+
+        with (patch.object(replay_numerics, '_profiles', return_value={'default': {}}),
+              patch.object(order_only_future_candidate, 'forecast', side_effect=change_only_expected_rank)):
+            probe = replay_numerics.OrderNumericalProbe(fixtures.ROOT, order_only=True)
+            with self.assertRaisesRegex(replay.OrderOnlyReplayError, 'ORDER_ONLY_REPLAY_FORECAST_CHANGED'):
+                self._replay(numerical_probe=probe)
+
+        report = probe.report()
+        self.assertEqual(report['probed_forecasts'], 1)
+        self.assertEqual(report['profiles']['default']['expected_matches'], 1)
+        self.assertEqual(report['profiles']['default']['native_matches'], 0)
+        self.assertNotIn(self.fixture.rid, str(report))
+        self.assertNotIn('expected_rank', str(report))
         self.assertNotIn('result', self.fixture.reads)
 
     def _half_lap_variant(self):

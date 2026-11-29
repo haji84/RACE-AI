@@ -21,7 +21,7 @@ from .policy import digest
 MARKETS = ('trifectas', 'exactas')
 NUMERIC_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OPENBLAS_DEFAULT_NUM_THREADS',
                'OPENBLAS_CORETYPE', 'NPY_DISABLE_CPU_FEATURES')
-MAX_CONTROLS = 3
+MAX_DIAGNOSTIC_CASES = 3
 MAX_RECOVERY_CASES = 6
 RECOVERY_SECONDS = 40
 RECOVERY_ATTEMPT_SECONDS = 5
@@ -64,31 +64,43 @@ def _worker():
     payload = json.load(sys.stdin)
     row = payload['row']
     row['features'] = np.asarray(row['features'], dtype=np.float64)
-    forecast = RankModel.from_dict(payload['model']).distribution(row)
-    markets = digest({market: forecast[market] for market in MARKETS})
+    model = RankModel.from_dict(payload['model'])
+    if payload.get('order_only') is True:
+        from scripts.keirin_dt_r1_order_only_replay import _candidate_wire_forecast
+
+        forecast = _candidate_wire_forecast(model, row, prediction_started_at=payload['prediction_started_at'],
+                                            prediction_at=payload['prediction_at'])
+        checksum = digest(forecast)
+    else:
+        forecast = model.distribution(row)
+        checksum = digest({market: forecast[market] for market in MARKETS})
     exp_kernel = opt_func_info(func_name='^exp$', signature='float64')['exp']['dd']['current']
     blas_kernel, blas_threads = _openblas_runtime()
-    return dict(markets_sha256=markets, exp_kernel=exp_kernel,
+    return dict(sha256=checksum, exp_kernel=exp_kernel,
                 blas_kernel=blas_kernel, blas_threads=blas_threads)
 
 
 class OrderNumericalProbe:
-    def __init__(self, repo):
+    def __init__(self, repo, *, order_only=False):
         self.repo = repo
+        self.order_only = order_only
         self.profiles = _profiles()
         self.environment = {name: os.environ[name] for name in NUMERIC_ENV if name in os.environ}
         self.counts = {profile: Counter() for profile in self.profiles}
         self.runtimes = {profile: Counter() for profile in self.profiles}
-        self.eligible_controls = 0
-        self.probed_controls = 0
+        self.eligible_cases = 0
+        self.probed_cases = 0
 
-    def observe(self, model, row, expected_hash, native_hash):
-        self.eligible_controls += 1
-        if self.probed_controls >= MAX_CONTROLS:
+    def observe(self, model, row, expected_hash, native_hash, *, prediction_started_at=None, prediction_at=None):
+        self.eligible_cases += 1
+        if self.probed_cases >= MAX_DIAGNOSTIC_CASES:
             return
-        self.probed_controls += 1
+        self.probed_cases += 1
         feature_row = wire(dict(row, features=row['features'].tolist()))
-        data = json.dumps(dict(model=model.to_dict(), row=feature_row), allow_nan=False).encode()
+        request = dict(model=model.to_dict(), row=feature_row)
+        if self.order_only:
+            request.update(order_only=True, prediction_started_at=prediction_started_at, prediction_at=prediction_at)
+        data = json.dumps(request, allow_nan=False).encode()
         for name, overrides in self.profiles.items():
             counts = self.counts[name]
             environment = dict(self.environment, **overrides)
@@ -98,7 +110,7 @@ class OrderNumericalProbe:
                                        cwd=self.repo, input=data, env=environment, timeout=12,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
                 receipt = json.loads(child.stdout)
-                checksum = receipt['markets_sha256']
+                checksum = receipt['sha256']
                 if not re.fullmatch(r'[0-9a-f]{64}', checksum):
                     raise ValueError('NUMERIC_PROBE_RESPONSE')
                 runtime = (receipt['exp_kernel'], receipt['blas_kernel'], receipt['blas_threads'])
@@ -117,8 +129,9 @@ class OrderNumericalProbe:
             profiles[name] = dict({field: stats[field] for field in
                                    ('evaluated', 'expected_matches', 'native_matches', 'errors')},
                                   runtimes=runtimes)
-        return dict(eligible_controls=self.eligible_controls, probed_controls=self.probed_controls,
-                    max_controls=MAX_CONTROLS, profiles=profiles)
+        cases = 'forecasts' if self.order_only else 'controls'
+        return {f'eligible_{cases}': self.eligible_cases, f'probed_{cases}': self.probed_cases,
+                f'max_{cases}': MAX_DIAGNOSTIC_CASES, 'profiles': profiles}
 
 
 def _recovery_worker():
