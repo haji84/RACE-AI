@@ -86,3 +86,14 @@ class PublicConfidenceTests(unittest.TestCase):
             _build([row, row])
         with self.assertRaisesRegex(ValueError, 'RACE_DAY'):
             _build([_row('2026-11-18', 0, True, cutoff_at='2026-11-19T11:00:00+09:00')])
+
+    def test_published_seven_point_arm_without_history_gets_a_visible_hold(self):
+        report = confidence.build([], day=DAY, assessed_at=ASSESSMENT, archive_commit=ARCHIVE,
+                                  target_groups={('reference', 'B', 7)})
+        row, = report['rows']
+        self.assertEqual((row['lane'], row['arm'], row['points']), ('reference', 'B', 7))
+        self.assertEqual(row['state'], 'HOLD_CALIBRATION_FIT_INSUFFICIENT')
+        self.assertEqual(row['fit'], {'n': 0, 'hits': 0, 'days': 0})
+        self.assertEqual(row['validation'], {'n': 0, 'hits': 0, 'days': 0})
+        self.assertIsNone(row['probability'])
+        self.assertIsNone(row['grade'])

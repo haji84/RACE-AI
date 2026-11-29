@@ -213,7 +213,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: keirin-result-live-${{ github.ref }}
+  # Confidence replays read pinned history and only write a public measurement.
+  group: keirin-result-live-${{ github.ref }}${{ github.event.inputs.mode == 'measure-confidence' && '-confidence' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -852,7 +853,7 @@ jobs:
           umask 077
           scope=()
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            [[ "$(TZ=Asia/Tokyo date +%H)" == "08" ]] || exit 0
+            # A delayed scheduled run can still publish today's evidence.
             scope=(--skip-current)
           elif [ -n "$MEASUREMENT_DAY" ]; then
             scope=(--day "$MEASUREMENT_DAY")
