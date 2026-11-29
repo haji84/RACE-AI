@@ -81,10 +81,10 @@ class CodexFuturePairReplayTests(TestCase):
         self.reads.append(meta)
         return self.fixture.payload
 
-    def call(self, *, entry=None, raw=None, manifest=None, candidate=None):
+    def call(self, *, entry=None, raw=None, manifest=None, candidate=None, read_forecast_evidence=None):
         return replay.replay_codex_original(entry or self.entry, raw or self.raw,
             manifest or self.manifest, self.source, self.rid, self.private, candidate or self.candidate,
-            object(), {})
+            object(), {}, read_forecast_evidence=read_forecast_evidence)
 
     def rewrite(self, change):
         saved = codec.decrypt_evidence(self.raw, self.private)
@@ -97,7 +97,8 @@ class CodexFuturePairReplayTests(TestCase):
         return dict(entry=entry, raw=raw, manifest=manifest)
 
     def test_exact_original_and_only_official_prerace_read(self):
-        self.assertEqual(self.call(), self.forecast)
+        reader = codec.verified_evidence_reader(self.private)
+        self.assertEqual(self.call(read_forecast_evidence=reader), self.forecast)
         self.assertEqual(self.reads, [self.fixture.meta])
         self.admit.assert_called_once()
 

@@ -76,11 +76,13 @@ def _same(a, b):
 def _forecast_from_original(entry, raw, manifest, source, rid, private, trained, venues, client, cache,
                             *, history_sources=None, history_controls=None, history_replay_cache=None,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
-                            personal_add=None, personal_pairs=None, personal_holds=None):
+                            personal_add=None, personal_pairs=None, personal_holds=None,
+                            read_forecast_evidence=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
     with _stage('FORECAST_DECRYPT_UNVERIFIED'):
-        saved = codec.decrypt_evidence(raw, private)
+        saved = (read_forecast_evidence(raw) if read_forecast_evidence is not None
+                 else codec.decrypt_evidence(raw, private))
     clocks = entry['clocks']
     summary = manifest['summary']
     need(saved['schema'] == shadow.PRIVATE_SCHEMA and saved['day_jst'] == source.day and
@@ -535,7 +537,8 @@ def _same_codex_peer(codex, dt):
             clock(codex['entry']['clocks']['cutoff_at']) == clock(dt['entry']['clocks']['cutoff_at']))
 
 
-def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selected, loaded, packet_cache):
+def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selected, loaded, packet_cache,
+                        read_forecast_evidence=None):
     from research.chatgpt_dt_r1 import codex_future_candidate
     from scripts.keirin_codex_future_pair_replay import CodexReplayError, replay_codex_original
 
@@ -567,7 +570,8 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             raw = archive.read_blob_bytes(work, current.head, record['cipher_path'],
                                          max_bytes=batch_retention.MAX_ARCHIVE_BYTES + 1)
             forecast = replay_codex_original(record['entry'], raw, manifest, source, rid, private,
-                                             trained, client, packet_cache)
+                                             trained, client, packet_cache,
+                                             read_forecast_evidence=read_forecast_evidence)
             need(forecast['race_id'] == rid and forecast['day'] == current.day and forecast['status'] == 'READY' and
                  all(forecast[key] == model[key] for key in ('model_id', 'model_sha256')), 'CODEX_FORECAST_IDENTITY')
             if slot in dt_selected and _same_codex_peer(record, dt_selected[slot]):
@@ -630,11 +634,13 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     cache, history_sources, history_controls, back_pairs, back_holds = {}, {}, {}, {}, {}
     history_replay_cache = ArchiveHistoryCache(current.repo, private)
     personal_pairs, personal_holds = {}, {}
+    read_forecast_evidence = codec.verified_evidence_reader(private)
     codex_report = None
     if codex_repo is not None:
         try:
             codex_report = _prepare_codex_pair(work=work, current=current, private=private, repo=codex_repo,
-                client=client, slots=slots, dt_selected=selected, loaded=loaded, packet_cache=cache)
+                client=client, slots=slots, dt_selected=selected, loaded=loaded, packet_cache=cache,
+                read_forecast_evidence=read_forecast_evidence)
         except SettlementError as error:
             state = 'HOLD_' + error.reason
             codex_report = lambda *_: dict(state=state, formal_three_way_races=0)
@@ -683,7 +689,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                                        back_trial=back_trial, back_pairs=back_pairs, back_holds=back_holds,
                                        feature_rows=feature_rows,
                                        personal_add=add_personal if personal_study is not None else None,
-                                       personal_pairs=personal_pairs, personal_holds=personal_holds)
+                                       personal_pairs=personal_pairs, personal_holds=personal_holds,
+                                       read_forecast_evidence=read_forecast_evidence)
 
     def prepare_result_reads():
         if progress is not None:

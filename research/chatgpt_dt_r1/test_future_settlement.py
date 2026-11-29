@@ -142,7 +142,7 @@ class FutureSettlementTests(unittest.TestCase):
         dt = {slot[first]: dict(manifest=dt_manifest, entry=entry)}
         seen = []
 
-        def load(_, raw, saved_manifest, saved_source, rid, *args):
+        def load(_, raw, saved_manifest, saved_source, rid, *args, read_forecast_evidence):
             seen.append(rid)
             self.assertIs(saved_manifest, manifest)
             self.assertIs(saved_source, source)
@@ -455,7 +455,8 @@ class FutureSettlementTests(unittest.TestCase):
                             replayed = settle._forecast_from_original(entry, sealed, manifest,
                                 fixture.store, fixture.rid, fixture.private, trained, venues, object(), {},
                                 history_controls=controls, back_trial=lambda: trial, back_pairs=pairs,
-                                personal_pairs=personal_pairs)
+                                personal_pairs=personal_pairs,
+                                read_forecast_evidence=settle.codec.verified_evidence_reader(fixture.private))
                         self.assertEqual(replayed, saved['forecast'])
                         self.assertEqual(admit.call_count, 2)
                         self.assertEqual(source.call_count, int(warm))
@@ -560,10 +561,12 @@ class FutureSettlementTests(unittest.TestCase):
         additional = {later_slot: dict(entry=later_manifest['entries'][1], manifest=later_manifest,
                                        cipher_path='verified/later.sealed.json')}
         events = []
+        readers = []
         def forecast_replay(entry, raw, manifest, source, rid, *args, history_sources, history_controls, history_replay_cache,
                             back_trial, back_pairs, back_holds, feature_rows, personal_add,
-                            personal_pairs, personal_holds):
+                            personal_pairs, personal_holds, read_forecast_evidence):
             events.append(('forecast', rid, source.head))
+            readers.append(read_forecast_evidence)
             self.assertEqual(raw, b'first' if rid == legacy_rid else b'later')
             self.assertEqual(history_sources, {})
             personal_add(race_id=rid)
@@ -626,6 +629,9 @@ class FutureSettlementTests(unittest.TestCase):
                 additional[legacy_slot] = additional[later_slot]
                 with self.assertRaisesRegex(ValueError, 'DUPLICATE_FIRST_SLOT'):
                     settle._score_archived_day(None, current, b'', None, None, None, lambda: None, legacy)
+        self.assertEqual(len(readers), 2)
+        self.assertIs(readers[0], readers[1])
+        self.assertTrue(callable(readers[0]))
         self.assertEqual(events, [
             ('stage', 'OFFICIAL_INPUT_PREFETCH_STARTED'), ('prefetch-inputs', current.head),
             ('stage', 'OFFICIAL_INPUT_PREFETCH_BOUNDED_LAZY_READ_FALLBACK'),
