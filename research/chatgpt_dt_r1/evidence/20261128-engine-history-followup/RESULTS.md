@@ -200,7 +200,7 @@ GitHubの初回CIでは、テストをディレクトリから検出する入口
 
 ## 掲載並び研究モデルの役割入力の感度
 
-[Draft #485の固定版](https://github.com/haji84/RACE-AI/tree/163775147defa63883836dc1f5c743f1d3f9cc5e/research/chatgpt_dt_r1/evidence/20261129-archive-line-training) の並びあり106特徴モデルを、6月1日の保存資料92レースで再計算した。固定アーカイブの直前7 JST日を `FeatureBuilder` に入れ、対象日は `blind_target` で着順を切り離した。2回の予想の間で `published_line_role` だけを空欄にし、役割4列以外の102列が同一であることを検査した。選手599行・84レースに役割の差があり、両券種で84件の確率値が変化した。最上位は三連単14件、二車単9件で変化。全買い目の最大絶対確率差は三連単0.05313、二車単0.04783。対象の公式締切前時刻は未認証。評価指標は分布の変化と最上位候補の変更件数。 [データ・モデルのSHAと集計](archive-line-role-sensitivity-aggregate.json)
+[Draft #485の固定版](https://github.com/haji84/RACE-AI/tree/163775147defa63883836dc1f5c743f1d3f9cc5e/research/chatgpt_dt_r1/evidence/20261129-archive-line-training) の並びあり106特徴モデルを、6月1日の保存資料92レースで再計算した。固定アーカイブの直前7 JST日を `FeatureBuilder` に入れ、対象日は `blind_target` で着順を切り離した。2回の予想の間で `published_line_role` だけを空欄にし、役割4列以外の102列が同一であることを検査した。選手599行・84レースに役割の差があり、両券種で84件の確率値が変化した。最上位は三連単14件、二車単9件で変化。全買い目の最大絶対確率差は三連単0.05313、二車単0.04783。対象の公式締切前時刻は未認証。評価指標は分布の変化と最上位候補の変更件数。 [データ・モデルのSHAと集計](archive-line-role-sensitivity-aggregate.json) · [一致を照合した再現コード](../../archive_line_role_sensitivity.py)
 
 ## 公開画面と正式未来の入力差
 
