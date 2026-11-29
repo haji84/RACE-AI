@@ -4,6 +4,8 @@
 
 ## 11月29日の締切前検証の再開地点
 
+18:41 JST、三連単1点規則の二つ目の保護採点 `46247696571` を確認。二つの実行で、同じ固定索引 `f43cadbc88238008dcaef27c56731869dac15e30` の初回原本5件を完全再現した。公式通常着順が揃った共通2件の三連単1点は両方式1/2件。3件の結果は未保存。第4対象の上がり半周は、同じmain `7e1de0da9183136701b70d46080eff766fa57bee` の分類付き保護実行 `46248543761` を開始した。 [共通2件の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-two-policy-official-score.json) · [続く保護比較](https://github.com/haji84/RACE-AI/actions/runs/46248543761)
+
 18:31 JST、[初回保護採点](https://github.com/haji84/RACE-AI/actions/runs/46246985755) で新規規則を封印した3枠を完全再現し、17:34締切の公式着順1件を採点した。三連単1点は同時確率首位と二車単首位から選ぶ方式が各1件的中。2枠は固定結果索引で未保存。18:00締切分の保護採点 `46247696571` を同じmainで開始した。 [初回公式採点の固定集計](evidence/20261129-trifecta-prefix-rule/nov29-first-policy-protected-official-score.json) · [続く採点](https://github.com/haji84/RACE-AI/actions/runs/46247696571)
 
 先行の共通6件の固定成績と新規結果を集計する前に、現行の結果索引を確認した。第1対象の保存済み公式着順4件は同じ。第3対象は公式結果改訂1件、第4対象は保存着順の追加1件。旧集計は各回の固定原本で保持し、改訂または追加がある対象を優先して再採点する。 [公式結果改訂の固定照合](evidence/20261128-engine-history-followup/nov29-live-score-revision-coverage.json)
