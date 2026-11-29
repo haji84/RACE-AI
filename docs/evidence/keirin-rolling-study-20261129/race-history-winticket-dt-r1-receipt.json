@@ -615,6 +615,23 @@
     "automatic_training_admissions": 0,
     "changed_plist_key": "WorkingDirectory",
     "concurrent_result_tables_in_utsunomiya_3r_attempt": 15,
+    "first_two_scheduled_batches": {
+      "recovered_races": 4,
+      "samples": 47,
+      "second_batch": [
+        {
+          "race_id": "20240101-24-05",
+          "sha256": "518f807ddaabbdbf759b7246f10cf470bfd0dda8f39efbc635cc09c5fc8fa356",
+          "verified_points": 13
+        },
+        {
+          "race_id": "20240101-24-06",
+          "sha256": "548b7068fecd503981b9b41866bfdfe471d51f8427bad80b20213145f71335eb",
+          "verified_points": 12
+        }
+      ],
+      "second_batch_sha256": "fcbc49a1a1694a99b00d6c686903f9a50c0b92325c46874703a1e09687be2e5b"
+    },
     "independent_phase_review": {
       "exact_phase_crossing_times_measured": false,
       "race_id": "20240101-35-08",
@@ -624,6 +641,80 @@
       "visual_last_bend_leader": 3
     },
     "installed_plist_sha256": "105c4ff151fa598a87ffc9a539ce1e61832e34c63e3f55953bd597cb20746e21",
+    "mac_focused_test_counts": {
+      "archive_results_and_history": 22,
+      "video": 116
+    },
+    "paired_dt_r1_refit": {
+      "admitted_video_training_races": [
+        31,
+        32
+      ],
+      "arm_summary": {
+        "reference": {
+          "hits": 973,
+          "payout": 7417540,
+          "return_percent": 84.69928632600627,
+          "stake": 8757500,
+          "trifecta_races": 3503,
+          "winner_brier": 0.6790824924855269,
+          "winner_hits": 1580,
+          "winner_races": 3497
+        },
+        "replay": {
+          "hits": 974,
+          "payout": 7420860,
+          "return_percent": 84.73719668855267,
+          "stake": 8757500,
+          "trifecta_races": 3503,
+          "winner_brier": 0.6790880705669803,
+          "winner_hits": 1580,
+          "winner_races": 3497
+        }
+      },
+      "candidate_training_fingerprint": "2fe7193a636e45bca710d2a9457d5ba0b2e91499cbfac749356510d8cf4bc67c",
+      "classification": "retrospective research",
+      "converged": true,
+      "direct_winticket_training_races": [
+        1,
+        2
+      ],
+      "fit_code_commit": "56b7d0f550efa6ce1cbc0b65dbf1cf8c28a291bb",
+      "fit_completed_at_jst": "2026-11-29T23:18:56.390157+09:00",
+      "fit_elapsed_seconds": 418.286,
+      "forecasts": 3508,
+      "full_readback_sha256": "e251cf66d5e69d572b8dc2847091fc085661558782f12c4b77b8385710bd5f46",
+      "independent_verification": true,
+      "independently_accepted_added_race": "20240101-35-08",
+      "matched_training_input_sha256": "849b22c8ec60e4f98cd5e5319545f58f8d936ea504bf4a2cb208fe0ad80f9ef6",
+      "model_features": 187,
+      "new_model_file_sha256": "332ac9d58dce05e77dd5e30be9cbecf3034c21010041fa4f466316e02559b864",
+      "new_model_sha256": "57a42838620a31e17f7e67cd6ab1b4440d41f5422b47ec7150d549d5c9b98923",
+      "outcome_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+      "paired_forecasts_sha256": "6caf51322ed797a24888df79f680c2da19064bf3973c6e3bcfc6ea35eed9dd79",
+      "paired_jst_day_bootstrap": {
+        "days": 48,
+        "hit_rate_difference_pp_95": [
+          0.0,
+          0.08683
+        ],
+        "resamples": 8000,
+        "seed": 20261129,
+        "virtual_return_difference_pp_95": [
+          -0.03078,
+          0.14561
+        ]
+      },
+      "previous_model_sha256": "ede03f7cb02aa19e95d5101eee822e7795689692bfff4b42c2fc9adf9e9031f2",
+      "production_promoted": false,
+      "prospective_pairs": 0,
+      "training_races": 54709,
+      "verified_short_field_samples": {
+        "5_riders": 26,
+        "6_riders": 118,
+        "8_riders": 19
+      }
+    },
     "paired_pilot_sha256": "222e46f466f4259f0d92f9fad65ac855b2e6a1f29b22c47db87cb323380a93cd",
     "paired_pilots": [
       {
@@ -642,6 +733,21 @@
       }
     ],
     "previous_plist_sha256": "334163f2281bfc3f4652ed0e113c6474e8f2ab37745d22302747b347846eb244",
+    "production_readbacks": {
+      "nationwide_research_forecasts": "https://github.com/haji84/RACE-AI/actions/runs/46269416519",
+      "published_site_update": "https://github.com/haji84/RACE-AI/actions/runs/46270949890",
+      "result_updates": "https://github.com/haji84/RACE-AI/actions/runs/46271536831"
+    },
+    "queue_readback": {
+      "canonical_statuses": {
+        "NEEDS_INDEPENDENT_REVIEW": 23,
+        "REPLAY_UNAVAILABLE": 19
+      },
+      "new_method_numeric_receipts": 7,
+      "new_method_verified_numeric_points": 81,
+      "source_stop": false
+    },
+    "queue_readback_at_jst": "2026-11-29T23:19:46.160177+09:00",
     "refusal_marker_present_at_readback": false,
     "runtime_code_commit": "1644a7870d9e50189b06eda3edd2613abc10b076",
     "scheduled_batch_log_entry_sha256": "5b31a1d813e3ac13eb6e72ca7516ab51e28635c3212596d817de34b55512f70a",
