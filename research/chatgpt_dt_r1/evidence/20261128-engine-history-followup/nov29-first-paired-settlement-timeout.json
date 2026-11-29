@@ -1,0 +1,39 @@
+{
+  "actual_job_seconds": 916,
+  "code_commit": "115f69cf4a79d87ce0948ffb4787531699463eb0",
+  "completion_states": [
+    {
+      "at_utc": "2026-11-29T00:31:11.7113052Z",
+      "state": "ARCHIVE_LOADED"
+    },
+    {
+      "at_utc": "2026-11-29T00:31:44.6836170Z",
+      "state": "OFFICIAL_INPUT_PREFETCH_STARTED"
+    },
+    {
+      "at_utc": "2026-11-29T00:31:49.2264753Z",
+      "state": "OFFICIAL_INPUT_PREFETCH_PINNED_BATCH_FETCHED"
+    },
+    {
+      "at_utc": "2026-11-29T00:34:20.3225191Z",
+      "state": "CODEX_REPLAY_FINISHED"
+    },
+    {
+      "at_utc": "2026-11-29T00:46:10.3149333Z",
+      "state": "JOB_CANCELLED"
+    }
+  ],
+  "configured_job_timeout_minutes": 15,
+  "day_jst": "2026-11-29",
+  "job_completed_at": "2026-11-29T00:46:13Z",
+  "job_id": 141171081461,
+  "job_started_at": "2026-11-29T00:30:57Z",
+  "official_results_saved_before_start": 1,
+  "receipt_artifact_id": 15288442970,
+  "receipt_summary_bytes": 0,
+  "receipt_zip_sha256": "1f291077e89ee2515bfff7c31ecc7509f9092452901c5315c772c8f39a674e1b",
+  "result_scoring_completed": false,
+  "retained_common_candidates_before_start": 46,
+  "run_id": 46206025147,
+  "schema": "DT_R1_SETTLEMENT_TIMEOUT_EVIDENCE_V1"
+}

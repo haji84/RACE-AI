@@ -616,6 +616,27 @@ class FutureShadowTests(unittest.TestCase):
         self.assertEqual(report['new_encrypted_forecasts'], 0)
         self.assertEqual(report['hold_reasons']['INPUT_PROJECTION_UNVERIFIED'], 1)
 
+    def test_source_receipt_reuse_is_bound_to_the_full_request_and_archive_pin(self):
+        remembered = {}
+        verifier = self.api._source_verifier(self.store, self.payload, self.private, object(), {}, {},
+            verified_source_receipts=remembered)
+        packet = self.api.official_inputs.verification_payload(self.payload, self.original,
+            prediction_at=NOW.isoformat())
+        first = verifier(packet)
+        self.assertEqual(verifier(packet), first)
+        self.assertEqual(self.admit.call_count, 1)
+
+        later = self.api.official_inputs.verification_payload(self.payload, self.original,
+            prediction_at=(NOW + timedelta(seconds=1)).isoformat())
+        self.assertNotEqual(verifier(later)['payload_sha256'], first['payload_sha256'])
+        self.assertEqual(self.admit.call_count, 2)
+
+        other_pin = SimpleNamespace(head='d' * 40)
+        verify_at_other_pin = self.api._source_verifier(other_pin, self.payload, self.private, object(), {}, {},
+            verified_source_receipts=remembered)
+        self.assertNotEqual(verify_at_other_pin(packet)['receipt_sha256'], first['receipt_sha256'])
+        self.assertEqual(self.admit.call_count, 3)
+
     def test_create_once_never_overwrites_an_existing_run(self):
         self.produce()
         before = {p.name: p.read_bytes() for p in self.output.iterdir()}
