@@ -560,7 +560,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
         try:
             commit, run = info['source_archive_commit'], info['reader_run_id']
             if commit not in loaded:
-                loaded[commit] = records.RecordStore(work, current.day, index_commit=commit)
+                loaded[commit] = records.RecordStore(work, current.day, index_commit=commit, reuse_owner_key=True)
             source = loaded[commit]
             if run not in checked:
                 registry = _load_registry(source, private, manifest)
@@ -621,7 +621,7 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
             run, commit = summary['reader_run_id'], summary['source_archive_commit']
             if run not in sources:
                 if commit not in loaded:
-                    loaded[commit] = records.RecordStore(work, day, index_commit=commit)
+                    loaded[commit] = records.RecordStore(work, day, index_commit=commit, reuse_owner_key=True)
                 source = loaded[commit]
                 original_registry = _load_registry(source, private, manifest)
                 need(set(original_registry['registered_race_ids']) <= race_set, 'REGISTRY_LINEAGE')
@@ -789,7 +789,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             tip = records.fetch_partial_head(work, with_ancestry=True)
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
-            current = records.RecordStore(work, day, index_commit=tip)
+            current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
         if archived_day:
             if progress is not None:
                 progress('ARCHIVE_LOADED')
