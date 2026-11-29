@@ -1,5 +1,13 @@
 {
   "automatic_archive": {
+    "active_archive_configuration": {
+      "changed_keys": [
+        "WorkingDirectory"
+      ],
+      "plist_sha256": "7085fe5ca4608e9c8b1426c45b132f5a057041eb9eaa29958056fc22e76cc00e",
+      "previous_plist_sha256": "eb7f6b5758b067bf8d7a630139eec91d320cdb612ed7bbd4c617815714db767a",
+      "runtime_git_sha": "6ccf6420d1d15f2979b8389e3c63622935d765e7"
+    },
     "daily_ledger_refresh": {
       "first": {
         "at": "2026-11-29T20:24:26.245185+09:00",
@@ -94,7 +102,62 @@
       "status": "PENDING_DATES"
     },
     "first_tick_log_sha256": "42c7986edb31d020370b8c2f3fc8a56557ebc444925bf6f5263bb9edd268e3be",
-    "provider_protected_media_saved": false
+    "provider_protected_media_saved": false,
+    "second_launchd_exit_code": 0,
+    "second_launchd_tick": {
+      "calendar_dates_with_entries": 1063,
+      "calendar_races": 80337,
+      "calendar_sha256": "e5d670260784adc416cae78c41e1af84ab09353cabbe39107f82c1e0ff0a00b9",
+      "daily_history": {
+        "at": "2026-11-29T20:24:26.245185+09:00",
+        "config_sha256": "b0ebf4c1bf93d78c0c838143152b13fbb753d251a16d3039e4a16d25f2e58040",
+        "date": "2026-11-29",
+        "sha256": "a3a66e3a2f9e3c3159aa15311e40355fa2ecaff1986855fbd4b7d2b32c196b9f",
+        "stats": {
+          "jka_actions": 1307,
+          "jka_actions_with_phase": 280,
+          "jka_races": 956,
+          "result_cancelled": 7,
+          "result_ended_cross_source": 389,
+          "result_not_in_existing_model_archive": 575,
+          "result_resolved": 79174,
+          "result_result_held": 7,
+          "result_result_pending": 1,
+          "result_unobserved": 184,
+          "rows": 80337,
+          "winticket_held": 1,
+          "winticket_matched_races": 61,
+          "winticket_registered_slots": 422
+        },
+        "status": "REUSED_DAILY_LEDGER",
+        "supplemental_git_commit": "83b89b46558c6d11daa2b37e75028c8896d749da"
+      },
+      "date_counts": {
+        "DATE_NOT_CHECKED": 972,
+        "VERIFIED_BOARD": 91
+      },
+      "dates_with_verified_board_but_no_calendar": 0,
+      "decision_sha256": "6e4faeb7ab19bad54624f945b18fdacb8ddcc95456e5a64c4f880d6d90b99173",
+      "first": "2024-01-01",
+      "last": "2026-11-28",
+      "queued_candidates": 6788,
+      "race_status_counts": {
+        "CANCELLED": 7,
+        "DATE_NOT_CHECKED": 73530,
+        "NOT_LISTED": 12,
+        "RESULT_URL_LINKED": 6788
+      },
+      "schema": "KEIRIN_WINTICKET_DATED_LINKS_V1",
+      "settled_results": {
+        "RESULT_NEEDS_REVIEW": 9,
+        "RESULT_OBSERVED": 112,
+        "attempted": 48,
+        "queued": 6788,
+        "status": "RESULT_QUEUE_CHECKED"
+      },
+      "source_calls": 24,
+      "status": "PENDING_DATES"
+    }
   },
   "calendar": {
     "cancelled": 7,
@@ -106,9 +169,18 @@
   },
   "checks": {
     "independent_same_race_scoring_and_rider_visual_readback": true,
-    "just_added_archive_analysis_and_daily_tests": 16,
+    "just_added_archive_analysis_and_daily_tests": 18,
     "mac_tests": 48,
     "video_tests": 106
+  },
+  "collapsed_result_actual_readback": {
+    "disqualified_count": 1,
+    "full_known_back_marker": false,
+    "race_id": "20240101-24-10",
+    "rider_count": 7,
+    "source_sha256": "b8404e59b1048405c7b197632e450470a91c34475bfa5e0d40b68fe5a0c1bc93",
+    "source_url": "https://www.winticket.jp/keirin/utsunomiya/raceresult/2024010124/1/10",
+    "status": "OBSERVED_WITH_DISQUALIFIED_RIDER"
   },
   "dates": [
     "2024-01-01",
@@ -130,6 +202,38 @@
       "schedules": 3508,
       "trifecta_MISSING": 5,
       "trifecta_VALID": 3503
+    },
+    "four_point_size_subgroups": {
+      "5": {
+        "reference": {
+          "hits": 12,
+          "virtual_return_rate": 91.43076923076923
+        },
+        "replay": {
+          "hits": 12,
+          "virtual_return_rate": 89.0
+        }
+      },
+      "6": {
+        "reference": {
+          "hits": 36,
+          "virtual_return_rate": 59.4
+        },
+        "replay": {
+          "hits": 35,
+          "virtual_return_rate": 55.52881355932203
+        }
+      },
+      "8": {
+        "reference": {
+          "hits": 4,
+          "virtual_return_rate": 82.96842105263158
+        },
+        "replay": {
+          "hits": 3,
+          "virtual_return_rate": 52.0
+        }
+      }
     },
     "new_feature_names": [
       "history_recorded_back_lead_win_lift",
@@ -293,6 +397,28 @@
   "ledger_sources": {
     "existing_reviewed_corner_races": 92,
     "existing_reviewed_corner_venues": 28,
+    "latest_ledger": {
+      "sha256": "5c2cd8592eb59ef327d33d36cf78b29259411c7e11f22e4d6812ba8776864773",
+      "stats": {
+        "jka_actions": 1307,
+        "jka_actions_with_phase": 280,
+        "jka_races": 956,
+        "result_cancelled": 7,
+        "result_ended_cross_source": 389,
+        "result_not_in_existing_model_archive": 575,
+        "result_resolved": 79174,
+        "result_result_held": 7,
+        "result_result_pending": 1,
+        "result_unobserved": 184,
+        "rows": 80337,
+        "winticket_held": 2,
+        "winticket_matched_races": 111,
+        "winticket_registered_slots": 761,
+        "winticket_single_source_observation": 2,
+        "winticket_two_source_podium_matched": 2
+      },
+      "supplemental_git_commit": "83b89b46558c6d11daa2b37e75028c8896d749da"
+    },
     "normalized_archive_sha256": "36151d7f9051f1d5987bf32d4ae4a5b2f21442202750d6c3307dafa2c8a82e7d",
     "published_supplement_sha256": "0767aa1a24cc7fd716ed6bbfcbf1196f181b0037a7c3ffaeb936612c402ab0ad",
     "raw_report_sha256": "842c0f3d3b683c4f9e4e9d3273b7d8514b49e9e78f4c3df646484f350524c61b",
@@ -302,14 +428,24 @@
       "7": 63,
       "8": 1,
       "9": 22
+    },
+    "supplemented_double_checked_race_ids": [
+      "20261124-26-01",
+      "20261128-85-07"
+    ],
+    "targeted_retry": {
+      "RESULT_OBSERVED": 3,
+      "attempted": 3,
+      "queued": 3,
+      "status": "RESULT_QUEUE_CHECKED"
     }
   },
-  "mac_runtime_code_commit": "d03a7365b9648fa0761fa7d98e155da14dd4762e",
+  "mac_runtime_code_commit": "6ccf6420d1d15f2979b8389e3c63622935d765e7",
   "next_runtime_signals": {
     "board_inventory": "daily Mac archive journal; pending dates and provider refusals are retained",
     "cross_venue_video": "independent car and phase labels on changed-camera scenes; exact phase times absent in Utsunomiya spot check",
     "future_adoption": "pre-cutoff paired prospective forecasts and existing production acceptance"
   },
-  "observed_at_jst": "2026-11-29T20:26:29.881125+09:00",
+  "observed_at_jst": "2026-11-29T20:33:49.384209+09:00",
   "schema": "RACE_AI_KEIRIN_PAST_RACE_HISTORY_MAC_EVIDENCE_V1"
 }
