@@ -49,6 +49,23 @@ hashes. Owner settlement replays both predictions before reading the target
 outcome and scores their common officially verified finishes. Measuring the
 final-back leader itself requires an authenticated race-phase observation.
 
+### Order-only research forecasts
+
+The manual `dt-r1-order-shadow` mode takes the actual day and the frozen DT-R1
+producer run. It selects that batch's independently retained first slots, the
+exact official source archive, the same timestamp for official history, and the
+fixed 106-column artifact. It checks the frozen original's authenticated history
+digest before producing a comparison. The candidate has its own measured
+prediction and seal clocks. Its model ID stays `chatgpt-dt-r1` and its SHA gives
+it a separate first-slot namespace in the same encrypted archive.
+
+Use `dt-r1-order-readback` with the new producer run. The independent
+server receipt must verify the T−15 cutoff. Use `dt-r1-order-retain` with both
+run IDs to retain accepted encrypted originals. The producer reads only the
+saved official sources and eligible prior results. A protected result comparison
+also needs the exact official result and a replay of each model's retained
+first-slot evidence and bound history.
+
 Each usable original must pass the existing `records.admit_original` with the
 real `GitHubEvidenceClient`. `official_inputs.prepare` then requires a second
 re-admission and an exact digest comparison of its private source/normalized

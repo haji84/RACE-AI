@@ -49,6 +49,9 @@ SUMMARY_SCHEMA = 'DT_R1_FUTURE_SHADOW_SUMMARY_V1'
 CODEX_PRIVATE_SCHEMA = 'KEIRIN_CODEX_FUTURE_ORIGINAL_V1'
 CODEX_SUMMARY_SCHEMA = 'KEIRIN_CODEX_FUTURE_SHADOW_SUMMARY_V1'
 CODEX_MATERIAL_SCHEMA = 'KEIRIN_CODEX_SHARED_FUTURE_MATERIAL_V1'
+ORDER_ONLY_PRIVATE_SCHEMA = 'DT_R1_ORDER_ONLY_FUTURE_ORIGINAL_V1'
+ORDER_ONLY_SUMMARY_SCHEMA = 'DT_R1_ORDER_ONLY_FUTURE_SHADOW_SUMMARY_V1'
+ORDER_ONLY_MATERIAL_SCHEMA = 'DT_R1_ORDER_ONLY_SHARED_FUTURE_MATERIAL_V1'
 CODEX_PEER_FIELDS = frozenset(('dt_producer_run_id', 'dt_manifest_sha256'))
 CODEX_PEER_HOLD = 'SAVED_DT_PAIR_INPUT_MISSING'
 LEGACY_MATERIAL_SCHEMA = 'DT_R1_SHARED_FUTURE_MATERIAL_V1'
@@ -99,7 +102,8 @@ RUNTIME_CODES = frozenset('OFFICIAL_CONTINUATION_' + code for code in (
     'RUN_CODE_IDENTITY_REQUIRED', 'CHECKOUT_CODE_CHANGED')) | frozenset('DT_R1_FUTURE_' + code for code in (
     'ACTUAL_JST_DAY_REQUIRED', 'OUTPUT_ALREADY_EXISTS', 'SAVED_REGISTRY_REQUIRED',
     'SAVED_REGISTRY_UNVERIFIED', 'REGISTRY_FROM_FUTURE', 'CODEX_PAIR_SCOPE',
-    'CODEX_PEER_IDENTITY', 'CODEX_PEER_DAY', 'CODEX_PEER_REGISTRY_CHANGED', 'CODEX_PEER_COHORT_EMPTY'))
+    'CODEX_PEER_IDENTITY', 'CODEX_PEER_DAY', 'CODEX_PEER_REGISTRY_CHANGED', 'CODEX_PEER_COHORT_EMPTY',
+    'ORDER_ONLY_PEER_REQUIRED', 'ORDER_ONLY_BASELINE_BINDING', 'ORDER_ONLY_BASELINE_FIRST_ORIGINAL_REQUIRED'))
 
 
 def need(ok, code):
@@ -120,12 +124,30 @@ def _model_identity():
                 model_file_sha256=MODEL_FILE_SHA, venue_file_sha256=VENUE_SHA, feature_count=462)
 
 
-def _report_scope(codex):
+def shadow_identity(*, codex=False, order_only=False):
+    need(not (codex and order_only), 'AMBIGUOUS_SHADOW_MODEL')
+    if order_only:
+        from research.chatgpt_dt_r1 import order_only_future_candidate
+
+        return order_only_future_candidate.model_identity()
+    return codex_future_candidate.model_identity() if codex else _model_identity()
+
+
+def shadow_summary_schema(*, codex=False, order_only=False):
+    need(not (codex and order_only), 'AMBIGUOUS_SHADOW_MODEL')
+    if order_only:
+        return ORDER_ONLY_SUMMARY_SCHEMA
+    return CODEX_SUMMARY_SCHEMA if codex else SUMMARY_SCHEMA
+
+
+def _report_scope(codex, order_only=False):
+    if order_only:
+        return 'DT_R1_ORDER_ONLY_FUTURE_SHADOW'
     return 'CODEX_ONLY_FUTURE_SHADOW' if codex else 'DT_ONLY_FUTURE_SHADOW'
 
 
-def _report_state(ready, codex):
-    name = 'CODEX_SHADOW' if codex else 'DT_SHADOW'
+def _report_state(ready, codex, order_only=False):
+    name = 'DT_R1_ORDER_ONLY_SHADOW' if order_only else ('CODEX_SHADOW' if codex else 'DT_SHADOW')
     return name + '_SAVED_PENDING_INDEPENDENT_READBACK' if ready else 'HOLD_' + name + '_NO_TIMELY_LOCAL_ORIGINAL'
 
 
@@ -302,7 +324,8 @@ def _shared_material(row, payload, original, store, proof, *, control=None, back
 
 def _save_forecast(*, output, entry, row, forecast, payload, original, store, public, private,
                    code_commit, input_at, prediction_started_at, proof, clock, remaining_cipher_bytes,
-                   control=None, back_study=None, personal_study=None, source_diagnostics=None, codex_peer=None):
+                   control=None, back_study=None, personal_study=None, source_diagnostics=None, codex_peer=None,
+                   baseline_input_at=None):
     seal_at = _observe(clock)
     cutoff = row['cutoff_at']
     if not _same_day(seal_at, store.day):
@@ -311,7 +334,8 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
         return dict(entry, reason='CLOCK_REGRESSION')
     if not _timely(seal_at, cutoff):
         return dict(entry, reason='POST_GENERATION_T15_MARGIN')
-    codex = codex_peer is not None
+    order_only = baseline_input_at is not None
+    codex = codex_peer is not None and not order_only
     if codex:
         feature_row = row
         frozen = dict(schema=CODEX_MATERIAL_SCHEMA, **codex_peer,
@@ -320,16 +344,25 @@ def _save_forecast(*, output, entry, row, forecast, payload, original, store, pu
             input_sha256=row['input_sha256'])
     else:
         feature_row = dict(row, features=row['features'].tolist(), feature_names=list(row['feature_names']))
-        frozen = _shared_material(row, payload, original, store, proof, control=control, back_study=back_study)
+        if order_only:
+            need(codex_peer is not None and parse_clock(baseline_input_at) <= parse_clock(input_at), 'ORDER_ONLY_SOURCE_CLOCK')
+            frozen = dict(schema=ORDER_ONLY_MATERIAL_SCHEMA, **codex_peer,
+                baseline_input_at=baseline_input_at, source_archive_commit=store.head,
+                source_projection_sha256=digest(official_inputs.source_projection(payload, original)),
+                source_original_reference=store.index['originals'][row['race_id']], source_verification=proof,
+                input_sha256=row['input_sha256'], history=row['history_evidence']['official_support'])
+        else:
+            frozen = _shared_material(row, payload, original, store, proof, control=control, back_study=back_study)
     shared = frozen if personal_study is None else dict(schema=PERSONAL_STUDY_MATERIAL_SCHEMA,
         frozen_material=frozen, personal_history_trial=personal_study)
-    private_payload = dict(schema=CODEX_PRIVATE_SCHEMA if codex else PRIVATE_SCHEMA,
+    schema = ORDER_ONLY_PRIVATE_SCHEMA if order_only else (CODEX_PRIVATE_SCHEMA if codex else PRIVATE_SCHEMA)
+    private_payload = dict(schema=schema,
         day_jst=store.day, race_id=row['race_id'],
         observed_at=seal_at.isoformat(), reader_code_commit=code_commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
         source_archive_commit=store.head, source_registry_reference=store.index['registry'],
         source_original_reference=store.index['originals'][row['race_id']],
         forecast=forecast, feature_row=feature_row, shared_material=shared,
-        safe_report=dict(day_jst=store.day, scope=_report_scope(codex), new_forecasts=1,
+        safe_report=dict(day_jst=store.day, scope=_report_scope(codex, order_only), new_forecasts=1,
                          confidence='HOLD', independently_admitted_new_forecasts=0))
     plaintext = records.wire(private_payload)
     raw = codec.seal_evidence(plaintext, public, store.day, seal_at.isoformat())
@@ -394,7 +427,7 @@ def _source_failure(stage, error):
 def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, code_commit,
                 origin_client, clock=continuation.now_utc, source_diagnostics=None,
                 _ciphertext_byte_cap=None, accepted_slots=(), official_history=None, back_trial=None,
-                compare_personal_history=False, codex_peer=None, codex_inputs=None):
+                compare_personal_history=False, codex_peer=None, codex_inputs=None, order_only=False):
     """Internal protected owner-job worker. A private cap can lower the default budget."""
     started = _observe(clock)
     need(_same_day(started, store.day), 'ACTUAL_JST_DAY_REQUIRED')
@@ -413,16 +446,20 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
     accepted_slots = frozenset(accepted_slots)
     known_slots = {slot(store.day, rid) for rid in originals}
     need(accepted_slots <= known_slots, 'PRESERVED_SLOT_SCOPE')
-    codex = codex_peer is not None
-    if codex:
+    paired = codex_peer is not None
+    codex = paired and not order_only
+    need(not order_only or paired and official_history is not None, 'ORDER_ONLY_PEER_REQUIRED')
+    if paired:
         _check_codex_peer(codex_peer, os.environ['GITHUB_RUN_ID'])
-        need(official_history is None and back_trial is None and not compare_personal_history and
+        need((official_history is None) == codex and back_trial is None and not compare_personal_history and
              type(codex_inputs) is dict and codex_inputs.keys() <= known_slots and
-             all(type(pin) is tuple and len(pin) == 2 and _sha(pin[0]) and
-                 _same_day(parse_clock(pin[1]), store.day) for pin in codex_inputs.values()), 'CODEX_PAIR_SCOPE')
+             all(type(pin) is tuple and len(pin) == (4 if order_only else 2) and _sha(pin[0]) and
+                 _same_day(parse_clock(pin[1]), store.day) and
+                 (not order_only or _same_day(parse_clock(pin[2]), store.day) and _sha(pin[3]))
+                 for pin in codex_inputs.values()), 'CODEX_PAIR_SCOPE')
     else:
         need(codex_inputs is None, 'CODEX_PAIR_SCOPE')
-    identity = codex_future_candidate.model_identity() if codex else _model_identity()
+    identity = shadow_identity(codex=codex, order_only=order_only)
     zip_reserve = ZIP_CONTAINER_RESERVE_BYTES + ZIP_MEMBER_RESERVE_BYTES * (len(race_ids) + 1)
     remaining_cipher_bytes = MAX_ARCHIVE_BYTES - MAX_MANIFEST_BYTES - zip_reserve
     if _ciphertext_byte_cap is not None:
@@ -431,7 +468,11 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
         remaining_cipher_bytes = _ciphertext_byte_cap
     output = capture_files._private_directory(output)
     try:
-        if codex:
+        if order_only:
+            from research.chatgpt_dt_r1 import order_only_future_candidate
+
+            trained, venues = order_only_future_candidate.load_frozen(repo), None
+        elif codex:
             trained, venues = codex_future_candidate.load_frozen(repo, owner_private_pem, store.day), None
         else:
             trained, venues = load_frozen(repo)
@@ -450,7 +491,7 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
         meta = originals.get(rid)
         if meta is None:
             entries.append(entry); continue
-        if codex and entry['slot_sha256'] not in codex_inputs:
+        if paired and entry['slot_sha256'] not in codex_inputs:
             entries.append(dict(entry, reason=CODEX_PEER_HOLD)); continue
         now = _observe(clock)
         if not _same_day(now, store.day):
@@ -478,16 +519,28 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
                 source_diagnostics[_source_failure(stage, error)] += 1
             entries.append(dict(entry, reason='SOURCE_ADMISSION_UNVERIFIED')); continue
         try:
-            if codex:
+            baseline_input_at = None
+            if paired:
                 input_at = _observe(clock).isoformat()
-                common = official_inputs.verification_payload(payload, original, prediction_at=input_at)['normalized_input']
-                input_pin, cutoff_pin = codex_inputs[entry['slot_sha256']]
+                input_pin, cutoff_pin, *history_pin = codex_inputs[entry['slot_sha256']]
+                projection_at, expected_history = history_pin if order_only else (input_at, None)
+                need(parse_clock(projection_at) <= parse_clock(input_at), 'ORDER_ONLY_SOURCE_CLOCK')
+                common = official_inputs.verification_payload(payload, original, prediction_at=projection_at)['normalized_input']
                 need(common['input_sha256'] == input_pin and parse_clock(meta['cutoff_at']) == parse_clock(cutoff_pin),
                      'CODEX_COMMON_INPUT_CHANGED')
-                row = codex_future_candidate.project(payload, original, day=store.day, cutoff_at=meta['cutoff_at'],
-                    input_at=input_at, original_meta=meta, input_sha256=common['input_sha256'])
+                if order_only:
+                    baseline_input_at = projection_at
+                    proof = {}
+                    history = official_history.arguments(payload, original, baseline_input_at)
+                    row = order_only_future_candidate.prepare(payload, original, prediction_at=baseline_input_at,
+                        source_verifier=_source_verifier(store, payload, owner_private_pem, origin_client, cache, proof),
+                        **history)
+                    need(digest(row['history_evidence']['official_support']) == expected_history, 'ORDER_ONLY_HISTORY_CHANGED')
+                else:
+                    row = codex_future_candidate.project(payload, original, day=store.day, cutoff_at=meta['cutoff_at'],
+                        input_at=input_at, original_meta=meta, input_sha256=common['input_sha256'])
+                    proof = None
                 need(row['input_sha256'] == common['input_sha256'], 'CODEX_COMMON_INPUT_CHANGED')
-                proof = None
             else:
                 row, input_at, proof = _candidate(store=store, payload=payload, original=original,
                     trained=trained, venues=venues, private=owner_private_pem, client=origin_client,
@@ -504,12 +557,16 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
                 entries.append(dict(entry, reason='ACTUAL_JST_DAY_CHANGED')); continue
             if not _timely(prediction_started, row['cutoff_at']):
                 entries.append(dict(entry, reason='PRE_PREDICTION_T15_MARGIN')); continue
-            forecast = (codex_future_candidate.forecast(trained, row, generated_or_started_at=prediction_started.isoformat())
-                        if codex else forecast_row(trained, row, prediction_at=prediction_started.isoformat(), full=True))
+            if order_only:
+                forecast = order_only_future_candidate.forecast(trained, row, prediction_at=prediction_started.isoformat(), full=True)
+            elif codex:
+                forecast = codex_future_candidate.forecast(trained, row, generated_or_started_at=prediction_started.isoformat())
+            else:
+                forecast = forecast_row(trained, row, prediction_at=prediction_started.isoformat(), full=True)
             need(forecast['status'] == 'READY' and forecast['model_id'] == identity['model_id'] and
                  forecast['model_sha256'] == identity['model_sha256'], 'PREDICTION_UNVERIFIED')
             control = None
-            if not codex and row['history_evidence']['official_support']['history_races']:
+            if not paired and row['history_evidence']['official_support']['history_races']:
                 control = _no_history_forecast(store=store, payload=payload, original=original,
                     trained=trained, venues=venues, private=owner_private_pem, client=origin_client,
                     cache=cache, input_at=input_at, prediction_started_at=prediction_started.isoformat())
@@ -548,7 +605,7 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
                 safe = personal_hold if personal_hold in PERSONAL_TRIAL_SOURCE_HOLDS else 'PERSONAL_STUDY_COMPUTE_UNVERIFIED'
                 source_diagnostics[safe] += 1
             forecast.update(prediction_at=generated.isoformat(),
-                scope=_report_scope(codex) + '_PENDING_INDEPENDENT_READBACK',
+                scope=_report_scope(codex, order_only) + '_PENDING_INDEPENDENT_READBACK',
                 forecast_original_independently_read_back=False, production_promoted=False)
         except Exception:
             entries.append(dict(entry, reason='PREDICTION_UNVERIFIED')); continue
@@ -559,15 +616,16 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
             private=owner_private_pem, code_commit=code_commit, input_at=input_at,
             prediction_started_at=prediction_started.isoformat(), proof=proof, clock=clock,
             remaining_cipher_bytes=remaining_cipher_bytes, control=control, back_study=back_study,
-            personal_study=personal_study, source_diagnostics=source_diagnostics, codex_peer=codex_peer)
+            personal_study=personal_study, source_diagnostics=source_diagnostics, codex_peer=codex_peer,
+            baseline_input_at=baseline_input_at)
         if saved['cipher'] is not None:
             remaining_cipher_bytes -= saved['cipher']['bytes']
             if not codex:
                 history_uses += row['history_evidence']['official_support']['history_races']
         entries.append(saved)
     eligible = sum(r['state'] == READY for r in entries)
-    report = dict(schema=CODEX_SUMMARY_SCHEMA if codex else SUMMARY_SCHEMA, scope=_report_scope(codex), day_jst=store.day,
-        state=_report_state(eligible, codex),
+    report = dict(schema=shadow_summary_schema(codex=codex, order_only=order_only),
+        scope=_report_scope(codex, order_only), day_jst=store.day, state=_report_state(eligible, codex, order_only),
         source_archive_commit=store.head, reader_code_commit=code_commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
         started_at=started.isoformat(), finished_at=_observe(clock).isoformat(), registered_races=len(race_ids),
         saved_originals=len(store.index['originals']), source_admitted_races=sum(r['source_admitted'] for r in entries),
@@ -578,7 +636,7 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
         history_races=history_uses, reviewed_motion_records=0, weather_records=0, confidence='HOLD',
         formal_three_way_races=0, independently_admitted_new_forecasts=0,
         provider_source_requests=0, result_reads=0, training_runs=0, state_writes=0, production_promoted=False)
-    if codex:
+    if paired:
         report.update(codex_peer)
     manifest = dict(schema=SCHEMA, model=identity, summary=report,
         registry={key: store.index['registry'][key] for key in ('evidence_sha256', 'cipher_sha256')}, entries=entries)
@@ -586,13 +644,13 @@ def produce_day(*, store, repo, output, owner_public_pem, owner_private_pem, cod
     need(0 < len(manifest_raw) <= MAX_MANIFEST_BYTES, 'MANIFEST_BYTE_LIMIT')
     capture_files._save_once(output / 'manifest.json', manifest_raw)
     manifest_sha = sha256(manifest_raw).hexdigest()
-    verify_output(output, expected_manifest_sha256=manifest_sha, codex=codex)
+    verify_output(output, expected_manifest_sha256=manifest_sha, codex=codex, order_only=order_only)
     return dict(report, manifest_sha256=manifest_sha, manifest_bytes=len(manifest_raw),
                 cipher_files=report['new_encrypted_forecasts'],
                 cipher_bytes=sum(r['cipher']['bytes'] for r in entries if r['cipher'] is not None))
 
 
-def verify_output(directory, *, expected_manifest_sha256=None, codex=False):
+def verify_output(directory, *, expected_manifest_sha256=None, codex=False, order_only=False):
     """Check only local ciphertext/manifest integrity; never assert independence."""
     directory = Path(directory)
     path = directory / 'manifest.json'
@@ -601,16 +659,17 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False):
     need(0 < len(raw) <= MAX_MANIFEST_BYTES and (expected_manifest_sha256 is None or
          _sha(expected_manifest_sha256) and sha256(raw).hexdigest() == expected_manifest_sha256), 'MANIFEST_SHA')
     manifest = codec._json(raw)
-    identity = codex_future_candidate.model_identity() if codex else _model_identity()
+    identity = shadow_identity(codex=codex, order_only=order_only)
     need(type(manifest) is dict and set(manifest) == {'schema', 'model', 'summary', 'registry', 'entries'} and
          manifest['schema'] == SCHEMA and manifest['model'] == identity, 'MANIFEST_SCHEMA')
     report, entries = manifest['summary'], manifest['entries']
-    fields = SUMMARY_FIELDS | CODEX_PEER_FIELDS if codex else SUMMARY_FIELDS
-    summary_schema = CODEX_SUMMARY_SCHEMA if codex else SUMMARY_SCHEMA
+    paired = codex or order_only
+    fields = SUMMARY_FIELDS | CODEX_PEER_FIELDS if paired else SUMMARY_FIELDS
+    summary_schema = shadow_summary_schema(codex=codex, order_only=order_only)
     need(type(report) is dict and set(report) == fields and report['schema'] == summary_schema and
-         report['scope'] == _report_scope(codex) and report['confidence'] == 'HOLD' and
+         report['scope'] == _report_scope(codex, order_only) and report['confidence'] == 'HOLD' and
          report['production_promoted'] is False, 'PUBLIC_SUMMARY_SCHEMA')
-    if codex:
+    if paired:
         _check_codex_peer({key: report[key] for key in CODEX_PEER_FIELDS}, report['reader_run_id'])
     codec._day(report['day_jst'])
     need(type(manifest['registry']) is dict and set(manifest['registry']) == {'evidence_sha256', 'cipher_sha256'} and
@@ -626,7 +685,7 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False):
         need(type(report[key]) is str and re.fullmatch('[0-9a-f]{40}', report[key]), 'CODE_OR_ARCHIVE_PIN')
     need(type(report['reader_run_id']) is str and re.fullmatch('[1-9][0-9]*', report['reader_run_id']), 'RUN_ID')
     need(parse_clock(report['started_at']) <= parse_clock(report['finished_at']), 'REPORT_CLOCK')
-    hold_reasons = HOLD_REASONS | {CODEX_PEER_HOLD} if codex else HOLD_REASONS
+    hold_reasons = HOLD_REASONS | {CODEX_PEER_HOLD} if paired else HOLD_REASONS
     seen, files = set(), {'manifest.json'}
     for entry in entries:
         need(type(entry) is dict and set(entry) == ENTRY_FIELDS and _sha(entry['slot_sha256']) and
@@ -635,9 +694,9 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False):
         seen.add(entry['slot_sha256'])
         need(entry['state'] in (READY, 'HOLD') and (entry['reason'] is None if entry['state'] == READY else
              entry['reason'] in hold_reasons), 'ENTRY_STATE')
-        if codex:
+        if paired:
             need(entry['context_geometry_present'] is None, 'CODEX_CONTEXT_SCOPE')
-        geometry_checked = codex or type(entry['context_geometry_present']) is bool
+        geometry_checked = paired or type(entry['context_geometry_present']) is bool
         if entry['reason'] == PRESERVED:
             need(entry['cipher'] is None and not entry['source_admitted'] and
                  entry['context_geometry_present'] is None, 'PRESERVED_SLOT_ENTRY')
@@ -685,20 +744,39 @@ def verify_output(directory, *, expected_manifest_sha256=None, codex=False):
          report['hold_reasons'] == dict(Counter(r['reason'] for r in entries if r['state'] == 'HOLD')), 'SUMMARY_COUNT_MISMATCH')
     need(type(report['history_races']) is int and 0 <= report['history_races'] <=
          (0 if codex else 100_000 * counts['new_encrypted_forecasts']), 'HISTORY_COUNT_BOUND')
-    expected_state = _report_state(counts['locally_saved_before_t15'], codex)
+    expected_state = _report_state(counts['locally_saved_before_t15'], codex, order_only)
     need(report['state'] == expected_state and
          (report['frozen_model_verified'] or counts['new_encrypted_forecasts'] == 0), 'PUBLIC_SUMMARY_STATE')
     return manifest
 
 
-def _codex_source(day, dt_producer_run, client):
+def _codex_source(day, dt_producer_run, client, *, order_only_private=None, at=None):
     from scripts.keirin_dt_r1_future_readback import verified_producer
 
     with verified_producer(dt_producer_run, client=client) as batch:
         manifest = batch['manifest']
         need(manifest['summary']['day_jst'] == day, 'CODEX_PEER_DAY')
-        inputs = {entry['slot_sha256']: (entry['bindings']['input_sha256'], entry['clocks']['cutoff_at'])
-                  for entry in manifest['entries'] if entry['state'] == READY}
+        read_baseline = (codec.verified_evidence_reader(order_only_private)
+                         if order_only_private is not None else None)
+        inputs = {}
+        for entry in manifest['entries']:
+            if entry['state'] != READY:
+                continue
+            clocks = entry['clocks']
+            pin = (entry['bindings']['input_sha256'], clocks['cutoff_at'])
+            if read_baseline is not None:
+                if not _timely(at, clocks['cutoff_at']):
+                    continue
+                cipher = batch['directory'] / entry['cipher']['file']
+                baseline = read_baseline(cipher.read_bytes())
+                need(baseline.get('schema') == PRIVATE_SCHEMA and baseline['reader_run_id'] == dt_producer_run and
+                     slot(day, baseline['race_id']) == entry['slot_sha256'] and
+                     baseline['forecast']['model_sha256'] == MODEL_SHA and
+                     baseline['feature_row']['feature_input_sha256'] == entry['bindings']['feature_input_sha256'],
+                     'ORDER_ONLY_BASELINE_BINDING')
+                baseline_history = baseline['feature_row']['history_evidence']['official_support']
+                pin += (clocks['input_at'], digest(baseline_history))
+            inputs[entry['slot_sha256']] = pin
         need(bool(inputs), 'CODEX_PEER_COHORT_EMPTY')
         peer = dict(dt_producer_run_id=dt_producer_run, dt_manifest_sha256=batch['manifest_sha256'])
     _check_codex_peer(peer, os.environ['GITHUB_RUN_ID'])
@@ -707,12 +785,14 @@ def _codex_source(day, dt_producer_run, client):
 
 def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_private_pem,
                       day=None, clock=continuation.now_utc, source_diagnostics=None, compare_back=False,
-                      compare_personal_history=False, dt_producer_run=None):
+                      compare_personal_history=False, dt_producer_run=None, order_only=False):
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=clock, mode='study')
     need(_same_day(_observe(clock), day), 'ACTUAL_JST_DAY_REQUIRED')
-    codex = dt_producer_run is not None
-    need(not codex or not (compare_back or compare_personal_history), 'CODEX_PAIR_SCOPE')
+    paired = dt_producer_run is not None
+    codex = paired and not order_only
+    need(not order_only or paired, 'ORDER_ONLY_PEER_REQUIRED')
+    need(not paired or not (compare_back or compare_personal_history), 'CODEX_PAIR_SCOPE')
     with TemporaryDirectory(prefix='dt-future-reader-', dir=root) as folder, ExitStack() as research:
         reader = Path(folder)
         archive._cmd(reader, 'init', '--quiet', '--template=')
@@ -720,24 +800,34 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
         archive._cmd(reader, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(reader, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         head = records.fetch_partial_head(reader, with_ancestry=True)
-        from research.chatgpt_dt_r1.future_batch_retention import retained_slots
+        from research.chatgpt_dt_r1.future_batch_retention import read_retained_forecasts, retained_slots
         from research.chatgpt_dt_r1.future_retention_gate import legacy_timely_slots
         from scripts.keirin_dt_r1_future_readback import verify_saved_batch
 
         client = GitHubEvidenceClient()
         source_head, registry, peer, shared_inputs = (head, None, None, None)
-        if codex:
+        if order_only:
+            source_head, registry, peer, shared_inputs = _codex_source(day, dt_producer_run, client,
+                order_only_private=owner_private_pem, at=_observe(clock))
+        elif codex:
             source_head, registry, peer, shared_inputs = _codex_source(day, dt_producer_run, client)
         store = records.RecordStore(reader, day, index_commit=source_head)
-        if codex:
+        if paired:
             saved_registry = store.index['registry']
             need(saved_registry is not None and
                  {key: saved_registry.get(key) for key in registry} == registry, 'CODEX_PEER_REGISTRY_CHANGED')
-        model_sha = codex_future_candidate.model_identity()['model_sha256'] if codex else MODEL_SHA
+        if order_only:
+            bases = read_retained_forecasts(reader, head, day, MODEL_SHA, shared_inputs,
+                authenticate_batch=partial(verify_saved_batch, client=client), prefetch_blobs=True)
+            shared_inputs = {slot_sha: pin for slot_sha, pin in shared_inputs.items()
+                             if slot_sha in bases and
+                             bases[slot_sha]['manifest']['summary']['reader_run_id'] == dt_producer_run}
+            need(bool(shared_inputs), 'ORDER_ONLY_BASELINE_FIRST_ORIGINAL_REQUIRED')
+        model_sha = shadow_identity(codex=codex, order_only=order_only)['model_sha256']
         provisioned = {slot(day, rid) for rid in store.index['originals']}
         accepted = retained_slots(reader, head, day, model_sha, provisioned,
-                                  authenticate_batch=partial(verify_saved_batch, client=client, codex=codex))
-        legacy = set() if codex else legacy_timely_slots(reader, head, day, model_sha256=MODEL_SHA, client=client)
+                                  authenticate_batch=partial(verify_saved_batch, client=client, codex=codex, order_only=order_only))
+        legacy = set() if paired else legacy_timely_slots(reader, head, day, model_sha256=MODEL_SHA, client=client)
         back_trial = None
         if compare_back:
             from scripts.keirin_dt_r1_owner_restore import BACK_RECEIPT
@@ -748,7 +838,8 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
             clock=clock, source_diagnostics=source_diagnostics,
             accepted_slots=accepted | (legacy & provisioned),
             official_history=None if codex else OfficialHistory(store, owner_private_pem), back_trial=back_trial,
-            compare_personal_history=compare_personal_history, codex_peer=peer, codex_inputs=shared_inputs)
+            compare_personal_history=compare_personal_history, codex_peer=peer, codex_inputs=shared_inputs,
+            order_only=order_only)
 
 
 def main(argv=None):
@@ -760,19 +851,22 @@ def main(argv=None):
     parser.add_argument('--day')
     parser.add_argument('--compare-back', action='store_true')
     parser.add_argument('--compare-personal-history', action='store_true')
-    parser.add_argument('--dt-producer-run', help='Use a verified DT-R1 producer only to pin Codex source material')
+    parser.add_argument('--order-only', action='store_true')
+    parser.add_argument('--dt-producer-run', help='Use a verified frozen DT-R1 producer to pin a comparison input')
     args = parser.parse_args(argv)
-    codex = args.dt_producer_run is not None
+    codex = args.dt_producer_run is not None and not args.order_only
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     source_diagnostics = Counter()
     try:
         report = run_future_shadow(repo=args.repo, private_root=args.private_root, output=args.output,
             owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
             source_diagnostics=source_diagnostics, compare_back=args.compare_back,
-            compare_personal_history=args.compare_personal_history, dt_producer_run=args.dt_producer_run)
+            compare_personal_history=args.compare_personal_history, dt_producer_run=args.dt_producer_run,
+            order_only=args.order_only)
     except Exception as error:
-        report = dict(schema=CODEX_SUMMARY_SCHEMA if codex else SUMMARY_SCHEMA, scope=_report_scope(codex),
-            state='HOLD_CODEX_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED' if codex else 'HOLD_DT_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED',
+        model = 'DT_R1_ORDER_ONLY' if args.order_only else ('CODEX' if codex else 'DT')
+        report = dict(schema=shadow_summary_schema(codex=codex, order_only=args.order_only),
+            scope=_report_scope(codex, args.order_only), state=f'HOLD_{model}_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED',
             registered_races=None,
             reason=str(error) if str(error) in RUNTIME_CODES else 'RUNTIME_OR_CIPHERTEXT_BUNDLE_UNVERIFIED',
             denominator_authenticated=False, independent_forecast_admission=False, production_promoted=False)
@@ -784,7 +878,7 @@ def main(argv=None):
         print(json.dumps(dict(schema='DT_R1_FUTURE_SOURCE_DIAGNOSTICS_V1',
                               source_hold_counts=source_diagnostics), sort_keys=True), file=sys.stderr)
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] == _report_state(True, codex) else 2
+    return 0 if report['state'] == _report_state(True, codex, args.order_only) else 2
 
 
 if __name__ == '__main__':

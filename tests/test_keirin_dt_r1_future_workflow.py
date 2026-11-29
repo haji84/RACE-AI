@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ('dt-r1-shadow', 'dt-r1-readback', 'dt-r1-settle', 'dt-r1-retain',
          'dt-r1-official-holdout', 'dt-r1-official-residual-holdout',
+         'dt-r1-order-shadow', 'dt-r1-order-readback', 'dt-r1-order-retain',
          'codex-shadow', 'codex-readback', 'codex-retain', 'codex-settle')
 HOLDOUT_BRANCH = 'if [[ "$RESULT_MODE" == dt-r1-official-holdout ||'
 

@@ -1,8 +1,10 @@
 """Synthetic owner-codec tests; no real key, source access or live forecast claim."""
+from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import importlib
+from io import StringIO
 from collections import Counter
 import json
 import os
@@ -106,6 +108,55 @@ def second_race_original():
 
 
 class FutureShadowTests(unittest.TestCase):
+    def test_order_only_scope_uses_the_existing_model_id_and_separate_model_pin(self):
+        baseline = self.api.shadow_identity()
+        candidate = self.api.shadow_identity(order_only=True)
+        self.assertEqual(candidate['model_id'], baseline['model_id'])
+        self.assertNotEqual(candidate['model_sha256'], baseline['model_sha256'])
+        self.assertEqual(candidate['feature_count'], 106)
+        self.assertEqual(baseline['feature_count'], 462)
+        with self.assertRaisesRegex(ValueError, 'AMBIGUOUS_SHADOW_MODEL'):
+            self.api.shadow_identity(codex=True, order_only=True)
+
+    def test_order_only_cli_success_is_recognized_by_the_protected_step(self):
+        report = {'state': self.api._report_state(True, False, True)}
+        argv = ['--repo', '.', '--private-root', str(self.root), '--output', str(self.output),
+                '--owner-public-pem', 'owner.pem', '--dt-producer-run', '123', '--order-only']
+        with (patch.object(self.api, 'run_future_shadow', return_value=report) as run,
+              redirect_stdout(StringIO()) as stream):
+            self.assertEqual(self.api.main(argv), 0)
+        self.assertEqual(json.loads(stream.getvalue()), report)
+        self.assertTrue(run.call_args.kwargs['order_only'])
+
+    def test_order_only_original_uses_the_frozen_input_clock_and_new_seal_clock(self):
+        frozen_report = self.produce()
+        baseline = next(entry for entry in self.manifest()['entries'] if entry['cipher'])
+        base_path = self.output / baseline['cipher']['file']
+        baseline_payload = codec.decrypt_evidence(base_path.read_bytes(), self.private)
+        base_history = baseline_payload['feature_row']['history_evidence']['official_support']
+        base_clock = baseline['clocks']['input_at']
+        history = SimpleNamespace(arguments=lambda payload, original, at: self.assertEqual(at, base_clock) or {})
+        self.current += timedelta(seconds=1)
+        self.output = self.root / 'order-only'
+        report = self.produce(order_only=True, official_history=history,
+            codex_peer=dict(dt_producer_run_id='123', dt_manifest_sha256=frozen_report['manifest_sha256']),
+            codex_inputs={baseline['slot_sha256']: (baseline['bindings']['input_sha256'],
+                baseline['clocks']['cutoff_at'], base_clock, digest(base_history))})
+        self.assertEqual(report['new_encrypted_forecasts'], 1)
+        self.assertEqual(report['result_reads'], 0)
+        fresh = next(entry for entry in self.manifest()['entries'] if entry['cipher'])
+        saved = codec.decrypt_evidence((self.output / fresh['cipher']['file']).read_bytes(), self.private)
+        self.assertEqual(saved['schema'], self.api.ORDER_ONLY_PRIVATE_SCHEMA)
+        self.assertEqual(saved['shared_material']['baseline_input_at'], base_clock)
+        self.assertEqual(saved['shared_material']['history'], base_history)
+        self.assertNotEqual(saved['forecast']['model_sha256'], baseline_payload['forecast']['model_sha256'])
+        self.assertEqual(saved['forecast']['model_id'], baseline_payload['forecast']['model_id'])
+        self.assertEqual(fresh['bindings']['input_sha256'], baseline['bindings']['input_sha256'])
+        self.assertGreater(fresh['clocks']['seal_started_at'], baseline['clocks']['seal_started_at'])
+        self.assertEqual(codec.decrypt_evidence(base_path.read_bytes(), self.private), baseline_payload)
+        with self.assertRaisesRegex(ValueError, 'MANIFEST_SCHEMA'):
+            self.api.verify_output(self.output)
+
     @classmethod
     def setUpClass(cls):
         key = rsa.generate_private_key(public_exponent=65537, key_size=3072)

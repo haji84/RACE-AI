@@ -129,17 +129,41 @@ class FutureReadbackTests(unittest.TestCase):
         report = producer.produce()
         return producer, *self.producer_packets(producer, report, '456')
 
-    def producer_packets(self, producer, report, run, *, codex=False, minute=1):
+    def producer_packets(self, producer, report, run, *, codex=False, order_only=False, minute=1):
         first = packet(run, report=report, minute=minute, head='c' * 40)
         cipher = deepcopy(first)
         ident = int(run) + 2001
-        template = self.api.CODEX_CIPHER_ARTIFACT if codex else self.api.CIPHER_ARTIFACT
+        template = self.api.ORDER_ONLY_CIPHER_ARTIFACT if order_only else (
+            self.api.CODEX_CIPHER_ARTIFACT if codex else self.api.CIPHER_ARTIFACT)
         url = API + '/actions/artifacts/' + str(ident)
         cipher['artifact'].update(id=ident, name=template.format(run_id=run), url=url, archive_download_url=url + '/zip')
         raw = zip_bytes({path.name: path.read_bytes() for path in producer.output.iterdir()})
         cipher['archive_bytes'] = raw
         cipher['artifact'].update(digest='sha256:' + sha256(raw).hexdigest(), size_in_bytes=len(raw))
         return first, cipher
+
+    def test_order_only_readback_accepts_only_the_fixed_candidate_and_its_timely_peer(self):
+        from types import SimpleNamespace
+        from scripts import keirin_dt_r1_future_shadow as shadow
+
+        producer, peer_receipt, peer_cipher = self.produced()
+        client = FixtureAPI([peer_receipt, peer_cipher]).client
+        now = datetime.fromisoformat('2030-01-15T02:03:00+00:00')
+        producer.current = now
+        producer.output = producer.root / 'independent-order-only'
+        with patch.dict(os.environ, {'GITHUB_RUN_ID': '610'}):
+            _, _, peer, inputs = shadow._codex_source(producer.day, '456', client,
+                                                     order_only_private=producer.private, at=now)
+            report = producer.produce(order_only=True, codex_peer=peer, codex_inputs=inputs,
+                official_history=SimpleNamespace(arguments=lambda *_: {}))
+        self.assertEqual(report['new_encrypted_forecasts'], 1)
+        packets = [peer_receipt, peer_cipher, *self.producer_packets(producer, report, '610', order_only=True, minute=3)]
+        with self.assertRaisesRegex(ValueError, 'PRODUCER_SUMMARY_REQUIRED'):
+            with self.api.verified_producer('610', client=FixtureAPI(packets).client, codex=True):
+                self.fail('The order-only study was admitted as Codex')
+        with self.api.verified_producer('610', client=FixtureAPI(packets).client, order_only=True) as verified:
+            self.assertEqual(verified['manifest']['model'], shadow.shadow_identity(order_only=True))
+            self.assertEqual(verified['manifest']['summary']['dt_producer_run_id'], '456')
 
     def test_codex_uses_the_same_peer_input_and_independent_ciphertext_reader(self):
         from research.chatgpt_dt_r1 import codex_future_candidate as candidate
