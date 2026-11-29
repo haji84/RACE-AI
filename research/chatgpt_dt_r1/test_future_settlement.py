@@ -149,6 +149,8 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertFalse(old_only['prospectively_sealed'])
         self.assertEqual(old_only['common_official_scorable'], 0)
         self.assertEqual(old_only['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED': 1})
+        self.assertEqual(old_only['paired_one_point']['trifecta'],
+                         dict(paired_races=0, difference=None, difference_ci95=None))
 
     def test_order_half_lap_flag_requires_day_and_existing_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
@@ -217,7 +219,18 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertEqual(report['features_changed_races'], 1)
         self.assertEqual(report['trifecta_top_one_changed_races'], 1)
         self.assertEqual(report['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_CHANGED': 1})
-        public = json.dumps(report)
+        self.assertNotIn('paired_one_point', report)
+
+        prospective = settle._order_half_lap_report(baseline, assessments, outcomes, prospectively_sealed=True)
+        paired = prospective['paired_one_point']
+        self.assertEqual((paired['baseline'], paired['comparison']), ('order_only_106', 'order_only_106_with_half_lap'))
+        self.assertEqual(paired['interval_scope'], 'EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED')
+        self.assertEqual(paired['trifecta']['paired_races'], 1)
+        self.assertEqual(paired['trifecta']['difference'], -1.0)
+        self.assertGreater(paired['trifecta']['difference_ci95'][1], 0.0)
+        self.assertEqual(paired['exacta']['paired_races'], 1)
+        self.assertEqual(paired['exacta']['difference'], 0.0)
+        public = json.dumps((report, prospective))
         for value in (*RACES, 'probability', 'cars', 'top3', 'slot_sha256'):
             self.assertNotIn(value, public)
 

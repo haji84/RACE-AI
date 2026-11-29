@@ -817,7 +817,7 @@ def _order_half_lap_report(baseline, assessments, outcomes, *, prospectively_sea
     scores = {name: _fixed_point_hits([forecasts[row['race_id']] for row in common], common,
                                     'ORDER_ONLY_HALF_LAP_SCORE_DENOMINATOR')
               for name, forecasts in (('order_only_106', baseline), ('order_only_106_with_half_lap', computed))}
-    return dict(scope=_half_lap_scope(prospectively_sealed), history_policy=HALF_LAP_POLICY,
+    report = dict(scope=_half_lap_scope(prospectively_sealed), history_policy=HALF_LAP_POLICY,
         prospectively_sealed=prospectively_sealed and bool(computed),
         production_promoted=False, backed_originals=len(baseline), replayed_pairs=len(computed), holds=dict(held),
         common_official_scorable=len(common), result_states=dict(Counter(row['result_status'] for row in results)),
@@ -827,6 +827,10 @@ def _order_half_lap_report(baseline, assessments, outcomes, *, prospectively_sea
         features_changed_races=counts['features_changed_races'],
         trifecta_top_one_changed_races=counts['trifecta_top_one_changed_races'],
         exacta_top_one_changed_races=counts['exacta_top_one_changed_races'], arms=scores)
+    if prospectively_sealed:
+        report['paired_one_point'] = _paired_one_point(common, baseline='order_only_106', baseline_forecasts=baseline,
+            comparison='order_only_106_with_half_lap', comparison_forecasts=computed)
+    return report
 
 
 def _score_order_only_day(work, current, private, trained, venues, client, now, *, repo, producer_run,
