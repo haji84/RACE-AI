@@ -1,0 +1,53 @@
+{
+  "coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30,
+    "with_published_order": 2021
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "days_with_common": 30,
+  "elapsed_seconds": 12.490747,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "fixed_model_file_sha256": "0979984ac363a0caff20f51cfd06d2653622e073f2e33ad869e67881a5e71eae",
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "gate_passed": true,
+  "history_days": 7,
+  "model_training_performed": false,
+  "nonprior_history_rows": 0,
+  "pre_cutoff_clock_attested": false,
+  "prior_updates_including_reuse": 16101,
+  "reference_aggregate_sha256": "a4abc3dc187e0d20bacd49a7d8b9781484b558d07cb2036e0b9b4208517c68d5",
+  "same_single_distribution_per_race": true,
+  "schema": "DT_R1_FIXED_106_JUNE_PREFIX_INDEPENDENT_REPLAY_V1",
+  "scores": {
+    "best_exacta_then_conditional_third": {
+      "ex1": 511,
+      "n": 2244,
+      "tri1": 224
+    },
+    "joint_top_triple": {
+      "ex1": 511,
+      "n": 2244,
+      "tri1": 216
+    }
+  },
+  "script_sha256": "7c51ec332495a271c03544febca84c09e7d0454888eb78aeede1db461f932b2a",
+  "selection_counts": {
+    "different_trifecta_selection": 180,
+    "same_exacta_selection": 2244
+  },
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "source_code_revision": "2078ca6b6d2cd746361f880dc094f032db82e1e9",
+  "status": "PASS",
+  "target_cards_blinded": 2274,
+  "transitions": {
+    "both_hit": 211,
+    "both_miss": 2015,
+    "gained_hit": 13,
+    "lost_hit": 5
+  }
+}

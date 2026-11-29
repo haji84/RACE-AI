@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
+from itertools import permutations
 import os
 from types import SimpleNamespace
 import unittest
@@ -77,6 +78,56 @@ class OrderOnlyReplayTests(unittest.TestCase):
         self.assertGreater(restored['prediction_at'], self.base_clock)
         self.assertEqual(self.saved['shared_material']['history']['status'], 'INDEPENDENTLY_VERIFIED')
         self.assertNotIn('result', self.fixture.reads)
+
+    def test_prefix_choice_is_private_and_independently_reproducible(self):
+        trials = {}
+        restored = self._replay(prefix_trials=trials)
+        expected = self.saved['shared_material']['trifecta_prefix_trial']
+        self.assertEqual(restored, self.saved['forecast'])
+        self.assertEqual(trials, {self.fixture.rid: expected})
+        self.assertEqual(expected['policy'], 'dt-r1-best-exacta-then-third-v1')
+        self.assertEqual(expected['joint_best'], restored['trifectas'][0]['cars'])
+        self.assertEqual(expected['exacta_first'][:2], restored['exactas'][0]['cars'])
+        self.assertNotIn('trifecta_prefix_trial', self.entry)
+        self.assertNotIn('result', self.fixture.reads)
+
+    def test_prefix_policy_uses_exacta_marginal_and_ascending_third_tie(self):
+        special = {(2, 1, 3): .35, (1, 2, 3): .25, (1, 2, 4): .25}
+        triples = {order: special.get(order, .15 / 21)
+                   for order in permutations(range(1, 5), 3)}
+        pairs = {order: sum(probability for triple, probability in triples.items() if triple[:2] == order)
+                 for order in permutations(range(1, 5), 2)}
+        forecast = dict(self.saved['forecast'], field_size=4,
+            trifectas=[dict(cars=list(order), probability=p) for order, p in triples.items()],
+            exactas=[dict(cars=list(order), probability=p) for order, p in pairs.items()])
+        choice = order_only_future_candidate.prefix_trial(forecast)
+        self.assertEqual((choice['joint_best'], choice['exacta_first']), ([2, 1, 3], [1, 2, 3]))
+
+    def _reseal_material(self, saved):
+        fixture = self.fixture
+        raw = fixtures.codec.seal_evidence(saved, fixture.public, fixture.day, saved['observed_at'])
+        manifest = deepcopy(self.manifest)
+        entry = next(item for item in manifest['entries'] if item['cipher'])
+        entry['cipher'].update(sha256=sha256(raw).hexdigest(), bytes=len(raw),
+            plaintext_sha256=fixtures.codec._checked_cipher(raw)['evidence_plaintext_sha256'])
+        material = saved['shared_material']
+        entry['bindings']['shared_material_sha256'] = fixtures.digest(material)
+        return dict(entry=entry, raw=raw, manifest=manifest)
+
+    def test_older_original_replays_without_inventing_a_prefix_choice(self):
+        saved = deepcopy(self.saved)
+        saved['shared_material'].pop('trifecta_prefix_trial')
+        trials = {}
+        restored = self._replay(**self._reseal_material(saved), prefix_trials=trials)
+        self.assertEqual(restored, saved['forecast'])
+        self.assertEqual(trials, {})
+
+    def test_rejects_a_resealed_wrong_prefix_choice(self):
+        saved = deepcopy(self.saved)
+        choice = saved['shared_material']['trifecta_prefix_trial']
+        choice['exacta_first'] = list(reversed(choice['exacta_first']))
+        with self.assertRaisesRegex(replay.OrderOnlyReplayError, 'MATERIAL_CHANGED'):
+            self._replay(**self._reseal_material(saved))
 
     def test_rejects_cipher_and_wrong_manifest_model(self):
         with self.assertRaisesRegex(replay.OrderOnlyReplayError, 'CIPHER'):

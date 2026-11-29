@@ -19,6 +19,7 @@ MODEL_FILE = Path('research/chatgpt_dt_r1/evidence/20261128-engine-history-follo
 MODEL_FILE_SHA = '0979984ac363a0caff20f51cfd06d2653622e073f2e33ad869e67881a5e71eae'
 MODEL_SHA = '293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0'
 FEATURE_COUNT = 106
+PREFIX_TRIAL_POLICY = 'dt-r1-best-exacta-then-third-v1'
 ROLE_COLUMNS = tuple(FEATURE_INDEX[name] for name in ('line_role_attack', 'line_role_follow', 'line_role_flexible'))
 
 
@@ -90,3 +91,13 @@ def forecast(trained, row, *, prediction_at, full=False):
     result = forecast_row(trained, row, prediction_at=prediction_at, full=full)
     validate_forecast(result)
     return result
+
+
+def prefix_trial(forecast):
+    """Bind one paired research choice to the same complete, checked distribution."""
+    checked = validate_forecast(forecast)
+    exacta = checked['exactas'][0]['cars']
+    trifectas = checked['trifectas']
+    within_prefix = next(ticket for ticket in trifectas if ticket['cars'][:2] == exacta)
+    return dict(policy=PREFIX_TRIAL_POLICY, joint_best=trifectas[0]['cars'],
+                exacta_first=within_prefix['cars'])

@@ -1,0 +1,40 @@
+{
+  "day_jst": "2026-11-29",
+  "display_recovery_redispatched": false,
+  "initial_capture_run": "46237320647",
+  "initial_display_hold": 1,
+  "initial_display_receipt_acknowledgments": 0,
+  "later_capture_display_acknowledgments": 14,
+  "later_capture_display_updates": 6,
+  "later_capture_encrypted_results": 6,
+  "later_capture_run": "46237422086",
+  "later_capture_state": "OFFICIAL_SP_RESULT_POLL_COMPLETE",
+  "later_safe_artifact_id": 15300639973,
+  "later_safe_artifact_zip_sha256": "d15a91f64fb30eefe8ec363698726dce06e2ac601e964e60ed07712be3fc8ef5",
+  "later_summary_sha256": "77998a4db2d61987b8128c32dc7aab452797c163809572787dbb3f082a8a6d8e",
+  "official_archive_commit": "b91d3a814fe27a176e3ab25442545ce9dc90a192",
+  "official_index_body_sha256": "caa24d694463fa827a7f0cc2140489207e043d700c7bab57679761acd8946d40",
+  "official_result_slots_count": 33,
+  "owner_display": {
+    "branch": "state/keirin-note-view",
+    "commit": "0b397a8ef654e4de36fae68782e3809a9a6c1e92",
+    "entries": 654,
+    "index_sha256": "e94c1b4082f83c50cbc054b835886e4a45d920102c3ea9668683997b820388c8",
+    "result_entries": 230,
+    "schema": "RACE_AI_KEIRIN_NOTE_FEED_V1",
+    "target_entries": 1,
+    "target_envelope_sha_verified": true
+  },
+  "public_results": {
+    "branch": "state/keirin-public-results",
+    "commit": "cf473e060c339e0091d60d2b98c2ce8e09d23728",
+    "date_body_sha256": "d530bbe2b6b3bff148536f3d588252fb0016a927f6bbb3c40ce558d32e38a32c",
+    "date_count": 36,
+    "matched_count": 36,
+    "matched_target_count": 1,
+    "result_scope": "POST_CUTOFF_REFERENCE",
+    "schema": "KEIRIN_PUBLISHED_RESULTS_V1"
+  },
+  "schema": "DT_R1_SCOPED_RESULT_DISPLAY_READBACK_V1",
+  "target_scope": "third_cohort_first_result_16_12_JST"
+}
