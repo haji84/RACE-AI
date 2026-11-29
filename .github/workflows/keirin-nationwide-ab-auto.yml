@@ -133,6 +133,7 @@ jobs:
             tests.test_keirin_official_canary_card \
             tests.test_keirin_official_canary_join \
             tests.test_keirin_official_nationwide_extension \
+            tests.test_keirin_official_line_hold_evidence \
             tests.test_keirin_official_source_continuation \
             tests.test_keirin_official_class_evidence \
             tests.test_keirin_official_nationwide_continuation \
@@ -1535,6 +1536,7 @@ jobs:
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     outputs:
       archived: ${{ steps.capture.outputs.archived }}
+      line_cards_archived: ${{ steps.capture.outputs.line_cards_archived }}
       day: ${{ steps.capture.outputs.day }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -1571,9 +1573,12 @@ jobs:
           assert date.fromisoformat(day).isoformat() == day
           originals = report.get('new_encrypted_originals', [])
           assert type(originals) is list
+          line_cards = report.get('new_unadmitted_line_cards_archived', 0)
+          new_line_cards = type(line_cards) is int and 1 <= line_cards <= 8
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('day=' + day + '\n')
               out.write('archived=' + str(bool(originals)).lower() + '\n')
+              out.write('line_cards_archived=' + str(new_line_cards).lower() + '\n')
           PY
           fi
           exit "$status"
@@ -1601,7 +1606,8 @@ jobs:
       github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' &&
       needs.official-sp-capture.result == 'success' &&
-      needs.official-sp-capture.outputs.archived == 'true'
+      (needs.official-sp-capture.outputs.archived == 'true' ||
+       needs.official-sp-capture.outputs.line_cards_archived == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:

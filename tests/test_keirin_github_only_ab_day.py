@@ -433,6 +433,84 @@ class GithubOnlyABDay(unittest.TestCase):
         fetch.assert_not_called()
         self.assertEqual(receipt['independently_verified'], 0)
 
+    def test_line_card_readback_pins_the_registry_without_decrypting(self):
+        tip, pin, cipher, run, commit = 'a'*40, 'b'*40, 'c'*64, '123', 'd'*40
+        report = dict(schema=live.SCHEMA, day_jst=DAY, new_A_B_git_archived=0,
+            new_encrypted_originals=[], new_unadmitted_line_cards_archived=2,
+            unadmitted_line_cards_archived=5, line_hold_registry_archive_commit=pin,
+            line_hold_registry_cipher_sha256=cipher)
+        with patch.dict(os.environ, GITHUB_RUN_ID=run, GITHUB_SHA=commit), \
+                patch.object(official_archive, 'RecordStore') as build:
+            store = build.return_value
+            store.head = pin
+            meta = dict(kind='registry', producer_run_id=run, producer_commit=commit,
+                        cipher_sha256=cipher)
+            store.index = {'registry': meta}
+            receipt = readback.verify(report=report, repo=self.root, archive_head=tip)
+        build.assert_called_once_with(self.root, DAY, index_commit=pin)
+        store.read_cipher.assert_called_once_with(meta)
+        store.read.assert_not_called()
+        self.assertEqual(receipt['line_hold_registry'], dict(
+            state='SECOND_RUNNER_LINE_HOLD_REGISTRY_SHA_CONFIRMED', total=5,
+            archive_commit=pin, cipher_sha256=cipher, producer_run_id=run))
+        self.assertEqual(receipt['independently_verified'], 0)
+
+    def test_line_registry_mismatch_withholds_only_the_line_receipt(self):
+        pin, cipher, run, commit = 'b'*40, 'c'*64, '123', 'd'*40
+        report = dict(schema=live.SCHEMA, day_jst=DAY, new_A_B_git_archived=1,
+            new_encrypted_originals=[dict(race_id=RID1, cipher_sha256='e'*64)],
+            new_unadmitted_line_cards_archived=2, unadmitted_line_cards_archived=2,
+            line_hold_registry_archive_commit=pin, line_hold_registry_cipher_sha256=cipher)
+        for field, wrong in (('producer_run_id', '124'), ('producer_commit', 'f'*40),
+                             ('cipher_sha256', 'a'*64), ('kind', 'result')):
+            with self.subTest(field=field), patch.dict(os.environ, GITHUB_RUN_ID=run, GITHUB_SHA=commit), \
+                    patch.object(readback.archive, '_read_at', return_value={}), \
+                    patch.object(official_archive, 'RecordStore') as build:
+                store = build.return_value
+                store.head = pin
+                meta = dict(kind='registry', producer_run_id=run, producer_commit=commit, cipher_sha256=cipher)
+                store.index = {'registry': dict(meta, **{field: wrong})}
+                receipt = readback.verify(report=report, repo=self.root, archive_head='a'*40)
+                store.read_cipher.assert_not_called()
+                self.assertEqual(receipt['line_hold_registry'],
+                                 {'state': 'HOLD_LINE_HOLD_REGISTRY_SECOND_RUNNER_READBACK'})
+                self.assertEqual(receipt['independently_verified'], 1)
+
+    def test_carried_line_cards_do_not_trigger_new_cipher_readback(self):
+        report = dict(schema=live.SCHEMA, day_jst=DAY, new_A_B_git_archived=0,
+                      new_encrypted_originals=[], new_unadmitted_line_cards_archived=0,
+                      unadmitted_line_cards_archived=5)
+        with patch.object(official_archive, 'fetch_partial_head') as fetch:
+            receipt = readback._verify_independently(report, self.root, self.root)
+        fetch.assert_not_called()
+        self.assertNotIn('line_hold_registry', receipt)
+
+    def test_line_only_capture_uses_isolated_archive_and_holds_if_fetch_fails(self):
+        pin, cipher, run, commit = 'b'*40, 'c'*64, '123', 'd'*40
+        report = dict(schema=live.SCHEMA, day_jst=DAY, new_A_B_git_archived=0,
+            new_encrypted_originals=[], new_unadmitted_line_cards_archived=1,
+            unadmitted_line_cards_archived=1, line_hold_registry_archive_commit=pin,
+            line_hold_registry_cipher_sha256=cipher)
+        meta = dict(kind='registry', producer_run_id=run, producer_commit=commit, cipher_sha256=cipher)
+        with patch.dict(os.environ, GITHUB_RUN_ID=run, GITHUB_SHA=commit), \
+                patch.object(readback.archive, '_remote'), \
+                patch.object(official_archive, 'fetch_partial_head', return_value='a'*40) as fetch, \
+                patch.object(official_archive, 'RecordStore') as build:
+            store = build.return_value
+            store.head = pin
+            store.index = {'registry': meta}
+            receipt = readback._verify_independently(report, self.root, self.root)
+            reader = fetch.call_args.args[0]
+            fetch.assert_called_once_with(reader, with_ancestry=True)
+            build.assert_called_once_with(reader, DAY, index_commit=pin)
+            self.assertNotEqual(reader, self.root)
+            self.assertFalse(reader.exists())
+            self.assertEqual(receipt['line_hold_registry']['state'], readback.LINE_REGISTRY_VERIFIED)
+            fetch.side_effect = readback.archive.GitCipherFetchTimeout('SYNTHETIC_FETCH_TIMEOUT')
+            held = readback._verify_independently(report, self.root, self.root)
+            self.assertEqual(held['line_hold_registry'], {'state': readback.LINE_REGISTRY_HOLD})
+            self.assertEqual(held['independently_verified'], 0)
+
     def test_readback_rejects_duplicate_races(self):
         row = {"race_id":RID2,"cipher_sha256":"a"*64}
         report = {"schema":live.SCHEMA,"day_jst":DAY,

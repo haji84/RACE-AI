@@ -1,0 +1,119 @@
+"""Private official starter evidence for two independently replayable line holds.
+
+These validators bind source facts. The protected caller must authenticate storage,
+producer and independent readback before using the facts for model inference.
+"""
+from copy import deepcopy
+from datetime import timedelta
+
+from . import keirin_official_nationwide_extension as extension
+from .keirin_official_form_history import _aware
+
+SCHEMA = 'RACE_AI_KEIRIN_OFFICIAL_LINE_HOLD_STARTER_EVIDENCE_V1'
+CONTESTED = 'OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED'
+LINE_STATUS = {
+    'OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH': 'MISSING',
+    CONTESTED: 'CONTESTED',
+}
+_CARD_FIELDS = frozenset(('list_raw', 'detail_raw', 'expected_day', 'venue_code', 'race_number',
+                         'calendar_receipt', 'list_observed_at', 'detail_observed_at',
+                         'list_sha256', 'detail_sha256', 'line_view_source'))
+_RECEIPT_FIELDS = frozenset(('source_url', 'method', 'form_fields', 'http_status',
+                            'captured_at', 'bytes_sha256', 'kind'))
+_RECORD_FIELDS = frozenset(('schema', 'race_id', 'official_cutoff_at', 'validated_at', 'reason',
+                           'line_status', 'card_arguments', 'detail_receipt'))
+
+
+class OfficialLineHoldEvidenceError(ValueError):
+    """Safe reason codes for rejecting unauthenticated starter evidence."""
+
+
+def _need(ok, code):
+    if not ok:
+        raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_' + code)
+
+
+def _replay(args, detail_receipt, reason, at):
+    _need(type(args) is dict and set(args) == _CARD_FIELDS and
+          type(detail_receipt) is dict and set(detail_receipt) == _RECEIPT_FIELDS and
+          type(reason) is str and reason in LINE_STATUS, 'SCHEMA')
+    starter_args = {name: value for name, value in args.items() if name != 'line_view_source'}
+    card = extension.parse_extension_starter(**starter_args, now=at)
+    cutoff = _aware(card['official_cutoff_at'])
+    _need(at <= cutoff - timedelta(minutes=15), 'T15_REQUIRED')
+    _need(all(rider['registration_id'] != '000000' for rider in card['riders']), 'REGISTRATION_REQUIRED')
+
+    calendar = args['calendar_receipt']
+    list_at = _aware(args['list_observed_at'])
+    detail_at = _aware(args['detail_observed_at'])
+    listing = extension.receipt.parse_race_list(args['list_raw'], expected_day=args['expected_day'],
+        expected_venue_code=args['venue_code'], observed_at=list_at, expected_sha256=args['list_sha256'],
+        calendar_receipt=dict(calendar, observed_at=_aware(calendar['observed_at'])))
+    ref = next(row for row in listing['race_references'] if row['race_no'] == args['race_number'])
+    _need(ref['link_kind'] == '1' and ref['path'] == '/sp/race' and
+          detail_receipt['source_url'] == card['source_url'] == 'https://keirin.jp/sp/race' and
+          detail_receipt['method'] == 'POST' and
+          detail_receipt['form_fields'] == {'encp': ref['opaque_reference'], 'disp': 'SJ0315'} and
+          type(detail_receipt['http_status']) is int and detail_receipt['http_status'] == 200 and
+          detail_receipt['kind'] == 'PROGRAM' and
+          detail_receipt['bytes_sha256'] == card['source_sha256'] == args['detail_sha256'] and
+          _aware(calendar['observed_at']) <= list_at <= detail_at ==
+          _aware(detail_receipt['captured_at']) == _aware(card['source_observed_at']) <= at,
+          'DETAIL_RECEIPT_BINDING')
+
+    line_view = args['line_view_source']
+    view_url = 'https://keirin.jp' + extension.LINE_VIEW_PATH
+    doc = extension.card_api.browser_source._document(args['detail_raw'])
+    _need(card['competition'] != 'GIRLS' and type(line_view) is dict and
+          {'raw_bytes', 'expected_sha256', 'observed_at', 'receipt'} <= line_view.keys() and
+          line_view.get('source_url') == line_view.get('request_url') == view_url and
+          line_view.get('http_status') == 200 and
+          _aware(line_view['observed_at']) <= at and
+          any(node.tag == 'script' and node.attrs.get('src') == extension.LINE_VIEW_PATH
+              for node in doc.nodes), 'LINE_SOURCE_REQUIRED')
+    _need(line_view['receipt'] == dict(source_url=view_url, method='GET', form_fields=None, http_status=200,
+          captured_at=_aware(line_view['observed_at']).isoformat(), bytes_sha256=line_view['expected_sha256'],
+          kind='PROGRAM'), 'LINE_VIEW_RECEIPT')
+    extension._source(line_view['raw_bytes'], line_view['expected_sha256'])
+    try:
+        extension.parse_published_lines(args['detail_raw'], detail_sha256=args['detail_sha256'],
+            starters=[rider['car'] for rider in card['riders']], competition=card['competition'],
+            line_view_source=line_view)
+    except extension.OfficialExtensionError as error:
+        _need(str(error) == reason, 'LINE_HOLD_CHANGED')
+    else:
+        raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_LINE_ALREADY_VALID')
+    if reason == CONTESTED:
+        line = extension.receipt._embedded(doc)['SJ0314']['narabiyoso']
+        levels = line.get('maxAxixY')
+        _need(line.get('kyoHyoji') == 'true' or (type(levels) is int and levels > 1),
+              'CONTEST_NOT_PUBLISHED')
+    return dict(card, line_status=LINE_STATUS[reason], line_groups=[], published_line_groups=[],
+                lines_known=False, lines_applicable=True)
+
+
+def build(card_arguments, detail_receipt, reason, *, now):
+    """Build starter evidence at its real validation time, before cutoff minus 15 minutes."""
+    try:
+        at = _aware(now)
+        card = _replay(card_arguments, detail_receipt, reason, at)
+    except (KeyError, TypeError, StopIteration):
+        raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_MALFORMED_INPUT') from None
+    return dict(schema=SCHEMA, race_id=card['race_id'], official_cutoff_at=card['official_cutoff_at'],
+        validated_at=at.isoformat(), reason=reason, line_status=card['line_status'],
+        card_arguments=deepcopy(card_arguments), detail_receipt=deepcopy(detail_receipt))
+
+
+def verify(record, *, now):
+    """Rebuild the starter card at its recorded time and verify the stored bindings."""
+    _need(type(record) is dict and set(record) == _RECORD_FIELDS and record['schema'] == SCHEMA,
+          'RECORD_SCHEMA')
+    at = _aware(record['validated_at'])
+    _need(record['validated_at'] == at.isoformat() and at <= _aware(now), 'VALIDATION_CLOCK')
+    try:
+        card = _replay(record['card_arguments'], record['detail_receipt'], record['reason'], at)
+    except (KeyError, TypeError, StopIteration):
+        raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_MALFORMED_INPUT') from None
+    _need(all(record[field] == card[field] for field in ('race_id', 'official_cutoff_at', 'line_status')),
+          'RECORD_BINDING')
+    return card

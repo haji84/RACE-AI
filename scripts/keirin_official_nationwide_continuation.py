@@ -128,7 +128,25 @@ def _label(inventory,race):
     return sources.cards.receipt._norm(row['strSyumokuName']) if row else None
 
 
-def _save_registry(store,inventory,states,source_attempts,prior,public,clock):
+def _fit_line_evidence(payload, previous, additions):
+    """Keep earlier evidence first within the existing encrypted payload bound."""
+    if not previous and not additions:
+        return {}, 0
+    budget = history.MAX_PLAINTEXT_BYTES - len(history._canonical(records.wire(
+        dict(payload, unadmitted_line_evidence={}))))
+    stored, new_count = {}, 0
+    object_wrapper_bytes = len(history._canonical({}))
+    for new, group in ((False, previous), (True, additions)):
+        for rid, card in sorted(group.items()):
+            size = len(history._canonical(records.wire({rid: card}))) - object_wrapper_bytes + int(bool(stored))
+            if size <= budget:
+                budget -= size
+                stored[rid] = card
+                new_count += int(new)
+    return stored, new_count
+
+
+def _save_registry(store,inventory,states,source_attempts,prior,public,clock,*,line_additions=None):
     registry=inventory['registry']
     need(registry is not None,'REGISTRY_NOT_CAPTURED')
     at=form._aware(clock()).isoformat()
@@ -141,8 +159,13 @@ def _save_registry(store,inventory,states,source_attempts,prior,public,clock):
         safe_report=dict(day_jst=store.day,registered_races=len(registry['registered_race_ids'])))
     if 'unadmitted_class_evidence' in inventory:
         payload['unadmitted_class_evidence']=inventory['unadmitted_class_evidence']
+    line_cards, new_count = _fit_line_evidence(payload, inventory.get('unadmitted_line_evidence', {}),
+                                               line_additions or {})
+    if line_cards:
+        payload['unadmitted_line_evidence'] = line_cards
     records.replay_registry(payload)
-    return store.append(kind='registry',payload=payload,public_pem=public,observed_at=at)
+    saved = store.append(kind='registry', payload=payload, public_pem=public, observed_at=at)
+    return saved, len(line_cards), new_count
 
 
 def _seal_and_archive(*,candidate,condition_input,history_manifest,condition_state,session,
@@ -345,7 +368,8 @@ _REPORTABLE_BASELINE_HOLDS = {
 
 def _baseline_hold_reason(error):
     code = str(error)
-    if code in _REPORTABLE_BASELINE_HOLDS.get(type(error), ()):
+    error_type = extension.OfficialExtensionError if type(error) is sources.LineHoldEvidence else type(error)
+    if code in _REPORTABLE_BASELINE_HOLDS.get(error_type, ()):
         return code
     return 'BASELINE_VALIDATION_OR_OPERATION_HELD'
 
@@ -406,6 +430,10 @@ def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,
         states={rid:dict(race_id=rid,state='WAITING_SOURCE_CAPTURE',condition_state='HISTORY_NOT_COLLECTED')
                 for rid in registry['registered_race_ids']}
         report.update(registered_races=len(states),day_inventory_complete=registry['day_inventory_complete'])
+        previous_line_cards = previous.get('unadmitted_line_evidence', {}) if previous else {}
+        line_cards = {rid: card for rid, card in previous_line_cards.items() if rid in states}
+        line_additions = {}
+        inventory['unadmitted_line_evidence'] = line_cards
         for rid in registry['disappeared_race_ids']:states[rid]['state']='RACE_DISAPPEARED_FROM_CURRENT_LIST'
         _save_registry(store,inventory,states,source_attempts,prior,public,clock)
         cohort=records.cohort(registry);attempted=0
@@ -453,6 +481,8 @@ def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,
                 row['state']='SOURCE_CAPTURE_BUDGET_PENDING'
                 continue
             except (ValueError,KeyError,TypeError,OSError) as exc:
+                if type(exc) is sources.LineHoldEvidence and exc.record['race_id'] == rid and rid not in line_cards:
+                    line_additions.setdefault(rid, exc.record)
                 row['state']=('PROVIDER_STOPPED' if session.provider_denied else 'SOURCE_UNAVAILABLE' if session.halted else
                     'CUTOFF_MARGIN_INSUFFICIENT' if 'MARGIN' in str(exc) else 'BASELINE_SOURCE_UNVERIFIED')
                 if row['state'] in ('CUTOFF_MARGIN_INSUFFICIENT', 'BASELINE_SOURCE_UNVERIFIED'):
@@ -522,7 +552,14 @@ def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,
         report['class_statuses']=[dict(class_label=label,statuses=dict(sorted(counts.items())))
                                   for label,counts in sorted(classes.items())]
         report['baseline_hold_reasons'] = dict(sorted(baseline_holds.items()))
-        _save_registry(store,inventory,states,source_attempts,prior,public,clock)
+        registry_ref, stored_line_card_count, new_line_card_count = _save_registry(
+            store, inventory, states, source_attempts, prior, public, clock, line_additions=line_additions)
+        report.update(unadmitted_line_cards_archived=stored_line_card_count,
+                      new_unadmitted_line_cards_archived=new_line_card_count,
+                      line_hold_archive_limit_holds=len(line_cards) + len(line_additions) - stored_line_card_count)
+        if stored_line_card_count:
+            report.update(line_hold_registry_archive_commit=store.head,
+                          line_hold_registry_cipher_sha256=registry_ref['cipher_sha256'])
         count=len(report['new_encrypted_originals'])
         report['condition_trials_frozen'] = sum('condition_trial_sha256' in row
                                                 for row in report['new_encrypted_originals'])
