@@ -1,92 +1,92 @@
 {
-  "added_common": 4,
+  "added_common": 5,
   "arms": {
     "frozen_dt_r1": {
       "exacta": {
         "1": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 7,
-          "rate": 0.4666666666666667
+          "rate": 0.4375
         },
         "2": {
-          "common_scorable": 15,
-          "hits": 7,
-          "rate": 0.4666666666666667
+          "common_scorable": 16,
+          "hits": 8,
+          "rate": 0.5
         }
       },
       "trifecta": {
         "1": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 4,
-          "rate": 0.26666666666666666
+          "rate": 0.25
         },
         "12": {
-          "common_scorable": 15,
-          "hits": 10,
-          "rate": 0.6666666666666666
+          "common_scorable": 16,
+          "hits": 11,
+          "rate": 0.6875
         },
         "2": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 5,
-          "rate": 0.3333333333333333
+          "rate": 0.3125
         },
         "4": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 6,
-          "rate": 0.4
+          "rate": 0.375
         },
         "9": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 10,
-          "rate": 0.6666666666666666
+          "rate": 0.625
         }
       }
     },
     "order_only_dt_r1": {
       "exacta": {
         "1": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 6,
-          "rate": 0.4
+          "rate": 0.375
         },
         "2": {
-          "common_scorable": 15,
-          "hits": 7,
-          "rate": 0.4666666666666667
+          "common_scorable": 16,
+          "hits": 8,
+          "rate": 0.5
         }
       },
       "trifecta": {
         "1": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 3,
-          "rate": 0.2
+          "rate": 0.1875
         },
         "12": {
-          "common_scorable": 15,
-          "hits": 9,
-          "rate": 0.6
+          "common_scorable": 16,
+          "hits": 10,
+          "rate": 0.625
         },
         "2": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 4,
-          "rate": 0.26666666666666666
+          "rate": 0.25
         },
         "4": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 7,
-          "rate": 0.4666666666666667
+          "rate": 0.4375
         },
         "9": {
-          "common_scorable": 15,
+          "common_scorable": 16,
           "hits": 8,
-          "rate": 0.5333333333333333
+          "rate": 0.5
         }
       }
     }
   },
   "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
   "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
-  "common_scorable": 15,
+  "common_scorable": 16,
   "day_jst": "2026-11-29",
   "first_originals_with_prior_numeric_replay_hold": 3,
   "formal_three_way_races": 0,
@@ -105,7 +105,7 @@
     ],
     "stored_receipt_sha256": "3ccefb57fa5430686e9ab60b5b5a77d7f62a1e5898690866c83a45634ef25f6d"
   },
-  "unscored_first_originals": 4,
+  "unscored_first_originals": 3,
   "updated_cohorts": [
     {
       "added_scorable": 3,
@@ -126,13 +126,13 @@
       "stored_receipt_sha256": "da7ddef696b6c379f710a35122c6100a4740c4bc98638856ace932454c2b5add"
     },
     {
-      "added_scorable": 0,
+      "added_scorable": 1,
       "first_originals": 2,
-      "official_scorable": 1,
+      "official_scorable": 2,
       "producer_run_id": "46236157999",
-      "reader_run_id": "46239996263",
-      "result_archive_commit": "0f43479914067de99ef65e6a4126657cceb32d7e",
-      "stored_receipt_sha256": "dd613ac94bbfe3e2033156fb443155ed786867ab4e5890b5b470f4bd57731cdc"
+      "reader_run_id": "46322323821",
+      "result_archive_commit": "e75062b81c00d272dd3c9939b9c050fdbb034c23",
+      "stored_receipt_sha256": "0d44efa549e72ded0ec684f6b2dcab288a8861c2f0111b23670ef1b00977088e"
     }
   ]
 }
