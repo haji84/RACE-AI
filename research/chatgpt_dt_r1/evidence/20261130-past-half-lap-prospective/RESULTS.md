@@ -30,3 +30,7 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 当日の公式出走資料を認証した結果非参照DT-R1の実行を、比較予想の生成前に記録する。その実行の登録全件を分母に含め、予想可能と確認済みの全件を比較する。個別予想を保留した枠と、元の実行後に資料が追加された枠も登録分母に残す。同一日に複数の試行があった場合は、最初に締切条件と独立読戻しを満たした組を使う。資格を満たさなかった日は不足理由を記録する。 [継続記録](https://github.com/haji84/RACE-AI/issues/67)
 
 `dt-r1-official-past-half-lap-freeze` の `dt_r1_producer_run` にその日の結果非参照DT-R1の実行IDを指定する。最早締切の15分前までに、`dt-r1-official-past-half-lap-rescore` に先の実行IDを `dt_r1_blind_base_run`、比較予想の実行IDを `dt_r1_producer_run` として指定し、別ランナーで読戻しする。確定着順が保全された後は、同じ二つのIDに `dt_r1_readback_run` を加えて採点する。
+
+## 後続日対応版による初日原本の確認
+
+11月30日 07:44:09 JST、後続日に対応したmain `986c047c4a5e33d430c26ae0934ef393dc3ca3e3` から初日の暗号原本を復元した。登録35件・比較予想30件、入力・モデル・暗号原本のハッシュ、上がりの取得件数および最上位候補の差が最初の独立読戻しと一致した。新規予想0件、ターゲット着順の読取り0件。成績の採点には最初の保護生成 `46315654528` と07:20の独立読戻し `46316983028` を指定する。 [互換確認の実行](https://github.com/haji84/RACE-AI/actions/runs/46318988747) · [固定集計](compatibility-readback.json)
