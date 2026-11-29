@@ -87,7 +87,9 @@ SEEK = """async (video, target) => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return video.currentTime;
 }"""
-OBSERVE_RENDERED_REPLAY = """async (video, target) => {
+OBSERVE_RENDERED_REPLAY = """async (video, timing) => {
+    const target = typeof timing === 'number' ? timing : timing.target;
+    const hold = typeof timing === 'object' && timing.hold === true;
     if (!video.isConnected || video.mediaKeys || window.__raceEncrypted) return null;
     const actual = await new Promise(resolve => {
         let frame;
@@ -105,6 +107,7 @@ OBSERVE_RENDERED_REPLAY = """async (video, target) => {
             if (video.mediaKeys || window.__raceEncrypted || video.error || !video.isConnected) {
                 stop(null);
             } else if (sample.mediaTime >= target - .04) {
+                if (hold) video.pause();
                 stop(sample.mediaTime);
             } else {
                 frame = video.requestVideoFrameCallback(check);
@@ -113,7 +116,12 @@ OBSERVE_RENDERED_REPLAY = """async (video, target) => {
         frame = video.requestVideoFrameCallback(check);
     });
     if (actual === null || video.readyState < 2 || !video.videoWidth) return null;
-    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (hold) {
+        await Promise.race([new Promise(resolve => requestAnimationFrame(resolve)),
+            new Promise(resolve => setTimeout(resolve, 200))]);
+    } else {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+    }
     return actual;
 }"""
 

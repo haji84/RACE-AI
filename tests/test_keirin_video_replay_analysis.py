@@ -140,16 +140,26 @@ class ReplayAnalysisTest(unittest.TestCase):
         page = Mock(url=URL)
         clock = 3.0
         frames = 0
+        paused = False
+        resumes = 0
 
         def evaluate(expression, value=None):
-            nonlocal clock
+            nonlocal clock, paused, resumes
             if expression == source.OBSERVE_RENDERED_REPLAY:
-                clock = value
-                return value
-            return {'v => v.currentTime': clock, analysis.PROTECTED: False, analysis.LIVE: True}[expression]
+                self.assertEqual(value['hold'], True)
+                clock = value['target']
+                paused = True
+                return clock
+            if 'v.play()' in expression:
+                paused = False
+                resumes += 1
+                return 'playing'
+            return {'v => v.currentTime': clock, analysis.PROTECTED: False, analysis.LIVE: True,
+                    analysis.PAUSED:paused}[expression]
 
         def screenshot(*, animations, timeout):
             nonlocal clock, frames
+            self.assertTrue(paused)
             frames += 1
             if frames == 1:
                 clock += 1.
@@ -165,6 +175,7 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual(result['planned_samples'], 3)
         self.assertEqual(result['unverified_samples'], 1)
         self.assertGreater(result['observed_start_ms'], 4000)
+        self.assertEqual(resumes, 2)
 
     def test_scheduled_timeout_writes_unavailable_without_claiming_samples(self):
         self.approve()
@@ -289,6 +300,30 @@ class ReplayAnalysisTest(unittest.TestCase):
         with patch.object(analysis, 'observe') as observe, self.assertRaisesRegex(ValueError, 'verified archive link'):
             analysis.run_archive_queue(self.approval, self.root)
         observe.assert_not_called()
+
+    def test_archive_worker_rechecks_old_timing_hold_once_and_keeps_its_receipt(self):
+        self.approve()
+        allowed = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        (self.root / 'replay-queue.jsonl').write_text(json.dumps({
+            'race_id': RACE, 'race_detail_url': URL, 'status': 'RESULT_URL_LINKED', 'calendar_race': True,
+        }) + '\n')
+        archived_root = self.root / 'replay-analysis'
+        archived_root.mkdir(mode=0o700)
+        receipt = archived_root / (RACE+'.json')
+        old = dict(analysis._receipt(allowed, RACE, URL), status='REPLAY_UNAVAILABLE',
+                   reason='ordinary replay images did not visibly advance')
+        receipt.write_text(json.dumps(old))
+        digest = sha256(receipt.read_bytes()).hexdigest()
+        with patch.object(analysis, '_run_archive_clip', side_effect=inline_replay), \
+                patch.object(analysis, 'observe', side_effect=source.PlayerUnavailable(old['reason'])) as observed:
+            retried = analysis.run_archive_queue(self.approval, self.root)
+            repeated = analysis.run_archive_queue(self.approval, self.root)
+        self.assertEqual(retried['retried'],1)
+        self.assertEqual(repeated['attempted'],0)
+        observed.assert_called_once()
+        prior = archived_root / 'attempts' / f'{RACE}.{digest}.json'
+        self.assertEqual(json.loads(prior.read_bytes()),old)
+        self.assertEqual(json.loads(receipt.read_bytes())['sampling_method'],analysis.ARCHIVE_SAMPLING_METHOD)
 
     def test_archive_worker_shares_http_refusal_and_keeps_protected_content_in_review_lane(self):
         self.approve()

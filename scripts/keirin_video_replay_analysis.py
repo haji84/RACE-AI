@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, timezone
 import fcntl
+from hashlib import sha256
 from io import BytesIO
 import json
 import math
@@ -27,8 +28,16 @@ MAX_SECONDS = 180
 MAX_SAMPLES = 16
 ARCHIVE_ATTEMPT_SECONDS = 300
 ARCHIVE_BROWSER_CLOSE_SECONDS = 8
+ARCHIVE_SAMPLING_METHOD = 'ordinary_pause_capture_resume'
+OLD_TIMING_HOLDS = frozenset({
+    'ordinary replay images did not visibly advance',
+    'ordinary replay sample time is unverified',
+    'ordinary replay did not open at the start',
+    source.REPLAY_FRAME_UNOBSERVED,
+})
 PROTECTED = 'v => !!(v.mediaKeys || window.__raceEncrypted)'
 LIVE = 'v => v.isConnected && !v.error && v.readyState >= 2 && v.videoWidth > 0'
+PAUSED = 'v => v.paused && !v.ended'
 TAKEO_SAMPLE = '202611258401'
 HTTP_REFUSAL_REASONS = {f'source HTTP {code}' for code in REFUSALS}
 
@@ -38,13 +47,7 @@ def _check_source_stop(marker):
         raise source.AccessDenied('shared WINTICKET source stop')
 
 
-def _restart_ordinary_playback(video, stop_marker):
-    _check_source_stop(stop_marker)
-    if video.evaluate(PROTECTED):
-        raise source.AccessDenied('protected player')
-    clock = video.evaluate(source.SEEK, 0)
-    if clock is None or not math.isfinite(clock) or not 0 <= clock <= .10:
-        raise source.PlayerUnavailable('ordinary replay could not rewind to its start')
+def _resume_ordinary_playback(video, stop_marker):
     _check_source_stop(stop_marker)
     started = video.evaluate("""async v => {
         if (v.mediaKeys || window.__raceEncrypted) return 'protected';
@@ -57,6 +60,16 @@ def _restart_ordinary_playback(video, stop_marker):
         raise source.AccessDenied('protected player')
     if started != 'playing':
         raise source.PlayerUnavailable('ordinary replay could not restart')
+
+
+def _restart_ordinary_playback(video, stop_marker):
+    _check_source_stop(stop_marker)
+    if video.evaluate(PROTECTED):
+        raise source.AccessDenied('protected player')
+    clock = video.evaluate(source.SEEK, 0)
+    if clock is None or not math.isfinite(clock) or not 0 <= clock <= .10:
+        raise source.PlayerUnavailable('ordinary replay could not rewind to its start')
+    _resume_ordinary_playback(video, stop_marker)
 
 
 def _sample(page, video, url, duration, refused, cars, stop_marker=None):
@@ -80,7 +93,10 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
         _check_source_stop(stop_marker)
         if scheduled and video.evaluate('v => v.currentTime') > clock + .35:
             continue
-        actual = video.evaluate(source.OBSERVE_RENDERED_REPLAY, clock)
+        if scheduled and video.evaluate(PAUSED):
+            _resume_ordinary_playback(video, stop_marker)
+        timing = {'target': clock, 'hold': True} if scheduled else clock
+        actual = video.evaluate(source.OBSERVE_RENDERED_REPLAY, timing)
         if refused:
             raise source.AccessDenied(f'source HTTP {refused[0]}')
         if video.evaluate(PROTECTED):
@@ -98,7 +114,10 @@ def _sample(page, video, url, duration, refused, cars, stop_marker=None):
         if page.url != url or not video.evaluate(LIVE):
             raise source.PlayerUnavailable('ordinary replay changed during inspection')
         after = video.evaluate('v => v.currentTime')
-        if not actual <= after <= duration or after - actual > source.MAX_REPLAY_STILL_WINDOW:
+        time_verified = actual <= after <= duration and after - actual <= source.MAX_REPLAY_STILL_WINDOW
+        if scheduled:
+            time_verified = time_verified and video.evaluate(PAUSED)
+        if not time_verified:
             if scheduled:
                 continue
             raise source.PlayerUnavailable('ordinary replay sample time is unverified')
@@ -237,6 +256,8 @@ def run(approval_path, race, url, output, *, executable=None, cars=(), headless=
         raise FileExistsError(output)
 
     result = _receipt(approval, race, link)
+    if stop_marker is not None:
+        result['sampling_method'] = ARCHIVE_SAMPLING_METHOD
     saved = None
 
     def record(*, observed=None, issue=None):
@@ -281,6 +302,7 @@ def _run_archive_clip(approval_path, approval, race, link, output, *, executable
     if headless:
         command.append('--headless')
     result = _receipt(approval, race, link)
+    result['sampling_method'] = ARCHIVE_SAMPLING_METHOD
     worker = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True)
     deadline = monotonic() + ARCHIVE_ATTEMPT_SECONDS
     try:
@@ -338,32 +360,48 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
 
 def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker):
     report = dict(queued=len(entries), attempted=0, analyzed=0, unavailable=0, source_refused=0,
-                  already_processed=0, status='IN_PROGRESS', races=[])
+                  already_processed=0, retried=0, status='IN_PROGRESS', races=[])
     pending = []
     for race, link in entries:
         output = output_dir / (race + '.json')
         if output.is_symlink():
             raise ValueError('existing replay receipt may not be a symbolic link')
         if not output.exists():
-            pending.append((race, link, output))
+            pending.append((race, link, output, None))
             continue
-        previous = json.loads(output.read_bytes())
+        previous_bytes = output.read_bytes()
+        previous = json.loads(previous_bytes)
         if (previous.get('schema') != SCHEMA or previous.get('race_id') != race
                 or previous.get('source_ref') != link or previous.get('decision_sha256') != approval.decision_sha256
                 or previous.get('source_media_saved') is not False or previous.get('eligible_for_training') is not False
                 or previous.get('status') not in ('SOURCE_REFUSED', 'REPLAY_UNAVAILABLE', 'NEEDS_INDEPENDENT_REVIEW')):
             raise ValueError('existing replay receipt does not match the approved queue race')
+        if (stop_marker is not None and previous['status'] == 'REPLAY_UNAVAILABLE'
+                and previous.get('sampling_method') != ARCHIVE_SAMPLING_METHOD
+                and previous.get('reason') in OLD_TIMING_HOLDS):
+            pending.append((race, link, output, previous_bytes))
+            continue
         report['already_processed'] += 1
         if previous['status'] == 'SOURCE_REFUSED':
             report['source_refused'] += 1
     if report['source_refused']:
         report['status'] = 'SOURCE_REFUSED'
     else:
-        for race, link, output in pending[:limit]:
+        for race, link, output, previous_bytes in pending[:limit]:
             if stop_marker is not None and source_is_stopped(stop_marker):
                 report['status'] = 'SOURCE_REFUSED'
                 report['source_refused'] += 1
                 break
+            if previous_bytes is not None:
+                attempts = _private_root(output_dir / 'attempts')
+                archived = attempts / f'{race}.{sha256(previous_bytes).hexdigest()}.json'
+                try:
+                    os.link(output, archived, follow_symlinks=False)
+                except FileExistsError:
+                    if archived.is_symlink() or archived.read_bytes() != previous_bytes:
+                        raise ValueError('conflicting preserved replay attempt') from None
+                output.unlink()
+                report['retried'] += 1
             if stop_marker is None:
                 result = run(approval_path, race, link, output, executable=executable, headless=headless)
             else:
