@@ -1,0 +1,162 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "back_auxiliary_weight": 0.25,
+  "code_commit": "8c7c2e38c01822e0e363bbfaf12fd324c3342975",
+  "continuation_condition_passed": true,
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "development": {
+    "arms": {
+      "back_auxiliary": {
+        "hits": {
+          "ex1": 470,
+          "ex2": 715,
+          "tri1": 208,
+          "tri2": 328,
+          "tri4": 504
+        },
+        "scores": {
+          "ex_brier": 0.9123507098323044,
+          "ex_log_loss": 3.0535583604799936,
+          "tri_brier": 0.9756078644083911,
+          "tri_log_loss": 4.5451512353592305
+        }
+      },
+      "direct": {
+        "hits": {
+          "ex1": 466,
+          "ex2": 720,
+          "tri1": 207,
+          "tri2": 325,
+          "tri4": 501
+        },
+        "scores": {
+          "ex_brier": 0.9123032784880214,
+          "ex_log_loss": 3.0538084642175805,
+          "tri_brier": 0.9756040350860627,
+          "tri_log_loss": 4.545397763470509
+        }
+      }
+    },
+    "back_diagnostic": {
+      "auxiliary_top1_hits": 1300,
+      "direct_winner_as_back_top1_hits": 980,
+      "labeled": 2292
+    },
+    "common": 2292,
+    "days": 31,
+    "hold_counts": {
+      "NONSCORABLE_FINISH": 20
+    },
+    "paired_difference": {
+      "ex1": {
+        "ci95": [
+          -0.0008654449626965317,
+          0.00436333589194267
+        ],
+        "delta": 0.0017452006980802793
+      },
+      "ex2": {
+        "ci95": [
+          -0.004743680124692378,
+          0.0
+        ],
+        "delta": -0.002181500872600349
+      },
+      "ex_brier": {
+        "ci95": [
+          -3.599830591426372e-05,
+          0.00012298530835976076
+        ],
+        "delta": 4.743134428272793e-05
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -0.0010102443988344735,
+          0.00047175688842712347
+        ],
+        "delta": -0.0002501037375877658
+      },
+      "tri1": {
+        "ci95": [
+          -0.0017498004215556206,
+          0.0026572482107628543
+        ],
+        "delta": 0.0004363001745200698
+      },
+      "tri2": {
+        "ci95": [
+          -0.0013140892512620683,
+          0.004334774824808553
+        ],
+        "delta": 0.0013089005235602095
+      },
+      "tri4": {
+        "ci95": [
+          -0.0004415059789857955,
+          0.00310838265684957
+        ],
+        "delta": 0.0013089005235602095
+      },
+      "tri_brier": {
+        "ci95": [
+          -1.8076268547790543e-05,
+          2.2874000926064297e-05
+        ],
+        "delta": 3.82932232862393e-06
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -0.001002697482542454,
+          0.0004739468805483958
+        ],
+        "delta": -0.0002465281112792846
+      }
+    },
+    "registered": 2312
+  },
+  "development_window": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "elapsed_seconds": 19.758,
+  "feature_names": [
+    "points_relative",
+    "style_nige",
+    "style_ryo",
+    "style_oi",
+    "line_known",
+    "line_size_fraction",
+    "line_position_fraction",
+    "history_dt_rival_strength_gap"
+  ],
+  "fit_seconds": 2.657,
+  "fitting_parameters": {
+    "before": "2026-01-01",
+    "max_iter": 160,
+    "ridge": 0.01,
+    "use_pairs": false
+  },
+  "independent_future_races": 0,
+  "input_policy": "SAME_EIGHT_CARD_COLUMNS_FOR_BOTH_ARMS",
+  "model_shas": {
+    "back_auxiliary": "342baa5a36e19694194729a50b7f556d4f109c790cae42267b2886ad1e2656ea",
+    "direct": "5770c29dc4c05af4579c3ddfb335d9bd0de695c5c4bf43df401a8385e822c39f"
+  },
+  "model_source_sha256": "2e21fca7c8d6cbdbb9bc40d5fe4db20d986c5dcda8359dd1a902597057c49c99",
+  "production_promoted": false,
+  "schema": "DT_R1_ARCHIVED_BACK_LEADER_AUXILIARY_TRIAL_V1",
+  "scope": "REUSED_DEVELOPMENT_ONLY",
+  "study_sha256": "a2c3a868510636a7a457328c08a54cca1ffc574236897b4e6fd2ad93c490c029",
+  "training": {
+    "back_labeled": 6536,
+    "finish_training": 6536,
+    "hold_counts": {
+      "NONSCORABLE_FINISH": 53
+    },
+    "registered": 6589
+  },
+  "training_window": [
+    "2025-10-01",
+    "2025-12-31"
+  ]
+}
