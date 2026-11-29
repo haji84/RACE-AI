@@ -1,0 +1,289 @@
+"""Export private matched race accounts and extend the existing DT-R1 replay study."""
+
+import argparse
+from collections import Counter
+import gzip
+from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+import os
+from pathlib import Path
+import tempfile
+from time import monotonic
+
+import numpy as np
+
+from scripts.keirin_race_history_analysis import RiderLeadOutcomes, analyze_race
+from scripts.keirin_winticket_archive import _calendar
+
+
+LEAD_FEATURES = ('history_recorded_back_lead_win_lift', 'history_reviewed_corner_lead_win_lift')
+METHOD = {0: '逃', 1: '捲', 2: '差', 3: 'マ'}
+
+
+def review_corners(base, facts, pins):
+    corners = {}
+    fields = (
+        ('public-race-observations.json', 'races', 'readable_B_to_corner', None, 'corner_car', 'corner_second_car'),
+        ('local-frame-recovery.json', 'reread_records', 'accepted_for_back_to_corner', 'accepted_phase',
+         'corner', 'corner_second'),
+        ('recovered-public-player-evaluation.json', 'visual_new', 'accepted_for_B_to_corner', 'visual',
+         'corner_car', 'corner_second_car'),
+    )
+    for filename, collection, accepted, section, leader, second in fields:
+        path = base.EVIDENCE / filename
+        if base.file_sha(path) != pins[filename]:
+            raise ValueError('reviewed corner source changed')
+        for row in base.data(path)[collection]:
+            if not row[accepted]:
+                continue
+            key = (row.get('race_id') or row['race']).replace('-', '')
+            if key in facts:
+                values = row if section is None else row[section]
+                corners[key] = tuple(car for car in (values[leader], values.get(second)) if car is not None)
+    oldest = base.data(base.REFERENCE / 'komatsushima-20240101-study-fact.private.json')
+    corners[oldest['race']] = (oldest['visual']['corner_car'],)
+    winticket = base.data(base.TRIAL / 'winticket-adjudicated-observation.private.json')
+    corners[winticket['race_id'].replace('-', '')] = (winticket['visual_fourth_corner_car'],)
+    if set(corners) != set(facts) or any(int(facts[key][1] == cars[0]) != facts[key][2]
+                                       for key, cars in corners.items()):
+        raise ValueError('reviewed fourth corner does not match the accepted B-to-corner facts')
+    return corners
+
+
+def indexed_reports(path, pin):
+    content = path.read_bytes()
+    if sha256(content).hexdigest() != pin:
+        raise ValueError('tactical report input changed')
+    rows = json.loads(content)
+    keyed = {row['race_id'].replace('-', ''): row for row in rows if row['events']}
+    if len(keyed) != sum(bool(row['events']) for row in rows):
+        raise ValueError('duplicate tactical race reports')
+    return keyed
+
+
+def extended_history(base, facts, corners, reports, stream):
+    class Extended(base.ReplayHistory):
+        def __init__(self):
+            super().__init__(facts)
+            self.leads = RiderLeadOutcomes()
+            self.counts = Counter()
+            self.by_year = {}
+            self.seen = set()
+
+        def transform(self, row):
+            prior, support = super().transform(row)
+            extra = np.asarray([self.leads.features(row['day'], rider.get('line_relationship_identity'))
+                                for rider in row['riders']], dtype=float).reshape((-1, len(LEAD_FEATURES)))
+            result = base._bind_feature_input(dict(
+                prior, features=np.column_stack((prior['features'], extra)),
+                feature_names=tuple(prior['feature_names']) + LEAD_FEATURES,
+                feature_version=prior['feature_version'] + '+earlier-recorded-lead-outcomes-v1',
+            ))
+            return result, max(support, int(np.count_nonzero(np.any(extra, axis=1))))
+
+        def update_day(self, day, raw_cards, prepared, results):
+            super().update_day(day, raw_cards, prepared, results)
+            observations = []
+            counts = self.by_year.setdefault(day[:4], Counter())
+            for raw, card, result in zip(raw_cards, prepared, results, strict=True):
+                race = card['race_id']
+                if race in self.seen:
+                    raise ValueError('duplicate archived card')
+                self.seen.add(race)
+                people = {r['car']: base._card_name(r, raw['source']) for r in raw['riders']}
+                names = {car: name for car, (name, _) in people.items()}
+                ids = {r['car']: r.get('line_relationship_identity') for r in card['riders']}
+                numeric = result.get('archive_personal_result', {})
+                b_car = numeric.get('b_car')
+                video = self.states.get(race) == 'accepted'
+                refs = {}
+                for car, (name, area) in people.items():
+                    possible = self.directory.get((name, area), set())
+                    if len(possible) == 1:
+                        refs[car] = next(iter(possible))
+                repeated = Counter(refs.values())
+                refs = {car: reg for car, reg in refs.items() if repeated[reg] == 1}
+                reg, visual_back, _ = facts[race] if video else (None, None, None)
+                report = reports.get(race)
+                options = dict(registered={visual_back: reg} if video else {},
+                               recorded_s=numeric.get('s_car'), recorded_b=b_car,
+                               visual_back=visual_back, corner_pair=corners[race] if video else (),
+                               deciding_method=METHOD.get(numeric.get('winner_tactic')))
+                if report is not None:
+                    if (report['day'] != day or report['race_number'] != int(race[-2:])
+                            or report['matching_full_names'] < 1):
+                        counts['tactical_report_not_bound'] += 1
+                        report = None
+                    else:
+                        report = dict(report, race_id=race)
+                try:
+                    analysis = analyze_race(card, result, names, report=report, **options)
+                except ValueError as exc:
+                    if str(exc) == 'RACE_REPORT_ROSTER':
+                        counts['tactical_report_not_bound'] += 1
+                        analysis = analyze_race(card, result, names, **options)
+                    elif str(exc) in ('RACE_CARD_ROSTER', 'RACE_RESULT_ROSTER', 'RACE_FINISH_RANK'):
+                        counts[str(exc)] += 1
+                        base.output_line(stream, dict(race_id=race, race_date=day, result_state='archive_held',
+                                                       hold_reason=str(exc)))
+                        continue
+                    else:
+                        raise
+                counts[analysis['result_state']] += 1
+                counts['starter_slots'] += len(analysis['riders'])
+                for rider in analysis['riders']:
+                    rider['registration_reference'] = refs.get(rider['car'])
+                    counts['identified_earlier_starter_slots'] += bool(rider['started'] and ids.get(rider['car']))
+                    counts['confirmed_start_slots'] += rider['started'] is True
+                    counts['registry_reference_starts'] += bool(rider['started'] and rider['registration_reference'])
+                    counts['reviewed_registration_starts'] += bool(rider['started'] and rider['registration'])
+                counts['reported_winner_tactic'] += analysis['deciding_method'] is not None
+                counts['reported_tactical_races'] += bool(analysis['report_actions'])
+                counts['reported_tactical_events'] += len(analysis['report_actions'])
+                counts['official_back_marker'] += b_car is not None
+                counts['reviewed_video_bound'] += video
+                counts['full_order_observed'] += analysis['checkpoints']['GOAL']['state'] == 'observed'
+                counts['full_order_conflict'] += analysis['checkpoints']['GOAL']['state'] == 'conflicting'
+                analysis['recorded_result_source_sha256'] = numeric.get('source_sha256')
+                base.output_line(stream, analysis)
+                if (len(analysis['winners']) == 1 and analysis['result_state'] != 'cancelled'
+                        and analysis['checkpoints']['GOAL']['state'] != 'conflicting'):
+                    observations.append((ids.get(b_car), ids.get(corners[race][0]) if video else None,
+                                         ids.get(analysis['winners'][0])))
+            self.leads.update_day(day, observations)
+            self.counts[day[:4]] += len(raw_cards)
+
+    return Extended()
+
+
+def run_existing_fit(base, replay):
+    base.audit_sources()
+    base.verified_histories()
+    context = (base.FeatureBuilder(), base.LineRelationshipHistory(), base.ArchiveRiderProfile(),
+               base.read_lineups(), base.ProfileSources())
+    models = base.fit(context, replay)
+    return base.freeze(context, replay, models)
+
+
+def export_existing_history(base, replay):
+    base.audit_sources()
+    base.verified_histories()
+    primary = base.read_lineups()
+    release = base.read_lineup_release(base.PREVIOUS / 'public-release.db')
+    sources = base.ProfileSources()
+
+    def export(batches):
+        for day, raw, cards, previous in batches:
+            actual = base.observed_labels(cards, previous)
+            sources.attach(day, raw, actual)
+            replay.update_day(day, raw, cards, actual)
+
+    for year in (2024, 2025):
+        export(base.frames(base.annual_stream('cards', year), base.annual_stream('history', year), primary, release))
+    for directory, label, _ in base.WINDOWS:
+        export(base.frames(base.lines(directory / f'cards-2026-{label}.jsonl'),
+                           base.lines(directory / f'history-2026-{label}.jsonl'), primary))
+
+
+def compare_previous(base, projections, previous):
+    readback = base.data(previous / 'forecast-freeze.json')
+    prior = previous / 'same-race-projections.private.jsonl'
+    if base.file_sha(prior) != readback['sha256']:
+        raise ValueError('existing DT-R1 projections changed')
+    trial = base.TRIAL
+    pair_dir = trial / 'paired-185-187'
+    pair_dir.mkdir(mode=0o700)
+    path = pair_dir / 'same-race-projections.private.jsonl'
+    with path.open('x', encoding='utf-8') as dest:
+        for old, new in zip(base.lines(prior), base.lines(projections), strict=True):
+            if any(old[key] != new[key] for key in ('race_id', 'date', 'rider_count')):
+                raise ValueError('forecast cohorts differ')
+            if (old['preds'] is None) != (new['preds'] is None):
+                raise ValueError('forecast readiness differs')
+            if old['preds'] is not None:
+                if old['preds']['reference'] != new['preds']['reference']:
+                    raise ValueError('common control forecast differs')
+                new['preds']['reference'] = old['preds']['replay']
+            base.output_line(dest, new)
+        dest.flush()
+        os.fsync(dest.fileno())
+    base.write_private_json(pair_dir / 'forecast-freeze.json', dict(sha256=base.file_sha(path), saved_at=base.now()))
+    base.TRIAL = pair_dir
+    try:
+        return base.score(path)
+    finally:
+        base.TRIAL = trial
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--previous-study', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--technical-reports', type=Path, required=True)
+    parser.add_argument('--technical-reports-sha256', required=True)
+    parser.add_argument('--calendar', type=Path, required=True)
+    parser.add_argument('--ledger-only', action='store_true', help='export accounts without refitting model weights')
+    args = parser.parse_args()
+    os.umask(0o077)
+    args.output.mkdir(mode=0o700)
+    os.environ['dt_trial_dir'] = str(args.previous_study.resolve())
+    os.environ['dt_evidence_repo'] = str(Path(__file__).resolve().parents[1])
+    spec = spec_from_file_location('existing_dt_r1_replay', args.previous_study / 'replay_feature_fit.py')
+    base = module_from_spec(spec)
+    spec.loader.exec_module(base)
+    started = monotonic()
+    facts, pins = base.load_facts()
+    corners = review_corners(base, facts, pins)
+    reports = indexed_reports(args.technical_reports, args.technical_reports_sha256)
+    base.TRIAL = args.output.resolve()
+    published_path = base.TRIAL / 'race-accounts.private.jsonl.gz'
+    calendar = args.calendar.read_bytes()
+    from datetime import date
+    scope = _calendar(calendar, date(2024, 1, 1), date(2026, 11, 28))
+    with tempfile.NamedTemporaryFile(dir=base.TRIAL, prefix='accounts-', delete=False) as raw_out:
+        temporary = Path(raw_out.name)
+    try:
+        with gzip.open(temporary, 'wt', encoding='utf-8', compresslevel=3) as stream:
+            replay = extended_history(base, facts, corners, reports, stream)
+            if args.ledger_only:
+                export_existing_history(base, replay)
+            else:
+                projections = run_existing_fit(base, replay)
+            missing = Counter()
+            for day, entries in sorted(scope.items()):
+                for race, cancelled in sorted(entries.items()):
+                    compact = race.replace('-', '')
+                    if compact not in replay.seen:
+                        state = 'cancelled' if cancelled else 'not_in_existing_model_archive'
+                        missing[state] += 1
+                        base.output_line(stream, dict(race_id=compact, race_date=day.isoformat(), result_state=state))
+        os.replace(temporary, published_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    with gzip.open(published_path, 'rt', encoding='utf-8') as completed:
+        exported = sum(1 for _ in completed)
+    if exported != len(replay.seen) + sum(missing.values()):
+        raise ValueError('private race account readback mismatch')
+    finished = dict(
+        started_in_scope='2024-01-01', archive_last_day=replay.last_day, finished_at=base.now(),
+        elapsed_seconds=round(monotonic() - started, 3),
+        calendar_sha256=sha256(calendar).hexdigest(), reviewed_fact_sha256s=pins,
+        technical_report_sha256=args.technical_reports_sha256,
+        ledger=dict(exported=exported, sha256=base.file_sha(published_path), present_by_year=replay.counts,
+                    evidence_by_year=replay.by_year, missing_calendar_rows=missing),
+        lead_history=dict(zip(LEAD_FEATURES, replay.leads.counts(), strict=True)),
+        lead_feature_names=LEAD_FEATURES, production_promoted=False, prospective_pairs=0,
+    )
+    if not args.ledger_only:
+        metrics, outcome_pin = compare_previous(base, projections, args.previous_study)
+        finished.update(fit=base.data(base.TRIAL / 'fit-readback.json'), metrics=metrics,
+                        paired_against_previous_replay_model=base.data(args.previous_study / 'fit-readback.json')['candidate_model'],
+                        outcomes_sha256=outcome_pin)
+    base.write_private_json(base.TRIAL / 'race-history-study-receipt.json', finished)
+    print('RACE_HISTORY_STUDY', json.dumps({'exported': exported, 'archived': replay.counts,
+                                          'model_fit': not args.ledger_only}, sort_keys=True), flush=True)
+
+
+if __name__ == '__main__':
+    main()
