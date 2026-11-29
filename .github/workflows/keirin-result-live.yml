@@ -156,7 +156,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -320,7 +320,7 @@ jobs:
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-tactics-audit' ||
          inputs.mode == 'dt-r1-official-tactics-back-audit' ||
          inputs.mode == 'dt-r1-official-holdout' ||
-         inputs.mode == 'dt-r1-official-residual-holdout' ||
+         inputs.mode == 'dt-r1-official-residual-holdout' || inputs.mode == 'dt-r1-official-back-residual' ||
          inputs.mode == 'dt-r1-order-shadow' || inputs.mode == 'dt-r1-order-readback' || inputs.mode == 'dt-r1-order-retain' ||
          inputs.mode == 'dt-r1-order-settle' || inputs.mode == 'dt-r1-order-half-lap-settle' ||
          inputs.mode == 'dt-r1-order-half-lap-shadow' || inputs.mode == 'dt-r1-order-half-lap-prospective-settle' ||
@@ -438,7 +438,7 @@ jobs:
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$RESULT_MODE" == dt-r1-official-holdout || "$RESULT_MODE" == dt-r1-official-residual-holdout ]]; then
+          if [[ "$RESULT_MODE" == dt-r1-official-holdout || "$RESULT_MODE" == dt-r1-official-residual-holdout || "$RESULT_MODE" == dt-r1-official-back-residual ]]; then
             umask 077
             holdout_args=()
             extra_deps=()
@@ -446,6 +446,9 @@ jobs:
               [[ -z "$DOSSIER_DAY" && "$DT_R1_EARLIER_HOLDOUT" != true ]]
               holdout_args+=(--winner-residual)
               extra_deps+=('lightgbm==4.6.0')
+            elif [ "$RESULT_MODE" = dt-r1-official-back-residual ]; then
+              [[ -z "$DOSSIER_DAY" && "$DT_R1_EARLIER_HOLDOUT" != true ]]
+              holdout_args+=(--back-form-residual)
             fi
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
               python -m pip install --disable-pip-version-check --only-binary=:all: \
