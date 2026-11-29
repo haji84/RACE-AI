@@ -51,9 +51,14 @@ def parse_result(raw, race, url):
     riders = []
     for row in tables[0].select('tbody tr'):
         cells = row.find_all('td', recursive=False)
-        if len(cells) != len(HEADERS):
+        collapsed = (len(cells) == 3 and cells[2].get('colspan') == '5' and _text(cells[0]) in NON_FINISH)
+        if len(cells) == len(HEADERS):
+            place, car, _, gap, last_200m, method, marks = map(_text, cells)
+        elif collapsed:
+            place, car = map(_text, cells[:2])
+            gap = last_200m = method = marks = ''
+        else:
             raise ValueError('WINTICKET rider result has an unexpected shape')
-        place, car, _, gap, last_200m, method, marks = map(_text, cells)
         links = cells[2].select('a[href]')
         if len(links) != 1 or not re.fullmatch(r'[1-9]', car):
             raise ValueError('WINTICKET rider number or identity link missing')
@@ -71,7 +76,8 @@ def parse_result(raw, race, url):
         riders.append(dict(car=int(car), name=_text(links[0]), registration=registration[1],
                            finish_rank=rank, status='finished' if rank is not None else NON_FINISH[place],
                            win_method=method if method in ('逃', '捲', '差', 'マ') else None,
-                           marks=letters if (set(letters) <= set('SHB') and len(set(letters)) == len(letters))
+                           marks=letters if (not collapsed and set(letters) <= set('SHB')
+                           and len(set(letters)) == len(letters))
                            else None, gap=gap or None,
                            final_200m_s=float(last_200m) if re.fullmatch(r'[0-9]{1,2}\.[0-9]', last_200m)
                            and float(last_200m) > 0 else None))
@@ -83,8 +89,9 @@ def parse_result(raw, race, url):
         raise ValueError('WINTICKET result does not identify a winner')
 
     def lead(marker):
-        hits = [r['car'] for r in riders if marker in (r['marks'] or '') and r['status'] != 'absent']
-        return hits[0] if len(hits) == 1 and all(r['marks'] is not None for r in riders) else None
+        starters = [r for r in riders if r['status'] != 'absent']
+        hits = [r['car'] for r in starters if marker in (r['marks'] or '')]
+        return hits[0] if len(hits) == 1 and all(r['marks'] is not None for r in starters) else None
 
     grade, stage = GRADE.search(name), STAGES.search(name)
     return dict(race_id=race, source_url=url, source_sha256=sha256(raw).hexdigest(),

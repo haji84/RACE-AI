@@ -42,3 +42,17 @@ class WinticketResultTest(TestCase):
         received = parse_result(detail(third_status='1同着'), RACE, URL)
         self.assertEqual(received['winners'], [1, 3])
         self.assertIsNone(received['winning_method'])
+
+    def test_disqualified_rider_keeps_registration_when_detail_cells_are_collapsed(self):
+        crowded = detail(third_status='失').decode().replace(
+            '<td><a href="/keirin/cyclist/010003">赤選手</a></td>\n        '
+            '<td></td><td></td><td></td><td></td>',
+            '<td colspan="5"><a href="/keirin/cyclist/010003">赤選手</a></td>',
+        )
+        received = parse_result(crowded.encode(), RACE, URL)
+        third = received['riders'][1]
+        self.assertEqual(third['registration'], '010003')
+        self.assertEqual(third['status'], 'disqualified')
+        self.assertIsNone(third['finish_rank'])
+        self.assertIsNone(third['marks'])
+        self.assertIsNone(received['recorded_b'])
