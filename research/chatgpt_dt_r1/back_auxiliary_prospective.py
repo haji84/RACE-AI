@@ -76,7 +76,7 @@ def predict(models, row, *, prediction_at):
     return forecasts
 
 
-def validate_arms(arms, *, pins=ARM_PINS):
+def validate_arms(arms, *, pins=ARM_PINS, separate_input_clock=False):
     """Bind every forecast to the same card, observation clock and starter list."""
     if arms.keys() != pins.keys():
         raise ValueError('BACK_AUXILIARY_ARMS_REQUIRED')
@@ -88,10 +88,13 @@ def validate_arms(arms, *, pins=ARM_PINS):
     for rid, frozen in validated['frozen_dt_r1'].items():
         for arm, forecasts in validated.items():
             other = forecasts[rid]
+            input_at = (other.get('inputs_as_of') if separate_input_clock and arm != 'frozen_dt_r1'
+                        else other['prediction_at'])
             if (other['race_id'] != rid or other['cohort'] != 'prospective' or other['model_id'] != MODEL or
                     other['model_sha256'] != pins[arm] or any(other[key] != frozen[key] for key in
                     ('day', 'input_sha256', 'source_attestation_sha256', 'starters')) or
-                    any(clock(other[key]) != clock(frozen[key]) for key in ('prediction_at', 'cutoff_at'))):
+                    clock(input_at) != clock(frozen['prediction_at']) or clock(input_at) > clock(other['prediction_at']) or
+                    clock(other['cutoff_at']) != clock(frozen['cutoff_at'])):
                 raise ValueError('BACK_AUXILIARY_COMMON_INPUT_REQUIRED')
         checked_sha(frozen['source_attestation_sha256'])
     return validated
@@ -114,8 +117,8 @@ def _paired_top1(arms, common, pins):
     return out
 
 
-def score(arms, outcomes, *, pins=ARM_PINS):
-    validated = validate_arms(arms, pins=pins)
+def score(arms, outcomes, *, pins=ARM_PINS, separate_input_clock=False):
+    validated = validate_arms(arms, pins=pins, separate_input_clock=separate_input_clock)
     baseline = validated['frozen_dt_r1']
     days = {forecast['day'] for forecast in baseline.values()}
     rows, common = {}, {}

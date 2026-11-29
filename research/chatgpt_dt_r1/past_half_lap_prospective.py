@@ -48,10 +48,11 @@ def load_models(repo, private):
 def predict(models, row, *, prediction_at):
     if (row.get('cohort') != 'prospective' or not row.get('source_attestation_sha256') or
             any(row.get(key) for key in ('finish', 'top3', 'result_rows')) or
-            clock(row['context_as_of']) != clock(prediction_at)):
+            clock(row['context_as_of']) > clock(prediction_at)):
         raise ValueError('PAST_HALF_LAP_BLIND_CARD_REQUIRED')
     ranker, coefficient = models
-    timed = validate_forecast(order_only_future_candidate.forecast(ranker, row, prediction_at=prediction_at))
+    timed = validate_forecast(dict(order_only_future_candidate.forecast(ranker, row, prediction_at=prediction_at),
+                                  inputs_as_of=row['context_as_of']))
     if timed['model_sha256'] != TIMED_SHA:
         raise ValueError('PAST_HALF_LAP_BASE_FORECAST_WRONG_MODEL')
     cars = [rider['car'] for rider in row['riders']]
@@ -68,15 +69,17 @@ def _check_common_features(arms):
     if 'timed_106' not in arms or 'past_half_lap' not in arms or arms['timed_106'].keys() != arms['past_half_lap'].keys():
         raise ValueError('PAST_HALF_LAP_COMMON_FEATURES_REQUIRED')
     for rid, baseline in arms['timed_106'].items():
-        if checked_sha(baseline['feature_input_sha256']) != arms['past_half_lap'][rid]['feature_input_sha256']:
+        candidate = arms['past_half_lap'][rid]
+        if (checked_sha(baseline['feature_input_sha256']) != candidate['feature_input_sha256'] or
+                clock(baseline['prediction_at']) != clock(candidate['prediction_at'])):
             raise ValueError('PAST_HALF_LAP_COMMON_FEATURES_REQUIRED')
 
 
 def validate_arms(arms):
     _check_common_features(arms)
-    return comparison.validate_arms(arms, pins=ARM_PINS)
+    return comparison.validate_arms(arms, pins=ARM_PINS, separate_input_clock=True)
 
 
 def score(arms, outcomes):
     _check_common_features(arms)
-    return comparison.score(arms, outcomes, pins=ARM_PINS)
+    return comparison.score(arms, outcomes, pins=ARM_PINS, separate_input_clock=True)

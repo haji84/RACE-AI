@@ -19,6 +19,22 @@ LINEAGE = dict(server_witness_at=NOW.isoformat(), forecast_cipher_sha256='a'*64,
 
 
 class HalfLapRunnerTests(unittest.TestCase):
+    def test_restored_calculation_time_must_fall_inside_the_producer_job_and_seal(self):
+        generated = NOW + timedelta(minutes=1)
+        sealed = NOW + timedelta(minutes=2)
+        lineage = dict(producer_started_at=NOW.isoformat(), server_witness_at=(sealed + timedelta(minutes=1)).isoformat())
+        baseline = {'race': {'cutoff_at': FIRST_CUTOFF.isoformat()}}
+        arms = {arm: {'race': {'prediction_at': generated.isoformat()}} for arm in runner.ARMS}
+        doc = dict(auxiliary._base_pins(BASE_REPORT), arms=arms, forecasts_frozen_at=sealed.isoformat())
+        model = Mock()
+        _, earliest = runner._validated_trial(doc, baseline, BASE_REPORT, lineage, model)
+        self.assertEqual(earliest, FIRST_CUTOFF)
+        model.validate_arms.assert_called_once()
+        for invalid in (NOW - timedelta(minutes=1), sealed + timedelta(seconds=1)):
+            arms['past_half_lap']['race']['prediction_at'] = invalid.isoformat()
+            with self.assertRaisesRegex(ValueError, 'FORECAST_GENERATION_CLOCK'):
+                runner._validated_trial(doc, baseline, BASE_REPORT, lineage, model)
+
     def test_early_readback_never_opens_results(self):
         doc = dict(forecasts_frozen_at=NOW.isoformat())
         current = SimpleNamespace(head='c'*40)

@@ -13,6 +13,9 @@ from research.chatgpt_dt_r1.features import FEATURE_INDEX
 from research.chatgpt_dt_r1.test_back_auxiliary_prospective import DAY, INPUT, REGISTRY, _card, _forecast
 
 
+COMPUTED = f'{DAY}T07:00:00+09:00'
+
+
 class PastHalfLapProspectiveTests(TestCase):
     def test_first_probability_only_and_exacta_is_marginal(self):
         row = _card()
@@ -20,9 +23,9 @@ class PastHalfLapProspectiveTests(TestCase):
         row['features'] = np.zeros((3, row['features'].shape[1]))
         row['features'][:, FEATURE_INDEX['history_half_lap_mean']] = [.6, .61, .62]
         timed = dict(_forecast('direct', REGISTRY[0], (3, 1, 2)), model_sha256=trial.MODEL_SHA256['timed_106'],
-                     feature_input_sha256='d'*64)
+                     feature_input_sha256='d'*64, prediction_at=COMPUTED)
         with patch.object(trial.order_only_future_candidate, 'forecast', return_value=timed):
-            forecasts = trial.predict((object(), .5), row, prediction_at=INPUT)
+            forecasts = trial.predict((object(), .5), row, prediction_at=COMPUTED)
         before, after = (forecasts[key] for key in ('timed_106', 'past_half_lap'))
         def conditional(forecast):
             return {tuple(ticket['cars']): ticket['probability'] / sum(
@@ -33,6 +36,8 @@ class PastHalfLapProspectiveTests(TestCase):
         self.assertNotEqual(before['trifectas'][0]['probability'], after['trifectas'][0]['probability'])
         self.assertEqual(after['feature_input_sha256'], before['feature_input_sha256'])
         self.assertEqual(after['model_sha256'], trial.MODEL_SHA256['past_half_lap'])
+        self.assertEqual(after['inputs_as_of'], INPUT)
+        self.assertEqual(after['prediction_at'], COMPUTED)
 
     def test_rejects_label_or_wrong_encrypted_artifact(self):
         with self.assertRaisesRegex(ValueError, 'PAST_HALF_LAP_BLIND_CARD_REQUIRED'):
@@ -51,7 +56,8 @@ class PastHalfLapProspectiveTests(TestCase):
     def test_common_score_requires_same_timed_input_for_both_106_forecasts(self):
         race = REGISTRY[0]
         arms = {arm: {race: dict(_forecast('direct', race, (1, 2, 3)), model_sha256=pin,
-                                feature_input_sha256=('f' if arm == 'frozen_dt_r1' else 'd')*64)}
+                                feature_input_sha256=('f' if arm == 'frozen_dt_r1' else 'd')*64,
+                                inputs_as_of=INPUT, prediction_at=INPUT if arm == 'frozen_dt_r1' else COMPUTED)}
                 for arm, pin in trial.ARM_PINS.items()}
         outcome = dict(race_id=race, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
         result = trial.score(arms, [outcome])

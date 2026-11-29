@@ -142,7 +142,8 @@ def _restore_trial(client, producer_run, private, models_api, now, *, scope=None
           private_doc == dict(scope, **base_pins, forecasts_frozen_at=frozen_at,
             arms=private_doc['arms'], safe_report=dict(day_jst=DAY, registered_races=REGISTERED,
                                                         forecast_races=COMMON)), 'PRIVATE_PACKET')
-    return private_doc, dict(report, server_witness_at=witnessed.isoformat(), producer_job_id=readback['job_id'])
+    return private_doc, dict(report, server_witness_at=witnessed.isoformat(), producer_job_id=readback['job_id'],
+                             producer_started_at=readback['started_at'].isoformat())
 
 
 def _validated_trial(document, baseline, base_report, lineage, models_api):

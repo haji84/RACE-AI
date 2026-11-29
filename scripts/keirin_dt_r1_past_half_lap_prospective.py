@@ -73,7 +73,9 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
         timed_races += int(timed > 0)
         timed_rider_rows += timed
         rider_rows += len(row['riders'])
-        candidates = models_api.predict(models, row, prediction_at=at)
+        calculated = now()
+        _need(calculated <= deadline, 'T15')
+        candidates = models_api.predict(models, row, prediction_at=calculated.isoformat())
         _need(set(candidates) == set(ARMS), 'FORECAST_ARMS')
         for arm in ARMS:
             arms[arm][rid] = candidates[arm]
@@ -106,6 +108,10 @@ def _validated_trial(doc, baseline, base_report, lineage, models_api):
           earliest - auxiliary.MARGIN, 'SERVER_T15')
     arms = doc['arms']
     _need(type(arms) is dict and set(arms) == set(ARMS), 'FORECAST_ARMS')
+    started = clock(lineage['producer_started_at'])
+    frozen = clock(doc['forecasts_frozen_at'])
+    _need(all(started <= clock(forecast['prediction_at']) <= frozen for forecasts in arms.values()
+              for forecast in forecasts.values()), 'FORECAST_GENERATION_CLOCK')
     return models_api.validate_arms(dict(frozen_dt_r1=baseline, **arms)), earliest
 
 
