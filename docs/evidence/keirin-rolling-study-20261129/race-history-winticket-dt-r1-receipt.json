@@ -1,4 +1,43 @@
 {
+  "archive_interval_acceleration": {
+    "active_plist_sha256": "540256754bb8f52e7134047508c8fd13e0b2194fd674f5bc8e7b5bfcbc1bf259",
+    "automatic_video_playback_added": false,
+    "baseline": {
+      "held_tables": 8,
+      "last_completed_log_entry_sha256": "13c11cf5ab26ee37e7744420300519a0923925b3c6fc2fb8176e8a1ad91c202a",
+      "linked_races": 10499,
+      "observed_result_tables": 209,
+      "verified_boards": 139
+    },
+    "baseline_batched_work_seconds_lower_bound": 452.945,
+    "baseline_receipt_to_next_board_seconds": 911.846,
+    "batch_limit_days": 24,
+    "batch_limit_result_tables": 48,
+    "changed_plist_key": "StartInterval",
+    "check_log_sha256": "d4c88d303bbd44a13c1cfaddfca543c7360c045f4927253790b986abe5856d3b",
+    "new_timer_seconds": 60,
+    "next_board_sha256": "0701835fd0bc79e85d2724a55a570ecddb677a7acad05c463cc5558b10a18851",
+    "observed": {
+      "batch_active_seconds": 446.768,
+      "completed_at_jst": "2026-11-29T21:19:13.984918+09:00",
+      "completed_log_to_next_request_seconds": 70.337,
+      "daily_history_status": "REUSED_DAILY_LEDGER",
+      "first_automatic_board_date": "2024-06-05",
+      "first_request_after_interval_at_jst": "2026-11-29T21:20:24.322044+09:00",
+      "matched_result_page_links": 12348,
+      "next_job_run_number": 2,
+      "provider_status": "PENDING_DATES",
+      "result_tables_observed_in_completed_run": 48,
+      "stderr_bytes": 0,
+      "total_result_tables_observed_in_job_summary": 257,
+      "verified_boards": 163
+    },
+    "old_timer_seconds": 900,
+    "prior_plist_sha256": "7085fe5ca4608e9c8b1426c45b132f5a057041eb9eaa29958056fc22e76cc00e",
+    "rollback": "Private backup of the prior launch agent is retained next to the verification record. Restore it through launchctl and preserve the same archive state.",
+    "runtime_code_commit": "6ccf6420d1d15f2979b8389e3c63622935d765e7",
+    "unit_tests_passed": 18
+  },
   "automatic_archive": {
     "active_archive_configuration": {
       "changed_keys": [
