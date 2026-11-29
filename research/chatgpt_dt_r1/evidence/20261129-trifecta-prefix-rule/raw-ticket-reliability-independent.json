@@ -1,0 +1,146 @@
+{
+  "available_days": 30,
+  "coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 12.604851,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "existing_choices": {
+    "all_common": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.09982174688057041,
+        "hits": 224,
+        "mean_probability": 0.10324297203443787,
+        "n": 2244,
+        "observed_minus_expected": -0.0034212251538674634,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08476201641539939
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.0962566844919786,
+        "hits": 216,
+        "mean_probability": 0.1039992217301498,
+        "n": 2244,
+        "observed_minus_expected": -0.007742537238171188,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08167878304848769
+      }
+    },
+    "changed_selection": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.07222222222222222,
+        "hits": 13,
+        "mean_probability": 0.04946470875851296,
+        "n": 180,
+        "observed_minus_expected": 0.022757513463709265,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.06495425450573747
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.027777777777777776,
+        "hits": 5,
+        "mean_probability": 0.05889262163172161,
+        "n": 180,
+        "observed_minus_expected": -0.031114843853943835,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.026516611864904935
+      }
+    },
+    "same_selection": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.10222868217054264,
+        "hits": 211,
+        "mean_probability": 0.10793293685501272,
+        "n": 2064,
+        "observed_minus_expected": -0.0057042546844700845,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08648943751217222
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.10222868217054264,
+        "hits": 211,
+        "mean_probability": 0.10793293685501272,
+        "n": 2064,
+        "observed_minus_expected": -0.0057042546844700845,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08648943751217222
+      }
+    }
+  },
+  "existing_confidence_series_graded": false,
+  "fixed_model_file_sha256": "0979984ac363a0caff20f51cfd06d2653622e073f2e33ad869e67881a5e71eae",
+  "largest_absolute_metric_difference": 1.3877787807814457e-17,
+  "model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "model_training_performed": false,
+  "nonprior_history_rows": 0,
+  "only_one_fixed_distribution_per_race": true,
+  "paired_jst_day_bootstrap_exploratory_ci95": [
+    0.00034003554057311663,
+    0.008148102664752183
+  ],
+  "paired_observed_gain_minus_expected_gain": 0.0043213120843037245,
+  "pre_cutoff_publication_clock_attested": false,
+  "prior_updates_including_reuse": 16101,
+  "production_promoted": false,
+  "raw_thresholds_are_calibrated_grades": false,
+  "reference_aggregate_sha256": "db1bbaf621835be09d4ffc070a44ec6689e5eee34cf4fe856950526a68abb94e",
+  "schema": "DT_R1_PREFIX_TRIAL_JUNE_RELIABILITY_INDEPENDENT_REPLAY_V1",
+  "script_sha256": "f5d0640b9faddc5ebd11390be4af479d46192c02dee39d5c10f421016e280da4",
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "source_code_revision": "e3e603043a4b2293334f7435ae90799cedc5f3b5",
+  "status": "PASS",
+  "target_cards_blinded": 2274,
+  "trial_minus_base": {
+    "all_common": {
+      "hit_rate": 0.0035650623885918054,
+      "hits": 8,
+      "mean_probability": -0.000756249695711933,
+      "observed_minus_expected": 0.0043213120843037245,
+      "single_ticket_brier": 0.0030832333669117
+    },
+    "changed_selection": {
+      "hit_rate": 0.04444444444444444,
+      "hits": 8,
+      "mean_probability": -0.009427912873208655,
+      "observed_minus_expected": 0.0538723573176531,
+      "single_ticket_brier": 0.038437642640832534
+    },
+    "same_selection": {
+      "hit_rate": 0.0,
+      "hits": 0,
+      "mean_probability": 0.0,
+      "observed_minus_expected": 0.0,
+      "single_ticket_brier": 0.0
+    }
+  }
+}

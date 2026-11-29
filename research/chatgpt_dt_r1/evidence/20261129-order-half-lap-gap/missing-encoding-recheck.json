@@ -1,0 +1,33 @@
+{
+  "decision_changes": {
+    "exacta_prefix_rule_selection_changed": 99,
+    "joint_trifecta_top_changed": 103,
+    "marginal_exacta_top_changed": 32,
+    "timing_changed_feature_races": 2201
+  },
+  "elapsed_seconds": 14.912,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "frozen_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "official_forecasts_or_results_in_input": false,
+  "report_sha256": "c284ad0c5eaa9218dfdb8bd6c1d6ab27c0f6cc11484ec35ea9aede8705827c61",
+  "schema": "DT_R1_HALF_LAP_GAP_MISSING_ENCODING_RECHECK_V1",
+  "script_sha256": "1aae479b63da5004fa982116692c2b2301a1d50edf3b6d1d034ea7a74ea19fba",
+  "status": "PASS",
+  "verified_scores": {
+    "archive_half_lap": {
+      "ex1": 511,
+      "n": 2244,
+      "prefix_rule_tri1": 224,
+      "tri1": 216
+    },
+    "half_lap_missing": {
+      "ex1": 503,
+      "n": 2244,
+      "prefix_rule_tri1": 216,
+      "tri1": 210
+    }
+  }
+}

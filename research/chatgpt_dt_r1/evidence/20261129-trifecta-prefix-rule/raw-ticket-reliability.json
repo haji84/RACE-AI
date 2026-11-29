@@ -1,0 +1,112 @@
+{
+  "available_days": 30,
+  "code_sha256": "9ee7bd1325565d14b256ca40852eadc7579fe705a8cb990954eb0d91855e80eb",
+  "coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30
+  },
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 12.409,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "existing_choices": {
+    "all_common": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.09982174688057041,
+        "hits": 224,
+        "mean_probability": 0.10324297203443786,
+        "n": 2244,
+        "observed_minus_expected": -0.0034212251538674626,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08476201641539939
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.0962566844919786,
+        "hits": 216,
+        "mean_probability": 0.1039992217301498,
+        "n": 2244,
+        "observed_minus_expected": -0.00774253723817119,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08167878304848768
+      }
+    },
+    "changed_selection": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.07222222222222222,
+        "hits": 13,
+        "mean_probability": 0.04946470875851296,
+        "n": 180,
+        "observed_minus_expected": 0.022757513463709265,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.06495425450573745
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.027777777777777776,
+        "hits": 5,
+        "mean_probability": 0.05889262163172161,
+        "n": 180,
+        "observed_minus_expected": -0.031114843853943835,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.02651661186490494
+      }
+    },
+    "same_selection": {
+      "best_exacta_then_conditional_third": {
+        "hit_rate": 0.10222868217054264,
+        "hits": 211,
+        "mean_probability": 0.10793293685501272,
+        "n": 2064,
+        "observed_minus_expected": -0.005704254684470085,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08648943751217222
+      },
+      "joint_top_triple": {
+        "hit_rate": 0.10222868217054264,
+        "hits": 211,
+        "mean_probability": 0.10793293685501272,
+        "n": 2064,
+        "observed_minus_expected": -0.005704254684470085,
+        "raw_probability_counts_at_least": {
+          "0.6": 0,
+          "0.8": 0,
+          "0.9": 0
+        },
+        "single_ticket_brier": 0.08648943751217222
+      }
+    }
+  },
+  "model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "paired_jst_day_bootstrap_exploratory_ci95": [
+    0.0003400355405731169,
+    0.008148102664752181
+  ],
+  "paired_observed_gain_minus_expected_gain": 0.004321312084303728,
+  "production_promoted": false,
+  "raw_thresholds_are_calibrated_grades": false,
+  "schema": "DT_R1_PREFIX_TRIAL_RAW_TICKET_RELIABILITY_V1",
+  "scope": "RETROSPECTIVE_DEVELOPMENT_REUSED_NO_CALIBRATION_OR_FIT",
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4"
+}

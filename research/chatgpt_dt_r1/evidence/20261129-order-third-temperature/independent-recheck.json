@@ -1,0 +1,82 @@
+{
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 20.312779,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "evaluation_coverage": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30
+  },
+  "evaluation_started_after_beta_fixed": true,
+  "exacta_top_two_identical_all_common": true,
+  "fit": {
+    "inverse_temperature": 1.0244034631595866,
+    "score_at_bounds": [
+      -0.22238055986043037,
+      0.15238930890174288
+    ],
+    "score_residual": -4.059894751197434e-15,
+    "training_conditional_log_loss_after": 1.3986261026314957,
+    "training_conditional_log_loss_before": 1.3987381293336278,
+    "training_races": 2292
+  },
+  "fit_bounds": [
+    0.5,
+    1.5
+  ],
+  "fit_gate_passed": false,
+  "history_days": 7,
+  "largest_absolute_reference_score_difference": 9.897860309138196e-11,
+  "maximum_exacta_mass_difference": 1.1102230246251565e-16,
+  "maximum_identity_at_beta_one_difference": 1.1102230246251565e-16,
+  "model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "nonprior_history_rows": 0,
+  "pre_cutoff_clock_attested": false,
+  "reference_aggregate_sha256": "d04d77307c0cca55f8de5f2406702af332251475f69efa7768eddc83fe24c89f",
+  "schema": "DT_R1_THIRD_TEMPERATURE_SCORE_EQUATION_INDEPENDENT_V1",
+  "scores": {
+    "fixed_exacta_first": {
+      "n": 2244,
+      "tri1": 224
+    },
+    "identical_exacta": {
+      "ex1": 511,
+      "ex2": 829,
+      "n": 2244
+    },
+    "joint_top_triple": {
+      "brier": 0.9640106543198386,
+      "log_loss": 4.253636999197413,
+      "n": 2244,
+      "tri1": 216,
+      "tri2": 389,
+      "tri4": 605
+    },
+    "temperature": {
+      "brier": 0.9639846451176388,
+      "log_loss": 4.254022139465132,
+      "n": 2244,
+      "tri1": 216,
+      "tri2": 390,
+      "tri4": 603
+    }
+  },
+  "script_sha256": "97b5fabdda81c4ee6fedccfd7a7e13eaf0ac45198e9a88a5fc745d88bc57ff7d",
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "source_code_revision": "e3e603043a4b2293334f7435ae90799cedc5f3b5",
+  "status": "PASS",
+  "target_day_label_excluded_from_inference": true,
+  "training": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "training_coverage": {
+    "common": 2292,
+    "registered": 2312,
+    "result_held": 20
+  },
+  "tri1_pick_changes": 1
+}

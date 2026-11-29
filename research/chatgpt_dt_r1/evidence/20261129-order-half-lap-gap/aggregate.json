@@ -1,0 +1,111 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "code_sha256": "fd0354f1379ca63a33d004e189e2b6fe8822fcf424d6ee1427c8565b07ec99fb",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "differences": {
+    "exacta_prefix_rule_selection_changed": 99,
+    "joint_trifecta_top_changed": 103,
+    "marginal_exacta_top_changed": 32,
+    "timing_changed_feature_races": 2201
+  },
+  "elapsed_seconds": 25.109,
+  "evaluation": [
+    "2026-06-01",
+    "2026-06-30"
+  ],
+  "evaluation_coverage": {
+    "archive_half_lap_present_rider_rows": 12834,
+    "archive_same_venue_half_lap_present_rider_rows": 10694,
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30,
+    "rider_rows": 15963
+  },
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "history_days": 7,
+  "marked_feature_race_counts": {
+    "history_half_lap_log": 2231,
+    "history_half_lap_mean": 2231,
+    "history_half_lap_missing": 2231,
+    "history_venue_half_lap_log": 1556,
+    "history_venue_half_lap_mean": 1556,
+    "history_venue_half_lap_missing": 1556
+  },
+  "official_default_half_lap": "MISSING",
+  "paired_difference_when_half_lap_missing": {
+    "ex1": {
+      "ci95": [
+        -0.0059507539671235935,
+        -0.0009267091460530347
+      ],
+      "delta": -0.0035650623885918
+    },
+    "ex_log_loss": {
+      "ci95": [
+        0.000139696858485589,
+        0.002241369429639705
+      ],
+      "delta": 0.001182963522316846
+    },
+    "prefix_rule_tri1": {
+      "ci95": [
+        -0.008137616292865735,
+        0.00044287470179380905
+      ],
+      "delta": -0.0035650623885918
+    },
+    "tri1": {
+      "ci95": [
+        -0.007408544010911394,
+        0.001356300121864926
+      ],
+      "delta": -0.00267379679144385
+    },
+    "tri_log_loss": {
+      "ci95": [
+        0.0008245946504234544,
+        0.005256564909868615
+      ],
+      "delta": 0.0029379820345340414
+    }
+  },
+  "performance": {
+    "archive_half_lap": {
+      "ex1": 511,
+      "ex2": 829,
+      "ex_log_loss": 2.8360981652557156,
+      "n": 2244,
+      "prefix_rule_tri1": 224,
+      "tri1": 216,
+      "tri2": 389,
+      "tri4": 605,
+      "tri_log_loss": 4.253636999197414
+    },
+    "half_lap_missing": {
+      "ex1": 503,
+      "ex2": 833,
+      "ex_log_loss": 2.8372811287780335,
+      "n": 2244,
+      "prefix_rule_tri1": 216,
+      "tri1": 210,
+      "tri2": 383,
+      "tri4": 599,
+      "tri_log_loss": 4.256574981231946
+    }
+  },
+  "promotion_performed": false,
+  "schema": "DT_R1_FIXED_106_ARCHIVE_OFFICIAL_HALF_LAP_GAP_V1",
+  "scope": "RETROSPECTIVE_DEVELOPMENT_REUSED_ONE_INPUT_ONLY_NO_OFFICIAL_PERFORMANCE_CLAIM",
+  "training_input_coverage": {
+    "archive_half_lap_present_rider_rows": 35760,
+    "archive_same_venue_half_lap_present_rider_rows": 29921,
+    "eligible": 6536,
+    "registered": 6589,
+    "result_held": 53,
+    "rider_rows": 46516
+  },
+  "training_window": [
+    "2025-10-01",
+    "2025-12-31"
+  ]
+}
