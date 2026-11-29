@@ -9,7 +9,8 @@ import numpy as np
 from research.chatgpt_dt_r1 import official_inputs
 from research.chatgpt_dt_r1.features import FEATURE_INDEX, _log_count
 from research.chatgpt_dt_r1.model import _cars, _verify_feature_binding
-from research.chatgpt_dt_r1.official_history import HALF_LAP_POLICY, LOOKBACK_DAYS, POLICY
+from race_ai.keirin_official_rider_history import NUMERIC
+from research.chatgpt_dt_r1.official_history import BACK_POLICY, HALF_LAP_POLICY, LOOKBACK_DAYS, POLICY
 from research.chatgpt_dt_r1.order_only_future_candidate import _check_projection
 from research.chatgpt_dt_r1.pipeline import validate_prediction_inputs
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
@@ -28,6 +29,7 @@ HOLD_REASONS = {
     'history_dt_rival_pressure': 'NO_MATCHED_PAST_B_RATE_FOR_LINE_LEADERS',
 }
 COLUMNS = CARD_COLUMNS + PARTIAL_COLUMNS + tuple(HOLD_REASONS)
+BACK_COLUMNS = ('history_profile_b_rate', 'history_profile_b_count', 'history_dt_rival_pressure')
 _STATS = ('supported_rider_rows', 'missing_rider_rows', 'known_zero_rider_rows',
           'supported_races', 'missing_races', 'known_zero_races')
 _HISTORY_COUNTS = ('numeric_finish_races', 'numeric_finish_rider_rows',
@@ -35,6 +37,8 @@ _HISTORY_COUNTS = ('numeric_finish_races', 'numeric_finish_rider_rows',
                    'same_venue_form_races', 'same_venue_form_rider_rows',
                    'same_venue_timing_races', 'same_venue_timing_rider_rows',
                    'same_venue_timed_finish_exposures')
+_BACK_COUNTS = ('observed_start_exposures', 'back_leader_exposures',
+                'full_last30_races', 'full_last30_rider_rows')
 
 
 def _need(ok):
@@ -148,16 +152,73 @@ def _coverage(row, timing_verified):
     return masks, counts
 
 
+def _back_form(row, history_records):
+    """Use the independently bound history packet and keep unobserved starts out of the denominator."""
+    _need(isinstance(history_records, (tuple, list)))
+    prior = sorted(history_records, key=lambda race: (race['day'], race['race_id']))
+    support = row['history_evidence']['official_support']
+    _need(len(prior) == support['history_races'] and digest(prior) == support['history_snapshot_sha256'])
+    day, at = checked_day(row['day']), clock(row['context_as_of'])
+    target_ids = {rider['official_registration_id'] for rider in row['riders']}
+    observations = {registration: [] for registration in target_ids}
+    for race in prior:
+        _need(day - timedelta(days=LOOKBACK_DAYS) <= checked_day(race['day']) < day and
+              clock(race['result_at']) <= at)
+        leader = race['official_back_leader_car']
+        if leader is None:
+            continue
+        riders = {rider['car']: rider['official_registration_id'] for rider in race['riders']}
+        finishes = {result['car']: result['status'] for result in race['result_rows']}
+        _need(type(leader) is int and leader in riders and riders.keys() == finishes.keys())
+        for car, registration in riders.items():
+            # A marked leader is observed even if subsequently disqualified. An
+            # unmarked non-finisher may have left the race before the final back.
+            if registration in observations and (car == leader or finishes[car] in NUMERIC):
+                observations[registration].append(car == leader)
+    form = {}
+    for rider in row['riders']:
+        values = observations[rider['official_registration_id']][-30:]
+        led, n = sum(values), len(values)
+        form[rider['car']] = dict(observed_starts=n, back_leads=led, rate=led / n if n else None,
+                                 rival_pressure=None)
+    if row['lines_known']:
+        for group in row['line_groups']:
+            own = form[group[0]]['rate']
+            rivals = [form[other[0]]['rate'] for other in row['line_groups'] if other[0] != group[0]]
+            if own is not None and rivals and all(rate is not None for rate in rivals):
+                for car in group:
+                    form[car]['rival_pressure'] = own * sum(rivals)
+    return list(form.values())
+
+
+def _back_coverage(row, records):
+    form = _back_form(row, records)
+    exposures = np.array([item['observed_starts'] for item in form])
+    sufficient, full = exposures > 0, exposures == 30
+    pressure = [item['rival_pressure'] for item in form]
+    masks = dict(zip(BACK_COLUMNS, (
+        (sufficient, np.array([item['rate'] == 0 for item in form])),
+        (sufficient, np.zeros(len(form), dtype=bool)),
+        (np.array([value is not None for value in pressure]), np.array([value == 0 for value in pressure])),
+    ), strict=True))
+    return masks, dict(observed_start_exposures=int(exposures.sum()),
+                       back_leader_exposures=sum(item['back_leads'] for item in form),
+                       full_last30_races=int(full.any()), full_last30_rider_rows=int(full.sum()))
+
+
 class OfficialTacticsInputAudit:
     """Consume independently replayed rows. Reports contain aggregate counts only."""
 
-    def __init__(self):
+    def __init__(self, *, include_back=False):
+        _need(type(include_back) is bool)
+        self._include_back = include_back
         self._seen = set()
         self._totals = Counter()
         self._columns = {name: Counter(dict.fromkeys(_STATS, 0)) for name in COLUMNS}
         self._history = Counter(dict.fromkeys(_HISTORY_COUNTS, 0))
+        self._back = Counter(dict.fromkeys(_BACK_COUNTS, 0))
 
-    def add(self, row, *, timing_verified=False):
+    def add(self, row, *, timing_verified=False, back_history_records=None):
         """Add one replay built from independently admitted source material.
 
         Only the trusted caller can attest that it used the opt-in official
@@ -166,7 +227,12 @@ class OfficialTacticsInputAudit:
         try:
             rid = row['race_id']
             _need(rid not in self._seen)
+            _need(self._include_back == (back_history_records is not None))
             masks, history = _coverage(row, timing_verified)
+            back = {}
+            if self._include_back:
+                back_masks, back = _back_coverage(row, back_history_records)
+                masks.update(back_masks)
         except (KeyError, ValueError, TypeError, AttributeError, IndexError):
             raise ValueError('DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_INVALID') from None
         self._seen.add(rid)
@@ -174,6 +240,7 @@ class OfficialTacticsInputAudit:
         self._totals.update(rider_rows=n, timed_projection_races=int(timing_verified),
                             timed_projection_rider_rows=n if timing_verified else 0)
         self._history.update(history)
+        self._back.update(back)
         for name, (support, zero) in masks.items():
             missing = ~support
             self._columns[name].update(
@@ -186,17 +253,23 @@ class OfficialTacticsInputAudit:
         columns = {}
         for name in COLUMNS:
             counts = dict(self._columns[name])
-            if name in HOLD_REASONS:
+            if self._include_back and name in BACK_COLUMNS:
+                counts['scope'] = 'PARTIAL_OFFICIAL_7_JST_DAYS_BACK'
+            elif name in HOLD_REASONS:
                 counts.update(scope='STRUCTURAL_HOLD', reason=HOLD_REASONS[name])
             elif name in PARTIAL_COLUMNS:
                 counts['scope'] = 'PARTIAL_OFFICIAL_7_JST_DAYS'
             else:
                 counts['scope'] = 'OFFICIAL_CARD_OR_PUBLISHED_LINE'
             columns[name] = counts
-        return dict(schema=SCHEMA, audited_races=len(self._seen),
+        result = dict(schema=SCHEMA, audited_races=len(self._seen),
                     rider_rows=self._totals['rider_rows'],
                     timed_projection_races=self._totals['timed_projection_races'],
                     timed_projection_rider_rows=self._totals['timed_projection_rider_rows'],
                     history_policy=POLICY, timing_history_policy=HALF_LAP_POLICY,
                     history_coverage=dict(self._history), columns=columns,
                     draft_feature_parity_verified=False)
+        if self._include_back:
+            result.update(schema='DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_V2', back_history_policy=BACK_POLICY,
+                          back_history_coverage=dict(self._back))
+        return result
