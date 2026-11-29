@@ -11,6 +11,7 @@ from race_ai import keirin_official_nationwide_records as records
 from race_ai.keirin_nationwide_cipher_history import GitCipherFetchTimeout
 from research.chatgpt_dt_r1 import official_history, official_inputs
 from research.chatgpt_dt_r1.features import FEATURE_INDEX
+from research.chatgpt_dt_r1.official_phase_source_audit import OfficialPhaseFieldAudit
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_learned_official_inputs import _original
 
@@ -107,17 +108,25 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertEqual(self.history.arguments(self.payload, self.target, AT)['history_records'], rows)
         self.stub_replay.assert_called_once()
 
-    def native_capture(self, race, *, renderer=True, corrupt_registration=False, wrong_digest=False):
+    def native_capture(self, race, *, renderer=True, corrupt_registration=False, wrong_digest=False,
+                       timing_values=None):
         final = race[-2]['official_result']
         rows = [dict(syaban=str(rider['car']), sensyuRegistNo=rider['registration_id'],
                      tyaku=str(rider['place'] or ''), kojinStateItemSubData=[],
                      agari='１２．４０' if i == 0 else 'NaN' if i == 2 else '11.9', back='B' if i == 0 else '')
                 for i, rider in enumerate(final['finishes'])]
-        final['finishes'][1]['status'] = 'FALL_FINISHED'
-        rows[1]['kojinStateItemSubData'] = [{'kojinState': '落車'}]
-        rows[3].pop('agari')
-        final['finishes'][-1].update(status='OTHER_DNF', place=None)
-        rows[-1].update(tyaku='', kojinStateItemSubData=[{'kojinState': '棄権'}])
+        if timing_values is None:
+            final['finishes'][1]['status'] = 'FALL_FINISHED'
+            rows[1]['kojinStateItemSubData'] = [{'kojinState': '落車'}]
+            rows[3].pop('agari')
+            final['finishes'][-1].update(status='OTHER_DNF', place=None)
+            rows[-1].update(tyaku='', kojinStateItemSubData=[{'kojinState': '棄権'}])
+        else:
+            for i, row in enumerate(rows):
+                if i < len(timing_values):
+                    row['agari'] = timing_values[i]
+                else:
+                    row.pop('agari')
         if corrupt_registration:
             rows[0]['sensyuRegistNo'] = '000000'
         script = '/sp/static/js/SJ0326_v.js' if renderer else '/sp/static/js/SJ0326_other.js'
@@ -180,6 +189,21 @@ class OfficialHistoryTests(unittest.TestCase):
                 row, = history.arguments(self.payload, self.target, AT)['history_records']
                 self.assertEqual(row['result_rows'][0]['rank'], 1)
                 self.assertTrue(all(rider['half_lap_seconds'] is None for rider in row['result_rows']))
+
+    def test_research_timing_uses_training_range_and_keeps_existing_audit_counts(self):
+        race = prior_race(self.target)
+        self.native_capture(race, timing_values=('120.00', '120.01', '999.99', '0'))
+        self.add(race)
+        timed = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+        row, = timed.arguments(self.payload, self.target, AT)['history_records']
+        seconds = [item['half_lap_seconds'] for item in row['result_rows']]
+        self.assertEqual(seconds, [120.] + [None] * (len(seconds) - 1))
+        audit = OfficialPhaseFieldAudit()
+        self.assertEqual(audit.add(self.captures[race[-1]['evidence_sha256']]['raw_result'],
+                                   race[-2]['official_result']), row['result_rows'][0]['car'])
+        counts = audit.report()['native_observations']
+        self.assertEqual((counts['back_leader_races'], counts['agari_timed_races'], counts['agari_timed_riders']),
+                         (1, 1, 3))
 
     def test_unadvanced_timing_revision_drops_timing_without_discarding_finish(self):
         race = prior_race(self.target)

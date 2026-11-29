@@ -81,7 +81,8 @@ def verified_half_laps(raw, final):
                     row['sensyuRegistNo'], status, place):
                 return {}
             seconds = _agari_seconds(row.get('agari'))
-            if status == 'FINISHED' and seconds is not None:
+            # Match the historical half-lap feature domain in data._outcomes.
+            if status == 'FINISHED' and seconds is not None and seconds <= 120.:
                 times[finish['car']] = seconds
         return times
     except (KeyError, TypeError, ValueError, AttributeError):
