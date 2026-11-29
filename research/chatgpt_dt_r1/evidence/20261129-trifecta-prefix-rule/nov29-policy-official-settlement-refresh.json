@@ -1,0 +1,73 @@
+{
+  "common_official_revision_anchor": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+  "day_jst": "2026-11-29",
+  "earlier_fixed_score_reference": {
+    "common_official_scorable": 2,
+    "exacta_prefix_rule_hits": 1,
+    "included_in_refresh_totals": false,
+    "joint_top_hits": 1,
+    "result_archive_commit": "f43cadbc88238008dcaef27c56731869dac15e30"
+  },
+  "fixed_106_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "formal_three_way_races": 0,
+  "frozen_dt_r1_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_result_present_for": 5,
+  "policy": "dt-r1-best-exacta-then-third-v1",
+  "production_promoted": false,
+  "prospectively_sealed": true,
+  "reader_code_commit": "c0e2081779c959caed54cad5de33d7e15053f533",
+  "refresh_totals": {
+    "common_official_scorable": 3,
+    "exacta_prefix_rule_hits": 1,
+    "forecast_replay_diagnostics": {
+      "NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED": 2
+    },
+    "joint_top_hits": 1,
+    "replay_holds": {
+      "FEATURE_OR_SOURCE_REPLAY_CHANGED": 2
+    },
+    "replayed": 3
+  },
+  "schema": "DT_R1_FIXED_ONE_POINT_POLICY_OFFICIAL_REFRESH_V1",
+  "scopes": [
+    {
+      "common_official_scorable": 3,
+      "exacta_prefix_rule_hits": 1,
+      "forecast_replay_diagnostics": {},
+      "joint_top_hits": 1,
+      "paired_result_states": {
+        "VERIFIED_NORMAL": 3
+      },
+      "producer_run": "46240980432",
+      "protected_aggregate_sha256": "3ad56e097b258a7eca4dfdbc20693cb550356b4c158c2734dd6f7a6282dec1ee",
+      "receipt_sha256": "8f02d9c782121fde1749320f434c46c7c6cd2b15a15a6737c16e063690c77aa0",
+      "replay_holds": {},
+      "replayed": 3,
+      "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+      "score_state": "DT_OFFICIAL_RESULTS_SCORED",
+      "scorer_run": "46252069612",
+      "verified_first_slot_count": 3
+    },
+    {
+      "common_official_scorable": 0,
+      "exacta_prefix_rule_hits": 0,
+      "forecast_replay_diagnostics": {
+        "NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED": 2
+      },
+      "joint_top_hits": 0,
+      "paired_result_states": {},
+      "producer_run": "46242305393",
+      "protected_aggregate_sha256": "18df8854035e76e654f72cea8d40251b9e69264840ce3fa36ffb701323d7d5d1",
+      "receipt_sha256": "939b840a7a795ea6d89bca512b7eca6eb523b60a5b2cfbb1e70bedaeb264c169",
+      "replay_holds": {
+        "FEATURE_OR_SOURCE_REPLAY_CHANGED": 2
+      },
+      "replayed": 0,
+      "result_archive_commit": "35df701174ad33fe43b7a1f86c71836acbfb445c",
+      "score_state": "HOLD_NO_VERIFIED_PREDICTED_RESULT",
+      "scorer_run": "46251110056",
+      "verified_first_slot_count": 2
+    }
+  ],
+  "verified_disjoint_first_originals": 5
+}
