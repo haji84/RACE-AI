@@ -9,6 +9,7 @@ on:
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_dt_r1_blind_day.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -79,6 +80,7 @@ on:
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_dt_r1_blind_day.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -154,7 +156,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-retain, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -313,7 +315,7 @@ jobs:
         (inputs.mode == 'saved-only' || inputs.mode == 'observe' || inputs.mode == 'dossier-context' ||
          inputs.mode == 'combined-study' || inputs.mode == 'learned-replay' || inputs.mode == 'dt-r1-restore' ||
          inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' ||
-         inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-holdout' ||
+         inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-blind-day' || inputs.mode == 'dt-r1-official-holdout' ||
          inputs.mode == 'dt-r1-official-residual-holdout' ||
          inputs.mode == 'dt-r1-order-shadow' || inputs.mode == 'dt-r1-order-readback' || inputs.mode == 'dt-r1-order-retain' ||
          inputs.mode == 'dt-r1-order-settle' || inputs.mode == 'dt-r1-order-half-lap-settle' ||
@@ -363,6 +365,20 @@ jobs:
               --private-root "$root/private" --day "$DOSSIER_DAY" \
               --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$RESULT_MODE" = dt-r1-official-blind-day ]; then
+            umask 077
+            [[ "$DOSSIER_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+            env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+            python -m scripts.keirin_dt_r1_blind_day --repo "$GITHUB_WORKSPACE" \
+              --private-root "$root/private" --day "$DOSSIER_DAY" \
+              --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              --cipher-output "$root/safe/dt-r1-blind-day.sealed.json" > "$root/safe/summary.json"
+            jq '{state,day_jst,registered_races,forecast_races,official_scorable,common_scorable,projection_sha256}' \
+              "$root/safe/summary.json" | tee "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
@@ -567,6 +583,14 @@ jobs:
         with:
           name: keirin-result-live-receipt-${{ github.run_id }}
           path: ${{ runner.temp }}/keirin-result-live-${{ github.run_id }}/safe/summary.json
+          retention-days: 21
+          if-no-files-found: warn
+      - name: Retain encrypted retrospective DT-R1 forecasts
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'dt-r1-official-blind-day'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-dt-r1-blind-day-cipher-${{ github.run_id }}
+          path: ${{ runner.temp }}/keirin-result-live-${{ github.run_id }}/safe/dt-r1-blind-day.sealed.json
           retention-days: 21
           if-no-files-found: warn
       - name: Retain encrypted chronological study forecasts and model

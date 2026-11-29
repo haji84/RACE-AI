@@ -87,6 +87,18 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertEqual(self.job.count('--compare-order-half-lap'), 1)
         self.assertNotIn('scripts.keirin_result_watch', branch)
 
+    def test_blind_day_is_manual_and_only_uploads_sealed_full_forecasts(self):
+        self.assertIn('dt-r1-official-blind-day', self.text.split('  schedule:', 1)[0])
+        self.assertIn("inputs.mode == 'dt-r1-official-blind-day'", self.text)
+        start = self.job.index('if [ "$RESULT_MODE" = dt-r1-official-blind-day ]; then')
+        branch = self.job[start:self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle', start)]
+        self.assertIn('[[ "$DOSSIER_DAY" =~', branch)
+        self.assertIn('scripts.keirin_dt_r1_blind_day', branch)
+        self.assertIn('--cipher-output "$root/safe/dt-r1-blind-day.sealed.json"', branch)
+        self.assertNotIn('scripts.keirin_result_watch', branch)
+        upload = self.text.split('Retain encrypted retrospective DT-R1 forecasts', 1)[1]
+        self.assertIn('safe/dt-r1-blind-day.sealed.json', upload)
+
     def test_order_numerics_is_manual_and_targets_a_retained_producer(self):
         options = self.text.split('  schedule:', 1)[0]
         self.assertIn('dt-r1-order-numerics', options)
