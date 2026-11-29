@@ -1,0 +1,191 @@
+{
+  "confidence": "HOLD",
+  "day_jst": "2026-11-30",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "1916029d2d3550e06fd7195ef3808841b8ea4306",
+  "independent_server_timing_verified": false,
+  "locally_read_back_before_t15": 23,
+  "manifest_sha256": "85e01c65a3a081c0a9e7d6f231cdb284ef104e906e91eea569d881d00ecf4ce1",
+  "model": {
+    "feature_count": 462,
+    "model_file_sha256": "dab8c7f014c41ac18e4fed1ae28ac9b36e994611d1fcf5992f8b06e31a4c618b",
+    "model_id": "chatgpt-dt-r1",
+    "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "venue_file_sha256": "a7d832a2661c6f05167e7a412a55e51183c21e746447f91dac44e14eeb4dfe19"
+  },
+  "new_forecasts": 0,
+  "observed_at": "2026-11-29T18:13:55.331683+00:00",
+  "official_result_verified": false,
+  "owner_decryption_verified": false,
+  "producer_cipher_archive_sha256": "2216e15e565b61efb296ee44d3f4dbbf6a70030c1e6f9843576162e5d59161ad",
+  "producer_cipher_artifact_id": 15323181780,
+  "producer_code_commit": "1748443583420552171b740c9ff84f3522b08023",
+  "producer_job_id": 141438229357,
+  "producer_receipt_archive_sha256": "45a21c73db44524c95dc56c3011b4fd8d757e8a5c90ed559e1cd6dd07c9b8a3b",
+  "producer_receipt_artifact_id": 15323132181,
+  "producer_run_id": "46292049258",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-29T18:13:59Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141443705358,
+  "protected_job_started_at": "2026-11-29T18:13:32Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "1916029d2d3550e06fd7195ef3808841b8ea4306",
+  "reader_run_id": "46293750589",
+  "receipt_artifact_id": 15322884191,
+  "receipt_sha256": "19b1f99f02659d1dc47489e6e99bfaf7e17eedc77fecaa46ca81932dbf5134c8",
+  "receipt_zip_sha256": "4046e58cd4cacf3d05cf327f4f648cfb26423a60518e4861f1be794af93c670c",
+  "records": [
+    {
+      "cipher_sha256": "f0ecae08a0d4a6c4916b1a40beaa713396e5f5c924470027b8c998ca181741d0",
+      "cutoff_at": "2026-11-30T18:16:00+09:00",
+      "plaintext_sha256": "9fb34df2b2600251d898ce2d5429e816a02c27bb5ae48f250d7594a34a5167e3",
+      "slot_sha256": "008418fd687695ed7a23b2c811f9a4fcef1d05344c50290e549f7eb411fd65d4"
+    },
+    {
+      "cipher_sha256": "abb152d6ded258b628060a9c71765cf814c0d64ac65d03cd6a903933c79fccb1",
+      "cutoff_at": "2026-11-30T20:12:00+09:00",
+      "plaintext_sha256": "c97005f6e3142c80827a5fcb6697e65ace1f81a7dc8db0888fa90f7bb357c00d",
+      "slot_sha256": "194968fed92b3712c906a10dbece3814551c0772d4eab21f893f2ed5eadc9da8"
+    },
+    {
+      "cipher_sha256": "2b58eb892dfecd5df6dfbd34c0743a53755f411718c068245053bfe31c12789c",
+      "cutoff_at": "2026-11-30T17:52:00+09:00",
+      "plaintext_sha256": "0d3f010461d9264d7d9a5200928447e817667edeb24471e0db11dbd22dcda59a",
+      "slot_sha256": "1b382974dd3c9cce4a428006c3c25ac1697f152736ae4030e66668cad2d0645f"
+    },
+    {
+      "cipher_sha256": "c79ff46f289ae017681da8632084ad2c66bad8f206b1be89965b84148086bfda",
+      "cutoff_at": "2026-11-30T14:10:00+09:00",
+      "plaintext_sha256": "3dce895f50e757a2aae9c0a885ced4badf91d6e489df32131abf60789ae386f9",
+      "slot_sha256": "1bc0f5eff6abfe8b5e65bf3e97e28c9c573df8a0c3dfb1230c0da5f8fbac3f24"
+    },
+    {
+      "cipher_sha256": "6e8e82c003a8be113cae6d0ce1e3ffe404009afbf009a6c76c64220c29105ce9",
+      "cutoff_at": "2026-11-30T12:49:00+09:00",
+      "plaintext_sha256": "996030aae6ea2049debba6b3bfe5024839d42d7d3d25b5d4127308c8fd64f813",
+      "slot_sha256": "2ad7191db68a9a653ec5348a841de02b6ba3a4c5538e5c8a3d3f0d9fa18e2373"
+    },
+    {
+      "cipher_sha256": "38bb4abf18f2c2e0c77ffac61c8f74c8f842b7ecea622771c655d0c9eae90f07",
+      "cutoff_at": "2026-11-30T19:31:00+09:00",
+      "plaintext_sha256": "165f1a3ac987d41ddf911955f99d630019fc26e9537aa75c4197995a7aa1e592",
+      "slot_sha256": "36381e695631683cc27bfd9f3b5b729301faa221db1538e7641f16af30d03c9e"
+    },
+    {
+      "cipher_sha256": "f93ea622679e2fd6888ca5bda1a25878e647182b2a281a74da480f999870fef9",
+      "cutoff_at": "2026-11-30T17:16:00+09:00",
+      "plaintext_sha256": "08c8ed3c15ff572a1ae6b3f4196996d466c545c5293a87f095b8e500584dadfe",
+      "slot_sha256": "38387327f108e73a92c351ea04599f71b6f7e73143d21a28f3dcee627919daa3"
+    },
+    {
+      "cipher_sha256": "b9610849e67b2bc792ac2aaccba9d83d7a96c3760890f3159561215002338a9f",
+      "cutoff_at": "2026-11-30T19:18:00+09:00",
+      "plaintext_sha256": "52272c732fdae4191bc9201b22aca262d3b9fe09c7220279018c724f4bae6d2b",
+      "slot_sha256": "4e3d321a476eee7f5c81fdc15e1dad508dc970e492228ef1b766e0fa42bc19f0"
+    },
+    {
+      "cipher_sha256": "ff49f13a66dc26b80149b18aac5c2896e5ef15c4879916871e410dad14178478",
+      "cutoff_at": "2026-11-30T18:28:00+09:00",
+      "plaintext_sha256": "c55f819ad96d9cd9e8e0bc432e70dda0b7fd44410e9da283307a0d6751dc3a25",
+      "slot_sha256": "600f1c1668e39db69a5dceabb36d4a2a1285821cd4b32d98fe397b5540b74327"
+    },
+    {
+      "cipher_sha256": "a5378d99587feb0fc897dbec8669488bb517169858553f060869dd83ed3c9c0e",
+      "cutoff_at": "2026-11-30T20:27:00+09:00",
+      "plaintext_sha256": "b75a0f1cdb09f678ce2f9e0c0d35fa766711ad4bc0c6f88ecd5b183865e7379e",
+      "slot_sha256": "6c56336f6a81f37e6a5a15c87abc7bd3e4c7e673401b0803d8bb98d85cd29c4a"
+    },
+    {
+      "cipher_sha256": "37e8112f3c65f3e67940e3cb36c5bf77258e2913efd5bd98934bc0377b0bae23",
+      "cutoff_at": "2026-11-30T15:06:00+09:00",
+      "plaintext_sha256": "66c18ac9af24c74d99046f56e0294d29da18acdbc7a0d4e27f6ed2b9797a8fee",
+      "slot_sha256": "72b2f6267f1c057465e5759dcefac302a693d4eb6622b0b6bb3f7fc61aa31de3"
+    },
+    {
+      "cipher_sha256": "4b9a3bd3e7c5cfd472e41e93c93e214d185e87fc70c4e0ee596accef41801f37",
+      "cutoff_at": "2026-11-30T17:28:00+09:00",
+      "plaintext_sha256": "0bfea9d6b8584f97fac503ba0ac689a586a7cd3d7128e58adcf0f19abce9bc7d",
+      "slot_sha256": "7a0375e84da088729264f74d19f32b0b7555dabe5faed791c28d0781422546c9"
+    },
+    {
+      "cipher_sha256": "bff69aeeca1fae0a6ac74b36748f12144f4d7f0f224942b9c6d0bc7a56963057",
+      "cutoff_at": "2026-11-30T19:58:00+09:00",
+      "plaintext_sha256": "9719c65c9f2a5d03e0689acc285a3e53f124d2fa28cabd32fcaf1ca6875293c3",
+      "slot_sha256": "8316f2d633962376432e0bb190d283c5731a4c1db8e3903681e8474e08e3fd8e"
+    },
+    {
+      "cipher_sha256": "33bbe6d8fe44c0893fd6ab815d988052392f0cfa7f28cac33fd222458e43f24b",
+      "cutoff_at": "2026-11-30T19:44:00+09:00",
+      "plaintext_sha256": "44317dace9b0a74fc46f3317d16d1d0446f0f2785b270acd2ec13ca122b318d7",
+      "slot_sha256": "a19faa0006a40729ab079fefc8f6a6ee379fd9de8117b3ea7105e51c323cdd5d"
+    },
+    {
+      "cipher_sha256": "a802257dc386b5a2499cc076d02c05f4728383459337be17783ca98d35832ee8",
+      "cutoff_at": "2026-11-30T16:09:00+09:00",
+      "plaintext_sha256": "a6e93b8786a519261d28438061117518374e37014fc8827a03eb7ccdd0ed0ed0",
+      "slot_sha256": "a8c847fcbfc7dba81c0b22ca0ba3690ccaf78997183646e244c4eb452ab60fe3"
+    },
+    {
+      "cipher_sha256": "38e388b49478be4f597999f11cc33510b96be66eeaa337db9689cca5b8afc9f1",
+      "cutoff_at": "2026-11-30T12:22:00+09:00",
+      "plaintext_sha256": "496c6f2bb40cd2aa7ebf62eeaf52f65e6450d8ab749442f2bb0fe79adb61cb5d",
+      "slot_sha256": "b0029144a0f0b79f3821ed3bcb6c44aba5dc9554480153824b3900892afd7d6c"
+    },
+    {
+      "cipher_sha256": "cf66b880b6849b89cee526025dd988d9f6079efbb7cccc0df2621bed1d944bc2",
+      "cutoff_at": "2026-11-30T18:04:00+09:00",
+      "plaintext_sha256": "b45d3505d8660c085e92bb3bd7d4240faaf27b52cd3b34114942374a82e86f62",
+      "slot_sha256": "b7f4899d2867d9742595b0bfbf07aa6d900e121ac7f3dde65db9140bcc0787d7"
+    },
+    {
+      "cipher_sha256": "50edda200aaa45705639ac734a628a47ac0ca14621f57af5dafdce33e421d969",
+      "cutoff_at": "2026-11-30T17:40:00+09:00",
+      "plaintext_sha256": "f1e3f32d07179988ec6ae9aeac13d288a71bfd212fc962766ffc52945168f4fe",
+      "slot_sha256": "c0fd9f8ca370c727a55f8f99bb78f3a186900f58120495b4d7e7709e417537de"
+    },
+    {
+      "cipher_sha256": "eae58033d2da672c96bb57861c47aaad0baa9bc7b384905b2564592d7c7f9b3f",
+      "cutoff_at": "2026-11-30T13:43:00+09:00",
+      "plaintext_sha256": "cabd5fe6e4baabe6f87d72f0e9c0e4ffc52a8fa54cb53679fe71054518a9ffff",
+      "slot_sha256": "c19a445511db23955426878aaf581584700336a7365a251fdc9b491de7c75dc8"
+    },
+    {
+      "cipher_sha256": "90aa43c9c4c92d9184effb613a34c8eddeaa8eb2d8f7a8120119270eb3eb979b",
+      "cutoff_at": "2026-11-30T17:04:00+09:00",
+      "plaintext_sha256": "654fa310a19175e2ce2dd7b03ee94d272862ff55714130497094c1a8ed26c184",
+      "slot_sha256": "c5906a2e4407bd194f8384c89bf1bd83acc98212e8878858cff4f3de97e08765"
+    },
+    {
+      "cipher_sha256": "be8a199f12e5e18701898b1c8a0538aed910a4a289e3ba04118b07950afc0608",
+      "cutoff_at": "2026-11-30T13:16:00+09:00",
+      "plaintext_sha256": "c09b27ac2e44335ab974acb9c97ba8e6212208374611b9e156217474d56a225c",
+      "slot_sha256": "d80d932cee0d71a3d6b029056fa5a848642b950f5c358937111e45adb4aeb3c8"
+    },
+    {
+      "cipher_sha256": "3bf634cdbac435e22db21bd81fe89885dd0d2ae142307fcab629faaffac10526",
+      "cutoff_at": "2026-11-30T18:40:00+09:00",
+      "plaintext_sha256": "2f0c1b1bd4d79387259d87a6ef025dd67776b650b0e42da538f9a10248cb12d0",
+      "slot_sha256": "dd054fafd057ad19687daefc95ca035d6e11d95d3c544b1aded7377d7af36a17"
+    },
+    {
+      "cipher_sha256": "b7fb3260f3f67c73a44665f705be08afeff69c86c1b3ba81e0cb27ea4db2420b",
+      "cutoff_at": "2026-11-30T15:35:00+09:00",
+      "plaintext_sha256": "7841c9c29cfde7cced0e810bc259fce057759a6851347f08ad37fc6edf7e180c",
+      "slot_sha256": "e983eebbad2c4c1c25173989b43286a69a514492c2281433ba3e83118955ce15"
+    }
+  ],
+  "registered_races": 35,
+  "registry": {
+    "cipher_sha256": "a3042aa0173bf8f990dc931db11ad9ea4b36b64b4b5878218f456f6ea79a762f",
+    "evidence_sha256": "8ed0590c637489871f000d98de9b425221f34d0fa940e3b55bb0f992d002f990"
+  },
+  "schema": "DT_R1_FUTURE_SHADOW_READBACK_V1",
+  "source_archive_commit": "5d0f62bb683151dc726b7e03d944ed8f53480880",
+  "source_authenticated": false,
+  "state": "CIPHERTEXT_VERIFIED_PENDING_SERVER_PROOF",
+  "state_writes": 0,
+  "training_runs": 0,
+  "verified_cipher_files": 23,
+  "workflow_run_id": "46293750589"
+}

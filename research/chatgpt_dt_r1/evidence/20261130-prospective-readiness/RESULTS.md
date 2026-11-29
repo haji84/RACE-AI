@@ -12,11 +12,15 @@
 
 02:21 JST、同じ公式資料・凍結DT-R1の7原本を使い、公式履歴を1回認証する修正版で通常・半周ありの両方式を7件生成し、暗号化とローカル復号まで確認した。対象日の着順の読取りは0件。保護ジョブは7分42秒。ログで資料取得、基準7原本の確認、最初の比較原本のローカル復号の各時刻を確認した。 [修正](https://github.com/haji84/RACE-AI/pull/520) · [保護生成](https://github.com/haji84/RACE-AI/actions/runs/46288235694) · [生成レシート](half-lap-producer.json) · [実行時の固定計測](half-lap-common-replay-stages.json)
 
-02:28 JST、別ランナーで復元した7原本を暗号索引に保存した。保存先の固定コミット `5d0f62bb683151dc726b7e03d944ed8f53480880` から初回参照7件と暗号文7件を読み戻し、元のハッシュと照合した。GitHubの発行・読戻し証跡から締切までの余裕は最短31,013秒。対象7レースの締切は11:02〜16:40 JST。公式着順が揃ったら、当日の `dt-r1-order-half-lap-prospective-settle` で生成実行 `46288235694` を指定し、三連単・二車単の1点差を共通分母で採点する。 [独立復元](half-lap-independent-readback.json) · [原本保全](half-lap-retention.json) · [保存先の固定照合](half-lap-archive-readback.json)
+02:28 JST、別ランナーで暗号文とハッシュを照合した7原本を暗号索引に保存した。保存先の固定コミット `5d0f62bb683151dc726b7e03d944ed8f53480880` から初回参照7件と暗号文7件を読み戻し、元のハッシュと照合した。GitHubの発行・読戻し証跡から締切までの余裕は最短31,013秒。対象7レースの締切は11:02〜16:40 JST。公式着順が揃ったら、当日の `dt-r1-order-half-lap-prospective-settle` で生成実行 `46288235694` を指定し、三連単・二車単の1点差を共通分母で採点する。 [暗号文の独立読戻し](half-lap-independent-readback.json) · [原本保全](half-lap-retention.json) · [保存先の固定照合](half-lap-archive-readback.json)
 
 採点でも元のDT-R1と半周比較が一度の公式履歴認証を共有するよう修正した。半周側の準備を保留した場合も、通常版の再現は続ける。テストは原本の再現がすべて終わった後に対象日の結果を読むことを確認した。対象7件の保護再現は結果到着前に試し、的中率は公式着順の到着後に記録する。 [採点側の修正](https://github.com/haji84/RACE-AI/pull/522)
 
-02:42 JSTの固定索引で、登録35枠のうち、先に保全した凍結DT-R1の7枠に加えて23枠の事前資料を確認した。23枠の締切は12:22〜20:27 JSTで、結果索引は0件。02:52 JSTに追加の締切前生成を開始した。 [追加生成](https://github.com/haji84/RACE-AI/actions/runs/46292049258)
+02:42 JSTの固定索引で、登録35枠のうち、先に保全した凍結DT-R1の7枠に加えて23枠の事前資料を確認した。23枠の締切は12:22〜20:27 JSTで、結果索引は0件。02:52 JSTに開始した追加生成は03:08:38 JSTに正常終了し、23枠の予想を暗号化した。当日結果の読取りは0件。03:13:59 JSTに別ランナーで23件の暗号文とmanifestハッシュを確認した。 [追加生成](supplemental-dt-r1-producer.json) · [独立読戻し](supplemental-dt-r1-readback.json)
+
+03:17:20 JST、追加23枠を固定索引 `76b02fc7524a3ded5633080801cea653d205d5a3` に保全した。暗号文と初回参照23件を同じ索引から照合し、追加枠の締切までの余裕が最短32,881秒と確認した。先行する凍結版7件と半周比較の7原本は、初回参照と暗号文のハッシュが保全前後で一致した。凍結DT-R1の正式な初回原本は登録35枠中30枠。 [保全レシート](supplemental-dt-r1-retention.json) · [追加23原本の照合](supplemental-dt-r1-archive-readback.json) · [全30原本の照合](cumulative-dt-r1-first-originals.json)
+
+着順到着の合図は、既存の定期公式取得が `state/keirin/ab/official-sp/v1/2026-11-30/index.json` を更新すること。予定時刻は8:02〜23:57 JSTの5分間隔で、GitHubによる実行遅延があり得る。重複改訂の件数と区別して対象レースの着順の有無を確認し、同じワークフロー内で採点を順番に実行する。 [公式観測のスケジュール](https://github.com/haji84/RACE-AI/blob/1916029d2d3550e06fd7195ef3808841b8ea4306/.github/workflows/keirin-result-live.yml#L199)
 
 ## 11月29日に締切前保存した原本の再採点
 
@@ -36,4 +40,4 @@
 
 過去の公式着順と事前に保存した同じ対戦相手の得点から、相手の強さで選手の成績を補正する。同一の選手履歴を用いる補正なしの対照および凍結DT-R1と比較する。学習は11月27日、開発比較は既使用の11月28日。三連単1点で両対照を上回り、二車単1点と三連単Log Lossを悪化させないことが、次の試験に進む条件。 [特徴量・比較条件](https://github.com/haji84/RACE-AI/pull/521)
 
-02:50 JST、最初の保護実行は学習入力57件、公式学習着順55件、開発比較の入力52件を確認した後、15分で中断した。読み戻した集計は0バイトで、検証済みの候補SHAや得点はない。手動の研究実行枠を22分とし、同じ固定条件で一度再試行する。 [保護実行](https://github.com/haji84/RACE-AI/actions/runs/46290148614) · [終了時の固定照合](nov27-official-opponent-timeout.json)
+02:50 JST、最初の保護実行は学習入力57件、公式学習着順55件、開発比較の入力52件を確認した後、15分で中断した。読み戻した集計は0バイトで、検証済みの候補SHAや得点はない。手動の研究実行枠を22分とし、同じ固定条件で一度だけ再試行を開始した。 [22分枠の再試行](https://github.com/haji84/RACE-AI/actions/runs/46294282991) · [保護実行](https://github.com/haji84/RACE-AI/actions/runs/46290148614) · [終了時の固定照合](nov27-official-opponent-timeout.json)
