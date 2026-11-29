@@ -1,0 +1,335 @@
+{
+  "archive_history_time_authenticated": false,
+  "cohort": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "disposition": "RETAIN_FIXED_106_NO_CONTINUATION",
+  "elapsed_seconds": 31.026,
+  "finished_at_jst": "2026-11-30T05:06:52.360109+09:00",
+  "fixed_exacta_first_tri1": 224,
+  "forecast_sha256": {
+    "fixed_106": "84f7aed7529383b4ec21cf6d038d50f1a9606ad1f3146c75ae66abf19ccb758a",
+    "role_free_prefix": "fe4e4a2ed8844e4d8062eabe5e9f5489548d2a8731781ee8aa84a7a16d4fbaa2",
+    "same_role_prefix": "884d018a1baa6d776f9de0fcd84bf0be9214712f00c231fd9077e49d76119603"
+  },
+  "freeze": {
+    "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "baseline_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+    "code_sha256": "33ddadf8964ffce3168bfc5fe3b587169bb53df28fcaf2766631aa2ac15f15fb",
+    "coefficient_bounds": [
+      -2.0,
+      2.0
+    ],
+    "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+    "evaluation_window": [
+      "2026-06-01",
+      "2026-06-30"
+    ],
+    "execution_head": "74820fcbb692dc40cb848ba1ed8ea4f01a29af11",
+    "fitted": {
+      "role_free_prefix": {
+        "first": {
+          "adjusted_log_loss": 1.4228864940440034,
+          "base_log_loss": 1.42288651008061,
+          "coefficient": -0.0005646529209539405,
+          "training_races": 4565
+        },
+        "second_given_first": {
+          "adjusted_log_loss": 1.3429652870615103,
+          "base_log_loss": 1.3429664187100259,
+          "coefficient": 0.004745118803300309,
+          "training_races": 4565
+        }
+      },
+      "same_role_prefix": {
+        "first": {
+          "adjusted_log_loss": 1.4228864915413155,
+          "base_log_loss": 1.42288651008061,
+          "coefficient": -0.0006072321548914535,
+          "training_races": 4565
+        },
+        "second_given_first": {
+          "adjusted_log_loss": 1.342966417899508,
+          "base_log_loss": 1.3429664187100259,
+          "coefficient": -0.00012701323631954467,
+          "training_races": 4565
+        }
+      }
+    },
+    "fitted_at_jst": "2026-11-30T05:06:42.857902+09:00",
+    "history_days": 7,
+    "preregistered_issue_comment": 7244060730,
+    "prior_starts": 8,
+    "ridge": 0.05,
+    "schema": "DT_R1_ARCHIVE_PREFIX_ROLE_FREEZE_V1",
+    "training_window": [
+      "2026-03-01",
+      "2026-04-30"
+    ]
+  },
+  "freeze_sha256": "6a02b34039d0358ff5f62ff114fa8b4f472a1cff987f244adea8d5ac11d83e9e",
+  "history_identity": "SQLITE_UNRESOLVED_NAME_TERM_PREFECTURE_HASH",
+  "max_conditional_third_probability_change": 2.220446049250313e-16,
+  "max_log_loss_chain_error": 1.7763568394002505e-15,
+  "metrics": {
+    "fixed_106": {
+      "hits": {
+        "ex1": 511,
+        "ex2": 829,
+        "tri1": 216,
+        "tri2": 389,
+        "tri4": 605
+      },
+      "n": 2244,
+      "proper": {
+        "ex_brier": 0.8882633849432382,
+        "ex_log_loss": 2.8360981652557156,
+        "tri_brier": 0.9640106543198383,
+        "tri_log_loss": 4.253636999197414
+      }
+    },
+    "role_free_prefix": {
+      "hits": {
+        "ex1": 511,
+        "ex2": 829,
+        "tri1": 216,
+        "tri2": 389,
+        "tri4": 605
+      },
+      "n": 2244,
+      "proper": {
+        "ex_brier": 0.888263148243645,
+        "ex_log_loss": 2.8360989648062724,
+        "tri_brier": 0.9640105397844548,
+        "tri_log_loss": 4.253637798747968
+      }
+    },
+    "same_role_prefix": {
+      "hits": {
+        "ex1": 511,
+        "ex2": 829,
+        "tri1": 216,
+        "tri2": 389,
+        "tri4": 605
+      },
+      "n": 2244,
+      "proper": {
+        "ex_brier": 0.8882632809330065,
+        "ex_log_loss": 2.836097611837076,
+        "tri_brier": 0.9640106405919237,
+        "tri_log_loss": 4.253636445778771
+      }
+    }
+  },
+  "paired_differences": {
+    "fixed_106": {
+      "ex1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_brier": {
+        "ci95": [
+          -2.224265409688693e-07,
+          2.196411096683454e-08
+        ],
+        "delta": -1.040102315861055e-07
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -1.333722690657883e-06,
+          2.1389377793261843e-07
+        ],
+        "delta": -5.534186400016384e-07
+      },
+      "tri1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri4": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_brier": {
+        "ci95": [
+          -5.582898249227193e-08,
+          3.031409251790734e-08
+        ],
+        "delta": -1.3727914896743352e-08
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -1.3337226910037654e-06,
+          2.138937781857966e-07
+        ],
+        "delta": -5.534186401916231e-07
+      }
+    },
+    "fixed_exacta_first": {
+      "ex1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri1": {
+        "ci95": [
+          -0.00719141613523636,
+          0.00043980717682763995
+        ],
+        "delta": -0.0035650623885918
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -1.3337226910037654e-06,
+          2.138937781857966e-07
+        ],
+        "delta": -5.534186401916231e-07
+      }
+    },
+    "role_free_prefix": {
+      "ex1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_brier": {
+        "ci95": [
+          -5.755799247674879e-07,
+          8.005903944158197e-07
+        ],
+        "delta": 1.326893614639157e-07
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -6.279802060967357e-06,
+          3.3799471144309907e-06
+        ],
+        "delta": -1.3529691953150297e-06
+      },
+      "tri1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri4": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_brier": {
+        "ci95": [
+          -1.596041015859965e-07,
+          3.518367016185393e-07
+        ],
+        "delta": 1.0080746892179765e-07
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -6.279802061022266e-06,
+          3.379947114426222e-06
+        ],
+        "delta": -1.3529691952896984e-06
+      }
+    }
+  },
+  "paired_one_point_hits": {
+    "fixed_106": {
+      "ex1_gained": 0,
+      "ex1_lost": 0,
+      "tri1_gained": 0,
+      "tri1_lost": 0
+    },
+    "fixed_exacta_first": {
+      "ex1_gained": 0,
+      "ex1_lost": 0,
+      "tri1_gained": 5,
+      "tri1_lost": 13
+    },
+    "role_free_prefix": {
+      "ex1_gained": 0,
+      "ex1_lost": 0,
+      "tri1_gained": 0,
+      "tri1_lost": 0
+    }
+  },
+  "passed": false,
+  "pre_cutoff_authenticated": false,
+  "preregistered_gate": {
+    "fixed_106": {
+      "ex1_non_worse": true,
+      "tri1_strictly_better": false,
+      "tri_log_loss_non_worse": true
+    },
+    "fixed_exacta_first": {
+      "ex1_non_worse": true,
+      "tri1_strictly_better": false,
+      "tri_log_loss_non_worse": true
+    },
+    "role_free_prefix": {
+      "ex1_non_worse": true,
+      "tri1_strictly_better": false,
+      "tri_log_loss_non_worse": true
+    }
+  },
+  "production_promoted": false,
+  "schema": "DT_R1_ARCHIVE_PREFIX_ROLE_V1",
+  "started_at_jst": "2026-11-30T05:06:21.334330+09:00",
+  "support": {
+    "common": 2244,
+    "registered": 2274,
+    "result_held": 30,
+    "rider_rows": 15963,
+    "supported_races": 1930,
+    "supported_rider_rows": 8231
+  },
+  "train_support": {
+    "common": 4565,
+    "registered": 4615,
+    "result_held": 50,
+    "rider_rows": 32469,
+    "supported_races": 3926,
+    "supported_rider_rows": 16458
+  }
+}
