@@ -1,0 +1,69 @@
+{
+  "baseline_revision": "50fb4e1f42a27e3af0506555446f8ccd1e6dd1d4",
+  "pinned_index_sources": {
+    "2023": [
+      "https://www.kawasakikeirin.com/live/index2023.html",
+      "f9aafc2b9ee7905c8275f48a1cd7978edb3c8b1eb5729d3617b06cca9f7e5eca",
+      101742
+    ],
+    "2024": [
+      "https://www.kawasakikeirin.com/live/index2024.html",
+      "3af96c0db4f2192ba0c48308a2850f50b8284d16fc743e221d84f733e3abeb2c",
+      118569
+    ],
+    "2025": [
+      "https://www.kawasakikeirin.com/live/index2025.html",
+      "c4265ee797970383e03fad195cdd6e27792089df63cce17fad376b20ca99fd5d",
+      104809
+    ]
+  },
+  "kawasaki": {
+    "held_races_verified_after_corrections": 1857,
+    "valid_public_links": 1856,
+    "links_by_year": {
+      "2024": 935,
+      "2025": 921
+    },
+    "unobserved_with_a_link_before_this_playback": 1712,
+    "unobserved_with_a_link_after_this_playback": 1711,
+    "still_missing_valid_link": 1,
+    "remaining_with_a_link_and_no_prior_replay_button": 1530
+  },
+  "nationwide": {
+    "previously_unobserved": 47958,
+    "confirmed_extra_cancelled": 6,
+    "newly_seen_races": 1,
+    "remaining_unobserved_after_known_corrections": 47951
+  },
+  "sample": {
+    "public_player": "https://youtu.be/j58tukSvv1A",
+    "published_result": "https://keirin.netkeiba.com/race/result/?race_id=202503133401",
+    "finish_order": [
+      1,
+      5,
+      2,
+      3,
+      4,
+      6,
+      7
+    ],
+    "playback_times": [
+      36,
+      46,
+      56,
+      61
+    ],
+    "new_movement_observations": 5
+  },
+  "status": {
+    "full_film_received": false,
+    "standalone_media_storage_or_batch_capture_run": false,
+    "hand_off_path": "NEEDS_PROVIDER_DELIVERY_URL_OR_OWNER_FILE"
+  },
+  "encrypted": {
+    "file": "kawasaki-intake.sealed.json",
+    "sha256": "7a1ffcb77e1c87ba07a240fc47cbf0c6aae6f41df4e39a7d41f5fa0e1ddc63f4",
+    "bytes": 45526,
+    "private_payload_sha256": "a40d1920d32900a2d6ba567f122478ec2d659297e224cf1ceb3e63b3a49763fa"
+  }
+}
