@@ -238,3 +238,13 @@ MacのChromeで「出走表」から開催日・会場・レースを選び、�
 07:53 JSTのMac定期実行で再生候補228件を読戻し、学習観測3件・候補SHA `85d2953f729f` を復元した。08:03前後の標準公開ページは対象78レース、保存確認済みA/B 40、参考A/B 31、未掲載7件。未掲載は久留米2・3・4・5・6・7・9R。07:51開始の既存公式処理は開催を78件登録し、新しい暗号化予想原本は0件だった。[公開サイト](https://keirin-20261119-race-note.chankuma.chatgpt.site/) · [公式処理の実行](https://github.com/haji84/RACE-AI/actions/runs/46079103269)
 
 久留米の未掲載7件は、各Kドリームス出走表に並び予想がなく、既存入力検査で7件とも保留になった。WINTICKETでも久留米2Rと5Rに並び予想がないことをMacで確認した。[朝の参考予想処理](https://github.com/haji84/RACE-AI/actions/runs/46073909823) · [Kドリームスの久留米2R](https://keirin.kdreams.jp/kurume/racedetail/8320261126030002/) · [WINTICKETの久留米2R](https://www.winticket.jp/keirin/kurume/racecard/2026112683/3/2)
+
+### 2026-11-29の直近2年の学習
+
+依頼の対象を2024年11月29日から2026年11月28日までの730 JST日とした。以前のDT-R1個人履歴研究は2024・2025暦年の54,709レースで、今回と学習期間が異なる。既存の183特徴版を固定し、出走表と確定着順を収録する保存資料をMacで読み戻した。レース当日の結果は同日の全特徴を作成した後で読み、履歴へ加えるのは翌日以降とした。[既存DT-R1個人履歴学習](https://github.com/haji84/RACE-AI/blob/4f85f64cb95f2f1f5825fd33e2ed88f5bbc1051b/research/chatgpt_dt_r1/evidence/20261129-personal-profile/RESULTS.md)
+
+53,978レース中、上位3着と入力が学習条件を満たした53,434レースを使った。30,291レースに掲載並びがある。読み取れた718日の最終日は2026年11月22日。9月18日、10月21〜25日、11月23〜28日の12日と、取得した資料で条件を満たさなかった544レースは収録外。最適化は113反復で収束し、準備274.230秒、学習58.240秒、候補の読戻しを含め332.965秒だった。候補の確率分布を実レース1件で読戻した。独立した締切前予想の精度検証と本番採用は未実施。[件数・SHA・実機記録](evidence/keirin-rolling-study-20261129/fit-receipt.json) · [所有者鍵で保管した候補](evidence/keirin-rolling-study-20261129/dt-r1-model.sealed.json)
+
+今回の映像学習追加は0件。Macの既存運用で学習に使える映像は武雄1Rの1本、観測3件。11月29日16:32までの約24時間に98回実行し、いずれも同じ映像候補を再利用した。過去の開催台帳では2024年11月29日から2026年11月23日までに中止を除く54,546レースあり、映像から具体的な位置や動きを記録したのは111レース。今回の自動学習に必要な元映像と利用範囲を確認できた追加資料は0件だった。[Mac稼働記録](https://github.com/haji84/RACE-AI/blob/c76aaffcec1d982ec301719e58eb08653b711ae2/operations/2026-11-29.json) · [過去映像台帳](https://github.com/haji84/RACE-AI/blob/90cb65da5c5deb689c9b8cbd85521d3b965e49cc/docs/evidence/keirin-video-corpus-20261124/three-year-replay-calendar.csv)
+
+追加映像を学習へ通す再開条件は、受領済み元ファイルと利用記録、または再生する期間・自動取得や保存を伴わない解析方法・非公開モデル学習の用途を確認できる記録。受領した適格な初回1件を既存の映像・公式出走・独立ラベル照合へ通し、学習観測の純増と候補の復元を確認する。映像範囲を確定できる時期と全国分の完了日は未確定。[既存の受入条件](https://github.com/haji84/RACE-AI/issues/67#issuecomment-7224761767) · [競輪アーカイブ映像の利用窓口](https://www.jc-infinity.co.jp/others/detail/20240531135713.html)

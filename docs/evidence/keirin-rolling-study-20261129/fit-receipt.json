@@ -1,0 +1,85 @@
+{
+  "architecture": "existing DT-R1 personal profile",
+  "archived_pre_cutoff_attestation": false,
+  "by_year": {
+    "2024": {
+      "labeled": 2378,
+      "registered": 2396,
+      "with_published_order": 450
+    },
+    "2025": {
+      "labeled": 27182,
+      "registered": 27458,
+      "with_published_order": 9664
+    },
+    "2026": {
+      "labeled": 23874,
+      "registered": 24124,
+      "with_published_order": 20177
+    }
+  },
+  "candidate_owner_envelope_decryption_verified": false,
+  "candidate_type": "RETROSPECTIVE_NON_VIDEO_ONLY",
+  "driver_sha256": "2cdeb3856f2457ab266551ca93fc37ab8024ae34201d4428351d7a6b19514e1c",
+  "elapsed_seconds": 332.965,
+  "exact_registered_identity_attestation": false,
+  "existing_profile_runner_sha256": "46c72817a11da358a5a66d8bfe0a0ec4f4a542b2dbb72e2c3ad92c6c1d6506f6",
+  "feature_count": 183,
+  "file_sha256": "4efd2344ab3b00d860667a660a992105a56344a4ba6d2486a82d6059384c7072",
+  "first_input_day": "2024-11-29",
+  "fit_before": "2026-11-29",
+  "fit_seconds": 58.24,
+  "independent_accuracy_scored": false,
+  "independent_mac_model_readback_verified": true,
+  "known_video_intake_hold": "HOLD_CAPTURE_OUTSIDE_APPROVED_SCOPE",
+  "last_input_day": "2026-11-22",
+  "missing_dates": [
+    "2026-09-18",
+    "2026-10-21",
+    "2026-10-22",
+    "2026-10-23",
+    "2026-10-24",
+    "2026-10-25",
+    "2026-11-23",
+    "2026-11-24",
+    "2026-11-25",
+    "2026-11-26",
+    "2026-11-27",
+    "2026-11-28"
+  ],
+  "model_sha256": "2d355ef835a02ff750a1dddedc776b1eb149a7258d8410c061197558fc1a1cdb",
+  "new_video_samples": 0,
+  "observed_days": 718,
+  "owner_public_pem_sha256": "d39f1214e9380dc8571be9e63c65b3d0c5503eb4f02d437077937be668255a2e",
+  "prep_seconds": 274.23,
+  "prepared_at": "2026-11-29T07:50:55.161631+00:00",
+  "production_promotion": false,
+  "real_example_distribution_normalization_error": {
+    "exactas": 0.0,
+    "trifectas": 0.0
+  },
+  "registered": 53978,
+  "replay_eligible_observation_count": 3,
+  "replay_eligible_video_count": 1,
+  "requested": [
+    "2024-11-29",
+    "2026-11-28"
+  ],
+  "revision": "4f85f64cb95f2f1f5825fd33e2ed88f5bbc1051b",
+  "same_day_result_exclusion_reviewed": true,
+  "schema": "RACE_AI_KEIRIN_ROLLING_STUDY_READBACK_V1",
+  "sealed_at": "2026-11-29T07:56:58.404715+00:00",
+  "sealed_bytes": 37770,
+  "sealed_sha256": "23f3a5e91e912e071dae8e29f4d8694411d8c647eff78387ca93cbd0dc871d57",
+  "training": {
+    "iterations": 113,
+    "optimizer_converged": true,
+    "training_fingerprint": "24fefd3fdf134d6308e2b4b93a3fd4a96496278060478065c0592d88d4b6c05b",
+    "training_first_day": "2024-11-29",
+    "training_last_day": "2026-11-22",
+    "training_races": 53434,
+    "use_pairs": true
+  },
+  "usable": 53434,
+  "with_published_order": 30291
+}
