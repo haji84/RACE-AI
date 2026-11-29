@@ -4,7 +4,7 @@
 
 ## 11月29日の締切前検証の再開地点
 
-18:12 JST、新しい三連単1点規則の17:34締切分について、固定暗号索引 `cb23b2729790ecb46b911678ec2ea4a96007c88d` で公式着順を確認した。日全体38→39枠。17:34と18:00の対象公式監視 `46245795413` の終端とmain確認 `46246185881` の後、1点の二方式を保全済み原本から独立採点する。 [公式監視](https://github.com/haji84/RACE-AI/actions/runs/46245795413) · [main確認](https://github.com/haji84/RACE-AI/actions/runs/46246185881)
+18:12 JST、新しい三連単1点規則の17:34締切分について、固定暗号索引 `cb23b2729790ecb46b911678ec2ea4a96007c88d` で公式着順を確認した。日全体38→39枠。対象の公式結果暗号文SHAと当該候補の初回参照も照合した。17:34と18:00の対象公式監視 `46245795413` の終端とmain確認 `46246185881` の後、1点の二方式を保全済み原本から独立採点する。 [公式暗号文の固定照合](evidence/20261129-trifecta-prefix-rule/nov29-prefix-first-official-cipher-readback.json) · [公式監視](https://github.com/haji84/RACE-AI/actions/runs/46245795413) · [main確認](https://github.com/haji84/RACE-AI/actions/runs/46246185881)
 
 18:08 JST、上がり半周の初回保護比較 `46245388005` は、半周入力を作る前に凍結DT-R1が2原本とも完全再現保留で共通採点0件。別の第2対象 `46244557530` も、固定106特徴側が3原本とも分布再現保留だった。同じ第4対象2原本が以前は完全再現されている。成功・失敗で公開依存版は一致し、演算設定などの実行条件は未確認。 [保護比較の固定保留集計](evidence/20261129-order-half-lap-gap/nov29-first-protected-study-hold.json) · [第2対象の固定保留集計](evidence/20261128-engine-history-followup/nov29-order-only-second-score-hold.json) · [診断 #500](https://github.com/haji84/RACE-AI/pull/500)
 
