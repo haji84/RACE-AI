@@ -834,7 +834,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     candidate = order_only_future_candidate.load_frozen(repo)
     read_evidence = codec.verified_evidence_reader(private)
     sources, histories, cache = {}, {}, {}
-    replay_holds, result_states = Counter(), Counter()
+    replay_holds, result_states, forecast_diagnostics = Counter(), Counter(), Counter()
     replayed, prefix_trials = {}, {}
     half_lap_histories, half_lap_trials, half_lap_results = {}, {}, []
     for slot_sha, item in selected.items():
@@ -874,8 +874,12 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         except (ValueError, TypeError, KeyError, OSError) as error:
             if isinstance(error, SettlementError):
                 reason = error.reason
+                if reason == 'FROZEN_FORECAST_REPLAY_CHANGED' and error.diagnostic is not None:
+                    forecast_diagnostics[error.diagnostic] += 1
             elif isinstance(error, OrderOnlyReplayError):
                 reason = str(error)
+                if error.diagnostic is not None:
+                    forecast_diagnostics[error.diagnostic] += 1
             else:
                 reason = 'ORDER_ONLY_REPLAY_UNVERIFIED'
             replay_holds[reason] += 1
@@ -908,6 +912,8 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         both_replayed=sum(result_states.values()), common_official_scorable=len(outcomes),
         replay_holds=dict(replay_holds), paired_result_states=dict(result_states), paired_one_point=paired,
         metrics=dict(predicted_evaluable=len(outcomes), arms=scores))
+    if forecast_diagnostics:
+        report['forecast_replay_diagnostics'] = dict(forecast_diagnostics)
     if prefix_trials:
         comparable = [(prefix_trials[row['race_id']], row['top3']) for row in outcomes
                       if row['race_id'] in prefix_trials]

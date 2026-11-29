@@ -1,0 +1,83 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 0,
+  "common_official_scorable": 0,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-29",
+  "formal_three_way_races": 0,
+  "job_conclusion": "failure",
+  "job_end": "2026-11-29T08:59:35Z",
+  "job_id": 141289155624,
+  "job_start": "2026-11-29T08:53:22Z",
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 0,
+          "2": 0
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 0,
+          "2": 0,
+          "4": 0,
+          "9": 0
+        }
+      }
+    },
+    "predicted_evaluable": 0
+  },
+  "new_forecasts": 0,
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": null,
+      "difference_ci95": null,
+      "paired_races": 0
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": null,
+      "difference_ci95": null,
+      "paired_races": 0
+    }
+  },
+  "paired_result_states": {},
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "provider_source_requests": 0,
+  "reader_code_commit": "e3e603043a4b2293334f7435ae90799cedc5f3b5",
+  "reader_run_id": "46244557530",
+  "receipt_id": 15302968678,
+  "receipt_sha256": "c77a5fdf0ae8517e874ce93b9971e454f454a0e67f082015aeb587ee40355bea",
+  "receipt_zip_sha256": "c4969d39482feb0d4f77dac806ae1447b6d27f7bf1a92cdfc73978f39cf482b2",
+  "registered_races": 54,
+  "replay_holds": {
+    "ORDER_ONLY_REPLAY_FORECAST_CHANGED": 3
+  },
+  "result_archive_commit": "c6385f6ea7ff2451dd7a58f48e5546baa86e2df4",
+  "retained_frozen_first_originals_for_trial": 3,
+  "retained_trial_first_originals": 3,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "scope": "DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS",
+  "state": "HOLD_NO_VERIFIED_PREDICTED_RESULT",
+  "state_writes": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46227342793",
+  "video_required": false
+}
