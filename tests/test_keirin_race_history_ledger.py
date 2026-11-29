@@ -53,3 +53,17 @@ class DailyRaceHistoryTest(TestCase):
         self.assertEqual(path.read_bytes(), b'rebuilt snapshot')
         prior = state/f'2026-11-29.{sha256(old).hexdigest()}.uncommitted.private.jsonl.gz'
         self.assertEqual(prior.read_bytes(), old)
+
+    def test_supplement_preserves_full_source_facts_with_limited_independent_podium(self):
+        row = dict(result_state='ended_cross_source', published_car_numbers=[1, 2, 3, 4],
+                   published_podium=[4, 3, 2])
+        observed = dict(riders=[dict(car=car, finish_rank=5-car) for car in (1, 2, 3, 4)],
+                        source_url='https://www.winticket.jp/example', source_sha256='a'*64,
+                        recorded_b=3, recorded_s=2, winning_method='差', race_grade='F1', race_stage='決勝')
+        count = ledger.enrich_record(row, None, observed)
+        self.assertEqual(count['winticket_two_source_podium_matched'], 1)
+        self.assertEqual(len(row['winticket_result_observation']['riders']), 4)
+        self.assertFalse(row['winticket_result_observation']['eligible_for_training'])
+        row['published_podium'] = [4, 2, 3]
+        count = ledger.enrich_record(row, None, observed)
+        self.assertEqual(count['winticket_podium_disagreement'], 1)

@@ -70,6 +70,26 @@ def _match_results(archived, published):
     return True
 
 
+def _source_observation(row, observed, count):
+    """Preserve new source facts and attest only the independently matched portion."""
+    riders = observed['riders']
+    podium = [[r['car'] for r in riders if r['finish_rank'] == place] for place in (1, 2, 3)]
+    comparable = (row['result_state'] == 'ended_cross_source'
+                  and set(row['published_car_numbers']) == {r['car'] for r in riders}
+                  and all(len(place) == 1 for place in podium))
+    matched = comparable and [car[0] for car in podium] == row['published_podium']
+    state = 'two_source_podium_matched' if matched else 'single_source_observation'
+    if comparable and not matched:
+        state = 'podium_disagreement'
+    row['winticket_result_observation'] = dict(
+        state=state, source_url=observed['source_url'], source_sha256=observed['source_sha256'],
+        riders=riders, recorded_b=observed['recorded_b'], recorded_s=observed['recorded_s'],
+        winning_method=observed['winning_method'], grade=observed['race_grade'], stage=observed['race_stage'],
+        eligible_for_training=False,
+    )
+    count['winticket_'+state] += 1
+
+
 def enrich_record(row, report, observed):
     riders = row.get('riders') or []
     count = Counter()
@@ -106,6 +126,10 @@ def enrich_record(row, report, observed):
             row['winticket_race_grade'] = observed['race_grade']
             row['winticket_race_stage'] = observed['race_stage']
             count.update(winticket_matched_races=1, winticket_registered_slots=len(riders))
+        elif row['result_state'] != 'cancelled':
+            _source_observation(row, observed, count)
+            if riders:
+                count['winticket_held'] += 1
         else:
             count['winticket_held'] += 1
     return count
@@ -138,9 +162,10 @@ def build_ledger(base, reports, observed, supplemental, calendar, target):
         for key, row in sorted(supplementation.items()):
             if key in seen or key not in calendar:
                 raise ValueError('public result supplement outside the unfilled calendar')
-            write(dict(race_id=key, race_date=row['race_date'], result_state=row['state'],
-                       published_car_numbers=row['field_numbers'],
-                       published_podium=row['winning_3t']))
+            supplemental_account = dict(race_id=key, race_date=row['race_date'], result_state=row['state'],
+                                        published_car_numbers=row['field_numbers'], published_podium=row['winning_3t'])
+            counts.update(enrich_record(supplemental_account, None, observed.get(key)))
+            write(supplemental_account)
     return dict(counts)
 
 
