@@ -218,6 +218,12 @@ def prepare(payload, original, *, prediction_at, source_verifier,
             history_records=(), history_verifier=None):
     """Return the base feature row; missing history remains missing, never zero evidence."""
     target = project(payload, original, prediction_at=prediction_at, source_verifier=source_verifier)
+    return _prepare_verified_target(target, prediction_at=prediction_at, history_records=history_records,
+                                    history_verifier=history_verifier)
+
+
+def _prepare_verified_target(target, *, prediction_at, history_records=(), history_verifier=None):
+    """Build base features after the caller has independently admitted the target source."""
     history, support = _history(history_records, target, prediction_at, history_verifier)
     row = next(r for r in build_features(history + [target]) if r['race_id'] == target['race_id'])
     row['history_evidence'].update(identities_are_unresolved=False,
