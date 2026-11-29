@@ -4,6 +4,8 @@
 
 ## 11月29日の締切前検証の再開地点
 
+12:22 JST、[Draft #485](https://github.com/haji84/RACE-AI/pull/485) の並びあり106特徴モデルで、6月1日の保存資料92レースの役割特徴4列だけを欠損時の値へ切り替えた。84件で確率が変わり、最上位の三連単が14件、二車単が9件で変わった。公式入力で認証した並び順と掲載役割を別々に数えたうえで、候補の欠損時の扱いを前向き比較前に固定する。実証には候補と凍結版の締切前原本、独立読戻し、公式採点が必要。 [固定重みの入力差検証](evidence/20261128-engine-history-followup/archive-line-role-sensitivity-aggregate.json) · [保護監査 #488](https://github.com/haji84/RACE-AI/pull/488)
+
 12:19 JST、[Draft #485](https://github.com/haji84/RACE-AI/pull/485) の106特徴の並びあり研究モデルを確認した。過去成績の対照は同じ106特徴のラインなし版。候補には4種の役割特徴の学習済み重みがあり、現行の公式入力は並び順を渡し、掲載役割は欠損として扱う。次の保護採点で認証済み並び順の使用件数と役割の取り込み件数を別々に数える。候補と凍結462特徴版の比較には、欠損時の扱いを固定し、同じ事前資料から双方の原本を締切15分前までに保全して別ランナーで照合する必要がある。 [Draftの固定版](https://github.com/haji84/RACE-AI/tree/163775147defa63883836dc1f5c743f1d3f9cc5e/research/chatgpt_dt_r1/evidence/20261129-archive-line-training)
 
 12:09 JST、直前7日の数値着順が揃った選手の割合で履歴あり・なしの重みを変える候補を実レース6,857件で設定した。三連単1点は、6月が233件（凍結7日223、固定50%227）、7月が257件（凍結7日252、固定50%259）。両月で固定率を上回る基準を7月に満たさず、この候補の追加探索を打ち切った。 [学習と評価の集計](evidence/20261128-engine-history-followup/history-support-mix-aggregate.json) · [検証条件](evidence/20261128-engine-history-followup/RESULTS.md#履歴が揃った出走選手の割合による混合)
