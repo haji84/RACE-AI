@@ -901,20 +901,24 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         try:
             peer_raw = archive.read_blob_bytes(work, current.head, peer['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
             candidate_raw = archive.read_blob_bytes(work, current.head, item['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
+            half_lap_options = {}
+            if half_lap_enabled:
+                if source_head not in half_lap_histories:
+                    try:
+                        # Establish the shared history before frozen replay authenticates prior results.
+                        half_lap_histories[source_head] = histories[source_head].with_half_lap(source)
+                    except Exception:
+                        half_lap_histories[source_head] = None
+                timed_history = half_lap_histories[source_head]
+                if timed_history is None:
+                    half_lap_trials[rid] = dict(hold=ORDER_ONLY_HALF_LAP_UNVERIFIED)
+                else:
+                    half_lap_options = dict(half_lap_history=timed_history, half_lap_trials=half_lap_trials,
+                                            prospective_half_lap=prospective_order_half_lap)
             rows = {}
             frozen = _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
                 trained, venues, client, cache, history_sources=histories, feature_rows=rows,
                 read_forecast_evidence=read_evidence, numerical_probe=numerical_probe)
-            half_lap_options = {}
-            if half_lap_enabled:
-                try:
-                    if source_head not in half_lap_histories:
-                        half_lap_histories[source_head] = OfficialHistory(source, private, include_half_lap=True)
-                    half_lap_options = dict(half_lap_history=half_lap_histories[source_head],
-                                            half_lap_trials=half_lap_trials,
-                                            prospective_half_lap=prospective_order_half_lap)
-                except Exception:
-                    half_lap_trials[rid] = dict(hold=ORDER_ONLY_HALF_LAP_UNVERIFIED)
             trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
                 candidate, client, cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'],
                 baseline_row=rows[rid][0], official_history=histories[source_head],
