@@ -1,8 +1,10 @@
 """Synthetic owner-codec tests; no real key, source access or live forecast claim."""
+from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import importlib
+from io import StringIO
 from collections import Counter
 import json
 import os
@@ -115,6 +117,16 @@ class FutureShadowTests(unittest.TestCase):
         self.assertEqual(baseline['feature_count'], 462)
         with self.assertRaisesRegex(ValueError, 'AMBIGUOUS_SHADOW_MODEL'):
             self.api.shadow_identity(codex=True, order_only=True)
+
+    def test_order_only_cli_success_is_recognized_by_the_protected_step(self):
+        report = {'state': self.api._report_state(True, False, True)}
+        argv = ['--repo', '.', '--private-root', str(self.root), '--output', str(self.output),
+                '--owner-public-pem', 'owner.pem', '--dt-producer-run', '123', '--order-only']
+        with (patch.object(self.api, 'run_future_shadow', return_value=report) as run,
+              redirect_stdout(StringIO()) as stream):
+            self.assertEqual(self.api.main(argv), 0)
+        self.assertEqual(json.loads(stream.getvalue()), report)
+        self.assertTrue(run.call_args.kwargs['order_only'])
 
     def test_order_only_original_uses_the_frozen_input_clock_and_new_seal_clock(self):
         frozen_report = self.produce()

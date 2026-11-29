@@ -102,7 +102,8 @@ RUNTIME_CODES = frozenset('OFFICIAL_CONTINUATION_' + code for code in (
     'RUN_CODE_IDENTITY_REQUIRED', 'CHECKOUT_CODE_CHANGED')) | frozenset('DT_R1_FUTURE_' + code for code in (
     'ACTUAL_JST_DAY_REQUIRED', 'OUTPUT_ALREADY_EXISTS', 'SAVED_REGISTRY_REQUIRED',
     'SAVED_REGISTRY_UNVERIFIED', 'REGISTRY_FROM_FUTURE', 'CODEX_PAIR_SCOPE',
-    'CODEX_PEER_IDENTITY', 'CODEX_PEER_DAY', 'CODEX_PEER_REGISTRY_CHANGED', 'CODEX_PEER_COHORT_EMPTY'))
+    'CODEX_PEER_IDENTITY', 'CODEX_PEER_DAY', 'CODEX_PEER_REGISTRY_CHANGED', 'CODEX_PEER_COHORT_EMPTY',
+    'ORDER_ONLY_PEER_REQUIRED', 'ORDER_ONLY_BASELINE_BINDING', 'ORDER_ONLY_BASELINE_FIRST_ORIGINAL_REQUIRED'))
 
 
 def need(ok, code):
@@ -851,9 +852,9 @@ def main(argv=None):
     parser.add_argument('--compare-back', action='store_true')
     parser.add_argument('--compare-personal-history', action='store_true')
     parser.add_argument('--order-only', action='store_true')
-    parser.add_argument('--dt-producer-run', help='Use a verified DT-R1 producer only to pin Codex source material')
+    parser.add_argument('--dt-producer-run', help='Use a verified frozen DT-R1 producer to pin a comparison input')
     args = parser.parse_args(argv)
-    codex = args.dt_producer_run is not None
+    codex = args.dt_producer_run is not None and not args.order_only
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     source_diagnostics = Counter()
     try:
@@ -863,8 +864,9 @@ def main(argv=None):
             compare_personal_history=args.compare_personal_history, dt_producer_run=args.dt_producer_run,
             order_only=args.order_only)
     except Exception as error:
-        report = dict(schema=CODEX_SUMMARY_SCHEMA if codex else SUMMARY_SCHEMA, scope=_report_scope(codex),
-            state='HOLD_CODEX_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED' if codex else 'HOLD_DT_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED',
+        model = 'DT_R1_ORDER_ONLY' if args.order_only else ('CODEX' if codex else 'DT')
+        report = dict(schema=shadow_summary_schema(codex=codex, order_only=args.order_only),
+            scope=_report_scope(codex, args.order_only), state=f'HOLD_{model}_SHADOW_RUNTIME_OR_BUNDLE_UNVERIFIED',
             registered_races=None,
             reason=str(error) if str(error) in RUNTIME_CODES else 'RUNTIME_OR_CIPHERTEXT_BUNDLE_UNVERIFIED',
             denominator_authenticated=False, independent_forecast_admission=False, production_promoted=False)
@@ -876,7 +878,7 @@ def main(argv=None):
         print(json.dumps(dict(schema='DT_R1_FUTURE_SOURCE_DIAGNOSTICS_V1',
                               source_hold_counts=source_diagnostics), sort_keys=True), file=sys.stderr)
     print(json.dumps(report, sort_keys=True, allow_nan=False))
-    return 0 if report['state'] == _report_state(True, codex) else 2
+    return 0 if report['state'] == _report_state(True, codex, args.order_only) else 2
 
 
 if __name__ == '__main__':
