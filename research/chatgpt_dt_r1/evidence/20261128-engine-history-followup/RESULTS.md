@@ -252,6 +252,8 @@ GitHubの初回CIでは、テストをディレクトリから検出する入口
 
 事前に別の凍結バッチ `46162009617` を選び、候補3件を追加で独立読戻し・保全した。最も遅いサーバー証跡14:15:33 JST、対象締切16:42〜17:08 JST。追加後の候補の初回原本は10件で、先の7件と元2モデルの原本は照合して維持した。 [第2対象の固定集計](nov29-order-only-second-retention.json) · [第2対象の保全](https://github.com/haji84/RACE-AI/actions/runs/46228395819)
 
+16:18 JST、第4対象の生成2件を独立読戻しでT−15認証し、固定暗号索引から読み戻した。認証した締切は16:30と17:21 JST。最も遅いサーバー証跡16:14:10 JSTに対して、最早締切まで15分50秒。候補の初回原本は累計14件。 [第4対象の固定集計](nov29-order-only-fourth-retention.json) · [暗号保全](https://github.com/haji84/RACE-AI/actions/runs/46237086913)
+
 第1対象の前向き累積採点は両版の締切前原本7件のうち、共通4件の通常公式着順で比較した。原本の再現保留0件、公式着順の未保存3件。 [固定集計](nov29-order-only-cumulative-live-score.json) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46235502860)
 
 | 指標 | 462特徴凍結版 | 106特徴並び順候補 |
