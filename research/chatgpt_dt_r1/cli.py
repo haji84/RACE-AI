@@ -201,13 +201,18 @@ def main(argv=None):
         from .abilities import augment_abilities, uses_abilities, favorite_failure
         if uses_abilities(model.feature_names):
             target=augment_abilities([target])[0]
+        from .rider_line_context import LINE_CONTEXT_NAMES, augment_line_context
         from .rider_line_history import LINE_RELATIONSHIP_NAMES, LineRelationshipHistory
-        if model.feature_names == FEATURE_NAMES + LINE_RELATIONSHIP_NAMES:
+        relationships = FEATURE_NAMES + LINE_RELATIONSHIP_NAMES
+        line_context = relationships + LINE_CONTEXT_NAMES
+        if model.feature_names in (relationships, line_context):
             lineup_history = LineRelationshipHistory()
             for _, day_history in groupby(sorted(history, key=lambda race: race['day']),
                                           key=lambda race: race['day']):
                 lineup_history.update_day(day_history)
             target = lineup_history.augment(target)
+            if model.feature_names == line_context:
+                target = augment_line_context(target)
         prediction = forecast_row(model, target, prediction_at=args.at, full=True)
         prediction['explanation'] = model.explain(target) if prediction['status'] == 'READY' else []
         if prediction['status'] == 'READY':
