@@ -14,13 +14,21 @@ from race_ai.keirin_official_rider_history import NUMERIC, NON_NUMERIC, _identit
 from . import official_inputs
 from .admission import _lines, _riders, _source_proof
 from .data import input_digest
-from .official_phase_source_audit import verified_half_laps
+from .official_phase_source_audit import OfficialPhaseFieldAudit, verified_half_laps
 from .policy import check_race_day, checked_sha, clock, digest
 
 
 POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_V1'
 HALF_LAP_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1'
+BACK_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_BACK_V1'
+BACK_HALF_LAP_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_BACK_AGARI_V1'
 LOOKBACK_DAYS = 7
+_PROJECTIONS = {
+    (False, False): (POLICY, 'official-archive-replay'),
+    (True, False): (HALF_LAP_POLICY, 'official-archive-half-lap-replay'),
+    (False, True): (BACK_POLICY, 'official-archive-back-replay'),
+    (True, True): (BACK_HALF_LAP_POLICY, 'official-archive-back-half-lap-replay'),
+}
 
 
 class _HistoryHold(ValueError):
@@ -32,7 +40,7 @@ def _need(ok):
         raise _HistoryHold('DT_R1_OFFICIAL_HISTORY_UNVERIFIED')
 
 
-def _project(store, meta, revision, private_pem, *, include_half_lap=False):
+def _project(store, meta, revision, private_pem, *, include_half_lap=False, include_back=False):
     original, replay, final_capture = records._replay_saved_result(
         store, meta, revision, private_pem, strict_archive_reads=True)
     final = replay['official_result']
@@ -87,6 +95,10 @@ def _project(store, meta, revision, private_pem, *, include_half_lap=False):
         result_source_sha256=final_sha, result_revision_evidence_sha256=revision['evidence_sha256'],
         result_rows=finishes)
     row.update(_lines(snapshot, list(field), race_class))
+    if include_back:
+        raw = final_capture.get('raw_result') if isinstance(final_capture, dict) else None
+        leader = OfficialPhaseFieldAudit().add(raw, final)
+        row['official_back_leader_car'] = leader if type(leader) is int and leader in field else None
     row['input_sha256'] = input_digest(row)
     return row, updated, observed
 
@@ -103,7 +115,7 @@ class ArchiveHistoryCache:
         self._projections = {}
 
     def for_store(self, store, private_pem, *, policy=POLICY):
-        _need(policy in (POLICY, HALF_LAP_POLICY))
+        _need(policy in (POLICY, HALF_LAP_POLICY, BACK_POLICY, BACK_HALF_LAP_POLICY))
         if store.repo != self._repo or sha256(private_pem).digest() != self._key_fingerprint:
             return None
         scope = store.head, store.day, policy
@@ -158,13 +170,14 @@ class ArchiveHistoryCache:
 class OfficialHistory:
     """Select only replayed results in the exact archive already read for this job.
 
-    The separately pinned half-lap projection is opt-in for research callers.
+    Half-lap and B checkpoint projections are separately pinned research opt-ins.
     """
 
-    def __init__(self, store, private_pem, *, shared_replays=None, include_half_lap=False):
-        _need(type(include_half_lap) is bool)
+    def __init__(self, store, private_pem, *, shared_replays=None, include_half_lap=False, include_back=False):
+        _need(type(include_half_lap) is bool and type(include_back) is bool)
         self._include_half_lap = include_half_lap
-        self._policy = HALF_LAP_POLICY if include_half_lap else POLICY
+        self._include_back = include_back
+        self._policy, self._verifier = _PROJECTIONS[include_half_lap, include_back]
         _need(isinstance(store.head, str) and re.fullmatch('[0-9a-f]{40}', store.head) is not None)
         self._repo, self._head, self._day = store.repo, store.head, date.fromisoformat(store.day)
         self._private_pem = private_pem
@@ -177,7 +190,7 @@ class OfficialHistory:
         """Share immutable archive replays across targets without sharing their clocks."""
         _need(store.repo == self._repo and store.head == self._head)
         selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays,
-                                   include_half_lap=self._include_half_lap)
+                                   include_half_lap=self._include_half_lap, include_back=self._include_back)
         selected._days = self._days
         selected._verified = self._verified
         return selected
@@ -212,7 +225,7 @@ class OfficialHistory:
                 else:
                     try:
                         self._verified[key] = _project(store, original, revision, self._private_pem,
-                                                       include_half_lap=self._include_half_lap)
+                            include_half_lap=self._include_half_lap, include_back=self._include_back)
                     except GitCipherArchiveError:
                         # A failed archive read must not produce a smaller forecast history.
                         raise
@@ -234,6 +247,11 @@ class OfficialHistory:
                     finishes = [dict(item, half_lap_seconds=None) for item in row['result_rows']]
                     _need([dict(item, half_lap_seconds=None) for item in prior['result_rows']] == finishes)
                     row = dict(row, result_rows=finishes)
+                if (self._include_back and not revised_source and
+                        prior['official_back_leader_car'] != row['official_back_leader_car']):
+                    # A newly sealed copy without an official revision cannot
+                    # replace checkpoint evidence while the finish stays valid.
+                    row = dict(row, official_back_leader_car=None)
             previous = row, updated, observed
         return previous[0] if previous is not None else None
 
@@ -284,11 +302,10 @@ class OfficialHistory:
             target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
             identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=history))
         receipt = digest(dict(policy=self._policy, archive_commit=self._head, payload_sha256=expected))
-        verifier = 'official-archive-half-lap-replay' if self._include_half_lap else 'official-archive-replay'
 
         def verify(packet):
             _need(digest(packet) == expected)
-            return dict(verified=True, independent=True, verifier=verifier,
+            return dict(verified=True, independent=True, verifier=self._verifier,
                         payload_sha256=expected, receipt_sha256=receipt)
 
         return dict(history_records=deepcopy(history), history_verifier=verify)

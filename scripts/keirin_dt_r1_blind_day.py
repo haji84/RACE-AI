@@ -31,6 +31,7 @@ from scripts import keirin_official_nationwide_continuation as continuation
 SCHEMA = 'DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1'
 SCOPE = 'RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY'
 TACTICS_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V1'
+TACTICS_BACK_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V2'
 TACTICS_SCOPE = 'SAVED_OFFICIAL_PRE_RACE_TACTICS_INPUT_AUDIT'
 
 _CIPHER_MEMBER = 'dt-r1-blind-day.sealed.json'
@@ -245,7 +246,7 @@ def _rescore(current, *, repo, day, private, producer_run, client, now):
     return result, pin
 
 
-def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now):
+def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now, include_back=False):
     """Measure source support at frozen clocks without opening target results or fitting a model."""
     from research.chatgpt_dt_r1.official_tactics_input_audit import OfficialTacticsInputAudit
 
@@ -258,8 +259,8 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
     records.prefetch_original_sources(source, forecasts)
     print(f'DT_R1_TACTICS_AUDIT_SOURCE_VERIFIED {len(forecasts)} {pin}', file=sys.stderr, flush=True)
 
-    audit = OfficialTacticsInputAudit()
-    prior = OfficialHistory(source, private, include_half_lap=True)
+    audit = OfficialTacticsInputAudit(include_back=include_back)
+    prior = OfficialHistory(source, private, include_half_lap=True, include_back=include_back)
     cache, holds = {}, Counter()
     for rid, frozen in forecasts.items():
         stage = 'OFFICIAL_PRERACE_SOURCE_UNVERIFIED'
@@ -277,14 +278,15 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
                 clock(row['context_as_of']) == clock(at) and all(row[key] == frozen[key] for key in
                     ('input_sha256', 'source_attestation_sha256')), 'BLIND_DAY_TACTICS_SOURCE_BINDING')
             stage = 'TACTICS_INPUT_COVERAGE_UNVERIFIED'
-            audit.add(row, timing_verified=True)
+            audit.add(row, timing_verified=True,
+                      back_history_records=history['history_records'] if include_back else None)
         except (ValueError, KeyError, TypeError, OSError):
             holds[stage] += 1
 
     support = audit.report()
     count = support['audited_races']
     settlement.need(count + sum(holds.values()) == len(forecasts), 'BLIND_DAY_TACTICS_DENOMINATOR')
-    return dict(schema=TACTICS_SCHEMA, scope=TACTICS_SCOPE, day_jst=day,
+    return dict(schema=TACTICS_BACK_SCHEMA if include_back else TACTICS_SCHEMA, scope=TACTICS_SCOPE, day_jst=day,
         state='OFFICIAL_TACTICS_INPUTS_AUDITED' if count else 'HOLD_NO_VERIFIED_TACTICS_INPUTS',
         registered_races=len(race_ids), producer_forecast_races=len(forecasts),
         producer_unforecasted_races=len(race_ids) - len(forecasts), audit_holds=dict(holds),
@@ -295,9 +297,11 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_output=None, rescore_producer=None,
-        audit_tactics_producer=None, now=continuation.now_utc):
+        audit_tactics_producer=None, audit_tactics_back=False, now=continuation.now_utc):
     settlement.need(sum(operation is not None for operation in (cipher_output, rescore_producer,
         audit_tactics_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
+    settlement.need(type(audit_tactics_back) is bool and (not audit_tactics_back or audit_tactics_producer is not None),
+                    'TACTICS_BACK_AUDIT_REQUIRES_PRODUCER')
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     settlement.need(day <= now().astimezone(continuation.form.JST).date().isoformat(), 'BLIND_DAY_FUTURE')
@@ -310,7 +314,8 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
         pin = records.fetch_partial_head(work, with_ancestry=True)
         if audit_tactics_producer is not None:
             result = _audit_tactics_inputs(pin, repo=work, day=day, private=owner_private_pem,
-                producer_run=audit_tactics_producer, client=GitHubEvidenceClient(), now=now)
+                producer_run=audit_tactics_producer, client=GitHubEvidenceClient(), now=now,
+                include_back=audit_tactics_back)
             return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
                         audit_tactics_producer_run_id=audit_tactics_producer)
         store = records.RecordStore(work, day, index_commit=pin, reuse_owner_key=True)
@@ -380,6 +385,7 @@ def main():
     operation.add_argument('--cipher-output', type=Path)
     operation.add_argument('--rescore-producer', metavar='RUN_ID')
     operation.add_argument('--audit-tactics-producer', metavar='RUN_ID')
+    parser.add_argument('--audit-tactics-back', action='store_true')
     parser.add_argument('--day', required=True)
     args = parser.parse_args()
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
@@ -387,7 +393,9 @@ def main():
         report = run(**vars(args), owner_private_pem=private)
     except Exception as exc:
         reason = exc.reason if isinstance(exc, settlement.SettlementError) else 'BLIND_DAY_RUNTIME_UNVERIFIED'
-        schema, scope = (TACTICS_SCHEMA, TACTICS_SCOPE) if args.audit_tactics_producer is not None else (SCHEMA, SCOPE)
+        schema, scope = SCHEMA, SCOPE
+        if args.audit_tactics_producer is not None:
+            schema, scope = (TACTICS_BACK_SCHEMA if args.audit_tactics_back else TACTICS_SCHEMA), TACTICS_SCOPE
         report = dict(schema=schema, scope=scope, state='HOLD_BLIND_DAY_UNVERIFIED', reason=reason,
                       production_promoted=False)
     print(json.dumps(report, sort_keys=True, allow_nan=False))

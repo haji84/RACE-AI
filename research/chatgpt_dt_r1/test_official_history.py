@@ -109,7 +109,7 @@ class OfficialHistoryTests(unittest.TestCase):
         self.stub_replay.assert_called_once()
 
     def native_capture(self, race, *, renderer=True, corrupt_registration=False, wrong_digest=False,
-                       timing_values=None):
+                       timing_values=None, back_marks=None):
         final = race[-2]['official_result']
         rows = [dict(syaban=str(rider['car']), sensyuRegistNo=rider['registration_id'],
                      tyaku=str(rider['place'] or ''), kojinStateItemSubData=[],
@@ -127,6 +127,9 @@ class OfficialHistoryTests(unittest.TestCase):
                     row['agari'] = timing_values[i]
                 else:
                     row.pop('agari')
+        if back_marks is not None:
+            for row, marker in zip(rows, back_marks):
+                row['back'] = marker
         if corrupt_registration:
             rows[0]['sensyuRegistNo'] = '000000'
         script = '/sp/static/js/SJ0326_v.js' if renderer else '/sp/static/js/SJ0326_other.js'
@@ -185,10 +188,78 @@ class OfficialHistoryTests(unittest.TestCase):
                 else:
                     self.native_capture(race, **{fault: True})
                 self.add(race)
-                history = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True)
+                history = official_history.OfficialHistory(self.scope, b'fixture-only',
+                                                            include_half_lap=True, include_back=True)
                 row, = history.arguments(self.payload, self.target, AT)['history_records']
                 self.assertEqual(row['result_rows'][0]['rank'], 1)
                 self.assertTrue(all(rider['half_lap_seconds'] is None for rider in row['result_rows']))
+                self.assertIsNone(row['official_back_leader_car'])
+
+    def test_back_is_a_verified_checkpoint_not_a_finish_or_start_marker(self):
+        race = prior_race(self.target)
+        self.native_capture(race, back_marks=('', 'B'))
+        late = dict(race[-1], observed_at=stamp(DAY, '02:02'), evidence_sha256='5' * 64)
+        self.add(race, versions=[(late, None)])
+        self.add(prior_race(self.target, DAY, '02'))
+        self.add(prior_race(self.target, '2030-01-16', '03'))
+        history = official_history.OfficialHistory(self.scope, b'fixture-only', include_back=True)
+        args = history.arguments(self.payload, self.target, AT)
+        row, = args['history_records']
+        self.assertEqual(row['official_back_leader_car'], row['result_rows'][1]['car'])
+        self.assertTrue(all(r['sb_mark'] is None and r['half_lap_seconds'] is None for r in row['result_rows']))
+        target = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+        packet = dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=AT, target_race_id=target['race_id'],
+                      target_input_sha256=target['input_sha256'], identity_namespace=official_inputs.IDENTITY_NAMESPACE,
+                      history_records=args['history_records'])
+        receipt = args['history_verifier'](packet)
+        self.assertEqual(receipt['verifier'], 'official-archive-back-replay')
+        self.assertEqual(receipt['receipt_sha256'], digest(dict(
+            policy=official_history.BACK_POLICY, archive_commit=HEAD, payload_sha256=digest(packet))))
+        self.stub_replay.assert_called_once()
+        ordinary, = self.history.arguments(self.payload, self.target, AT)['history_records']
+        self.assertEqual(ordinary, {key: value for key, value in row.items() if key != 'official_back_leader_car'})
+        both = official_history.OfficialHistory(self.scope, b'fixture-only', include_half_lap=True, include_back=True)
+        combined = both.arguments(self.payload, self.target, AT)
+        combined_packet = dict(packet, history_records=combined['history_records'])
+        combined_receipt = combined['history_verifier'](combined_packet)
+        self.assertEqual(combined_receipt['verifier'], 'official-archive-back-half-lap-replay')
+        self.assertEqual(combined_receipt['receipt_sha256'], digest(dict(
+            policy=official_history.BACK_HALF_LAP_POLICY, archive_commit=HEAD, payload_sha256=digest(combined_packet))))
+
+    def test_unadvanced_conflict_withholds_back_until_an_authenticated_new_revision(self):
+        race = prior_race(self.target)
+        self.native_capture(race)
+        conflict = dict(race[-1], observed_at=stamp(PRIOR, '04:04'), evidence_sha256='5' * 64)
+        other = deepcopy(race[-2])
+        other['official_result']['observed_at'] = stamp(PRIOR, '04:03')
+        self.native_capture((*race[:3], other, conflict), back_marks=('', 'B'))
+        later = dict(race[-1], observed_at=stamp(DAY, '02:02'), evidence_sha256='6' * 64)
+        valid = deepcopy(other)
+        valid['official_result'].update(source_updated_at=stamp(PRIOR, '04:05'), observed_at=stamp(DAY, '02:01'))
+        self.native_capture((*race[:3], valid, later), back_marks=('', 'Ｂ'))
+        # Vary verified source bytes for the advanced correction.
+        self.assertNotEqual(other['official_result']['source_sha256'], valid['official_result']['source_sha256'])
+        self.add(race, versions=[(conflict, other), (later, valid)])
+        history = official_history.OfficialHistory(self.scope, b'fixture-only',
+                                                    include_half_lap=True, include_back=True)
+        row, = history.arguments(self.payload, self.target, AT)['history_records']
+        self.assertEqual(self.stub_replay.call_count, 2)
+        self.assertIsNone(row['official_back_leader_car'])
+        self.assertEqual((row['result_rows'][0]['rank'], row['result_rows'][0]['half_lap_seconds']), (1, 12.4))
+        self.assertEqual(row['result_revision_evidence_sha256'], conflict['evidence_sha256'])
+        corrected, = history.arguments(self.payload, self.target, stamp(DAY, '02:03'))['history_records']
+        self.assertEqual(corrected['official_back_leader_car'], corrected['result_rows'][1]['car'])
+        self.assertEqual(self.stub_replay.call_count, 3)
+
+    def test_missing_ambiguous_and_unrecognized_back_are_unknown(self):
+        for markers in (('', ''), ('B', 'B'), ('B', 'S')):
+            with self.subTest(markers=markers):
+                race = prior_race(self.target)
+                self.native_capture(race, back_marks=markers)
+                self.add(race)
+                history = official_history.OfficialHistory(self.scope, b'fixture-only', include_back=True)
+                row, = history.arguments(self.payload, self.target, AT)['history_records']
+                self.assertIsNone(row['official_back_leader_car'])
 
     def test_research_timing_uses_training_range_and_keeps_existing_audit_counts(self):
         race = prior_race(self.target)
@@ -219,7 +290,7 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertEqual(row['result_rows'][0]['rank'], 1)
         self.assertTrue(all(r['half_lap_seconds'] is None for r in row['result_rows']))
 
-    def test_timing_opt_in_is_preserved_across_days_and_isolates_shared_cache(self):
+    def test_projection_policy_is_preserved_across_days_and_isolates_shared_cache(self):
         race = prior_race(self.target)
         self.native_capture(race)
         self.add(race)
@@ -235,17 +306,21 @@ class OfficialHistoryTests(unittest.TestCase):
             return 0, '' if '-r' in arguments else branches
 
         with patch.object(official_history.archive, '_cmd', side_effect=git_command):
-            for enabled in (False, True, False, True):
-                expected = 12.4 if enabled else None
+            for agari, back in ((False, False), (True, False), (False, True), (True, True), (False, False)):
+                expected = 12.4 if agari else None
                 history = official_history.OfficialHistory(self.scope, b'fixture-only', shared_replays=cache,
-                                                            include_half_lap=enabled)
+                                                            include_half_lap=agari, include_back=back)
                 row = history._latest(store, race[2], [race[-1]], after)
                 self.assertEqual(row['result_rows'][0]['half_lap_seconds'], expected)
                 next_day = history.for_day(SimpleNamespace(head=HEAD, day='2030-01-16', repo=self.scope.repo))
                 self.assertIsNone(next_day._latest(store, race[2], [race[-1]], before))
                 row = next_day._latest(store, race[2], [race[-1]], after)
                 self.assertEqual(row['result_rows'][0]['half_lap_seconds'], expected)
-        self.assertEqual(self.stub_replay.call_count, 2)
+                if back:
+                    self.assertEqual(row['official_back_leader_car'], row['result_rows'][0]['car'])
+                else:
+                    self.assertNotIn('official_back_leader_car', row)
+        self.assertEqual(self.stub_replay.call_count, 4)
 
     def test_invalid_order_of_future_revisions_does_not_erase_an_available_result(self):
         race = prior_race(self.target)

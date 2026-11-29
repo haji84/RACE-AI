@@ -50,7 +50,75 @@ def projection(*, timed=False, known_order=True, missing_rival=False, race_id='2
     return _bind_feature_input(row)
 
 
+def prior_back(row, *, leader=3, day='2026-11-28', present=(1, 2, 3),
+               result_at='2026-11-28T21:01:00+09:00'):
+    # The car numbers change between days; registration is the join key.
+    riders = [dict(rider, car=4 - rider['car']) for rider in row['riders'] if rider['car'] in present]
+    return dict(day=day, race_id=day.replace('-', '') + '4801', riders=riders,
+        official_back_leader_car=leader, result_at=result_at,
+        result_rows=[dict(car=r['car'], status='FINISHED', rank=i + 1) for i, r in enumerate(riders)])
+
+
+def with_prior(row, history):
+    row['history_evidence']['official_support'].update(
+        history_races=len(history), history_snapshot_sha256=digest(history))
+    return _bind_feature_input(row)
+
+
 class OfficialTacticsInputAuditTests(unittest.TestCase):
+    def test_verified_back_form_matches_registration_and_keeps_unknowns(self):
+        from research.chatgpt_dt_r1.official_tactics_input_audit import _back_form
+
+        row = projection(timed=True)
+        prior = [prior_back(row, leader=None, day='2026-11-27'), prior_back(row, present=(1, 3))]
+        prior[0]['result_at'] = '2026-11-27T21:01:00+09:00'
+        row = with_prior(row, prior)
+        form = _back_form(row, prior)
+        self.assertEqual([item['observed_starts'] for item in form], [1, 0, 1])
+        self.assertEqual([item['rate'] for item in form], [1., None, 0.])
+        self.assertEqual([item['rival_pressure'] for item in form], [0., 0., 0.])
+        audit = OfficialTacticsInputAudit(include_back=True)
+        audit.add(row, timing_verified=True, back_history_records=prior)
+        report = audit.report()
+        self.assertEqual(report['back_history_coverage']['observed_start_exposures'], 2)
+        self.assertEqual(report['back_history_coverage']['back_leader_exposures'], 1)
+        columns = report['columns']
+        self.assertEqual(columns['history_profile_b_rate']['supported_rider_rows'], 2)
+        self.assertEqual(columns['history_profile_b_rate']['known_zero_rider_rows'], 1)
+        self.assertEqual(columns['history_profile_b_rate']['missing_rider_rows'], 1)
+        self.assertEqual(columns['history_profile_b_count']['known_zero_rider_rows'], 0)
+        self.assertEqual(columns['history_dt_rival_pressure']['known_zero_rider_rows'], 3)
+        self.assertEqual(columns['history_profile_opponent_strength_vs_field']['scope'], 'STRUCTURAL_HOLD')
+        for value in ('000001', '202611284801', 'rival_pressure_values', '21:01:00'):
+            self.assertNotIn(value, json.dumps(report))
+
+    def test_unobserved_rival_prevents_treating_partial_pressure_as_zero(self):
+        from research.chatgpt_dt_r1.official_tactics_input_audit import _back_form
+
+        row = projection()
+        row['line_groups'] = [[1], [2], [3]]
+        prior = [prior_back(row, present=(1, 2))]
+        form = _back_form(with_prior(row, prior), prior)
+        self.assertEqual([item['rate'] for item in form], [1., 0., None])
+        self.assertEqual([item['rival_pressure'] for item in form], [None, None, None])
+
+    def test_back_history_requires_the_verified_clock_and_packet(self):
+        audit = OfficialTacticsInputAudit(include_back=True)
+        for prior_args in (dict(day='2026-11-29'), dict(result_at='2026-11-29T11:00:01+09:00'),
+                           dict(leader=8)):
+            row = projection()
+            prior = [prior_back(row, **prior_args)]
+            with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+                audit.add(with_prior(row, prior), back_history_records=prior)
+        row = projection()
+        original = [prior_back(row)]
+        changed = [prior_back(row, leader=None)]
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+            audit.add(with_prior(row, original), back_history_records=changed)
+        with self.assertRaisesRegex(ValueError, 'DT_R1_OFFICIAL_TACTICS_INPUT_AUDIT_'):
+            OfficialTacticsInputAudit().add(row, back_history_records=original)
+        self.assertEqual(audit.report()['audited_races'], 0)
+
     def test_support_and_verified_zero_are_distinct_from_missing(self):
         audit = OfficialTacticsInputAudit()
         audit.add(projection(timed=True), timing_verified=True)

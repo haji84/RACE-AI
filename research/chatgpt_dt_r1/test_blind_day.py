@@ -30,6 +30,11 @@ def forecast(rid):
 
 class BlindDayTests(unittest.TestCase):
     def test_tactics_audit_binds_each_row_to_frozen_source_and_clock_before_counting(self):
+        for include_back in (False, True):
+            with self.subTest(include_back=include_back):
+                self._check_tactics_audit_source_binding(include_back)
+
+    def _check_tactics_audit_source_binding(self, include_back):
         source_pin, head = 'a' * 40, 'b' * 40
         first, second = RACES[:2]
         originals = {rid: {'race_id': rid} for rid in (first, second)}
@@ -55,18 +60,22 @@ class BlindDayTests(unittest.TestCase):
               patch.object(blind, 'OfficialHistory') as history,
               patch.object(blind.settlement, '_prefetch_result_ciphers') as prefetch_result,
               patch.object(blind.settlement, '_result_row') as target_result):
-            history.return_value.arguments.return_value = {}
+            records = ()
+            history.return_value.arguments.return_value = {'history_records': records}
             audit.return_value.report.return_value = {'audited_races': 1}
             report = blind._audit_tactics_inputs(head, repo=Path('/repo'), day=DAY,
-                private=b'private', producer_run='123', client=object(), now=lambda: NOW)
+                private=b'private', producer_run='123', client=object(), now=lambda: NOW, include_back=include_back)
         prefetch_result.assert_not_called()
         target_result.assert_not_called()
         record_store.assert_called_once_with(Path('/repo'), DAY, index_commit=source_pin, reuse_owner_key=True)
         lineage.assert_called_once_with(Path('/repo'), '--no-replace-objects', 'merge-base', '--is-ancestor',
                                        source_pin, head, okay=True)
-        history.assert_called_once_with(source, b'private', include_half_lap=True)
+        history.assert_called_once_with(source, b'private', include_half_lap=True, include_back=include_back)
         self.assertEqual([call.kwargs['prediction_at'] for call in prepare.call_args_list], [AS_OF, AS_OF])
-        audit.return_value.add.assert_called_once_with(ready, timing_verified=True)
+        audit.assert_called_once_with(include_back=include_back)
+        audit.return_value.add.assert_called_once_with(ready, timing_verified=True,
+                                                       back_history_records=records if include_back else None)
+        self.assertEqual(report['schema'], blind.TACTICS_BACK_SCHEMA if include_back else blind.TACTICS_SCHEMA)
         self.assertEqual(report['registered_races'], 3)
         self.assertEqual(report['producer_forecast_races'], 2)
         self.assertEqual(report['audit_holds'], {'FROZEN_SOURCE_OR_CLOCK_CHANGED': 1})
