@@ -66,7 +66,8 @@ class FutureSettlementTests(unittest.TestCase):
             order_of_replay.append((args[1], 'result'))
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
-        def score(opt_in, *, frozen_mismatch=None, diagnose_order_numerics=False):
+        def score(opt_in, *, frozen_mismatch=None, diagnose_order_numerics=False,
+                  prospective_order_half_lap=False):
             order_of_replay.clear()
 
             def frozen_with_diagnostic(*args, **kwargs):
@@ -87,7 +88,8 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(settle, '_result_row', side_effect=result)):
                 return settle._score_order_only_day(None, current, b'private', None, None, None,
                     lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in,
-                    diagnose_order_numerics=diagnose_order_numerics)
+                    diagnose_order_numerics=diagnose_order_numerics,
+                    prospective_order_half_lap=prospective_order_half_lap)
 
         expected = [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
                     (RACES[1], 'frozen'), (RACES[1], 'candidate'), (RACES[2], 'frozen'), (RACES[2], 'candidate'),
@@ -133,6 +135,21 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertNotIn('metrics', diagnosis)
         self.assertNotIn('trifecta_prefix_trial', diagnosis)
 
+        prospective = score(False, prospective_order_half_lap=True)
+        self.assertEqual(order_of_replay, [*expected[:2], (RACES[0], 'after-the-fact study'),
+            *expected[2:4], (RACES[1], 'after-the-fact study'), *expected[4:]])
+        report = prospective['order_half_lap_study']
+        self.assertEqual(report['scope'], 'PROSPECTIVELY_SEALED_ORDER_ONLY_OFFICIAL_HALF_LAP')
+        self.assertTrue(report['prospectively_sealed'])
+        self.assertEqual(report['common_official_scorable'], 1)
+        self.assertEqual(report['replayed_pairs'], 1)
+        old_only = settle._order_half_lap_report(
+            {RACES[0]: forecast(RACES[0])}, {RACES[0]: {'hold': 'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED'}},
+            [], prospectively_sealed=True)
+        self.assertFalse(old_only['prospectively_sealed'])
+        self.assertEqual(old_only['common_official_scorable'], 0)
+        self.assertEqual(old_only['holds'], {'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED': 1})
+
     def test_order_half_lap_flag_requires_day_and_existing_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
         for extra in ([], ['--day', DAY], ['--order-only-producer', '123']):
@@ -160,6 +177,21 @@ class FutureSettlementTests(unittest.TestCase):
               redirect_stdout(StringIO())):
             self.assertEqual(settle.main([*args, *scope]), 0)
             self.assertIs(run.call_args.kwargs['diagnose_order_numerics'], True)
+
+    def test_prospective_half_lap_cli_requires_a_distinct_scope_and_real_pair(self):
+        root = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        args = [*root, '--settle-prospective-order-half-lap', '--day', DAY, '--order-only-producer', '123']
+        with (patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()),
+              self.assertRaises(SystemExit)):
+            settle.main([*args, '--compare-order-half-lap'])
+            run.assert_not_called()
+        with patch.object(settle, 'run_settlement', return_value={
+                'state': 'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED'}) as run, redirect_stdout(StringIO()):
+            self.assertEqual(settle.main(args), 0)
+            self.assertIs(run.call_args.kwargs['prospective_order_half_lap'], True)
+        with patch.object(settle, 'run_settlement', return_value={
+                'state': 'HOLD_NO_VERIFIED_PROSPECTIVE_HALF_LAP_PAIR'}), redirect_stdout(StringIO()):
+            self.assertEqual(settle.main(args), 2)
 
     def test_order_half_lap_report_scores_a_matched_subset_without_private_rows(self):
         one, two, three = RACES
