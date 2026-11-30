@@ -1,0 +1,173 @@
+{
+  "candidate_file_sha256": "cdef697c477cdeb233d91ad6653bac7bd6d1b7a07b6c222b64a24a9d1599a1ae",
+  "continuation_condition_passed": false,
+  "contract": {
+    "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "back_auxiliary_weight": 0.25,
+    "baseline_sha256": "342baa5a36e19694194729a50b7f556d4f109c790cae42267b2886ad1e2656ea",
+    "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+    "evaluation": [
+      "2026-05-01",
+      "2026-05-31"
+    ],
+    "fit": {
+      "before": "2026-01-01",
+      "max_iter": 160,
+      "ridge": 0.01,
+      "use_pairs": false
+    },
+    "new_columns": [
+      "prior_back_observed_count_fraction",
+      "prior_back_shrunk_relative_rate"
+    ],
+    "past_days": 7,
+    "scope": "REUSED_DEVELOPMENT_WITH_ARCHIVE_COMPOSITE_IDS_AND_UNATTESTED_AVAILABILITY",
+    "study_sha256": "46851fe00301a7ee0a5f1c0d5cf98c9d559af84ed85dc6b8d5263060d788121a",
+    "training": [
+      "2025-10-01",
+      "2025-12-31"
+    ]
+  },
+  "development": {
+    "arms": {
+      "eight_card_columns": {
+        "back1": 1300,
+        "back_log_loss": 0.998482633820039,
+        "back_n": 2292,
+        "ex1": 470,
+        "ex2": 715,
+        "ex_brier": 0.9123507098323044,
+        "ex_log_loss": 3.0535583604799936,
+        "n": 2292,
+        "tri1": 208,
+        "tri2": 328,
+        "tri4": 504,
+        "tri_brier": 0.9756078644083911,
+        "tri_log_loss": 4.5451512353592305
+      },
+      "with_prior_back": {
+        "back1": 1342,
+        "back_log_loss": 0.9790236680686928,
+        "back_n": 2292,
+        "ex1": 460,
+        "ex2": 718,
+        "ex_brier": 0.9118809919834172,
+        "ex_log_loss": 3.0481845434495916,
+        "n": 2292,
+        "tri1": 203,
+        "tri2": 332,
+        "tri4": 518,
+        "tri_brier": 0.9755867409076506,
+        "tri_log_loss": 4.539920436644354
+      }
+    },
+    "back_paired": {
+      "back1": {
+        "ci95": [
+          0.008301863164924962,
+          0.027850607728777798
+        ],
+        "delta": 0.01832460732984293
+      },
+      "back_log_loss": {
+        "ci95": [
+          -0.027026921064404255,
+          -0.01190853436744134
+        ],
+        "delta": -0.019458965751346174
+      }
+    },
+    "coverage": {
+      "back_labeled": 2292,
+      "races_with_prior": 2226,
+      "registered": 2312,
+      "result_hold": 20,
+      "riders": 16296,
+      "riders_with_prior": 12749
+    },
+    "paired": {
+      "ex1": {
+        "ci95": [
+          -0.011345019550666047,
+          0.003109763561873735
+        ],
+        "delta": -0.004363001745200698
+      },
+      "ex2": {
+        "ci95": [
+          -0.0068644497031593804,
+          0.00849338350682283
+        ],
+        "delta": 0.0013089005235602095
+      },
+      "ex_brier": {
+        "ci95": [
+          -0.0009796909086479339,
+          8.412409317924452e-05
+        ],
+        "delta": -0.00046971784888720855
+      },
+      "ex_log_loss": {
+        "ci95": [
+          -0.008706541138224486,
+          -0.0018992517832359533
+        ],
+        "delta": -0.005373817030401683
+      },
+      "tri1": {
+        "ci95": [
+          -0.009795888742641312,
+          0.00449441804376292
+        ],
+        "delta": -0.002181500872600349
+      },
+      "tri2": {
+        "ci95": [
+          -0.005392415589453226,
+          0.008982420762587932
+        ],
+        "delta": 0.0017452006980802793
+      },
+      "tri4": {
+        "ci95": [
+          0.0,
+          0.011910587428658491
+        ],
+        "delta": 0.006108202443280977
+      },
+      "tri_brier": {
+        "ci95": [
+          -0.00019744000638214872,
+          0.00015697055838408082
+        ],
+        "delta": -2.112350074029289e-05
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -0.008940935335214607,
+          -0.0013676653122292747
+        ],
+        "delta": -0.005230798714875585
+      }
+    }
+  },
+  "elapsed_seconds": 21.31,
+  "encrypted_candidate_sha256": "0bf24acf848a10893a949c754c3c30e0c3b0e448483c18a41ec4bf8ee04a473d",
+  "gate": {
+    "back_log_loss": true,
+    "ex1": false,
+    "tri1": false,
+    "tri_log_loss": true
+  },
+  "model_sha256": "22d3635f2268e9a415056376951949c9bb53f01df4b9e23ea2456192db433345",
+  "optimizer_converged": true,
+  "optimizer_iterations": 40,
+  "train": {
+    "held": 53,
+    "matched": 6536,
+    "races_with_prior": 6200,
+    "registered": 6589,
+    "riders": 46516,
+    "riders_with_prior": 35861
+  }
+}
