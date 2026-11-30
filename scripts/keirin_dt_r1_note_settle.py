@@ -1,6 +1,7 @@
-"""Independently read back DT-R1 Site originals, then optionally score public consensus results."""
+"""Independently read back DT-R1 Site originals for research scoring or protected publication."""
 
 from argparse import ArgumentParser
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -14,14 +15,18 @@ from race_ai import keirin_dt_r1_note_archive as note_archive
 from race_ai import keirin_github_origin_evidence as origin
 from race_ai import keirin_nationwide_cipher_history as git
 from race_ai import keirin_note_feed as feed
+from race_ai import keirin_official_nationwide_records as official_records
 from race_ai import keirin_official_run_history as codec
 from race_ai import keirin_public_forecasts as public
+from race_ai import keirin_secondary_result_consensus as consensus
 from race_ai.keirin_github_evidence_client import API, GitHubEvidenceClient, _server_time, only_named
 from research.chatgpt_dt_r1 import line_hold_public_score as score
 from research.chatgpt_dt_r1 import public_shortlists
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock, digest
 from scripts import keirin_official_nationwide_continuation as continuation
-from scripts.keirin_dt_r1_line_hold_settle import _published_results
+from scripts import keirin_public_site_results as public_site_results
+from scripts import keirin_publish_dt_r1_shortlists as public_writer
+from scripts.keirin_dt_r1_line_hold_settle import MAX_RESULT_BYTES, RESULT_REF, _published_results
 
 
 SCHEMA = 'DT_R1_NOTE_SETTLEMENT_V1'
@@ -207,7 +212,69 @@ def read_originals(repo, proof, private, recipient):
     return originals, dict(origin_cipher_set_sha256=digest(cipher_sha))
 
 
-def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_results=None):
+def _public_roster(repo, day):
+    # The roster and forecast projections live on separate canonical refs.
+    # Fetch and read only the roster blob, never a results or payout blob.
+    _cmd(repo, 'fetch', '--no-tags', '--depth=1', '--filter=blob:none', '--no-recurse-submodules',
+         'origin', RESULT_REF, timeout=90)
+    pin = _commit(_cmd(repo, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'))
+    raw = git.read_blob_bytes(repo, pin, f'rosters/{day}.json', max_bytes=MAX_RESULT_BYTES)
+    _need(raw is not None, 'PUBLIC_ROSTER_REQUIRED')
+    roster = public._json(raw)
+    public_site_results.validate_roster(roster, consensus)
+    return pin, roster
+
+
+def _official_inventory(repo, private, day):
+    store = official_records.RecordStore(repo, day, partial_read=True)
+    meta = store.index['registry']
+    return official_records.replay_registry(store.read(meta, private)) if meta is not None else None
+
+
+def _publish(repo, day, receipt, selections, *, store, now, load_official):
+    _need(len(selections) == receipt['observed_races'] == receipt['eligible_card_races'],
+          'PUBLIC_SITE_COVERAGE')
+    parent = store.head()
+    _need(parent is not None, 'PUBLIC_REGISTRY_REQUIRED')
+    store.fetch(parent)
+    raw_registry = store.read_previous(parent, f'forecasts/{day}.json')
+    _need(raw_registry is not None, 'PUBLIC_REGISTRY_REQUIRED')
+    registry = public.checked(public._json(raw_registry))
+    roster_pin, roster = _public_roster(repo, day)
+    _need(roster['forecast_asset_sha256'] == sha256(raw_registry).hexdigest(),
+          'PUBLIC_ROSTER_FORECAST_SHA_MISMATCH')
+    registered = {row['race_id']: row for row in registry['races']}
+    rostered = {row['race_id']: row for row in roster['races']}
+    _need(registry['day'] == roster['date'] == day and registered.keys() == rostered.keys() == selections.keys(),
+          'PUBLIC_REGISTRY_PARTITION')
+    _need(clock(roster['generated_at']) <= now(), 'PUBLIC_ROSTER_CLOCK')
+    # The published forecast registry omits the official census completeness flag.
+    inventory = load_official()
+    _need(inventory is not None and inventory['event_day'] == day and inventory['day_inventory_complete'] is True
+          and set(inventory['registered_race_ids']) == selections.keys(), 'PUBLIC_OFFICIAL_INVENTORY')
+    for rid, row in selections.items():
+        proven = rostered[rid]
+        _need({rider['number'] for rider in proven['observed_riders']} == set(row['starter_cars']),
+              'PUBLIC_STARTER_MISMATCH')
+        note, roster_cut = clock(row['cutoff_at']), clock(proven['published_cutoff_at'])
+        official_cut = registered[rid]['cutoff_at']
+        _need(roster_cut.astimezone(RACE_TIMEZONE).date().isoformat() == day and note <= roster_cut and
+              (official_cut is None or
+               (clock(official_cut).astimezone(RACE_TIMEZONE).date().isoformat() == day and note <= clock(official_cut))),
+              'PUBLIC_OFFICIAL_CUTOFF')
+    store.run(['merge-base', '--is-ancestor', receipt['archive_commit'], parent])
+    # The archive commit is the fixed input identity across retries. The
+    # separately checked public parent must still be current at CAS write.
+    proposal = public_shortlists.project_day(day, model_sha256=public_shortlists.MODEL_SHA,
+        input_commit=receipt['archive_commit'], published_at=now().isoformat(), races=selections.values())
+    return dict(public_writer.publish(repo, proposal, store=store, now=now, expected_head=parent),
+                public_validation_commit=parent, public_roster_commit=roster_pin)
+
+
+def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_results=None, publish_public=False,
+             public_store=None, load_official=None):
+    _need(not publish_public or load_results is None, 'PUBLIC_MODE_CONFLICT')
+
     proof = inspect_producer(client, producer_run, day, now=now())
     originals, binding = read_originals(repo, proof, private, recipient)
     r = proof.receipt
@@ -216,6 +283,9 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
     selections = {rid:record['selection'] for rid,record in originals.items()}
     # The scoring contract also validates the entire frozen prediction slate.
     score.score(forecasts, selections, day=day, results=None, now=now())
+    observed_lines = Counter(row['evidence']['line_status'] for row in originals.values())
+    _need(observed_lines.keys() <= {'KNOWN', 'MISSING', 'CONTESTED', 'PARTIAL_OR_INVALID'}, 'LINE_STATUS')
+    ticket_counts = Counter(str(len(row['tickets'])) for row in selections.values())
     report = dict(schema=SCHEMA, scope=score.SCOPE, state='DT_R1_NOTE_ORIGINALS_READBACK_VERIFIED',
                   day_jst=day, producer_run_id=r['producer_run_id'], producer_job_id=proof.job_id,
                   producer_run_attempt=r['producer_run_attempt'],
@@ -224,8 +294,16 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
                   forecasts_frozen_at=r['forecasts_frozen_at'], model_id=public_shortlists.MODEL,
                   model_sha256=public_shortlists.MODEL_SHA,
                   site_observed_races=r['observed_races'], site_eligible_card_races=r['eligible_card_races'],
-                  readback_forecasts=len(originals), result_snapshot_read=False, target_result_reads_before_readback=0,
+                  readback_forecasts=len(originals), line_status_counts=dict(observed_lines),
+                  lines_known_races=sum(row['evidence']['lines_known'] for row in originals.values()),
+                  selected_ticket_count_histogram=dict(ticket_counts),
+                  result_snapshot_read=False, target_result_reads_before_readback=0,
                   provider_source_requests=0, state_writes=0, formal_three_way_races=0, production_promoted=False, **binding)
+    if publish_public:
+        store = public_store or public.PublicForecastGit(repo)
+        official = load_official or (lambda: _official_inventory(repo, private, day))
+        published = _publish(repo, day, r, selections, store=store, now=now, load_official=official)
+        return {**report, **published, 'state_writes': int(published['state'] == 'DT_R1_PUBLIC_PUBLISHED')}
     if load_results is None:
         return report
     pin, snapshots = load_results()
@@ -240,7 +318,8 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, producer_run, score_public=False,
-        now=continuation.now_utc):
+        publish_public=False, now=continuation.now_utc):
+    _need(not (score_public and publish_public), 'PUBLIC_MODE_CONFLICT')
     repo, root, day, _, revision = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     recipient = feed.checked_recipient(public._json((repo/'config/keirin-note-recipient.json').read_bytes()))
@@ -251,7 +330,9 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, produce
         _cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         _cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         report = evaluate(work, GitHubEvidenceClient(), producer_run, day, owner_private_pem, recipient, now=now,
-                          load_results=(lambda: _published_results(work, day)) if score_public else None)
+                          load_results=(lambda: _published_results(work, day)) if score_public else None,
+                          publish_public=publish_public,
+                          public_store=public.PublicForecastGit(repo) if publish_public else None)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -262,7 +343,9 @@ def main():
     parser.add_argument('--owner-public-pem', type=Path, required=True)
     parser.add_argument('--day', required=True)
     parser.add_argument('--producer-run', required=True, help='Producer run ID or exact RUN@ATTEMPT')
-    parser.add_argument('--score-public', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--score-public', action='store_true')
+    mode.add_argument('--publish-public', action='store_true')
     args = parser.parse_args()
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:

@@ -65,7 +65,7 @@ class LiveWorkflowTests(unittest.TestCase):
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore',
                  'dt-r1-official-back-third-audit', 'dt-r1-official-back-third-freeze',
                  'dt-r1-official-back-third-rescore')
-        writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
+        writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish', 'dt-r1-note-publish')
         versions = ('dt-r1-official-blind-day', 'gorione-freeze', 'gorione-readback', 'gorione-publish', 'gorione-score')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
         cases += [('workflow_dispatch', mode, '') for mode in writers]
@@ -147,6 +147,9 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-supplement'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-supplement-rescore'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-blind-publish'},True),
+                ({'event':'workflow_dispatch','mode':'dt-r1-note-publish'},True),
+                ({'event':'workflow_dispatch','mode':'dt-r1-note-publish','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-note-publish','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle'},True),
@@ -169,6 +172,13 @@ class LiveWorkflowTests(unittest.TestCase):
                 always=lambda:True,cancelled=lambda:v['cancelled'])
             with self.subTest(changes=changes):
                 self.assertEqual(bool(eval(expression,{'__builtins__':{}},context)),wanted)
+
+    def test_note_publication_exits_before_live_results(self):
+        self.assertIn('dt-r1-note-score, dt-r1-note-publish,', self.text())
+        branch = self.job().split('if [[ "$RESULT_MODE" = dt-r1-note-readback', 1)[1].split('exit 0', 1)[0]
+        self.assertIn('"$RESULT_MODE" = dt-r1-note-publish', branch)
+        self.assertIn('note_args+=(--publish-public)', branch)
+        self.assertIn('python -m scripts.keirin_dt_r1_note_settle', branch)
 
     def test_primary_codex_settlement_is_a_separate_saved_only_route(self):
         self.assertIn('codex-settle, codex-primary-settle, codex-primary-profile-settle]', self.text())
