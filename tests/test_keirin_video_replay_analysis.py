@@ -414,6 +414,75 @@ class ReplayAnalysisTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             add_winticket_review(facts, corners, pins, allowed, self.root, self.output, pin)
 
+    def test_training_refresh_reads_only_pinned_reviews_in_its_fit_period(self):
+        from scripts.keirin_dt_r1_race_history_study import collect_review_requests
+
+        inbox = self.root / 'reviews'
+        inbox.mkdir(mode=0o700)
+        pins = {}
+        for race, day in ((RACE, '2024-01-01'), ('20260101-73-01', '2026-01-01')):
+            raw = json.dumps({'race_id': race, 'race_date': day}).encode()
+            pin = sha256(raw).hexdigest()
+            path = inbox / f'{pin}.json'
+            path.write_bytes(raw)
+            pins[day] = (path, pin)
+        (inbox / '.review-in-progress').write_text('unpublished partial write')
+
+        requests = collect_review_requests([pins['2024-01-01']], inbox, ('2024-01-01', '2025-12-31'))
+        self.assertEqual(requests, [pins['2024-01-01']])
+        pins['2024-01-01'][0].write_text('attempted revision')
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            collect_review_requests([], inbox, ('2024-01-01', '2025-12-31'))
+
+    def test_scheduled_training_cannot_drop_a_previous_review_or_refit_unchanged_inputs(self):
+        from scripts.keirin_dt_r1_race_history_study import new_training_reviews
+
+        prior = {'official-source.json': 'a' * 64, f'winticket-review-{RACE}': 'b' * 64}
+        more = {**prior, 'winticket-review-20240101-35-03': 'c' * 64}
+        self.assertEqual(new_training_reviews(prior, prior), ())
+        self.assertEqual(new_training_reviews(more, prior), ('winticket-review-20240101-35-03',))
+        with self.assertRaisesRegex(ValueError, 'prior verified replay'):
+            new_training_reviews({}, prior)
+        with self.assertRaisesRegex(ValueError, 'prior verified replay'):
+            new_training_reviews({**more, f'winticket-review-{RACE}': 'd' * 64}, prior)
+        with self.assertRaisesRegex(ValueError, 'prior verified replay'):
+            new_training_reviews({**more, 'official-source.json': 'd' * 64}, prior)
+
+    def test_interrupted_refresh_can_resume_without_overwriting_its_attempt(self):
+        from scripts.keirin_dt_r1_race_history_study import REFRESH_FILES, reserve_refresh
+
+        root = self.root / 'studies'
+        manifest = {'test': 'paired model inputs'}
+        outcome_pin = 'a' * 64
+        with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+            with reserve_refresh(root, manifest, outcome_pin) as (attempt, pin):
+                (attempt / 'scratch').write_text('keep for diagnosis')
+                with reserve_refresh(root, manifest, outcome_pin) as (busy, same_pin):
+                    self.assertIsNone(busy)
+                    self.assertEqual(same_pin, pin)
+                raise RuntimeError('interrupted')
+        self.assertTrue((attempt / 'scratch').is_file())
+        with reserve_refresh(root, manifest, outcome_pin) as (retry, same_pin):
+            self.assertNotEqual(retry, attempt)
+            self.assertEqual(same_pin, pin)
+            for name in REFRESH_FILES:
+                artifact = retry / name
+                artifact.parent.mkdir(exist_ok=True)
+                artifact.write_bytes(b'verified')
+            (retry / 'race-history-study-receipt.json').write_text(json.dumps({
+                'refresh_manifest_sha256': pin, 'outcomes_sha256': outcome_pin,
+                'study_files_sha256': {name: sha256(b'verified').hexdigest() for name in REFRESH_FILES},
+            }))
+        model = root / pin / 'dt-r1-replay-model.private.json'
+        self.assertTrue(model.is_file())
+        with reserve_refresh(root, manifest, outcome_pin) as (done, same_pin):
+            self.assertIsNone(done)
+            self.assertEqual(same_pin, pin)
+        model.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'output digest mismatch'):
+            with reserve_refresh(root, manifest, outcome_pin):
+                self.fail('changed weights cannot be reported as scored')
+
     def test_following_and_archive_share_the_worker_limit_and_source_stop(self):
         with patch.object(analysis, 'run_archive_queue', side_effect=[
             {'status':'IN_PROGRESS', 'attempted':1}, {'status':'IN_PROGRESS', 'attempted':1},
