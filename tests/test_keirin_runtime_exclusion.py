@@ -34,7 +34,8 @@ def job_condition(filename, job):
 
 
 def admitted(expression, *, env=None, event="schedule", schedule="3,33 * * * *",
-             mode="run", committed="false", manual=False):
+             mode="run", committed="false", manual=False, note_capture="",
+             readiness="success", is_cancelled=False):
     variables = {name: "" for name in SELECTED}
     variables.update(env or {})
     context = {
@@ -42,12 +43,12 @@ def admitted(expression, *, env=None, event="schedule", schedule="3,33 * * * *",
         "github": NS(repository="haji84/RACE-AI", ref="refs/heads/main",
                      event_name=event,
                      event=NS(schedule=schedule, head_commit=NS(message=""))),
-        "inputs": NS(mode=mode, manual71_pilot=manual),
-        "needs": NS(config_readiness=NS(outputs=NS(eligible="true")),
+        "inputs": NS(mode=mode, manual71_pilot=manual, dt_r1_note_capture=note_capture),
+        "needs": NS(config_readiness=NS(result=readiness, outputs=NS(eligible="true")),
                     pr71=NS(outputs=NS(committed=committed)),
                     fallback_scheduling_gate=NS(outputs=NS(should_capture="true"))),
         "true": True, "false": False,
-        "always": lambda: True, "cancelled": lambda: False,
+        "always": lambda: True, "cancelled": lambda: is_cancelled,
         "startsWith": lambda text, prefix: text.startswith(prefix),
     }
     expression = expression.replace("needs.github-hosted-pr71-cycle", "needs.pr71")
@@ -143,6 +144,25 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertFalse(admitted(condition))
         self.assertFalse(admitted(condition, env=SELECTED, event="pull_request"))
         self.assertFalse(admitted(condition, env=SELECTED, event="workflow_dispatch", manual=True))
+
+    def test_dt_r1_note_dispatch_only_admits_the_forecast_producer(self):
+        workflow = "keirin-pr71-owner-autonomous.yml"
+        capture = {"event": "workflow_dispatch", "note_capture": "2026-12-01@" + "a" * 40,
+                   "readiness": "skipped"}
+        producer = job_condition(workflow, "github-hosted-pr71-cycle")
+        self.assertTrue(admitted(producer, **capture))
+        self.assertFalse(admitted(producer, env=SELECTED, **capture))
+        self.assertFalse(admitted(producer, manual=True, **capture))
+        self.assertFalse(admitted(producer, is_cancelled=True, **capture))
+        self.assertFalse(admitted(producer, event="workflow_dispatch", readiness="failure"))
+
+        for job in ("synthetic-ci", "manual71-owner-one-race-preflight", "public-preflight",
+                    "config_readiness", "independent-cloud-readback"):
+            condition = job_condition(workflow, job)
+            with self.subTest(job=job):
+                self.assertFalse(admitted(condition, **capture))
+                self.assertFalse(admitted(condition, manual=True, **capture))
+                self.assertFalse(admitted(condition, env=SELECTED, committed="true", **capture))
 
     def test_existing_nightly_archive_research_remains_readable(self):
         condition = job_condition("keirin-github-autonomous.yml", "nightly-unattended-owner-research")
