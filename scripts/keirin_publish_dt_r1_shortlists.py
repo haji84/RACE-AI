@@ -9,13 +9,15 @@ from research.chatgpt_dt_r1 import public_shortlists as shortlists
 from research.chatgpt_dt_r1.policy import clock
 
 
-def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc)):
+def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc), expected_head=None):
     day = shortlists.checked(proposal)['day']
     capped = dict(proposal, races=[shortlists.standalone_points(row, day) for row in proposal['races']])
     path = f'dt-r1/{day}.json'
     store = store or public.PublicForecastGit(repo)
     parent = store.head()
     public.need(parent is not None, 'DT_R1_PUBLIC_BRANCH')
+    if expected_head is not None and parent != expected_head:
+        raise ValueError('DT_R1_PUBLIC_HEAD_CHANGED')
     store.fetch(parent)
     previous = store.read_previous(parent, path)
     if previous is not None:
