@@ -391,11 +391,14 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
                 _, link = _approved_replay(approval, race, url)
                 if entries.setdefault(race, link) != link:
                     raise ValueError('one queue race has conflicting replay URLs')
+    ordered = sorted(entries.items())
+    if archive_queue:
+        # Prefer newer race dates without changing same-day venue/race order.
+        ordered.sort(key=lambda entry: entry[0][:8], reverse=True)
     lock_fd = os.open(output_dir / '.replay-analysis.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _advance_queue(approval_path, approval, sorted(entries.items()), output_dir, limit,
-                              executable, headless, stop_marker)
+        return _advance_queue(approval_path, approval, ordered, output_dir, limit, executable, headless, stop_marker)
 
 
 def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker):

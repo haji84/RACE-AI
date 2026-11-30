@@ -334,6 +334,22 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
         self.assertFalse(json.loads(saved.read_bytes())['eligible_for_training'])
 
+    def test_archive_prefers_newest_date_across_batch_boundary_and_keeps_same_day_order(self):
+        self.approve()
+        newer_first = '20240102-73-01'
+        newer_second = '20240102-73-02'
+        rows = ((newer_second, URL.replace('/2/1', '/3/2')), (RACE, URL),
+                (newer_first, URL.replace('/2/1', '/3/1')))
+        (self.root / 'replay-queue.jsonl').write_text(''.join(json.dumps(dict(
+            race_id=race, race_detail_url=url, status='RESULT_URL_LINKED', calendar_race=True)) + '\n'
+            for race, url in rows))
+        with patch.object(analysis, '_run_archive_clip', side_effect=inline_replay), \
+                patch.object(analysis, 'observe', return_value={'samples': [{'at_ms': 1000}]}) as observed:
+            reports = [analysis.run_archive_queue(self.approval, self.root, limit=1) for _ in rows]
+        self.assertEqual([report['races'][0]['race_id'] for report in reports], [newer_first, newer_second, RACE])
+        self.assertEqual([report['already_processed'] for report in reports], [0, 1, 2])
+        self.assertTrue(all(call.kwargs['headless'] for call in observed.call_args_list))
+
     def test_archive_worker_refuses_links_other_than_confirmed_calendar_matches(self):
         self.approve()
         (self.root / 'replay-queue.jsonl').write_text(json.dumps({
