@@ -17,7 +17,7 @@ POLICY = 'dt-r1-public-ranked-mass-v1'
 COVERAGE_TARGET = .20
 MAX_POINTS = 12
 MAX_RACES = 300
-REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS'}
+REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS', 'STANDARD_CAP'}
 DAY_FIELDS = {'schema', 'day', 'model_id', 'model_sha256', 'policy', 'input_commit', 'published_at', 'races'}
 RACE_FIELDS = {'race_id', 'cutoff_at', 'selected_at', 'source_at', 'starter_cars', 'tickets', 'reason'}
 CLOCK_FORMAT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
@@ -34,7 +34,7 @@ def _public_clock(value):
     return clock(value)
 
 
-def _row(row, day, published):
+def _row(row, day, published, *, market_policy=False):
     _need(type(row) is dict and set(row) == RACE_FIELDS, 'ROW')
     rid = row['race_id']
     _need(type(rid) is str and re.fullmatch(day.replace('-', '') + r'\d\d(?:0[1-9]|1[0-2])', rid),
@@ -50,7 +50,11 @@ def _row(row, day, published):
     _need(len(set(ordered)) == len(ordered) and all(set(ticket) <= set(cars) for ticket in ordered), 'TICKETS')
     reason = row['reason']
     _need(type(reason) is str and reason in REASONS, 'REASON')
-    if reason == 'ODDS_CAP':
+    if market_policy:
+        return
+    if reason == 'STANDARD_CAP':
+        _need(day >= '2026-12-01' and len(tickets) == 8, 'STANDARD_CAP')
+    elif reason == 'ODDS_CAP':
         _need(len(tickets) in (2, 4, 9), 'ODDS_CAP')
     elif reason == 'MAX_POINTS':
         n = len(cars)
@@ -104,6 +108,13 @@ def select(forecast, *, cutoff_at, source_at, selected_at, odds=None):
                tickets=[item['cars'] for item in ranked[:count]], reason=reason)
     _row(row, f['day'], selected)
     return row
+
+
+def standalone_points(selection, day):
+    """Keep the standalone public slate within its provisional limit from December 1."""
+    if day >= '2026-12-01' and len(selection['tickets']) > 8:
+        return dict(selection, tickets=selection['tickets'][:8], reason='STANDARD_CAP')
+    return selection
 
 
 def project_day(day, *, model_sha256, input_commit, published_at, races):

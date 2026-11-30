@@ -367,9 +367,17 @@ def main(argv=None):
                 callbacks['secondary_context_publisher']=_publish_secondary_context_projection
             if args.odds_handoff is not None:
                 def stage(root,note,entry):
-                    from scripts.keirin_publish_forecast_odds import stage_reference_handoff
+                    from scripts.keirin_publish_forecast_odds import retain_admitted_book, stage_reference_handoff
 
-                    return stage_reference_handoff(root,note,entry,args.odds_handoff)
+                    summary = stage_reference_handoff(root, note, entry, args.odds_handoff)
+                    if summary['staged_races']:
+                        try:
+                            summary['sealed_market'] = retain_admitted_book(
+                                args.repo, args.odds_handoff, run_id=os.environ['GITHUB_RUN_ID'],
+                                now=datetime.now(timezone.utc))
+                        except (_FAILURES + (ImportError,)):
+                            summary['sealed_market'] = {'state': 'HOLD_SEALED_MARKET_QUOTES'}
+                    return summary
                 callbacks['odds_stager']=stage
             result=cycle(args.repo,**callbacks)
             print(json.dumps(result,ensure_ascii=False,sort_keys=True))

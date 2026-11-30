@@ -28,7 +28,8 @@ def _checked_arm(arm, *, conditional=False):
                 arm['grade'] == GRADE and
                 ('coherence_grade' not in arm or arm['coherence_grade'] in stability.GRADES[1:]), 'DETAIL_ARM')
     tickets = arm['tickets']
-    public.need(public._tickets(tickets) or (conditional and tickets == []), 'DETAIL_TICKETS')
+    public.need(public._tickets(tickets, maximum=12 if not conditional else public.LIMIT) or
+                (conditional and tickets == []), 'DETAIL_TICKETS')
     public.need(type(arm['reasons']) is list and 1 <= len(arm['reasons']) <= 4 and
                 all(_display_text(text) for text in arm['reasons']), 'DETAIL_REASONS')
     scenarios = arm['scenarios']

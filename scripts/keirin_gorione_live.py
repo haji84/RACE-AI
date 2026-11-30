@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
+from race_ai import keirin_market_quote_archive as market_archive
 from race_ai import keirin_public_forecasts as public
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1 import back_auxiliary_prospective as comparison
@@ -56,13 +57,30 @@ def _race_forecasts(source, baseline, *, repo, model_cipher, private, client, no
     return gorione.checked_arms(baseline, forecasts)[gorione.MODEL]
 
 
+def _read_odds(repo, day, private, *, pinned=None):
+    """Read the admitted, owner-encrypted pre-race quotes at an exact Git SHA."""
+    store = public.PublicForecastGit(repo)
+    head = pinned or store.head()
+    if head is None:
+        return None, None
+    gorione.need(archive.COMMIT.fullmatch(head), 'ODDS_BOOK_COMMIT')
+    store.run(['fetch', '--no-tags', '--depth=1', store.remote, head])
+    return head, market_archive.read(store, head, day, private)
+
+
+def _market_choices(baseline, forecasts, frozen_at, book):
+    return [gorione.market_pair(forecasts[rid], baseline[rid], frozen_at, book) for rid in sorted(forecasts)]
+
+
 def freeze(source, baseline, headers, *, repo, model_cipher, private, key, client, destination, now, deadline):
     forecasts = _race_forecasts(source, baseline, repo=repo, model_cipher=model_cipher,
         private=private, client=client, now=now, deadline=deadline)
+    book_commit, book = _read_odds(repo, headers['day_jst'], private)
     frozen = now()
     gorione.need(frozen <= deadline, 'T15')
     headers = dict(headers, forecasts_frozen_at=frozen.isoformat())
     packet = dict(headers, arms={gorione.MODEL: forecasts},
+                  market=dict(book_commit=book_commit, rows=_market_choices(baseline, forecasts, frozen.isoformat(), book)),
                   safe_report={key: headers[key] for key in proof._COHORT_FIELDS})
     cipher = codec.seal_evidence(packet, key, headers['day_jst'], headers['forecasts_frozen_at'])
     gorione.need(now() <= deadline, 'T15')
@@ -76,11 +94,12 @@ def freeze(source, baseline, headers, *, repo, model_cipher, private, key, clien
                 provider_source_requests=0, state_writes=0, production_promoted=False)
 
 
-def publish_rows(repo, day, source_pin, forecasts, frozen_at, now, *, baseline, baseline_frozen_at):
-    rows = [gorione.select_pair(forecast, baseline[rid], frozen_at, baseline_frozen_at)
-            for rid, forecast in forecasts.items()]
+def publish_rows(repo, day, source_pin, forecasts, frozen_at, now, *, baseline, baseline_frozen_at, market=None):
+    rows = market['rows'] if market is not None else [
+        gorione.select_pair(forecast, baseline[rid], frozen_at, baseline_frozen_at) for rid, forecast in forecasts.items()]
     gorione.need(all(now() < clock(row['cutoff_at']) for row in rows), 'PUBLICATION_CUTOFF')
-    packet = gorione.project_day(day, source_pin, now().isoformat(), rows)
+    policy = gorione.ODDS_POLICY if market is not None else gorione.POLICY
+    packet = gorione.project_day(day, source_pin, now().isoformat(), rows, policy=policy)
     return public._append_candidates(repo, packet, gorione.MODEL, gorione.checked, 'GORIONE_PUBLIC', None)
 
 
@@ -107,14 +126,36 @@ def retain(repo, day, packet, *, key, private, observed_at, result_pin=None):
     raise ValueError('GORIONE_RETENTION_CONCURRENT_WRITE')
 
 
+def _score_offered(rows, outcomes):
+    verified = {row['race_id']: row['top3'] for row in outcomes if row['result_status'] == 'VERIFIED_NORMAL'}
+    scores = {arm: {market: dict(scored=0, hits=0, quoted=0) for market in ('trifecta', 'exacta')}
+              for arm in gorione.ARM_PINS}
+    for row in rows:
+        official = verified.get(row['race_id'])
+        if official is None:
+            continue
+        for arm, offer in ((gorione.MODEL, row), ('frozen_dt_r1', row['dt_r1'])):
+            for market, key, target in (('trifecta', 'tickets', official), ('exacta', 'exacta_top2', official[:2])):
+                bucket = scores[arm][market]
+                bucket['scored'] += 1
+                bucket['hits'] += int(target in offer[key])
+                bucket['quoted'] += int(market == 'trifecta' and offer.get('odds') is not None)
+    return scores
+
+
 def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, private, key, client,
              producer, readback, publish, now, earliest, deadline, baseline_frozen_at):
     scope = {k: v for k, v in headers.items() if k not in proof._BASE_FIELDS}
-    doc, lineage = proof._restore_trial(client, producer, private, gorione, now, scope=scope, saved_state=SAVED)
+    doc, lineage = proof._restore_trial(client, producer, private, gorione, now, scope=scope,
+                                        saved_state=SAVED, optional_fields=('market',))
     gorione.need(all(doc[key] == headers[key] for key in proof._BASE_FIELDS) and
                  set(doc['arms']) == {gorione.MODEL}, 'SEALED_SOURCE_BINDING')
     arms = gorione.checked_arms(baseline, doc['arms'][gorione.MODEL])
     forecasts, frozen_at = arms[gorione.MODEL], doc['forecasts_frozen_at']
+    market = doc.get('market')
+    if market is not None:
+        gorione.need(type(market) is dict and set(market) == {'book_commit', 'rows'}, 'MARKET_EVIDENCE')
+        gorione.project_day(current.day, source.head, frozen_at, market['rows'], policy=gorione.ODDS_POLICY)
     gorione.need(clock(frozen_at) <= clock(lineage['server_witness_at']) <= deadline and all(
         clock(lineage['producer_started_at']) <= clock(item['prediction_at']) <= clock(frozen_at)
         for item in forecasts.values()), 'PRODUCER_SERVER_T15')
@@ -125,6 +166,10 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
     if readback is None:
         replay = _race_forecasts(source, baseline, repo=repo, model_cipher=model_cipher, private=private,
             client=client, now=now, deadline=deadline, saved=forecasts)
+        if market is not None:
+            book_pin = market['book_commit']
+            book = _read_odds(repo, current.day, private, pinned=book_pin)[1] if book_pin is not None else None
+            gorione.need(market['rows'] == _market_choices(baseline, replay, frozen_at, book), 'INDEPENDENT_MARKET_REPLAY')
         observed = now()
         gorione.need(digest(replay) == digest(forecasts) and observed <= deadline, 'INDEPENDENT_REPLAY_OR_T15')
         return dict(safe, state=READY, readback_verified_at=observed.isoformat(), target_result_reads=0,
@@ -135,7 +180,7 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
         retained = retain(repo, current.day, dict(doc, arms=arms, baseline_frozen_at=baseline_frozen_at, **witness),
                           key=key, private=private, observed_at=witness['independent_readback_completed_at'])
         published = publish_rows(repo, current.day, source.head, forecasts, frozen_at, now,
-                                 baseline=arms['frozen_dt_r1'], baseline_frozen_at=baseline_frozen_at)
+                                 baseline=arms['frozen_dt_r1'], baseline_frozen_at=baseline_frozen_at, market=market)
         return {**safe, **witness, **published, 'state_writes': int(published['state'] == 'GORIONE_PUBLIC_UPDATED'),
                 'target_result_reads': 0, 'original_archive_commit': retained}
     gorione.need(earliest <= now(), 'SCORE_BEFORE_FIRST_CUTOFF')
@@ -143,6 +188,8 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
     outcomes = [settlement._result_row(current, rid, private, source.index['originals'].get(rid), now())
                 for rid in races]
     metrics = comparison.score(arms, outcomes, pins=gorione.ARM_PINS, separate_input_clock=True)
+    if market is not None:
+        metrics['offered'] = _score_offered(market['rows'], outcomes)
     revisions = {rid: current.index['results'].get(rid, []) for rid in races}
     revision_pin = digest(revisions)
     score = dict(headers, **witness, metrics=metrics, result_revisions=revisions, result_revision_sha256=revision_pin,

@@ -8,6 +8,7 @@ from math import fsum
 import re
 import stat
 
+from race_ai import keirin_offer_points as offers
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES, decrypt_evidence
 from . import back_auxiliary_prospective as comparison
 from . import public_shortlists as shortlist
@@ -25,6 +26,7 @@ MODEL_SCHEMA = 'RACE_AI_KEIRIN_GORIONE_FIT_V1'
 FIRST_DAY = '2026-12-01'
 SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_GORIONE_V1'
 POLICY = 'gorione-public-ranked-mass-v1'
+ODDS_POLICY = 'gorione-public-odds-capped-v2'
 MARGIN = timedelta(minutes=15)
 ARM_PINS = {'frozen_dt_r1': shortlist.MODEL_SHA, MODEL: MODEL_SHA}
 
@@ -113,8 +115,32 @@ def select_pair(forecast, baseline, frozen_at, baseline_frozen_at):
     return row
 
 
-def _exactas(tickets, roster):
-    need(type(tickets) is list and len(tickets) == 2, 'PUBLIC_EXACTAS')
+def _market_choices(forecast, prices):
+    ranked = forecast['trifectas']
+    orders = [item['cars'] for item in ranked]
+    anchor = offers.anchor_quote(orders, prices)
+    cap = min(offers.maximum(anchor), len(ranked))
+    count = next((n for n in range(1, cap + 1)
+                  if fsum(item['probability'] for item in ranked[:n]) >= shortlist.COVERAGE_TARGET), None)
+    tickets = orders[:count or cap]
+    odds = offers.selected_prices(prices, tickets)
+    exactas = forecast['exactas']
+    exacta_count = 1 if exactas[0]['probability'] >= shortlist.COVERAGE_TARGET else 2
+    return dict(tickets=tickets, exacta_top2=[item['cars'] for item in exactas[:exacta_count]], odds=odds,
+                reason='COVERAGE_REACHED' if count is not None else 'ODDS_CAP' if anchor is not None else 'MAX_POINTS')
+
+
+def market_pair(forecast, baseline, frozen_at, book):
+    """Apply the same cutoff-time book and point rules to both trained arms."""
+    row = select_pair(forecast, baseline, frozen_at, frozen_at)
+    prices = offers.fresh_prices(book, row['race_id'], clock(frozen_at), row['starter_cars'])
+    row.update(_market_choices(validate_forecast(forecast), prices))
+    row['dt_r1'].update(_market_choices(validate_forecast(baseline), prices))
+    return row
+
+
+def _exactas(tickets, roster, *, revised):
+    need(type(tickets) is list and len(tickets) in ((1, 2) if revised else (2,)), 'PUBLIC_EXACTAS')
     pairs = {checked_cars(ticket, 2) for ticket in tickets}
     need(len(pairs) == len(tickets) and all(set(pair) <= set(roster) for pair in pairs), 'PUBLIC_EXACTAS')
 
@@ -122,31 +148,36 @@ def _exactas(tickets, roster):
 def checked(packet):
     need(type(packet) is dict and set(packet) == shortlist.DAY_FIELDS and
          packet['schema'] == SCHEMA and packet['model_id'] == MODEL and packet['model_sha256'] == MODEL_SHA and
-         packet['policy'] == POLICY and type(packet['input_commit']) is str and
+         packet['policy'] in (POLICY, ODDS_POLICY) and type(packet['input_commit']) is str and
          re.fullmatch(r'[0-9a-f]{40}', packet['input_commit']), 'PUBLIC_PACKET')
     day = checked_day(packet['day']).isoformat()
     published = shortlist._public_clock(packet['published_at'])
     rows = packet['races']
+    revised = packet['policy'] == ODDS_POLICY
+    extra = {'odds'} if revised else set()
     need(day >= FIRST_DAY and type(rows) is list and 0 < len(rows) <= shortlist.MAX_RACES, 'PUBLIC_DAY_OR_COUNT')
     for row in rows:
-        need(type(row) is dict and set(row) == shortlist.RACE_FIELDS | {'exacta_top2', 'dt_r1'}, 'PUBLIC_ROW')
+        need(type(row) is dict and set(row) == shortlist.RACE_FIELDS | {'exacta_top2', 'dt_r1'} | extra, 'PUBLIC_ROW')
         selection = {key: row[key] for key in shortlist.RACE_FIELDS}
-        shortlist._row(selection, day, published)
-        need(row['reason'] != 'ODDS_CAP' and
+        shortlist._row(selection, day, published, market_policy=revised)
+        need((revised or row['reason'] != 'ODDS_CAP') and
              clock(row['selected_at']) <= clock(row['cutoff_at']) - MARGIN, 'PUBLIC_SELECTION')
-        _exactas(row['exacta_top2'], row['starter_cars'])
+        _exactas(row['exacta_top2'], row['starter_cars'], revised=revised)
         control = row['dt_r1']
-        need(type(control) is dict and set(control) == {'model_sha256', 'selected_at', 'tickets', 'exacta_top2', 'reason'} and
+        need(type(control) is dict and set(control) == {'model_sha256', 'selected_at', 'tickets', 'exacta_top2', 'reason'} | extra and
              control['model_sha256'] == shortlist.MODEL_SHA and
              clock(control['selected_at']) <= clock(row['selected_at']), 'PUBLIC_PAIR_BINDING')
         shortlist._row(dict(selection, **{key: control[key] for key in ('selected_at', 'tickets', 'reason')}),
-                       day, published)
-        _exactas(control['exacta_top2'], row['starter_cars'])
+                       day, published, market_policy=revised)
+        _exactas(control['exacta_top2'], row['starter_cars'], revised=revised)
+        if revised:
+            offers.validate_prices(row['odds'], row['tickets'], clock(row['selected_at']))
+            offers.validate_prices(control['odds'], control['tickets'], clock(control['selected_at']))
     need(len({row['race_id'] for row in rows}) == len(rows), 'PUBLIC_DUPLICATES')
     return packet
 
 
-def project_day(day, input_commit, published_at, rows):
+def project_day(day, input_commit, published_at, rows, *, policy=POLICY):
     return checked(dict(schema=SCHEMA, day=day, model_id=MODEL, model_sha256=MODEL_SHA,
-                        policy=POLICY, input_commit=input_commit, published_at=published_at,
+                        policy=policy, input_commit=input_commit, published_at=published_at,
                         races=sorted(rows, key=lambda row: row['race_id'])))

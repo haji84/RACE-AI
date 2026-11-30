@@ -1,5 +1,5 @@
 """Publish the public A/B shortlist without exporting an owner forecast original."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
 from math import isfinite
@@ -10,6 +10,7 @@ from . import keirin_confidence as confidence
 from . import keirin_nationwide_auto_generator as model
 from . import keirin_nationwide_forecast_view as official
 from . import keirin_note_feed as feed
+from . import keirin_offer_points as offers
 from .keirin_nationwide_auto_generator import when
 from .keirin_note_view import MAX_FILE, SCHEMA as NOTE_SCHEMA, _pairs, canonical
 
@@ -19,10 +20,11 @@ RESEARCH_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_RESULT_UNREAD_AB_V1'
 REF = 'state/keirin-public-forecasts'
 RIDER_ARCHIVE_PATH = 'rider-history/archive.json'
 RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
-PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1)/'
+PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
-                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json)')
-LIMIT = 8
+                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
+                  r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json)')
+LIMIT = offers.STANDARD_CAP
 MAX_BYTES = 512 * 1024
 
 
@@ -31,8 +33,8 @@ def need(ok, code):
         raise ValueError('KEIRIN_PUBLIC_' + code)
 
 
-def _tickets(values):
-    return (type(values) is list and 1 <= len(values) <= LIMIT and all(
+def _tickets(values, maximum=LIMIT):
+    return (type(values) is list and 1 <= len(values) <= maximum and all(
         type(ticket) is list and len(ticket) == 3 and
         all(type(car) is int and 1 <= car <= 9 for car in ticket) and len(set(ticket)) == 3
         for ticket in values) and len({tuple(ticket) for ticket in values}) == len(values))
@@ -49,7 +51,8 @@ def checked(body):
     need(type(races) is list and 1 <= len(races) <= official.MAX_RACES, 'RACES')
     seen = set()
     for row in races:
-        need(type(row) is dict and set(row) == {'race_id','cutoff_at','status','saved_at','a','b'}, 'ROW')
+        fields = {'race_id', 'cutoff_at', 'status', 'saved_at', 'a', 'b'}
+        need(type(row) is dict and set(row) in (fields, fields | {'market'}), 'ROW')
         rid = row['race_id']
         need(type(rid) is str and re.fullmatch(day.replace('-','') + r'[0-9]{4}', rid) and
              1 <= int(rid[-2:]) <= 12 and rid not in seen, 'RACE_ID')
@@ -57,28 +60,64 @@ def checked(body):
         cutoff = when(row['cutoff_at']) if row['cutoff_at'] is not None else None
         if row['status'] == 'saved':
             saved = when(row['saved_at'])
+            market = row.get('market')
+            maximum = LIMIT if market is None else offers.HIGH_DIVIDEND_CAP
             need(cutoff is not None and saved < cutoff and saved <= posted and
-                 _tickets(row['a']) and _tickets(row['b']), 'SAVED_RACE')
+                 _tickets(row['a'], maximum) and _tickets(row['b'], maximum), 'SAVED_RACE')
+            if 'market' in row:
+                need(type(market) is dict and set(market) == {'a', 'b'} and any(market.values()), 'MARKET_PROVENANCE')
+                for arm in ('a', 'b'):
+                    offers.validate_prices(market[arm], row[arm], saved)
         else:
             need(row['status'] == 'pending' and row['saved_at'] is None and
-                 row['a'] == row['b'] == [], 'PENDING_RACE')
+                 row['a'] == row['b'] == [] and 'market' not in row, 'PENDING_RACE')
     return body
 
 
-def project(doc, *, published_at):
+def same_original(row, source):
+    original = source['original']
+    if original is None or row['status'] != 'saved':
+        return False
+    same_clock = (when(original['baseline_sealed_at']) <= when(row['saved_at']) if 'market' in row else
+                  row['saved_at'] == original['baseline_sealed_at'])
+    return row['cutoff_at'] == source['cutoff_at'] and same_clock and all(
+        row[arm] == original['baseline'][arm.upper()]['ranked_tickets'][:len(row[arm])] for arm in ('a', 'b'))
+
+
+def project(doc, *, published_at, odds_book=None, retained=None):
     """Select only approved display fields from the full, independently admitted day."""
     official.checked_day(doc)
     need(doc['registry_available'] and doc['races'], 'REGISTERED_DAY_REQUIRED')
     need(isinstance(published_at, datetime) and published_at.utcoffset() is not None, 'PUBLICATION_CLOCK')
+    locked = {row['race_id']: row for row in (retained or {}).get('races', []) if row['status'] == 'saved'}
     races = []
     for row in sorted(doc['races'], key=lambda r:r['race_id']):
         original = row['original']
         saved = original is not None
         baseline = original['baseline'] if saved else None
-        races.append(dict(race_id=row['race_id'], cutoff_at=row['cutoff_at'],
+        projection = dict(race_id=row['race_id'], cutoff_at=row['cutoff_at'],
             status='saved' if saved else 'pending', saved_at=original['baseline_sealed_at'] if saved else None,
             a=[ticket.copy() for ticket in baseline['A']['ranked_tickets'][:LIMIT]] if saved else [],
-            b=[ticket.copy() for ticket in baseline['B']['ranked_tickets'][:LIMIT]] if saved else []))
+            b=[ticket.copy() for ticket in baseline['B']['ranked_tickets'][:LIMIT]] if saved else [])
+        if saved and row['race_id'] in locked:
+            prior = locked[row['race_id']]
+            need(same_original(prior, row), 'SAVED_PUBLIC_FORECAST_CHANGED')
+            projection = prior
+        elif saved and published_at <= when(row['cutoff_at']) - timedelta(minutes=15):
+            cars = [rider['car'] for rider in original['facts']['riders']]
+            prices = offers.fresh_prices(odds_book, row['race_id'], published_at, cars)
+            market = {}
+            for arm in ('a', 'b'):
+                ranked = baseline[arm.upper()]['ranked_tickets']
+                cap = offers.maximum(offers.anchor_quote(ranked, prices))
+                if arm == 'a' and baseline['B']['ranked_tickets'] == ranked[:1]:
+                    cap = 1
+                projection[arm] = [ticket.copy() for ticket in ranked[:cap]]
+                market[arm] = offers.selected_prices(prices, projection[arm])
+            if any(market.values()):
+                projection['market'] = market
+                projection['saved_at'] = published_at.isoformat()
+        races.append(projection)
     return checked(dict(schema=SCHEMA, day=doc['day_jst'], published_at=published_at.isoformat(), races=races))
 
 
@@ -90,6 +129,19 @@ def _finite_float(text):
 
 def _json(raw):
     return json.loads(raw, object_pairs_hook=_pairs, parse_float=_finite_float, parse_constant=_finite_float)
+
+
+def market_inputs(store, day, *, owner_private):
+    """Read both the immutable displayed offers and the current admitted quote book at one Git SHA."""
+    from . import keirin_market_quote_archive as market_archive
+
+    head = store.head()
+    if head is None:
+        return None, None
+    store.fetch(head)
+    raw = store.read_previous(head, f'forecasts/{day}.json')
+    retained = checked(_json(raw)) if raw is not None else None
+    return retained, market_archive.read(store, head, day, owner_private)
 
 
 def checked_reference(body):
@@ -226,7 +278,7 @@ class PublicForecastGit(feed.NoteFeedGit):
             return None
         need(entry == b'100644\n', 'BLOB_MODE')
         size = int(self.run(['cat-file','-s',head+':'+path]))
-        limit = 8 * 1024 * 1024 if path.startswith(('rider-conditions/', 'rider-condition-archive/')) else MAX_BYTES
+        limit = 8 * 1024 * 1024 if path.startswith(('rider-conditions/', 'rider-condition-archive/', 'market-odds/')) else MAX_BYTES
         if path == RIDER_ARCHIVE_PATH:
             limit = RIDER_ARCHIVE_MAX
         need(0 < size <= limit, 'BLOB_SIZE')

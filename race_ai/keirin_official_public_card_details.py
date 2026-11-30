@@ -50,6 +50,10 @@ def project(doc, shortlist, *, published_at):
     by_race = {row['race_id']: row for row in shortlist['races']}
     matches = {row['race_id']: row for row in expected['races'] if row['status'] == 'saved' and
                by_race.get(row['race_id']) == row}
+    for source in doc['races']:
+        selected = by_race.get(source['race_id'])
+        if selected is not None and 'market' in selected and public.same_original(selected, source):
+            matches[source['race_id']] = selected
     rows = []
     for row in doc['races']:
         rid = row['race_id']
