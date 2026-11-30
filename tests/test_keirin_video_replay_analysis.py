@@ -434,6 +434,31 @@ class ReplayAnalysisTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'digest mismatch'):
             collect_review_requests([], inbox, ('2024-01-01', '2025-12-31'))
 
+    def test_movement_packets_extend_known_positions_without_admitting_future_rows(self):
+        from scripts.keirin_dt_r1_race_history_study import MOVEMENT_INPUT_SCHEMA, indexed_movement_reviews
+
+        inbox = self.root / 'movements'
+        inbox.mkdir(mode=0o700)
+        scope = ('2024-01-01', '2025-12-31')
+
+        def store(*races):
+            raw = json.dumps(dict(schema=MOVEMENT_INPUT_SCHEMA, races=races)).encode()
+            pin = sha256(raw).hexdigest()
+            (inbox / f'{pin}.json').write_bytes(raw)
+            return pin
+
+        known = dict(race_id='202401017301', day='2024-01-01', sources=[dict(url=URL, sha256='a' * 64)],
+                     registrations={'1': '014550'}, positions={'FINAL_BACK': {'1': 1}}, contacts=[], responses=[])
+        first = store(known, dict(known, race_id='202601017301', day='2026-01-01'))
+        second = store(dict(known, positions={'FOURTH_CORNER': {'1': 3}}))
+        rows, pins = indexed_movement_reviews(inbox, scope)
+        self.assertEqual(set(rows), {known['race_id']})
+        self.assertEqual(set(pins), {first, second})
+        self.assertEqual(rows[known['race_id']]['positions'], {'FINAL_BACK': {'1': 1}, 'FOURTH_CORNER': {'1': 3}})
+        store(dict(known, positions={'FINAL_BACK': {'1': 2}}))
+        with self.assertRaisesRegex(ValueError, 'conflicting'):
+            indexed_movement_reviews(inbox, scope)
+
     def test_scheduled_training_cannot_drop_a_previous_review_or_refit_unchanged_inputs(self):
         from scripts.keirin_dt_r1_race_history_study import new_training_reviews
 

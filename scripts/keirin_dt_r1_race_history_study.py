@@ -12,13 +12,15 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
+import re
 import tempfile
 from time import monotonic
+from urllib.parse import urlsplit
 
 import numpy as np
 
 from race_ai.keirin_note_view import _private_root
-from scripts.keirin_race_history_analysis import RiderLeadOutcomes, analyze_race
+from scripts.keirin_race_history_analysis import MOVEMENT_FEATURES, RiderLeadOutcomes, RiderMovementHistory, analyze_race
 from scripts.keirin_video_checkpoint_study import checked_json, is_digest, review_url
 from scripts.keirin_video_replay_analysis import SCHEMA as REPLAY_SCHEMA
 from scripts.keirin_video_sources import load_source_approval, target
@@ -31,6 +33,9 @@ METHOD = {0: '逃', 1: '捲', 2: '差', 3: 'マ'}
 REFRESH_FILES = ('dt-r1-replay-model.private.json', 'same-race-projections.private.jsonl', 'forecast-freeze.json',
                  'paired-previous-replay/same-race-projections.private.jsonl',
                  'paired-previous-replay/forecast-freeze.json')
+MOVEMENT_INPUT_SCHEMA = 'KEIRIN_REVIEWED_MOVEMENT_INPUT_V1'
+MOVEMENT_SOURCE_HOSTS = {'keirin.jp', 'www.keirin.jp', 'keirin.kdreams.jp', 'keirin.netkeiba.com',
+                         'www.winticket.jp'}
 
 
 def review_corners(base, facts, pins):
@@ -198,11 +203,53 @@ def indexed_reports(path, pin):
     return keyed
 
 
-def extended_history(base, facts, corners, reports, stream):
+def indexed_movement_reviews(directory, fit_period):
+    """Join independently checked, immutable movement packets by archive race."""
+    indexed, pins = {}, []
+    first, last = fit_period
+
+    def merge(target, updates):
+        for key, value in updates.items():
+            if target.setdefault(key, value) != value:
+                raise ValueError('reviewed movement input has conflicting registrations or positions')
+
+    for path, pin in collect_review_requests((), directory):
+        packet = checked_json(path, pin)
+        if packet.get('schema') != MOVEMENT_INPUT_SCHEMA or not isinstance(packet.get('races'), list):
+            raise ValueError('reviewed movement input schema mismatch')
+        contributes = False
+        for row in packet['races']:
+            race, day = row['race_id'], row['day']
+            if not re.fullmatch(r'[0-9]{12}', race) or date.fromisoformat(day).strftime('%Y%m%d') != race[:8]:
+                raise ValueError('reviewed movement race and date do not match')
+            if not first <= day <= last:
+                continue
+            if not row['sources']:
+                raise ValueError('reviewed movement requires pinned source evidence')
+            for source in row['sources']:
+                ref = urlsplit(source['url'])
+                if (ref.scheme != 'https' or ref.netloc not in MOVEMENT_SOURCE_HOSTS or
+                        not ref.path or ref.fragment or not is_digest(source['sha256'])):
+                    raise ValueError('reviewed movement source is not a pinned race publication')
+            target = indexed.setdefault(race, dict(race_id=race, day=day, registrations={}, positions={},
+                                                   contacts=[], responses=[]))
+            merge(target['registrations'], row['registrations'])
+            for phase, positions in row['positions'].items():
+                merge(target['positions'].setdefault(phase, {}), positions)
+            for episodes in ('contacts', 'responses'):
+                target[episodes].extend(row[episodes])
+            contributes = True
+        if contributes:
+            pins.append(pin)
+    return indexed, tuple(pins)
+
+
+def extended_history(base, facts, corners, reports, stream, movement_reviews=None):
     class Extended(base.ReplayHistory):
         def __init__(self):
             super().__init__(facts)
             self.leads = RiderLeadOutcomes()
+            self.movement = RiderMovementHistory() if movement_reviews is not None else None
             self.counts = Counter()
             self.by_year = {}
             self.seen = set()
@@ -211,16 +258,23 @@ def extended_history(base, facts, corners, reports, stream):
             prior, support = super().transform(row)
             extra = np.asarray([self.leads.features(row['day'], rider.get('line_relationship_identity'))
                                 for rider in row['riders']], dtype=float).reshape((-1, len(LEAD_FEATURES)))
+            names, arrays = LEAD_FEATURES, [prior['features'], extra]
+            version = '+earlier-recorded-lead-outcomes-v1'
+            if self.movement is not None:
+                names += MOVEMENT_FEATURES
+                arrays.append(np.asarray(self.movement.features(row), dtype=float))
+                version += '+reviewed-rider-movements-v1'
             result = base._bind_feature_input(dict(
-                prior, features=np.column_stack((prior['features'], extra)),
-                feature_names=tuple(prior['feature_names']) + LEAD_FEATURES,
-                feature_version=prior['feature_version'] + '+earlier-recorded-lead-outcomes-v1',
+                prior, features=np.column_stack(arrays), feature_names=tuple(prior['feature_names']) + names,
+                feature_version=prior['feature_version'] + version,
             ))
             return result, max(support, int(np.count_nonzero(np.any(extra, axis=1))))
 
         def update_day(self, day, raw_cards, prepared, results):
             super().update_day(day, raw_cards, prepared, results)
             observations = []
+            movement_accounts = []
+            observe_movement = self.movement is not None and base.FIT_BOUNDS[0] <= day <= base.FIT_BOUNDS[1]
             counts = self.by_year.setdefault(day[:4], Counter())
             for raw, card, result in zip(raw_cards, prepared, results, strict=True):
                 race = card['race_id']
@@ -235,7 +289,7 @@ def extended_history(base, facts, corners, reports, stream):
                 video = self.states.get(race) == 'accepted'
                 refs = {}
                 for car, (name, area) in people.items():
-                    possible = self.directory.get((name, area), set())
+                    possible = self.directory.get((base.normalized(name), base.normalized(area)), set())
                     if len(possible) == 1:
                         refs[car] = next(iter(possible))
                 repeated = Counter(refs.values())
@@ -283,11 +337,15 @@ def extended_history(base, facts, corners, reports, stream):
                 counts['full_order_conflict'] += analysis['checkpoints']['GOAL']['state'] == 'conflicting'
                 analysis['recorded_result_source_sha256'] = numeric.get('source_sha256')
                 base.output_line(stream, analysis)
+                if observe_movement:
+                    movement_accounts.append((analysis, ids, movement_reviews.get(race)))
                 if (len(analysis['winners']) == 1 and analysis['result_state'] != 'cancelled'
                         and analysis['checkpoints']['GOAL']['state'] != 'conflicting'):
                     observations.append((ids.get(b_car), ids.get(corners[race][0]) if video else None,
                                          ids.get(analysis['winners'][0])))
             self.leads.update_day(day, observations)
+            if observe_movement:
+                self.movement.update_day(day, movement_accounts)
             self.counts[day[:4]] += len(raw_cards)
 
     return Extended()
@@ -301,6 +359,9 @@ def run_existing_fit(base, replay, required_reviews=()):
     models = base.fit(context, replay)
     if required_reviews and not any(replay.states.get(race) == 'accepted' for race in required_reviews):
         raise ValueError('no newly reviewed replay matched the archived training roster')
+    if replay.movement is not None and not any(part['admitted_movement_races']
+                                               for part in replay.movement.counts.values()):
+        raise ValueError('no reviewed movement matched the archived training roster')
     return base.freeze(context, replay, models)
 
 
@@ -368,6 +429,7 @@ def main(argv=None):
     parser.add_argument('--winticket-approval', type=Path)
     parser.add_argument('--reviewed-winticket-replay', nargs=2, action='append', metavar=('PATH', 'SHA256'))
     parser.add_argument('--reviewed-winticket-dir', type=Path, help='private inbox of independently reviewed SHA-256.json files')
+    parser.add_argument('--reviewed-movement-dir', type=Path, help='private inbox of reviewed race movements in SHA-256.json files')
     parser.add_argument('--ledger-only', action='store_true', help='export accounts without refitting model weights')
     args = parser.parse_args(argv)
     if (args.reviewed_winticket_replay or args.reviewed_winticket_dir) and not (args.winticket_state and args.winticket_approval):
@@ -383,6 +445,7 @@ def main(argv=None):
     started = monotonic()
     facts, pins = base.load_facts()
     corners = review_corners(base, facts, pins)
+    movement_reviews, movement_pins = indexed_movement_reviews(args.reviewed_movement_dir, base.FIT_BOUNDS)
     requests = collect_review_requests(args.reviewed_winticket_replay or (), args.reviewed_winticket_dir,
                                        base.FIT_BOUNDS if args.refresh_root else None)
     reviews = set()
@@ -399,10 +462,15 @@ def main(argv=None):
     if args.refresh_root:
         previous_receipt = base.data(comparison / 'race-history-study-receipt.json')
         new_reviews = new_training_reviews(pins, previous_receipt['reviewed_fact_sha256s'])
-        if not new_reviews:
+        previous_movement = set(previous_receipt.get('reviewed_movement_sha256s', ()))
+        if not previous_movement <= set(movement_pins):
+            raise ValueError('training refresh cannot drop a verified movement packet')
+        new_movement = bool(set(movement_pins) - previous_movement)
+        if not new_reviews and not new_movement:
             print('RACE_HISTORY_STUDY {"status":"NO_NEW_VERIFIED_TRAINING_REPLAY"}', flush=True)
             return
-        required_reviews = tuple(name.removeprefix('winticket-review-').replace('-', '') for name in new_reviews)
+        if not new_movement:
+            required_reviews = tuple(name.removeprefix('winticket-review-').replace('-', '') for name in new_reviews)
         old_model = base.data(comparison / 'fit-readback.json')
         old_forecasts = base.data(comparison / 'forecast-freeze.json')['sha256']
         if (base.file_sha(comparison / 'dt-r1-replay-model.private.json') != old_model['candidate_model_file_sha256']
@@ -410,11 +478,13 @@ def main(argv=None):
             raise ValueError('frozen reference research model or forecasts changed')
         outcome_directory, label, _ = base.WINDOWS[-1]
         outcome_pin = base.file_sha(outcome_directory / f'outcomes-2026-{label}.jsonl')
-        manifest = dict(reviewed=pins, calendar_sha256=calendar_pin, reports_sha256=args.technical_reports_sha256,
+        manifest = dict(reviewed=pins, reviewed_movement_sha256s=movement_pins,
+                        calendar_sha256=calendar_pin, reports_sha256=args.technical_reports_sha256,
                         previous_model=old_model['candidate_model'], previous_forecasts=old_forecasts,
                         outcomes_sha256=outcome_pin,
                         fitter=base.file_sha(args.previous_study / 'replay_feature_fit.py'),
-                        integration_sha256=base.file_sha(Path(__file__)))
+                        integration_sha256=base.file_sha(Path(__file__)),
+                        observation_sha256=base.file_sha(Path(__file__).with_name('keirin_race_history_analysis.py')))
         work = reserve_refresh(args.refresh_root, manifest, outcome_pin)
 
     scope = _calendar(calendar, date(2024, 1, 1), date(2026, 11, 28))
@@ -430,7 +500,8 @@ def main(argv=None):
             temporary = Path(raw_out.name)
         try:
             with gzip.open(temporary, 'wt', encoding='utf-8', compresslevel=3) as stream:
-                replay = extended_history(base, facts, corners, reports, stream)
+                replay = extended_history(base, facts, corners, reports, stream,
+                                          movement_reviews if movement_pins else None)
                 if args.ledger_only:
                     export_existing_history(base, replay)
                 else:
@@ -472,6 +543,9 @@ def main(argv=None):
             if not args.ledger_only:
                 available = sum(key[:4] in ('2024', '2025') and replay.states.get(key) == 'accepted' for key in reviews)
                 finished['fit']['direct_winticket_fact_races'] += available
+        if movement_pins:
+            finished.update(reviewed_movement_sha256s=movement_pins, movement_feature_names=MOVEMENT_FEATURES,
+                            movement_counts_by_year=replay.movement.counts)
         if refresh_pin:
             finished.update(refresh_manifest_sha256=refresh_pin, study_files_sha256=study_file_hashes(base.TRIAL))
         base.write_private_json(base.TRIAL / 'race-history-study-receipt.json', finished)

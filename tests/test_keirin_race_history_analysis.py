@@ -63,3 +63,84 @@ class RaceHistoryAnalysisTest(unittest.TestCase):
         self.assertLess(history.features('2024-01-02', 'rider-a')[0], 0)
         self.assertGreater(history.features('2024-01-02', 'rider-b')[1], 0)
         self.assertEqual(history.features('2024-01-02', 'unseen'), (0.0, 0.0))
+
+    def test_reviewed_actions_positions_and_line_roles_reach_later_forecast_features(self):
+        from scripts.keirin_race_history_analysis import MOVEMENT_FEATURES, RiderMovementHistory
+
+        registrations = {car: f'{car:06d}' for car in self.names}
+        current = dict(self.card, line_groups=[[5, 1, 3], [2, 4]])
+        account = analyze_race(current, self.result, self.names, registered=registrations, recorded_b=5,
+                               report=dict(race_id=current['race_id'], day=current['day'], source_url='official',
+                                           source_sha256='b' * 64,
+                                           events=[dict(car=5, kind='KAMASHI', phase='BELL'),
+                                                   dict(car=2, kind='TSUPPARI', phase=None)]))
+        review = dict(race_id=current['race_id'], day=current['day'],
+                      registrations={str(car): reg for car, reg in registrations.items()},
+                      positions={'INITIAL': {'5': 1, '1': 2}, 'BELL': {'5': 1, '1': 3},
+                                 'FINAL_BACK': {'5': 1, '1': 2}},
+                      contacts=[dict(car=1, target=5, outcome='held', phase='FINAL_BACK'),
+                                dict(car=3, target=1, outcome='lost', phase='BELL')],
+                      responses=[dict(car=5, opponent=2, trigger='OSAE', outcome='resisted', phase='BELL')])
+        history = RiderMovementHistory()
+        history.update_day(current['day'], [(account, registrations, review)])
+        next_day = dict(current, day='2024-01-02')
+        with self.assertRaisesRegex(ValueError, 'earlier'):
+            history.features(dict(current, riders=[dict(car=n, line_relationship_identity=reg)
+                                                  for n, reg in registrations.items()]))
+        def forecast(card):
+            rows = [dict(car=n, line_relationship_identity=reg) for n, reg in registrations.items()]
+            return {row['car']: dict(zip(MOVEMENT_FEATURES, features, strict=True))
+                    for row, features in zip(rows, history.features(dict(card, riders=rows)), strict=True)}
+
+        result = forecast(next_day)
+        self.assertGreater(result[5]['motion_documented_kamashi'], 0)
+        self.assertGreater(result[2]['motion_documented_tsuppari'], 0)
+        self.assertEqual(result[2]['motion_tsuppari_timing_support'], 0)
+        self.assertGreater(result[1]['motion_follow_predecessor'], 0)
+        self.assertLess(result[3]['motion_follow_predecessor'], 0)
+        self.assertGreater(result[3]['motion_follow_lost_phase_support'], 0)
+        self.assertGreater(result[5]['motion_response_rival_retained'], 0)
+        self.assertGreater(result[5]['motion_response_to_osae'], 0)
+        self.assertEqual(result[5]['motion_response_to_makuri_support'], 0)
+        self.assertLess(result[1]['motion_bell_position_change'], 0)
+        self.assertEqual(result[1]['motion_final_home_position_support'], 0)
+        self.assertEqual(result[1]['motion_documented_action_support'], 0)
+        self.assertEqual(forecast(dict(next_day, line_groups=[[2, 1], [5, 3], [4]]))
+                         [1]['motion_follow_predecessor_support'], 0)
+        self.assertEqual(history.counts['2024']['following_role_3_lost'], 1)
+        self.assertEqual(history.counts['2024']['full_six_phase_races'], 0)
+
+    def test_unbound_or_conflicting_movement_does_not_enter_training(self):
+        from scripts.keirin_race_history_analysis import RiderMovementHistory
+
+        registrations = {car: f'{car:06d}' for car in self.names}
+        account = analyze_race(self.card, self.result, self.names, registered=registrations, recorded_b=5)
+        review = dict(race_id=self.card['race_id'], day=self.card['day'],
+                      registrations={'1': registrations[1]}, positions={'FINAL_BACK': {'1': 1}},
+                      contacts=[], responses=[])
+        history = RiderMovementHistory()
+        history.update_day(self.card['day'], [(account, registrations, review)])
+        counts = history.counts['2024']
+        self.assertEqual(counts['held_movement_races'], 1)
+        self.assertEqual(counts['riders_at_FINAL_BACK'], 1)
+        self.assertEqual(counts['riders_at_BELL'], 0)
+
+    def test_complete_six_phase_order_and_ambiguous_contact_are_counted_exactly(self):
+        from scripts.keirin_race_history_analysis import MOVEMENT_PHASES, RiderMovementHistory
+
+        registrations = {car: f'{car:06d}' for car in self.names}
+        account = analyze_race(self.card, self.result, self.names, registered=registrations)
+        order = {str(car): index for index, car in enumerate(self.result['finish'], 1)}
+        review = dict(race_id=self.card['race_id'], day=self.card['day'],
+                      registrations={str(car): reg for car, reg in registrations.items()},
+                      positions={phase: order for phase in MOVEMENT_PHASES},
+                      contacts=[dict(car=1, target=5, outcome=outcome, phase='FINAL_BACK')
+                                for outcome in ('held', 'lost')], responses=[])
+        history = RiderMovementHistory()
+        history.update_day(self.card['day'], [(account, registrations, review)])
+        counts = history.counts['2024']
+        self.assertEqual(counts['full_six_phase_races'], 1)
+        for phase in MOVEMENT_PHASES:
+            self.assertEqual(counts[f'riders_at_{phase}'], 5)
+        self.assertEqual(counts['held_following_conflicts'], 1)
+        self.assertEqual(counts['following_role_2_held'] + counts['following_role_2_lost'], 0)
