@@ -162,6 +162,8 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 20:21:51 JST、奈良10・11Rの公式着順・払戻を保管し、公開受領2件と利用枠の終了を確認した。通常の公式索引は27/30件。20:22:41 JST、小倉10Rを指定して同着の公式資料の保護取得を始めた。残る小倉11Rと奈良12Rの最終締切はそれぞれ20:12と20:27 JST。 [2枠の取得終了証跡](thirty-second-official-observer.json) · [小倉10Rの公式取得](https://github.com/haji84/RACE-AI/actions/runs/46408760968)
 
+20:34:02 JST、小倉10Rの公式着順・払戻の取得が正常終了した。公式暗号索引で払戻付きの結果1件を読み戻し、公開受領1件と利用枠の終了を確認した。通常の公式索引は28/30件。 [小倉10Rの公式取得の終了証跡](kokura-tenth-official-observer.json) · [同着の買い目照合](kokura-tenth-dead-heat.json)
+
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。
