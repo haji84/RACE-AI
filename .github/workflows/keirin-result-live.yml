@@ -8,6 +8,7 @@ on:
       - 'scripts/keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
+      - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'research/chatgpt_dt_r1/official_line_relationship*.py'
       - 'research/chatgpt_dt_r1/test_official_line_relationship*.py'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
@@ -85,6 +86,7 @@ on:
       - 'scripts/keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
+      - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'research/chatgpt_dt_r1/official_line_relationship*.py'
       - 'research/chatgpt_dt_r1/test_official_line_relationship*.py'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
@@ -168,7 +170,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle, codex-primary-profile-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle, codex-primary-profile-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -233,7 +235,7 @@ concurrency:
   group: >-
     keirin-result-live-${{ github.ref }}${{
     (github.event_name == 'workflow_dispatch' &&
-    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle",
+    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle",
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
@@ -346,7 +348,7 @@ jobs:
         (inputs.mode == 'saved-only' || inputs.mode == 'observe' || inputs.mode == 'dossier-context' ||
          inputs.mode == 'combined-study' || inputs.mode == 'learned-replay' || inputs.mode == 'dt-r1-restore' ||
          inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' ||
-         inputs.mode == 'dt-r1-exact-settle' ||
+         inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-probability-rollup' ||
          inputs.mode == 'dt-r1-retain' || inputs.mode == 'dt-r1-official-blind-day' ||
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-blind-supplement' ||
          inputs.mode == 'dt-r1-official-blind-supplement-rescore' || inputs.mode == 'dt-r1-official-blind-publish' ||
@@ -389,7 +391,8 @@ jobs:
             inputs.mode == 'dt-r1-order-profile-settle' || (inputs.mode == 'dt-r1-exact-settle' &&
             inputs.dossier_day == '2026-11-30' && inputs.dt_r1_probability_primary_only)) && '3.12.16' ||
             (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' ||
-            inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-retain' ||
+            inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' ||
+            inputs.mode == 'dt-r1-probability-rollup' || inputs.mode == 'dt-r1-retain' ||
             startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') ||
             startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
@@ -422,6 +425,17 @@ jobs:
                 -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5' 'lightgbm==4.6.0'
             python -m scripts.keirin_dt_r1_owner_restore --repo "$GITHUB_WORKSPACE" \
               --private-root "$root/private" --day "$DOSSIER_DAY" \
+              --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$RESULT_MODE" = dt-r1-probability-rollup ]; then
+            umask 077
+            env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+            python -m scripts.keirin_dt_r1_probability_rollup --repo "$GITHUB_WORKSPACE" \
+              --private-root "$root/private" \
               --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
