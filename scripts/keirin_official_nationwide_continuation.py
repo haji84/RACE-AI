@@ -720,24 +720,27 @@ def _refresh_origin_metadata(context):
     # Immutable artifact downloads and completed packet_cache remain intact.
 
 
-def _recover_saved_originals(repo,private,context,days,commit,publish,report):
+def _recover_saved_originals(repo,private,context,days,commit,publish,report,*,within_window=None):
     """Restore at most two saved day displays without source I/O."""
     if not publish:return
     from race_ai.keirin_nationwide_forecast_view import publish_day
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     candidates=[]
     for position,day in enumerate(days):
+        if within_window is not None and not within_window():return
         store=_store_for_tick(repo,day,context)
         if store.index['registry'] is None:continue
         signature=model.digest(dict(registry=store.index['registry'],originals=store.index['originals']))
         if context.original_day_signatures.get(day)==signature:continue
         candidates.append((context.original_day_attempted.get(day,0),position,day,signature,store))
     for _,_,day,signature,store in sorted(candidates)[:2]:
+        if within_window is not None and not within_window():return
         context.original_day_attempted[day]=context.tick
         try:
             context.client=context.client or GitHubEvidenceClient()
             admitted=records.load_admitted_day(repo,private,day,origin_client=context.client,
                                                index_commit=store.head)
+            if within_window is not None and not within_window():return
             ack=publish_day(repo,admitted,commit,private)
             need(type(ack) is dict and ack.get('provider_requests')==0 and ack.get('state') in (
                 'KEIRIN_NOTE_ENCRYPTED_GIT_READBACK_VERIFIED','EXISTING_NATIONWIDE_DISPLAY_REUSED') and
@@ -761,10 +764,12 @@ def _recover_saved_originals(repo,private,context,days,commit,publish,report):
             _hold(context,'ORIGINAL_DISPLAY_RECOVERY','SAVED_ORIGINAL_ADMISSION_OR_PUBLICATION_HELD')
 
 
-def _recover_saved_results(repo,private,context,days,commit,publish,documents,report,*,live_attempts=()):
+def _recover_saved_results(repo,private,context,days,commit,publish,documents,report,*,live_attempts=(),
+                           within_window=None):
     """Archive success survives a failed/aborted prior publication, without I/O to sources."""
     attempts=0
     for day in days:
+        if within_window is not None and not within_window():return
         store=_store_for_tick(repo,day,context)
         candidates=sorted(store.index['results'].items(),key=lambda item:(
             context.replay_attempted.get((day,item[0]),0),item[0]))
@@ -772,12 +777,14 @@ def _recover_saved_results(repo,private,context,days,commit,publish,documents,re
             meta=versions[-1];key=(day,rid,meta['evidence_sha256'])
             if key in context.published_revisions or key in live_attempts:continue
             if attempts>=8:return
+            if within_window is not None and not within_window():return
             attempts+=1;context.replay_attempted[(day,rid)]=context.tick
             stage='SAVED_RESULT_REPLAY'
             try:
                 doc=records.replay_saved_result(store,store.index['originals'][rid],meta,private)
                 documents.append(doc)
                 if publish:
+                    if within_window is not None and not within_window():return
                     stage='RESULT_PUBLICATION';ack=_publish_result(repo,doc,commit,private)
                     report['published_races']+=ack['published_races'];report['publication_acks']+=1
                 context.published_revisions.add(key)
@@ -786,12 +793,13 @@ def _recover_saved_results(repo,private,context,days,commit,publish,documents,re
                 _hold(context,stage,'SAVED_RESULT_REPLAY_OR_PUBLICATION_HELD',rid)
 
 
-def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashes=None):
+def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashes=None,*,within_window=None):
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     now=form._aware(clock());selected=_known_days(repo,clock,context,days)
     context.client=context.client or GitHubEvidenceClient()
     out=[];held=0;attempts=0
     for day in selected:
+        if within_window is not None and not within_window():return out,held
         store=_store_for_tick(repo,day,context)
         # Unobserved order checks take priority over unit-only retries. Within
         # each class the least recently attempted row prevents starvation.
@@ -804,6 +812,7 @@ def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashe
             if form._aware(meta['cutoff_at'])>=now:continue
             previous=store.index['results'].get(rid,[])
             if previous and previous[-1]['monetary_complete']:continue
+            if within_window is not None and not within_window():return out,held
             attempts+=1;context.attempted[(day,rid)]=context.tick
             try:
                 payload=store.read(meta,private)
@@ -816,7 +825,7 @@ def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashe
 
 
 def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
-                context=None,days=None,publish=True,source_commit=None,slot_hashes=None):
+                context=None,days=None,publish=True,source_commit=None,slot_hashes=None,within_window=None):
     """One bounded SP poll. No source lease is opened when nothing is due."""
     need(type(max_races) is int and 1<=max_races<=8,'RESULT_RACE_BOUND')
     public=pipeline.check_owner_private_key(owner_private_pem)
@@ -834,26 +843,38 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
     try:
         known=_known_days(repo,clock,context,days)
         recover=slot_hashes is None
-        pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,slot_hashes=slot_hashes)
+        pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,
+                                       slot_hashes=slot_hashes,within_window=within_window)
         report['origin_held']+=held
         if not pending:
             return report
+        first_current=None
+        if within_window is not None:
+            today=form._aware(clock()).astimezone(form.JST).date().isoformat()
+            first_current=next((item for item in pending if item['store'].day==today),None)
+            if first_current is None and not within_window():return report
         session=context.ensure(repo=repo,private_root=private_root,owner_private_pem=owner_private_pem,
                                clock=clock,commit=commit)
         report['no_provider_tick']=False;inventories={}
         for item in pending:
             store,original=item['store'],item['original'];day=store.day;rid=original['race_id']
             if session.halted:break
+            # Finish the first admitted current race even if admission or lease
+            # setup used the window. Check the budget before each other race.
+            optional_window=within_window if item is not first_current else None
+            if optional_window is not None and not optional_window():continue
             if day not in inventories:
                 prior=[]
                 if store.index['registry']:
                     prior=records.replay_registry(store.read(store.index['registry'],owner_private_pem))['registered_race_ids']
+                if optional_window is not None and not optional_window():continue
                 inventories[day]=extension.collect_day_inventory(request=session.request,clock=clock,
                     event_day=day,prior_race_ids=prior)
             inventory=inventories[day]
             if inventory['registry'] is None or session.halted:
                 _hold(context,'DAY_RESULT_NAVIGATION','OFFICIAL_DAY_NAVIGATION_UNAVAILABLE',rid)
                 break
+            if optional_window is not None and not optional_window():continue
             stage='OFFICIAL_FINAL_RESULT'
             try:
                 capture=sources.collect_final(session=session,inventory=inventory,original=original,clock=clock)
@@ -917,15 +938,17 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             _hold(context,'RESULT_GATE_OR_SOURCE','CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE')
         return report
     finally:
-        if recover:
+        if recover and (within_window is None or within_window()):
             # Prioritize live collection/readback. Recover the display even
             # if there was no due race or the source lease could not open.
             # A failed index read does not prevent recovery for the other days.
             recover_days=[day for day in known if day not in context.store_failures]
             try:
-                _recover_saved_originals(repo,owner_private_pem,context,recover_days,commit,publish,report)
-                _recover_saved_results(repo,owner_private_pem,context,recover_days,commit,publish,documents,report,
-                                       live_attempts=live_attempts)
+                _recover_saved_originals(repo,owner_private_pem,context,recover_days,commit,publish,report,
+                                         within_window=within_window)
+                if within_window is None or within_window():
+                    _recover_saved_results(repo,owner_private_pem,context,recover_days,commit,publish,documents,report,
+                                           live_attempts=live_attempts,within_window=within_window)
             except Exception as error:
                 report['origin_held']+=1
                 if isinstance(error,archive.GitCipherFetchTimeout):

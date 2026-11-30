@@ -159,6 +159,26 @@ class ResultWatchTests(unittest.TestCase):
         self.assertEqual(out['state'],'HOLD_OFFICIAL_SP_RESULT_GATE_OR_SOURCE_FAILED')
         self.settle.assert_not_called();self.http.assert_not_called()
 
+    def test_unscoped_sp_watch_passes_the_observer_deadline_to_settlement(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        def settle(**kwargs):
+            within_window = kwargs['within_window']
+            self.assertTrue(within_window())
+            self.clock.sleep(60)
+            self.assertFalse(within_window())
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=1,
+                        provider_denied=False, source_unavailable=False, publication_acks=1,
+                        published_races=1, safe_diagnostics=[])
+
+        with patch.dict('os.environ', {
+            'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+            'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}), \
+                patch.object(continuation, 'settle_tick', side_effect=settle):
+            out = self.run_case(duration_seconds=60)
+        self.assertEqual(out['state'], 'RESULT_OBSERVER_WINDOW_ENDED')
+        self.assertEqual((out['ticks'], out['publication_acks']), (1, 1))
+
     def test_manual_saved_slots_use_the_official_guard_and_hide_slot_identity(self):
         from scripts import keirin_official_nationwide_continuation as continuation
         slot = 'd' * 64
@@ -178,6 +198,7 @@ class ResultWatchTests(unittest.TestCase):
             self.assertEqual(tick.call_count, 1)
         self.assertEqual(tick.call_args.kwargs['days'], (DAY,))
         self.assertEqual(tick.call_args.kwargs['slot_hashes'], frozenset({slot}))
+        self.assertNotIn('within_window', tick.call_args.kwargs)
         self.assertEqual(out['requested_slot_count'], 1)
         self.assertNotIn(RACE, json.dumps(out))
         self.assertNotIn(slot, json.dumps(out))
