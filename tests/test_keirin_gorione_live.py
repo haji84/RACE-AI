@@ -1,12 +1,14 @@
 """Verify the distinct public GORIONE projection and clock boundary."""
 from datetime import datetime
 from itertools import permutations
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from research.chatgpt_dt_r1 import gorione
 from research.chatgpt_dt_r1.public_shortlists import MODEL_SHA as DT_SHA
 from scripts import keirin_gorione_live as live
+from race_ai import keirin_official_run_history as codec
 
 
 class GorioneProjectionTest(unittest.TestCase):
@@ -78,6 +80,28 @@ class GorioneProjectionTest(unittest.TestCase):
                                   lambda: datetime.fromisoformat('2026-12-01T11:20:00+09:00'), baseline=baseline,
                                    baseline_frozen_at='2026-12-01T11:01:00+09:00')
             self.assertEqual(append.call_count, 1)
+
+    def test_retains_both_originals_as_ciphertext_on_existing_branch(self):
+        repo = Path(__file__).resolve().parents[1]
+        key = (repo / 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem').read_bytes()
+        day = '2026-12-01'
+        packet = {'day_jst': day, 'safe_report': {'day_jst': day}, 'arms': {'frozen_dt_r1': {}, 'gorione': {}}}
+        written = {}
+
+        def push(repo, head, files, message):
+            written.update(files)
+            return 0, 'b' * 40
+
+        with patch.object(live.records, 'fetch_partial_head', side_effect=('a' * 40, 'b' * 40)), \
+             patch.object(live.archive, 'read_blob_bytes', side_effect=lambda _, __, path, **___: written.get(path)), \
+             patch.object(live.archive, '_push_archive_files', side_effect=push) as append:
+            head = live.retain(repo, day, packet, key=key, private=b'', observed_at=day + 'T10:00:00+09:00')
+        self.assertEqual(head, 'b' * 40)
+        self.assertEqual(append.call_count, 1)
+        path, raw = next(iter(written.items()))
+        self.assertEqual(path, f'{live.ARCHIVE_ROOT}/{day}/original.sealed.json')
+        self.assertEqual(codec._checked_cipher(raw)['day_jst'], day)
+        self.assertNotIn(b'frozen_dt_r1', raw)
 
 
 if __name__ == '__main__':

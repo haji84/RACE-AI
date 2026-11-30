@@ -66,14 +66,17 @@ class LiveWorkflowTests(unittest.TestCase):
                  'dt-r1-official-back-third-audit', 'dt-r1-official-back-third-freeze',
                  'dt-r1-official-back-third-rescore')
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
+        versions = ('dt-r1-official-blind-day', 'gorione-freeze', 'gorione-readback', 'gorione-publish', 'gorione-score')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
         cases += [('workflow_dispatch', mode, '') for mode in writers]
+        cases += [('workflow_dispatch', mode, '-gorione') for mode in versions]
         cases += [('schedule', '', ''), ('schedule', 'dt-r1-exact-settle', ''), ('push', '', ''),
                   ('workflow_dispatch', 'measure-confidence', '-confidence')]
         for event, mode, suffix in cases:
             with self.subTest(event=event, mode=mode):
                 context = dict(github=NS(ref='refs/heads/main', event_name=event, event=NS(inputs=NS(mode=mode))),
-                               inputs=NS(mode=mode), contains=lambda values, item: item in values, fromJSON=json.loads)
+                               inputs=NS(mode=mode), contains=lambda values, item: item in values, fromJSON=json.loads,
+                               startsWith=lambda value, prefix: value.startswith(prefix))
 
                 def resolve(expression):
                     expression = expression.group(1).strip().replace('&&', ' and ').replace('||', ' or ')

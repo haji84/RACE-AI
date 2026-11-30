@@ -26,6 +26,7 @@ SCHEMA = 'RACE_AI_KEIRIN_GORIONE_PROSPECTIVE_V1'
 SCOPE = 'SAME_OFFICIAL_CARD_GORIONE_PROSPECTIVE_RESEARCH'
 SAVED = 'GORIONE_PROSPECTIVE_CIPHER_SAVED'
 READY = 'GORIONE_PROSPECTIVE_INDEPENDENT_READBACK'
+ARCHIVE_ROOT = 'research/chatgpt-dt-r1/gorione/v1'
 
 
 def _scope(day, base_producer, report):
@@ -83,7 +84,30 @@ def publish_rows(repo, day, source_pin, forecasts, frozen_at, now, *, baseline, 
     return public._append_candidates(repo, packet, gorione.MODEL, gorione.checked, 'GORIONE_PUBLIC', None)
 
 
-def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, private, client,
+def retain(repo, day, packet, *, key, private, observed_at, result_pin=None):
+    """Create once on the existing encrypted Git branch and read back the exact bytes."""
+    gorione.need(checked_day(day).isoformat() == day and (result_pin is None or archive.SHA.fullmatch(result_pin)),
+                 'RETENTION_IDENTITY')
+    relative = 'original' if result_pin is None else f'scores/{result_pin}'
+    path = f'{ARCHIVE_ROOT}/{day}/{relative}.sealed.json'
+    raw = codec.seal_evidence(packet, key, day, observed_at)
+    for _ in range(3):
+        head = records.fetch_partial_head(repo)
+        previous = archive.read_blob_bytes(repo, head, path, max_bytes=codec.MAX_CIPHER_BYTES)
+        if previous is not None:
+            gorione.need(codec._canonical(codec.decrypt_evidence(previous, private)) == codec._canonical(packet),
+                         'RETENTION_ORIGINAL_CHANGED')
+            return head
+        status, _ = archive._push_archive_files(repo, head, {path: raw}, f'archive(keirin): sealed GORIONE {day} {relative}')
+        if status == 0:
+            observed = records.fetch_partial_head(repo)
+            gorione.need(archive.read_blob_bytes(repo, observed, path, max_bytes=codec.MAX_CIPHER_BYTES) == raw,
+                         'RETENTION_READBACK')
+            return observed
+    raise ValueError('GORIONE_RETENTION_CONCURRENT_WRITE')
+
+
+def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, private, key, client,
              producer, readback, publish, now, earliest, deadline, baseline_frozen_at):
     scope = {k: v for k, v in headers.items() if k not in proof._BASE_FIELDS}
     doc, lineage = proof._restore_trial(client, producer, private, gorione, now, scope=scope, saved_state=SAVED)
@@ -108,17 +132,26 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
     witness = proof._authenticate_independent_readback(client, readback, producer=lineage,
         expected=safe, latest=deadline, ready_state=READY)
     if publish:
+        retained = retain(repo, current.day, dict(doc, arms=arms, baseline_frozen_at=baseline_frozen_at, **witness),
+                          key=key, private=private, observed_at=witness['independent_readback_completed_at'])
         published = publish_rows(repo, current.day, source.head, forecasts, frozen_at, now,
                                  baseline=arms['frozen_dt_r1'], baseline_frozen_at=baseline_frozen_at)
         return {**safe, **witness, **published, 'state_writes': int(published['state'] == 'GORIONE_PUBLIC_UPDATED'),
-                'target_result_reads': 0}
+                'target_result_reads': 0, 'original_archive_commit': retained}
     gorione.need(earliest <= now(), 'SCORE_BEFORE_FIRST_CUTOFF')
     settlement._prefetch_result_ciphers(current, races)
     outcomes = [settlement._result_row(current, rid, private, source.index['originals'].get(rid), now())
                 for rid in races]
     metrics = comparison.score(arms, outcomes, pins=gorione.ARM_PINS, separate_input_clock=True)
+    revisions = {rid: current.index['results'].get(rid, []) for rid in races}
+    revision_pin = digest(revisions)
+    score = dict(headers, **witness, metrics=metrics, result_revisions=revisions, result_revision_sha256=revision_pin,
+                 safe_report=dict(day_jst=current.day, common_scorable=metrics['common_scorable']))
+    retained = retain(repo, current.day, score, key=key, private=private, observed_at=now().isoformat(),
+                      result_pin=revision_pin)
     return dict(safe, **witness, metrics=metrics, common_scorable=metrics['common_scorable'],
                 state='GORIONE_PROSPECTIVE_SCORED', result_archive_commit=current.head,
+                score_archive_commit=retained, result_revision_sha256=revision_pin,
                 target_result_reads=sum(bool(current.index['results'].get(rid)) for rid in races))
 
 
@@ -153,7 +186,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
                 now=now, deadline=deadline)
         else:
             report = evaluate(current, source, races, baseline, headers, repo=repo, model_cipher=model_cipher,
-                private=owner_private_pem, client=client, producer=rescore_producer, readback=readback_run,
+                private=owner_private_pem, key=key, client=client, producer=rescore_producer, readback=readback_run,
                 publish=publish, now=now, earliest=earliest, deadline=deadline,
                 baseline_frozen_at=base_report['forecasts_frozen_at'])
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])

@@ -17,7 +17,11 @@
 2. 保護された `keirin-result-live.yml` の `gorione-freeze` に同じ日付と `dt_r1_blind_base_run` を渡す。
 3. 別実行の `gorione-readback` に同じ基準実行IDと `dt_r1_producer_run` を渡す。GitHubの時刻、元予想のSHA、同じ入力での予想再現を確認する。
 4. `gorione-publish` には `dt_r1_readback_run` も渡す。締切前の独立確認が揃ったレースの三連単と二車単だけを、既存の公開ブランチの `gorione/<JST日付>.json` に追記する。DT-R1も同じレースの買い目を併載する。
-5. 結果が届いた後、同じ3実行IDで `gorione-score` を実行する。判定に使った結果版とモデル版を保存する。サイトの当日結果欄から、照合済みの分母、三連単1点と掲載点の結果を確認できる。
+5. 結果が届いた後、同じ3実行IDで `gorione-score` を実行する。判定に使った結果版とモデル版を保存する。サイトの結果欄から、照合済みの分母、三連単1点と掲載点の結果を日付指定で確認できる。
+
+公開前に、両モデルの予想分布を既存の `state/keirin-encrypted-history` に暗号化して固定し、書いたバイトを読み戻す。採点も同じブランチに結果版のSHAで追記する。暗号化日次履歴は `research/chatgpt-dt-r1/gorione/v1/<JST日付>/` に保存する。実行間の受け渡し用Actions成果物の保持期間は21日。
+
+既存のMac公式取得ウォッチドッグの `--track-gorione` を使うと、台帳と暗号原本、実行結果、締切を確認し、同時に次の1工程だけを起動する。準備中や取得保留の日は公式取得の次の更新を待つ。公式結果は届いたレースからサイトに表示し、GitHubの比較採点は公開対象の公式結果が揃ってから保存する。
 
 サイトの定期読込みは既存GitHubの公開予想・結果を参照する。[公開サイト](https://keirin-20261119-race-note.chankuma.chatgpt.site/#results)
 
