@@ -1,0 +1,107 @@
+{
+  "adaptive_point_counts": {
+    "1": 1,
+    "10": 1,
+    "12": 1,
+    "2": 6,
+    "3": 5,
+    "4": 3,
+    "5": 6,
+    "6": 3,
+    "7": 5,
+    "8": 4
+  },
+  "adaptive_total_points": 177,
+  "adaptive_trifecta": {
+    "hits": 0,
+    "rate": 0.0,
+    "scored": 10
+  },
+  "corroborated_result_archive": "47243e6f7fa07c51593f14475e86ce71f8ce7f44",
+  "day_jst": "2026-11-30",
+  "exacta": {
+    "1": {
+      "hits": 1,
+      "rate": 0.1,
+      "scored": 10
+    },
+    "2": {
+      "hits": 3,
+      "rate": 0.3,
+      "scored": 10
+    }
+  },
+  "forecast_races": 35,
+  "formal_three_way_races": 0,
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_result_archive": "3333157ed96de2ba6566c04dc69c72b12ca898f1",
+  "production_promoted": false,
+  "protected_aggregate_sha256": {
+    "coverage": "596af3bc9eb705cf73d3c38d0b05d69fb53251ac7e60b483190055c59ac22dc7",
+    "primary": "02850dc3010bf030c8706e29805064a78d9d0315750b403768b763f8bc38d041",
+    "supplement": "86354503047b7cfc160eafa619b4caf40615157249a96b9f197bd1a7294d0e30"
+  },
+  "protected_workflow_runs": {
+    "primary": "46365829908",
+    "supplement": "46362546649"
+  },
+  "registered_races": 35,
+  "schema": "DT_R1_20261130_RESULT_BLIND_ALL_RACE_REVIEW_V1",
+  "scored_by_source": {
+    "official_30": 9,
+    "public_two_source_5": 1
+  },
+  "scored_races": 10,
+  "selection_policy": "dt-r1-public-ranked-mass-v1",
+  "state": "PARTIAL",
+  "supplement_fixed_prefix_shortfalls": {
+    "exacta": {},
+    "trifecta": {}
+  },
+  "supplement_result_states": {
+    "held": 0,
+    "malformed": 0,
+    "matched": 1,
+    "missing": 4,
+    "pending": 0,
+    "roster_unverified": 0
+  },
+  "supplemental_cutoff_evidence": {
+    "distinct_cutoffs_scored": 1,
+    "same_cutoff_scored": 0
+  },
+  "target_results_read_before_forecast": 0,
+  "trifecta": {
+    "1": {
+      "hits": 0,
+      "rate": 0.0,
+      "scored": 10
+    },
+    "12": {
+      "hits": 4,
+      "rate": 0.4,
+      "scored": 10
+    },
+    "2": {
+      "hits": 0,
+      "rate": 0.0,
+      "scored": 10
+    },
+    "4": {
+      "hits": 2,
+      "rate": 0.2,
+      "scored": 10
+    },
+    "9": {
+      "hits": 3,
+      "rate": 0.3,
+      "scored": 10
+    }
+  },
+  "unscored_by_source": {
+    "official_30": 21,
+    "public_two_source_5": 4
+  },
+  "unscored_races": 25
+}

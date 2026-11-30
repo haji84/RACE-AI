@@ -1,0 +1,96 @@
+{
+  "adaptive_point_counts": {
+    "1": 1,
+    "2": 6,
+    "3": 5,
+    "4": 3,
+    "5": 6,
+    "6": 3,
+    "7": 5,
+    "8": 1
+  },
+  "adaptive_trifecta": {
+    "all_target_rate": 0.0,
+    "hits": 0,
+    "predicted_rate": 0.0
+  },
+  "common_scorable": 9,
+  "day_jst": "2026-11-30",
+  "exacta": {
+    "1": {
+      "all_target_rate": 0.1111111111111111,
+      "hits": 1,
+      "predicted_rate": 0.1111111111111111
+    },
+    "2": {
+      "all_target_rate": 0.3333333333333333,
+      "hits": 3,
+      "predicted_rate": 0.3333333333333333
+    }
+  },
+  "forecast_cipher_sha256": "3a6076fe21e9038d4cef3bd1b54bbfe2d7ec68fb3e84151df2e9ba2400673307",
+  "forecast_holds": {
+    "SAVED_PRERACE_SOURCE_MISSING": 5
+  },
+  "forecast_races": 30,
+  "forecasts_frozen_at": "2026-11-29T16:44:19.482299+00:00",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_scorable": 9,
+  "production_promoted": false,
+  "projection_sha256": "010e6873c568ef5b45de1c78160079b8eb7fd75778afacf55fe50a092699ec1e",
+  "protected_job_completed_at": "2026-11-30T06:25:31Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141672147932,
+  "protected_job_started_at": "2026-11-30T06:24:48Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "reader_run_id": "46365829908",
+  "receipt_artifact_id": 15351887943,
+  "receipt_sha256": "ad513412d2cd2e115f6c83e5dd06a4ccc9e6fa004ab9098bbed29be653279031",
+  "receipt_zip_sha256": "d9390ac7ff67e30f01dbd62410a9b40da4bd205f31e223794cf56c8387f3428c",
+  "registered_races": 35,
+  "rescore_producer_run_id": "46284792196",
+  "result_archive_commit": "3333157ed96de2ba6566c04dc69c72b12ca898f1",
+  "result_holds": {
+    "MISSING_SAVED_RESULT": 21,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 5
+  },
+  "schema": "DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1",
+  "scope": "RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY",
+  "selection_policy": "dt-r1-public-ranked-mass-v1",
+  "source_archive_commit": "87072c37551bc297bab7986b55a0b8273486a81c",
+  "state": "RESULT_BLIND_DAY_SCORED",
+  "state_writes": 0,
+  "target_result_reads_before_freeze": 0,
+  "trifecta": {
+    "1": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "12": {
+      "all_target_rate": 0.4444444444444444,
+      "hits": 4,
+      "predicted_rate": 0.4444444444444444
+    },
+    "2": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "4": {
+      "all_target_rate": 0.2222222222222222,
+      "hits": 2,
+      "predicted_rate": 0.2222222222222222
+    },
+    "9": {
+      "all_target_rate": 0.3333333333333333,
+      "hits": 3,
+      "predicted_rate": 0.3333333333333333
+    }
+  },
+  "workflow_run_id": "46365829908"
+}
