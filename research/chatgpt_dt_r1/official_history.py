@@ -220,7 +220,7 @@ class OfficialHistory:
 
     def _store(self, day):
         if day not in self._days:
-            selected = records.RecordStore(self._repo, day, index_commit=self._head)
+            selected = records.RecordStore(self._repo, day, index_commit=self._head, reuse_owner_key=True)
             _need(selected.head == self._head and selected.day == day)
             self._days[day] = selected
         return self._days[day]
