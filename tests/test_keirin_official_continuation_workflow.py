@@ -11,26 +11,33 @@ from tests.test_keirin_official_workflow import jobs
 class ContinuationWorkflowTests(unittest.TestCase):
     def allowed(self, name, **changes):
         _, blocks = jobs()
-        expr = blocks[name].split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        block = blocks[name]
+        if '    if: >-\n' in block:
+            expr = block.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        else:
+            expr = re.search(r'^    if: (.+)$',block,re.M).group(1)
         expr = ' '.join(expr.split()).replace('&&',' and ').replace('||',' or ')
         expr = expr.replace('!cancelled()', 'not cancelled()')
         for old,new in (('source-free-tests','tests'),('official-sp-capture','capture'),
-                        ('official-sp-independent-readback','readback')):
+                        ('official-sp-independent-readback','readback'),('form-canary-window','window')):
             expr = expr.replace('needs.'+old, 'needs.'+new)
         v = dict(repo='haji84/RACE-AI', repo_id='1416489937', ref='refs/heads/main',
                  event='workflow_dispatch', mode='official-continue', tests='success',
                  capture='success', archived='true', line_cards_archived='false',
-                 readback='success', prefix='', cancelled=False)
+                 readback='success', window='success', canary_settle='true', prefix='', cancelled=False,
+                 sha='a'*40, capture_head='a'*40, capture_day='2026-12-01')
         v.update(changes)
         context = dict(github=NS(repository=v['repo'],repository_id=v['repo_id'],
-                                ref=v['ref'],event_name=v['event']),
-                       inputs=NS(mode=v['mode']),always=lambda:True,
-                       cancelled=lambda:v['cancelled'],
+                                ref=v['ref'],event_name=v['event'],sha=v['sha']),
+                       inputs=NS(mode=v['mode'], official_capture_head=v['capture_head'],
+                                 official_capture_day=v['capture_day']),always=lambda:True,
+                       cancelled=lambda:v['cancelled'],false=False,
                        vars=NS(RACE_AI_AB_SOURCE_S3_PREFIX=v['prefix']),
                        needs=NS(tests=NS(result=v['tests']),
                                 capture=NS(result=v['capture'],outputs=NS(archived=v['archived'],
                                     line_cards_archived=v['line_cards_archived'])),
-                                readback=NS(result=v['readback'])))
+                                readback=NS(result=v['readback']),
+                                window=NS(result=v['window'],outputs=NS(settle=v['canary_settle']))))
         return bool(eval(expr, {'__builtins__':{}}, context))
 
     def test_source_capture_never_starts_from_a_push_fork_or_failed_manual_gate(self):
@@ -42,6 +49,41 @@ class ContinuationWorkflowTests(unittest.TestCase):
                         {'ref':'refs/heads/feature'},{'prefix':'external'},{'cancelled':True}):
             with self.subTest(changes=changes):
                 self.assertFalse(self.allowed('official-sp-capture',**changes))
+
+    def test_capture_only_runs_existing_preflight_capture_readback_and_publish(self):
+        text, _ = jobs()
+        options = re.search(r'^        options: \[([^\n]+)\]',text,re.M).group(1).split(', ')
+        self.assertIn('official-capture-only',options)
+        mode = 'official-capture-only'
+        for job in ('source-free-tests','official-sp-capture',
+                    'official-sp-independent-readback','official-sp-publish'):
+            with self.subTest(job=job):
+                self.assertTrue(self.allowed(job,mode=mode))
+        for changes in ({'tests':'failure'},{'tests':'skipped'},{'cancelled':True},
+                        {'repo':'fork/RACE-AI'},{'repo_id':'0'},{'ref':'refs/heads/feature'},
+                        {'prefix':'external'},{'capture_head':'b'*40},{'capture_day':''}):
+            with self.subTest(changes=changes):
+                self.assertFalse(self.allowed('official-sp-capture',mode=mode,**changes))
+        _, blocks = jobs()
+        self.assertIn('capture_day_args+=(--day "$OFFICIAL_CAPTURE_DAY")', blocks['official-sp-capture'])
+        self.assertFalse(self.allowed('official-sp-independent-readback',mode=mode,capture='failure'))
+        self.assertFalse(self.allowed('official-sp-publish',mode=mode,readback='failure'))
+        self.assertTrue(self.allowed('official-sp-publish',mode=mode,archived='false',readback='skipped'))
+
+    def test_capture_only_starts_no_result_acquisition_job_in_this_workflow(self):
+        _, blocks = jobs()
+        commands = ('python -m scripts.keirin_secondary_result_poll',
+                    'python -m scripts.keirin_official_day_pipeline settle-days',
+                    'python -m scripts.keirin_official_form_canary settle',
+                    'python -m scripts.keirin_official_nationwide_continuation settle')
+        result_jobs = {name for name,block in blocks.items() if any(command in block for command in commands)}
+        self.assertEqual(result_jobs,{'real-secondary-result-20261118-smoke','github-only-research-results',
+                                      'form-canary-settle','official-sp-settle'})
+        mode = 'official-capture-only'
+        self.assertFalse(self.allowed('form-canary-window',mode=mode))
+        for name in sorted(result_jobs):
+            with self.subTest(job=name):
+                self.assertFalse(self.allowed(name,mode=mode,window='skipped'))
 
     def test_recovery_settlement_waits_for_writers_without_requiring_their_success(self):
         self.assertTrue(self.allowed('official-sp-settle',capture='failure',readback='failure'))

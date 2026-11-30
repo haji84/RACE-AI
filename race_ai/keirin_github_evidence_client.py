@@ -122,9 +122,9 @@ class GitHubEvidenceClient:
 
     def _read(self, path, *, archive=False):
         need(type(path) is str and re.fullmatch(
-            r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100))?|artifacts/[1-9][0-9]{0,17}/zip)', path),
+            r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|attempts/[1-9][0-9]{0,8}))?|artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path),
             'GITHUB_EVIDENCE_PATH_NOT_ALLOWED')
-        need(type(archive) is bool and path.endswith('/zip') == archive,
+        need(type(archive) is bool and path.endswith(('/zip', '/logs')) == archive,
              'GITHUB_EVIDENCE_PATH_MODE_MISMATCH')
         if self._stopped_reason is not None:
             raise GitHubEvidenceError(self._stopped_reason)
@@ -166,6 +166,12 @@ class GitHubEvidenceClient:
             raise GitHubEvidenceError('GITHUB_EVIDENCE_JSON_INVALID') from None
         need(type(value) is dict, 'GITHUB_EVIDENCE_OBJECT_REQUIRED')
         return value
+
+    def job_log(self, job_id):
+        """Read an exact completed job's bounded log through the GitHub download redirect."""
+        need(type(job_id) is str and re.fullmatch(r'[1-9][0-9]{0,17}', job_id),
+             'GITHUB_EVIDENCE_JOB_ID_INVALID')
+        return self._read('/actions/jobs/' + job_id + '/logs', archive=True)
 
     def read_run_bundle(self, run_id, *, policy=DEFAULT_POLICY):
         need(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,17}', run_id),

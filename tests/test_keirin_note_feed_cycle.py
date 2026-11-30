@@ -1,6 +1,7 @@
 """Scheduled display feed boundaries with invented pages and a local Git remote."""
 from contextlib import redirect_stdout
 from datetime import datetime,timezone,timedelta
+from functools import partial
 import importlib
 from io import StringIO
 import json
@@ -73,7 +74,7 @@ class FeedCycleTests(unittest.TestCase):
         root=Path(kwargs['private_root'])/'raw'
         root.mkdir()
         (root/'kdreams.html').write_text('invented saved Kdreams racecard')
-        collected['safe_report'].update(selected_races=79,public_page_requests=158)
+        collected['safe_report'].update(selected_races=79,observed_races=83,public_page_requests=158)
         return collected
 
     def test_missing_seed_stops_without_provider_get_or_branch_genesis(self):
@@ -129,6 +130,121 @@ class FeedCycleTests(unittest.TestCase):
         self.assertEqual(result['state'],'KEIRIN_NOTE_ENCRYPTED_GIT_READBACK_VERIFIED')
         self.assertEqual(result['public_odds_handoff'],{'state':'HOLD_PUBLIC_ODDS_HANDOFF'})
         self.assertEqual(len(self.result_calls),1)
+
+    def test_verified_raw_cards_are_frozen_for_dt_r1_before_any_result_collection(self):
+        self.seed()
+        self.collect=self.collect_raw_only
+        calls=[]
+
+        def forecast(repo,root,note,entry,*,source_note_commit,clock):
+            self.assertEqual(self.result_calls,[])
+            self.assertEqual(source_note_commit,self.store.head())
+            self.assertIn(entry,feed.load_index(self.store,self.recipient,source_note_commit)['entries'])
+            self.assertEqual(entry['captured_race_ids'],[])
+            self.assertTrue((root/'raw/kdreams.html').is_file())
+            calls.append(clock())
+            return dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,archive_commit='b'*40,
+                        new_forecasts=7,eligible_card_races=7,already_retained=0,
+                        source_body='never log raw input')
+
+        result=self.cycle(dt_r1_forecaster=forecast)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(self.result_calls),1)
+        self.assertEqual(result['dt_r1_note_forecast'],dict(state='DT_R1_NOTE_ARCHIVE_SAVED',
+            provider_requests=0,archive_commit='b'*40,new_forecasts=7,eligible_card_races=7,already_retained=0))
+
+    def test_dt_r1_marker_is_already_written_when_legacy_results_fail(self):
+        from scripts import keirin_note_feed_cycle as cycle
+
+        self.seed()
+        self.collect=self.collect_raw_only
+        output=StringIO()
+        timing='2030-01-15T00:00:00+00:00'
+        source={}
+
+        def forecast(repo,root,note,entry,*,source_note_commit,clock):
+            source.update(commit=source_note_commit,cipher=entry['cipher_sha256'])
+            return dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,archive_commit='b'*40,
+                        forecasts_frozen_at=timing,new_forecasts=7,eligible_card_races=10,
+                        already_retained=1,held_cards=2,source_body='private and never emitted')
+
+        def results(**kwargs):
+            self.assertTrue(output.getvalue().startswith('DT_R1_NOTE_FORECAST_RECEIPT '))
+            raise OSError('legacy result collector failed')
+
+        self.collect_results=results
+        emit=partial(cycle._emit_dt_r1_forecast_marker,run_id='8675',run_attempt='2')
+        with redirect_stdout(output),self.assertRaises(cycle.FeedCycleFailure) as failed:
+            self.cycle(dt_r1_forecaster=forecast,dt_r1_receipt_emitter=emit)
+
+        self.assertEqual(failed.exception.stage,'RESULT_COLLECTION')
+        line, = output.getvalue().splitlines()
+        self.assertEqual(json.loads(line.split(' ',1)[1]),dict(
+            schema='DT_R1_NOTE_FORECAST_RECEIPT_V1',day_jst='2030-01-15',producer_run_id='8675',
+            producer_run_attempt=2,producer_code_commit='a'*40,archive_commit='b'*40,
+            source_note_commit=source['commit'],source_note_cipher_sha256=source['cipher'],
+            forecasts_frozen_at=timing,observed_races=83,eligible_card_races=10,new_forecasts=7,
+            already_retained=1,held_cards=2,provider_source_requests=0,target_result_reads_before_freeze=0))
+
+    def test_dt_r1_receipt_callback_is_not_invoked_without_new_first_origins(self):
+        self.seed()
+        self.collect=self.collect_raw_only
+        emit=Mock()
+        for state in ('DT_R1_NOTE_ARCHIVE_UNCHANGED', 'DT_R1_NOTE_NO_VERIFIED_CARDS',
+                      'DT_R1_NOTE_ARCHIVE_SAVED', 'HOLD_DT_R1_NOTE_FORECAST'):
+            with self.subTest(state=state):
+                forecast=Mock(return_value=dict(state=state,provider_requests=0,
+                    new_forecasts=0,eligible_card_races=1,already_retained=1,held_cards=0))
+                self.cycle(dt_r1_forecaster=forecast,dt_r1_receipt_emitter=emit)
+        emit.assert_not_called()
+
+    def test_invalid_positive_dt_r1_marker_is_held_without_interrupting_results(self):
+        from scripts import keirin_note_feed_cycle as cycle
+
+        self.seed()
+        self.collect=self.collect_raw_only
+        emit=partial(cycle._emit_dt_r1_forecast_marker,run_id='8675',run_attempt='2')
+        good=dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,archive_commit='b'*40,
+                  forecasts_frozen_at='2030-01-15T00:00:00+00:00',new_forecasts=7,
+                  eligible_card_races=10,already_retained=1,held_cards=2)
+        for changes in (dict(held_cards=3),dict(eligible_card_races=84,held_cards=76),
+                        dict(archive_commit='locations and names'),dict(forecasts_frozen_at='2030-01-15T01:00:00')):
+            with self.subTest(changes=changes),redirect_stdout(StringIO()) as output:
+                forecast=Mock(return_value=dict(good,**changes))
+                report=self.cycle(dt_r1_forecaster=forecast,dt_r1_receipt_emitter=emit)
+                self.assertEqual(report['dt_r1_note_forecast'],{'state':'HOLD_DT_R1_NOTE_FORECAST'})
+                self.assertEqual(output.getvalue(),'')
+        self.assertEqual(len(self.result_calls),4)
+
+    def test_dt_r1_forecast_is_held_without_source_or_does_not_interrupt_legacy_results(self):
+        self.seed()
+        self.collect=self.collect_empty
+        forecaster=Mock(side_effect=OSError('private exception text must remain local'))
+        self.assertNotIn('dt_r1_note_forecast',self.cycle(dt_r1_forecaster=forecaster))
+        forecaster.assert_not_called()
+        self.collect=self.collect_raw_only
+        result=self.cycle(dt_r1_forecaster=forecaster)
+        forecaster.assert_called_once()
+        self.assertEqual(result['dt_r1_note_forecast'],{'state':'HOLD_DT_R1_NOTE_FORECAST'})
+        self.assertEqual(len(self.result_calls),2)
+
+    def test_dt_r1_forecast_respects_provider_stop(self):
+        self.seed()
+        collect=self.collect_raw_only
+
+        def denied(**kwargs):
+            result=collect(**kwargs)
+            result['safe_report']['provider_denied']=True
+            return result
+
+        self.collect=denied
+        forecaster=Mock()
+        emit=Mock()
+        result=self.cycle(dt_r1_forecaster=forecaster,dt_r1_receipt_emitter=emit)
+        self.assertTrue(result['provider_denied'])
+        forecaster.assert_not_called()
+        emit.assert_not_called()
+        self.assertEqual(self.result_calls,[])
 
     def test_secondary_context_follows_public_reference_and_receives_verified_private_capture(self):
         self.seed()
@@ -244,6 +360,21 @@ class FeedCycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'PUBLIC_REFERENCE_TRUSTED_MAIN_RUN'):
                 cycle.main(['--repo',str(self.repo),'--publish-reference'])
         roll.assert_not_called()
+
+    def test_dt_r1_marker_is_only_armed_for_the_existing_trusted_main_callback(self):
+        from scripts import keirin_note_feed_cycle as cycle
+
+        env=dict(GITHUB_REPOSITORY='haji84/RACE-AI',GITHUB_REPOSITORY_ID='1416489937',
+            GITHUB_REF='refs/heads/main',GITHUB_ACTIONS='true',GITHUB_EVENT_NAME='schedule',
+            GITHUB_WORKFLOW_REF='haji84/RACE-AI/.github/workflows/keirin-pr71-owner-autonomous.yml@refs/heads/main',
+            GITHUB_JOB='github-hosted-pr71-cycle',GITHUB_SHA='a'*40,GITHUB_RUN_ID='5',GITHUB_RUN_ATTEMPT='2')
+        with patch.dict(os.environ,env,clear=True),patch.object(cycle,'cycle',return_value={}) as roll, \
+             patch.object(cycle.subprocess,'check_output',return_value=b'a'*40),redirect_stdout(StringIO()):
+            self.assertEqual(cycle.main(['--repo',str(self.repo)]),0)
+            self.assertNotIn('dt_r1_receipt_emitter',roll.call_args.kwargs)
+            self.assertEqual(cycle.main(['--repo',str(self.repo),'--publish-reference']),0)
+            emit=roll.call_args.kwargs['dt_r1_receipt_emitter']
+            self.assertEqual(emit.keywords,dict(run_id='5',run_attempt='2'))
 
     def append_archive(self):
         incoming=feed.seal_snapshot(packet(),self.recipient,kind='archive')
