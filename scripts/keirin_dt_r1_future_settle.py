@@ -59,6 +59,7 @@ PRIMARY_PROFILE_BATCH = '46292049258'
 PRIMARY_PROFILE_REFERENCE_RUN = '46358221357'
 PRIMARY_PROFILE_PYTHON = (3, 12, 16)
 CODEX_PROFILE_SETTLEMENT_SCHEMA = 'DT_R1_CODEX_FIXED_PROFILE_SETTLEMENT_V1'
+CODEX_PROFILE_NATIVE_RUNTIME = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
 CODEX_PROFILE_ARCHIVE = 'ac8532994626ab97487f419361f18730db74d96d'
 CODEX_PROFILE_BATCHES = {'46298693629': 7, '46300633475': 23}
 PDCA_TRIFECTA_POINTS = 4
@@ -1219,6 +1220,34 @@ def _codex_primary_denominators(result, controls):
                     market_hash_mismatch_primary_held=encountered - held, scored_pairs=0))
 
 
+def _preflight_codex_profile_runtime(repo, day, commit):
+    from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery, HASWELL_AVX2_PROFILE, reported_runtime
+
+    observed = reported_runtime()
+    if any(observed.get(field) is None for field in CODEX_PROFILE_NATIVE_RUNTIME):
+        reason = 'CODEX_PROFILE_NATIVE_RUNTIME_UNVERIFIED'
+    elif observed != CODEX_PROFILE_NATIVE_RUNTIME:
+        reason = 'CODEX_PROFILE_NATIVE_RUNTIME_CHANGED'
+    else:
+        # The recovery report lists settings supported by this host without
+        # attempting a replay or changing the native inference settings.
+        try:
+            recovery = ExactReplayRecovery(repo, report_profiles=True, confirm_haswell_avx2=True)
+            if HASWELL_AVX2_PROFILE in recovery.report()['profiles']:
+                return recovery, None
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        reason = 'CODEX_PROFILE_FIXED_ALTERNATE_UNAVAILABLE'
+    return None, dict(schema=CODEX_PROFILE_SETTLEMENT_SCHEMA, scope=CODEX_PRIMARY_SCOPE, day_jst=day,
+        state='HOLD_CODEX_PROFILE_RUNTIME_UNVERIFIED', reason=reason, native_runtime=observed,
+        required_native_runtime=dict(CODEX_PROFILE_NATIVE_RUNTIME), registered_races=None,
+        independently_timed_candidates=None, same_source_originals=None, official_scorable_pairs=None,
+        reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+        python_version='.'.join(map(str, sys.version_info[:3])), target_result_reads=0, target_result_checks=0,
+        scoring_runs=0, provider_source_requests=0, state_writes=0, training_runs=0, new_forecasts=0,
+        formal_three_way_races=0, production_promoted=False)
+
+
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
                    order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
@@ -1265,6 +1294,11 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
         repo, root, day, owner_public, commit = continuation._runtime(repo=repo, private_root=private_root,
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
             clock=now, mode='study')
+    profile_recovery = None
+    if settle_codex_primary_profile:
+        profile_recovery, hold = _preflight_codex_profile_runtime(repo, day, commit)
+        if hold is not None:
+            return hold
     need(archived_day or day == DAY, 'FIRST_BATCH_ONLY')
     need(not compare_personal_history or archived_day, 'PROFILE_STUDY_REQUIRES_EXPLICIT_DAY')
     need(not compare_codex or archived_day, 'CODEX_PAIR_REQUIRES_EXPLICIT_DAY')
@@ -1302,9 +1336,11 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                     pair_options = dict(codex_repo=repo, profile_result_store=records.RecordStore(
                         work, day, index_commit=result_tip, reuse_owner_key=True), profile_codex_store=records.RecordStore(
                             work, day, index_commit=CODEX_PROFILE_ARCHIVE, reuse_owner_key=True))
+            if profile_recovery is None:
+                profile_recovery = ExactReplayRecovery(repo, report_profiles=True,
+                    confirm_haswell_avx2=confirm_primary_profile)
             result = _score_archived_day(work, current, owner_private_pem, trained, venues, client, now,
-                None, progress=progress, exact_replay=ExactReplayRecovery(repo, report_profiles=True,
-                    confirm_haswell_avx2=confirm_primary_profile), diagnose_primary_numerics=True,
+                None, progress=progress, exact_replay=profile_recovery, diagnose_primary_numerics=True,
                 confirm_primary_profile=confirm_primary_profile, **pair_options)
             if settle_codex_primary_profile:
                 paired = result.get('metrics', {}).get('paired_codex', {})

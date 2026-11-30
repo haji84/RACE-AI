@@ -449,6 +449,49 @@ class FutureSettlementTests(unittest.TestCase):
             prefetch.assert_not_called()
             result.assert_not_called()
 
+    def test_fixed_profile_settlement_holds_incompatible_runtime_before_archive_io(self):
+        required = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
+        for observed, profiles, reason in (
+                (dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4), {}, 'CODEX_PROFILE_NATIVE_RUNTIME_CHANGED'),
+                (dict(exp_kernel=None, blas_kernel=None, blas_threads=None), {}, 'CODEX_PROFILE_NATIVE_RUNTIME_UNVERIFIED'),
+                (required, {}, 'CODEX_PROFILE_FIXED_ALTERNATE_UNAVAILABLE')):
+            with self.subTest(reason=reason):
+                steps = []
+                root = Path('/synthetic')
+                day = '2026-11-30'
+                runtime_receipt = (root, root, day, b'', 'a'*40)
+                with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                      patch.object(settle.sys, 'version_info', (3, 12, 16)),
+                      patch.object(settle.continuation, '_runtime', side_effect=lambda **kw:
+                                   (steps.append('trusted_runtime'), runtime_receipt)[1]),
+                      patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime',
+                            side_effect=lambda: (steps.append('numerical_runtime'), observed)[1]),
+                      patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery,
+                      patch.object(shadow, 'load_frozen') as model,
+                      patch.object(settle, 'GitHubEvidenceClient') as client,
+                      patch.object(settle.archive, '_cmd') as git,
+                      patch.object(settle.records, 'fetch_partial_head') as fetch,
+                      patch.object(settle.records, 'RecordStore') as store,
+                      patch.object(settle, '_result_row') as result):
+                    recovery.return_value.report.return_value = dict(profiles=profiles)
+                    out = settle.run_settlement(repo=root, private_root=root, owner_public_pem=None,
+                        owner_private_pem=b'', day=day, archived_day=True, diagnose_primary_numerics=True,
+                        confirm_primary_profile=True, settle_codex_primary_profile=True)
+                self.assertEqual(steps, ['trusted_runtime', 'numerical_runtime'])
+                self.assertEqual(out['state'], 'HOLD_CODEX_PROFILE_RUNTIME_UNVERIFIED')
+                self.assertEqual(out['reason'], reason)
+                self.assertEqual(out['native_runtime'], observed)
+                self.assertEqual(out['required_native_runtime'], required)
+                for key in ('registered_races', 'independently_timed_candidates', 'same_source_originals',
+                            'official_scorable_pairs'):
+                    self.assertIsNone(out[key])
+                for key in ('target_result_reads', 'target_result_checks', 'scoring_runs', 'state_writes',
+                            'provider_source_requests', 'new_forecasts', 'training_runs', 'formal_three_way_races'):
+                    self.assertEqual(out[key], 0)
+                self.assertEqual(recovery.call_count, int(observed == required))
+                for unused in (model, client, git, fetch, store, result):
+                    unused.assert_not_called()
+
     def test_fixed_profile_settlement_refuses_noncanonical_codex_ancestry_before_result_reads(self):
         day = '2026-11-30'
         with TemporaryDirectory() as folder:
@@ -456,6 +499,9 @@ class FutureSettlementTests(unittest.TestCase):
             invalid_parent = settle.archive.GitCipherArchiveError('INDEX_COMMIT_OUTSIDE_OFFICIAL_ARCHIVE')
             with (patch.object(settle.sys, 'version_info', (3, 12, 16)),
                   patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'a'*40)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime',
+                        return_value=dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery,
                   patch.object(shadow, 'load_frozen', return_value=(None, None)),
                   patch.object(settle.archive, '_cmd'),
                   patch.object(settle.records, 'fetch_partial_head', return_value='b'*40),
@@ -463,6 +509,7 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(settle.records, 'RecordStore') as store,
                   patch.object(settle, '_prefetch_result_ciphers') as prefetch,
                   patch.object(settle, '_result_row') as result):
+                recovery.return_value.report.return_value = dict(profiles={'openblas_haswell_avx2': {}})
                 with self.assertRaisesRegex(settle.SettlementError, 'ARCHIVE_FETCH_UNVERIFIED'):
                     settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
                         day=day, archived_day=True, diagnose_primary_numerics=True, confirm_primary_profile=True,
@@ -472,6 +519,44 @@ class FutureSettlementTests(unittest.TestCase):
                 store.assert_not_called()
                 prefetch.assert_not_called()
                 result.assert_not_called()
+
+    def test_compatible_fixed_profile_settlement_reuses_the_recovery_and_preserves_an_archive_hold(self):
+        day = '2026-11-30'
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            held = dict(registered_races=35, independently_timed_candidates=30,
+                        pair_hold='PRIMARY_PROFILE_DT_REPLAY_INCOMPLETE', target_result_checks=0, scoring_runs=0)
+            runtime = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.sys, 'version_info', (3, 12, 16)),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'a'*40)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime', return_value=runtime),
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b'*40),
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore') as store,
+                  patch.object(settle, '_score_archived_day', return_value=held) as score,
+                  patch.object(settle, '_result_row') as result):
+                recovery.return_value.report.return_value = dict(profiles={'openblas_haswell_avx2': {}})
+                archived = [object(), object(), object()]
+                store.side_effect = archived
+                out = settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None,
+                    owner_private_pem=b'', day=day, archived_day=True, diagnose_primary_numerics=True,
+                    confirm_primary_profile=True, settle_codex_primary_profile=True)
+                self.assertEqual([c.args[1] for c in lineage.call_args_list],
+                                 [settle.PRIMARY_NUMERICS_ARCHIVE, settle.CODEX_PROFILE_ARCHIVE])
+                self.assertEqual([c.kwargs['index_commit'] for c in store.call_args_list],
+                                 [settle.PRIMARY_NUMERICS_ARCHIVE, 'b'*40, settle.CODEX_PROFILE_ARCHIVE])
+                recovery.assert_called_once_with(repo, report_profiles=True, confirm_haswell_avx2=True)
+                self.assertIs(score.call_args.kwargs['exact_replay'], recovery.return_value)
+                self.assertIs(score.call_args.kwargs['profile_result_store'], archived[1])
+                self.assertIs(score.call_args.kwargs['profile_codex_store'], archived[2])
+                result.assert_not_called()
+                self.assertEqual(out['state'], 'HOLD_NO_VERIFIED_CODEX_PROFILE_PAIR')
+                for key, value in held.items():
+                    self.assertEqual(out[key], value)
 
     def test_fixed_profile_pair_cli_only_allows_the_pinned_day_and_replay(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
