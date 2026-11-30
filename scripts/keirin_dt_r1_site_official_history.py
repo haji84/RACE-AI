@@ -48,8 +48,9 @@ def _need(ok, reason):
         raise ValueError('SITE_OFFICIAL_HISTORY_' + reason)
 
 
-def _deadline(original):
-    return clock(original['evidence']['published_cutoff_at']) - study.MARGIN
+def _deadline(source, rid, original):
+    return study.comparison_deadline(original['evidence']['published_cutoff_at'],
+                                    source.index['originals'][rid]['cutoff_at'])
 
 
 def _scope(day, origin, count):
@@ -67,7 +68,8 @@ def _pins(source, origin, source_bindings):
 
 
 def _official_card(source, rid, private, client, cache):
-    payload = source.read(source.index['originals'][rid], private)
+    meta = source.index['originals'][rid]
+    payload = source.read(meta, private)
     original, _ = records.admit_original(source, payload, private, origin_client=client, packet_cache=cache)
     args = dict(payload['baseline_arguments']['card_arguments'])
     args.pop('line_view_source', None)
@@ -75,7 +77,7 @@ def _official_card(source, rid, private, client, cache):
     snapshot = original['snapshot']
     identities = {r['car']: r['registration_id'] for r in card['riders']}
     _need(card['race_id'] == snapshot['race_id'] == rid and
-          clock(card['official_cutoff_at']) == clock(snapshot['published_cutoff_at']) and
+          clock(card['official_cutoff_at']) == clock(snapshot['published_cutoff_at']) == clock(meta['cutoff_at']) and
           card['source_sha256'] == snapshot['cutoff_source']['bytes_sha256'] and
           clock(card['source_observed_at']) == clock(snapshot['cutoff_source']['captured_at']) and
           identities == {r['car']: r['athlete_id'] for r in snapshot['riders']}, 'OFFICIAL_SOURCE_MISMATCH')
@@ -85,7 +87,7 @@ def _official_card(source, rid, private, client, cache):
 def _pair(source, rid, original, model, venues, history, private, client, cache, site_verified_at, prediction_clock):
     card, proof = _official_card(source, rid, private, client, cache)
     prediction_at = prediction_clock()
-    _need(clock(source.index['originals'][rid]['observed_at']) <= prediction_at <= _deadline(original),
+    _need(clock(source.index['originals'][rid]['observed_at']) <= prediction_at <= _deadline(source, rid, original),
           'REPLAY_AS_OF_CLOCK')
     return study.predict_pair(model, venues, original, official_card=card, official_proof=proof,
         site_verified_at=site_verified_at, prediction_at=prediction_at.isoformat(), prior=history)
@@ -112,11 +114,11 @@ def freeze(source, model_repo, client, private, public, origin, originals, sourc
     for rid, original in sorted(originals.items()):
         if 'starter_input' not in original:
             holds['STARTER_INPUT_NOT_RETAINED'] += 1
-        elif (clock(site_verified_at) > _deadline(original) or before > _deadline(original) or
-              before.astimezone(RACE_TIMEZONE).date().isoformat() != source.day):
-            holds['SITE_OR_COMPARISON_AFTER_T15'] += 1
         elif rid not in source.index['originals']:
             holds['OFFICIAL_ORIGINAL_MISSING'] += 1
+        elif (max(origin.logged, before) > _deadline(source, rid, original) or
+              before.astimezone(RACE_TIMEZONE).date().isoformat() != source.day):
+            holds['SITE_OR_COMPARISON_AFTER_T15'] += 1
         else:
             eligible[rid] = original
     cases = {}
@@ -126,7 +128,7 @@ def freeze(source, model_repo, client, private, public, origin, originals, sourc
         history = OfficialHistory(source, private, include_half_lap=True)
         cache = {}
         for rid, original in eligible.items():
-            if now() > _deadline(original):
+            if now() > _deadline(source, rid, original):
                 holds['COMPARISON_AFTER_T15'] += 1
                 continue
             try:
@@ -144,7 +146,7 @@ def freeze(source, model_repo, client, private, public, origin, originals, sourc
 
     frozen = now()
     for rid in tuple(cases):
-        if frozen > _deadline(eligible[rid]):
+        if frozen > _deadline(source, rid, eligible[rid]):
             holds['FREEZE_AFTER_T15'] += 1
             del cases[rid]
     arms = {arm: {rid: pair['arms'][arm] for rid, pair in cases.items()} for arm in study.ARMS}
@@ -159,7 +161,7 @@ def freeze(source, model_repo, client, private, public, origin, originals, sourc
         return dict(safe, state=HOLD, new_forecasts=0)
     packet = dict(scope, **pins, arms=arms, support_rows=support, forecasts_frozen_at=frozen.isoformat(),
                   safe_report={key: scope[key] for key in trial._COHORT_FIELDS})
-    deadline = min(_deadline(eligible[rid]) for rid in cases)
+    deadline = min(_deadline(source, rid, eligible[rid]) for rid in cases)
     cipher = codec.seal_evidence(packet, public, source.day, packet['forecasts_frozen_at'])
     _need(now() <= deadline, 'FREEZE_AFTER_T15')
     cipher_sha = _write_cipher(destination, cipher)
@@ -187,7 +189,7 @@ def audit(source, model_repo, client, private, encrypted):
     if len(common) < len(cards):
         holds['OFFICIAL_ORIGINAL_MISSING'] = len(cards)-len(common)
     arms = {name: {} for name in study.ARMS}
-    support = {}
+    support, cutoff_offsets = {}, Counter()
     if common:
         records.prefetch_original_sources(source, common)
         replay = PublicCardReplay(model_repo)
@@ -196,7 +198,11 @@ def audit(source, model_repo, client, private, encrypted):
         for rid in common:
             starter_input = by_race[rid]
             card = starter_input['card']
-            at = clock(card['published_cutoff_at']) - study.MARGIN
+            official_cutoff = source.index['originals'][rid]['cutoff_at']
+            site_cutoff = card['published_cutoff_at']
+            seconds = int((clock(official_cutoff) - clock(site_cutoff)).total_seconds())
+            cutoff_offsets[str(seconds)] += 1
+            at = study.comparison_deadline(site_cutoff, official_cutoff)
             try:
                 original = replay.predict(card, calculated_at=at.isoformat())
                 original.update(starter_input=starter_input, source_note_cipher_sha256=cipher_sha)
@@ -217,6 +223,7 @@ def audit(source, model_repo, client, private, encrypted):
                 scope='ARCHIVED_SITE_INPUT_REPLAY_ONLY', encrypted_input_sha256=cipher_sha,
                 source_archive_commit=source.head, official_history_policy=HALF_LAP_POLICY,
                 site_cards=len(cards), exact_race_id_overlaps=len(common), compared_races=len(support),
+                official_minus_site_cutoff_seconds=dict(sorted(cutoff_offsets.items())),
                 **_totals(arms, support), holds=dict(sorted(holds.items())), target_result_reads=0,
                 provider_source_requests=0, new_forecasts=0, production_promoted=False)
 
@@ -245,7 +252,7 @@ def _validate_packet(packet, proof, source, originals, origin, source_bindings):
           0 < len(races) == packet['forecast_races'] <= len(originals) and
           races <= originals.keys() and races <= source.index['originals'].keys() and
           all('starter_input' in originals[rid] for rid in races), 'COMMON_FORECASTS')
-    deadline = min(_deadline(originals[rid]) for rid in races)
+    deadline = min(_deadline(source, rid, originals[rid]) for rid in races)
     frozen = clock(packet['forecasts_frozen_at'])
     started = clock(proof['producer_started_at'])
     _need(origin.logged <= started <= frozen <= clock(proof['server_witness_at']) <= deadline,
@@ -259,7 +266,8 @@ def _validate_packet(packet, proof, source, originals, origin, source_bindings):
               control['input_sha256'] == history['input_sha256'] and
               control['source_attestation_sha256'] == history['source_attestation_sha256'] and
               control['starters'] == history['starters'] == base['starters'] and
-              control['cutoff_at'] == history['cutoff_at'] == originals[rid]['evidence']['published_cutoff_at'] and
+              clock(control['cutoff_at']) == clock(history['cutoff_at']) ==
+              clock(source.index['originals'][rid]['cutoff_at']) and
               started <= clock(history['prediction_at']) == clock(control['prediction_at']) <= frozen,
               'PAIRED_INPUTS_OR_CLOCKS_CHANGED')
     totals = _totals(arms, support)
@@ -304,7 +312,8 @@ def evaluate(current, repo, model_repo, client, private, public, origin, origina
     reader = trial._authenticate_independent_readback(client, readback_run, producer=proof,
                                                      expected=safe, latest=deadline, ready_state=READY)
     at = now()
-    closed = [rid for rid in races if clock(originals[rid]['evidence']['published_cutoff_at']) < at]
+    closed = [rid for rid in races if max(clock(originals[rid]['evidence']['published_cutoff_at']),
+                                        clock(arms['verified_history'][rid]['cutoff_at'])) < at]
     _need(closed, 'SCORE_BEFORE_FIRST_CUTOFF')
     settlement._prefetch_result_ciphers(current, closed)
     outcomes = [settlement._result_row(current, rid, private, source.index['originals'][rid], at) for rid in closed]
