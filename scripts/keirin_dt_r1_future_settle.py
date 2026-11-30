@@ -1127,14 +1127,23 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 minimum_margin_seconds=origin['minimum_margin_seconds'], latest_registry_races=len(latest),
                 added_after_frozen_registry=len(set(latest) - set(races)))
         if probability_audit_archive is not None:
+            from research.chatgpt_dt_r1.replay_numerics import numerical_runtime
+
             audit_receipt = result['fixed_one_probability_audit']
             scope_fields = dict(schema=AUDIT_SCHEMA, scope=AUDIT_SCOPE)
             state = ('DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED' if audit_receipt['state'] == 'SEALED'
                      else 'HOLD_NO_VERIFIED_PROBABILITY_OUTCOME')
             # A caller may pin an older revision; do not publish score changes across revisions.
+            try:
+                runtime = numerical_runtime()
+            except (OSError, ValueError, TypeError, KeyError):
+                runtime = dict(exp_kernel=None, blas_kernel=None, blas_threads=None)
             result = dict(registered_races=result['registered_races'],
                           independently_timed_candidates=result['independently_timed_candidates'],
                           official_normal_results=result['result_states'].get('VERIFIED_NORMAL', 0),
+                          forecast_holds=result['forecast_holds'],
+                          forecast_replay_diagnostics=result['forecast_replay_diagnostics'],
+                          exact_numerical_replay=result['exact_numerical_replay'], numerical_runtime=runtime,
                           fixed_one_probability_audit=audit_receipt)
         elif diagnose_order_numerics:
             scope_fields = dict(schema=ORDER_NUMERICS_SCHEMA, scope=ORDER_NUMERICS_SCOPE)
