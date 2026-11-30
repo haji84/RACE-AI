@@ -1,0 +1,83 @@
+{
+  "alternate_case_order": "REVERSE_PINNED_REGISTRY",
+  "alternate_cases_attempted_by_producer": {
+    "46277892836": 0,
+    "46292049258": 0
+  },
+  "alternate_replay": {
+    "attempted": 0,
+    "cases": 0,
+    "errors": 0,
+    "matched": 0,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {},
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "authenticated_producer_counts": {
+    "46277892836": 7,
+    "46292049258": 23
+  },
+  "codex_forecast_archive_commit": "ac8532994626ab97487f419361f18730db74d96d",
+  "day_jst": "2026-11-30",
+  "fixed_profile_confirmation": {
+    "cohort_forecasts": 23,
+    "producer_run_id": "46292049258",
+    "profile_reference_run_id": "46358221357"
+  },
+  "forecast_archive_commit": "76b02fc7524a3ded5633080801cea653d205d5a3",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "independently_timed_candidates": 30,
+  "native_runtime": {
+    "blas_kernel": "Haswell",
+    "blas_threads": 4,
+    "exp_kernel": "AVX2"
+  },
+  "new_forecasts": 0,
+  "no_history_control": {
+    "absent": 0,
+    "market_hash_held": 7,
+    "native_exact": 23,
+    "unverified": 0
+  },
+  "pair_hold": "PRIMARY_PROFILE_DT_REPLAY_INCOMPLETE",
+  "primary": {
+    "alternate_exact": 0,
+    "native_exact": 23,
+    "unverified": 7
+  },
+  "primary_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T06:20:16Z",
+  "protected_job_conclusion": "failure",
+  "protected_job_id": 141665711307,
+  "protected_job_started_at": "2026-11-30T06:07:18Z",
+  "provider_source_requests": 0,
+  "python_version": "3.12.16",
+  "reader_code_commit": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "reader_run_id": "46363837486",
+  "receipt_artifact_id": 15352455949,
+  "receipt_sha256": "1aaf1f18624a36a4c1c72edbc90f4a10ac37a24b1f51b9a01ef8ad36d916e53c",
+  "receipt_zip_sha256": "fa724f6601d9f70890ed93437dc8b957c6b01a2f2c124be8a02aba74c5cbbada",
+  "registered_races": 35,
+  "result_archive_commit": "fdfff2d853b1edabf9799deef6a2bdfd4b587063",
+  "schema": "DT_R1_CODEX_FIXED_PROFILE_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR",
+  "scoring_runs": 0,
+  "state": "HOLD_NO_VERIFIED_CODEX_PROFILE_PAIR",
+  "state_writes": 0,
+  "target_result_checks": 0,
+  "target_result_checks_basis": "PINNED_SLOTS_CHECKED",
+  "target_result_reads": 0,
+  "training_runs": 0,
+  "workflow_run_id": "46363837486"
+}
