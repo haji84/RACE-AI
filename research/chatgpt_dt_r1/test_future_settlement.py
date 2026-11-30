@@ -1,4 +1,5 @@
 """Synthetic checks only, never actual-race evidence."""
+from collections import Counter
 from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from copy import deepcopy
 from hashlib import sha256
@@ -815,6 +816,36 @@ class FutureSettlementTests(unittest.TestCase):
             false_match = SimpleNamespace(recover=Mock(return_value=dict(saved, status='HOLD')))
             with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
                 replay(false_match)
+
+        with (patch.object(settle, 'OfficialHistory', return_value=prior),
+              patch.object(shadow, 'forecast_row', side_effect=drift)):
+            with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
+                replay(None)
+            holds, controls, pairs = Counter(), {}, {}
+            recovery = SimpleNamespace(recover=Mock())
+            self.assertEqual(replay(recovery, probability_cold_controls=holds,
+                                   history_controls=controls, back_pairs=pairs), saved)
+            self.assertEqual(dict(holds), {'encountered': 1, 'primary_replayed': 1})
+            self.assertEqual((controls, pairs), ({}, {}))
+            recovery.recover.assert_not_called()
+
+            holds.clear()
+            recovery.recover.return_value = None
+            with patch.object(settle, 'forecast_row', side_effect=drift):
+                with self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED'):
+                    replay(recovery, probability_cold_controls=holds)
+            self.assertEqual(dict(holds), {'encountered': 1})
+            self.assertEqual([call.kwargs['role'] for call in recovery.recover.call_args_list], ['forecast'])
+
+        def change_cold_features(model, row, **kwargs):
+            return dict(predict(model, row, **kwargs), feature_input_sha256='0' * 64)
+
+        with (patch.object(settle, 'OfficialHistory', return_value=prior),
+              patch.object(shadow, 'forecast_row', side_effect=change_cold_features)):
+            holds = Counter()
+            with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
+                replay(None, probability_cold_controls=holds)
+            self.assertFalse(holds)
 
         def changed_metadata(model, row, **kwargs):
             return dict(predict(model, row, **kwargs), confidence={'label': 'CHANGED'})

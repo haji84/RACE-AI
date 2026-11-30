@@ -109,6 +109,11 @@ class FixedOneProbabilityTests(unittest.TestCase):
                                   day=DAY, archived_day=True, recover_exact_numerics=True,
                                   probability_audit_output=Path('unused'))
 
+    def test_primary_only_requires_a_pinned_probability_audit(self):
+        with self.assertRaisesRegex(settle.SettlementError, 'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT'):
+            settle.run_settlement(repo=None, private_root=None, owner_public_pem=None, owner_private_pem=None,
+                day=DAY, archived_day=True, recover_exact_numerics=True, probability_audit_primary_only=True)
+
     def test_wrong_archive_ancestry_never_opens_records(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -134,6 +139,15 @@ class FixedOneProbabilityTests(unittest.TestCase):
                      result_states={'VERIFIED_NORMAL': 2}, forecast_holds={'FROZEN_FORECAST_REPLAY_CHANGED': 1},
                      forecast_replay_diagnostics={'SMALL_NUMERIC_DIFFERENCE': 1},
                      exact_numerical_replay={'attempted': 3, 'matched': 0})
+        def archived_day(*args, probability_audit, probability_cold_controls, **kwargs):
+            if probability_cold_controls is None:
+                self.assertNotIn('replay_policy', probability_audit.keywords['context'])
+                return score
+            probability_cold_controls.update(encountered=2, primary_replayed=1)
+            context = probability_audit.keywords['context']
+            self.assertEqual(context['replay_policy'], 'EXACT_PRIMARY_COLD_MARKET_HELD_V1')
+            return dict(score, fixed_one_probability_audit=dict(audit_receipt, replay_policy=context['replay_policy']))
+
         with TemporaryDirectory() as folder:
             root = Path(folder)
             with (patch.object(settle.continuation, '_runtime', return_value=(root, root, DAY, self.public, 'b' * 40)),
@@ -144,11 +158,21 @@ class FixedOneProbabilityTests(unittest.TestCase):
                   patch.object(shadow, 'load_frozen', return_value=(None, None)),
                   patch.object(settle, 'OfficialFeatureAudit'),
                   patch.object(settle, '_lazy_back_trial', return_value=None),
-                  patch.object(settle, '_score_archived_day', return_value=score),
+                  patch.object(settle, '_score_archived_day', side_effect=archived_day),
                   patch.dict(os.environ, {'GITHUB_RUN_ID': '123'})):
                 report = settle.run_settlement(repo=root, private_root=root, owner_public_pem=None,
                     owner_private_pem=self.private, day=DAY, archived_day=True, recover_exact_numerics=True,
                     probability_audit_archive='a' * 40, probability_audit_output=root / 'audit.sealed.json')
+                primary = settle.run_settlement(repo=root, private_root=root, owner_public_pem=None,
+                    owner_private_pem=self.private, day=DAY, archived_day=True, recover_exact_numerics=True,
+                    probability_audit_archive='a' * 40, probability_audit_output=root / 'primary.sealed.json',
+                    probability_audit_primary_only=True)
+        self.assertEqual(primary['primary_only_cold_controls'],
+                         dict(encountered=2, primary_replayed=1, primary_held=1))
+        self.assertEqual(primary['fixed_one_probability_audit']['replay_policy'], 'EXACT_PRIMARY_COLD_MARKET_HELD_V1')
+        self.assertNotIn('metrics', primary)
+        self.assertNotIn('pdca', primary)
+        self.assertNotIn('primary_only_cold_controls', report)
         self.assertEqual(report['state'], 'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED')
         self.assertEqual(report['registered_races'], 3)
         self.assertEqual(report['independently_timed_candidates'], 2)
@@ -161,7 +185,7 @@ class FixedOneProbabilityTests(unittest.TestCase):
         self.assertEqual(set(report['numerical_runtime']), {'exp_kernel', 'blas_kernel', 'blas_threads'})
         self.assertNotIn('metrics', report)
         self.assertNotIn('pdca', report)
-        validate.assert_called_once()
+        self.assertEqual(validate.call_count, 2)
         self.assertEqual(validate.call_args.args[1], 'a' * 40)
         self.assertEqual(read.call_args.kwargs['index_commit'], 'a' * 40)
 
