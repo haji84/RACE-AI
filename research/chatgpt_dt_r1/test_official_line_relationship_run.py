@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from race_ai.keirin_github_evidence_client import GitHubEvidenceError
 from research.chatgpt_dt_r1.policy import clock
 from scripts import keirin_dt_r1_line_relationship_prospective as runner
 
@@ -93,6 +94,34 @@ class OfficialLineRelationshipRunTests(TestCase):
             self.assertFalse(report['production_promoted'])
             self.assertNotIn(self.race, observed.getvalue())
             self.assertNotIn('private source content', observed.getvalue())
+
+    def test_card_replay_identifies_an_existing_source_receipt_failure(self):
+        source = SimpleNamespace(index={'originals': {self.race: 'fixture'}})
+        source.read = lambda *args: {}
+        late = lambda: clock(self.day + 'T21:00:00+09:00')
+
+        def refuse(*args, **kwargs):
+            kwargs.get('record_stage', lambda stage: None)('OFFICIAL_BASELINE_RECEIPT_READ_FAILED')
+            raise GitHubEvidenceError('GITHUB_EVIDENCE_HTTP_429')
+
+        with (patch.object(runner.auxiliary, '_restore_base', return_value=(source, [], self.baseline, self.report)),
+              patch.object(runner, 'OfficialHistory'),
+              patch.object(runner.records, 'prefetch_original_sources'),
+              patch.object(runner.records, 'admit_original', side_effect=refuse),
+              patch.object(runner.trial, 'load_models'),
+              patch.object(runner.trial, 'predict') as predict,
+              patch.object(runner.settlement, '_result_row') as target_result):
+            with self.assertRaises(runner.ReplayStageError) as error:
+                runner.generate(self.current, repo=None, model_repo=None, private=b'fixture',
+                    public=None, destination=None, client=None, now=late, base_producer='46284792196')
+        self.assertEqual(error.exception.reason, 'LINE_RELATIONSHIP_CARD_REPLAY_UNVERIFIED')
+        self.assertEqual(error.exception.diagnostic, {
+            'cause': 'GITHUB_EVIDENCE_HTTP_429',
+            'source_stage': 'OFFICIAL_BASELINE_RECEIPT_READ_FAILED',
+            'completed_replay_races': 0,
+        })
+        predict.assert_not_called()
+        target_result.assert_not_called()
 
     def test_future_freeze_refuses_late_run_before_loading_weights_or_cards(self):
         late = lambda: clock(self.day + 'T10:46:00+09:00')

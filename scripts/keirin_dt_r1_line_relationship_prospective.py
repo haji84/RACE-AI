@@ -33,6 +33,7 @@ SAFE_REPLAY_ERRORS = trial.MODEL_HOLD_REASONS | {
     'CONTEXT_AFTER_PREDICTION', 'FORECAST_HOLD', 'EXACTA_MARGINAL_MISMATCH',
     'PROBABILITY_MASS_NOT_ONE', 'FIELD_SIZE_MISMATCH', 'INCOMPLETE_TRIFECTA_DISTRIBUTION',
     'INCOMPLETE_EXACTA_DISTRIBUTION', 'DT_R1_OFFICIAL_LINE_RELATIONSHIP_UNVERIFIED',
+    'DT_R1_OFFICIAL_INPUT_NATIVE_SOURCE_PROJECTION_FAILED',
     'LINE_RELATIONSHIP_WEIGHT_PATH', 'LINE_RELATIONSHIP_WEIGHT_CIPHERTEXT',
     'LINE_RELATIONSHIP_WEIGHT_RECEIPT', 'LINE_RELATIONSHIP_MODEL_IDENTITY',
     'LINE_RELATIONSHIP_PAIRED_CARD_INPUT', 'LINE_RELATIONSHIP_FORECAST_MODEL_IDENTITY',
@@ -42,11 +43,14 @@ SAFE_REPLAY_ERRORS = trial.MODEL_HOLD_REASONS | {
 
 
 class ReplayStageError(settlement.SettlementError):
-    def __init__(self, stage, error, completed):
+    def __init__(self, stage, error, completed, source_stage=None):
         cause = str(error) if isinstance(error, ValueError) else None
-        super().__init__('LINE_RELATIONSHIP_' + stage + '_UNVERIFIED',
-                         dict(cause=cause if cause in SAFE_REPLAY_ERRORS else 'UNCLASSIFIED',
-                              completed_replay_races=completed))
+        if cause not in SAFE_REPLAY_ERRORS:
+            cause = shadow._source_failure(source_stage, error) if source_stage else 'UNCLASSIFIED'
+        diagnostic = dict(cause=cause, completed_replay_races=completed)
+        if source_stage:
+            diagnostic['source_stage'] = source_stage
+        super().__init__('LINE_RELATIONSHIP_' + stage + '_UNVERIFIED', diagnostic)
 
 
 def _need(ok, reason):
@@ -60,16 +64,21 @@ def _scope(report, base_producer):
         registered_races=report['registered_races'], forecast_races=report['forecast_races'])
 
 
-def _cases(source, baseline, *, private, client, now, deadline):
+def _cases(source, baseline, *, private, client, now, deadline, record_stage):
+    record_stage('OFFICIAL_CARD_PREFETCH_FAILED')
     history = OfficialHistory(source, private, include_half_lap=True)
     cache = {}
     records.prefetch_original_sources(source, sorted(baseline))
     for rid, original_forecast in sorted(baseline.items()):
         _need(deadline is None or now() <= deadline, 'T15')
+        record_stage('OFFICIAL_SOURCE_CIPHERTEXT_REPLAY_FAILED')
         payload = source.read(source.index['originals'][rid], private)
-        original, _ = records.admit_original(source, payload, private, origin_client=client, packet_cache=cache)
+        original, _ = records.admit_original(source, payload, private, origin_client=client,
+                                             packet_cache=cache, record_stage=record_stage)
         as_of = original_forecast['prediction_at']
+        record_stage('OFFICIAL_PRIOR_HISTORY_REPLAY_FAILED')
         arguments = history.arguments(payload, original, as_of)
+        record_stage('OFFICIAL_INPUT_PROJECTION_FAILED')
         base = order_only_future_candidate.prepare(payload, original, prediction_at=as_of,
             source_verifier=shadow._source_verifier(source, payload, private, client, cache, {}), **arguments)
         _need(base['race_id'] == rid and base['day'] == source.day and base['result_rows'] == [] and
@@ -77,6 +86,7 @@ def _cases(source, baseline, *, private, client, now, deadline):
               base['source_attestation_sha256'] == original_forecast['source_attestation_sha256'] and
               clock(base['cutoff_at']) == clock(original_forecast['cutoff_at']) and
               clock(base['context_as_of']) == clock(as_of), 'SOURCE_PROJECTION_CHANGED')
+        record_stage('OFFICIAL_LINE_RELATIONSHIP_AUGMENT_FAILED')
         enriched = official_line_relationships.augment(base, prediction_at=as_of, **arguments)
         yield rid, base, enriched
 
@@ -103,6 +113,12 @@ def _write_cipher(destination, cipher):
 def generate(current, *, repo, model_repo, private, public, destination, client, now, base_producer):
     arms = {arm: {} for arm in trial.MODEL_SHA256}
     stage = 'BASE_RESTORE'
+    source_stage = None
+
+    def record_stage(value):
+        nonlocal source_stage
+        source_stage = value
+
     try:
         source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
                                                              client=client, now=now, base_run=base_producer)
@@ -115,7 +131,7 @@ def generate(current, *, repo, model_repo, private, public, destination, client,
         models = trial.load_models(model_repo, private)
         stage = 'CARD_REPLAY'
         cases = _cases(source, baseline, private=private, client=client, now=now,
-                       deadline=None if replay_only else deadline)
+                       deadline=None if replay_only else deadline, record_stage=record_stage)
         for rid, base, enriched in cases:
             if replay_only:
                 # Reproduce the admitted input clock in memory; no sealed prediction is issued.
@@ -138,7 +154,8 @@ def generate(current, *, repo, model_repo, private, public, destination, client,
     except settlement.SettlementError:
         raise
     except Exception as error:
-        raise ReplayStageError(stage, error, len(arms['line_113'])) from None
+        raise ReplayStageError(stage, error, len(arms['line_113']),
+                               source_stage if stage == 'CARD_REPLAY' else None) from None
 
     frozen = now()
     _need(frozen <= deadline, 'T15')
