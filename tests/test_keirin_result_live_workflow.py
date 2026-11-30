@@ -62,7 +62,9 @@ class LiveWorkflowTests(unittest.TestCase):
                  'dt-r1-order-profile-diagnose',
                  'dt-r1-order-profile-settle',
                  'dt-r1-official-prior-back-head-replay',
-                 'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore')
+                 'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore',
+                 'dt-r1-official-back-third-audit', 'dt-r1-official-back-third-freeze',
+                 'dt-r1-official-back-third-rescore')
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
         cases += [('workflow_dispatch', mode, '') for mode in writers]
