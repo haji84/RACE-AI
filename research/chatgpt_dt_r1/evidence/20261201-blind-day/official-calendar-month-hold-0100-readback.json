@@ -1,0 +1,25 @@
+{
+  "capture_completed_at": "2026-11-30T16:02:55Z",
+  "capture_job_id": 141983359383,
+  "capture_started_at": "2026-11-30T16:02:26Z",
+  "day_inventory_complete": false,
+  "day_jst": "2026-12-01",
+  "day_source_hold_reason": "KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED",
+  "first_source_check": {
+    "http_status": 200,
+    "method": "GET",
+    "reason": "SOURCE_ACCEPTED",
+    "stage": "CONTENT_CHECK"
+  },
+  "host_workflow_head": "1e617fcf7bbf0c6a62afdc77a54605c85ce94956",
+  "new_A_B_git_archived": 0,
+  "new_encrypted_originals": 0,
+  "provider_denied": false,
+  "receipt_artifact_id": 15395629454,
+  "receipt_sha256": "7261060583a2a81462ce95588c66b156b59f06899d86cf2dffb8d2111f6737d0",
+  "receipt_zip_sha256": "ebe465cb277f233e442147d17e83541360a10912aa686e8151dde143c61066c1",
+  "registered_races": 0,
+  "source_requests": 1,
+  "state": "HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE",
+  "workflow_run_id": "46456861823"
+}

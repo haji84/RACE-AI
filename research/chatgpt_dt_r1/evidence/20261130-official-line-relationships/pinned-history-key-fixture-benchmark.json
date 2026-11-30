@@ -1,0 +1,22 @@
+{
+  "cold_median_ms": 2075.6,
+  "cold_ms": [
+    2065.2,
+    2075.6,
+    2089.1
+  ],
+  "methodology": "12 distinct synthetic AES envelopes. Each trial fully decrypts and authenticates all 12 through both existing readers. First parses the same RSA PEM each time, second creates one pinned in-memory reader per trial. Timing excludes sealing and key generation and includes first deferred key load in both paths. No Git or provider access.",
+  "observed_at": "2026-11-30T15:58:26.604180+00:00",
+  "payloads_exact": true,
+  "real_race_data": false,
+  "rows": 12,
+  "rsa_bits": 3072,
+  "schema": "DT_R1_PINNED_KEY_REUSE_FIXTURE_BENCHMARK_V1",
+  "shared_median_ms": 201.7,
+  "shared_ms": [
+    199.9,
+    204.6,
+    201.7
+  ],
+  "trials": 3
+}
