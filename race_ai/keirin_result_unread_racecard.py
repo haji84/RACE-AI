@@ -176,6 +176,63 @@ def _netkeirin_riders(document, url, race_id):
     return names, scratches
 
 
+def _netkeirin_line_visible(node):
+    return not (node.has_attr('hidden') or str(node.get('aria-hidden', '')).lower() == 'true' or
+                {'none', 'hidden', 'hide', 'is-hidden'}.intersection(node.get('class', [])) or
+                re.search(r'(?:display:none|visibility:hidden)', _compact(node.get('style', '')).lower()))
+
+
+def netkeirin_explicit_lineup(*, race_id, raw, url):
+    """Return the displayed groups and active entry identities for one ordinary card."""
+    need(type(race_id) is str and VENUE.fullmatch(race_id), 'RACECARD_RACE_ID_REQUIRED')
+    need(url == f'https://keirin.netkeiba.com/race/entry/?race_id={race_id}',
+         'NETKEIRIN_ORDINARY_RACECARD_URL_REQUIRED')
+    document = _document(raw, url)
+    names, _ = _netkeirin_riders(document, url, race_id)
+    panel = _one(document.select('section.Contents_Box.DeployYoso > div.DeployYosoIn'),
+                 'NETKEIRIN_LINE_PANEL_REQUIRED')
+    title = _one(panel.select(':scope > .DeployTitle'), 'NETKEIRIN_LINE_TITLE_REQUIRED')
+    box = _one(panel.select(':scope > .DeployYosoWrap > .DeployBox'), 'NETKEIRIN_LINE_BOX_REQUIRED')
+    need(_compact(_name(title)) == '並び予想' and
+         all(_netkeirin_line_visible(node) for node in (title, box, *box.parents)),
+         'NETKEIRIN_LINE_DISPLAY_REQUIRED')
+    groups = [[]]
+    for slot in box.find_all(recursive=False):
+        need(slot.name == 'div' and 'DeployInBox' in slot.get('class', []), 'NETKEIRIN_LINE_SLOT')
+        cell = _one(slot.select(':scope > div.Shaban_InBox'), 'NETKEIRIN_LINE_SLOT')
+        token = _one(cell.select(':scope > span.Shaban_Num, :scope > span.WakuSeparat'), 'NETKEIRIN_LINE_TOKEN')
+        need(all(_netkeirin_line_visible(node) for node in (slot, cell, token)), 'NETKEIRIN_LINE_DISPLAY_REQUIRED')
+        classes = token.get('class', [])
+        if 'WakuSeparat' in classes:
+            need('Shaban_Num' not in classes and groups[-1] and not _text(token), 'NETKEIRIN_LINE_SEPARATOR')
+            groups.append([])
+        else:
+            number = _text(token)
+            need(CAR.fullmatch(number), 'NETKEIRIN_LINE_CAR')
+            groups[-1].append(int(number))
+    flat = [car for group in groups for car in group]
+    need(groups[-1] and len(flat) == len(names) and set(flat) == names.keys(), 'NETKEIRIN_LINE_ROSTER_MISMATCH')
+    return groups, names
+
+
+def netkeirin_line_crosscheck(kdreams, *, raw, url):
+    """Classify corroboration without substituting lines in any forecast input."""
+    if kdreams['competition'] == 'GIRLS':
+        return 'girls_excluded_races'
+    if LINE_CONTEST in kdreams['line_warnings']:
+        return 'kdreams_contested_races'
+    need(LINE_CONFLICT not in kdreams['line_warnings'], 'NETKEIRIN_KDREAMS_LINE_CONFLICT')
+    groups, net_names = netkeirin_explicit_lineup(race_id=kdreams['race_id'], raw=raw, url=url)
+    kd_names = {row['car']: row['name'] for row in kdreams['riders']}
+    need(kd_names.keys() == net_names.keys() and all(
+        _compact(normalize('NFKC', kd_names[car])) == _compact(normalize('NFKC', net_names[car]))
+        for car in kd_names), 'NETKEIRIN_KDREAMS_ACTIVE_IDENTITY_MISMATCH')
+    if kdreams['line_groups'] is None:
+        return 'netkeirin_eligible_missing_kdreams_races'
+    need(groups == kdreams['line_groups'], 'NETKEIRIN_KDREAMS_LINE_DISAGREEMENT')
+    return 'matching_existing_line_races'
+
+
 def _predicted_layout(content):
     labels = [dt for dt in content.select(':scope > dl.racecard_footer-contents > dt')
               if _compact(_text(dt)) == '並び予想']
