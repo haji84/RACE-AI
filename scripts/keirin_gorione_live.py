@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
+from race_ai import keirin_market_quote_archive as market_archive
 from race_ai import keirin_public_forecast_odds as official_odds
 from race_ai import keirin_public_forecasts as public
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -57,7 +58,7 @@ def _race_forecasts(source, baseline, *, repo, model_cipher, private, client, no
     return gorione.checked_arms(baseline, forecasts)[gorione.MODEL]
 
 
-def _read_odds(repo, day, *, pinned=None):
+def _read_odds(repo, day, private, *, pinned=None):
     """Read the existing published pre-race quote feed, with no new provider access."""
     store = public.PublicForecastGit(repo)
     head = pinned or store.head()
@@ -65,6 +66,9 @@ def _read_odds(repo, day, *, pinned=None):
         return None, None
     gorione.need(archive.COMMIT.fullmatch(head), 'ODDS_BOOK_COMMIT')
     store.run(['fetch', '--no-tags', '--depth=1', store.remote, head])
+    market = market_archive.read(store, head, day, private)
+    if market is not None:
+        return head, market
     raw = store.read_previous(head, f'odds/{day}.json')
     return head, official_odds.checked(public._json(raw)) if raw is not None else None
 
@@ -76,7 +80,7 @@ def _market_choices(baseline, forecasts, frozen_at, book):
 def freeze(source, baseline, headers, *, repo, model_cipher, private, key, client, destination, now, deadline):
     forecasts = _race_forecasts(source, baseline, repo=repo, model_cipher=model_cipher,
         private=private, client=client, now=now, deadline=deadline)
-    book_commit, book = _read_odds(repo, headers['day_jst'])
+    book_commit, book = _read_odds(repo, headers['day_jst'], private)
     frozen = now()
     gorione.need(frozen <= deadline, 'T15')
     headers = dict(headers, forecasts_frozen_at=frozen.isoformat())
@@ -169,7 +173,7 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
             client=client, now=now, deadline=deadline, saved=forecasts)
         if market is not None:
             book_pin = market['book_commit']
-            book = _read_odds(repo, current.day, pinned=book_pin)[1] if book_pin is not None else None
+            book = _read_odds(repo, current.day, private, pinned=book_pin)[1] if book_pin is not None else None
             gorione.need(market['rows'] == _market_choices(baseline, replay, frozen_at, book), 'INDEPENDENT_MARKET_REPLAY')
         observed = now()
         gorione.need(digest(replay) == digest(forecasts) and observed <= deadline, 'INDEPENDENT_REPLAY_OR_T15')

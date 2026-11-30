@@ -17,7 +17,7 @@ POLICY = 'dt-r1-public-ranked-mass-v1'
 COVERAGE_TARGET = .20
 MAX_POINTS = 12
 MAX_RACES = 300
-REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS'}
+REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS', 'STANDARD_CAP'}
 DAY_FIELDS = {'schema', 'day', 'model_id', 'model_sha256', 'policy', 'input_commit', 'published_at', 'races'}
 RACE_FIELDS = {'race_id', 'cutoff_at', 'selected_at', 'source_at', 'starter_cars', 'tickets', 'reason'}
 CLOCK_FORMAT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
@@ -52,7 +52,9 @@ def _row(row, day, published, *, market_policy=False):
     _need(type(reason) is str and reason in REASONS, 'REASON')
     if market_policy:
         return
-    if reason == 'ODDS_CAP':
+    if reason == 'STANDARD_CAP':
+        _need(day >= '2026-12-01' and len(tickets) == 8, 'STANDARD_CAP')
+    elif reason == 'ODDS_CAP':
         _need(len(tickets) in (2, 4, 9), 'ODDS_CAP')
     elif reason == 'MAX_POINTS':
         n = len(cars)
@@ -96,6 +98,8 @@ def select(forecast, *, cutoff_at, source_at, selected_at, odds=None):
     ranked = f['trifectas']
     cap = min(_cap(odds, f['race_id'], ranked[0]['cars'], cutoff, selected), len(ranked))
     reason = 'ODDS_CAP' if cap < min(MAX_POINTS, len(ranked)) else 'MAX_POINTS'
+    if f['day'] >= '2026-12-01' and cap >= 8:
+        cap, reason = 8, 'STANDARD_CAP'
     count = cap
     for n in range(1, cap + 1):
         if fsum(item['probability'] for item in ranked[:n]) >= COVERAGE_TARGET:

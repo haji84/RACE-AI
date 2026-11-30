@@ -33,10 +33,11 @@ def fresh_prices(book, race_id, selected):
     row = next((row for row in book['races'] if row['race_id'] == race_id), None)
     if row is None:
         return None
-    source, observed, published = map(when, (row['source_at'], row['observed_at'], book['published_at']))
+    published_at = row.get('published_at', book['published_at'])
+    source, observed, published = map(when, (row['source_at'], row['observed_at'], published_at))
     if not source <= observed <= published <= selected or selected - source > QUOTE_AGE:
         return None
-    return dict(source_at=row['source_at'], observed_at=row['observed_at'], published_at=book['published_at'],
+    return dict(source_at=row['source_at'], observed_at=row['observed_at'], published_at=published_at,
                 quotes=row['quotes'])
 
 

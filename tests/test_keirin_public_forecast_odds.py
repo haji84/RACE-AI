@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 DAY = '2026-11-26'
 RID = '202611267505'
@@ -33,6 +34,56 @@ def page():
 
 
 class PublicForecastOddsTests(unittest.TestCase):
+    def test_encrypted_quote_book_retains_combinations_before_any_offer_exists(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from race_ai import keirin_market_quote_archive as archive
+        from race_ai import keirin_official_run_history as codec
+        from race_ai import keirin_public_forecast_odds as odds
+
+        quote = odds.parse_racecard(page(), race_id=RID, url=URL, starters=CARS, observed_at=AT, wanted=None)
+        self.assertEqual(len(quote['quotes']), 60)
+        book = dict(schema=odds.SCHEMA, day=DAY, published_at=AT, races=[quote])
+        key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        public_pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        private_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption())
+        pin = sha256(key.public_key().public_bytes(serialization.Encoding.DER,
+                                                   serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+
+        class Store:
+            def __init__(self):
+                self.saved = {}
+
+            def head(self):
+                return 'a' * 40
+
+            def fetch(self, head):
+                pass
+
+            def read_previous(self, head, path):
+                return self.saved.get(path)
+
+            def commit(self, files, parent):
+                self.saved.update(files)
+                return 'b' * 40
+
+            def push(self, head, parent):
+                pass
+
+            def run(self, args):
+                return ('\n'.join(self.saved) + '\n').encode()
+
+        store = Store()
+        with patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', pin):
+            revision = archive.retain(store, book, {RID: 'a' * 64}, public_pem, '1')
+            self.assertEqual(revision, 'b' * 40)
+            restored = archive.read(store, revision, DAY, private_pem)
+            self.assertEqual(restored['races'][0]['quotes'], quote['quotes'])
+        raw, = store.saved.values()
+        self.assertNotIn(b'1-3-4', raw)
+        self.assertNotIn(URL.encode(), raw)
+
     def test_known_learned_models_add_only_their_public_ticket_identifiers(self):
         from race_ai import keirin_public_forecasts as public
         from scripts import keirin_publish_forecast_odds as publisher

@@ -22,7 +22,8 @@ RIDER_ARCHIVE_PATH = 'rider-history/archive.json'
 RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
 PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
-                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json)')
+                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
+                  r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json)')
 LIMIT = offers.STANDARD_CAP
 MAX_BYTES = 512 * 1024
 
@@ -126,7 +127,7 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_pairs, parse_float=_finite_float, parse_constant=_finite_float)
 
 
-def market_inputs(store, day):
+def market_inputs(store, day, *, owner_private=None):
     """Read both the immutable displayed offers and the current admitted quote book at one Git SHA."""
     head = store.head()
     if head is None:
@@ -134,6 +135,12 @@ def market_inputs(store, day):
     store.fetch(head)
     raw = store.read_previous(head, f'forecasts/{day}.json')
     retained = checked(_json(raw)) if raw is not None else None
+    if owner_private is not None:
+        from . import keirin_market_quote_archive as market_archive
+
+        book = market_archive.read(store, head, day, owner_private)
+        if book is not None:
+            return retained, book
     raw = store.read_previous(head, f'odds/{day}.json')
     if raw is None:
         return retained, None
@@ -280,7 +287,7 @@ class PublicForecastGit(feed.NoteFeedGit):
             return None
         need(entry == b'100644\n', 'BLOB_MODE')
         size = int(self.run(['cat-file','-s',head+':'+path]))
-        limit = 8 * 1024 * 1024 if path.startswith(('rider-conditions/', 'rider-condition-archive/')) else MAX_BYTES
+        limit = 8 * 1024 * 1024 if path.startswith(('rider-conditions/', 'rider-condition-archive/', 'market-odds/')) else MAX_BYTES
         if path == RIDER_ARCHIVE_PATH:
             limit = RIDER_ARCHIVE_MAX
         need(0 < size <= limit, 'BLOB_SIZE')

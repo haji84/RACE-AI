@@ -118,5 +118,6 @@ def parse_racecard(raw, *, race_id, url, starters, observed_at, wanted):
             public.need(key in quotes and quotes[key] == _number(cell.select_one('span.odds')), 'ODDS_POPULAR_CROSSCHECK')
             compared += 1
     public.need(compared > 0, 'ODDS_POPULAR_CROSSCHECK')
+    keys = quotes.keys() if wanted is None else wanted & quotes.keys()
     return dict(race_id=race_id, source_url=url, source_at=source_at, observed_at=observed_at,
-                quotes={key:quotes[key] for key in sorted(wanted & quotes.keys()) if quotes[key] is not None})
+                quotes={key:quotes[key] for key in sorted(keys) if quotes[key] is not None})

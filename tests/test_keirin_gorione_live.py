@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from research.chatgpt_dt_r1 import gorione
+from research.chatgpt_dt_r1 import public_shortlists
 from research.chatgpt_dt_r1.public_shortlists import MODEL_SHA as DT_SHA
 from scripts import keirin_gorione_live as live
 from race_ai import keirin_official_run_history as codec
@@ -71,6 +72,8 @@ class GorioneProjectionTest(unittest.TestCase):
                  exactas=[dict(cars=list(x), probability=1/42) for x in permutations(cars, 2)])
         b = dict(f, model_sha256=DT_SHA, prediction_at=f['inputs_as_of'])
         selected = '2026-12-01T11:02:00+09:00'
+        separate = public_shortlists.select(b, cutoff_at=b['cutoff_at'], source_at=b['inputs_as_of'], selected_at=selected)
+        self.assertEqual((len(separate['tickets']), separate['reason']), (8, 'STANDARD_CAP'))
         for multiple, observed, cap in [(None, selected, 8), (10, selected, 2), (20, selected, 4),
                                         (99.9, selected, 8), (100, selected, 12),
                                         (100, '2026-12-01T11:03:00+09:00', 8)]:

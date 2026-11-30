@@ -157,6 +157,31 @@ def _read_handoff(target):
     return root,payload
 
 
+def retain_admitted_book(repo, handoff, *, run_id, now):
+    """Extract prices from already admitted raw cards before any offer calculation needs them."""
+    from race_ai import keirin_market_quote_archive as archive
+
+    root, batch = _read_handoff(handoff)
+    rows, pins = [], {}
+    for entry in batch['races']:
+        rid, receipt = entry['race_id'], entry['kdreams_receipt']
+        try:
+            raw, url = _source(root, receipt, generated_at=now)
+            row = odds.parse_racecard(raw, race_id=rid, url=url, starters=entry['starter_cars'],
+                                      observed_at=receipt['captured_at'], wanted=None)
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        if row['quotes']:
+            rows.append(row)
+            pins[rid] = receipt['bytes_sha256']
+    if not rows:
+        return dict(state='NO_ADMITTED_MARKET_QUOTES', races=0)
+    book = dict(schema=odds.SCHEMA, day=batch['day'], published_at=now.isoformat(), races=rows)
+    key = (Path(repo) / 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem').read_bytes()
+    revision = archive.retain(public.PublicForecastGit(repo), book, pins, key, run_id)
+    return dict(state='SEALED_MARKET_QUOTES_VERIFIED', races=len(rows), archive_commit=revision)
+
+
 def prepare_handoff(target, state, *, now):
     """Use admitted same-runner cards and quotes for independently published tickets."""
     root,payload = _read_handoff(target)
