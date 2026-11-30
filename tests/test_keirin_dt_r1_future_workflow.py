@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ('dt-r1-shadow', 'dt-r1-readback', 'dt-r1-settle', 'dt-r1-retain',
          'dt-r1-official-holdout', 'dt-r1-official-residual-holdout',
+         'dt-r1-official-back-third-audit', 'dt-r1-official-back-third-freeze', 'dt-r1-official-back-third-rescore',
          'dt-r1-order-shadow', 'dt-r1-order-readback', 'dt-r1-order-retain', 'dt-r1-order-settle',
          'dt-r1-order-half-lap-settle', 'codex-shadow', 'codex-readback', 'codex-retain', 'codex-settle')
 HOLDOUT_BRANCH = 'if [[ "$RESULT_MODE" == dt-r1-official-holdout ||'
@@ -75,6 +76,24 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn("inputs.mode == 'dt-r1-exact-settle'", step)
         self.assertIn('safe/dt-r1-fixed-one-probability.sealed.json', step)
         self.assertNotIn('/private/', step)
+
+    def test_third_place_trial_routes_only_to_the_existing_protected_runner(self):
+        start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-official-line-relationship-*')
+        end = self.job.index('if [[ "$RESULT_MODE" = dt-r1-official-back-auxiliary-freeze', start)
+        branch = self.job[start:end]
+        self.assertIn('relationship_args+=(--comparison back-third)', branch)
+        self.assertIn('scripts.keirin_dt_r1_line_relationship_prospective', branch)
+        self.assertIn('--readback-run "$readback_run" --score-output', branch)
+        self.assertIn('env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN', branch)
+        self.assertIn('exit 0', branch)
+        self.assertNotIn('scripts.keirin_result_watch', branch)
+        self.assertNotIn('RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', branch)
+        retain = self.job.split('Retain encrypted retrospective DT-R1 forecasts', 1)[1].split('- name:', 1)[0]
+        self.assertIn("inputs.mode == 'dt-r1-official-back-third-freeze'", retain)
+        self.assertIn("inputs.mode == 'dt-r1-official-back-third-rescore'", retain)
+        self.assertIn("inputs.dt_r1_readback_run != ''", retain)
+        self.assertNotIn("inputs.mode == 'dt-r1-official-back-third-audit'", retain)
+        self.assertIn('safe/dt-r1-blind-day.sealed.json', retain)
 
     def test_coverage_audit_reads_saved_registries_only_in_a_manual_run(self):
         self.assertIn('dt-r1-official-coverage-audit', self.text.split('  schedule:', 1)[0])

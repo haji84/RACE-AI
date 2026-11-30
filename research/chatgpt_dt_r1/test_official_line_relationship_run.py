@@ -146,7 +146,7 @@ class OfficialLineRelationshipRunTests(TestCase):
                         forecasts_frozen_at=self.day + 'T06:02:00+09:00')
         proof = dict(producer_started_at=self.day + 'T06:00:00+09:00',
             server_witness_at=self.day + 'T06:10:00+09:00', forecast_cipher_sha256='d'*64,
-            packet_sha256='e'*64, support=runner._measure(arms), top1_changes_vs_zero=runner._zero_effect_counts(arms))
+            packet_sha256='e'*64, **runner._comparison_totals(arms, runner._LINE))
         early = lambda: clock(self.day + 'T07:00:00+09:00')
         late = lambda: clock(self.day + 'T21:00:00+09:00')
         metrics = dict(common_scorable=1, arms={'line_113': {
