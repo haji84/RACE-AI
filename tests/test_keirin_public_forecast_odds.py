@@ -76,7 +76,7 @@ class PublicForecastOddsTests(unittest.TestCase):
 
         store = Store()
         with patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', pin):
-            revision = archive.retain(store, book, {RID: 'a' * 64}, public_pem, '1')
+            revision = archive.retain(store, book, {RID: dict(bytes_sha256='a' * 64, starter_cars=CARS)}, public_pem, '1')
             self.assertEqual(revision, 'b' * 40)
             restored = archive.read(store, revision, DAY, private_pem)
             self.assertEqual(restored['races'][0]['quotes'], quote['quotes'])

@@ -11,7 +11,6 @@ from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from race_ai import keirin_market_quote_archive as market_archive
-from race_ai import keirin_public_forecast_odds as official_odds
 from race_ai import keirin_public_forecasts as public
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1 import back_auxiliary_prospective as comparison
@@ -59,18 +58,14 @@ def _race_forecasts(source, baseline, *, repo, model_cipher, private, client, no
 
 
 def _read_odds(repo, day, private, *, pinned=None):
-    """Read the existing published pre-race quote feed, with no new provider access."""
+    """Read the admitted, owner-encrypted pre-race quotes at an exact Git SHA."""
     store = public.PublicForecastGit(repo)
     head = pinned or store.head()
     if head is None:
         return None, None
     gorione.need(archive.COMMIT.fullmatch(head), 'ODDS_BOOK_COMMIT')
     store.run(['fetch', '--no-tags', '--depth=1', store.remote, head])
-    market = market_archive.read(store, head, day, private)
-    if market is not None:
-        return head, market
-    raw = store.read_previous(head, f'odds/{day}.json')
-    return head, official_odds.checked(public._json(raw)) if raw is not None else None
+    return head, market_archive.read(store, head, day, private)
 
 
 def _market_choices(baseline, forecasts, frozen_at, book):

@@ -347,10 +347,10 @@ def publish_day(repo, admitted, source_commit, owner_private_pem, *, clock=None,
     if public_doc is not None:
         from . import keirin_public_forecasts as public
         try:
-            published_at = (clock or (lambda: datetime.now(timezone.utc)))()
             public_store = public.PublicForecastGit(repo)
             retained, odds_book = public.market_inputs(public_store, public_doc['day_jst'],
                                                        owner_private=owner_private_pem)
+            published_at = (clock or (lambda: datetime.now(timezone.utc)))()
             body = public.project(public_doc, published_at=published_at, retained=retained, odds_book=odds_book)
             report['public_forecasts'] = public.publish(repo, body, store=public_store)
         except (OSError,ValueError,TypeError,KeyError,OverflowError,TimeoutExpired):

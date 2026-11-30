@@ -100,13 +100,13 @@ class OfficialPublicCardDetailsTests(unittest.TestCase):
         tickets = original['baseline']['A']['ranked_tickets']
         anchor = '-'.join(map(str, tickets[0]))
         snapshot = {'published_at': start, 'races': [{'race_id': RACE, 'source_at': start,
-                    'observed_at': start, 'quotes': {anchor: 100}}]}
+                    'observed_at': start, 'starter_cars': [1, 2, 3, 4, 5], 'quotes': {anchor: 100}}]}
         before = public.project(doc, published_at=posted, odds_book=snapshot)
         row = before['races'][0]
         self.assertEqual(row['a'], tickets[:12])
         self.assertEqual(row['market']['a']['quotes'], {anchor: 100})
         self.assertEqual(self.api().project(doc, before, published_at=posted)['races'][0]['a']['tickets'], tickets[:12])
-        snapshot['published_at'] = (saved + timedelta(seconds=1)).isoformat()
+        snapshot['published_at'] = (posted + timedelta(seconds=1)).isoformat()
         self.assertEqual(len(public.project(doc, published_at=posted, odds_book=snapshot)['races'][0]['a']), 8)
         self.assertEqual(public.project(doc, published_at=posted, odds_book=snapshot, retained=before)['races'][0], row)
 

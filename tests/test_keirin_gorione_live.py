@@ -80,12 +80,15 @@ class GorioneProjectionTest(unittest.TestCase):
             with self.subTest(multiple=multiple, observed=observed):
                 book = None if multiple is None else dict(published_at=observed, races=[dict(
                     race_id=f['race_id'], source_at='2026-12-01T11:00:00+09:00', observed_at=observed,
-                    quotes={'1-2-3': multiple})])
+                    starter_cars=cars, quotes={'1-2-3': multiple})])
                 row = gorione.market_pair(f, b, selected, book)
                 self.assertEqual(len(row['tickets']), cap)
                 self.assertEqual(len(row['dt_r1']['tickets']), cap)
                 self.assertEqual(row['odds'] is not None, multiple is not None and observed == selected)
                 gorione.project_day(f['day'], 'a' * 40, selected, [row], policy=gorione.ODDS_POLICY)
+        book['published_at'] = book['races'][0]['observed_at'] = selected
+        book['races'][0]['starter_cars'] = [1, 2, 3, 4, 5, 6, 8]
+        self.assertIsNone(gorione.market_pair(f, b, selected, book)['odds'])
 
     def test_compares_actual_selected_tickets_separately_from_the_fixed_ranks(self):
         f, b = self.pair()

@@ -133,7 +133,7 @@ def _market_choices(forecast, prices):
 def market_pair(forecast, baseline, frozen_at, book):
     """Apply the same cutoff-time book and point rules to both trained arms."""
     row = select_pair(forecast, baseline, frozen_at, frozen_at)
-    prices = offers.fresh_prices(book, row['race_id'], clock(frozen_at))
+    prices = offers.fresh_prices(book, row['race_id'], clock(frozen_at), row['starter_cars'])
     row.update(_market_choices(validate_forecast(forecast), prices))
     row['dt_r1'].update(_market_choices(validate_forecast(baseline), prices))
     return row

@@ -1,5 +1,5 @@
 """Publish the public A/B shortlist without exporting an owner forecast original."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
 from math import isfinite
@@ -78,7 +78,9 @@ def same_original(row, source):
     original = source['original']
     if original is None or row['status'] != 'saved':
         return False
-    return row['cutoff_at'] == source['cutoff_at'] and row['saved_at'] == original['baseline_sealed_at'] and all(
+    same_clock = (when(original['baseline_sealed_at']) <= when(row['saved_at']) if 'market' in row else
+                  row['saved_at'] == original['baseline_sealed_at'])
+    return row['cutoff_at'] == source['cutoff_at'] and same_clock and all(
         row[arm] == original['baseline'][arm.upper()]['ranked_tickets'][:len(row[arm])] for arm in ('a', 'b'))
 
 
@@ -101,8 +103,9 @@ def project(doc, *, published_at, odds_book=None, retained=None):
             prior = locked[row['race_id']]
             need(same_original(prior, row), 'SAVED_PUBLIC_FORECAST_CHANGED')
             projection = prior
-        elif saved and published_at < when(row['cutoff_at']):
-            prices = offers.fresh_prices(odds_book, row['race_id'], when(projection['saved_at']))
+        elif saved and published_at <= when(row['cutoff_at']) - timedelta(minutes=15):
+            cars = [rider['car'] for rider in original['facts']['riders']]
+            prices = offers.fresh_prices(odds_book, row['race_id'], published_at, cars)
             market = {}
             for arm in ('a', 'b'):
                 ranked = baseline[arm.upper()]['ranked_tickets']
@@ -113,6 +116,7 @@ def project(doc, *, published_at, odds_book=None, retained=None):
                 market[arm] = offers.selected_prices(prices, projection[arm])
             if any(market.values()):
                 projection['market'] = market
+                projection['saved_at'] = published_at.isoformat()
         races.append(projection)
     return checked(dict(schema=SCHEMA, day=doc['day_jst'], published_at=published_at.isoformat(), races=races))
 
@@ -127,30 +131,17 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_pairs, parse_float=_finite_float, parse_constant=_finite_float)
 
 
-def market_inputs(store, day, *, owner_private=None):
+def market_inputs(store, day, *, owner_private):
     """Read both the immutable displayed offers and the current admitted quote book at one Git SHA."""
+    from . import keirin_market_quote_archive as market_archive
+
     head = store.head()
     if head is None:
         return None, None
     store.fetch(head)
     raw = store.read_previous(head, f'forecasts/{day}.json')
     retained = checked(_json(raw)) if raw is not None else None
-    if owner_private is not None:
-        from . import keirin_market_quote_archive as market_archive
-
-        book = market_archive.read(store, head, day, owner_private)
-        if book is not None:
-            return retained, book
-    raw = store.read_previous(head, f'odds/{day}.json')
-    if raw is None:
-        return retained, None
-    from . import keirin_public_forecast_odds as contract
-
-    try:
-        book = contract.checked(_json(raw))
-    except (TypeError, ValueError, KeyError):
-        book = None
-    return retained, book
+    return retained, market_archive.read(store, head, day, owner_private)
 
 
 def checked_reference(body):

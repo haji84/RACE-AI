@@ -27,11 +27,11 @@ def maximum(anchor):
     return 4 if anchor <= 20 else HIGH_DIVIDEND_CAP
 
 
-def fresh_prices(book, race_id, selected):
+def fresh_prices(book, race_id, selected, starter_cars):
     if book is None:
         return None
     row = next((row for row in book['races'] if row['race_id'] == race_id), None)
-    if row is None:
+    if row is None or row.get('starter_cars') != sorted(starter_cars):
         return None
     published_at = row.get('published_at', book['published_at'])
     source, observed, published = map(when, (row['source_at'], row['observed_at'], published_at))

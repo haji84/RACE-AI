@@ -173,7 +173,7 @@ def retain_admitted_book(repo, handoff, *, run_id, now):
             continue
         if row['quotes']:
             rows.append(row)
-            pins[rid] = receipt['bytes_sha256']
+            pins[rid] = dict(bytes_sha256=receipt['bytes_sha256'], starter_cars=entry['starter_cars'])
     if not rows:
         return dict(state='NO_ADMITTED_MARKET_QUOTES', races=0)
     book = dict(schema=odds.SCHEMA, day=batch['day'], published_at=now.isoformat(), races=rows)

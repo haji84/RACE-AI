@@ -13,8 +13,15 @@ SHA = re.compile('[a-f0-9]{64}')
 
 
 def _checked_pins(book, pins):
-    public.need(type(pins) is dict and set(pins) == {row['race_id'] for row in book['races']} and
-                all(type(pin) is str and SHA.fullmatch(pin) for pin in pins.values()), 'MARKET_ARCHIVE_SCOPE')
+    public.need(type(pins) is dict and set(pins) == {row['race_id'] for row in book['races']}, 'MARKET_ARCHIVE_SCOPE')
+    for row in book['races']:
+        pin = pins[row['race_id']]
+        cars = pin.get('starter_cars') if type(pin) is dict else None
+        public.need(type(pin) is dict and set(pin) == {'bytes_sha256', 'starter_cars'} and
+                    type(pin['bytes_sha256']) is str and SHA.fullmatch(pin['bytes_sha256']) and
+                    type(cars) is list and 5 <= len(cars) <= 9 and
+                    all(type(car) is int and 1 <= car <= 9 for car in cars) and cars == sorted(set(cars)) and
+                    all(set(map(int, key.split('-'))) <= set(cars) for key in row['quotes']), 'MARKET_ARCHIVE_ROSTER')
 
 
 def retain(store, book, source_pins, key, run_id):
@@ -66,7 +73,7 @@ def read(store, head, day, private):
             race = row['race_id']
             old = latest.get(race)
             if old is None or when(old['source_at']) < when(row['source_at']):
-                latest[race] = dict(row, published_at=book['published_at'])
+                latest[race] = dict(row, published_at=book['published_at'], starter_cars=packet['source_pins'][race]['starter_cars'])
     if not latest:
         return None
     return dict(published_at=max((row['published_at'] for row in latest.values()), key=when), races=list(latest.values()))

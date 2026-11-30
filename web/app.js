@@ -157,7 +157,8 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
       if (!hasFields(row, ["race_id", "cutoff_at", "selected_at", "source_at", "starter_cars", "tickets", "reason"]) ||
           !validRaceId(row.race_id, prefix, seen) || !validCars(row.starter_cars, 3) ||
           !validTickets(row.tickets, 12) || !row.tickets.flat().every(car => row.starter_cars.includes(car)) ||
-          !["COVERAGE_REACHED", "ODDS_CAP", "MAX_POINTS"].includes(row.reason)) return new Map();
+          !["COVERAGE_REACHED", "ODDS_CAP", "MAX_POINTS", "STANDARD_CAP"].includes(row.reason) ||
+          (row.reason === "STANDARD_CAP" && (day < "2026-12-01" || row.tickets.length !== 8))) return new Map();
       const [cutoff, selected, source] = [row.cutoff_at, row.selected_at, row.source_at].map(instant);
       if (cutoff === null || selected === null || source === null || jstToday(new Date(row.cutoff_at)) !== day ||
           source >= cutoff || source > selected || selected > published) return new Map();
