@@ -1,0 +1,123 @@
+{
+  "common_scored": 50,
+  "day_cluster_inference": "NOT_ESTIMATED_WITH_TWO_DATES",
+  "days": [
+    {
+      "common_scored": 8,
+      "day": "2026-11-28",
+      "dt_r1_minus_codex_one_point": {
+        "exacta": 0.0,
+        "trifecta": -0.125
+      },
+      "evidence_sha256": "43b93c1f6ccbb9adc913ada4d9648c082ffbeef783108bdc9aacb9d3d0433204",
+      "matches": {
+        "codex": {
+          "exacta": {
+            "1": 3,
+            "2": 4
+          },
+          "trifecta": {
+            "1": 2,
+            "12": 5,
+            "2": 2,
+            "4": 2,
+            "9": 4
+          }
+        },
+        "dt_r1": {
+          "exacta": {
+            "1": 3,
+            "2": 3
+          },
+          "trifecta": {
+            "1": 1,
+            "12": 3,
+            "2": 2,
+            "4": 2,
+            "9": 3
+          }
+        }
+      },
+      "official_normal": 51,
+      "registered": 78,
+      "result_archive": "9cc627f937f13999a91ce40c8ea11ac880c10c69",
+      "result_index_blob": "2795c3ae041ca371907b864110bbd46852b694c0",
+      "run_id": "46197091400"
+    },
+    {
+      "common_scored": 42,
+      "day": "2026-11-29",
+      "dt_r1_minus_codex_one_point": {
+        "exacta": 0.07142857142857142,
+        "trifecta": 0.07142857142857142
+      },
+      "evidence_sha256": "cbcb681ee2b6b21643105031ac700e3d80f0c96ac2af02da18d3c5c734e98e18",
+      "matches": {
+        "codex": {
+          "exacta": {
+            "1": 9,
+            "2": 19
+          },
+          "trifecta": {
+            "1": 6,
+            "12": 23,
+            "2": 9,
+            "4": 14,
+            "9": 22
+          }
+        },
+        "dt_r1": {
+          "exacta": {
+            "1": 12,
+            "2": 19
+          },
+          "trifecta": {
+            "1": 9,
+            "12": 22,
+            "2": 10,
+            "4": 12,
+            "9": 20
+          }
+        }
+      },
+      "official_normal": 51,
+      "registered": 54,
+      "result_archive": "b1498cdda47f148339e74c407b1678f525183c91",
+      "result_index_blob": "17692d697294f1a68cf0f734a5e7e0936b3db43f",
+      "run_id": "46324785421"
+    }
+  ],
+  "days_scored": 2,
+  "formal_three_way_races": 0,
+  "matches": {
+    "codex": {
+      "exacta": {
+        "1": 12,
+        "2": 23
+      },
+      "trifecta": {
+        "1": 8,
+        "12": 28,
+        "2": 11,
+        "4": 16,
+        "9": 26
+      }
+    },
+    "dt_r1": {
+      "exacta": {
+        "1": 15,
+        "2": 22
+      },
+      "trifecta": {
+        "1": 10,
+        "12": 25,
+        "2": 12,
+        "4": 14,
+        "9": 23
+      }
+    }
+  },
+  "officially_normal": 102,
+  "registered": 132,
+  "schema": "DT_R1_CODEX_TWO_DATE_COMMON_T15_COUNTS_V1"
+}
