@@ -1,0 +1,42 @@
+{
+  "day_jst": "2026-11-30",
+  "archive_index_commit": "690fbc3e108a4260bd8c136f65933baa8ec7ed8c",
+  "day_official_results": 0,
+  "first_result_probe": {
+    "run_id": "46338693121",
+    "artifact_id": "15341346888",
+    "artifact_sha256": "a1e810a2f8954e70a6f04d1d32b4b3625c931694fa2eb62d9609128f6d054a34",
+    "requests": 9,
+    "official_result_requests": 1,
+    "results_archived": 0,
+    "hold_stage": "OFFICIAL_FINAL_RESULT",
+    "hold_code": "RESULT_STAGE_VALIDATION_OR_OPERATION_HELD"
+  },
+  "unfinished_observer_lease": {
+    "run_id": "46338075453",
+    "job": "observe-results",
+    "run_conclusion": "cancelled",
+    "started_at": "2026-11-30T11:16:29.339061+09:00",
+    "expires_at": "2026-11-30T11:31:29.339061+09:00",
+    "finish_receipt_present": false
+  },
+  "scoped_observer": {
+    "run_id": "46340106094",
+    "head_sha": "da442a83bc41f841aee733c58fc0d15b11efe21e",
+    "summary_sha256": "cd26a7f816375db4d2ec888a017e2efbc67152eb333b0340f0da4dd3f7700f1c",
+    "job_started_at": "2026-11-30T11:21:28+09:00",
+    "job_finished_at": "2026-11-30T11:21:56+09:00",
+    "workflow_conclusion": "failure",
+    "requested_slots": 1,
+    "requests": 0,
+    "results_published": 0,
+    "provider_denied": false,
+    "hold_stage": "RESULT_GATE_OR_SOURCE",
+    "hold_code": "CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE"
+  },
+  "diagnosis": {
+    "same_job_admission_condition_met": false,
+    "condition": "ANOTHER_SOURCE_LEASE_ACTIVE",
+    "evidence": "The pinned archive has a same-day claim for the same job and no finish. The scoped job completed before the claim expiry. The scoped receipt does not emit an exact admission error."
+  }
+}
