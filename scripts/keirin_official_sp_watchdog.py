@@ -59,6 +59,9 @@ LEASE_ROOT = "state/keirin/ab/official-source-continuation/v1/leases"
 LEASE_SCHEMA = "RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION"
 LEASE_POLICY = "EXISTING_OFFICIAL_PUBLIC_SP_20261121_V1"
 ARCHIVE_TIMEOUT = "HOLD_OFFICIAL_SP_CAPTURE_ARCHIVE_FETCH_TIMEOUT"
+CALENDAR_ROLLOVER_REASON = "KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED"
+LEGACY_STOP_ROOT = "state/keirin/ab/provider-stop/v1"
+LEGACY_STOP = ("2026-11-20.json", "78983856f723be165b07aefc2aee951534ff1857")
 REPAIR_FILES = frozenset(("race_ai/keirin_nationwide_cipher_history.py",
                           "scripts/keirin_official_nationwide_continuation.py"))
 
@@ -378,7 +381,7 @@ def archive_lease_receipt(gh, entry):
     return decode(raw, 8192, OUTCOME_HOLD)
 
 
-def require_closed_settlement_lease(gh, run, now, day, evidence, requests):
+def source_leases(gh, day):
     branch = metadata(gh, f"{REPO_API}/branches/{ARCHIVE_BRANCH.replace('/', '%2F')}")
     commit = branch.get("commit")
     require(branch.get("name") == ARCHIVE_BRANCH and isinstance(commit, dict) and sha(commit.get("sha")), OUTCOME_HOLD)
@@ -390,28 +393,81 @@ def require_closed_settlement_lease(gh, run, now, day, evidence, requests):
         raise Hold(OUTCOME_HOLD) from None
     # The contents endpoint lists at most 1,000 entries. A truncated day cannot establish absence.
     require(type(listing) is list and len(listing) < 1000
-            and all(isinstance(row, dict) and type(row.get("name")) is str for row in listing), OUTCOME_HOLD)
+            and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in listing), OUTCOME_HOLD)
     entries = {row["name"]: row for row in listing}
-    run_id = str(run["id"])
-    require(len(entries) == len(listing) and not any(name.startswith(f"{run_id}.{CAPTURE_JOB}.") for name in entries),
-            OUTCOME_HOLD)
-    prefix = f"{run_id}.{SETTLE_JOB}"
+    require(len(entries) == len(listing), OUTCOME_HOLD)
+    return commit["sha"], entries
+
+
+def closed_source_lease(gh, run, now, day, job, entries, window, requests):
+    prefix = f"{run['id']}.{job}"
     claim = archive_lease_receipt(gh, entries.get(prefix + ".claim.json"))
     finish = archive_lease_receipt(gh, entries.get(prefix + ".finish.json"))
     attempt_id = claim.get("attempt_id")
-    identity = {"event_day": day, "run_id": run_id, "job": SETTLE_JOB, "source_commit": run["head_sha"],
+    identity = {"event_day": day, "run_id": str(run["id"]), "job": job, "source_commit": run["head_sha"],
                 "attempt_id": attempt_id, "policy": LEASE_POLICY}
-    start, end = evidence.settlement_window
+    start, end = window
     maximum = claim.get("max_source_requests")
+    opened = utc(claim.get("started_at"), now, OUTCOME_HOLD)
+    closed = utc(finish.get("finished_at"), now, OUTCOME_HOLD)
     require(claim.get("schema") == f"{LEASE_SCHEMA}_CLAIM_V1" and finish.get("schema") == f"{LEASE_SCHEMA}_FINISH_V1"
-            and type(attempt_id) is str and re.fullmatch(r"[a-f0-9]{32}", attempt_id)
+            and type(attempt_id) is str and re.fullmatch(r"[0-9a-f]{32}", attempt_id)
             and all(claim.get(key) == finish.get(key) == value for key, value in identity.items())
             and claim.get("general_source_release") is finish.get("general_source_release") is False
             and finish.get("state") in ("COMPLETED", "PARTIAL")
             and type(finish.get("requests_consumed")) is int and finish["requests_consumed"] == requests
             and type(maximum) is int and requests <= maximum <= 300
-            and start <= utc(claim.get("started_at"), now, OUTCOME_HOLD)
-            <= utc(finish.get("finished_at"), now, OUTCOME_HOLD) <= end, OUTCOME_HOLD)
+            and start <= opened <= closed <= end, OUTCOME_HOLD)
+    return claim, finish, opened, closed
+
+
+def require_closed_settlement_lease(gh, run, now, day, evidence, requests):
+    _, entries = source_leases(gh, day)
+    require(not any(name.startswith(f"{run['id']}.{CAPTURE_JOB}.") for name in entries), OUTCOME_HOLD)
+    closed_source_lease(gh, run, now, day, SETTLE_JOB, entries, evidence.settlement_window, requests)
+
+
+def require_calendar_rollover(gh, capture, now, summary, statuses):
+    run, started, finished, evidence = capture
+    today = now.astimezone(JST).date()
+    day = today.isoformat()
+    zero_counts = ("registered_races", "new_A_B_sealed", "new_A_B_git_archived",
+                   "new_conditioned_A_B_git_archived", "paired_comparable_races")
+    require(evidence is None and run["conclusion"] == "success" and run["run_attempt"] == 1 and today.day == 1
+            and started.astimezone(JST).date() == finished.astimezone(JST).date() == today
+            and summary.get("day_jst") == day and not statuses and summary.get("new_encrypted_originals") == []
+            and all(type(summary.get(key)) is int and summary[key] == 0 for key in zero_counts)
+            and summary.get("day_inventory_complete") is summary.get("all_prediction_coverage_complete") is False
+            and type(summary.get("source_requests")) is int and summary["source_requests"] == 1,
+            "HOLD_CAPTURE_STOPPING_STATE")
+    diagnostics = summary.get("safe_diagnostics")
+    expected = dict(schema="RACE_AI_KEIRIN_RESULT_DIAGNOSTIC_V1", purpose="OFFICIAL_CALENDAR",
+                    source_host="keirin.jp", source_path="/sp/raceschedule", method="GET",
+                    http_status=200, stage="CONTENT_CHECK", reason="SOURCE_ACCEPTED")
+    require(type(diagnostics) is list and len(diagnostics) == 1 and isinstance(diagnostics[0], dict), OUTCOME_HOLD)
+    observed = diagnostics[0]
+    require(set(observed) == {*expected, "observed_at"} and
+            all(observed[key] == value for key, value in expected.items()), OUTCOME_HOLD)
+    request_at = utc(observed["observed_at"], now, OUTCOME_HOLD)
+    head, entries = source_leases(gh, day)
+    claim, finish, opened, closed = closed_source_lease(gh, run, now, day, CAPTURE_JOB, entries,
+                                                       (started, finished), 1)
+    expires = utc(claim.get("expires_at"), opened + timedelta(minutes=30), OUTCOME_HOLD)
+    purpose_counts = finish.get("purpose_counts")
+    require(opened <= request_at <= closed <= expires <= opened + timedelta(minutes=30) and
+            finish.get("state") == "PARTIAL" and sha(finish.get("claim_commit")) and
+            type(purpose_counts) is dict and set(purpose_counts) == {"OFFICIAL_CALENDAR"} and
+            type(purpose_counts["OFFICIAL_CALENDAR"]) is int and purpose_counts["OFFICIAL_CALENDAR"] == 1,
+            OUTCOME_HOLD)
+
+    stops = api(gh, f"{REPO_API}/contents/{LEGACY_STOP_ROOT}?ref={head}")
+    require(type(stops) is bytes and len(stops) <= 8192, OUTCOME_HOLD)
+    try:
+        rows = json.loads(stops)
+    except (ValueError, UnicodeError):
+        raise Hold(OUTCOME_HOLD) from None
+    require(type(rows) is list and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get("type") == "file"
+            and (rows[0].get("name"), rows[0].get("sha")) == LEGACY_STOP, "HOLD_CAPTURE_PROVIDER_STOP")
 
 
 def require_pre_source_recovery(gh, capture, now, head):
@@ -458,14 +514,19 @@ def require_safe_capture(gh, capture, now):
     require(type(statuses) is dict and all(type(count) is int and count >= 0 for count in statuses.values()),
             OUTCOME_HOLD)
     require(not statuses.get("PROVIDER_STOPPED"), "HOLD_CAPTURE_PROVIDER_STOP")
-    require(summary.get("state") in SAFE_CAPTURE_STATES and not statuses.get("SOURCE_UNAVAILABLE")
-            and summary.get("source_lease_finish_failed", False) is False, "HOLD_CAPTURE_STOPPING_STATE")
+    require(summary.get("source_lease_finish_failed", False) is False, "HOLD_CAPTURE_STOPPING_STATE")
+    if (summary.get("state") == "HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE" and
+            summary.get("day_source_hold_reason") == CALENDAR_ROLLOVER_REASON):
+        require_calendar_rollover(gh, capture, now, summary, statuses)
+        return RECENT, True
+    require(summary.get("state") in SAFE_CAPTURE_STATES and not statuses.get("SOURCE_UNAVAILABLE"),
+            "HOLD_CAPTURE_STOPPING_STATE")
     requests = summary.get("source_requests")
     require(type(requests) is int and 0 < requests <= 300, OUTCOME_HOLD)
     day_text = summary.get("day_jst")
     if day_text is None:
         require(evidence is None, OUTCOME_HOLD)
-        return RECENT
+        return RECENT, False
     try:
         day = date.fromisoformat(day_text)
     except (TypeError, ValueError):
@@ -477,8 +538,8 @@ def require_safe_capture(gh, capture, now):
     if evidence is not None:
         require_publication_failure_proof(gh, run, now, summary, evidence)
     if day == today and statuses.get("SOURCE_CAPTURE_BUDGET_PENDING", 0) > 0:
-        return BACKLOG_RECENT
-    return RECENT
+        return BACKLOG_RECENT, False
+    return RECENT, False
 
 
 def require_private(info, mode, directory=False):
@@ -508,7 +569,7 @@ def attempt_lock(folder):
         os.close(directory)
 
 
-def require_local_clear(directory, now, last_capture_started, delay):
+def require_local_clear(directory, now, last_capture_started, delay, *, calendar_rollover=False):
     try:
         descriptor = os.open("last-attempt.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                              dir_fd=directory)
@@ -521,6 +582,8 @@ def require_local_clear(directory, now, last_capture_started, delay):
     attempted = utc(attempt["at"], now, LOCAL_HOLD)
     require(attempt["status"] != "unconfirmed" or last_capture_started > attempted,
             "HOLD_PRIOR_DISPATCH_UNCONFIRMED")
+    require(not calendar_rollover or attempted.astimezone(JST).date() != now.astimezone(JST).date(),
+            "HOLD_CALENDAR_ROLLOVER_ALREADY_ATTEMPTED")
     require(now - attempted > delay, "HOLD_LOCAL_ATTEMPT_RECENT")
     require(last_capture_started > attempted, "HOLD_PRIOR_DISPATCH_OUTCOME_UNVERIFIED")
 
@@ -539,32 +602,40 @@ def save_attempt(folder, directory, now, status):
         Path(temporary.name).unlink(missing_ok=True)
 
 
-def supervised_dispatch(gh, report, state_dir, now, capture, workflow_id, head, *, delay, clock, recovery_run_id=None):
+def supervised_dispatch(gh, report, state_dir, now, capture, workflow_id, head, *, delay, clock,
+                        recovery_run_id=None, calendar_rollover=False):
     try:
         with attempt_lock(state_dir) as directory:
-            require_local_clear(directory, now, capture[1], delay)
+            require_local_clear(directory, now, capture[1], delay, calendar_rollover=calendar_rollover)
             require(active_workflow(gh) == workflow_id, "HOLD_WORKFLOW_METADATA")
             require(latest_capture(gh, workflow_id, now, recovery_run_id) == capture,
                     "HOLD_CAPTURE_HISTORY_MOVED_NO_DISPATCH")
+            inputs = ("-f", "mode=official-continue")
+            if calendar_rollover:
+                require(require_safe_capture(gh, capture, now) == (RECENT, True), OUTCOME_HOLD)
+                require(latest_capture(gh, workflow_id, now, recovery_run_id) == capture,
+                        "HOLD_CAPTURE_HISTORY_MOVED_NO_DISPATCH")
+                day = now.astimezone(JST).date().isoformat()
+                inputs = ("-f", "mode=official-capture-only", "-f", f"official_capture_head={head}",
+                          "-f", f"official_capture_day={day}")
             require_idle(gh, workflow_id)
             require(main_head(gh) == head, "HOLD_MAIN_MOVED_NO_DISPATCH")
             attempted = clock() if clock is not None else now
             require(isinstance(attempted, datetime) and attempted.utcoffset() is not None
                     and attempted >= now, "HOLD_CAPTURE_CLOCK_CHANGED_NO_DISPATCH")
-            require((delay == RECENT and recovery_run_id is None)
+            require((delay == RECENT and recovery_run_id is None and not calendar_rollover)
                     or attempted.astimezone(JST).date() == now.astimezone(JST).date(),
                     "HOLD_CAPTURE_JST_DAY_CHANGED_NO_DISPATCH")
             save_attempt(state_dir, directory, attempted, "unconfirmed")
             report["dispatch_attempted"] = True
             try:
-                gh(("workflow", "run", WORKFLOW, "--repo", f"github.com/{REPO}", "--ref", "main",
-                    "-f", "mode=official-continue"))
+                gh(("workflow", "run", WORKFLOW, "--repo", f"github.com/{REPO}", "--ref", "main", *inputs))
                 save_attempt(state_dir, directory, attempted, "accepted")
             except (OSError, subprocess.SubprocessError, Hold):
                 raise Hold("HOLD_DISPATCH_UNCONFIRMED") from None
     except OSError:
         raise Hold(LOCAL_HOLD) from None
-    return "DISPATCHED_OFFICIAL_CONTINUE"
+    return "DISPATCHED_OFFICIAL_CAPTURE_ONLY" if calendar_rollover else "DISPATCHED_OFFICIAL_CONTINUE"
 
 
 def supervise(gh, *, now, dispatch=False, state_dir=None, clock=None, recovery=None):
@@ -585,25 +656,30 @@ def supervise(gh, *, now, dispatch=False, state_dir=None, clock=None, recovery=N
         capture = latest_capture(gh, workflow_id, now, recovery_run_id)
         run, _, finished, evidence = capture
         report.update(last_actual_capture_run_id=run["id"], last_actual_capture_at=finished.isoformat())
+        calendar_rollover = False
         if recovery is not None:
             require(run["id"] == recovery_run_id and isinstance(evidence, ArchiveTimeoutEvidence), JOB_HOLD)
             require_pre_source_recovery(gh, capture, now, head)
             report["pre_source_archive_timeout_verified"] = True
             delay = RECENT
         else:
-            delay = require_safe_capture(gh, capture, now)
+            delay, calendar_rollover = require_safe_capture(gh, capture, now)
+            if calendar_rollover:
+                report["calendar_rollover_verified"] = True
             if evidence is not None:
                 report["publication_only_failure_verified"] = True
         report["recovery_delay_minutes"] = delay // timedelta(minutes=1)
         if now - finished <= delay:
             decision = "SKIP_RECENT_OFFICIAL_SP_CAPTURE"
         elif not dispatch:
-            decision = "WOULD_DISPATCH_OFFICIAL_CONTINUE"
+            decision = ("WOULD_DISPATCH_OFFICIAL_CAPTURE_ONLY" if calendar_rollover
+                        else "WOULD_DISPATCH_OFFICIAL_CONTINUE")
         else:
             if state_dir is None:
                 state_dir = Path.home() / "Library/Application Support/RACE-AI/keirin-production-watch/state"
             decision = supervised_dispatch(gh, report, state_dir, now, capture, workflow_id, head,
-                                           delay=delay, clock=clock, recovery_run_id=recovery_run_id)
+                                           delay=delay, clock=clock, recovery_run_id=recovery_run_id,
+                                           calendar_rollover=calendar_rollover)
     except Hold as exc:
         decision = str(exc)
     except (OSError, subprocess.SubprocessError):
@@ -676,7 +752,7 @@ def track_gorione(gh, *, now, clock, folder, dispatch):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dispatch", action="store_true",
-                        help="Allow the existing official-continue dispatch when all checks pass")
+                        help="Allow a verified official capture workflow dispatch")
     parser.add_argument("--track-gorione", action="store_true",
                         help="Check the official model pair after the existing official capture check")
     parser.add_argument("--recover-archive-timeout", nargs=2, metavar=("FAILED_RUN_ID", "REPAIRED_MAIN_SHA"),
