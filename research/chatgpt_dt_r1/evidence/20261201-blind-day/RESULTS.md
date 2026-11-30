@@ -7,3 +7,5 @@
 01:02:55 JSTの通常取得でも開催表の表示月不一致を確認した。公式開催表の1件の要求はHTTP 200、拒否なし。公式台帳・公式出走原本は各0件。01:03:32 JSTのGitHub公開参照は未保存。次は通常の取得が12月の公式台帳を保存した時点で再開する。 [01:02の取得実行](https://github.com/haji84/RACE-AI/actions/runs/46456861823) · [受領集計](official-calendar-month-hold-0100-readback.json)
 
 01:10 JST、公式取得ワークフローが有効で、mainの定期設定が10分間隔であることをGitHubで照合した。実行履歴で最新の定期イベントは前日21:23 JSTで、公式取得ジョブは21:24 JSTに完了。当日の01:02 JSTの月不一致は既存の手動実行で確認した。次に実際に作られる定期取得の実行IDと、保存された当日台帳を確認する。 [定期実行の照合](official-capture-schedule-readback.json) · [最新定期実行](https://github.com/haji84/RACE-AI/actions/runs/46418099660)
+
+01:48 JST、日付変更後の定期起動が記録されていなかったため、既存の公式取得を同じ権限で1回実行した。開催表1要求はHTTP 200、拒否なし。表示月不一致を再確認し、12月1日の公式台帳と出走原本は各0件だった。01:49:50 JSTのGitHub読戻しでも当日台帳・公開参照は未保存。次の通常取得で当日の公式出走原本が固定された枠から結果非参照予想に進む。 [取得実行](https://github.com/haji84/RACE-AI/actions/runs/46465605319) · [固定受領集計](official-calendar-month-hold-0148-readback.json)

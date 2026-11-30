@@ -1,0 +1,38 @@
+{
+  "schema": "DT_R1_PUBLIC_OFFICIAL_DAY_CAPTURE_HOLD_V1",
+  "workflow_run_id": "46465605319",
+  "capture_job_id": "142014486665",
+  "host_workflow_head": "8d68c25399806ab407a10c459c80b70634724ebd",
+  "capture_started_at": "2026-11-30T16:47:33Z",
+  "capture_completed_at": "2026-11-30T16:48:06Z",
+  "receipt_artifact_id": "15401805126",
+  "receipt_zip_sha256": "0b18c88ff4e197a2daf4511d5668a00ff201a8eb4954519c3f9efbe2c6b5f8e0",
+  "receipt_sha256": "5eba856dc100083db737769531922910833cbdf8bd1179a1575d0c466f4173c4",
+  "day_jst": "2026-12-01",
+  "state": "HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE",
+  "day_inventory_complete": false,
+  "day_source_hold_reason": "KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED",
+  "source_requests": 1,
+  "provider_denied": false,
+  "registered_races": 0,
+  "new_encrypted_originals": 0,
+  "new_A_B_git_archived": 0,
+  "first_source_check": {
+    "http_status": 200,
+    "method": "GET",
+    "observed_at": "2026-11-30T16:48:01.215086+00:00",
+    "purpose": "OFFICIAL_CALENDAR",
+    "reason": "SOURCE_ACCEPTED",
+    "schema": "RACE_AI_KEIRIN_RESULT_DIAGNOSTIC_V1",
+    "source_host": "keirin.jp",
+    "source_path": "/sp/raceschedule",
+    "stage": "CONTENT_CHECK"
+  },
+  "publish_check": {
+    "observed_at": "2026-12-01T01:49:50+09:00",
+    "coverage_head": "818b9fb5a345c9818cd9f5567a35812f27ac2865",
+    "archive_head": "bdb86b9bb2d4ed1ca29f1d9d2f02dc16af3b398e",
+    "official_registry_saved": false,
+    "public_references_saved": false
+  }
+}
