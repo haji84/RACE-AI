@@ -169,3 +169,9 @@ DT-R1の1点の差は両券種とも+7.14ポイント。レース単位の探索
 ## 公式7日履歴の効果
 
 同じ公式事前資料で、凍結DT-R1に公式7日履歴を渡した場合と、先行履歴を空にした締切前対照を比較した。11月28日は共通11件、29日は37件。合計48件で三連単1点は各8/48、二車単1点は履歴あり12/48、履歴なし13/48だった。日別の三連単1点差は−9.09・+2.70ポイントで、両日の探索的95%区間は差ゼロを含む。公式履歴を使用した予想を両日とも原本から再現し、少点数の改善は後続の開催日で引き続き検証する。 [履歴の2日分集計](two-date-official-history-48-score.json) · [11月28日の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46197091400) · [11月29日の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46281775249)
+
+## 公式A/Bの確率分布の所在を確認
+
+現行main `8032e71e5f8559c61c2219eef47852c5a6dc5a54` とDraft #327 `78ea5fbab2866f6423d2f886ac50ee260e18f7fe` の公式生成器は同じGit blob `eb2cf8d901cc54f1895182f8f69e351d722feeb5`。Aは全三連単に順序スコアを付けて上位候補を保存する。Bは最終バック先頭など最大20の展開仮説に相対重みを付け、上位候補を選ぶ。Bの保存契約はその重みを未校正としている。公式SPの暗号保存と認証付き再現確認は同じ生成器を使うため、元の予想原本に両者の全組の確率分布は存在しない。 [Aの候補生成](https://github.com/haji84/RACE-AI/blob/8032e71e5f8559c61c2219eef47852c5a6dc5a54/race_ai/keirin_nationwide_auto_generator.py#L185-L216) · [Bの展開と候補生成](https://github.com/haji84/RACE-AI/blob/8032e71e5f8559c61c2219eef47852c5a6dc5a54/race_ai/keirin_nationwide_auto_generator.py#L281-L355) · [公式原本の再現](https://github.com/haji84/RACE-AI/blob/8032e71e5f8559c61c2219eef47852c5a6dc5a54/race_ai/keirin_nationwide_auto_settlement.py#L151-L174)
+
+別経路には、Bに全組への確率を補う研究モデル、公式A/B各25%と研究方式50%の統合、表示用支持値の各50%統合がある。Draft #327の確率保存は入力として分布を受け取る。これらの保存実体と所有者指定の3者対戦契約を照合した結果、正式な3者対戦の採点は0件。次の受付は、由来とモデルSHAを確認できるA/Bの完全分布、および共通事前資料に結び付いた締切前原本の観測時。 [研究側の統合実装](https://github.com/haji84/RACE-AI/blob/8032e71e5f8559c61c2219eef47852c5a6dc5a54/race_ai/keirin_official_condition_trial.py#L253-L269) · [表示用の各50%](https://github.com/haji84/RACE-AI/blob/8032e71e5f8559c61c2219eef47852c5a6dc5a54/scripts/keirin_learned_order_study.py#L188-L199) · [Draft #327の分布保存](https://github.com/haji84/RACE-AI/blob/78ea5fbab2866f6423d2f886ac50ee260e18f7fe/race_ai/keirin_joint_forecast.py#L121-L143) · [対戦条件](../../PROSPECTIVE_CONTEST_INTEGRATION.md)
