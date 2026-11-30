@@ -67,7 +67,8 @@ class NoteForecastTests(unittest.TestCase):
                  archive_commit='d'*40,new_forecasts=1,already_retained=0)) as persist:
             report = self.freeze(note,entry)
         self.assertEqual(report,dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,
-            archive_commit='d'*40,eligible_card_races=1,new_forecasts=1,already_retained=0,held_cards=0))
+            archive_commit='d'*40,eligible_card_races=1,new_forecasts=1,already_retained=0,held_cards=0,
+            forecasts_frozen_at=FROZEN_AT.isoformat()))
         self.assertEqual(persist.call_args.kwargs['frozen_at'],FROZEN_AT)
         record = persist.call_args.kwargs['records'][RACE_ID]
         self.assertEqual(record['forecast']['model_sha256'],MODEL_SHA)

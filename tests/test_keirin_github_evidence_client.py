@@ -84,6 +84,19 @@ class GithubEvidenceTransport(unittest.TestCase):
             handler.redirect_request(req, None, 302, 'Found', {},
                                      'https://example.blob.core.windows.net:private-token/file')
 
+    def test_job_log_accepts_only_a_numeric_job_and_approved_final_host(self):
+        module = self.module()
+        calls = []
+        def response(request, **kwargs):
+            calls.append(request.full_url)
+            return Response(b'aggregate only', url='https://example.blob.core.windows.net/job.txt?sig=fixture')
+        client = module.GitHubEvidenceClient(open_request=response)
+        self.assertEqual(client.job_log('123'), b'aggregate only')
+        self.assertEqual(calls, [module.API + '/actions/jobs/123/logs'])
+        with self.assertRaisesRegex(ValueError,'JOB_ID'):
+            client.job_log('123/other')
+        self.assertEqual(len(calls),1)
+
     def test_duplicate_named_job_or_artifact_never_selects_arbitrarily(self):
         module = self.module()
         with self.assertRaisesRegex(ValueError, 'AMBIGUOUS'):

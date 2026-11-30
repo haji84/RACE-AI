@@ -62,4 +62,6 @@ def freeze_note_forecasts(repo, root, note, entry, *, source_note_commit, clock=
             owner_public_pem=(Path(repo)/OWNER_PUBLIC_KEY).read_bytes(),frozen_at=ended)
         saved_now['already_retained'] += status['already_retained']
         status.update(saved_now)
+        if saved_now['new_forecasts'] > 0:
+            status['forecasts_frozen_at'] = ended.isoformat()
     return status
