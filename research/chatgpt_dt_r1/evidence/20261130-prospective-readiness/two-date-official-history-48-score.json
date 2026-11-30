@@ -1,0 +1,100 @@
+{
+  "common_scored": 48,
+  "day_cluster_inference": "NOT_ESTIMATED_WITH_TWO_DATES",
+  "days": [
+    {
+      "archived_report_sha256": "69f76f504e61580cec94abd2d98c744b4d9baf979edeb1aa6cc3769fec635857",
+      "day_jst": "2026-11-28",
+      "matched_points": {
+        "no_history": {
+          "exacta": 3,
+          "trifecta": 2
+        },
+        "official_history": {
+          "exacta": 3,
+          "trifecta": 1
+        }
+      },
+      "paired_one_point": {
+        "baseline": "no_history",
+        "comparison": "official_history",
+        "exacta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.3135248296566153,
+            0.3135248296566153
+          ],
+          "paired_races": 11
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": -0.09090909090909091,
+          "difference_ci95": [
+            -0.4249890992659675,
+            0.30017543193080665
+          ],
+          "paired_races": 11
+        }
+      },
+      "result_archive": "9cc627f937f13999a91ce40c8ea11ac880c10c69",
+      "run": "46197091400",
+      "source_safe_receipt_sha256": "688e27b6987d26e9d46560201f6449e39bb8b3f3d9cf9a0be100eea5828965a5",
+      "with_matched_scores": 11
+    },
+    {
+      "archived_report_sha256": "a05ee35f408ada51a6304bd836621f67506ee3924f917658076e8c81556986a0",
+      "day_jst": "2026-11-29",
+      "matched_points": {
+        "no_history": {
+          "exacta": 10,
+          "trifecta": 6
+        },
+        "official_history": {
+          "exacta": 9,
+          "trifecta": 7
+        }
+      },
+      "paired_one_point": {
+        "baseline": "no_history",
+        "comparison": "official_history",
+        "exacta": {
+          "difference": -0.02702702702702703,
+          "difference_ci95": [
+            -0.198055973913763,
+            0.15046399274654504
+          ],
+          "paired_races": 37
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.02702702702702703,
+          "difference_ci95": [
+            -0.11560755986898459,
+            0.1631995410362025
+          ],
+          "paired_races": 37
+        }
+      },
+      "result_archive": "b5bbd1b8070fa2dd4606cd819dde81a9c9b3fa52",
+      "run": "46281775249",
+      "source_safe_receipt_sha256": "a2a1aeb45bc28790fdab1d9ecbebbd575d7ca8f94ac889f95f93e3d882acb3bb",
+      "with_matched_scores": 37
+    }
+  ],
+  "hits": {
+    "no_history": {
+      "exacta": 13,
+      "trifecta": 8
+    },
+    "official_history": {
+      "exacta": 12,
+      "trifecta": 8
+    }
+  },
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "new_forecasts": 0,
+  "policy": "DT_R1_FROZEN_SAME_SOURCE_NO_PRIOR_HISTORY_V1",
+  "registered": 132,
+  "schema": "DT_R1_OFFICIAL_HISTORY_TWO_DATE_FIXED_ONE_V1",
+  "training_runs": 0
+}
