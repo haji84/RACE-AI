@@ -183,7 +183,7 @@ class FutureSettlementTests(unittest.TestCase):
         result.assert_not_called()
 
     def test_order_only_reads_a_result_only_after_both_first_originals_replay(self):
-        from research.chatgpt_dt_r1 import order_only_future_candidate
+        from research.chatgpt_dt_r1 import order_only_future_candidate, replay_numerics
         from scripts import keirin_dt_r1_order_only_replay
 
         current = SimpleNamespace(day=DAY, head='9' * 40)
@@ -196,6 +196,8 @@ class FutureSettlementTests(unittest.TestCase):
         order_of_replay = []
         candidate_probes = []
         timed_history = object()
+        recovery = Mock()
+        recovery.report.return_value = dict(max_cases=14, max_seconds=40)
 
         def frozen_replay(*args, **kwargs):
             rid = args[4]
@@ -228,7 +230,8 @@ class FutureSettlementTests(unittest.TestCase):
             return dict(race_id=args[1], day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
         def score(opt_in, *, frozen_mismatch=None, diagnose_order_numerics=False,
-                  prospective_order_half_lap=False, half_lap_init_fails=False):
+                  prospective_order_half_lap=False, half_lap_init_fails=False,
+                  cold_control_changed=False, recovered=False):
             order_of_replay.clear()
 
             def with_half_lap(store):
@@ -242,6 +245,12 @@ class FutureSettlementTests(unittest.TestCase):
             history.with_half_lap.side_effect = with_half_lap
 
             def frozen_with_diagnostic(*args, **kwargs):
+                rid = args[4]
+                if cold_control_changed and rid == RACES[0] and not (
+                        recovered and kwargs.get('exact_replay') is recovery):
+                    order_of_replay.append((rid, 'frozen'))
+                    raise settle.SettlementError('FEATURE_OR_SOURCE_REPLAY_CHANGED',
+                                                'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED')
                 if frozen_mismatch and args[4] == RACES[2]:
                     order_of_replay.append((args[4], 'frozen'))
                     raise settle.SettlementError(*frozen_mismatch)
@@ -257,6 +266,7 @@ class FutureSettlementTests(unittest.TestCase):
                   patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher'),
                   patch.object(settle, '_forecast_from_original', side_effect=frozen_with_diagnostic),
                   patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=candidate_replay),
+                  patch.object(replay_numerics, 'ExactReplayRecovery', return_value=recovery) as create_recovery,
                   patch.object(settle, '_result_row', side_effect=result)):
                 report = settle._score_order_only_day(None, current, b'private', None, None, None,
                     lambda: None, repo=None, producer_run='123', compare_order_half_lap=opt_in,
@@ -267,6 +277,8 @@ class FutureSettlementTests(unittest.TestCase):
                 history.with_half_lap.assert_called_once_with(source)
             else:
                 history.with_half_lap.assert_not_called()
+            if not prospective_order_half_lap:
+                create_recovery.assert_not_called()
             return report
 
         expected = [(RACES[0], 'frozen'), (RACES[0], 'candidate'),
@@ -324,7 +336,7 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertNotIn('metrics', diagnosis)
         self.assertNotIn('trifecta_prefix_trial', diagnosis)
 
-        prospective = score(False, prospective_order_half_lap=True)
+        prospective = score(False, prospective_order_half_lap=True, cold_control_changed=True, recovered=True)
         self.assertEqual(order_of_replay, [('history', 'optional view'), *expected[:2],
             (RACES[0], 'after-the-fact study'),
             *expected[2:4], (RACES[1], 'after-the-fact study'), *expected[4:]])
@@ -333,6 +345,11 @@ class FutureSettlementTests(unittest.TestCase):
         self.assertTrue(report['prospectively_sealed'])
         self.assertEqual(report['common_official_scorable'], 1)
         self.assertEqual(report['replayed_pairs'], 1)
+        self.assertEqual(prospective['exact_numerical_replay'], recovery.report.return_value)
+        held = score(False, prospective_order_half_lap=True, cold_control_changed=True)
+        self.assertNotIn((RACES[0], 'result'), order_of_replay)
+        self.assertEqual(held['order_half_lap_study']['common_official_scorable'], 0)
+        self.assertEqual(held['forecast_replay_diagnostics']['NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'], 1)
         old_only = settle._order_half_lap_report(
             {RACES[0]: forecast(RACES[0])}, {RACES[0]: {'hold': 'ORDER_ONLY_REPLAY_HALF_LAP_NOT_SEALED'}},
             [], prospectively_sealed=True)

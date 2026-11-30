@@ -1210,11 +1210,17 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
     from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
     from scripts.keirin_dt_r1_future_readback import verify_saved_batch
 
-    numerical_probe = candidate_probe = None
+    numerical_probe = candidate_probe = exact_replay = None
     if diagnose_order_numerics:
         from research.chatgpt_dt_r1.replay_numerics import OrderNumericalProbe
         numerical_probe = OrderNumericalProbe(repo)
         candidate_probe = OrderNumericalProbe(repo, order_only=True)
+    elif prospective_order_half_lap:
+        from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery, reported_runtime
+
+        # Allow the frozen forecast and its no-history control to replay for
+        # each member of the seven-race comparison, within one time budget.
+        exact_replay = ExactReplayRecovery(repo, report_profiles=True, case_limit=14)
     registry = _load_registry(current, private)
     races = {shadow.slot(current.day, rid): rid for rid in registry['registered_race_ids']}
     candidate_identity = order_only_future_candidate.model_identity()
@@ -1266,7 +1272,7 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
             rows = {}
             frozen = _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
                 trained, venues, client, cache, history_sources=histories, feature_rows=rows,
-                read_forecast_evidence=read_evidence, numerical_probe=numerical_probe)
+                read_forecast_evidence=read_evidence, numerical_probe=numerical_probe, exact_replay=exact_replay)
             trial = replay_order_only(item['entry'], candidate_raw, item['manifest'], source, rid, private,
                 candidate, client, cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'],
                 baseline_row=rows[rid][0], official_history=histories[source_head],
@@ -1320,6 +1326,9 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         **_order_scored_comparisons(outcomes, baseline_forecasts, candidate_forecasts))
     if forecast_diagnostics:
         report['forecast_replay_diagnostics'] = dict(forecast_diagnostics)
+    if exact_replay is not None:
+        report['exact_numerical_replay'] = exact_replay.report()
+        report['numerical_runtime'] = reported_runtime()
     if prefix_trials:
         report['trifecta_prefix_trial'] = _order_prefix_report(prefix_trials, outcomes)
     if half_lap_enabled:
