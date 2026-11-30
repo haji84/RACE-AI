@@ -1,0 +1,38 @@
+{
+  "day_jst": "2026-11-30",
+  "failed": {
+    "discovery_failure_cause_verified": false,
+    "job_finished_at": "2026-11-30T04:46:34Z",
+    "official_source_requests": 0,
+    "publication_acks": 0,
+    "receipt_sha256": "d2c719b1d4725be3155f7e05a38aeed5e36d636700fad0f5d389e41bc0a628f7",
+    "state": "HOLD_RESULT_WATCH_SAVED_DAY_DISCOVERY_FAILED",
+    "workflow_run_id": "46354997848"
+  },
+  "schema": "DT_R1_BLIND_DAY_SAVED_DISPLAY_RECOVERY_V1",
+  "successful": {
+    "artifact_id": 15347723090,
+    "encrypted_display_readbacks": [
+      {
+        "index_commit": "379e0189492c1fe3e9b4f8d9ee5873a71cb65c3b",
+        "index_sha256": "794e7f9beacd2ca291702c55f6b77df5303ad082f1efce42df90631a9101ad09",
+        "result_created_at": "2026-11-30T04:45:34.109123+00:00"
+      },
+      {
+        "index_commit": "759c36f5e56861ed9e19d4adb1f1434afd40c856",
+        "index_sha256": "49626ee7655db9f7a34773f8dff024a9744df6c0b92dfbdb138d9d86d32c1429",
+        "result_created_at": "2026-11-30T04:46:54.297190+00:00"
+      }
+    ],
+    "head_sha": "41de5e7343a67236912616dd35c3532c6f92d492",
+    "protected_job_id": 141634635677,
+    "publication_acks": 6,
+    "receipt_sha256": "5fe36e6820a9d741e545c2544b7d1ce5db9064d51d0283ec147060edb640c4bd",
+    "results_published": 2,
+    "source_requests": 0,
+    "state": "OFFICIAL_SP_SAVED_RESULT_UPDATES_PUBLISHED",
+    "subsequent_public_event_run": "46355484710",
+    "workflow_run_id": "46353740769",
+    "zip_sha256": "49f461237ea73279aa1dcb76634ed8f0672f80e94cac78ed27fd8f81c3598ed1"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "common": 2323,
+  "compared_rules": [
+    {
+      "counts": {
+        "conditional_switch": 293,
+        "exacta_first_top_one": 298,
+        "joint_top_one": 292
+      },
+      "rule_feature": "direct_conditional_third",
+      "switches": 64
+    },
+    {
+      "counts": {
+        "conditional_switch": 293,
+        "exacta_first_top_one": 298,
+        "joint_top_one": 292
+      },
+      "rule_feature": "normalized_pair_entropy",
+      "switches": 19
+    }
+  ],
+  "elapsed_seconds": 14.165,
+  "first_two_set_and_exacta_counts_checked": true,
+  "held": 18,
+  "max_brier_difference": 2.7755575615628914e-17,
+  "may_evaluation_opened": false,
+  "phase": "selection",
+  "schema": "DT_R1_ARCHIVE_PREFIX_SWITCH_INDEPENDENT_SCORE_V1",
+  "trial_summary_sha256": "7a13cc81b0eadeceb476b734380b4a7a927245d52442ef7bb521651233247f1e"
+}

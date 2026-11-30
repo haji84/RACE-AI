@@ -1,0 +1,182 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "code_sha256": "050a233ac4d6fc0b4bd403de263ee301bef064c72a5b9ea7cba3f74c28ef58ee",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "discovery": {
+    "common": 4359,
+    "registered": 4432,
+    "result_held": 73
+  },
+  "elapsed_seconds": 21.687,
+  "frozen_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "history_days": 7,
+  "min_discovery_switches": 25,
+  "min_held_switches": 10,
+  "periods": {
+    "discovery": [
+      "2026-02-01",
+      "2026-03-31"
+    ],
+    "evaluation": [
+      "2026-05-01",
+      "2026-05-31"
+    ],
+    "selection": [
+      "2026-04-01",
+      "2026-04-30"
+    ]
+  },
+  "pre_cutoff_authenticated": false,
+  "preregistered_issue_comment": 7263956122,
+  "probabilities_identical": true,
+  "production_promoted": false,
+  "quantiles": [
+    0.125,
+    0.25,
+    0.375,
+    0.5,
+    0.625,
+    0.75,
+    0.875
+  ],
+  "schema": "DT_R1_ARCHIVE_PREFIX_SWITCH_STUDY_V1",
+  "scope": "RETROSPECTIVE_DEVELOPMENT_REUSED",
+  "selected_for_independent_validation": false,
+  "selection": [
+    {
+      "coverage": {
+        "common": 2323,
+        "registered": 2341,
+        "result_held": 18
+      },
+      "eligible_switches": 132,
+      "fixed_exacta1": 593,
+      "fixed_trifecta2": 468,
+      "gate_passed": false,
+      "paired": {
+        "vs_direct": {
+          "tri1": {
+            "ci95": [
+              -0.0009045885433526225,
+              0.0017474879860200961
+            ],
+            "delta": 0.00043047783039173483
+          }
+        },
+        "vs_exacta_first": {
+          "tri1": {
+            "ci95": [
+              -0.00545243982078968,
+              0.0008602521160234046
+            ],
+            "delta": -0.002152389151958674
+          }
+        }
+      },
+      "rule": {
+        "feature": "direct_conditional_third",
+        "switch_above": true,
+        "threshold": 0.4731456253208503
+      },
+      "scores": {
+        "conditional_switch": {
+          "selected_ticket_brier": 0.1033969491967762,
+          "trifecta1": 293
+        },
+        "exacta_first_top_one": {
+          "selected_ticket_brier": 0.10535662089096637,
+          "trifecta1": 298
+        },
+        "joint_top_one": {
+          "selected_ticket_brier": 0.10312732375423446,
+          "trifecta1": 292
+        }
+      },
+      "switched": 64
+    },
+    {
+      "coverage": {
+        "common": 2323,
+        "registered": 2341,
+        "result_held": 18
+      },
+      "eligible_switches": 132,
+      "fixed_exacta1": 593,
+      "fixed_trifecta2": 468,
+      "gate_passed": false,
+      "paired": {
+        "vs_direct": {
+          "tri1": {
+            "ci95": [
+              0.0,
+              0.0013169736194454172
+            ],
+            "delta": 0.00043047783039173483
+          }
+        },
+        "vs_exacta_first": {
+          "tri1": {
+            "ci95": [
+              -0.005284482844168816,
+              0.00088502449045324
+            ],
+            "delta": -0.002152389151958674
+          }
+        }
+      },
+      "rule": {
+        "feature": "normalized_pair_entropy",
+        "switch_above": true,
+        "threshold": 0.8746117110423689
+      },
+      "scores": {
+        "conditional_switch": {
+          "selected_ticket_brier": 0.10349661714041274,
+          "trifecta1": 293
+        },
+        "exacta_first_top_one": {
+          "selected_ticket_brier": 0.10535662089096637,
+          "trifecta1": 298
+        },
+        "joint_top_one": {
+          "selected_ticket_brier": 0.10312732375423446,
+          "trifecta1": 292
+        }
+      },
+      "switched": 19
+    }
+  ],
+  "shortlist": [
+    {
+      "gain": 4,
+      "rule": {
+        "feature": "direct_conditional_third",
+        "switch_above": true,
+        "threshold": 0.4731456253208503
+      },
+      "switches": 145
+    },
+    {
+      "gain": 2,
+      "rule": {
+        "feature": "normalized_pair_entropy",
+        "switch_above": true,
+        "threshold": 0.8746117110423689
+      },
+      "switches": 37
+    }
+  ],
+  "signals": [
+    "pair_advantage",
+    "joint_ratio",
+    "pair_concentration",
+    "normalized_pair_entropy",
+    "alternate_conditional_third",
+    "direct_conditional_third",
+    "alternate_conditional_gap",
+    "field_size"
+  ],
+  "state": "STOP_SELECTION_GATE",
+  "thresholds_tested": 100,
+  "top_two_and_larger_candidate_sets_identical": true
+}
