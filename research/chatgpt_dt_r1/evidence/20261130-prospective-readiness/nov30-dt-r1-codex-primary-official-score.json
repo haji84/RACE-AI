@@ -1,0 +1,240 @@
+{
+  "authenticated_batch_count": 2,
+  "confidence": "HOLD",
+  "day_inventory_complete": true,
+  "day_jst": "2026-11-30",
+  "exact_numerical_replay": {
+    "attempted": 10,
+    "cases": 6,
+    "errors": 0,
+    "matched": 6,
+    "max_cases": 6,
+    "max_seconds": 40,
+    "skipped": 17
+  },
+  "exact_primary_comparison": {
+    "no_history_control": {
+      "absent_among_replayed_primary": 0,
+      "exact_among_replayed_primary": 7,
+      "market_hash_held_among_replayed_primary": 6,
+      "market_hash_mismatch_encountered": 23,
+      "market_hash_mismatch_primary_held": 17,
+      "scored_pairs": 0
+    },
+    "primary": {
+      "independently_timed": 30,
+      "replayed": 13
+    },
+    "replay_policy": "EXACT_PRIMARY_COLD_MARKET_HELD_V1"
+  },
+  "forecast_holds": {
+    "FROZEN_FORECAST_REPLAY_CHANGED": 17,
+    "SAVED_ORIGINAL_MISSING": 5
+  },
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 17
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "41de5e7343a67236912616dd35c3532c6f92d492",
+  "independently_timed_candidates": 30,
+  "metrics": {
+    "evaluable": 5,
+    "exacta": {
+      "1": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "2": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      }
+    },
+    "holds": {
+      "MISSING_PREDICTION": 2
+    },
+    "not_evaluable": {
+      "MISSING_SAVED_RESULT": 25,
+      "NO_SAVED_OFFICIAL_ORIGINAL": 5
+    },
+    "paired_codex": {
+      "codex_all_targets": {
+        "evaluable": 5,
+        "exacta": {
+          "1": {
+            "all_target_rate": 0.2,
+            "hits": 1,
+            "predicted_rate": 0.2
+          },
+          "2": {
+            "all_target_rate": 0.2,
+            "hits": 1,
+            "predicted_rate": 0.2
+          }
+        },
+        "holds": {},
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 25,
+          "NO_SAVED_OFFICIAL_ORIGINAL": 5
+        },
+        "predicted_evaluable": 5,
+        "prediction_coverage": 1.0,
+        "registered": 35,
+        "trifecta": {
+          "1": {
+            "all_target_rate": 0.0,
+            "hits": 0,
+            "predicted_rate": 0.0
+          },
+          "12": {
+            "all_target_rate": 0.4,
+            "hits": 2,
+            "predicted_rate": 0.4
+          },
+          "2": {
+            "all_target_rate": 0.2,
+            "hits": 1,
+            "predicted_rate": 0.2
+          },
+          "4": {
+            "all_target_rate": 0.4,
+            "hits": 2,
+            "predicted_rate": 0.4
+          },
+          "9": {
+            "all_target_rate": 0.4,
+            "hits": 2,
+            "predicted_rate": 0.4
+          }
+        }
+      },
+      "codex_independently_timed": 30,
+      "codex_replayed": 30,
+      "common": {
+        "codex": {
+          "exacta": {
+            "1": 0,
+            "2": 0
+          },
+          "trifecta": {
+            "1": 0,
+            "12": 0,
+            "2": 0,
+            "4": 0,
+            "9": 0
+          }
+        },
+        "dt_r1": {
+          "exacta": {
+            "1": 0,
+            "2": 0
+          },
+          "trifecta": {
+            "1": 0,
+            "12": 0,
+            "2": 0,
+            "4": 0,
+            "9": 0
+          }
+        }
+      },
+      "common_result_states": {
+        "MISSING_SAVED_RESULT": 10,
+        "VERIFIED_NORMAL": 3
+      },
+      "dt_r1_replayed": 13,
+      "formal_three_way_races": 0,
+      "official_scorable_pairs": 3,
+      "paired_one_point": {
+        "baseline": "codex",
+        "comparison": "dt_r1",
+        "exacta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.6261163319162286,
+            0.6261163319162286
+          ],
+          "paired_races": 3
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.6261163319162286,
+            0.6261163319162286
+          ],
+          "paired_races": 3
+        }
+      },
+      "registered_day": 35,
+      "replay_diagnostics": {},
+      "replay_holds": {},
+      "same_source_originals": 13
+    },
+    "predicted_evaluable": 3,
+    "prediction_coverage": 0.6,
+    "registered": 35,
+    "trifecta": {
+      "1": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "12": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "2": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "4": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "9": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      }
+    }
+  },
+  "missing_venues": 0,
+  "new_forecasts": 0,
+  "owner_originals_replayed": 13,
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T04:28:26Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141628777365,
+  "protected_job_started_at": "2026-11-30T04:18:42Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "41de5e7343a67236912616dd35c3532c6f92d492",
+  "reader_run_id": "46352157038",
+  "receipt_artifact_id": 15347416381,
+  "receipt_sha256": "7ded0a83c24499f318e7cd0165389ebb2ea5d0cda3a2daeaab7275a9c8e9107b",
+  "receipt_zip_sha256": "fbcba1e3acc68e16ec325b2adf9359c4ec178f3d4a3ace9f48ec52be111a441a",
+  "registered_races": 35,
+  "result_archive_commit": "07fd724756aa5b9a21dbdb44f452246d5ffed877",
+  "result_replay_holds": {},
+  "result_states": {
+    "MISSING_SAVED_RESULT": 25,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 5,
+    "VERIFIED_NORMAL": 5
+  },
+  "schema": "DT_R1_CODEX_PRIMARY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR",
+  "state": "DT_CODEX_PRIMARY_PAIR_SCORED",
+  "state_writes": 0,
+  "timed_originals": {
+    "additional": 30,
+    "legacy": 0
+  },
+  "training_runs": 0,
+  "video_required": false,
+  "workflow_run_id": "46352157038"
+}
