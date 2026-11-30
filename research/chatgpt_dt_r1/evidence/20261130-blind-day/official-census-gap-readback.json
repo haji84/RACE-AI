@@ -1,0 +1,106 @@
+{
+  "day_jst": "2026-11-30",
+  "host_workflow_head": "62e41f22191a84b54039a83a166b047a452f92dd",
+  "new_forecasts": 0,
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T14:28:32Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141919640463,
+  "protected_job_started_at": "2026-11-30T14:28:13Z",
+  "provider_source_requests": 0,
+  "public_reference_commit": "e985a295c430a2aeae0fd161ea15c6cff4340c04",
+  "reader_code_commit": "62e41f22191a84b54039a83a166b047a452f92dd",
+  "reader_run_id": "46438951178",
+  "receipt_artifact_id": 15389525104,
+  "receipt_sha256": "dad953fcb996c4b765317bf9780cc02b749b938f86ab6d6d1a2779f18877ea0c",
+  "receipt_zip_sha256": "79a58db9e2ed9d53ab8db271f353c57dc9f6186555749f9fb3aa7b72449fa64f",
+  "schema": "DT_R1_OFFICIAL_REGISTRY_COVERAGE_AUDIT_V1",
+  "snapshots": {
+    "late_refresh": {
+      "day_jst": "2026-11-30",
+      "national_universe_verified": false,
+      "official_archive_commit": "fdb90053a879173a5c5eef558b3d6262bc552551",
+      "official_inventory_complete": true,
+      "official_observed_races": 35,
+      "official_only_registered_races": 0,
+      "official_registered_races": 35,
+      "official_registry_producer_run_id": "46420621639",
+      "reference_missing_from_observed_races": 28,
+      "reference_missing_from_registered_races": 28,
+      "reference_missing_venues": [
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "43"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "45"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "62"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "87"
+        }
+      ],
+      "reference_races": 63,
+      "schema": "RACE_AI_KEIRIN_SAVED_DAY_INVENTORY_COVERAGE_V1",
+      "state": "REFERENCE_GAP_DETECTED"
+    },
+    "pre_forecast": {
+      "day_jst": "2026-11-30",
+      "national_universe_verified": false,
+      "official_archive_commit": "87072c37551bc297bab7986b55a0b8273486a81c",
+      "official_inventory_complete": true,
+      "official_observed_races": 35,
+      "official_only_registered_races": 0,
+      "official_registered_races": 35,
+      "official_registry_producer_run_id": "46283810486",
+      "reference_missing_from_observed_races": 28,
+      "reference_missing_from_registered_races": 28,
+      "reference_missing_venues": [
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "43"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "45"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "62"
+        },
+        {
+          "official_calendar_state": "NO_MATCHING_DATE",
+          "reference_missing_from_observed_races": 7,
+          "reference_missing_from_registered_races": 7,
+          "venue_code": "87"
+        }
+      ],
+      "reference_races": 63,
+      "schema": "RACE_AI_KEIRIN_SAVED_DAY_INVENTORY_COVERAGE_V1",
+      "state": "REFERENCE_GAP_DETECTED"
+    }
+  },
+  "state": "OFFICIAL_REGISTRY_REFERENCE_COMPARED",
+  "state_writes": 0,
+  "target_result_reads": 0,
+  "workflow_run_id": "46438951178"
+}
