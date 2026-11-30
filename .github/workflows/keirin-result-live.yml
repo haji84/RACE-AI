@@ -162,7 +162,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-primary-numerics, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -227,7 +227,7 @@ concurrency:
   group: >-
     keirin-result-live-${{ github.ref }}${{
     (github.event_name == 'workflow_dispatch' &&
-    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle","codex-primary-settle","dt-r1-primary-numerics",
+    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle","codex-primary-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm",
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-official-prior-back-head-replay"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
@@ -353,7 +353,7 @@ jobs:
          inputs.mode == 'dt-r1-order-shadow' || inputs.mode == 'dt-r1-order-readback' || inputs.mode == 'dt-r1-order-retain' ||
          inputs.mode == 'dt-r1-order-settle' || inputs.mode == 'dt-r1-order-half-lap-settle' ||
          inputs.mode == 'dt-r1-order-half-lap-shadow' || inputs.mode == 'dt-r1-order-half-lap-prospective-settle' ||
-         inputs.mode == 'dt-r1-order-numerics' || inputs.mode == 'dt-r1-primary-numerics' ||
+         inputs.mode == 'dt-r1-order-numerics' || inputs.mode == 'dt-r1-primary-numerics' || inputs.mode == 'dt-r1-primary-profile-confirm' ||
          inputs.mode == 'codex-shadow' || inputs.mode == 'codex-readback' || inputs.mode == 'codex-retain' ||
          inputs.mode == 'codex-settle' || inputs.mode == 'codex-primary-settle')))
     runs-on: ubuntu-24.04
@@ -374,7 +374,7 @@ jobs:
           persist-credentials: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: ${{ inputs.mode == 'dt-r1-primary-numerics' && '3.12.16' || (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-retain' || startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') || startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
+          python-version: ${{ (inputs.mode == 'dt-r1-primary-numerics' || inputs.mode == 'dt-r1-primary-profile-confirm') && '3.12.16' || (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' || inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-retain' || startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') || startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
         shell: bash
         env:
@@ -498,7 +498,7 @@ jobs:
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = codex-primary-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics || "$RESULT_MODE" = dt-r1-primary-numerics ]]; then
+          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = codex-primary-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics || "$RESULT_MODE" = dt-r1-primary-numerics || "$RESULT_MODE" = dt-r1-primary-profile-confirm ]]; then
             umask 077
             extra_deps=()
             if [[ "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = codex-primary-settle ]]; then extra_deps+=('lightgbm==4.6.0'); fi
@@ -523,6 +523,9 @@ jobs:
             elif [ "$RESULT_MODE" = dt-r1-primary-numerics ]; then
               [[ "$DOSSIER_DAY" = 2026-11-30 && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--diagnose-primary-numerics)
+            elif [ "$RESULT_MODE" = dt-r1-primary-profile-confirm ]; then
+              [[ "$DOSSIER_DAY" = 2026-11-30 && "$DT_R1_COMPARE_PERSONAL" != true ]]
+              day_arg+=(--diagnose-primary-numerics --confirm-primary-profile)
             elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--recover-exact-numerics)

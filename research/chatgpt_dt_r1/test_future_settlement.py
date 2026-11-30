@@ -281,6 +281,24 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual(settle.main([*args, '--day', '2026-11-30']), 0)
             self.assertTrue(run.call_args.kwargs['diagnose_primary_numerics'])
 
+    def test_fixed_primary_profile_requires_the_outcome_free_diagnostic_and_pinned_python(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--day', '2026-11-30', '--confirm-primary-profile']
+        with patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit):
+                settle.main(args)
+            run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_PRIMARY_PROFILE_CONFIRMED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, '--diagnose-primary-numerics']), 0)
+            self.assertTrue(run.call_args.kwargs['confirm_primary_profile'])
+            self.assertTrue(run.call_args.kwargs['diagnose_primary_numerics'])
+        with patch.object(settle.sys, 'version_info', (3, 12, 15)), patch.object(settle.continuation, '_runtime') as run:
+            with self.assertRaisesRegex(settle.SettlementError, 'PRIMARY_PROFILE_PYTHON_RUNTIME_CHANGED'):
+                settle.run_settlement(repo=None, private_root=None, owner_public_pem=None, owner_private_pem=None,
+                    day='2026-11-30', archived_day=True, diagnose_primary_numerics=True, confirm_primary_profile=True)
+            run.assert_not_called()
+
     def test_primary_numerics_replays_fixed_batches_in_reverse_without_opening_results(self):
         day = '2026-11-30'
         races = [f'2026113099{i:02d}' for i in range(1, 36)]
@@ -295,10 +313,12 @@ class FutureSettlementTests(unittest.TestCase):
                 manifest=dict(summary=dict(reader_run_id=run, source_archive_commit='e'*40)))
         source = SimpleNamespace(day=day, index={'originals': original_meta, 'results': {}})
         seen = []
-        recovery = SimpleNamespace(counts=Counter(), report=lambda: dict(matched=1, cases=1))
+        recovery = SimpleNamespace(counts=Counter(), report=lambda: dict(matched=1, cases=1, attempted=1))
+        confirm_profile = False
 
         def verify(entry, raw, manifest, store, rid, *args, primary_numerical_counts, exact_replay, **kwargs):
-            self.assertIs(exact_replay, recovery)
+            run = manifest['summary']['reader_run_id']
+            self.assertIs(exact_replay, None if confirm_profile and run == '46277892836' else recovery)
             self.assertIs(store, source)
             seen.append(rid)
             primary_numerical_counts['cold_market_hash_held' if rid in races[:2] else 'cold_native_exact'] += 1
@@ -323,7 +343,7 @@ class FutureSettlementTests(unittest.TestCase):
               patch.object(settle, '_result_row') as result):
             def diagnose():
                 return settle._score_archived_day(None, current, b'', None, None, None, None, None,
-                    exact_replay=recovery, diagnose_primary_numerics=True)
+                    exact_replay=recovery, diagnose_primary_numerics=True, confirm_primary_profile=confirm_profile)
 
             report = diagnose()
             self.assertEqual(seen, list(reversed(races[:30])))
@@ -334,6 +354,14 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual(report['target_result_reads'], 0)
             for rid in races:
                 self.assertNotIn(rid, json.dumps(report))
+            confirm_profile = True
+            seen.clear()
+            recovery.counts.clear()
+            confirmed = diagnose()
+            self.assertEqual(seen, list(reversed(races[:30])))
+            self.assertEqual(confirmed['primary'], report['primary'])
+            self.assertEqual(confirmed['fixed_profile_confirmation'], dict(producer_run_id='46292049258',
+                profile_reference_run_id='46358221357', cohort_forecasts=23))
             retained.pop(shadow.slot(day, races[29]))
             with self.assertRaisesRegex(settle.SettlementError, 'PRIMARY_NUMERICS_COHORT_CHANGED'):
                 diagnose()

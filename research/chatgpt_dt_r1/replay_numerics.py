@@ -23,9 +23,12 @@ NUMERIC_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OPENBLAS_DEFAULT_NUM_
                'OPENBLAS_CORETYPE', 'NPY_DISABLE_CPU_FEATURES')
 MAX_DIAGNOSTIC_CASES = 3
 MAX_RECOVERY_CASES = 6
+FIXED_HASWELL_AVX2_MAX_CASES = 23
 RECOVERY_SECONDS = 40
 RECOVERY_ATTEMPT_SECONDS = 5
 RECOVERY_ROLES = ('forecast', 'no_history_control')
+HASWELL_AVX2_PROFILE = 'openblas_haswell_avx2'
+HASWELL_AVX2_RUNTIME = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
 
 
 def _profiles():
@@ -180,7 +183,7 @@ def _recovery_worker():
 class ExactReplayRecovery:
     """Try alternate inference settings while retaining the caller's exact admission check."""
 
-    def __init__(self, repo, *, report_profiles=False):
+    def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False):
         self.repo = repo
         self.environment = {key: os.environ[key] for key in NUMERIC_ENV if key in os.environ}
         profiles = _profiles()
@@ -188,39 +191,52 @@ class ExactReplayRecovery:
         if all(features.get(key) for key in ('AVX512F', 'AVX512CD', 'AVX512DQ', 'AVX512BW', 'AVX512VL')):
             profiles = {'openblas_skylakex': {'OPENBLAS_CORETYPE': 'SKYLAKEX'}, **profiles}
         if 'openblas_haswell' in profiles and 'numpy_without_avx512' in profiles:
-            profiles['openblas_haswell_avx2'] = dict(profiles['openblas_haswell'], **profiles['numpy_without_avx512'])
-        try:
-            native_blas, native_threads = _openblas_runtime()
-        except OSError:
-            native_blas, native_threads = None, None
+            profiles[HASWELL_AVX2_PROFILE] = dict(profiles['openblas_haswell'], **profiles['numpy_without_avx512'])
         self.profiles = {}
-        for name, overrides in profiles.items():
-            if not overrides or all(self.environment.get(key) == value for key, value in overrides.items()):
-                continue
-            core = overrides.get('OPENBLAS_CORETYPE')
-            if name == 'single_thread' and native_threads == 1:
-                continue
-            if core and native_blas and core.casefold() == native_blas.casefold():
-                continue
-            self.profiles[name] = overrides
+        self.required_runtime = None
+        self.case_limit = MAX_RECOVERY_CASES
+        if confirm_haswell_avx2:
+            self.required_runtime = _runtime_key(HASWELL_AVX2_RUNTIME)
+            self.case_limit = FIXED_HASWELL_AVX2_MAX_CASES
+            overrides = profiles.get(HASWELL_AVX2_PROFILE)
+            if overrides is not None:
+                self.profiles[HASWELL_AVX2_PROFILE] = dict(overrides, OMP_NUM_THREADS='4',
+                    OPENBLAS_NUM_THREADS='4', OPENBLAS_DEFAULT_NUM_THREADS='4')
+        else:
+            try:
+                native_blas, native_threads = _openblas_runtime()
+            except OSError:
+                native_blas, native_threads = None, None
+            for name, overrides in profiles.items():
+                if not overrides or all(self.environment.get(key) == value for key, value in overrides.items()):
+                    continue
+                core = overrides.get('OPENBLAS_CORETYPE')
+                if name == 'single_thread' and native_threads == 1:
+                    continue
+                if core and native_blas and core.casefold() == native_blas.casefold():
+                    continue
+                self.profiles[name] = overrides
         self.preferred_profile = None
         self.remaining_seconds = RECOVERY_SECONDS
         self.cases = 0
         self.counts = Counter()
-        self.report_profiles = report_profiles
+        self.report_profiles = report_profiles or confirm_haswell_avx2
         self.profile_counts = {name: Counter() for name in self.profiles}
         self.profile_runtimes = {name: Counter() for name in self.profiles}
         self.exact_match_runtimes = {name: Counter() for name in self.profiles}
         self.skip_reasons = Counter()
 
     def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
-        if role not in RECOVERY_ROLES or not callable(matches):
+        if role not in RECOVERY_ROLES or not callable(matches) or (self.required_runtime and role != 'forecast'):
             raise ValueError('INVALID_RECOVERY_REQUEST')
-        if self.cases >= MAX_RECOVERY_CASES or self.remaining_seconds <= 0 or not self.profiles:
+        if self.cases >= self.case_limit or self.remaining_seconds <= 0 or not self.profiles:
             self.counts['skipped'] += 1
             if self.report_profiles:
-                reason = ('case_limit' if self.cases >= MAX_RECOVERY_CASES else
-                          'time_limit' if self.remaining_seconds <= 0 else 'no_alternate_profiles')
+                reason = 'fixed_profile_unavailable' if self.required_runtime else 'no_alternate_profiles'
+                if self.cases >= self.case_limit:
+                    reason = 'case_limit'
+                elif self.remaining_seconds <= 0:
+                    reason = 'time_limit'
                 self.skip_reasons[reason] += 1
             return None
         self.cases += 1
@@ -259,6 +275,9 @@ class ExactReplayRecovery:
                     if self.report_profiles:
                         stats['evaluated'] += 1
                         self.profile_runtimes[profile][runtime] += 1
+                    if self.required_runtime and runtime != self.required_runtime:
+                        self.counts['runtime_unconfirmed'] += 1
+                        continue
                     if matches(candidate) is True:
                         self.preferred_profile = profile
                         self.counts['matched'] += 1
@@ -277,7 +296,7 @@ class ExactReplayRecovery:
         return None
 
     def report(self):
-        report = dict(cases=self.cases, max_cases=MAX_RECOVERY_CASES, max_seconds=RECOVERY_SECONDS,
+        report = dict(cases=self.cases, max_cases=self.case_limit, max_seconds=RECOVERY_SECONDS,
                       **{name: self.counts[name] for name in ('attempted', 'matched', 'errors', 'skipped')})
         if self.report_profiles:
             report.update(skip_reasons=dict(self.skip_reasons),
@@ -286,6 +305,8 @@ class ExactReplayRecovery:
                                      runtimes=_runtime_counts(self.profile_runtimes[name]),
                                      exact_match_runtimes=_runtime_counts(self.exact_match_runtimes[name]))
                           for name, count in self.profile_counts.items()})
+        if self.required_runtime:
+            report.update(required_runtime=dict(HASWELL_AVX2_RUNTIME), runtime_unconfirmed=self.counts['runtime_unconfirmed'])
         return report
 
 

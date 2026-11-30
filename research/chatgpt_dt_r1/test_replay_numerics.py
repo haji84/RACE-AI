@@ -123,6 +123,65 @@ class ExactReplayRecoveryTests(unittest.TestCase):
         self.assertNotIn(self.row['race_id'], str(report))
         self.assertNotIn('private_fixture_value', str(report))
 
+    def test_fixed_confirmation_uses_one_pinned_profile_and_rejects_other_effective_runtimes(self):
+        candidate = {'status': 'READY'}
+        runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
+        replies = [dict(forecast=candidate, runtime=dict(runtime, blas_threads=2)),
+                   dict(forecast=candidate, runtime=runtime),
+                   dict(forecast=candidate, runtime=runtime)]
+        profiles = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
+                    'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'},
+                    'alternative': {'OPENBLAS_NUM_THREADS': '1'}}
+        with (patch.object(replay_numerics, '_profiles', return_value=profiles),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.object(replay_numerics.subprocess, 'run', side_effect=[
+                  SimpleNamespace(stdout=json.dumps(reply).encode()) for reply in replies]) as run):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True)
+            for checksum_exact, expected in ((True, None), (False, None), (True, candidate)):
+                self.assertEqual(recovery.recover(self.model, self.row, role='forecast',
+                    prediction_started_at=self.start, prediction_at=self.sealed, matches=lambda _: checksum_exact), expected)
+            with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_REQUEST'):
+                recovery.recover(self.model, self.row, role='no_history_control', prediction_started_at=self.start,
+                                 prediction_at=self.sealed, matches=lambda _: True)
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            environment = call.kwargs['env']
+            self.assertEqual((environment['OPENBLAS_CORETYPE'], environment['NPY_DISABLE_CPU_FEATURES'],
+                              environment['OPENBLAS_NUM_THREADS']), ('HASWELL', 'AVX512F', '4'))
+        report = recovery.report()
+        self.assertEqual((report['max_cases'], report['max_seconds']), (23, 40))
+        self.assertEqual(report['runtime_unconfirmed'], 1)
+        self.assertEqual(report['required_runtime'], runtime)
+        self.assertEqual(set(report['profiles']), {'openblas_haswell_avx2'})
+        self.assertEqual(report['profiles']['openblas_haswell_avx2']['exact_match_runtimes'], [dict(runtime, cases=1)])
+
+    def test_fixed_confirmation_stops_at_twenty_three_cases_or_the_shared_time_budget(self):
+        profile = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
+                   'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'}}
+        runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
+        stdout = json.dumps(dict(forecast={'status': 'READY'}, runtime=runtime)).encode()
+        with (patch.object(replay_numerics, '_profiles', return_value=profile),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.object(replay_numerics.subprocess, 'run', return_value=SimpleNamespace(stdout=stdout)) as run,
+              patch.object(replay_numerics, 'monotonic', return_value=0)):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True)
+            def check():
+                return recovery.recover(self.model, self.row, role='forecast', prediction_started_at=self.start,
+                                        prediction_at=self.sealed, matches=lambda _: False)
+
+            for _ in range(24):
+                self.assertIsNone(check())
+            self.assertEqual(run.call_count, 23)
+            self.assertEqual(recovery.report()['skip_reasons'], {'case_limit': 1})
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True)
+            run.reset_mock()
+            with patch.object(replay_numerics, 'monotonic', side_effect=(0., 39., 41.)):
+                self.assertIsNone(check())
+                self.assertIsNone(check())
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.kwargs['timeout'], 1.)
+            self.assertEqual(recovery.report()['skip_reasons'], {'time_limit': 1})
+
     def test_diagnostic_worker_reports_its_runtime_without_changing_the_exact_match(self):
         with (patch.object(replay_numerics, '_profiles', return_value={'alternate': {'OMP_NUM_THREADS': '1'}}),
               patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
