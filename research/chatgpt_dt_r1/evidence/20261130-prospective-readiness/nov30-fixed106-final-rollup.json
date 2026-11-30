@@ -1,0 +1,251 @@
+{
+  "arms": {
+    "frozen_dt_r1": {
+      "exacta": {
+        "1": {
+          "common_scorable": 29,
+          "hits": 2,
+          "rate": 0.06896551724137931
+        },
+        "2": {
+          "common_scorable": 29,
+          "hits": 5,
+          "rate": 0.1724137931034483
+        }
+      },
+      "trifecta": {
+        "1": {
+          "common_scorable": 29,
+          "hits": 1,
+          "rate": 0.034482758620689655
+        },
+        "12": {
+          "common_scorable": 29,
+          "hits": 10,
+          "rate": 0.3448275862068966
+        },
+        "2": {
+          "common_scorable": 29,
+          "hits": 2,
+          "rate": 0.06896551724137931
+        },
+        "4": {
+          "common_scorable": 29,
+          "hits": 5,
+          "rate": 0.1724137931034483
+        },
+        "9": {
+          "common_scorable": 29,
+          "hits": 9,
+          "rate": 0.3103448275862069
+        }
+      }
+    },
+    "order_only_dt_r1": {
+      "exacta": {
+        "1": {
+          "common_scorable": 29,
+          "hits": 3,
+          "rate": 0.10344827586206896
+        },
+        "2": {
+          "common_scorable": 29,
+          "hits": 5,
+          "rate": 0.1724137931034483
+        }
+      },
+      "trifecta": {
+        "1": {
+          "common_scorable": 29,
+          "hits": 1,
+          "rate": 0.034482758620689655
+        },
+        "12": {
+          "common_scorable": 29,
+          "hits": 11,
+          "rate": 0.3793103448275862
+        },
+        "2": {
+          "common_scorable": 29,
+          "hits": 4,
+          "rate": 0.13793103448275862
+        },
+        "4": {
+          "common_scorable": 29,
+          "hits": 5,
+          "rate": 0.1724137931034483
+        },
+        "9": {
+          "common_scorable": 29,
+          "hits": 10,
+          "rate": 0.3448275862068966
+        }
+      }
+    }
+  },
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "common_official_scorable": 29,
+  "day_jst": "2026-11-30",
+  "descriptive_two_day": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": {
+            "common_scorable": 45,
+            "hits": 9,
+            "rate": 0.2
+          },
+          "2": {
+            "common_scorable": 45,
+            "hits": 13,
+            "rate": 0.28888888888888886
+          }
+        },
+        "trifecta": {
+          "1": {
+            "common_scorable": 45,
+            "hits": 5,
+            "rate": 0.1111111111111111
+          },
+          "12": {
+            "common_scorable": 45,
+            "hits": 21,
+            "rate": 0.4666666666666667
+          },
+          "2": {
+            "common_scorable": 45,
+            "hits": 7,
+            "rate": 0.15555555555555556
+          },
+          "4": {
+            "common_scorable": 45,
+            "hits": 11,
+            "rate": 0.24444444444444444
+          },
+          "9": {
+            "common_scorable": 45,
+            "hits": 19,
+            "rate": 0.4222222222222222
+          }
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": {
+            "common_scorable": 45,
+            "hits": 9,
+            "rate": 0.2
+          },
+          "2": {
+            "common_scorable": 45,
+            "hits": 13,
+            "rate": 0.28888888888888886
+          }
+        },
+        "trifecta": {
+          "1": {
+            "common_scorable": 45,
+            "hits": 4,
+            "rate": 0.08888888888888889
+          },
+          "12": {
+            "common_scorable": 45,
+            "hits": 21,
+            "rate": 0.4666666666666667
+          },
+          "2": {
+            "common_scorable": 45,
+            "hits": 8,
+            "rate": 0.17777777777777778
+          },
+          "4": {
+            "common_scorable": 45,
+            "hits": 12,
+            "rate": 0.26666666666666666
+          },
+          "9": {
+            "common_scorable": 45,
+            "hits": 18,
+            "rate": 0.4
+          }
+        }
+      }
+    },
+    "common_official_scorable": 45,
+    "days_jst": [
+      "2026-11-29",
+      "2026-11-30"
+    ],
+    "previous_rollup": {
+      "path": "nov29-fixed-106-current-rollup.json",
+      "sha256": "dc9b3ca2b54b7d30fd72040f8f45c96a4b533a149fdbf72fb36fc8cc2284df41"
+    },
+    "registered_races": 89,
+    "retained_first_pairs": 49,
+    "scope": "DESCRIPTIVE_POOLED_DISTINCT_DAYS_SAME_MODELS_FIXED_POINTS_V1"
+  },
+  "disjoint_preresult_readiness": {
+    "path": "nov30-fixed106-policy-8-readiness.json",
+    "sha256": "a9225fddd9cb4cdf44bf71fdcf0cf273ca87ff446cc09639511e05c986fd0a62"
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "interval_method": "Recover each uniquely supported discordance count from published protected interval and both arm counts, sum across disjoint batches, apply the same Bonferroni Wilson difference method.",
+  "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+  "one_point": {
+    "exacta": {
+      "difference": 0.034482758620689655,
+      "difference_ci95": [
+        -0.14262561139619803,
+        0.2014078442366564
+      ],
+      "paired_races": 29
+    },
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.19637583181950102,
+        0.19637583181950102
+      ],
+      "paired_races": 29
+    }
+  },
+  "paired_result_states": {
+    "NON_UNIQUE_TOP3": 1,
+    "VERIFIED_NORMAL": 29
+  },
+  "production_promoted": false,
+  "receipts": [
+    {
+      "artifact_summary_sha256": "5225fdf0fb9d0fea5f5010e893feb9ca101f0c18e53de51541b1b719e8178b6e",
+      "common_official_scorable": 7,
+      "path": "nov30-fixed106-policy-first-final-official-score.json",
+      "producer_run_id": "46288235694",
+      "replayed_first_pairs": 7,
+      "run_id": "46414960064",
+      "sha256": "88062ddc739ece1e59e641b6751e5db1e89cc8da88402298f88024391ad242cc"
+    },
+    {
+      "artifact_summary_sha256": "f4a8f3cb38aa299147a7aa9e907b2cd6a1e4a50436dab1914b06ee32163a911e",
+      "common_official_scorable": 22,
+      "path": "nov30-fixed106-profile-second-final-official-score.json",
+      "producer_run_id": "46303930955",
+      "replayed_first_pairs": 23,
+      "run_id": "46414960090",
+      "sha256": "dac07313f38213c4203e1df748b42fa07d36f7f788a22b891497afbfc7f09b82"
+    }
+  ],
+  "registered_races": 35,
+  "registered_races_without_trial_original": 5,
+  "replayed_first_pairs": 30,
+  "result_archive_commit": "4540c16d8c0e34b7c7ca0dd56e573405c8f532a5",
+  "schema": "DT_R1_NOV30_PROSPECTIVE_FIXED_106_FINAL_ROLLUP_V1",
+  "trifecta_prefix_trial": {
+    "common_official_scorable": 29,
+    "exacta_prefix_rule_hits": 1,
+    "joint_top_hits": 1,
+    "policy": "dt-r1-best-exacta-then-third-v1",
+    "replayed_policy_originals": 30
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 7,
+  "common_official_scorable": 7,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-30",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 1,
+          "2": 2
+        },
+        "trifecta": {
+          "1": 1,
+          "12": 2,
+          "2": 2,
+          "4": 2,
+          "9": 2
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 2,
+          "2": 2
+        },
+        "trifecta": {
+          "1": 1,
+          "12": 2,
+          "2": 1,
+          "4": 2,
+          "9": 2
+        }
+      }
+    },
+    "predicted_evaluable": 7
+  },
+  "new_forecasts": 0,
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": 0.14285714285714285,
+      "difference_ci95": [
+        -0.3967245275299826,
+        0.5630601006419425
+      ],
+      "paired_races": 7
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.5419591340637844,
+        0.5419591340637844
+      ],
+      "paired_races": 7
+    }
+  },
+  "paired_result_states": {
+    "VERIFIED_NORMAL": 7
+  },
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T12:13:29Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141836326325,
+  "protected_job_started_at": "2026-11-30T12:05:46Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "reader_run_id": "46414960064",
+  "receipt_artifact_id": 15376721739,
+  "receipt_sha256": "5225fdf0fb9d0fea5f5010e893feb9ca101f0c18e53de51541b1b719e8178b6e",
+  "receipt_zip_sha256": "7e19f588d273438c36c4e1224f16f233259f3446141aed9025e83ea3787ce85a",
+  "registered_races": 35,
+  "replay_holds": {},
+  "result_archive_commit": "4540c16d8c0e34b7c7ca0dd56e573405c8f532a5",
+  "retained_frozen_first_originals_for_trial": 7,
+  "retained_trial_first_originals": 7,
+  "schema": "DT_R1_ORDER_ONLY_OFFICIAL_SETTLEMENT_V1",
+  "scope": "DT_R1_ORDER_ONLY_PROSPECTIVE_OFFICIAL_RESULTS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "state_writes": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46288235694",
+  "trifecta_prefix_trial": {
+    "common_official_scorable": 7,
+    "exacta_prefix_rule_hits": 1,
+    "joint_top_hits": 1,
+    "policy": "dt-r1-best-exacta-then-third-v1",
+    "replayed_policy_originals": 7
+  },
+  "video_required": false,
+  "workflow_run_id": "46414960064"
+}
