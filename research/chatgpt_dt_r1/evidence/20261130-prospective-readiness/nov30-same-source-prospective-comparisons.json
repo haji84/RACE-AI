@@ -1,0 +1,72 @@
+{
+  "schema": "DT_R1_NOV30_SAME_SOURCE_PROSPECTIVE_COMPARISONS_V1",
+  "day_jst": "2026-11-30",
+  "base_producer_run_id": "46284792196",
+  "source_archive_commit": "87072c37551bc297bab7986b55a0b8273486a81c",
+  "base_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "base_forecast_cipher_sha256": "3a6076fe21e9038d4cef3bd1b54bbfe2d7ec68fb3e84151df2e9ba2400673307",
+  "registered_races": 35,
+  "forecast_races": 30,
+  "common_scorable": 29,
+  "studies": {
+    "past_half_lap": {
+      "receipt_commit": "55ed7bfa419ff5c21f44b6559389dfcbd0789221",
+      "receipt_path": "research/chatgpt_dt_r1/evidence/20261130-past-half-lap-prospective/nov30-final-official-score.json",
+      "receipt_file_sha256": "e8e8fab1c292d0974d1ddcbb4e16bb3c16496b026148015263b113cd6080a23d",
+      "score_run_id": "46419023728",
+      "producer_run_id": "46315654528",
+      "independent_readback_run_id": "46316983028",
+      "result_archive_commit": "f2a7f5758ed5623132b42a61e7cdc7618eba973f",
+      "arms": {
+        "frozen_dt_r1": {
+          "trifecta_1": 1,
+          "exacta_1": 2
+        },
+        "past_half_lap": {
+          "trifecta_1": 1,
+          "exacta_1": 3
+        },
+        "timed_106": {
+          "trifecta_1": 1,
+          "exacta_1": 3
+        }
+      }
+    },
+    "back_auxiliary": {
+      "receipt_commit": "8ce064c6039f2a4694d273f04ff2487efd658724",
+      "receipt_path": "research/chatgpt_dt_r1/evidence/20261130-back-auxiliary-prospective/nov30-final-official-score.json",
+      "receipt_file_sha256": "b72d2e12cbef7a444077a470ed8dae01a6aa2286022fd0ac0588513f5bc8a64d",
+      "score_run_id": "46423180907",
+      "producer_run_id": "46311174179",
+      "independent_readback_run_id": "46311814107",
+      "result_archive_commit": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+      "arms": {
+        "back_auxiliary": {
+          "trifecta_1": 3,
+          "exacta_1": 4
+        },
+        "direct": {
+          "trifecta_1": 3,
+          "exacta_1": 4
+        },
+        "frozen_dt_r1": {
+          "trifecta_1": 1,
+          "exacta_1": 2
+        }
+      }
+    }
+  },
+  "matching": {
+    "result_races": 30,
+    "result_revision_rows": 33,
+    "result_metadata_sha256": "85846852a8b8ffb7dbd90d945ccd0d6fd3b23c555e0285d06b572208367c1d6b",
+    "latest_compared_tip": "bdb86b9bb2d4ed1ca29f1d9d2f02dc16af3b398e",
+    "official_index_blobs": {
+      "f2a7f5758ed5623132b42a61e7cdc7618eba973f": "42158099a775857f41e4d055e1aba518ff37fefd",
+      "defebc0330d3b25a9e613b2ee8c0ff6510201697": "f894c1033e800063d626a316d4db097d1b7c7220",
+      "bdb86b9bb2d4ed1ca29f1d9d2f02dc16af3b398e": "671225787ee767805a588043a2ed89c01ebf5bf7"
+    },
+    "digest_definition": "SHA256 of canonical compact sorted-key JSON for all original result-metadata lists per race"
+  },
+  "new_scored_predictions": 0
+}
