@@ -1,6 +1,14 @@
 # DT-R1 / Codex 開発担当引継ぎ
 
-更新日 2026-11-30 JST。所有者の指示に従い、ChatGPTで作成してきたDT-R1を名称変更せずCodexに引き継いで開発を続ける。映像は常時追加する独立工程として継続する。
+更新日 2026-12-01 JST。所有者の指示に従い、ChatGPTで作成してきたDT-R1を名称変更せずCodexに引き継いで開発を続ける。映像は常時追加する独立工程として継続する。
+
+## 12月1日の再開地点
+
+現行の公開DT-R1は固定462特徴版。3着補正は11月30日の公式事前資料30件で重みの復号と90分布の再計算を確認した。次は最初の3適格開催日で同じ事前資料から比較を締切15分前に固定し、別ランナーの確認後に公式着順で採点する。1・2着の組ごとにB先頭を補正する追加実験は、7月の共通2,393件で三連単1点が前回の補正より4件減ったため終了した。 [保護監査](https://github.com/haji84/RACE-AI/blob/3c9ba1a4c0ce6b1c493f69b19970052c1701cb67/research/chatgpt_dt_r1/evidence/20261201-back-third-transition/OFFICIAL_READBACK.md) · [未来比較の条件](evidence/20261201-back-third-transition/PROTOCOL.md) · [追加実験](https://github.com/haji84/RACE-AI/blob/94a371e4ba2a353e182de646a4540f5ea338f3b5/research/chatgpt_dt_r1/evidence/20261201-back-scenario-posterior/RESULTS.md)
+
+12月1日01:48 JSTの公式取得は開催表の表示月不一致で、当日の台帳と出走原本が各0件だった。02:12 JSTの既存Mac監視は公式取得を保留し、比較も当日の公式索引を待っている。次に公式出走原本が固定された枠から、対象日の着順を読まずに現行DT-R1の予想を固定する。 [公式取得の記録](https://github.com/haji84/RACE-AI/blob/19f182fb2ccc362289ae934de710bb1caabb570d/research/chatgpt_dt_r1/evidence/20261201-blind-day/RESULTS.md) · [Mac監視の受領集計](evidence/20261201-blind-day/official-watchdog-0214-readback.json)
+
+残工程と実行IDは開発GOALの継続記録から確認する。 [最新の継続記録](https://github.com/haji84/RACE-AI/issues/67#issuecomment-7263956122)
 
 ## 11月30日の結果非参照一括予想
 
