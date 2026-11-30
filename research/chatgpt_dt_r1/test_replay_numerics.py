@@ -102,10 +102,12 @@ class ExactReplayRecoveryTests(unittest.TestCase):
     def test_diagnostic_classifies_case_limit_and_keeps_only_effective_runtime_and_counts(self):
         candidate = {'status': 'READY', 'private_fixture_value': self.row['race_id']}
         runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=1)
-        stdout = json.dumps(dict(forecast=candidate, runtime=runtime)).encode()
+        other_runtime = dict(runtime, blas_kernel='Nehalem')
+        replies = [SimpleNamespace(stdout=json.dumps(dict(forecast=candidate, runtime=value)).encode())
+                   for value in (runtime, *([other_runtime] * 5))]
         with (patch.object(replay_numerics, '_profiles', return_value={'alternative': {'OPENBLAS_NUM_THREADS': '1'}}),
               patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
-              patch.object(replay_numerics.subprocess, 'run', return_value=SimpleNamespace(stdout=stdout)) as run):
+              patch.object(replay_numerics.subprocess, 'run', side_effect=replies) as run):
             recovery = replay_numerics.ExactReplayRecovery(self.repo, report_profiles=True)
             for case in range(7):
                 recovery.recover(self.model, self.row, role='forecast', prediction_started_at=self.start,
@@ -115,7 +117,8 @@ class ExactReplayRecoveryTests(unittest.TestCase):
         report = recovery.report()
         self.assertEqual(report['skip_reasons'], {'case_limit': 1})
         self.assertEqual(report['profiles']['alternative'], dict(attempted=6, evaluated=6,
-            exact_matches=1, errors=0, runtimes=[dict(runtime, cases=6)]))
+            exact_matches=1, errors=0, runtimes=[dict(runtime, cases=1), dict(other_runtime, cases=5)],
+            exact_match_runtimes=[dict(runtime, cases=1)]))
         self.assertNotIn(self.row['race_id'], str(report))
         self.assertNotIn('private_fixture_value', str(report))
 

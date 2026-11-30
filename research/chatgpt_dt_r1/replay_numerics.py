@@ -210,6 +210,7 @@ class ExactReplayRecovery:
         self.report_profiles = report_profiles
         self.profile_counts = {name: Counter() for name in self.profiles}
         self.profile_runtimes = {name: Counter() for name in self.profiles}
+        self.exact_match_runtimes = {name: Counter() for name in self.profiles}
         self.skip_reasons = Counter()
 
     def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
@@ -263,6 +264,7 @@ class ExactReplayRecovery:
                         self.counts['matched'] += 1
                         if self.report_profiles:
                             stats['exact_matches'] += 1
+                            self.exact_match_runtimes[profile][runtime] += 1
                         return candidate
                 except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
                     self.counts['errors'] += 1
@@ -281,7 +283,8 @@ class ExactReplayRecovery:
             report.update(skip_reasons=dict(self.skip_reasons),
                 profile_attempts_skipped_for_time=self.counts['profile_attempts_skipped_for_time'],
                 profiles={name: dict({key: count[key] for key in ('attempted', 'evaluated', 'exact_matches', 'errors')},
-                                     runtimes=_runtime_counts(self.profile_runtimes[name]))
+                                     runtimes=_runtime_counts(self.profile_runtimes[name]),
+                                     exact_match_runtimes=_runtime_counts(self.exact_match_runtimes[name]))
                           for name, count in self.profile_counts.items()})
         return report
 

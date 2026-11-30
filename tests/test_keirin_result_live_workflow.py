@@ -160,6 +160,9 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('            exit 0', branch)
 
     def test_primary_numerics_route_uses_only_fixed_day_and_saved_readback(self):
+        python_version = self.job().split('python-version: ', 1)[1].splitlines()[0]
+        self.assertIn("inputs.mode == 'dt-r1-primary-numerics' && '3.12.16'", python_version)
+        self.assertIn("&& '3.12' || '3.11'", python_version)
         block = self.job().split('if [[ "$RESULT_MODE" = dt-r1-settle', 1)[1].split(
             '          if [[ "$RESULT_MODE" == dt-r1-official-holdout', 1)[0]
         self.assertIn('dt-r1-primary-numerics', block.splitlines()[0])
