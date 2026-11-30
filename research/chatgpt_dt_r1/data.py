@@ -8,7 +8,7 @@ No private names, source pages, database bytes, or keys belong in public reports
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from hashlib import sha256
 import json
 import math
@@ -286,18 +286,31 @@ def _verify_file(path, pins):
         raise ArchiveError('SOURCE_FILE_UNAVAILABLE') from None
 
 
-def load_archives(paths, *, expected_sha256=PINNED_SOURCE_SHA256):
+def load_archives(paths, *, expected_sha256=PINNED_SOURCE_SHA256, day_range=None):
     """Return ``(records, aggregate_audit)`` without dropping any race.
 
     Production research uses the two fixed hashes above. Tests or an explicitly
     pinned new archive may pass a mapping keyed by exact path or filename. SHA
     checks establish file integrity, not official results or pre-race availability.
+    Optional inclusive ISO day bounds are applied to every table before decoding.
 
     ``audit.dataset_manifest`` is the model-independent common-source manifest for
     a fair comparison. It binds complete source bytes and does not depend on any
     model's features or fitted parameters. The per-race ``input_sha256`` binds the
     shared normalized card; a model-specific feature digest is a separate object.
     """
+    query_filter, date_bindings = '', ()
+    if day_range is not None:
+        try:
+            if type(day_range) not in (tuple, list) or len(day_range) != 2:
+                raise ValueError
+            first, last = (date.fromisoformat(value) for value in day_range)
+            if list(day_range) != [first.isoformat(), last.isoformat()] or last < first:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ArchiveError('INVALID_ARCHIVE_DAY_RANGE') from None
+        query_filter = ' WHERE race_date BETWEEN ? AND ?'
+        date_bindings = first.strftime('%Y%m%d'), last.strftime('%Y%m%d')
     paths = list(paths)
     if not paths:
         raise ArchiveError('ARCHIVE_PATH_REQUIRED')
@@ -321,11 +334,12 @@ def load_archives(paths, *, expected_sha256=PINNED_SOURCE_SHA256):
                 counts = {}
                 for table in ('entries', 'line_predictions', 'results'):
                     grouped = defaultdict(list)
-                    for row in con.execute('SELECT * FROM ' + table):
+                    for row in con.execute('SELECT * FROM ' + table + query_filter, date_bindings):
                         grouped[_key(row)].append(dict(row))
                     indexes[table] = grouped
                     counts[table] = sum(map(len, grouped.values()))
-                races = [dict(row) for row in con.execute('SELECT * FROM races ORDER BY race_date,venue_code,rno')]
+                races = [dict(row) for row in con.execute(
+                    'SELECT * FROM races' + query_filter + ' ORDER BY race_date,venue_code,rno', date_bindings)]
                 counts['races'] = len(races)
                 keys = {_key(r) for r in races}
                 orphan_rows = {table: sum(len(rows) for key, rows in grouped.items() if key not in keys)
@@ -362,6 +376,8 @@ def load_archives(paths, *, expected_sha256=PINNED_SOURCE_SHA256):
         raw_result_bytes_included_in_source_hash=True,
         model_features_included=False, pre_cutoff_attestation=False,
     )
+    if day_range is not None:
+        manifest['query_day_range'] = list(day_range)
     audit = dict(
         schema='CHAT_DT_R1_RETROSPECTIVE_ARCHIVE_AUDIT_V1', cohort='retrospective',
         dataset_manifest=manifest, dataset_sha256=sha256(_canonical(manifest)).hexdigest(),
