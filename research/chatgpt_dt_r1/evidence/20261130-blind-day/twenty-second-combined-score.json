@@ -1,0 +1,107 @@
+{
+  "adaptive_point_counts": {
+    "1": 1,
+    "10": 1,
+    "12": 1,
+    "2": 6,
+    "3": 5,
+    "4": 3,
+    "5": 6,
+    "6": 3,
+    "7": 5,
+    "8": 4
+  },
+  "adaptive_total_points": 177,
+  "adaptive_trifecta": {
+    "hits": 2,
+    "rate": 0.09090909090909091,
+    "scored": 22
+  },
+  "corroborated_result_archive": "6cbf1590b93491dffc3a19fcaa66c0f748f7d7e7",
+  "day_jst": "2026-11-30",
+  "exacta": {
+    "1": {
+      "hits": 2,
+      "rate": 0.09090909090909091,
+      "scored": 22
+    },
+    "2": {
+      "hits": 6,
+      "rate": 0.2727272727272727,
+      "scored": 22
+    }
+  },
+  "forecast_races": 35,
+  "formal_three_way_races": 0,
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_result_archive": "b86e12b0802d6065ebb7c4334c47e822a8ff04c6",
+  "production_promoted": false,
+  "protected_aggregate_sha256": {
+    "coverage": "596af3bc9eb705cf73d3c38d0b05d69fb53251ac7e60b483190055c59ac22dc7",
+    "primary": "11a619dfdcb9752a455b6f264e5cbc9ddcf52f486cff662d633f276748701d11",
+    "supplement": "723c0e0783076fead7ef76069f37bed5f79f67a8797acfab8435f756de08a510"
+  },
+  "protected_workflow_runs": {
+    "primary": "46387035652",
+    "supplement": "46378540306"
+  },
+  "registered_races": 35,
+  "schema": "DT_R1_20261130_RESULT_BLIND_ALL_RACE_REVIEW_V1",
+  "scored_by_source": {
+    "official_30": 19,
+    "public_two_source_5": 3
+  },
+  "scored_races": 22,
+  "selection_policy": "dt-r1-public-ranked-mass-v1",
+  "state": "PARTIAL",
+  "supplement_fixed_prefix_shortfalls": {
+    "exacta": {},
+    "trifecta": {}
+  },
+  "supplement_result_states": {
+    "held": 0,
+    "malformed": 0,
+    "matched": 3,
+    "missing": 2,
+    "pending": 0,
+    "roster_unverified": 0
+  },
+  "supplemental_cutoff_evidence": {
+    "distinct_cutoffs_scored": 3,
+    "same_cutoff_scored": 0
+  },
+  "target_results_read_before_forecast": 0,
+  "trifecta": {
+    "1": {
+      "hits": 1,
+      "rate": 0.045454545454545456,
+      "scored": 22
+    },
+    "12": {
+      "hits": 7,
+      "rate": 0.3181818181818182,
+      "scored": 22
+    },
+    "2": {
+      "hits": 2,
+      "rate": 0.09090909090909091,
+      "scored": 22
+    },
+    "4": {
+      "hits": 4,
+      "rate": 0.18181818181818182,
+      "scored": 22
+    },
+    "9": {
+      "hits": 6,
+      "rate": 0.2727272727272727,
+      "scored": 22
+    }
+  },
+  "unscored_by_source": {
+    "official_30": 11,
+    "public_two_source_5": 2
+  },
+  "unscored_races": 13
+}

@@ -1,0 +1,58 @@
+{
+  "by_venue": {
+    "奈良": {
+      "forecast": 12,
+      "scored": 5,
+      "scored_points": 21,
+      "trifecta_first_hits": 1,
+      "trifecta_hits": 2
+    },
+    "小倉": {
+      "forecast": 11,
+      "scored": 5,
+      "scored_points": 25,
+      "trifecta_first_hits": 0,
+      "trifecta_hits": 0
+    },
+    "玉野": {
+      "forecast": 12,
+      "scored": 12,
+      "scored_points": 57,
+      "trifecta_first_hits": 0,
+      "trifecta_hits": 0
+    }
+  },
+  "day_jst": "2026-11-30",
+  "first_incorrect_position": {
+    "all_correct": 1,
+    "first": 11,
+    "second_after_correct_first": 8,
+    "third_after_correct_first_two": 2
+  },
+  "forecast_pin": "a7f867f5f459606c5761147109965e031bc83746",
+  "hit_races": [
+    {
+      "first_pick_correct": true,
+      "forecast_points": 4,
+      "race_number": 2,
+      "venue": "奈良"
+    },
+    {
+      "first_pick_correct": false,
+      "forecast_points": 3,
+      "race_number": 3,
+      "venue": "奈良"
+    }
+  ],
+  "hypothetical_public_trifecta": {
+    "agreed_payout_yen": 1720,
+    "gross_return_rate": 0.1669902912621359,
+    "virtual_stake_yen": 10300,
+    "yen_per_forecast_point": 100
+  },
+  "public_score_sha256": "8e99e3fc165d489ef7a9fde48f236ebed2db9e131c60ecc66c95f0878ef7f89c",
+  "registered": 35,
+  "result_pin": "54a1ee2c03844305dc9d6014567672cdb93767a7",
+  "schema": "DT_R1_PUBLIC_DAY_DETAIL_V1",
+  "scored": 22
+}
