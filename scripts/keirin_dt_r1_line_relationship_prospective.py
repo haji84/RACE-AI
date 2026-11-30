@@ -28,6 +28,25 @@ READY = 'LINE_RELATIONSHIP_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS'
 SCORED = 'LINE_RELATIONSHIP_PROSPECTIVE_SCORED'
 AUDITED = 'LINE_RELATIONSHIP_OFFICIAL_INPUTS_AND_WEIGHTS_VERIFIED'
 PROBABILITY_SCORE_SCHEMA = 'DT_R1_LINE_RELATIONSHIP_PRIVATE_PROBABILITY_SCORE_V1'
+SAFE_REPLAY_ERRORS = trial.MODEL_HOLD_REASONS | {
+    'MODEL_FROM_FUTURE', 'PRE_CUTOFF_15_MINUTES_REQUIRED', 'SOURCE_AFTER_PREDICTION',
+    'CONTEXT_AFTER_PREDICTION', 'FORECAST_HOLD', 'EXACTA_MARGINAL_MISMATCH',
+    'PROBABILITY_MASS_NOT_ONE', 'FIELD_SIZE_MISMATCH', 'INCOMPLETE_TRIFECTA_DISTRIBUTION',
+    'INCOMPLETE_EXACTA_DISTRIBUTION', 'DT_R1_OFFICIAL_LINE_RELATIONSHIP_UNVERIFIED',
+    'LINE_RELATIONSHIP_WEIGHT_PATH', 'LINE_RELATIONSHIP_WEIGHT_CIPHERTEXT',
+    'LINE_RELATIONSHIP_WEIGHT_RECEIPT', 'LINE_RELATIONSHIP_MODEL_IDENTITY',
+    'LINE_RELATIONSHIP_PAIRED_CARD_INPUT', 'LINE_RELATIONSHIP_FORECAST_MODEL_IDENTITY',
+    'LINE_RELATIONSHIP_COMMON_CALCULATION_CLOCK', 'LINE_RELATIONSHIP_SUPPORT_RECEIPT',
+    'BACK_AUXILIARY_COMMON_FORECASTS_REQUIRED', 'BACK_AUXILIARY_COMMON_INPUT_REQUIRED',
+}
+
+
+class ReplayStageError(settlement.SettlementError):
+    def __init__(self, stage, error, completed):
+        cause = str(error) if isinstance(error, ValueError) else None
+        super().__init__('LINE_RELATIONSHIP_' + stage + '_UNVERIFIED',
+                         dict(cause=cause if cause in SAFE_REPLAY_ERRORS else 'UNCLASSIFIED',
+                              completed_replay_races=completed))
 
 
 def _need(ok, reason):
@@ -82,32 +101,44 @@ def _write_cipher(destination, cipher):
 
 
 def generate(current, *, repo, model_repo, private, public, destination, client, now, base_producer):
-    source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
-                                                         client=client, now=now, base_run=base_producer)
-    safe = dict(_scope(report, base_producer), **auxiliary._base_pins(report),
-                target_result_reads=0, provider_source_requests=0, state_writes=0, production_promoted=False)
-    deadline = min(clock(row['cutoff_at']) for row in baseline.values()) - auxiliary.MARGIN
-    replay_only = destination is None
-    _need(replay_only or now() <= deadline, 'T15')
-    models = trial.load_models(model_repo, private)
     arms = {arm: {} for arm in trial.MODEL_SHA256}
-    cases = _cases(source, baseline, private=private, client=client, now=now,
-                   deadline=None if replay_only else deadline)
-    for rid, base, enriched in cases:
+    stage = 'BASE_RESTORE'
+    try:
+        source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
+                                                             client=client, now=now, base_run=base_producer)
+        safe = dict(_scope(report, base_producer), **auxiliary._base_pins(report),
+                    target_result_reads=0, provider_source_requests=0, state_writes=0, production_promoted=False)
+        deadline = min(clock(row['cutoff_at']) for row in baseline.values()) - auxiliary.MARGIN
+        replay_only = destination is None
+        _need(replay_only or now() <= deadline, 'T15')
+        stage = 'WEIGHT_RESTORE'
+        models = trial.load_models(model_repo, private)
+        stage = 'CARD_REPLAY'
+        cases = _cases(source, baseline, private=private, client=client, now=now,
+                       deadline=None if replay_only else deadline)
+        for rid, base, enriched in cases:
+            if replay_only:
+                # Reproduce the admitted input clock in memory; no sealed prediction is issued.
+                prediction_at = base['context_as_of']
+            else:
+                calculated = now()
+                _need(calculated <= deadline, 'T15')
+                prediction_at = calculated.isoformat()
+            stage = 'CANDIDATE_FORECAST'
+            for arm, forecast in trial.predict(models, base, enriched, prediction_at=prediction_at).items():
+                arms[arm][rid] = forecast
+            stage = 'CARD_REPLAY'
+        stage = 'MATCHED_DISTRIBUTIONS'
+        checked = trial.validate_arms(dict(frozen_dt_r1=baseline, **arms))
+        stage = 'AUDIT_TOTALS'
         if replay_only:
-            # Reproduce the admitted input clock in memory; no sealed prediction is issued.
-            prediction_at = base['context_as_of']
-        else:
-            calculated = now()
-            _need(calculated <= deadline, 'T15')
-            prediction_at = calculated.isoformat()
-        for arm, forecast in trial.predict(models, base, enriched, prediction_at=prediction_at).items():
-            arms[arm][rid] = forecast
-    checked = trial.validate_arms(dict(frozen_dt_r1=baseline, **arms))
-    if replay_only:
-        return dict(safe, state=AUDITED, support=_measure(checked), new_forecasts=0,
-                    replayed_races=len(baseline), replayed_candidate_distributions=sum(map(len, arms.values())),
-                    top1_changes_vs_zero=_zero_effect_counts(checked))
+            return dict(safe, state=AUDITED, support=_measure(checked), new_forecasts=0,
+                        replayed_races=len(baseline), replayed_candidate_distributions=sum(map(len, arms.values())),
+                        top1_changes_vs_zero=_zero_effect_counts(checked))
+    except settlement.SettlementError:
+        raise
+    except Exception as error:
+        raise ReplayStageError(stage, error, len(arms['line_113'])) from None
 
     frozen = now()
     _need(frozen <= deadline, 'T15')
@@ -229,6 +260,8 @@ def main(argv=None):
         reason = error.reason if isinstance(error, settlement.SettlementError) else 'LINE_RELATIONSHIP_RUNTIME_UNVERIFIED'
         report = dict(schema=SCHEMA, scope=SCOPE, state='HOLD_OFFICIAL_LINE_RELATIONSHIP_PROSPECTIVE',
                       reason=reason, production_promoted=False)
+        if isinstance(error, ReplayStageError):
+            report['diagnostic'] = error.diagnostic
         print(json.dumps(report, sort_keys=True))
         return 2
     print(json.dumps(report, sort_keys=True, allow_nan=False))
