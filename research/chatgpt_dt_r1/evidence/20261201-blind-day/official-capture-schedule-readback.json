@@ -1,0 +1,32 @@
+{
+  "configuration_commit": "8d68c25399806ab407a10c459c80b70634724ebd",
+  "latest_scheduled_capture_completed_at": "2026-11-30T12:24:14Z",
+  "latest_scheduled_dispatches": [
+    {
+      "created_at": "2026-11-30T12:23:02Z",
+      "result": "success",
+      "run_id": "46418099660"
+    },
+    {
+      "created_at": "2026-11-30T02:44:18Z",
+      "result": "success",
+      "run_id": "46342719758"
+    },
+    {
+      "created_at": "2026-11-29T21:10:20Z",
+      "result": "success",
+      "run_id": "46310621462"
+    },
+    {
+      "created_at": "2026-11-29T12:58:51Z",
+      "result": "success",
+      "run_id": "46265029823"
+    }
+  ],
+  "observed_at_jst": "2026-12-01T01:10:37+09:00",
+  "provider_requests_by_this_observation": 0,
+  "schedule_cron": "*/10 * * * *",
+  "schema": "DT_R1_OFFICIAL_CAPTURE_SCHEDULE_READBACK_V1",
+  "workflow_id": 421980983,
+  "workflow_state": "active"
+}

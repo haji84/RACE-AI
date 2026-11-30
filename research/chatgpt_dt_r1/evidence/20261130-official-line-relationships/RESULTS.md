@@ -33,3 +33,9 @@
 1. 対象日の公式事前資料を使った基準実行 `dt-r1-official-blind-day` と、公式台帳および最早締切を確認する。基準の暗号原本を取得でき、生成から別ランナー読戻しまで最早締切15分前に収まる日を対象にする。
 2. `keirin-result-live.yml` の `dt-r1-official-line-relationship-freeze` に対象日と基準実行ID（`dt_r1_producer_run`）を渡す。成功したら別ランナーの `dt-r1-official-line-relationship-rescore` に新しい生成実行ID（`dt_r1_producer_run`）と元の基準実行ID（`dt_r1_blind_base_run`）を渡し、`LINE_RELATIONSHIP_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS` を締切15分前までに確認する。
 3. 公式着順がGitHubの暗号索引に保存された後、同じ `rescore` モードに別ランナーの実行ID（`dt_r1_readback_run`）も渡す。登録、固定済み、共通採点、保留の各件数と、公開集計および確率採点の暗号ファイルのSHAを記録する。
+
+## 固定履歴ストアの復号処理
+
+[PR #567](https://github.com/haji84/RACE-AI/pull/567) で、固定した過去日の索引を読むときに既存のRSA鍵読み込み再利用を有効にした。ローカルでは12個のテスト用暗号文を3回測定し、全復号内容が一致。中央値は2075.6msから201.7msだった。 [テスト用暗号文の測定](pinned-history-key-fixture-benchmark.json)
+
+12月1日01:13:50 JST、11月30日の同じ公式資料30件・同じ固定索引・同じモデルSHAを使う保護ジョブが成功した。実行ID・コード版・時刻・証跡ファイルに関する項目を除いて、前回との公開集計が全項目一致した。90分布の検査と、追加7特徴による三連単1点2件・二車単1点3件の最上位候補の変化を再現した。ジョブ全体の実測は13分09秒から7分49秒で、5分20秒短縮。対象日の着順読取り、提供元通信、新規予想原本、状態更新は各0件。 [前回](https://github.com/haji84/RACE-AI/actions/runs/46452253933) · [今回](https://github.com/haji84/RACE-AI/actions/runs/46457443006) · [固定集計の読戻し](nov30-distribution-replay-key-reuse-readback.json)
