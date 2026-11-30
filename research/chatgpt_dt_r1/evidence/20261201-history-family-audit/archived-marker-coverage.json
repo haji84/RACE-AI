@@ -1,0 +1,28 @@
+{
+  "schema": "DT_R1_ARCHIVED_B_MARK_INPUT_COVERAGE_V1",
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "scope": "archived_result_mark_fields_only",
+  "read_result_rank_values": false,
+  "sql": "SELECT COUNT(*), sum(case when sb_mark IS NOT NULL then 1 else 0 end), sum(case when instr(upper(coalesce(sb_mark,'')), 'B') > 0 then 1 else 0 end) FROM results WHERE race_date BETWEEN ? AND ? GROUP BY race_date, venue_code, rno",
+  "windows": {
+    "original_fit": {
+      "dates": ["2025-10-01", "2026-06-30"],
+      "races_with_result_rows": 20226,
+      "unique_B_mark_in_race": 20196,
+      "no_B_mark_in_race": 30,
+      "multiple_B_marks_in_race": 0,
+      "rider_rows": 143902,
+      "non_null_marker_rows": 143902
+    },
+    "september_prior_and_target": {
+      "dates": ["2026-08-25", "2026-09-29"],
+      "races_with_result_rows": 2601,
+      "unique_B_mark_in_race": 2600,
+      "no_B_mark_in_race": 1,
+      "multiple_B_marks_in_race": 0,
+      "rider_rows": 18522,
+      "non_null_marker_rows": 18522
+    }
+  },
+  "retrospective_marks_not_officially_authenticated": true
+}
