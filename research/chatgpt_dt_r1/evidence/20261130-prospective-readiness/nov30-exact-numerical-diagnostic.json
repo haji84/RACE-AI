@@ -1,0 +1,337 @@
+{
+  "authenticated_batch_count": 2,
+  "confidence": "HOLD",
+  "day_inventory_complete": true,
+  "day_jst": "2026-11-30",
+  "exact_numerical_replay": {
+    "attempted": 12,
+    "cases": 6,
+    "errors": 0,
+    "matched": 0,
+    "max_cases": 6,
+    "max_seconds": 40,
+    "skipped": 1
+  },
+  "feature_audit": {
+    "audited_races": 23,
+    "conditioned_profile_history_availability": {
+      "finish_exposures_days_8_to_30": 319,
+      "finish_exposures_older_than_30_days": 203,
+      "races": 12,
+      "rider_rows_with_finishes_days_8_to_30": 80
+    },
+    "groups": {
+      "agari": {
+        "columns": 91,
+        "columns_with_explicit_missing_flag": 0,
+        "explicit_missing_value_count": 0,
+        "top3_linear_contributing_columns": 0,
+        "top3_logit_rms_sum": 0.0,
+        "within_race_varying_column_exposures": 0,
+        "within_race_varying_columns": 0
+      },
+      "all": {
+        "columns": 462,
+        "columns_with_explicit_missing_flag": 51,
+        "explicit_missing_value_count": 5809,
+        "top3_linear_contributing_columns": 77,
+        "top3_logit_rms_sum": 3.793305282,
+        "within_race_varying_column_exposures": 1668,
+        "within_race_varying_columns": 86
+      },
+      "base_and_history": {
+        "columns": 106,
+        "columns_with_explicit_missing_flag": 5,
+        "explicit_missing_value_count": 471,
+        "top3_linear_contributing_columns": 53,
+        "top3_logit_rms_sum": 2.874255979,
+        "within_race_varying_column_exposures": 957,
+        "within_race_varying_columns": 53
+      },
+      "external_context": {
+        "columns": 118,
+        "columns_with_explicit_missing_flag": 46,
+        "explicit_missing_value_count": 5338,
+        "top3_linear_contributing_columns": 12,
+        "top3_logit_rms_sum": 0.490689412,
+        "within_race_varying_column_exposures": 276,
+        "within_race_varying_columns": 12
+      },
+      "five_abilities": {
+        "columns": 147,
+        "columns_with_explicit_missing_flag": 0,
+        "explicit_missing_value_count": 0,
+        "top3_linear_contributing_columns": 12,
+        "top3_logit_rms_sum": 0.42835989,
+        "within_race_varying_column_exposures": 435,
+        "within_race_varying_columns": 21
+      }
+    },
+    "line_input_availability": {
+      "races_with_full_line_order": 23,
+      "races_with_full_line_order_and_no_published_roles": 23,
+      "races_with_published_role": 0,
+      "rider_rows_with_line_order": 157,
+      "rider_rows_with_published_role": 0
+    },
+    "official_history_race_exposures": 126,
+    "races_with_official_history": 23,
+    "rider_rows": 157,
+    "rider_rows_with_official_history": 151,
+    "schema": "DT_R1_OFFICIAL_FEATURE_AUDIT_V1",
+    "unaudited_replayed_races": 0
+  },
+  "forecast_holds": {
+    "FEATURE_OR_SOURCE_REPLAY_CHANGED": 7,
+    "SAVED_ORIGINAL_MISSING": 5
+  },
+  "forecast_replay_diagnostics": {
+    "NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED": 7
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "6e32820c20a3b23afcc577efc0ff9eafad5c8fec",
+  "independently_timed_candidates": 30,
+  "metrics": {
+    "evaluable": 3,
+    "exacta": {
+      "1": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      },
+      "2": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      }
+    },
+    "holds": {
+      "MISSING_PREDICTION": 3
+    },
+    "not_evaluable": {
+      "MISSING_SAVED_RESULT": 27,
+      "NO_SAVED_OFFICIAL_ORIGINAL": 5
+    },
+    "paired_history": {
+      "no_history": {
+        "evaluable": 0,
+        "exacta": {
+          "1": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "2": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          }
+        },
+        "holds": {},
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 23
+        },
+        "predicted_evaluable": 0,
+        "prediction_coverage": null,
+        "registered": 23,
+        "trifecta": {
+          "1": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "12": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "2": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "4": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "9": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          }
+        }
+      },
+      "official_history": {
+        "evaluable": 0,
+        "exacta": {
+          "1": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "2": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          }
+        },
+        "holds": {},
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 23
+        },
+        "predicted_evaluable": 0,
+        "prediction_coverage": null,
+        "registered": 23,
+        "trifecta": {
+          "1": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "12": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "2": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "4": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          },
+          "9": {
+            "all_target_rate": null,
+            "hits": 0,
+            "predicted_rate": null
+          }
+        }
+      },
+      "paired_one_point": {
+        "baseline": "no_history",
+        "comparison": "official_history",
+        "exacta": {
+          "difference": null,
+          "difference_ci95": null,
+          "paired_races": 0
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": null,
+          "difference_ci95": null,
+          "paired_races": 0
+        }
+      },
+      "policy": "DT_R1_FROZEN_SAME_SOURCE_NO_PRIOR_HISTORY_V1",
+      "registered_day": 35,
+      "retained_pairs": 23
+    },
+    "predicted_evaluable": 0,
+    "prediction_coverage": 0.0,
+    "registered": 35,
+    "trifecta": {
+      "1": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      },
+      "12": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      },
+      "2": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      },
+      "4": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      },
+      "9": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": null
+      }
+    }
+  },
+  "missing_venues": 0,
+  "new_forecasts": 0,
+  "official_phase_source_audit": {
+    "marker_token_fields": {
+      "back": {
+        "B": 3
+      }
+    },
+    "native_observations": {
+      "agari_timed_races": 3,
+      "agari_timed_riders": 21,
+      "back_leader_races": 3,
+      "source_binding": "JKA_SJ0326_BACK_AND_AGARI"
+    },
+    "phase_semantics_verified": false,
+    "races_with_unlisted_fields": 3,
+    "races_with_unlisted_result_scripts": 3,
+    "result_view_scripts": {
+      "/sp/static/js/SJ0326.js": 3,
+      "/sp/static/js/SJ0326_v.js": 3
+    },
+    "row_fields": {
+      "agari": 3,
+      "back": 3,
+      "kojinStateItemSubData": 3,
+      "syaban": 3,
+      "tyaku": 3
+    },
+    "schema": "DT_R1_OFFICIAL_PHASE_FIELD_AUDIT_V2",
+    "scorer_verified_normal_results": 3,
+    "uncounted_result_shapes": 0,
+    "unlisted_marker_token_races": {},
+    "unverified_result_shapes": 0,
+    "verified_result_shapes": 3
+  },
+  "owner_originals_replayed": 23,
+  "payout_evaluation": "NOT_RUN",
+  "pdca": {
+    "fixed_trifecta_points": 4,
+    "flow_checked": 0,
+    "grade_counts": {},
+    "placing_checked": 0
+  },
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T03:54:58Z",
+  "protected_job_conclusion": "failure",
+  "protected_job_id": 141616894903,
+  "protected_job_started_at": "2026-11-30T03:41:54Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "6e32820c20a3b23afcc577efc0ff9eafad5c8fec",
+  "reader_run_id": "46348451144",
+  "receipt_artifact_id": 15345054478,
+  "receipt_sha256": "3d5b01155e9b39be393e45f4c481536b1fa5034cccc3710305ff576132596efb",
+  "receipt_zip_sha256": "9c780ee2e4cf627fcebd3e28189465a2036762a4018f392c1f9e614713985475",
+  "registered_races": 35,
+  "result_archive_commit": "aa26a5fd4bfc010e248469b31528cf8b7efac1d9",
+  "result_replay_holds": {},
+  "result_states": {
+    "MISSING_SAVED_RESULT": 27,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 5,
+    "VERIFIED_NORMAL": 3
+  },
+  "schema": "DT_R1_ARCHIVED_DAY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_ORIGINALS",
+  "state": "HOLD_NO_VERIFIED_PREDICTED_RESULT",
+  "state_writes": 0,
+  "timed_originals": {
+    "additional": 30,
+    "legacy": 0
+  },
+  "training_runs": 0,
+  "video_required": false,
+  "workflow_run_id": "46348451144"
+}
