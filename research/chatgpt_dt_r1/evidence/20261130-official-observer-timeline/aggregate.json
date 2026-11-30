@@ -1,0 +1,147 @@
+{
+  "archive_commit": "b1498cdda47f148339e74c407b1678f525183c91",
+  "dates": {
+    "2026-11-28": {
+      "distinct_producer_runs": 24,
+      "first_observation_delay_seconds": {
+        "max": 25724.961864,
+        "min": 969.842969,
+        "p50": 2290.2786645,
+        "p90": 4986.031543,
+        "p95": 6702.792916
+      },
+      "first_saved_results": 52,
+      "observed_before_cutoff": 0,
+      "observed_within_10_minutes": 0,
+      "observed_within_30_minutes": 17,
+      "official_index_blob": "2795c3ae041ca371907b864110bbd46852b694c0",
+      "official_results_revisions": 52,
+      "producing_runs_by_event_and_final_status": {
+        "nationwide workflow_dispatch cancelled": 9,
+        "nationwide workflow_dispatch success": 25,
+        "result-live schedule cancelled": 1,
+        "result-live schedule success": 1,
+        "result-live workflow_dispatch cancelled": 7,
+        "result-live workflow_dispatch success": 9
+      },
+      "registered_races": 78,
+      "saved_official_cards": 52,
+      "unknown_producer_races": 0,
+      "workflow_runs_created_that_day": {
+        "nationwide push failure": 5,
+        "nationwide schedule success": 3,
+        "nationwide workflow_dispatch cancelled": 2,
+        "nationwide workflow_dispatch success": 35,
+        "result-live push cancelled": 3,
+        "result-live push success": 27,
+        "result-live schedule cancelled": 2,
+        "result-live schedule success": 1,
+        "result-live workflow_dispatch cancelled": 3,
+        "result-live workflow_dispatch failure": 4,
+        "result-live workflow_dispatch success": 35
+      }
+    },
+    "2026-11-29": {
+      "distinct_producer_runs": 21,
+      "first_observation_delay_seconds": {
+        "max": 10799.558393,
+        "min": 797.176717,
+        "p50": 2359.143486,
+        "p90": 7458.183948,
+        "p95": 9699.59408
+      },
+      "first_saved_results": 51,
+      "observed_before_cutoff": 0,
+      "observed_within_10_minutes": 0,
+      "observed_within_30_minutes": 14,
+      "official_index_blob": "17692d697294f1a68cf0f734a5e7e0936b3db43f",
+      "official_results_revisions": 58,
+      "producing_runs_by_event_and_final_status": {
+        "nationwide workflow_dispatch cancelled": 4,
+        "nationwide workflow_dispatch success": 29,
+        "result-live schedule cancelled": 1,
+        "result-live workflow_dispatch cancelled": 7,
+        "result-live workflow_dispatch success": 10
+      },
+      "registered_races": 54,
+      "saved_official_cards": 51,
+      "unknown_producer_races": 0,
+      "workflow_runs_created_that_day": {
+        "nationwide push failure": 6,
+        "nationwide schedule success": 4,
+        "nationwide workflow_dispatch cancelled": 2,
+        "nationwide workflow_dispatch success": 28,
+        "result-live push success": 33,
+        "result-live schedule cancelled": 2,
+        "result-live schedule success": 1,
+        "result-live workflow_dispatch cancelled": 8,
+        "result-live workflow_dispatch failure": 9,
+        "result-live workflow_dispatch success": 111
+      }
+    }
+  },
+  "schema": "DT_R1_OFFICIAL_RESULT_OBSERVATION_TIMELINE_V1",
+  "unavailable_producer_run_ids": [],
+  "scheduled_result_observer_jobs": [
+    {
+      "run": 46023401139,
+      "code_commit": "e22a1864c3ee3e30abfa04f12c9c46e058b4eb70",
+      "created_at": "2026-11-27T15:16:19Z",
+      "observer_started_at": "2026-11-27T15:16:22Z",
+      "observer_completed_at": "2026-11-27T15:25:42Z",
+      "observer_runtime_seconds": 560,
+      "queue_seconds": 3,
+      "conclusion": "success"
+    },
+    {
+      "run": 46108580400,
+      "code_commit": "ab1a34ad1317eaf19d0c23c23355757d0315002f",
+      "created_at": "2026-11-28T04:39:46Z",
+      "observer_started_at": "2026-11-28T04:39:49Z",
+      "observer_completed_at": "2026-11-28T04:55:05Z",
+      "observer_runtime_seconds": 916,
+      "queue_seconds": 3,
+      "conclusion": "cancelled"
+    },
+    {
+      "run": 46150681589,
+      "code_commit": "57ef3ec8123d6456dae1b3f90499876d7cac9971",
+      "created_at": "2026-11-28T13:39:17Z",
+      "observer_started_at": "2026-11-28T13:50:22Z",
+      "observer_completed_at": "2026-11-28T14:05:36Z",
+      "observer_runtime_seconds": 914,
+      "queue_seconds": 665,
+      "conclusion": "cancelled"
+    },
+    {
+      "run": 46191347381,
+      "code_commit": "e9e00e84b71d205d99c278913fef099ee25190a7",
+      "created_at": "2026-11-28T21:23:28Z",
+      "observer_started_at": "2026-11-28T21:23:31Z",
+      "observer_completed_at": "2026-11-28T21:36:51Z",
+      "observer_runtime_seconds": 800,
+      "queue_seconds": 3,
+      "conclusion": "success"
+    },
+    {
+      "run": 46221258911,
+      "code_commit": "944e1cdf28dd140975b98627aabde19cbf2fff38",
+      "created_at": "2026-11-29T03:38:10Z",
+      "observer_started_at": "2026-11-29T03:55:26Z",
+      "observer_completed_at": "2026-11-29T04:10:42Z",
+      "observer_runtime_seconds": 916,
+      "queue_seconds": 1036,
+      "conclusion": "cancelled"
+    },
+    {
+      "run": 46263252849,
+      "code_commit": "0328cca8a2b8886be66c58d709e8cf81b8ce749e",
+      "created_at": "2026-11-29T12:37:31Z",
+      "observer_started_at": "2026-11-29T12:38:10Z",
+      "observer_completed_at": "2026-11-29T12:53:25Z",
+      "observer_runtime_seconds": 915,
+      "queue_seconds": 39,
+      "conclusion": "cancelled"
+    }
+  ]
+}
