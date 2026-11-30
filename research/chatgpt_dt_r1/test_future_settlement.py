@@ -30,6 +30,92 @@ def forecast(rid):
 
 
 class FutureSettlementTests(unittest.TestCase):
+    def test_order_profile_diagnosis_requires_the_fixed_day_and_producer(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--diagnose-order-profile']
+        for day, producer in ((DAY, '46303930955'), ('2026-11-30', '46288235694')):
+            with patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*args, '--day', day, '--order-only-producer', producer])
+                run.assert_not_called()
+
+    def test_order_profile_diagnosis_holds_nonmatching_host_before_archive_fetch(self):
+        with (patch.dict(os.environ, {'GITHUB_RUN_ID': '101'}), patch.object(settle.sys, 'version_info', (3, 12, 16)),
+              patch.object(settle.continuation, '_runtime', return_value=(None, None, '2026-11-30', b'', 'a'*40)),
+              patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime',
+                    return_value=dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)),
+              patch.object(shadow, 'load_frozen') as models,
+              patch.object(settle.records, 'fetch_partial_head') as archive,
+              patch.object(settle, '_result_row') as results):
+            report = settle.run_settlement(repo=None, private_root=None, owner_public_pem=None, owner_private_pem=b'',
+                day='2026-11-30', archived_day=True, order_only_producer='46303930955', diagnose_order_profile=True)
+        self.assertEqual(report['state'], 'HOLD_ORDER_PROFILE_RUNTIME_UNVERIFIED')
+        self.assertEqual(report['reason'], 'ORDER_PROFILE_NATIVE_RUNTIME_CHANGED')
+        self.assertEqual((report['planned_registered_races'], report['planned_candidates'], report['sampled_candidates']),
+                         (35, 23, 0))
+        self.assertIsNone(report['registered_races'])
+        self.assertEqual((report['target_result_reads'], report['scoring_runs']), (0, 0))
+        for unused in (models, archive, results):
+            unused.assert_not_called()
+
+    def test_order_profile_diagnosis_samples_fixed_cohort_and_stops_on_feature_mismatch(self):
+        from research.chatgpt_dt_r1 import order_only_future_candidate
+        from scripts import keirin_dt_r1_order_only_replay
+
+        day = '2026-11-30'
+        races = [f'2026113099{i:02d}' for i in range(1, 36)]
+        current = SimpleNamespace(day=day, head=settle.ORDER_PROFILE_ARCHIVE, index={'results': {}})
+        source = SimpleNamespace(day=day, head='e'*40, index={'results': {}})
+        frozen, trial = {}, {}
+        for i, rid in enumerate(races[:30]):
+            slot = shadow.slot(day, rid)
+            baseline_run = '46277892836' if i < 7 else '46292049258'
+            candidate_run = '46288235694' if i < 7 else '46303930955'
+            base = dict(summary=dict(reader_run_id=baseline_run, source_archive_commit=source.head))
+            candidate = dict(summary=dict(reader_run_id=candidate_run, source_archive_commit=source.head,
+                dt_producer_run_id=baseline_run, dt_manifest_sha256=sha256(settle.codec._canonical(base)).hexdigest()))
+            entry = dict(bindings={'input_sha256': 'a'*64}, clocks={'cutoff_at': day+'T16:00:00+09:00'})
+            frozen[slot] = dict(cipher_path='frozen', manifest=base, entry=entry)
+            trial[slot] = dict(cipher_path='candidate', manifest=candidate, entry=entry)
+        recovery = SimpleNamespace(report=lambda: dict(matched=2, attempted=2, cases=2))
+        events = []
+
+        def restore(_, raw, manifest, store, rid, *args, **kwargs):
+            events.append(('frozen', rid))
+            self.assertIs(kwargs['exact_replay'], recovery)
+            if rid == races[7]:
+                raise settle.SettlementError('FEATURE_OR_SOURCE_REPLAY_CHANGED', 'FEATURE_ROW_CHANGED')
+            kwargs['primary_numerical_counts'].update(alternate_exact=1, cold_market_hash_held=1)
+            kwargs['authenticated_primary_rows'][rid] = dict(verified=rid)
+
+        def native(_, raw, manifest, store, rid, *args, **kwargs):
+            self.assertEqual(kwargs['baseline_row'], {'verified': rid})
+            events.append(('candidate', rid))
+            if rid == races[8]:
+                raise keirin_dt_r1_order_only_replay.OrderOnlyReplayError('ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED')
+
+        with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': races}),
+              patch.object(settle.batch_retention, 'read_retained_forecasts', side_effect=[trial, frozen]),
+              patch.object(settle.records, 'RecordStore', return_value=source),
+              patch.object(order_only_future_candidate, 'load_frozen'), patch.object(settle.codec, 'verified_evidence_reader'),
+              patch.object(settle, 'OfficialHistory'), patch.object(settle.archive, 'read_blob_bytes', return_value=b'fixture'),
+              patch.object(settle, '_forecast_from_original', side_effect=restore),
+              patch.object(keirin_dt_r1_order_only_replay, 'replay_order_only', side_effect=native),
+                      patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime',
+                            return_value=dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)),
+              patch.object(settle, '_prefetch_result_ciphers') as prefetch, patch.object(settle, '_result_row') as result):
+            report = settle._diagnose_order_profile(None, current, b'', None, None, None, repo=None, recovery=recovery)
+        self.assertEqual(events, [('frozen', races[7]), ('frozen', races[8]), ('candidate', races[8]),
+                                  ('frozen', races[9]), ('candidate', races[9])])
+        self.assertEqual((report['registered_races'], report['independently_timed_candidates'],
+                          report['sampled_candidates'], report['fixed_baseline_exact'], report['native_candidate_exact']),
+                         (35, 23, 3, 2, 1))
+        self.assertEqual(report['no_history_control']['market_hash_held'], 2)
+        self.assertEqual(report['replay_holds'],
+                         {'FEATURE_OR_SOURCE_REPLAY_CHANGED': 1, 'ORDER_ONLY_REPLAY_FEATURE_ROW_CHANGED': 1})
+        prefetch.assert_not_called()
+        result.assert_not_called()
+
     def test_order_only_reads_a_result_only_after_both_first_originals_replay(self):
         from research.chatgpt_dt_r1 import order_only_future_candidate
         from scripts import keirin_dt_r1_order_only_replay
