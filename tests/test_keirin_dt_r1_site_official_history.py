@@ -127,6 +127,20 @@ class SiteOfficialHistoryTests(unittest.TestCase):
             self.pair(site_verified_at=DAY+'T18:05:00+09:00')
         self.assertEqual(self.prior.calls, [])
 
+    def test_distinct_verified_cutoffs_require_the_earlier_of_them(self):
+        official_at = DAY+'T18:18:00+09:00'
+        official = dict(self.official, official_cutoff_at=official_at)
+        proof = dict(self.proof, official_cutoff_at=official_at)
+        early = self.pair(official_card=official, official_proof=proof, prediction_at=DAY+'T18:03:00+09:00')
+        self.assertEqual(early['arms']['verified_history']['cutoff_at'], official_at)
+        with self.assertRaisesRegex(ValueError, 'SITE_OFFICIAL_HISTORY_AS_OF_CLOCK'):
+            self.pair(official_card=official, official_proof=proof, prediction_at=AT)
+        later_at = DAY+'T19:19:00+09:00'
+        later = dict(self.official, official_cutoff_at=later_at)
+        later_proof = dict(self.proof, official_cutoff_at=later_at)
+        with self.assertRaisesRegex(ValueError, 'SITE_OFFICIAL_HISTORY_AS_OF_CLOCK'):
+            self.pair(official_card=later, official_proof=later_proof, prediction_at=DAY+'T19:01:00+09:00')
+
     def test_same_day_and_future_corrections_are_excluded(self):
         for prior in (ArchiveHistory(race_day=DAY), ArchiveHistory(result_at=DAY+'T18:30:00+09:00')):
             with self.subTest(day=prior.race_day), self.assertRaisesRegex(ValueError, 'HISTORY'):
@@ -182,8 +196,12 @@ class SiteOfficialHistoryTests(unittest.TestCase):
 
         rid = self.orig['forecast']['race_id']
         originals = {rid: self.orig}
+        official_at = DAY+'T19:18:00+09:00'
+        official = dict(self.official, official_cutoff_at=official_at)
+        official_proof = dict(self.proof, official_cutoff_at=official_at)
         source = Mock(day=DAY, head='0'*40, index={
-            'originals': {rid: dict(observed_at=OFFICIAL_VERIFIED)}, 'results': {rid: ['fixture']}})
+            'originals': {rid: dict(observed_at=OFFICIAL_VERIFIED, cutoff_at=official_at)},
+            'results': {rid: ['fixture']}})
         origin = Mock(receipt=dict(observed_races=1, producer_run_id='177', producer_run_attempt=1),
                       logged=clock(SITE_VERIFIED))
         bindings = dict(origin_cipher_set_sha256='8'*64)
@@ -192,7 +210,7 @@ class SiteOfficialHistoryTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         destination, score_output, client = Path(folder.name)/'trial.sealed.json', Path(folder.name)/'score.sealed.json', Mock()
         with patch.object(runtime.records, 'prefetch_original_sources'), \
-             patch.object(runtime, '_official_card', return_value=(self.official, self.proof)), \
+             patch.object(runtime, '_official_card', return_value=(official, official_proof)), \
              patch.object(runtime, 'OfficialHistory', return_value=self.prior), \
              patch.object(runtime.codec, 'seal_evidence', return_value=b'ciphertext') as seal, \
              patch.object(runtime.settlement, '_prefetch_result_ciphers') as prefetch_result, \
@@ -227,6 +245,10 @@ class SiteOfficialHistoryTests(unittest.TestCase):
                 prefetch_result.assert_not_called()
                 authenticate.side_effect = None
                 authenticate.return_value = dict(independent_readback_run_id='179')
+                with self.assertRaisesRegex(ValueError, 'SCORE_BEFORE_FIRST_CUTOFF'):
+                    runtime.evaluate(*args, '179', score_output, lambda: clock(DAY+'T19:16:00+09:00'))
+                read_result.assert_not_called()
+                prefetch_result.assert_not_called()
                 scored = runtime.evaluate(*args, '179', score_output, after)
                 self.assertEqual(scored['state'], 'SITE_OFFICIAL_HISTORY_SCORED')
                 self.assertEqual(scored['common_scorable'], 1)
@@ -243,7 +265,8 @@ class SiteOfficialHistoryTests(unittest.TestCase):
 
         payload, original = _original()
         rid = original['race_id']
-        source = Mock(index={'originals': {rid: 'archived-fixture-meta'}})
+        meta = dict(cutoff_at=original['snapshot']['published_cutoff_at'])
+        source = Mock(index={'originals': {rid: meta}})
         source.read.return_value = payload
         key, client, cache = b'fixture', Mock(), {}
         with patch.object(runtime.records, 'admit_original', return_value=(original, {})) as admit:
@@ -260,7 +283,7 @@ class SiteOfficialHistoryTests(unittest.TestCase):
 
         rid = self.orig['forecast']['race_id']
         source = Mock(day=DAY, head='0'*40, index={'originals': {
-            rid: dict(observed_at=OFFICIAL_VERIFIED)}})
+            rid: dict(observed_at=OFFICIAL_VERIFIED, cutoff_at=self.official['official_cutoff_at'])}})
         day_two = dict(self.orig['starter_input'], card=dict(self.orig['starter_input']['card'],
                                                            race_id=rid[:-2]+'09'))
         packet = dict(schema=runtime.AUDIT_SCHEMA, day_jst=DAY, source_archive_commit=source.head,
@@ -277,6 +300,7 @@ class SiteOfficialHistoryTests(unittest.TestCase):
         self.assertEqual(report['site_cards'], 2)
         self.assertEqual(report['compared_races'], 1)
         self.assertEqual(report['holds'], {'OFFICIAL_ORIGINAL_MISSING': 1})
+        self.assertEqual(report['official_minus_site_cutoff_seconds'], {'0': 1})
         self.assertEqual(report['target_result_reads'], 0)
         self.assertEqual(report['new_forecasts'], 0)
         self.assertNotIn('arms', report)

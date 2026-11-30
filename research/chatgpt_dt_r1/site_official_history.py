@@ -23,6 +23,10 @@ def _need(ok, reason):
         raise ValueError('SITE_OFFICIAL_HISTORY_' + reason)
 
 
+def comparison_deadline(site_cutoff, official_cutoff):
+    return min(clock(site_cutoff), clock(official_cutoff)) - MARGIN
+
+
 def _target(original, official_card, official_proof, site_verified_at, prediction_at):
     """Bind identities while retaining every factual Site input and its missing values."""
     saved = original['forecast']
@@ -30,7 +34,8 @@ def _target(original, official_card, official_proof, site_verified_at, predictio
     starter_input = original['starter_input']
     card = starter_input['card']
     target = _project(card, evidence['calculated_at'])
-    rid, cutoff, predicted = target['race_id'], clock(card['published_cutoff_at']), clock(prediction_at)
+    rid, site_cutoff, predicted = target['race_id'], card['published_cutoff_at'], clock(prediction_at)
+    official_cutoff = official_card['official_cutoff_at']
     site_available, official_available = (clock(value) for value in
         (site_verified_at, official_proof['latest_server_evidence_at']))
     _need(target['input_sha256'] == saved['input_sha256'] and
@@ -40,15 +45,16 @@ def _target(original, official_card, official_proof, site_verified_at, predictio
           card['source_sha256'] == evidence['source_sha256'] and
           card['source_url'] == evidence['source_url'] and
           clock(card['observed_at']) == clock(evidence['observed_at']) and
-          cutoff == clock(evidence['published_cutoff_at']), 'SITE_PROJECTION')
+          clock(site_cutoff) == clock(evidence['published_cutoff_at']), 'SITE_PROJECTION')
     _need(rid == official_card['race_id'] == official_proof['race_id'] and
           official_proof['state'] == 'GITHUB_PRE_CUTOFF_ORIGIN_VERIFIED' and
-          cutoff == clock(official_card['official_cutoff_at']) == clock(official_proof['official_cutoff_at']),
+          clock(official_cutoff) == clock(official_proof['official_cutoff_at']) and
+          clock(official_cutoff).astimezone(RACE_TIMEZONE).date().isoformat() == target['day'],
           'OFFICIAL_RACE_OR_CUTOFF')
     available = max(site_available, official_available)
     _need(clock(evidence['calculated_at']) <= site_available and
           clock(official_card['source_observed_at']) <= official_available and
-          available <= predicted <= cutoff - MARGIN and
+          available <= predicted <= comparison_deadline(site_cutoff, official_cutoff) and
           predicted.astimezone(RACE_TIMEZONE).date().isoformat() == target['day'], 'AS_OF_CLOCK')
 
     official_riders = official_card['riders']
@@ -68,13 +74,14 @@ def _target(original, official_card, official_proof, site_verified_at, predictio
             identity_status='OFFICIAL_REGISTRATION_SOURCE_BOUND',
             identity_key=digest({'namespace': identity_scope, 'registration': registration}))
 
-    target.update(cohort='prospective', cutoff_at=card['published_cutoff_at'],
+    target.update(cohort='prospective', cutoff_at=official_cutoff,
                   available_at=available.isoformat(), identity_scope=identity_scope,
                   pre_cutoff_authenticated=True, source_attestation_sha256=digest(dict(
                       site_note_cipher_sha256=checked_sha(original['source_note_cipher_sha256']),
                       site_card_sha256=checked_sha(card['source_sha256']),
                       official_card_sha256=checked_sha(official_card['source_sha256']),
                       official_origin_sha256=checked_sha(official_proof['evidence_sha256']),
+                      site_cutoff_at=site_cutoff, official_cutoff_at=official_cutoff,
                       site_verified_at=site_verified_at, available_at=available.isoformat())))
     target['input_sha256'] = input_digest(target)
     return target
