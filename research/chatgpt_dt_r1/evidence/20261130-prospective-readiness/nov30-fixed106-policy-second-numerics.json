@@ -1,0 +1,167 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "both_replayed": 0,
+  "confidence": "HOLD",
+  "day_jst": "2026-11-30",
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 23
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "new_forecasts": 0,
+  "numerics": {
+    "eligible_controls": 23,
+    "max_controls": 3,
+    "probed_controls": 3,
+    "profiles": {
+      "default": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 3,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_haswell": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 3,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_nehalem": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Nehalem",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "single_thread": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 3,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 1,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    }
+  },
+  "order_only_numerics": {
+    "eligible_forecasts": 23,
+    "max_forecasts": 3,
+    "probed_forecasts": 3,
+    "profiles": {
+      "default": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_haswell": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_nehalem": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Nehalem",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "single_thread": {
+        "errors": 0,
+        "evaluated": 3,
+        "expected_matches": 0,
+        "native_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 1,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    }
+  },
+  "order_only_numerics_state": "EVALUATED",
+  "payout_evaluation": "NOT_RUN",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T06:43:04Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141673503115,
+  "protected_job_started_at": "2026-11-30T06:28:23Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "c91678038c58dc9bc38b138ff25df3a275d2d3c9",
+  "reader_run_id": "46366282471",
+  "receipt_artifact_id": 15353750233,
+  "receipt_sha256": "123993db0188c71cd0842a2c2bf00ec6080db61bda09bac91ae86fdf953aef1e",
+  "receipt_zip_sha256": "561dee0e5b7212fe90075fe691a0f475fbf60fe98edcc1a605571bfe5b9dd4cf",
+  "registered_races": 35,
+  "replay_holds": {
+    "ORDER_ONLY_REPLAY_FORECAST_CHANGED": 23
+  },
+  "result_archive_commit": "575fc62e432d553b25bca576d5d64b9f212d89e5",
+  "retained_trial_first_originals": 23,
+  "schema": "DT_R1_ORDER_ONLY_NUMERICS_REPLAY_V1",
+  "scope": "RETAINED_DT_R1_NO_HISTORY_CONTROL_NUMERICS",
+  "state": "DT_ORDER_NUMERICS_DIAGNOSED",
+  "state_writes": 0,
+  "target_result_reads": 0,
+  "training_runs": 0,
+  "trial_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "trial_producer_run_id": "46303930955",
+  "video_required": false,
+  "workflow_run_id": "46366282471"
+}
