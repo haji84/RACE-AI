@@ -84,16 +84,21 @@ def offset_loss(probs, features, truth, beta):
     return float(-np.log(values).mean() + RIDGE * beta ** 2)
 
 
-def feature_choices(builder, record, model, geometry):
+def feature_inputs(builder, record, geometry):
     card = builder.transform(blind_target(record))
     if card['feature_status'] != 'READY':
         return None
     context = augment_features([card], venue_store=geometry, as_of=GEOMETRY_AT,
                                allow_current_geometry_assumption=False)
-    return rank_choices(model, augment_abilities(augment_agari(context))[0])
+    return augment_abilities(augment_agari(context))[0]
 
 
-def chronological_archive(archive, phase, model, geometry, coefficients=None, *, audit_cold=False):
+def feature_choices(builder, record, model, geometry):
+    card = feature_inputs(builder, record, geometry)
+    return rank_choices(model, card) if card is not None else None
+
+
+def chronological_archive(archive, phase, model, geometry, coefficients=None, *, audit_cold=False, audit_inputs=None):
     path, source_sha = archive
     start, end = map(date.fromisoformat, PERIODS[phase])
     warm = start - timedelta(days=HISTORY_DAYS + VENUE_DAYS)
@@ -133,7 +138,9 @@ def chronological_archive(archive, phase, model, geometry, coefficients=None, *,
             cars, choices = prepared
             check(cars == [rider['car'] for rider in record['riders']], 'RECENT_VENUE_RIDER_ALIGNMENT')
             features, support = venue_features(record['riders'], record['venue_code'], day, previous_venue)
-            if audit_cold and day >= start:
+            if audit_inputs is not None and day >= start:
+                laws = audit_inputs(builder, cold, record, cars)
+            elif audit_cold and day >= start:
                 cold_roster, cold_choices = feature_choices(cold, record, model, geometry)
                 check(cold_roster == cars, 'RECENT_VENUE_AUDIT_ROSTER')
                 laws = [joint_from_choices(choices), joint_from_choices(cold_choices)]
