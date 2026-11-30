@@ -1,0 +1,23 @@
+{
+  "authenticated_origins": 0,
+  "day_jst": "2026-11-28",
+  "mode": "dt-r1-note-readback",
+  "observed_at": "2026-12-01T04:55:28+09:00",
+  "producer_run_selector": "46144903513@1",
+  "protected_hold_expected": true,
+  "provider_requests": 0,
+  "receipt_artifact_id": 15417246611,
+  "receipt_artifact_zip_digest": "sha256:ab8f1303d1517d9a40fde9ce8f996ef63a4ce0fd0d399e894f722d2d964cbae2",
+  "receipt_summary_sha256": "6b928873d1a9aa71a9c09a251e9c534a0dd765f967ad998cdf51de0491e7eaf4",
+  "report": {
+    "reason": "DT_R1_NOTE_SETTLE_PRODUCER_LOG_RECEIPT_MISSING_OR_AMBIGUOUS",
+    "schema": "DT_R1_NOTE_SETTLEMENT_V1",
+    "state": "HOLD_DT_R1_NOTE_SETTLEMENT"
+  },
+  "result_reads": 0,
+  "schema": "DT_R1_NOTE_PROTECTED_EMPTY_READBACK_EVIDENCE_V1",
+  "workflow_code_commit": "94ea3c50eb962a7a8d9291b73265ad4b47d0c789",
+  "workflow_conclusion": "failure",
+  "workflow_job_id": 142136138328,
+  "workflow_run_id": 46499866433
+}
