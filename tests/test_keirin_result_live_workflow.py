@@ -1,4 +1,5 @@
 """Production gates for the result observer, separate from forecast jobs."""
+import json
 from pathlib import Path
 import re
 from types import SimpleNamespace as NS
@@ -42,6 +43,28 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('--interval-seconds 60', block)
         self.assertIn('--duration-seconds 540', block)
         self.assertIn('--max-ticks 10', block)
+
+    def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
+        group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
+        group = ' '.join(group.split()).removeprefix('>- ')
+        saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle',
+                 'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore')
+        writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
+        cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
+        cases += [('workflow_dispatch', mode, '') for mode in writers]
+        cases += [('schedule', '', ''), ('schedule', 'dt-r1-exact-settle', ''), ('push', '', ''),
+                  ('workflow_dispatch', 'measure-confidence', '-confidence')]
+        for event, mode, suffix in cases:
+            with self.subTest(event=event, mode=mode):
+                context = dict(github=NS(ref='refs/heads/main', event_name=event, event=NS(inputs=NS(mode=mode))),
+                               inputs=NS(mode=mode), contains=lambda values, item: item in values, fromJSON=json.loads)
+
+                def resolve(expression):
+                    expression = expression.group(1).strip().replace('&&', ' and ').replace('||', ' or ')
+                    return eval(expression, {'__builtins__': {}}, context)
+
+                self.assertEqual(re.sub(r'\$\{\{(.*?)\}\}', resolve, group),
+                                 'keirin-result-live-refs/heads/main' + suffix)
 
     def test_secret_job_only_admits_reviewed_main_for_independently_gated_sources(self):
         expression = self.job().split('    if: >-\n',1)[1].split('    runs-on:',1)[0]

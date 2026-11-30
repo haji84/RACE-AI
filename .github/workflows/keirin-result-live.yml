@@ -219,8 +219,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Confidence replays read pinned history and only write a public measurement.
-  group: keirin-result-live-${{ github.ref }}${{ github.event.inputs.mode == 'measure-confidence' && '-confidence' || '' }}
+  # Saved DT-R1 settlement reads the archive while the live observer uses the main lane.
+  group: >-
+    keirin-result-live-${{ github.ref }}${{
+    (github.event_name == 'workflow_dispatch' &&
+    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle",
+    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore"]'), inputs.mode) && '-settlement') ||
+    (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
 
 jobs:
