@@ -58,6 +58,9 @@ PRIMARY_PROFILE_SCHEMA = 'DT_R1_PRIMARY_FIXED_PROFILE_CONFIRMATION_V1'
 PRIMARY_PROFILE_BATCH = '46292049258'
 PRIMARY_PROFILE_REFERENCE_RUN = '46358221357'
 PRIMARY_PROFILE_PYTHON = (3, 12, 16)
+CODEX_PROFILE_SETTLEMENT_SCHEMA = 'DT_R1_CODEX_FIXED_PROFILE_SETTLEMENT_V1'
+CODEX_PROFILE_ARCHIVE = 'ac8532994626ab97487f419361f18730db74d96d'
+CODEX_PROFILE_BATCHES = {'46298693629': 7, '46300633475': 23}
 PDCA_TRIFECTA_POINTS = 4
 BACK_ARMS = ('back_mixture', 'direct')
 FINAL_RESULT_STATES = {'VERIFIED_NORMAL', 'NON_UNIQUE_TOP3', 'OFFICIAL_REFUND', 'OFFICIAL_CANCELLED'}
@@ -522,8 +525,19 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
                       personal_pairs=None, personal_holds=None, codex_report=None, prefetch_results=None,
                       back_day_closed=False, probability_audit=None):
     """Reverify all admitted forecast originals before opening any outcome."""
-    by_slot, admitted, holds, diagnostics = _replay_registered(race_ids, day, entries, eligible, reader_holds,
-                                                              forecast_loader)
+    replayed = _replay_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader)
+    return _score_replayed_registered(race_ids, day, eligible, replayed, result_loader,
+        history_controls=history_controls, back_pairs=back_pairs, back_holds=back_holds,
+        personal_report=personal_report, personal_pairs=personal_pairs, personal_holds=personal_holds,
+        codex_report=codex_report, prefetch_results=prefetch_results, back_day_closed=back_day_closed,
+        probability_audit=probability_audit)
+
+
+def _score_replayed_registered(race_ids, day, eligible, replayed, result_loader, *, history_controls=None,
+                               back_pairs=None, back_holds=None, personal_report=None, personal_pairs=None,
+                               personal_holds=None, codex_report=None, prefetch_results=None,
+                               back_day_closed=False, probability_audit=None, collect_placing=True):
+    by_slot, admitted, holds, diagnostics = replayed
     if prefetch_results is not None:
         prefetch_results()
     outcomes, development = [], []
@@ -532,7 +546,7 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
         need(row['race_id'] == rid and row['day'] == day, 'RESULT_IDENTITY')
         if rid in admitted:
             row = dict(row, input_sha256=admitted[rid]['input_sha256'])
-            if row['result_status'] == 'VERIFIED_NORMAL':
+            if collect_placing and row['result_status'] == 'VERIFIED_NORMAL':
                 development.append(_placing_pdca(rid, admitted[rid], row,
                                                   by_slot[shadow.slot(day, rid)]))
         outcomes.append(row)
@@ -621,7 +635,7 @@ def _same_codex_peer(codex, dt):
 
 
 def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selected, loaded, packet_cache,
-                        read_forecast_evidence=None):
+                        read_forecast_evidence=None, require_fixed_cohort=False):
     from research.chatgpt_dt_r1 import codex_future_candidate
     from scripts.keirin_codex_future_pair_replay import CodexReplayError, replay_codex_original
 
@@ -630,6 +644,9 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
         retained = batch_retention.read_retained_forecasts(work, current.head, current.day, model['model_sha256'],
             slots, authenticate_batch=partial(reader.verify_saved_batch, client=client, codex=True),
             verify_registry=True, prefetch_blobs=True)
+    if require_fixed_cohort:
+        sizes = Counter(record['manifest']['summary']['reader_run_id'] for record in retained.values())
+        need(set(retained) == set(dt_selected) and sizes == CODEX_PROFILE_BATCHES, 'CODEX_PROFILE_COHORT_CHANGED')
     trained = None
     if retained:
         with _stage('CODEX_FROZEN_MODEL_UNVERIFIED'):
@@ -658,6 +675,9 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             need(forecast['race_id'] == rid and forecast['day'] == current.day and forecast['status'] == 'READY' and
                  all(forecast[key] == model[key] for key in ('model_id', 'model_sha256')), 'CODEX_FORECAST_IDENTITY')
             if slot in dt_selected and _same_codex_peer(record, dt_selected[slot]):
+                if require_fixed_cohort:
+                    need(commit == dt_selected[slot]['manifest']['summary']['source_archive_commit'],
+                         'CODEX_PROFILE_SOURCE_ARCHIVE_CHANGED')
                 compatible.add(rid)
             forecasts[rid] = forecast
         except (SettlementError, CodexReplayError) as error:
@@ -666,6 +686,8 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
                 diagnostics[error.diagnostic] += 1
         except Exception:
             holds['CODEX_ORIGINAL_REPLAY_UNVERIFIED'] += 1
+    if require_fixed_cohort:
+        need(len(compatible) == len(forecasts) == len(retained), 'CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
     return partial(_score_codex_pair, codex=forecasts, same_source=compatible, retained=len(retained),
                    holds=dict(holds), replay_diagnostics=dict(diagnostics))
 
@@ -674,15 +696,19 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
                         phase_fields=None, exact_replay=None, probability_audit=None,
                         probability_cold_controls=None, codex_primary_controls=None, diagnose_primary_numerics=False,
-                        confirm_primary_profile=False):
+                        confirm_primary_profile=False, profile_result_store=None, profile_codex_store=None):
+    profile_pair = profile_result_store is not None
+    need((profile_codex_store is not None) == profile_pair and
+         (not profile_pair or (confirm_primary_profile and codex_repo is not None)), 'PRIMARY_PROFILE_PAIR_SCOPE')
     need(not confirm_primary_profile or diagnose_primary_numerics, 'PRIMARY_PROFILE_CONFIRMATION_REPLAY_ONLY')
     need(probability_cold_controls is None or probability_audit is not None,
          'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT')
     need(codex_primary_controls is None or (codex_repo is not None and probability_audit is None),
          'CODEX_PRIMARY_ONLY_REQUIRES_PAIR_SETTLEMENT')
     need(not diagnose_primary_numerics or (exact_replay is not None and all(option is None for option in
-         (back_trial, feature_audit, personal_study, codex_repo, phase_fields, probability_audit,
-          probability_cold_controls, codex_primary_controls))), 'PRIMARY_NUMERICS_REPLAY_ONLY')
+         (back_trial, feature_audit, personal_study, phase_fields, probability_audit,
+          probability_cold_controls, codex_primary_controls)) and (codex_repo is None or profile_pair)),
+         'PRIMARY_NUMERICS_REPLAY_ONLY')
     day = current.day
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         registry = _load_registry(current, private)
@@ -711,6 +737,11 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
              len(races) == PRIMARY_NUMERICS_REGISTERED and batch_sizes == PRIMARY_NUMERICS_BATCHES,
              'PRIMARY_NUMERICS_COHORT_CHANGED')
         need(not current.index['results'], 'PRIMARY_NUMERICS_TARGET_RESULTS_PRESENT')
+        if profile_pair:
+            need(profile_result_store.day == profile_codex_store.day == day and
+                 profile_result_store.repo == profile_codex_store.repo == current.repo and
+                 profile_codex_store.head == CODEX_PROFILE_ARCHIVE and not profile_codex_store.index['results'],
+                 'PRIMARY_PROFILE_PAIR_ARCHIVE_CHANGED')
     sources, loaded = {}, {}
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         for candidate in selected.values():
@@ -745,7 +776,7 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     if primary_controls is not None:
         replay_options['primary_cold_controls'] = primary_controls
     codex_report = None
-    if codex_repo is not None:
+    if codex_repo is not None and not profile_pair:
         try:
             codex_report = _prepare_codex_pair(work=work, current=current, private=private, repo=codex_repo,
                 client=client, slots=slots, dt_selected=selected, loaded=loaded, packet_cache=cache,
@@ -827,7 +858,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
 
         # Sample the opposite end of the frozen registry for the bounded
         # alternatives. The native verifier still evaluates all 30 originals.
-        _, admitted, _, _ = _replay_registered(races, day, entries, eligible[::-1], {}, probe_forecast)
+        replayed = _replay_registered(races, day, entries, eligible[::-1], {}, probe_forecast)
+        _, admitted, _, _ = replayed
         recovery = exact_replay.report()
         native, alternate = numerical_counts['native_exact'], numerical_counts['alternate_exact']
         need(native + alternate == len(admitted) and alternate == recovery['matched'],
@@ -848,6 +880,41 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                  'PRIMARY_PROFILE_ONE_ATTEMPT_PER_CASE')
             report['fixed_profile_confirmation'] = dict(producer_run_id=PRIMARY_PROFILE_BATCH,
                 profile_reference_run_id=PRIMARY_PROFILE_REFERENCE_RUN, cohort_forecasts=batch_sizes[PRIMARY_PROFILE_BATCH])
+        if profile_pair:
+            report.update(target_result_checks_basis='PINNED_SLOTS_CHECKED', scoring_runs=0)
+            if len(admitted) != len(selected):
+                return dict(report, pair_hold='PRIMARY_PROFILE_DT_REPLAY_INCOMPLETE', target_result_checks=0)
+            # Verify original metadata for the entire shared cohort before even
+            # prefetching encrypted outcomes. Five unpaired slots stay in the
+            # registered denominator and never reach the result reader.
+            try:
+                need(all(profile_result_store.index['originals'].get(rid) == pinned_originals[rid] ==
+                         profile_codex_store.index['originals'].get(rid) for rid in admitted),
+                     'PRIMARY_PROFILE_RESULT_ORIGINAL_CHANGED')
+                with _stage('PRIMARY_PROFILE_RESULT_ORIGINAL_CIPHER_UNVERIFIED'):
+                    for rid in admitted:
+                        profile_result_store.read_cipher(pinned_originals[rid])
+                codex_report = _prepare_codex_pair(work=work, current=profile_codex_store, private=private,
+                    repo=codex_repo, client=client, slots=slots, dt_selected=selected, loaded=loaded,
+                    packet_cache=cache, read_forecast_evidence=read_forecast_evidence, require_fixed_cohort=True)
+            except SettlementError as error:
+                return dict(report, pair_hold=error.reason, target_result_checks=0)
+            except Exception:
+                return dict(report, pair_hold='PRIMARY_PROFILE_PAIR_AUTHENTICATION_UNVERIFIED', target_result_checks=0)
+            if progress is not None:
+                progress('PINNED_PROFILE_PAIR_REPLAY_VERIFIED')
+            del report['target_result_reads']
+
+            def read_result(rid):
+                if rid not in admitted:
+                    return dict(race_id=rid, day=day, result_status='OUTSIDE_PINNED_PAIR_COHORT')
+                return _result_row(profile_result_store, rid, private, pinned_originals[rid], now())
+
+            scores = _score_replayed_registered(races, day, eligible, replayed, read_result, codex_report=codex_report,
+                prefetch_results=lambda: _prefetch_result_ciphers(profile_result_store, admitted), collect_placing=False)
+            report.update(result_states=scores['result_states'], result_replay_holds=scores['result_replay_holds'],
+                          metrics=scores['metrics'], target_result_checks=len(admitted),
+                          scoring_runs=int(scores['metrics']['paired_codex'].get('official_scorable_pairs', 0) > 0))
         return report
 
     result_audits = {'phase_fields': phase_fields} if phase_fields is not None else {}
@@ -1158,8 +1225,10 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    prospective_order_half_lap=False, recover_exact_numerics=False,
                    probability_audit_archive=None, probability_audit_output=None,
                    probability_audit_primary_only=False, compare_codex_primary_only=False,
-                   diagnose_primary_numerics=False, confirm_primary_profile=False,
+                   diagnose_primary_numerics=False, confirm_primary_profile=False, settle_codex_primary_profile=False,
                    now=continuation.now_utc, progress=None):
+    need(not settle_codex_primary_profile or (diagnose_primary_numerics and confirm_primary_profile),
+         'CODEX_PROFILE_SETTLEMENT_REQUIRES_PINNED_REPLAY')
     need(not confirm_primary_profile or diagnose_primary_numerics, 'PRIMARY_PROFILE_CONFIRMATION_REPLAY_ONLY')
     need(not confirm_primary_profile or sys.version_info[:3] == PRIMARY_PROFILE_PYTHON,
          'PRIMARY_PROFILE_PYTHON_RUNTIME_CHANGED')
@@ -1212,23 +1281,40 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             archive._cmd(work, 'remote', 'add', 'origin', f'https://github.com/{archive.REPO}.git')
             archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
             archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
-            tip = records.fetch_partial_head(work, with_ancestry=True)
+            result_tip = tip = records.fetch_partial_head(work, with_ancestry=True)
             if probability_audit_archive is not None:
                 records._check_archive_commit(work, probability_audit_archive)
                 tip = probability_audit_archive
             elif diagnose_primary_numerics:
                 records._check_archive_commit(work, PRIMARY_NUMERICS_ARCHIVE)
                 tip = PRIMARY_NUMERICS_ARCHIVE
+                if settle_codex_primary_profile:
+                    records._check_archive_commit(work, CODEX_PROFILE_ARCHIVE)
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
         if diagnose_primary_numerics:
             from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
 
+            pair_options = {}
+            if settle_codex_primary_profile:
+                with _stage('CODEX_PROFILE_ARCHIVE_UNVERIFIED'):
+                    pair_options = dict(codex_repo=repo, profile_result_store=records.RecordStore(
+                        work, day, index_commit=result_tip, reuse_owner_key=True), profile_codex_store=records.RecordStore(
+                            work, day, index_commit=CODEX_PROFILE_ARCHIVE, reuse_owner_key=True))
             result = _score_archived_day(work, current, owner_private_pem, trained, venues, client, now,
                 None, progress=progress, exact_replay=ExactReplayRecovery(repo, report_profiles=True,
                     confirm_haswell_avx2=confirm_primary_profile), diagnose_primary_numerics=True,
-                confirm_primary_profile=confirm_primary_profile)
+                confirm_primary_profile=confirm_primary_profile, **pair_options)
+            if settle_codex_primary_profile:
+                paired = result.get('metrics', {}).get('paired_codex', {})
+                state = ('DT_CODEX_PROFILE_PAIR_SCORED' if paired.get('official_scorable_pairs', 0)
+                         else 'HOLD_NO_VERIFIED_CODEX_PROFILE_PAIR')
+                return dict(schema=CODEX_PROFILE_SETTLEMENT_SCHEMA, scope=CODEX_PRIMARY_SCOPE, day_jst=day, state=state,
+                    **result, forecast_archive_commit=tip, codex_forecast_archive_commit=CODEX_PROFILE_ARCHIVE,
+                    result_archive_commit=result_tip, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                    python_version='.'.join(map(str, sys.version_info[:3])), provider_source_requests=0, state_writes=0,
+                    training_runs=0, new_forecasts=0, formal_three_way_races=0, production_promoted=False)
             state = ('DT_PRIMARY_NUMERICS_DIAGNOSED' if result['no_history_control']['unverified'] <
                      result['independently_timed_candidates'] else 'HOLD_PRIMARY_NUMERICS_NO_VERIFIED_INPUTS')
             schema = PRIMARY_NUMERICS_SCHEMA
@@ -1373,6 +1459,8 @@ def main(argv=None):
                         help='Diagnose the 11/30 frozen primary originals without opening target race results')
     parser.add_argument('--confirm-primary-profile', action='store_true',
                         help='Confirm only the pinned 11/30 Haswell and AVX2 profile')
+    parser.add_argument('--settle-codex-primary-profile', action='store_true',
+                        help='Score the pinned pre-cutoff pair only after every primary replay is authenticated')
     parser.add_argument('--recover-exact-numerics', action='store_true',
                         help='Try bounded numerical profiles on exact replay mismatches for the explicit day')
     parser.add_argument('--probability-audit-archive', help='Immutable result archive for the owner-only audit')
@@ -1380,6 +1468,8 @@ def main(argv=None):
     parser.add_argument('--probability-audit-primary-only', action='store_true',
                         help='Require exact primary replay and report deferred cold market hash differences')
     args = parser.parse_args(argv)
+    if args.settle_codex_primary_profile and not (args.diagnose_primary_numerics and args.confirm_primary_profile):
+        parser.error('--settle-codex-primary-profile requires the pinned primary replay')
     if args.confirm_primary_profile and not args.diagnose_primary_numerics:
         parser.error('--confirm-primary-profile requires --diagnose-primary-numerics')
     if args.diagnose_primary_numerics and (args.day != PRIMARY_NUMERICS_DAY or any((args.compare_codex,
@@ -1422,6 +1512,7 @@ def main(argv=None):
             compare_codex_primary_only=args.compare_codex_primary_only,
             diagnose_primary_numerics=args.diagnose_primary_numerics,
             confirm_primary_profile=args.confirm_primary_profile,
+            settle_codex_primary_profile=args.settle_codex_primary_profile,
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
@@ -1432,7 +1523,9 @@ def main(argv=None):
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        if args.confirm_primary_profile:
+        if args.settle_codex_primary_profile:
+            schema, scope = CODEX_PROFILE_SETTLEMENT_SCHEMA, CODEX_PRIMARY_SCOPE
+        elif args.confirm_primary_profile:
             schema, scope = PRIMARY_PROFILE_SCHEMA, PRIMARY_NUMERICS_SCOPE
         elif args.diagnose_primary_numerics:
             schema, scope = PRIMARY_NUMERICS_SCHEMA, PRIMARY_NUMERICS_SCOPE
@@ -1450,7 +1543,7 @@ def main(argv=None):
             state='HOLD_SETTLEMENT_RUNTIME_OR_ORIGIN_UNVERIFIED', registered_races=None,
             reason=reason, production_promoted=False,
             formal_three_way_races=0, provider_source_requests=0, state_writes=0)
-        if args.diagnose_primary_numerics:
+        if args.diagnose_primary_numerics and not args.settle_codex_primary_profile:
             report.update(target_result_reads=0, scoring_runs=0, training_runs=0, new_forecasts=0)
     finally:
         private = b''
@@ -1458,7 +1551,8 @@ def main(argv=None):
     return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
                                     'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
                                     'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED',
-                                    'DT_PRIMARY_NUMERICS_DIAGNOSED', 'DT_PRIMARY_PROFILE_CONFIRMED') else 2
+                                    'DT_PRIMARY_NUMERICS_DIAGNOSED', 'DT_PRIMARY_PROFILE_CONFIRMED',
+                                    'DT_CODEX_PROFILE_PAIR_SCORED') else 2
 
 
 if __name__ == '__main__':
