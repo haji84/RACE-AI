@@ -1,0 +1,5 @@
+# 2026年12月1日のDT-R1出走資料
+
+00:44 JST、既存の公式取得ワークフローが開催表の最初のGETをHTTP 200で受理した。表示月が12月と一致せず、公式台帳と公式出走原本は各0件。00:44:56 JSTに公開参照の当日分もGitHub未保存だった。初回取得と、取得・照合の数を保った診断版の2実行を確認した。 [初回取得](official-source-readback.json) · [月不一致の固定集計](official-calendar-month-hold-readback.json) · [00:44の取得実行](https://github.com/haji84/RACE-AI/actions/runs/46452961245)
+
+公開開催一覧では、玉野・奈良・小田原・四日市・豊橋・岐阜・広島・熊本・立川の9会場を確認した。開催一覧のリンク先の結果は開かなかった。公式台帳がないためDT-R1の当日予想は0件。月を指定する通信は現行の公式取得の許可条件に含まれない。通常の公式取得が12月の開催表を取得し、公式出走原本を固定した時点で対象を照合する。 [12月1日の公開開催一覧](https://keirin.kdreams.jp/kaisai/2026/12/01/) · [公式取得の許可条件](https://github.com/haji84/RACE-AI/blob/1e617fcf7bbf0c6a62afdc77a54605c85ce94956/docs/KEIRIN_OFFICIAL_SOURCE_CONTINUATION_20261121.md#許可する既存経路)
