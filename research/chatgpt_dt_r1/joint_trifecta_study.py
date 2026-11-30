@@ -14,7 +14,7 @@ from scipy.special import expit, logsumexp, softmax
 from .back_finish_transition import _cards
 from .data import PINNED_SOURCE_SHA256, load_archives
 from .frozen_followup import check
-from .history_mix_study import METRICS, PROPER_METRICS, RANK_METRICS, _score, paired_difference
+from .history_mix_study import PROPER_METRICS, RANK_METRICS, _score, paired_difference
 from .order_only_future_candidate import MODEL_SHA, load_frozen
 from .pipeline import _result_key, write_private_json
 
@@ -158,37 +158,52 @@ def _evaluate(model, records, candidates):
     arms = {arm: dict(hits={metric: total[metric] for metric in (*RANK_METRICS, 'tri9', 'tri12')},
                       proper={metric: total[metric] / common for metric in PROPER_METRICS})
             for arm, total in totals.items()}
-    comparisons = {f'{left}_minus_{right}': paired_difference(days, left, right, METRICS)
+    comparisons = {f'{left}_minus_{right}': paired_difference(days, left, right)
                    for left, right in ((ARMS[1], ARMS[0]), (ARMS[2], ARMS[0]), (ARMS[2], ARMS[1]))}
     return dict(coverage=dict(coverage), arms=arms, paired=comparisons)
 
 
-def run(archive, output):
+def run(archive, output, *, resume_fit_sha=None):
     repo = Path(__file__).resolve().parents[2]
     check(archive.name == 'keirin.db', 'JOINT_REGISTERED_ARCHIVE_REQUIRED')
     check(repo not in output.resolve().parents and output.resolve() != repo, 'JOINT_OUTPUT_OUTSIDE_REPOSITORY')
+    code = check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     model = load_frozen(repo)
     records, source = load_archives([archive])
-    examples, training = _training(model, records)
-    fits = {arm: fit_joint(examples, top_weight=weight)
-            for arm, weight in zip(ARMS[1:], (0., TOP_WEIGHT), strict=True)}
-    del examples
-    code = check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-    fixed = dict(schema='DT_R1_JOINT_TRIFECTA_FIT_V1', code_commit=code, fixed_106_sha256=MODEL_SHA,
-                 archive_sha256=PINNED_SOURCE_SHA256['keirin.db'], training_dates=list(FIT), training=training,
-                 input_columns=list(COLUMNS), ridge=RIDGE, hard_negatives=NEGATIVES,
-                 coefficient_bound=COEFFICIENT_BOUND, arms=fits)
-    output.mkdir(mode=0o700, exist_ok=False)
     weights = output / 'frozen-coefficients.json'
-    write_private_json(weights, fixed)
-    print(f"Froze the joint trifecta coefficients for {training['common']} races.", flush=True)
+    fixed_spec = dict(schema='DT_R1_JOINT_TRIFECTA_FIT_V1', fixed_106_sha256=MODEL_SHA,
+                      archive_sha256=PINNED_SOURCE_SHA256['keirin.db'], training_dates=list(FIT),
+                      input_columns=list(COLUMNS), ridge=RIDGE, hard_negatives=NEGATIVES,
+                      coefficient_bound=COEFFICIENT_BOUND)
+    if resume_fit_sha is None:
+        examples, training = _training(model, records)
+        fits = {arm: fit_joint(examples, top_weight=weight)
+                for arm, weight in zip(ARMS[1:], (0., TOP_WEIGHT), strict=True)}
+        del examples
+        fixed = dict(fixed_spec, code_commit=code, training=training, arms=fits)
+        output.mkdir(mode=0o700, exist_ok=False)
+        write_private_json(weights, fixed)
+        print(f"Froze the joint trifecta coefficients for {training['common']} races.", flush=True)
+    else:
+        check(weights.is_file() and not weights.is_symlink() and not (output / 'aggregate.json').exists(),
+              'JOINT_RESUME_REQUIRES_UNSCORED_FIT')
+        raw = weights.read_bytes()
+        check(sha256(raw).hexdigest() == resume_fit_sha, 'JOINT_RESUME_FIT_SHA')
+        fixed = json.loads(raw)
+        check(all(fixed.get(key) == value for key, value in fixed_spec.items()), 'JOINT_RESUME_FIT_SPEC')
+        fits, training = fixed['arms'], fixed['training']
+        check(fits.keys() == set(ARMS[1:]) and all(
+            entry['top_weight'] == weight and len(entry['coefficients']) == len(COLUMNS) and
+            all(-COEFFICIENT_BOUND <= value <= COEFFICIENT_BOUND for value in entry['coefficients'])
+            for entry, weight in zip((fits[arm] for arm in ARMS[1:]), (0., TOP_WEIGHT), strict=True)),
+            'JOINT_RESUME_COEFFICIENTS')
     evaluation = _evaluate(model, records, {arm: fit['coefficients'] for arm, fit in fits.items()})
     baseline, likelihood, candidate = (evaluation['arms'][arm] for arm in ARMS)
     advance = (candidate['hits']['tri1'] > max(baseline['hits']['tri1'], likelihood['hits']['tri1']) and
                candidate['hits']['ex1'] >= baseline['hits']['ex1'] and
                candidate['proper']['tri_log_loss'] <= baseline['proper']['tri_log_loss'])
     report = dict(schema='DT_R1_JOINT_TRIFECTA_DEVELOPMENT_V1', scope='REUSED_DEVELOPMENT_ARCHIVE',
-                  code_commit=code, fixed_106_sha256=MODEL_SHA,
+                  code_commit=code, fit_code_commit=fixed['code_commit'], fixed_106_sha256=MODEL_SHA,
                   fit_sha256=sha256(weights.read_bytes()).hexdigest(), input_columns=list(COLUMNS),
                   archive_sha256=PINNED_SOURCE_SHA256['keirin.db'], archive_dataset_sha256=source['dataset_sha256'],
                   training_dates=list(FIT), evaluation_dates=list(EVALUATE), training=training,
@@ -201,6 +216,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--resume-fit-sha', help='Score the already-frozen coefficient file in the output directory')
     args = parser.parse_args()
-    report = run(args.archive, args.output)
+    report = run(args.archive, args.output, resume_fit_sha=args.resume_fit_sha)
     print(json.dumps({key: report[key] for key in ('training', 'evaluation', 'advance')}, sort_keys=True))
