@@ -1,11 +1,14 @@
 """Study one independent joint LightGBM law on the existing development archive."""
 import argparse
-from collections import Counter
-from datetime import datetime, timezone
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
 from functools import lru_cache
+from hashlib import sha256
 from itertools import permutations
+import json
 from pathlib import Path
 import signal
+import sqlite3
 from time import monotonic
 
 import numpy as np
@@ -17,7 +20,7 @@ from scripts import keirin_dt_r1_future_shadow as frozen_source
 from . import order_only_future_candidate
 from .archive_line_order_only_study import build_history, mask_roles
 from .boosted_first_study import _features, week_groups
-from .data import PINNED_SOURCE_SHA256, SOURCE_COMMIT, load_archives
+from .data import PINNED_SOURCE_SHA256, REQUIRED_COLUMNS, SOURCE_COMMIT, _canonical, _key, _normalize, _verify_file
 from .features import FEATURE_NAMES
 from .frozen_followup import blind_target, check
 from .historical_replay import digest_file
@@ -44,6 +47,47 @@ PAIR_INDICES = [PAIR_NAMES.index(name) for name in RELATIONS]
 TREE = dict(learning_rate=.04, max_depth=5, num_leaves=31, min_data_in_leaf=200, lambda_l2=12., max_bin=63,
             num_threads=1, deterministic=True, force_col_wise=True, seed=462, verbosity=-1)
 ROUNDS, MAX_SECONDS = 100, 420
+
+
+def _development_archive(archive, *, day_range=ARCHIVE_RANGE, expected=PINNED_SOURCE_SHA256):
+    """Reuse the pinned normalization without changing the frozen inference files."""
+    try:
+        first, last = map(date.fromisoformat, day_range)
+        if [first.isoformat(), last.isoformat()] != list(day_range) or first > last:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError('JOINT_ARCHIVE_DAY_RANGE') from None
+    path, source_hash, size = _verify_file(archive, expected)
+    bounds = first.strftime('%Y%m%d'), last.strftime('%Y%m%d')
+    predicate = ' WHERE race_date BETWEEN ? AND ?'
+    counts, grouped = {}, {}
+    with sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA query_only=ON')
+        db.execute('PRAGMA trusted_schema=OFF')
+        check([tuple(row) for row in db.execute('PRAGMA quick_check')] == [('ok',)], 'JOINT_ARCHIVE_INTEGRITY')
+        for table, required in REQUIRED_COLUMNS.items():
+            kind = db.execute('SELECT type FROM sqlite_master WHERE name=?', (table,)).fetchone()
+            cols = {row[1] for row in db.execute('PRAGMA table_info(' + table + ')')}
+            check(kind is not None and kind[0] == 'table' and required <= cols, 'JOINT_ARCHIVE_SCHEMA')
+        for table in ('entries', 'line_predictions', 'results'):
+            by_race = defaultdict(list)
+            for item in db.execute('SELECT * FROM ' + table + predicate, bounds):
+                by_race[_key(item)].append(dict(item))
+            grouped[table] = by_race
+            counts[table] = sum(map(len, by_race.values()))
+        rows = [_normalize(dict(race), *(grouped[table].get(_key(race), []) for table in
+                          ('entries', 'line_predictions', 'results')), source_hash)
+                for race in db.execute('SELECT * FROM races' + predicate + ' ORDER BY race_date,venue_code,rno', bounds)]
+    rows.sort(key=lambda row: (row['day'], row['race_id']))
+    counts['races'] = len(rows)
+    check(not any(row['day'] < day_range[0] or row['day'] > day_range[1] for row in rows)
+          and len({row['race_id'] for row in rows}) == len(rows), 'JOINT_ARCHIVE_SCOPE_OR_DUPLICATE')
+    manifest = dict(schema='CHAT_DT_R1_COMMON_ARCHIVE_SOURCES_V1', cohort='retrospective',
+                    sources=[dict(file=path.name, sha256=source_hash, bytes=size)],
+                    raw_result_bytes_included_in_source_hash=True, model_features_included=False,
+                    pre_cutoff_attestation=False, query_day_range=list(day_range))
+    return rows, dict(dataset_sha256=sha256(_canonical(manifest)).hexdigest(), query_rows=counts)
 
 
 @lru_cache(maxsize=7)
@@ -135,7 +179,7 @@ def _predict_day(cards, fitted):
     return {i: (tickets, raw_scores) for (i, (tickets, _)), raw_scores in zip(selected.items(), scores, strict=True)}
 
 
-def _calibrate(records, fitted):
+def _calibrate(records, fitted, *, fixed_temperature=None):
     samples = []
     for _, rows, _, cards, _ in _days(records, 'calibrate'):
         forecasts = _predict_day(cards, fitted)
@@ -149,10 +193,13 @@ def _calibrate(records, fitted):
         return float(np.mean([logsumexp(scores / temperature) - scores[index] / temperature
                               for scores, index in samples]))
 
-    optimum = minimize_scalar(loss, bounds=(.5, 3.), method='bounded', options=dict(xatol=1e-5))
-    check(optimum.success and np.isfinite(optimum.fun), 'JOINT_TEMPERATURE_FIT')
-    return dict(races=len(samples), temperature=float(optimum.x),
-                tri_log_loss_before=loss(1.), tri_log_loss_after=float(optimum.fun))
+    if fixed_temperature is None:
+        optimum = minimize_scalar(loss, bounds=(.5, 3.), method='bounded', options=dict(xatol=1e-5))
+        check(optimum.success and np.isfinite(optimum.fun), 'JOINT_TEMPERATURE_FIT')
+        fixed_temperature = float(optimum.x)
+    check(.5 <= fixed_temperature <= 3., 'JOINT_TEMPERATURE_BINDING')
+    return dict(races=len(samples), temperature=fixed_temperature,
+                tri_log_loss_before=loss(1.), tri_log_loss_after=loss(fixed_temperature))
 
 
 def _control_law(model, row):
@@ -216,32 +263,62 @@ def _evaluate(records, period, fitted, temperature, frozen, ordered, venues, at)
                 gate=gate, gate_passed=all(gate.values()))
 
 
-def run(repo, archive, output):
+def _model_artifact(tree, temperature, dataset):
+    return dict(schema='dt-r1-joint-trifecta-tree-research-v1', model_id=MODEL_ID, tree=tree,
+                settings=TREE, rounds=ROUNDS, temperature=temperature, features=list(COLUMNS),
+                fit_period=list(PERIODS['fit']), calibration_period=list(PERIODS['calibrate']),
+                dataset_sha256=dataset, preregistration_issue_comment=PREREGISTRATION)
+
+
+def _resume_fitted(path, expected_file_sha, dataset):
+    import lightgbm
+    from .runtime import _private_path
+
+    path = _private_path(path)
+    check(digest_file(path) == expected_file_sha and lightgbm.__version__ == '4.6.0', 'JOINT_RESUME_FILE_OR_RUNTIME')
+    saved = json.loads(path.read_bytes())
+    timestamp = datetime.fromisoformat(saved['frozen_at'])
+    model_hash = saved['model_sha256']
+    artifact = _model_artifact(saved['tree'], saved['temperature'], dataset)
+    check(timestamp.tzinfo is not None and timestamp <= datetime.now(timezone.utc)
+          and saved == dict(artifact, frozen_at=saved['frozen_at'], model_sha256=model_hash)
+          and digest(artifact) == model_hash, 'JOINT_RESUME_ARTIFACT_BINDING')
+    fitted = lightgbm.Booster(model_str=artifact['tree'])
+    check(fitted.current_iteration() == ROUNDS and fitted.feature_name() == list(COLUMNS), 'JOINT_RESUME_TREE_SCHEMA')
+    ticket_rows = fitted.dump_model()['tree_info'][0]['tree_structure']['internal_count']
+    check(type(ticket_rows) is int and 6 * EXPECTED_COMMON['fit'] <= ticket_rows <= 504 * EXPECTED_COMMON['fit'],
+          'JOINT_RESUME_TRAINING_SIZE')
+    return fitted, artifact, timestamp, dict(races=EXPECTED_COMMON['fit'], ticket_rows=ticket_rows, trees=ROUNDS)
+
+
+def run(repo, archive, output, *, resume_path=None, resume_sha=None):
     started = monotonic()
     check(archive.name == 'keirin.db', 'JOINT_ARCHIVE_NAME')
-    records, audit = load_archives((archive,), day_range=ARCHIVE_RANGE)
-    check(audit['dataset_manifest']['query_day_range'] == list(ARCHIVE_RANGE)
-          and audit['last_day'] <= ARCHIVE_RANGE[1], 'JOINT_ARCHIVE_WINDOW')
-    trained, train = _fit(records)
-    calibration = _calibrate(records, trained)
-    artifact = dict(schema='dt-r1-joint-trifecta-tree-research-v1', model_id=MODEL_ID, tree=trained.model_to_string(),
-                    settings=TREE, rounds=ROUNDS, temperature=calibration['temperature'], features=COLUMNS,
-                    fit_period=PERIODS['fit'], calibration_period=PERIODS['calibrate'],
-                    dataset_sha256=audit['dataset_sha256'], preregistration_issue_comment=PREREGISTRATION)
-    model_hash = digest(artifact)
-    frozen_at = datetime.now(timezone.utc)
-    frozen_artifact = write_private_json(output / 'fitted-model.json', dict(
-        artifact, model_sha256=model_hash, frozen_at=frozen_at.isoformat()))
-    print(f'Candidate frozen and calibrated on {calibration["races"]} races; beginning the two fixed comparisons.',
-          flush=True)
+    # Check both exact inference packages before fitting anything new.
     frozen, venues = frozen_source.load_frozen(repo)
     order = order_only_future_candidate.load_frozen(repo)
+    records, audit = _development_archive(archive)
+    if resume_path is None:
+        trained, train = _fit(records)
+        calibration = _calibrate(records, trained)
+        artifact = _model_artifact(trained.model_to_string(), calibration['temperature'], audit['dataset_sha256'])
+        frozen_at = datetime.now(timezone.utc)
+        frozen_artifact = write_private_json(output / 'fitted-model.json', dict(
+            artifact, model_sha256=digest(artifact), frozen_at=frozen_at.isoformat()))
+    else:
+        trained, artifact, frozen_at, train = _resume_fitted(resume_path, resume_sha, audit['dataset_sha256'])
+        calibration = _calibrate(records, trained, fixed_temperature=artifact['temperature'])
+        frozen_artifact = resume_path
+    model_hash = digest(artifact)
+    print(f'Candidate frozen and calibrated on {calibration["races"]} races; beginning the two fixed comparisons.',
+          flush=True)
     results = {name: _evaluate(records, name, trained, calibration['temperature'], frozen, order, venues, frozen_at)
                for name in ('june', 'july')}
     return dict(schema='DT_R1_JOINT_TRIFECTA_TREE_STUDY_V1', model_id=MODEL_ID,
                 preregistration_issue_comment=PREREGISTRATION, source_commit=SOURCE_COMMIT,
                 archive_sha256=PINNED_SOURCE_SHA256[archive.name], dataset_sha256=audit['dataset_sha256'],
-                archive_query_days=ARCHIVE_RANGE, model_sha256=model_hash, frozen_file_sha256=digest_file(frozen_artifact),
+                archive_query_days=ARCHIVE_RANGE, archive_query_rows=audit['query_rows'], model_sha256=model_hash,
+                frozen_file_sha256=digest_file(frozen_artifact), resumed_frozen_fit=resume_path is not None,
                 frozen_at=frozen_at.isoformat(), controls=dict(frozen_462=frozen_source.MODEL_SHA,
                     frozen_106=order_only_future_candidate.MODEL_SHA), code_sha256=digest_file(Path(__file__)),
                 feature_names=COLUMNS, periods=PERIODS, prior_jst_days=7, training=train, calibration=calibration,
@@ -255,10 +332,15 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('private_output', type=Path)
     parser.add_argument('--repo', type=Path, default=Path.cwd())
+    parser.add_argument('--resume-fitted', type=Path)
+    parser.add_argument('--resume-file-sha256')
     args = parser.parse_args()
+    if bool(args.resume_fitted) != bool(args.resume_file_sha256):
+        parser.error('--resume-fitted and --resume-file-sha256 must be supplied together')
     signal.alarm(MAX_SECONDS)
     try:
-        report = run(args.repo, args.archive, args.private_output)
+        report = run(args.repo, args.archive, args.private_output,
+                     resume_path=args.resume_fitted, resume_sha=args.resume_file_sha256)
         write_private_json(args.private_output / 'aggregate.json', report)
     finally:
         signal.alarm(0)

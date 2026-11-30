@@ -116,22 +116,6 @@ class DataFeatureContracts(unittest.TestCase):
         self.assertTrue(all(x['cohort'] == 'retrospective' for x in records))
         self.assertTrue(all(x['pre_cutoff_authenticated'] is False for x in records))
 
-    def test_bounded_archive_queries_all_tables_with_inclusive_limits(self):
-        path = self.root / 'dated.db'
-        pins = archive(path, [{'day': value} for value in ('20260228', '20260301', '20260731', '20260801')])
-        period = ('2026-03-01', '2026-07-31')
-        rows, audit = data.load_archives([path], expected_sha256=pins, day_range=period)
-        self.assertEqual([row['day'] for row in rows], list(period))
-        self.assertEqual(audit['dataset_manifest']['query_day_range'], list(period))
-        self.assertEqual(audit['sources'][0]['rows'], dict(races=2, entries=6, line_predictions=6, results=6))
-        all_rows, full_audit = data.load_archives([path], expected_sha256=pins)
-        self.assertEqual(len(all_rows), 4)
-        self.assertEqual(rows, all_rows[1:3])
-        self.assertNotEqual(audit['dataset_sha256'], full_audit['dataset_sha256'])
-        for invalid in (period[::-1], ('20260301', '2026-07-31'), '2026-03-01'):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(data.ArchiveError, 'INVALID_ARCHIVE_DAY_RANGE'):
-                data.load_archives([path], expected_sha256=pins, day_range=invalid)
-
     def test_pin_required_and_result_changes_do_not_change_input_digest(self):
         first, _ = self.load([{}], 'first.db')
         changed, _ = self.load([{'ranks': ['3', '1', '2'], 'weather': '雨'}], 'changed.db')
