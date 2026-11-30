@@ -210,6 +210,10 @@ on:
         type: string
         description: Optional fixed result archive SHA for an owner-only probability audit in dt-r1-exact-settle
         required: false
+      dt_r1_probability_primary_only:
+        type: boolean
+        description: Audit exact primary replay separately from the cold comparison
+        default: false
   schedule:
     # Start/recover the bounded observer during 08:00-23:59 JST.
     # GitHub may delay starts; this is not a push or wall-clock latency SLA.
@@ -383,12 +387,16 @@ jobs:
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}
+          DT_R1_PROBABILITY_PRIMARY_ONLY: ${{ inputs.dt_r1_probability_primary_only || false }}
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
             [[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then
+            [[ "$RESULT_MODE" = dt-r1-exact-settle && -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]]
           fi
           if [ "$RESULT_MODE" = dt-r1-restore ]; then
             umask 077
@@ -512,6 +520,9 @@ jobs:
               if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
                 day_arg+=(--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"
                           --probability-audit-output "$root/safe/dt-r1-fixed-one-probability.sealed.json")
+                if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then
+                  day_arg+=(--probability-audit-primary-only)
+                fi
               fi
             fi
             if [[ "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
