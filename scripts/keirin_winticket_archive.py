@@ -314,8 +314,12 @@ def run_archive(approval_path, calendar_path, state_dir, first, last, *, limit_d
                 for day, record in witnesses.items() if first <= day <= last
                 and any(not cancelled and key not in record['links'] for key, cancelled in calendar[day].items())
             ]
-            if stale and min(stale)[0] <= before:
-                pending.insert(0, min(stale)[1])
+            due = [(stamp, day) for stamp, day in stale if stamp <= before]
+            if due:
+                if newest_first:
+                    pending = sorted({*pending, max(day for _, day in due)}, reverse=True)
+                else:
+                    pending.insert(0, min(due)[1])
         if retry_unresolved:
             pending.extend(day for day in days if day not in pending
                            and witnesses.get(day, {}).get('status') == 'DATE_UNRESOLVED')
@@ -427,28 +431,28 @@ def run_following_archive(approval_path, ledger, root, *, fetch, limit_days, lim
     from scripts.keirin_winticket_result import run_results
 
     now = now or datetime.now(timezone.utc)
-    today = now.astimezone(JST).date()
+    last_completed_day = now.astimezone(JST).date() - timedelta(days=1)
     allowed = load_source_approval(approval_path, continuous=False, analysis_only=True)
     if allowed.first is None or allowed.last is not None or allowed.race_ids is not None:
         raise ValueError('following replays need a separate rolling source approval')
-    if today < allowed.first:
+    if last_completed_day < allowed.first:
         return dict(status='WAITING_FOR_FOLLOWING_DATE', source_calls=0)
     state = root / FOLLOWING
     stop = source_stop_marker(state)
     if source_is_stopped(stop):
         return dict(status='SOURCE_REFUSED', source_calls=0)
     try:
-        calendar, coverage = following_calendar(ledger, allowed.first, today, now)
+        calendar, coverage = following_calendar(ledger, allowed.first, last_completed_day, now)
     except (FileNotFoundError, sqlite3.OperationalError, ValueError):
         return dict(status='WAITING_FOR_VERIFIED_MAC_CALENDAR', source_calls=0)
-    report = run_archive(approval_path, calendar, state, allowed.first, today,
-                         fetch=fetch, limit_days=limit_days, require_calendar_day=True,
+    report = run_archive(approval_path, calendar, state, allowed.first, last_completed_day,
+                         fetch=fetch, limit_days=limit_days, require_calendar_day=True, newest_first=True,
                          gap_retry_after=timedelta(hours=1), now=now)
     report['published_calendar_states'] = coverage
     if limit_results and report['status'] != 'SOURCE_REFUSED':
         report['settled_results'] = run_results(
             approval_path, state / 'replay-queue.jsonl', state / 'observed-results',
-            fetch=fetch, limit=limit_results, stop_marker=stop,
+            fetch=fetch, limit=limit_results, stop_marker=stop, newest_first=True,
         )
         if report['settled_results']['status'] == 'SOURCE_REFUSED':
             report['status'] = 'SOURCE_REFUSED'
@@ -523,6 +527,7 @@ def main():
             report['settled_results'] = run_results(
                 args.source_approval, args.state_dir / 'replay-queue.jsonl', result_dir,
                 fetch=fetch, limit=result_budget, retry_review=args.retry_result_review,
+                stop_marker=stop, newest_first=True,
             )
             if report['settled_results']['status'] == 'SOURCE_REFUSED':
                 report['status'] = 'SOURCE_REFUSED'

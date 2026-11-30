@@ -350,6 +350,65 @@ class ReplayAnalysisTest(unittest.TestCase):
         self.assertEqual([report['already_processed'] for report in reports], [0, 1, 2])
         self.assertTrue(all(call.kwargs['headless'] for call in observed.call_args_list))
 
+    def test_due_newer_archive_retry_precedes_older_unstarted_race(self):
+        self.approve()
+        newer = '20240102-73-01'
+        newer_url = URL.replace('/2/1', '/3/1')
+        rows = ((RACE, URL), (newer, newer_url))
+        (self.root / 'replay-queue.jsonl').write_text(''.join(json.dumps(dict(
+            race_id=race, race_detail_url=url, status='RESULT_URL_LINKED', calendar_race=True)) + '\n'
+            for race, url in rows))
+        approval = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+        output_dir = self.root / 'replay-analysis'
+        output_dir.mkdir(mode=0o700)
+        old = dict(schema=analysis.SCHEMA, race_id=newer, source_ref=newer_url,
+                   decision_sha256=approval.decision_sha256, status='REPLAY_UNAVAILABLE',
+                   source_media_saved=False, eligible_for_training=False,
+                   sampling_method=analysis.ARCHIVE_SAMPLING_METHOD,
+                   reason=sorted(analysis.RETRYABLE_PLAYBACK)[0],
+                   observed_at_utc='2024-01-03T00:00:00+00:00')
+        raw = json.dumps(old).encode()
+        (output_dir / (newer + '.json')).write_bytes(raw)
+        with patch.object(analysis, '_run_archive_clip', return_value={'status':'NEEDS_INDEPENDENT_REVIEW'}):
+            report = analysis.run_archive_queue(self.approval, self.root, limit=1)
+        self.assertEqual([row['race_id'] for row in report['races']], [newer])
+        self.assertEqual(report['retried'], 1)
+        archived = output_dir / 'attempts' / f'{newer}.{sha256(raw).hexdigest()}.json'
+        self.assertEqual(archived.read_bytes(), raw)
+
+    def test_archive_skips_current_day_and_waits_for_proven_historical_result(self):
+        from scripts.keirin_winticket_result import SCHEMA as RESULT_SCHEMA
+        self.approve()
+        second = '20240102-73-01'
+        rows = ((RACE, URL), (second, URL.replace('/2/1', '/3/1')))
+        (self.root / 'replay-queue.jsonl').write_text(''.join(json.dumps(dict(
+            race_id=race, race_detail_url=url, status='RESULT_URL_LINKED', calendar_race=True)) + '\n'
+            for race, url in rows))
+        today = datetime.fromisoformat('2024-01-02T23:30:00+09:00')
+        with patch.object(analysis, '_run_archive_clip', return_value={'status':'NEEDS_INDEPENDENT_REVIEW'}) as clip:
+            waiting = analysis.run_archive_queue(self.approval, self.root, require_settled_result=True, now=today)
+            self.assertEqual((waiting['attempted'], waiting['waiting_for_confirmed_result'],
+                              waiting['excluded_current_or_future']), (0, 1, 1))
+            clip.assert_not_called()
+            approval = source.load_source_approval(self.approval, continuous=False, analysis_only=True)
+            result_dir = self.root / 'observed-results'
+            result_dir.mkdir()
+            for race, url in rows:
+                (result_dir / (race + '.json')).write_text(json.dumps(dict(
+                    schema=RESULT_SCHEMA, race_id=race, source_url=url, decision_sha256=approval.decision_sha256,
+                    status='RESULT_OBSERVED')))
+            processed = analysis.run_archive_queue(self.approval, self.root, require_settled_result=True, now=today)
+        self.assertEqual([row['race_id'] for row in processed['races']], [RACE])
+
+    def test_following_consumes_both_attempt_slots_before_older_archive(self):
+        with patch.object(analysis, 'run_archive_queue',
+                          return_value={'status':'IN_PROGRESS', 'attempted':2}) as scan:
+            report = analysis.run_scheduled_queue(self.approval, self.root, following_approval=self.rights,
+                                                  limit=2, executable=None)
+        self.assertEqual(report['following']['attempted'], 2)
+        self.assertEqual(report['attempted'], 0)
+        scan.assert_called_once_with(self.rights, self.root / analysis.FOLLOWING, limit=2, executable=None)
+
     def test_archive_worker_refuses_links_other_than_confirmed_calendar_matches(self):
         self.approve()
         (self.root / 'replay-queue.jsonl').write_text(json.dumps({
@@ -532,7 +591,7 @@ class ReplayAnalysisTest(unittest.TestCase):
                                                   limit=2, executable=None)
         self.assertEqual(report['following']['attempted'],1)
         self.assertEqual([(call.args[1].name,call.kwargs['limit']) for call in inspect.call_args_list],
-                         [(analysis.FOLLOWING,1),(self.root.name,1)])
+                         [(analysis.FOLLOWING,2),(self.root.name,1)])
         self.assertEqual(analysis.source_stop_marker(self.root/analysis.FOLLOWING),
                          analysis.source_stop_marker(self.root))
         with patch.object(analysis, 'run_archive_queue', return_value={'status':'SOURCE_REFUSED','attempted':1}) as inspect:

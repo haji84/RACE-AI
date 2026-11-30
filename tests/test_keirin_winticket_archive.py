@@ -207,7 +207,7 @@ class WinticketArchiveTests(unittest.TestCase):
 
         result = archive.run_following_archive(
             self.approval, ledger, self.state, fetch=fetch, limit_days=1, limit_results=0,
-            now=datetime.fromisoformat('2024-01-01T23:55:00+09:00'),
+            now=datetime.fromisoformat('2024-01-02T00:05:00+09:00'),
         )
         self.assertEqual(result['published_calendar_states'], {'ended_cross_source': 1, 'scheduled': 1, 'cancelled': 1})
         queue = self.state / archive.FOLLOWING / 'replay-queue.jsonl'
@@ -221,7 +221,15 @@ class WinticketArchiveTests(unittest.TestCase):
             self.approval, ledger, self.state, fetch=fetch, limit_days=1, limit_results=0,
             now=datetime.fromisoformat('2024-01-02T12:00:00+09:00'),
         )
+        self.assertEqual(calls, [archive.board_url(DAY)])
+        self.assertEqual(result['last'], DAY.isoformat())
+        self.assertEqual([row['race_id'] for row in read_rows(queue)], ['20240101-73-01', '20240101-73-02'])
+        result = archive.run_following_archive(
+            self.approval, ledger, self.state, fetch=fetch, limit_days=1, limit_results=0,
+            now=datetime.fromisoformat('2024-01-03T00:05:00+09:00'),
+        )
         self.assertEqual(calls, [archive.board_url(DAY), archive.board_url(NEXT)])
+        self.assertEqual(result['last'], NEXT.isoformat())
         self.assertEqual([row['race_id'] for row in read_rows(queue)],
                          ['20240101-73-01', '20240101-73-02', '20240102-73-01'])
         marker = archive.source_stop_marker(self.state)

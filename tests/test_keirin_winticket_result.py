@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from scripts.keirin_capture_public_two_sources import SourceCaptureError
-from scripts.keirin_winticket_result import parse_result, run_results
+from scripts.keirin_winticket_result import SCHEMA, parse_result, run_results
+from scripts.keirin_video_sources import load_source_approval
 
 
 RACE = '20240101-24-01'
@@ -91,6 +92,30 @@ class WinticketResultStopTest(TestCase):
                         'status': 'RESULT_URL_LINKED', 'calendar_race': True}) + '\n'
             for race, url in ((RACE, URL), (RACE[:-1] + '2', URL[:-1] + '2'))
         ))
+
+    def test_newest_result_first_does_not_bypass_saved_older_refusal(self):
+        config = json.loads(self.approval.read_bytes())
+        self.approval.write_text(json.dumps(dict(config, last_race_date='2024-01-02')))
+        later, later_url = '20240102-24-01', URL.replace('/1/1', '/2/1')
+        with self.queue.open('a') as out:
+            out.write(json.dumps(dict(race_id=later, race_detail_url=later_url,
+                                      status='RESULT_URL_LINKED', calendar_race=True)) + '\n')
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return detail().decode().replace('2024年1月1日', '2024年1月2日').encode()
+
+        first = run_results(self.approval, self.queue, self.state, fetch=fetch, limit=1, newest_first=True)
+        self.assertEqual(calls, [later_url])
+        self.assertEqual(first['RESULT_OBSERVED'], 1)
+        approved = load_source_approval(self.approval, continuous=False, analysis_only=True)
+        old = self.state / (RACE + '.json')
+        old.write_text(json.dumps(dict(schema=SCHEMA, race_id=RACE, source_url=URL,
+                                       decision_sha256=approved.decision_sha256, status='SOURCE_REFUSED')))
+        refused = run_results(self.approval, self.queue, self.state, fetch=fetch, limit=2, newest_first=True)
+        self.assertEqual((refused['status'], refused['attempted']), ('SOURCE_REFUSED', 0))
+        self.assertEqual(calls, [later_url])
 
     def test_shared_stop_during_pause_preserves_completed_result(self):
         calls = []

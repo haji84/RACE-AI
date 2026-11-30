@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from race_ai.keirin_note_view import _private_root
 from scripts import keirin_video_sources as source
-from scripts.keirin_winticket_archive import FOLLOWING, REFUSALS, publish_source_stop, source_is_stopped, source_stop_marker
+from scripts.keirin_winticket_archive import FOLLOWING, JST, REFUSALS, publish_source_stop, source_is_stopped, source_stop_marker
 
 
 SCHEMA = 'KEIRIN_REPLAY_NUMERIC_REVIEW_V1'
@@ -373,7 +373,7 @@ def _run_archive_clip(approval_path, approval, race, link, output, *, executable
 
 
 def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
-              headless=False, stop_marker=None, archive_queue=False):
+              headless=False, stop_marker=None, archive_queue=False, settled_results=None, now=None):
     """Advance an existing dated race queue with private, resumable receipts."""
     if type(limit) is not int or limit < 1:
         raise ValueError('a positive replay attempt limit is required')
@@ -381,6 +381,8 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
     _private_root(output_dir)
     approval = source.load_source_approval(approval_path, continuous=False, analysis_only=True)
     entries = {}
+    excluded_current_day = 0
+    today = (now or datetime.now(timezone.utc)).astimezone(JST).strftime('%Y%m%d')
     with Path(queue).open(encoding='utf-8') as lines:
         for line in lines:
             if line.strip():
@@ -389,6 +391,9 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
                     raise ValueError('replay queue entry has no verified archive link')
                 race, url = row['race_id'], row['race_detail_url']
                 _, link = _approved_replay(approval, race, url)
+                if archive_queue and race[:8] >= today:
+                    excluded_current_day += 1
+                    continue
                 if entries.setdefault(race, link) != link:
                     raise ValueError('one queue race has conflicting replay URLs')
     ordered = sorted(entries.items())
@@ -398,10 +403,15 @@ def run_queue(approval_path, queue, output_dir, *, limit=1, executable=None,
     lock_fd = os.open(output_dir / '.replay-analysis.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _advance_queue(approval_path, approval, ordered, output_dir, limit, executable, headless, stop_marker)
+        report = _advance_queue(approval_path, approval, ordered, output_dir, limit, executable,
+                                headless, stop_marker, settled_results=settled_results)
+    if excluded_current_day:
+        report['excluded_current_or_future'] = excluded_current_day
+    return report
 
 
-def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker):
+def _advance_queue(approval_path, approval, entries, output_dir, limit, executable, headless, stop_marker,
+                   *, settled_results=None):
     report = dict(queued=len(entries), attempted=0, analyzed=0, unavailable=0, source_refused=0,
                   already_processed=0, retried=0, status='IN_PROGRESS', races=[])
     pending, retries = [], []
@@ -436,6 +446,12 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
             else:
                 report['held_unavailable'] = report.get('held_unavailable', 0) + 1
         report['already_processed'] += 1
+        if previous['status'] == 'NEEDS_INDEPENDENT_REVIEW' and previous.get('samples'):
+            newest_review = report.get('latest_numeric_review_date')
+            if newest_review is None or race[:8] >= newest_review:
+                report['latest_numeric_review_date'] = race[:8]
+                report['latest_numeric_review_candidates'] = (
+                    report.get('latest_numeric_review_candidates', 0) + 1 if newest_review == race[:8] else 1)
         if previous['status'] == 'SOURCE_REFUSED':
             if stop_marker is not None and previous.get('reason') == 'protected player':
                 report['held_unavailable'] = report.get('held_unavailable', 0) + 1
@@ -444,9 +460,24 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
     if report['source_refused']:
         report['status'] = 'SOURCE_REFUSED'
     else:
-        work = pending + retries
-        if pending and retries and limit > 1:
-            work = pending[:limit - 1] + retries[:1]
+        if settled_results is not None:
+            from scripts.keirin_winticket_result import _status as result_status
+
+            held = 0
+            for partition in (pending, retries):
+                proven = []
+                for race, link, output, old in partition:
+                    receipt = settled_results / (race + '.json')
+                    if (receipt.exists() or receipt.is_symlink()) and result_status(
+                            receipt, race, link, approval) == 'RESULT_OBSERVED':
+                        proven.append((race, link, output, old))
+                    else:
+                        held += 1
+                partition[:] = proven
+            if held:
+                report['waiting_for_confirmed_result'] = held
+        # Keep fresh attempts ahead of retries within the same date.
+        work = sorted(pending + retries, key=lambda entry: entry[0][:8], reverse=True)
         for race, link, output, previous_bytes in work[:limit]:
             if stop_marker is not None and source_is_stopped(stop_marker):
                 report['status'] = 'SOURCE_REFUSED'
@@ -485,6 +516,8 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
     elif not report['remaining'] and report['status'] != 'SOURCE_REFUSED':
         if report.get('retry_cooldown'):
             report['status'] = 'WAITING_FOR_REPLAY_RETRY'
+        elif report.get('waiting_for_confirmed_result'):
+            report['status'] = 'WAITING_FOR_CONFIRMED_RESULTS'
         elif report.get('held_unavailable') or report['unavailable']:
             report['status'] = 'QUEUE_REVIEW_REQUIRED'
         else:
@@ -492,7 +525,8 @@ def _advance_queue(approval_path, approval, entries, output_dir, limit, executab
     return report
 
 
-def run_archive_queue(approval_path, state, *, limit=1, executable=None, headless=True):
+def run_archive_queue(approval_path, state, *, limit=1, executable=None, headless=True,
+                      require_settled_result=False, now=None):
     """Use the existing producer's atomically published dated links."""
     if type(limit) is not int or limit < 1:
         raise ValueError('a positive replay attempt limit is required')
@@ -506,21 +540,25 @@ def run_archive_queue(approval_path, state, *, limit=1, executable=None, headles
     if not queue.exists():
         return dict(status='WAITING_FOR_REPLAY_LINKS', attempted=0)
     return run_queue(approval_path, queue, state / 'replay-analysis', limit=limit,
-                     executable=executable, headless=headless, stop_marker=marker, archive_queue=True)
+                     executable=executable, headless=headless, stop_marker=marker, archive_queue=True,
+                     settled_results=state / 'observed-results' if require_settled_result else None, now=now)
 
 
 def run_scheduled_queue(approval, state, *, following_approval, limit, executable):
     if following_approval is None:
-        return run_archive_queue(approval, state, limit=limit, executable=executable)
+        return run_archive_queue(approval, state, limit=limit, executable=executable, require_settled_result=True)
     try:
-        new = run_archive_queue(following_approval, state / FOLLOWING, limit=1, executable=executable)
+        # Exhaust the newer eligible dates before spending recording-free attempts on older dates.
+        new = run_archive_queue(following_approval, state / FOLLOWING, limit=limit, executable=executable)
         remaining = limit - new['attempted']
     except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
         new = dict(status='FOLLOWING_REPLAY_ERROR', attempted=0, error_type=type(error).__name__)
         remaining = limit - 1
     if new['status'] == 'SOURCE_REFUSED' or source_is_stopped(source_stop_marker(state)):
         return dict(status='SOURCE_REFUSED', attempted=0, following=new)
-    old = run_archive_queue(approval, state, limit=remaining, executable=executable)
+    if not remaining:
+        return dict(status=new['status'], attempted=0, following=new)
+    old = run_archive_queue(approval, state, limit=remaining, executable=executable, require_settled_result=True)
     return dict(old, following=new)
 
 

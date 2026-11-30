@@ -117,7 +117,8 @@ def _status(receipt, race, url, approval):
     return row['status']
 
 
-def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry_review=False, stop_marker=None):
+def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry_review=False,
+                stop_marker=None, newest_first=False):
     """Advance the date-linked results queue while keeping source evidence private."""
     if type(limit) is not int or limit < 1:
         raise ValueError('a positive result attempt limit is required')
@@ -135,13 +136,22 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
                 raise ValueError('conflicting result URLs for the same race')
 
     stats = Counter()
-    stop = stop_marker if stop_marker is not None else state / 'source-stop.json'
+    legacy_stop = state / 'source-stop.json'
+    stop = stop_marker if stop_marker is not None else legacy_stop
+
+    def stopped():
+        return source_is_stopped(stop) or (stop != legacy_stop and source_is_stopped(legacy_stop))
+
     lock_fd = os.open(state / '.results.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if source_is_stopped(stop):
+        if stopped():
             return dict(queued=len(races), attempted=0, status='SOURCE_REFUSED')
-        for race, url in sorted(races.items()):
+        ordered = sorted(races.items())
+        if newest_first:
+            ordered.sort(key=lambda entry: entry[0][:8], reverse=True)
+        pending = []
+        for race, url in ordered:
             path = state / (race + '.json')
             if path.exists() or path.is_symlink():
                 status = _status(path, race, url, approval)
@@ -150,11 +160,13 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
                 if status != 'RESULT_NEEDS_REVIEW' or not retry_review:
                     stats[status] += 1
                     continue
+            pending.append((race, url, path))
+        for race, url, path in pending:
             if stats['attempted'] >= limit:
                 break
             if stats['attempted']:
                 pause(1)
-            if source_is_stopped(stop):
+            if stopped():
                 break
             stats['attempted'] += 1
             row = dict(schema=SCHEMA, race_id=race, source_url=url, decision_sha256=approval.decision_sha256,
@@ -186,5 +198,5 @@ def run_results(approval_path, queue, state, *, fetch, limit, pause=sleep, retry
             stats[row['status']] += 1
             if row['status'] == 'SOURCE_REFUSED':
                 break
-    return dict(queued=len(races), status='SOURCE_REFUSED' if source_is_stopped(stop) else 'RESULT_QUEUE_CHECKED',
+    return dict(queued=len(races), status='SOURCE_REFUSED' if stopped() else 'RESULT_QUEUE_CHECKED',
                 **stats)
