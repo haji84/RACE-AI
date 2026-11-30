@@ -219,15 +219,7 @@ def parse_netkeirin(*,raw,source_url,race_id,captured_at):
     return [found[n] for n in sorted(found)]
 
 
-def _scoped_kdreams(soup,*,race_id,starter_cars,competition_hint=None):
-    """Use the selected race header and actual displayed line separators."""
-    headers=soup.select("div.racecard_header")
-    need(len(headers)==1,"KDREAMS_RACE_HEADER_AMBIGUOUS")
-    header=headers[0]
-    titles=header.select("h2.title > span.status")
-    need(len(titles)==1,"KDREAMS_RACE_CLASS_NOT_IN_SOURCE")
-    title=normalize("NFKC",titles[0].get_text(" ",strip=True))
-    need(1<=len(title)<=160,"KDREAMS_RACE_CLASS_NOT_IN_SOURCE")
+def _kdreams_header_cutoff(header,race_id):
     cutoffs=[]
     for dt in header.select("dl.time > dt"):
         label=normalize("NFKC",dt.get_text("",strip=True))
@@ -241,7 +233,19 @@ def _scoped_kdreams(soup,*,race_id,starter_cars,competition_hint=None):
          "KDREAMS_PUBLISHED_CUTOFF_CLOCK_MISSING")
     hour,minute=map(int,cutoffs[0].split(":"))
     need(0<=hour<=23 and 0<=minute<=59,"KDREAMS_CUTOFF_TIME_INVALID")
-    cutoff=f"{race_id[:4]}-{race_id[4:6]}-{race_id[6:8]}T{hour:02d}:{minute:02d}:00+09:00"
+    return f"{race_id[:4]}-{race_id[4:6]}-{race_id[6:8]}T{hour:02d}:{minute:02d}:00+09:00"
+
+
+def _scoped_kdreams(soup,*,race_id,starter_cars,competition_hint=None):
+    """Use the selected race header and actual displayed line separators."""
+    headers=soup.select("div.racecard_header")
+    need(len(headers)==1,"KDREAMS_RACE_HEADER_AMBIGUOUS")
+    header=headers[0]
+    titles=header.select("h2.title > span.status")
+    need(len(titles)==1,"KDREAMS_RACE_CLASS_NOT_IN_SOURCE")
+    title=normalize("NFKC",titles[0].get_text(" ",strip=True))
+    need(1<=len(title)<=160,"KDREAMS_RACE_CLASS_NOT_IN_SOURCE")
+    cutoff=_kdreams_header_cutoff(header,race_id)
     girls="ガールズ" in title or "L級" in title or competition_hint=="GIRLS"
     if girls:
         # Displayed positions are not permanent cooperative lines in L-class.

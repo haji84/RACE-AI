@@ -1,9 +1,12 @@
 import copy
+from hashlib import sha256
 from math import fsum
 from pathlib import Path
 import unittest
 
-from .public_card_replay import PublicCardReplay
+from tests.test_keirin_result_unread_racecard import KDREAMS_URL, RACE_ID, kdreams_card
+
+from .public_card_replay import PublicCardReplay, card_from_kdreams
 from .public_shortlists import COVERAGE_TARGET, MAX_POINTS, MODEL_SHA
 
 
@@ -79,6 +82,74 @@ class TestPublicCardReplay(unittest.TestCase):
             source['riders'][0][key] = value
             with self.subTest(rider_key=key), self.assertRaises(ValueError):
                 self.replay.predict(source, calculated_at=CALCULATED_AT)
+
+
+KDREAMS_CUTOFF = '2030-01-15T20:15:00+09:00'
+KDREAMS_CAPTURED = '2030-01-15T16:00:00+09:00'
+KDREAMS_REPLAYED = '2030-01-15T21:00:00+09:00'
+
+
+def source_page(**kwargs):
+    later_fields = ('S', 'B', '逃', '捲', '差', 'マ', '1着', '2着', '3着', '着外', '勝率', '2連対率', '3連対率')
+    time = '<dl class="time"><dt>発走予定</dt><dd>20:20</dd><dt>投票締切</dt><dd>20:15</dd></dl>'
+    base = kdreams_card(**kwargs).replace(('<th>例</th>' * 13).encode(),
+        ''.join(f'<th>{field}</th>' for field in later_fields).encode()).replace(
+            b'</h2></div></div>', f'</h2>{time}</div></div>'.encode(), 1)
+    statistics = (4, 16, 2, 3, 4, 5, 6, 7, 8, 9, 20, 40, 70)
+    return base.replace(b'<td>99</td>' * 13,
+                        ''.join(f'<td>{value}</td>' for value in statistics).encode())
+
+
+def receipt(raw):
+    return dict(url=KDREAMS_URL, bytes_sha256=sha256(raw).hexdigest(), bytes=len(raw),
+                status=200, captured_at=KDREAMS_CAPTURED)
+
+
+class TestKdreamsCardReplay(unittest.TestCase):
+    def test_only_scoped_card_fields_are_carried_forward(self):
+        raw = source_page()
+        projected = card_from_kdreams(RACE_ID, raw, receipt(raw), cutoff_hint=KDREAMS_CUTOFF)
+        self.assertEqual(projected['published_cutoff_at'], KDREAMS_CUTOFF)
+        self.assertEqual(projected['round_stage'], 'PRELIMINARY')
+        self.assertEqual(projected['line_groups'], [[1, 2], [3, 4, 5]])
+        self.assertEqual(projected['riders'][0], dict(car=1, rider_class='A2', points=90.25,
+            style='NIGE', b_count=16, gear_ratio=3.92, win_rate=.20, top2_rate=.40, top3_rate=.70))
+        self.assertIsNone(projected['competition'])
+
+    def test_confirmed_result_widgets_do_not_change_distribution(self):
+        replay = PublicCardReplay(REPO)
+        raws = [source_page(), source_page(misleading_dom='<div>確定着順と払戻 5-4-3 45000円</div>')]
+        forecasts = [replay.predict(card_from_kdreams(RACE_ID, raw, receipt(raw)),
+                                    calculated_at=KDREAMS_REPLAYED) for raw in raws]
+        self.assertNotEqual(forecasts[0]['evidence']['source_sha256'], forecasts[1]['evidence']['source_sha256'])
+        for key in ('trifectas', 'exactas'):
+            self.assertEqual(forecasts[0]['forecast'][key], forecasts[1]['forecast'][key])
+        self.assertEqual(forecasts[0]['selection']['tickets'], forecasts[1]['selection']['tickets'])
+        self.assertEqual(forecasts[1]['forecast']['cohort'], 'retrospective')
+
+    def test_contested_line_and_missing_history_do_not_prevent_a_forecast(self):
+        raw = source_page(formation=(1, 'bracket_open', 2, 3, 'bracket_close', 'space', 4, 5))
+        projection = card_from_kdreams(RACE_ID, raw, receipt(raw))
+        self.assertEqual(projection['line_status'], 'CONTESTED')
+        self.assertNotIn('line_groups', projection)
+        result = PublicCardReplay(REPO).predict(projection, calculated_at=KDREAMS_REPLAYED)
+        self.assertEqual(result['evidence']['line_status'], 'CONTESTED')
+        self.assertEqual(result['evidence']['registered_riders'], 0)
+        self.assertEqual(result['evidence']['history_races'], 0)
+        self.assertIn(len(result['selection']['tickets']), range(1, MAX_POINTS + 1))
+
+    def test_result_free_card_rejects_fractional_back_count(self):
+        raw = source_page().replace(b'<td>16</td><td>2</td>', b'<td>16.5</td><td>2</td>', 1)
+        with self.assertRaisesRegex(ValueError, 'PUBLISHED_H_B_NOT_INTEGER'):
+            card_from_kdreams(RACE_ID, raw, receipt(raw))
+
+    def test_source_receipts_and_clock_are_checked(self):
+        raw = source_page()
+        for changes, hint in [({'bytes_sha256': '0' * 64}, None), ({'status': 302}, None),
+                              ({'captured_at': KDREAMS_CUTOFF}, None), ({}, '2030-01-15T20:16:00+09:00'),
+                              ({'url': KDREAMS_URL.replace('0003/', '0004/')}, None)]:
+            with self.subTest(changes=changes, hint=hint), self.assertRaises(ValueError):
+                card_from_kdreams(RACE_ID, raw, {**receipt(raw), **changes}, cutoff_hint=hint)
 
 
 if __name__ == '__main__':
