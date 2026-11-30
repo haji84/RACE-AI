@@ -207,29 +207,73 @@
     return races;
   }
 
-  function resultReceipt(day, roster, packet, results) {
+  function publishedDeadHeats(packet, day) {
+    if (!hasFields(packet, ["schema", "date", "checked_at", "races"]) ||
+        packet.schema !== "KEIRIN_PUBLISHED_DEAD_HEATS_V1" || packet.date !== day ||
+        !Array.isArray(packet.races) || packet.races.length > 300) return null;
+    const checked = instant(packet.checked_at);
+    if (checked === null) return null;
+    const prefix = day.replaceAll("-", ""), seen = new Set(), rows = new Map();
+    const validPayout = yen => Number.isSafeInteger(yen) && yen >= 100 && yen <= 1e9;
+    for (const row of packet.races) {
+      if (!hasFields(row, ["race_id", "observed_at", "published_cutoff_at", "starter_cars", "winning_2t",
+          "payout_2t_100yen", "winning_trifectas", "sources"]) || !validRaceId(row.race_id, prefix, seen) ||
+          !validCars(row.starter_cars, 4) || !validPayout(row.payout_2t_100yen) ||
+          !Array.isArray(row.winning_2t) || row.winning_2t.length !== 2 ||
+          !Array.isArray(row.winning_trifectas) || row.winning_trifectas.length !== 2) return null;
+      if (!row.winning_trifectas.every(winner => hasFields(winner, ["cars", "payout_100yen"]) &&
+          validPayout(winner.payout_100yen))) return null;
+      const winners = row.winning_trifectas.map(winner => winner.cars);
+      if (!validTickets(winners, 2) || !winners.every(winner => row.winning_2t.every((car, i) => car === winner[i]) &&
+          winner.every(car => row.starter_cars.includes(car)))) return null;
+      const observed = instant(row.observed_at), cutoff = instant(row.published_cutoff_at);
+      if (observed === null || cutoff === null || observed > checked || observed <= cutoff ||
+          !Array.isArray(row.sources) || row.sources.length !== 2 ||
+          !row.sources.every(source => {
+            if (!hasFields(source, ["source_id", "url", "checked_at", "source_sha256"]) ||
+                !/^[a-f0-9]{64}$/.test(source.source_sha256) || instant(source.checked_at) <= cutoff) return false;
+            const { source_id, url, checked_at } = source;
+            return boundResultSource({ source_id, url, checked_at }, row.race_id, observed);
+          }) || row.sources[0].source_id === row.sources[1].source_id ||
+          !row.sources.some(source => instant(source.checked_at) === observed)) return null;
+      rows.set(row.race_id, row);
+    }
+    return { checkedAt: packet.checked_at, rows };
+  }
+
+  function resultReceipt(day, roster, packet, results, deadHeatPacket) {
     if (!packet || !results || !hasFields(roster, ["schema", "date", "generated_at", "forecast_asset_sha256", "races"]) ||
         roster.schema !== "KEIRIN_PUBLIC_RESULT_ROSTER_V1" || roster.date !== day ||
         instant(roster.generated_at) === null || !/^[a-f0-9]{64}$/.test(roster.forecast_asset_sha256) ||
         !Array.isArray(roster.races) || roster.races.length > 300) return null;
-    const outcomes = new Map(), seen = new Set(), prefix = day.replaceAll("-", "");
+    const outcomes = new Map(), deadHeats = new Map(), seen = new Set(), prefix = day.replaceAll("-", "");
+    const specialResults = publishedDeadHeats(deadHeatPacket, day);
     for (const row of roster.races) {
       if (!validRaceId(row?.race_id, prefix, seen)) return null;
       const entry = results.get(row.race_id), cutoff = instant(row.published_cutoff_at);
       if (!entry || row.date !== day || cutoff === null || jstToday(new Date(row.published_cutoff_at)) !== day) continue;
+      const cars = Array.isArray(row.observed_riders) ? row.observed_riders.map(rider => rider?.number).sort((a, b) => a - b) : [];
       if (entry.state !== "matched") {
         outcomes.set(row.race_id, entry);
+        const special = entry.state === "held" && entry.reason === "special_result" && specialResults?.rows.get(row.race_id);
+        if (special && instant(special.published_cutoff_at) === cutoff && validCars(cars, 4) &&
+            special.starter_cars.length === cars.length && special.starter_cars.every((car, i) => car === cars[i])) {
+          const kd = special.sources.find(source => source.source_id === "kdreams");
+          if (kd.url === row.source_url || kd.url === row.source_url + "?pageType=result") {
+            deadHeats.set(row.race_id, { ...special, cars: new Set(cars) });
+          }
+        }
         continue;
       }
       const result = entry.comparison;
-      const cars = Array.isArray(row.observed_riders) ? row.observed_riders.map(rider => rider?.number).sort((a, b) => a - b) : [];
       const kd = result.sources.find(source => source.source_id === "kdreams");
       if (!validCars(cars, 3) || !result.winning_3t.every(car => cars.includes(car)) ||
           (kd.url !== row.source_url && kd.url !== row.source_url + "?pageType=result") ||
           result.sources.some(source => instant(source.checked_at) < cutoff)) continue;
       outcomes.set(row.race_id, { ...result, cutoff, cars: new Set(cars) });
     }
-    return { checkedAt: packet.checked_at, outcomes };
+    return { checkedAt: packet.checked_at, outcomes, deadHeats, deadHeatCheckedAt: specialResults?.checkedAt,
+      deadHeatPacket: specialResults ? deadHeatPacket : null };
   }
 
   const confidenceBands = [[.90, "VERY_HIGH", "激アツ🔥"], [.80, "HIGH", "高"], [.60, "MEDIUM", "中"], [0, "LOW", "低"]];
@@ -386,37 +430,43 @@
   }
 
   function dtMatch(forecast, comparison, registered) {
-    const { winning_3t: winner, observed_at: observed, sources } = comparison;
+    const { winning_3t: winner, winning_trifectas: deadHeat, observed_at: observed, sources } = comparison;
+    const winners = deadHeat ? deadHeat.map(ticket => ticket.cars) : [winner];
     const cutoff = instant(forecast.cutoff_at);
+    const tooEarly = at => deadHeat ? instant(at) <= cutoff : instant(at) < cutoff;
     if ((registered !== undefined && (registered?.size !== forecast.starter_cars.length ||
         !forecast.starter_cars.every(car => registered.has(car)))) ||
-        !winner.every(car => forecast.starter_cars.includes(car)) ||
-        sources.some(source => instant(source.checked_at) < cutoff) || instant(observed) < cutoff) return null;
-    return forecast.tickets.some(ticket => ticket.every((car, i) => car === winner[i]));
+        !winners.every(order => order.every(car => forecast.starter_cars.includes(car))) ||
+        sources.some(source => tooEarly(source.checked_at)) || tooEarly(observed)) return null;
+    return forecast.tickets.some(ticket => winners.some(order => ticket.every((car, i) => car === order[i])));
   }
 
   function dtResult(forecast, results, receipt) {
     const result = results?.get(forecast.race_id);
-    const label = element("p", "keirin-public-clocks");
-    if (!results) label.textContent = "公開結果を確認できません";
-    else if (!result || result.reason === "result_unpublished") label.textContent = "結果待ち";
-    else if (result.reason === "source_unavailable") label.textContent = "結果の取得待ち";
-    else if (result.reason === "special_result") label.textContent = "中止・返還・同着の確認待ち";
-    else if (result.reason === "source_disagreement") label.textContent = "出典間の相違を確認中";
-    else {
-      const registered = receipt ? receipt.outcomes.get(forecast.race_id)?.cars ?? null : undefined;
-      const matched = dtMatch(forecast, result.comparison, registered);
+    const special = receipt?.deadHeats.get(forecast.race_id);
+    const comparison = special ?? result?.comparison;
+    const label = element("p", "keirin-public-clocks keirin-public-dt-result");
+    if (comparison) {
+      const registered = special?.cars ?? (receipt ? receipt.outcomes.get(forecast.race_id)?.cars ?? null : undefined);
+      const matched = dtMatch(forecast, comparison, registered);
       if (matched === null) {
         label.textContent = "着順の照合を保留中";
       } else {
-        label.append("公開結果（2媒体一致） " + result.comparison.winning_3t.join("–") + " · ",
+        const outcome = special ? "公開結果（2媒体一致・3着同着） " +
+          special.winning_trifectas.map(ticket => ticket.cars.join("–")).join(" / ") :
+          "公開結果（2媒体一致） " + comparison.winning_3t.join("–");
+        label.append(outcome + " · ",
           element("strong", "", matched ? "一致" : "不一致"));
       }
-    }
+    } else if (!results) label.textContent = "公開結果を確認できません";
+    else if (result?.reason === "source_unavailable") label.textContent = "結果の取得待ち";
+    else if (result?.reason === "special_result") label.textContent = "中止・返還・同着の確認待ち";
+    else if (result?.reason === "source_disagreement") label.textContent = "出典間の相違を確認中";
+    else label.textContent = "結果待ち";
     return label;
   }
 
-  function dtCard(row, day, results, receipt) {
+  function dtCard(row, day) {
     const group = element("section", "keirin-public-model keirin-public-dt-r1");
     const header = element("div", "keirin-public-race-head");
     header.append(element("h3", "", "DT-R1"), element("span", "keirin-public-badge", row.timing));
@@ -424,11 +474,11 @@
     dates.append("締切 ", clock(row.cutoff_at, day, false), "　選定 ", clock(row.selected_at, day),
       "　掲載 ", clock(row.published_at, day));
     group.append(header, dates, element("p", "keirin-public-clocks", row.tickets.length + "点"),
-      rankedTickets("DT-R1", row.tickets), dtResult(row, results, receipt));
+      rankedTickets("DT-R1", row.tickets), element("p", "keirin-public-clocks keirin-public-dt-result"));
     return group;
   }
 
-  function raceCard(row, day, ratings, replayRatings, dtRow, results, receipt) {
+  function raceCard(row, day, ratings, replayRatings, dtRow) {
     const venueCode = row.race_id.slice(8, 10);
     const name = (venues[venueCode] || "開催コード " + venueCode) + " " + Number(row.race_id.slice(-2)) + "R";
     const card = element("article", "keirin-public-race");
@@ -464,11 +514,11 @@
       }
       card.append(arms);
     }
-    if (dtRow) card.append(dtCard(dtRow, day, results, receipt));
+    if (dtRow) card.append(dtCard(dtRow, day));
     return card;
   }
 
-  function renderResults(view, receipt) {
+  function renderResults(view, receipt, results) {
     const outcomes = receipt?.outcomes || new Map();
     const groups = { saved: "締切前保存", reference: "締切前の参考", research: "出走表の参考" };
     const counts = new Map();
@@ -478,11 +528,16 @@
       const card = races.children[index], result = outcomes.get(row.race_id);
       const note = card.querySelector(".keirin-public-result");
       const winner = result?.winning_3t;
-      if (winner) {
+      const special = receipt?.deadHeats.get(row.race_id);
+      const comparison = winner ? result : special;
+      if (comparison) {
         matched++;
-        note.replaceChildren("三連単 " + winner.join("–") + " · " + yen(result.payouts_100yen["3t"]),
-          "　2車単 " + result.winning_2t.join("–") + " · " + yen(result.payouts_100yen["2t"]), "　");
-        for (const source of result.sources) {
+        const trifecta = special ? "三連単（3着同着） " + special.winning_trifectas.map(ticket =>
+          ticket.cars.join("–") + " · " + yen(ticket.payout_100yen)).join(" / ") :
+          "三連単 " + winner.join("–") + " · " + yen(result.payouts_100yen["3t"]);
+        const exactaPayout = special ? special.payout_2t_100yen : result.payouts_100yen["2t"];
+        note.replaceChildren(trifecta, "　2車単 " + comparison.winning_2t.join("–") + " · " + yen(exactaPayout), "　");
+        for (const source of comparison.sources) {
           const link = element("a", "", source.source_id === "kdreams" ? "Kドリームス" : "netkeirin");
           link.href = source.url;
           link.target = "_blank";
@@ -519,7 +574,8 @@
         counts.set(key, total);
       }
       const dt = view.dtRows.get(row.race_id);
-      const dtHit = winner && dt ? dtMatch(dt, result, result.cars) : null;
+      if (dt) card.querySelector(".keirin-public-dt-result").replaceWith(dtResult(dt, results, receipt));
+      const dtHit = comparison && dt ? dtMatch(dt, comparison, comparison.cars) : null;
       if (dtHit !== null) {
         dtScored++;
         if (dtHit) dtHits++;
@@ -531,7 +587,9 @@
     if (matched || held) display.append(" · 2媒体一致 " + matched + "件" + (held ? " · 確認中 " + held + "件" : ""));
     if (receipt) {
       const checked = element("p", "keirin-public-clocks");
-      checked.append("結果の最終確認 ", clock(receipt.checkedAt), " JST");
+      const latest = receipt.deadHeats.size && instant(receipt.deadHeatCheckedAt) > instant(receipt.checkedAt) ?
+        receipt.deadHeatCheckedAt : receipt.checkedAt;
+      checked.append("結果の最終確認 ", clock(latest), " JST");
       display.append(checked);
     }
     const stats = element("div", "");
@@ -555,7 +613,7 @@
     const references = publicCandidates(referencePacket, day, false);
     const research = publicCandidates(researchPacket, day, true);
     const ratings = confidenceRows(confidencePacket, day);
-    const [roster, resultPacket] = resultPackets;
+    const [roster, resultPacket, deadHeatPacket] = resultPackets;
     const results = publishedResultRows(resultPacket, day);
     const ordered = (snapshot?.races ?? []).map(row => {
       if (row.status === "saved") return row;
@@ -595,10 +653,11 @@
     const visible = [...cardRows.values()];
     const sortClock = row => Date.parse(row.cutoff_at ?? dtRows.get(row.race_id)?.cutoff_at) || Infinity;
     visible.sort((a, b) => sortClock(a) - sortClock(b) || a.race_id.localeCompare(b.race_id));
-    const receipt = resultReceipt(day, roster, resultPacket, results);
-    races.replaceChildren(...visible.map(row => raceCard(row, day, ratings, replay, dtRows.get(row.race_id), results, receipt)));
-    activeDay = { day, ordered: visible, dtRows, checkedAt: receipt?.checkedAt, referenceStarters: meeting.packet };
-    renderResults(activeDay, receipt);
+    const receipt = resultReceipt(day, roster, resultPacket, results, deadHeatPacket);
+    races.replaceChildren(...visible.map(row => raceCard(row, day, ratings, replay, dtRows.get(row.race_id))));
+    activeDay = { day, ordered: visible, dtRows, checkedAt: receipt?.checkedAt, referenceStarters: meeting.packet,
+      deadHeatCheckedAt: receipt?.deadHeatCheckedAt, deadHeatPacket: receipt?.deadHeatPacket };
+    renderResults(activeDay, receipt, results);
   }
 
   async function fetchDay(lane, day, request, source = base, digest = null) {
@@ -616,8 +675,13 @@
     return response.json().catch(() => null);
   }
 
-  function fetchResults(day, request) {
-    return Promise.all(["rosters", "results"].map(lane => fetchDay(lane, day, request, resultsBase).catch(() => null)));
+  async function fetchResults(day, request) {
+    const data = await Promise.all(["rosters", "results"].map(lane => fetchDay(lane, day, request, resultsBase).catch(() => null)));
+    const rows = data[1]?.races;
+    if (Array.isArray(rows) && rows.some(row => row?.state === "held")) {
+      data.push(await fetchDay("results/dead-heats", day, request, resultsBase).catch(() => null));
+    }
+    return data;
   }
 
   async function loadDossier(row, day, request) {
@@ -744,12 +808,23 @@
       const data = await fetchResults(view.day, request);
       if (activeDay !== view || request.signal.aborted) return;
       const checked = instant(data[1]?.checked_at);
-      if (checked === null || (view.checkedAt && checked <= instant(view.checkedAt))) return;
-      const receipt = resultReceipt(view.day, ...data, publishedResultRows(data[1], view.day));
+      const previous = instant(view.checkedAt) ?? -Infinity;
+      if (checked === null || checked < previous) return;
+      const deadHeat = publishedDeadHeats(data[2], view.day);
+      const newDeadHeat = deadHeat && instant(deadHeat.checkedAt) > (instant(view.deadHeatCheckedAt) ?? -Infinity);
+      if (checked === previous && !newDeadHeat) return;
+      if (!newDeadHeat) data[2] = view.deadHeatPacket;
+      const results = publishedResultRows(data[1], view.day);
+      const receipt = resultReceipt(view.day, data[0], data[1], results, data[2]);
       if (!receipt) return;
       // A new settlement may arrive after the saved model replaced a reference.
       const failed = await loadDay(view.day, request, data).catch(() => true);
-      if (failed && activeDay === view && !request.signal.aborted) renderResults(view, receipt);
+      if (failed && activeDay === view && !request.signal.aborted) {
+        view.checkedAt = receipt.checkedAt;
+        view.deadHeatPacket = receipt.deadHeatPacket;
+        view.deadHeatCheckedAt = receipt.deadHeatCheckedAt;
+        renderResults(view, receipt, results);
+      }
     } finally {
       clearTimeout(timeout);
       if (resultRequest === request) resultRequest = null;

@@ -15,6 +15,11 @@ from unicodedata import category, normalize
 
 PAYOUT_TABLES = {'Kdreams': 'table.refund_table', 'netkeirin': 'table.Payout_Detail_Table'}
 RIDER_FINISH_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_REFERENCE_FINISHES_V1'
+DEAD_HEAT_SCHEMA = 'KEIRIN_PUBLISHED_DEAD_HEATS_V1'
+DEAD_HEAT_FALLBACK_CODES = {
+    'SPECIAL_REFUND_OR_TIE_REQUIRES_OFFICIAL', 'RESULT_SPECIAL_NOTICE_UNCONFIRMED',
+    'MULTIPLE_CONFLICTING_TRIFECTA_VALUES', 'TRIFECTA_RESULT_NOT_PUBLISHED', 'PAYOUT_NOT_PUBLISHED',
+}
 MAX_FINISH_REPLAYS = 4
 MAX_FINISH_REPAIR_ATTEMPTS = 2
 SOURCE_STOP_CODES = {
@@ -54,16 +59,21 @@ def payout(order, amount, places):
     return cars, yen
 
 
+def _kdreams_payout_cells(table):
+    rows = table.find_all('tr')
+    checked(len(rows) == 2, 'PAYOUT_TABLE_LAYOUT_CHANGED')
+    headings = [re.sub(r'\s+', '', text(th)) for th in rows[0].find_all('th', recursive=False)]
+    checked(headings == ['2枠連', '2車連', '3連勝', 'ワイド'], 'PAYOUT_TABLE_HEADER_CHANGED')
+    cells = [text(cell) for cell in rows[1].find_all('td', recursive=False)]
+    checked(len(cells) == 6 and cells[::2] == ['単'] * 3, 'PAYOUT_TABLE_LAYOUT_CHANGED')
+    return cells
+
+
 def market_payouts(soup, provider):
     table = soup.select_one(PAYOUT_TABLES[provider])
     checked(table is not None, 'PAYOUT_NOT_PUBLISHED')
     if provider == 'Kdreams':
-        rows = table.find_all('tr')
-        checked(len(rows) == 2, 'PAYOUT_TABLE_LAYOUT_CHANGED')
-        headings = [re.sub(r'\s+', '', text(th)) for th in rows[0].find_all('th', recursive=False)]
-        checked(headings == ['2枠連', '2車連', '3連勝', 'ワイド'], 'PAYOUT_TABLE_HEADER_CHANGED')
-        cells = [text(cell) for cell in rows[1].find_all('td', recursive=False)]
-        checked(len(cells) == 6 and cells[::2] == ['単'] * 3, 'PAYOUT_TABLE_LAYOUT_CHANGED')
+        cells = _kdreams_payout_cells(table)
         result = {}
         for market, index, places in [('2t', 3, 2), ('3t', 5, 3)]:
             value = re.fullmatch(r'([1-9](?:\s*-\s*[1-9]){1,2})\s+(.+)', cells[index])
@@ -169,16 +179,10 @@ def _paired_rider_finish(race, winning_triple, sources, observations):
 
 
 def observe(race, provider, url, fetch, consensus, evidence):
-    from bs4 import BeautifulSoup
     consensus.check_race_url(provider=provider, url=url, race_id=race['race_id'])
     body = fetch(url)
     observed = datetime.now(timezone.utc).isoformat()
-    soup = BeautifulSoup(body, 'html.parser')
-    date = datetime.fromisoformat(race['date'])
-    title = text(soup.title) if soup.title else ''
-    checked(race['venue']+'競輪' in title
-            and date.strftime('%Y年')+str(date.month)+'月'+str(date.day)+'日' in title
-            and re.search(r'(?<!\d)'+str(race['race_no'])+r'\s*R(?!\d)', title), 'RACE_TITLE_NOT_CONFIRMED')
+    soup = _result_page(body, race)
     try:
         triple = consensus.parse_observation(raw=body, provider=provider, source_url=url,
                                             race_id=race['race_id'], observed_at=observed)
@@ -515,8 +519,123 @@ def _observe_pair(race, fetch, consensus, evidence):
     return comparison, finish
 
 
+def _result_page(body, race):
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(body, 'html.parser')
+    date = datetime.fromisoformat(race['date'])
+    title = text(soup.title) if soup.title else ''
+    checked(race['venue']+'競輪' in title
+            and date.strftime('%Y年')+str(date.month)+'月'+str(date.day)+'日' in title
+            and re.search(r'(?<!\d)'+str(race['race_no'])+r'\s*R(?!\d)', title), 'RACE_TITLE_NOT_CONFIRMED')
+    return soup
+
+
+def _dead_heat_markets(table, provider):
+    if provider == 'Kdreams':
+        cells = _kdreams_payout_cells(table)
+        markets = {}
+        for market, index, places in [('2t', 3, 2), ('3t', 5, 3)]:
+            content = ' '.join(cells[index].split())
+            pattern = r'([1-9](?:\s*-\s*[1-9]){' + str(places - 1) + r'})\s+([1-9][0-9,]*\s*円(?:\s*\([0-9]+\))?)'
+            matches = list(re.finditer(pattern, content))
+            checked(' '.join(match[0] for match in matches) == content, 'DEAD_HEAT_MARKET_LAYOUT')
+            markets[market] = [payout(match[1], match[2], places) for match in matches]
+        return markets
+
+    markets = {'2t': [], '3t': []}
+    labels = {'2車単': ('2t', 2), '3連単': ('3t', 3)}
+    current = None
+    for row in table.find_all('tr'):
+        heading = row.find('th', recursive=False)
+        if heading:
+            current = labels.get(text(heading))
+        if current:
+            market, places = current
+            cells = row.select(':scope > td.Result, :scope > td.Payout')
+            checked(len(cells) in (2, 4), 'DEAD_HEAT_MARKET_LAYOUT')
+            for order_cell, amount_cell in zip(cells[::2], cells[1::2]):
+                checked('Result' in order_cell.get('class', []) and 'Payout' in amount_cell.get('class', []),
+                        'DEAD_HEAT_MARKET_LAYOUT')
+                markets[market].append(payout(text(order_cell), text(amount_cell), places))
+    return markets
+
+
+def _dead_heat_source(body, observed, race, provider, url, consensus):
+    checked(type(body) is bytes and 0 < len(body) <= consensus.MAX_BYTES, 'DEAD_HEAT_INVALID_BODY')
+    soup = _result_page(body, race)
+    cutoff = datetime.fromisoformat(race['published_cutoff_at'])
+    checked(cutoff < observed, 'DEAD_HEAT_OBSERVED_BEFORE_CUTOFF')
+    table = soup.select(PAYOUT_TABLES[provider])
+    checked(len(table) == 1, 'DEAD_HEAT_PAYOUT_TABLE')
+    finish_table = soup.select_one('table.result_table' if provider == 'Kdreams' else 'table#All_Result_Table')
+    checked(finish_table is not None, 'DEAD_HEAT_FINISH_TABLE')
+    # Site-wide help often mentions refunds. Only race-specific result content is evidence.
+    status_nodes = soup.select('.result_status, .ResultStatus, .race_status, .RaceStatus')
+    checked(all(not re.search(r'返還|レース中止|発売中止', text(node))
+                for node in [table[0], finish_table, *status_nodes]), 'DEAD_HEAT_REFUND_OR_CANCEL')
+    finishers = _provider_finishes(soup, provider)
+    cars = {rider['number'] for rider in race['observed_riders']}
+    field = {car: (name, rank) for car, (name, rank, _) in finishers.items()}
+    checked(field.keys() == cars and all(type(rank) is int for _, rank in field.values()),
+            'DEAD_HEAT_FINISH_FIELD')
+    classified = sorted((rank, car) for car, (_, rank) in field.items())
+    checked([rank for rank, _ in classified] == [1, 2, 3, 3, *range(5, len(cars) + 1)],
+            'DEAD_HEAT_NOT_THIRD_PLACE_PAIR')
+    first, second, third_one, third_two = [car for _, car in classified[:4]]
+    markets = _dead_heat_markets(table[0], provider)
+    checked(len(markets['2t']) == 1 and markets['2t'][0][0] == [first, second] and
+            len(markets['3t']) == 2 and {tuple(order) for order, _ in markets['3t']} ==
+            {(first, second, third_one), (first, second, third_two)}, 'DEAD_HEAT_PAYOUT_FINISH_MISMATCH')
+    evidence = {'source_id': 'kdreams' if provider == 'Kdreams' else 'netkeirin',
+                'url': url, 'checked_at': observed.isoformat(), 'source_sha256': sha256(body).hexdigest()}
+    return (field, markets['2t'][0], sorted(markets['3t'])), evidence
+
+
+def _observe_public_result(race, fetch, consensus, evidence):
+    """Keep the ordinary result contract and reuse its pages for corroborated third-place ties."""
+    pages = {}
+
+    def read_page(url):
+        if url not in pages:
+            pages[url] = fetch(url), datetime.now(timezone.utc)
+        return pages[url]
+
+    try:
+        comparison, finish = _observe_pair(race, lambda url: read_page(url)[0], consensus, evidence)
+        return comparison, finish, None
+    except ValueError as original:
+        if str(original) not in DEAD_HEAT_FALLBACK_CODES:
+            raise
+        kd_url = race['source_url'] + '?pageType=result'
+        if kd_url not in pages:
+            raise
+        try:
+            first, first_source = _dead_heat_source(*pages[kd_url], race, 'Kdreams', kd_url, consensus)
+        except (ValueError, TypeError, KeyError, StopIteration):
+            raise original from None
+
+    rid = race['race_id']
+    net_url = 'https://keirin.netkeiba.com/race/result/?race_id=' + rid
+    consensus.check_race_url(provider='netkeirin', url=net_url, race_id=rid)
+    net_page = read_page(net_url)
+    try:
+        second, second_source = _dead_heat_source(*net_page, race, 'netkeirin', net_url, consensus)
+    except (TypeError, KeyError, StopIteration):
+        raise ValueError('DEAD_HEAT_SECOND_SOURCE_LAYOUT') from None
+    checked(first == second and pages[kd_url][1] <= net_page[1], 'DEAD_HEAT_SOURCES_DISAGREE')
+    _, exacta, trifectas = first
+    return None, None, {
+        'race_id': rid, 'observed_at': second_source['checked_at'], 'published_cutoff_at': race['published_cutoff_at'],
+        'starter_cars': sorted(rider['number'] for rider in race['observed_riders']),
+        'winning_2t': exacta[0], 'payout_2t_100yen': exacta[1],
+        'winning_trifectas': [{'cars': order, 'payout_100yen': yen} for order, yen in trifectas],
+        'sources': [first_source, second_source],
+    }
+
+
 def collect(published, fetch, consensus, *, previous=None, now=None, resume_after=None, can_poll=None,
-            rider_finishes=None):
+            rider_finishes=None, dead_heats=None):
     validate_roster(published,consensus)
     date = published['date']
     entries, evidence = [], []
@@ -552,7 +671,14 @@ def collect(published, fetch, consensus, *, previous=None, now=None, resume_afte
         try:
             attempted=True
             evidence.append({'race_id': rid, 'attempted': True})
-            comparison, finish = _observe_pair(race, fetch, consensus, evidence)
+            if dead_heats is None:
+                comparison, finish = _observe_pair(race, fetch, consensus, evidence)
+            else:
+                comparison, finish, tie = _observe_public_result(race, fetch, consensus, evidence)
+                if tie is not None:
+                    dead_heats[rid] = tie
+                    entries.append({'race_id': rid, 'state': 'held', 'reason': 'special_result'})
+                    continue
             if rider_finishes is not None and finish is not None:
                 rider_finishes[rid] = finish
             entries.append({'race_id':rid, 'state':'matched', 'comparison':comparison})
@@ -592,6 +718,72 @@ def pause_is_active(path, now):
         print(json.dumps({'provider_paused': pause}))
         return True
     return False
+
+
+def _read_dead_heats(path, published, packet, now, consensus):
+    if not path.exists():
+        return {}
+    try:
+        current = json.loads(path.read_bytes())
+        checked(type(current) is dict and set(current) == {'schema', 'date', 'checked_at', 'races'} and
+                current['schema'] == DEAD_HEAT_SCHEMA and current['date'] == published['date'] and
+                type(current['races']) is list and len(current['races']) <= 300, 'DEAD_HEAT_PREVIOUS_SCHEMA')
+        checked_at = datetime.fromisoformat(current['checked_at'])
+        checked(checked_at <= now, 'DEAD_HEAT_PREVIOUS_CLOCK')
+    except (ValueError, TypeError, KeyError):
+        return {}
+    held = {row['race_id'] for row in (packet or {}).get('races', [])
+            if row['state'] == 'held' and row.get('reason') == 'special_result'}
+    races = {race['race_id']: race for race in published['races'] if race['race_id'] in held}
+    ids = [row.get('race_id') if type(row) is dict else None for row in current['races']]
+    duplicates = {rid for rid, count in Counter(rid for rid in ids if type(rid) is str).items() if count > 1}
+    accepted = {}
+    for rid, row in zip(ids, current['races']):
+        if type(rid) is not str or rid not in races or rid in duplicates:
+            continue
+        try:
+            _validate_dead_heat(row, races[rid], checked_at, consensus)
+        except (ValueError, TypeError, KeyError):
+            continue
+        accepted[rid] = row
+    return accepted
+
+
+def _validate_dead_heat(row, race, checked_at, consensus):
+    fields = {'race_id', 'observed_at', 'published_cutoff_at', 'starter_cars', 'winning_2t',
+              'payout_2t_100yen', 'winning_trifectas', 'sources'}
+    cars = sorted(rider['number'] for rider in race['observed_riders'])
+    checked(set(row) == fields and row['starter_cars'] == cars and
+            all(type(car) is int for car in row['starter_cars']), 'DEAD_HEAT_PREVIOUS_ROSTER')
+    cutoff = datetime.fromisoformat(race['published_cutoff_at'])
+    checked(datetime.fromisoformat(row['published_cutoff_at']) == cutoff, 'DEAD_HEAT_PREVIOUS_ROSTER')
+    checked(type(row['sources']) is list and len(row['sources']) == 2, 'DEAD_HEAT_PREVIOUS_SOURCES')
+    rid = race['race_id']
+    times = []
+    for source, provider, expected_url in zip(row['sources'], ('Kdreams', 'netkeirin'),
+            (race['source_url']+'?pageType=result', 'https://keirin.netkeiba.com/race/result/?race_id='+rid)):
+        checked(type(source) is dict and set(source) == {'source_id', 'url', 'checked_at', 'source_sha256'} and
+                source['source_id'] == provider.lower() and source['url'] == expected_url and
+                re.fullmatch(r'[a-f0-9]{64}', source['source_sha256']), 'DEAD_HEAT_PREVIOUS_SOURCES')
+        consensus.check_race_url(provider=provider, url=source['url'], race_id=rid)
+        times.append(datetime.fromisoformat(source['checked_at']))
+    checked(cutoff < times[0] <= times[1] == datetime.fromisoformat(row['observed_at']) <= checked_at,
+            'DEAD_HEAT_PREVIOUS_CLOCK')
+
+    def winning(order, places):
+        return (type(order) is list and len(order) == places and
+                all(type(car) is int and car in cars for car in order) and len(set(order)) == places)
+
+    def amount(yen):
+        return type(yen) is int and 100 <= yen <= 10**9
+
+    exacta, trifectas = row['winning_2t'], row['winning_trifectas']
+    checked(winning(exacta, 2) and amount(row['payout_2t_100yen']) and
+            type(trifectas) is list and len(trifectas) == 2 and
+            all(type(ticket) is dict and set(ticket) == {'cars', 'payout_100yen'} and
+                winning(ticket['cars'], 3) and ticket['cars'][:2] == exacta and amount(ticket['payout_100yen'])
+                for ticket in trifectas) and trifectas[0]['cars'] < trifectas[1]['cars'],
+            'DEAD_HEAT_PREVIOUS_PAYOUT')
 
 
 def _read_rider_finishes(path, day, packet, now):
@@ -717,8 +909,17 @@ def main():
         finish_path = finish_dir / path.name
         prior_finishes = _read_rider_finishes(finish_path, day, previous, now)
         finishes = prior_finishes.copy()
+        dead_heat_path = result_dir / 'dead-heats' / path.name
+        prior_dead_heats = _read_dead_heats(dead_heat_path, published, previous, now, consensus)
+        dead_heats = prior_dead_heats.copy()
         packet,evidence=collect(published,fetch_once,consensus,previous=previous,
-                                resume_after=positions.get(day),can_poll=can_poll,rider_finishes=finishes)
+                                resume_after=positions.get(day),can_poll=can_poll,
+                                rider_finishes=finishes, dead_heats=dead_heats)
+        if dead_heats != prior_dead_heats:
+            dead_heat_path.parent.mkdir(exist_ok=True)
+            sidecar = {'schema': DEAD_HEAT_SCHEMA, 'date': day, 'checked_at': packet['checked_at'],
+                       'races': [dead_heats[rid] for rid in sorted(dead_heats)]}
+            dead_heat_path.write_text(json.dumps(sidecar, ensure_ascii=False, separators=(',', ':')) + '\n')
         if packet!=previous:
             destination.write_text(json.dumps(packet,ensure_ascii=False,separators=(',', ':'))+'\n')
         backfill.append((day, published, previous, prior_finishes, finishes, finish_path))

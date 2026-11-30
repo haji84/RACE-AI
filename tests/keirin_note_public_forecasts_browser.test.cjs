@@ -76,6 +76,28 @@ const resultPacket = (day, rows) => ({
   schema: 'KEIRIN_PUBLISHED_RESULTS_V1', date: day, checked_at: stamp(day, '13:05'), races: rows,
 });
 
+function deadHeatFixture(day, races) {
+  const rosters = races.map(({ suffix, cutoff = '12:45', cars = [1, 2, 3, 4, 5] }) => ({
+    race_id: raceId(day, suffix), date: day, published_cutoff_at: stamp(day, cutoff),
+    source_url: matched(day, suffix, [1, 2, 3]).comparison.sources[0].url.split('?')[0],
+    observed_riders: cars.map(number => ({ number })),
+  }));
+  const sidecar = {
+    schema: 'KEIRIN_PUBLISHED_DEAD_HEATS_V1', date: day, checked_at: stamp(day, '13:06'),
+    races: rosters.map((roster, index) => {
+      const base = matched(day, races[index].suffix, [1, 2, 3]).comparison;
+      return {
+        race_id: roster.race_id, observed_at: base.observed_at,
+        published_cutoff_at: roster.published_cutoff_at, starter_cars: roster.observed_riders.map(rider => rider.number),
+        winning_2t: [1, 2], payout_2t_100yen: 560,
+        winning_trifectas: [{ cars: [1, 2, 3], payout_100yen: 1610 }, { cars: [1, 2, 4], payout_100yen: 1050 }],
+        sources: base.sources.map((source, index) => ({ ...source, source_sha256: String(index + 1).repeat(64) })),
+      };
+    }),
+  };
+  return { rosters, sidecar };
+}
+
 describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
   let browser;
   let server;
@@ -345,7 +367,7 @@ describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
     assert.match(await page.locator('#keirin-public-status').innerText(), /^掲載済み 1 \/ 2 レース/);
     assert.doesNotMatch((await page.locator('.keirin-public-dt-r1').allInnerTexts()).join('\n'), /的中|払戻/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    assert.deepEqual(calls.sort(), dayCalls(TODAY).sort());
+    assert.deepEqual(calls.sort(), dayCalls(TODAY).concat(RESULTS + 'results/dead-heats/' + TODAY + '.json').sort());
   });
 
   test('refresh replaces result revisions and keeps result exceptions distinct', async t => {
@@ -379,6 +401,80 @@ describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
     await page.getByRole('button', { name: '再読み込み' }).click();
     await dt('西武園 1R').getByText('公開結果を確認できません', { exact: true }).waitFor();
     assert.equal(await dt('西武園 1R').getByText('不一致', { exact: true }).count(), 0);
+  });
+
+  test('counts a verified dead heat once per DT-R1 race and keeps the A/B tally on unique results', async t => {
+    const races = [
+      { suffix: '2601', tickets: [[1, 2, 3], [1, 2, 4]] },
+      { suffix: '1102', tickets: [[1, 2, 4]] },
+      { suffix: '8303', tickets: [[4, 2, 1]] },
+    ];
+    const serve = day => {
+      const data = snapshot(day);
+      data.races.push({ race_id: raceId(day, '8304'), cutoff_at: stamp(day, '12:45'), status: 'saved',
+        saved_at: stamp(day, '12:25'), a: [[1, 2, 3]], b: [[2, 1, 3]] });
+      return data;
+    };
+    serve.supplement = (lane, day) => {
+      const { rosters, sidecar } = deadHeatFixture(day, [...races, { suffix: '8304' }]);
+      if (lane === 'dt-r1') return dtPacket(day, races);
+      if (lane === 'rosters') return { schema: 'KEIRIN_PUBLIC_RESULT_ROSTER_V1', date: day,
+        generated_at: stamp(day, '12:30'), forecast_asset_sha256: 'c'.repeat(64), races: rosters };
+      if (lane === 'results') return resultPacket(day, [
+        ...races.map(({ suffix }) => ({ race_id: raceId(day, suffix), state: 'held', reason: 'special_result' })),
+        matched(day, '8304', [1, 2, 3]),
+      ]);
+      if (lane === 'results/dead-heats') return { ...sidecar, races: sidecar.races.slice(0, 3) };
+      return null;
+    };
+    const { page } = await open(t, '#keirin-public', serve);
+    const card = course => page.locator('article').filter({ hasText: course });
+    await card('西武園 1R').locator('.keirin-public-dt-r1').getByText('一致', { exact: true }).waitFor();
+    assert.match(await card('西武園 1R').locator('.keirin-public-result').innerText(), /3着同着.*1–2–3.*1,610円.*1–2–4.*1,050円/);
+    await card('函館 2R').locator('.keirin-public-dt-r1').getByText('一致', { exact: true }).waitFor();
+    await card('久留米 3R').locator('.keirin-public-dt-r1').getByText('不一致', { exact: true }).waitFor();
+    const scoreboard = await page.locator('#keirin-public-scoreboard').innerText();
+    assert.match(scoreboard, /結果照合 4 \/ 4件/);
+    assert.match(scoreboard, /DT-R1 当日照合[^\n]*66\.7%（2 \/ 3）/);
+    assert.match(scoreboard, /A 100\.0%（1 \/ 1） · B 0\.0%（0 \/ 1）/);
+    assert.equal(await card('西武園 1R').getByText('的中', { exact: true }).count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  });
+
+  test('refreshes a verified dead heat and discards it when the result changes to a disagreement', async t => {
+    const races = [{ suffix: '2601', tickets: [[1, 2, 4]] }];
+    let revision = 0;
+    const serve = day => snapshot(day);
+    serve.supplement = (lane, day) => {
+      const { rosters, sidecar } = deadHeatFixture(day, races);
+      if (lane === 'dt-r1') return dtPacket(day, races);
+      if (lane === 'rosters') return { schema: 'KEIRIN_PUBLIC_RESULT_ROSTER_V1', date: day,
+        generated_at: stamp(day, '12:30'), forecast_asset_sha256: 'c'.repeat(64), races: rosters };
+      if (lane === 'results') return { ...resultPacket(day, [
+        { race_id: raceId(day, '2601'), state: 'held', reason: revision === 3 ? 'source_disagreement' : 'special_result' },
+      ]), checked_at: stamp(day, ['13:05', '13:05', '13:09', '13:10'][revision]) };
+      if (lane === 'results/dead-heats' && (revision === 1 || revision === 3)) return sidecar;
+      return null;
+    };
+    const { page } = await open(t, '#keirin-public', serve, true);
+    const dt = page.locator('.keirin-public-dt-r1');
+    await dt.getByText('中止・返還・同着の確認待ち', { exact: true }).waitFor();
+    revision++;
+    await page.clock.fastForward(61_000);
+    await dt.getByText('一致', { exact: true }).waitFor();
+    const scoreboard = page.locator('#keirin-public-scoreboard');
+    assert.match(await scoreboard.innerText(), /DT-R1 当日照合[^\n]*100\.0%（1 \/ 1）/);
+    revision++;
+    await page.clock.fastForward(61_000);
+    await scoreboard.getByText(/13:09:00/).waitFor();
+    assert.match(await scoreboard.innerText(), /DT-R1 当日照合[^\n]*100\.0%（1 \/ 1）/);
+    assert.equal(await dt.getByText('一致', { exact: true }).count(), 1);
+    revision++;
+    await page.clock.fastForward(61_000);
+    await scoreboard.getByText(/13:10:00/).waitFor();
+    await dt.getByText('出典間の相違を確認中', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await page.getByText('3着同着', { exact: true }).count(), 0);
+    assert.equal(await dt.getByText('一致', { exact: true }).count(), 0);
   });
 
   test('strict DT payload failure preserves A/B, and a date with DT only replaces the current race list', async t => {
