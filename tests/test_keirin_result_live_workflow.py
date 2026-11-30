@@ -27,6 +27,8 @@ class LiveWorkflowTests(unittest.TestCase):
             ('workflow_dispatch', 'codex-primary-settle', 15),
             ('workflow_dispatch', 'dt-r1-primary-numerics', 15),
             ('workflow_dispatch', 'dt-r1-primary-profile-confirm', 15),
+            ('workflow_dispatch', 'codex-primary-profile-settle', 22),
+            ('schedule', 'codex-primary-profile-settle', 15),
             ('workflow_dispatch', 'dt-r1-shadow', 15),
             ('schedule', 'dt-r1-exact-settle', 15),
             ('schedule', 'dt-r1-official-opponent-residual', 15),
@@ -53,6 +55,7 @@ class LiveWorkflowTests(unittest.TestCase):
         group = ' '.join(group.split()).removeprefix('>- ')
         saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle', 'codex-primary-settle', 'dt-r1-primary-numerics',
                  'dt-r1-primary-profile-confirm',
+                 'codex-primary-profile-settle',
                  'dt-r1-official-prior-back-head-replay',
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore')
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
@@ -110,6 +113,8 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-primary-numerics','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-primary-profile-confirm','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-primary-profile-confirm','ref':'refs/heads/feature'},False),
+                ({'event':'workflow_dispatch','mode':'codex-primary-profile-settle','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'codex-primary-profile-settle','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','ref':'refs/heads/feature'},False),
@@ -134,6 +139,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'codex-primary-settle'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-primary-numerics'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-primary-profile-confirm'},True),
+                ({'event':'workflow_dispatch','mode':'codex-primary-profile-settle'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-opponent-residual'},True),
@@ -149,7 +155,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 self.assertEqual(bool(eval(expression,{'__builtins__':{}},context)),wanted)
 
     def test_primary_codex_settlement_is_a_separate_saved_only_route(self):
-        self.assertIn('codex-settle, codex-primary-settle]', self.text())
+        self.assertIn('codex-settle, codex-primary-settle, codex-primary-profile-settle]', self.text())
         branch = self.job().split('if [[ "$RESULT_MODE" = dt-r1-settle', 1)[1].split(
             '          if [[ "$RESULT_MODE" == dt-r1-official-holdout', 1)[0]
         self.assertIn('codex-primary-settle', branch.splitlines()[0])
@@ -166,8 +172,9 @@ class LiveWorkflowTests(unittest.TestCase):
 
     def test_primary_numerics_route_uses_only_fixed_day_and_saved_readback(self):
         python_version = self.job().split('python-version: ', 1)[1].splitlines()[0]
-        self.assertIn("(inputs.mode == 'dt-r1-primary-numerics' || inputs.mode == 'dt-r1-primary-profile-confirm') && '3.12.16'",
-                      python_version)
+        pin = python_version.split("&& '3.12.16'", 1)[0]
+        for mode in ('dt-r1-primary-numerics', 'dt-r1-primary-profile-confirm', 'codex-primary-profile-settle'):
+            self.assertIn(f"inputs.mode == '{mode}'", pin)
         self.assertIn("&& '3.12' || '3.11'", python_version)
         block = self.job().split('if [[ "$RESULT_MODE" = dt-r1-settle', 1)[1].split(
             '          if [[ "$RESULT_MODE" == dt-r1-official-holdout', 1)[0]
@@ -180,6 +187,11 @@ class LiveWorkflowTests(unittest.TestCase):
             'elif [', 1)[0]
         self.assertIn('[[ "$DOSSIER_DAY" = 2026-11-30 && "$DT_R1_COMPARE_PERSONAL" != true ]]', confirmation)
         self.assertIn('day_arg+=(--diagnose-primary-numerics --confirm-primary-profile)', confirmation)
+        fixed_pair = block.split('elif [ "$RESULT_MODE" = codex-primary-profile-settle ]; then', 1)[1].split(
+            'elif [', 1)[0]
+        self.assertIn('[[ "$DOSSIER_DAY" = 2026-11-30 && "$DT_R1_COMPARE_PERSONAL" != true ]]', fixed_pair)
+        self.assertIn('day_arg+=(--diagnose-primary-numerics --confirm-primary-profile --settle-codex-primary-profile)', fixed_pair)
+        self.assertNotIn('--settle-codex-primary-profile', confirmation)
         self.assertIn('python -m scripts.keirin_dt_r1_future_settle', block)
         self.assertIn('            exit 0', block)
 

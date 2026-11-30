@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from copy import deepcopy
+from functools import partial
 from hashlib import sha256
 from itertools import permutations
 from io import StringIO
@@ -313,8 +314,11 @@ class FutureSettlementTests(unittest.TestCase):
                 manifest=dict(summary=dict(reader_run_id=run, source_archive_commit='e'*40)))
         source = SimpleNamespace(day=day, index={'originals': original_meta, 'results': {}})
         seen = []
-        recovery = SimpleNamespace(counts=Counter(), report=lambda: dict(matched=1, cases=1, attempted=1))
+        recovery = SimpleNamespace(counts=Counter(), report=lambda: dict(matched=recovery.counts['matched'],
+            cases=recovery.counts['attempted'], attempted=recovery.counts['attempted']))
         confirm_profile = False
+        native_hold = races[0]
+        tuple_unverified = False
 
         def verify(entry, raw, manifest, store, rid, *args, primary_numerical_counts, exact_replay, **kwargs):
             run = manifest['summary']['reader_run_id']
@@ -322,10 +326,13 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertIs(store, source)
             seen.append(rid)
             primary_numerical_counts['cold_market_hash_held' if rid in races[:2] else 'cold_native_exact'] += 1
-            if rid == races[0]:
+            if rid == native_hold:
                 raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED')
             if rid == races[29]:
                 exact_replay.counts['attempted'] += 1
+                if tuple_unverified:
+                    raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED', 'SMALL_NUMERIC_DIFFERENCE')
+                exact_replay.counts['matched'] += 1
                 primary_numerical_counts['alternate_exact'] += 1
             else:
                 primary_numerical_counts['native_exact'] += 1
@@ -369,6 +376,117 @@ class FutureSettlementTests(unittest.TestCase):
             score.assert_not_called()
             prefetch.assert_not_called()
             result.assert_not_called()
+            # Restore the pinned entry and exercise the separate paired mode.
+            retained[shadow.slot(day, races[29])] = dict(cipher_path='retained.sealed.json',
+                entry=dict(slot_sha256=shadow.slot(day, races[29]), state=shadow.READY),
+                manifest=dict(summary=dict(reader_run_id='46292049258', source_archive_commit='e'*40)))
+            result_store = SimpleNamespace(repo=current.repo, day=day, head='b'*40,
+                index=dict(originals=deepcopy(original_meta), results={rid: object() for rid in races}),
+                read_cipher=Mock())
+            codex_store = SimpleNamespace(repo=current.repo, day=day, head=settle.CODEX_PROFILE_ARCHIVE,
+                index=dict(originals=deepcopy(original_meta), results={}))
+
+            def paired():
+                recovery.counts.clear()
+                return settle._score_archived_day(None, current, b'', None, None, None, lambda: None, None,
+                    exact_replay=recovery, diagnose_primary_numerics=True, confirm_primary_profile=True,
+                    codex_repo=object(), profile_result_store=result_store, profile_codex_store=codex_store)
+
+            def read_result(store, rid, private, meta, now):
+                self.assertIs(store, result_store)
+                self.assertEqual(meta, original_meta[rid])
+                if rid in races[2:]:
+                    return dict(race_id=rid, day=day, result_status='MISSING_SAVED_RESULT')
+                return dict(race_id=rid, day=day, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
+
+            native_hold = None
+            result.side_effect = read_result
+            codex = {rid: dict(forecast(rid), day=day) for rid in races[:30]}
+            score_pair = partial(settle._score_codex_pair, codex=codex, same_source=set(codex), retained=30, holds={})
+            with patch.object(settle, '_prepare_codex_pair', return_value=score_pair) as peers:
+                tuple_unverified = True
+                held = paired()
+                self.assertEqual(held['pair_hold'], 'PRIMARY_PROFILE_DT_REPLAY_INCOMPLETE')
+                self.assertEqual((held['target_result_checks'], held['scoring_runs']), (0, 0))
+                peers.assert_not_called()
+                tuple_unverified = False
+                result_store.index['originals'][races[1]] = {'changed': True}
+                self.assertEqual(paired()['pair_hold'], 'PRIMARY_PROFILE_RESULT_ORIGINAL_CHANGED')
+                peers.assert_not_called()
+                result_store.index['originals'][races[1]] = original_meta[races[1]]
+                result_store.read_cipher.side_effect = ValueError('UNVERIFIED_CIPHER')
+                self.assertEqual(paired()['pair_hold'], 'PRIMARY_PROFILE_RESULT_ORIGINAL_CIPHER_UNVERIFIED')
+                peers.assert_not_called()
+                result_store.read_cipher.side_effect = None
+                peers.side_effect = settle.SettlementError('CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
+                self.assertEqual(paired()['pair_hold'], 'CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
+                prefetch.assert_not_called()
+                result.assert_not_called()
+                peers.side_effect = None
+                result_store.read_cipher.reset_mock()
+                paired_report = paired()
+            match = paired_report['metrics']['paired_codex']
+            self.assertEqual((match['registered_day'], match['same_source_originals'], match['official_scorable_pairs']),
+                             (35, 30, 2))
+            self.assertEqual(paired_report['target_result_checks'], 30)
+            self.assertEqual(paired_report['target_result_checks_basis'], 'PINNED_SLOTS_CHECKED')
+            self.assertEqual(paired_report['scoring_runs'], 1)
+            self.assertNotIn('target_result_reads', paired_report)
+            self.assertEqual(paired_report['result_states']['OUTSIDE_PINNED_PAIR_COHORT'], 5)
+            self.assertEqual([c.args[1] for c in result.call_args_list], races[:30])
+            self.assertEqual(result_store.read_cipher.call_count, 30)
+            self.assertEqual(set(prefetch.call_args.args[1]), set(races[:30]))
+            self.assertTrue(peers.call_args.kwargs['require_fixed_cohort'])
+            self.assertNotIn('proper_scores', json.dumps(paired_report))
+            extra_slot = shadow.slot(day, races[30])
+            extra = deepcopy(retained[shadow.slot(day, races[29])])
+            extra['entry']['slot_sha256'] = extra_slot
+            retained[extra_slot] = extra
+            prefetch.reset_mock()
+            result.reset_mock()
+            with self.assertRaisesRegex(settle.SettlementError, 'PRIMARY_NUMERICS_COHORT_CHANGED'):
+                paired()
+            prefetch.assert_not_called()
+            result.assert_not_called()
+
+    def test_fixed_profile_settlement_refuses_noncanonical_codex_ancestry_before_result_reads(self):
+        day = '2026-11-30'
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            invalid_parent = settle.archive.GitCipherArchiveError('INDEX_COMMIT_OUTSIDE_OFFICIAL_ARCHIVE')
+            with (patch.object(settle.sys, 'version_info', (3, 12, 16)),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'a'*40)),
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b'*40),
+                  patch.object(settle.records, '_check_archive_commit', side_effect=(None, invalid_parent)) as lineage,
+                  patch.object(settle.records, 'RecordStore') as store,
+                  patch.object(settle, '_prefetch_result_ciphers') as prefetch,
+                  patch.object(settle, '_result_row') as result):
+                with self.assertRaisesRegex(settle.SettlementError, 'ARCHIVE_FETCH_UNVERIFIED'):
+                    settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                        day=day, archived_day=True, diagnose_primary_numerics=True, confirm_primary_profile=True,
+                        settle_codex_primary_profile=True)
+                self.assertEqual([call.args[1] for call in lineage.call_args_list],
+                    [settle.PRIMARY_NUMERICS_ARCHIVE, settle.CODEX_PROFILE_ARCHIVE])
+                store.assert_not_called()
+                prefetch.assert_not_called()
+                result.assert_not_called()
+
+    def test_fixed_profile_pair_cli_only_allows_the_pinned_day_and_replay(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--settle-codex-primary-profile']
+        fixed = ['--diagnose-primary-numerics', '--confirm-primary-profile']
+        for extra in (['--day', '2026-11-30'], [*fixed, '--day', DAY],
+                      [*fixed, '--day', '2026-11-30', '--compare-codex-primary-only']):
+            with self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*args, *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_CODEX_PROFILE_PAIR_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, *fixed, '--day', '2026-11-30']), 0)
+            self.assertTrue(run.call_args.kwargs['settle_codex_primary_profile'])
 
     def test_primary_pair_reports_replay_partitions_and_requires_a_common_official_result(self):
         day = '2026-11-30'
@@ -576,7 +694,7 @@ class FutureSettlementTests(unittest.TestCase):
         metadata = {rid: {'source_version': index} for index, rid in enumerate(RACES)}
         source = SimpleNamespace(day=DAY, head='b' * 40, index={'originals': metadata})
         entry = dict(bindings={'input_sha256': 'a' * 64}, clocks={'cutoff_at': DAY + 'T02:00:00Z'})
-        dt_manifest = dict(summary={'reader_run_id': '10'})
+        dt_manifest = dict(summary={'reader_run_id': '10', 'source_archive_commit': source.head})
         manifest = dict(summary=dict(source_archive_commit=source.head, reader_run_id='11',
             dt_producer_run_id='10', dt_manifest_sha256=sha256(settle.codec._canonical(dt_manifest)).hexdigest()))
         retained = {slot[rid]: dict(manifest=manifest, entry=entry, cipher_path=slot[rid]) for rid in RACES}
@@ -595,10 +713,15 @@ class FutureSettlementTests(unittest.TestCase):
               patch.object(settle, '_load_registry', return_value={'registered_race_ids': RACES}),
               patch.object(candidate, 'load_frozen', return_value=object()),
               patch.object(settle.archive, 'read_blob_bytes', return_value=b'cipher fixture'),
-              patch.object(replay, 'replay_codex_original', side_effect=load)):
+              patch.object(replay, 'replay_codex_original', side_effect=load),
+              patch.object(settle, 'CODEX_PROFILE_BATCHES', {'11': 1})):
             score = settle._prepare_codex_pair(work=object(), current=source, private=b'', repo=object(), client=object(),
                 slots={value: rid for rid, value in slot.items()}, dt_selected=dt, loaded={source.head: source},
                 packet_cache={})
+            with self.assertRaisesRegex(settle.SettlementError, 'CODEX_PROFILE_COHORT_CHANGED'):
+                settle._prepare_codex_pair(work=object(), current=source, private=b'', repo=object(), client=object(),
+                    slots={value: rid for rid, value in slot.items()}, dt_selected=dt, loaded={source.head: source},
+                    packet_cache={}, require_fixed_cohort=True)
         self.assertEqual(seen, [first, codex_only, held])
         outcomes = [dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3],
                          input_sha256='a' * 64) for rid in RACES]
