@@ -131,7 +131,9 @@ class FixedOneProbabilityTests(unittest.TestCase):
                              owner_roundtrip_verified=True)
         score = dict(registered_races=3, independently_timed_candidates=2, fixed_one_probability_audit=audit_receipt,
                      pdca={'placing_checked': 1}, metrics={'predicted_evaluable': 1, 'trifecta': {'hits': 1}},
-                     result_states={'VERIFIED_NORMAL': 2})
+                     result_states={'VERIFIED_NORMAL': 2}, forecast_holds={'FROZEN_FORECAST_REPLAY_CHANGED': 1},
+                     forecast_replay_diagnostics={'SMALL_NUMERIC_DIFFERENCE': 1},
+                     exact_numerical_replay={'attempted': 3, 'matched': 0})
         with TemporaryDirectory() as folder:
             root = Path(folder)
             with (patch.object(settle.continuation, '_runtime', return_value=(root, root, DAY, self.public, 'b' * 40)),
@@ -153,6 +155,10 @@ class FixedOneProbabilityTests(unittest.TestCase):
         self.assertEqual(report['official_normal_results'], 2)
         self.assertEqual(report['result_archive_commit'], 'a' * 40)
         self.assertEqual(report['fixed_one_probability_audit'], audit_receipt)
+        self.assertEqual(report['forecast_holds'], score['forecast_holds'])
+        self.assertEqual(report['forecast_replay_diagnostics'], score['forecast_replay_diagnostics'])
+        self.assertEqual(report['exact_numerical_replay'], score['exact_numerical_replay'])
+        self.assertEqual(set(report['numerical_runtime']), {'exp_kernel', 'blas_kernel', 'blas_threads'})
         self.assertNotIn('metrics', report)
         self.assertNotIn('pdca', report)
         validate.assert_called_once()

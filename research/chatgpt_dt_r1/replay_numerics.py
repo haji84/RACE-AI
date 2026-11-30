@@ -60,6 +60,13 @@ def _openblas_runtime():
     return None, None
 
 
+def numerical_runtime():
+    """Return the numerical kernels used by the current inference process."""
+    exp_kernel = opt_func_info(func_name='^exp$', signature='float64')['exp']['dd']['current']
+    blas_kernel, blas_threads = _openblas_runtime()
+    return dict(exp_kernel=exp_kernel, blas_kernel=blas_kernel, blas_threads=blas_threads)
+
+
 def _worker():
     payload = json.load(sys.stdin)
     row = payload['row']
@@ -74,10 +81,7 @@ def _worker():
     else:
         forecast = model.distribution(row)
         checksum = digest({market: forecast[market] for market in MARKETS})
-    exp_kernel = opt_func_info(func_name='^exp$', signature='float64')['exp']['dd']['current']
-    blas_kernel, blas_threads = _openblas_runtime()
-    return dict(sha256=checksum, exp_kernel=exp_kernel,
-                blas_kernel=blas_kernel, blas_threads=blas_threads)
+    return dict(sha256=checksum, **numerical_runtime())
 
 
 class OrderNumericalProbe:
