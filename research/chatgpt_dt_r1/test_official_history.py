@@ -66,11 +66,18 @@ class OfficialHistoryTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         self.history = official_history.OfficialHistory(self.scope, b'fixture-only')
 
-    def read_day(self, repo, day, *, index_commit):
+    def read_day(self, repo, day, *, index_commit, reuse_owner_key=False):
         self.assertEqual((repo, index_commit), (self.scope.repo, HEAD))
         self.assertLess(day, DAY)
         return SimpleNamespace(head=index_commit, day=day, index_commit=index_commit,
                                index=self.indexes.get(day, dict(originals={}, results={})))
+
+    def test_prior_store_reuses_the_key_only_at_the_fixed_archive(self):
+        prior = self.history._store(PRIOR)
+        self.assertEqual((prior.head, prior.day), (HEAD, PRIOR))
+        self.assertIs(prior, self.history._store(PRIOR))
+        self.stub_archive.assert_called_once_with(
+            self.scope.repo, PRIOR, index_commit=HEAD, reuse_owner_key=True)
 
     def replay(self, store, original_meta, revision, pem, *, strict_archive_reads=False):
         self.assertEqual(pem, b'fixture-only')
