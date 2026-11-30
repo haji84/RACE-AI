@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from research.chatgpt_dt_r1 import public_shortlists
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock
-from research.chatgpt_dt_r1.prospective_contest import MARGIN
+from research.chatgpt_dt_r1.contest_site_shadow import T15_MARGIN, checked_contest_comparison
 from research.chatgpt_dt_r1.public_card_replay import SCOPE, _project
 
 from . import keirin_official_run_history as codec
@@ -85,7 +85,7 @@ def starter_input_timely(day, evidence, frozen_at):
     observed, calculated, frozen, cutoff = (clock(value) for value in
         (evidence['observed_at'], evidence['calculated_at'], frozen_at, evidence['published_cutoff_at']))
     return (all(at.astimezone(RACE_TIMEZONE).date().isoformat() == day for at in
-                (observed, calculated, frozen, cutoff)) and observed <= calculated <= frozen <= cutoff - MARGIN)
+                (observed, calculated, frozen, cutoff)) and observed <= calculated <= frozen <= cutoff - T15_MARGIN)
 
 
 def _checked_starter_input(value, day, race_id, forecast, evidence, frozen_at):
@@ -108,7 +108,7 @@ def _checked_starter_input(value, day, race_id, forecast, evidence, frozen_at):
 
 
 def _checked_record(record, day, race_id, frozen_at):
-    _need(type(record) is dict and _RECORD_FIELDS <= record.keys() <= _RECORD_FIELDS | {'starter_input'}, 'RECORD')
+    _need(type(record) is dict and _RECORD_FIELDS <= record.keys() <= _RECORD_FIELDS | {'starter_input', 'contest_comparison'}, 'RECORD')
     _head(record['source_note_commit'])
     checked_sha(record['source_note_cipher_sha256'])
     forecast, selection, evidence = (record[name] for name in ('forecast', 'selection', 'evidence'))
@@ -145,6 +145,9 @@ def _checked_record(record, day, race_id, frozen_at):
           len(rebuilt['starter_cars']) >= 5, 'SELECTION')
     if 'starter_input' in record:
         _checked_starter_input(record['starter_input'], day, race_id, forecast, evidence, frozen_at)
+    if 'contest_comparison' in record:
+        _need('starter_input' in record, 'CONTEST_STARTER_INPUT_REQUIRED')
+        checked_contest_comparison(record)
     return record
 
 

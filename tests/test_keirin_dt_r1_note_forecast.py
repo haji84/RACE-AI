@@ -22,8 +22,8 @@ FROZEN_AT = datetime.fromisoformat(DAY + 'T21:00:00+09:00')
 REPO = Path(__file__).resolve().parents[1]
 
 
-def capture(root, *, stored=True, cutoff=KDREAMS_CUTOFF):
-    raw = source_page()
+def capture(root, *, stored=True, cutoff=KDREAMS_CUTOFF, raw=None):
+    raw = source_page() if raw is None else raw
     observed = receipt(raw)
     day = root/'data'/DAY
     day.mkdir(parents=True)
@@ -109,6 +109,49 @@ class NoteForecastTests(unittest.TestCase):
             forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
                                            clock=lambda: next(timing), store=self.store)
         self.assertNotIn('starter_input', persist.call_args.kwargs['records'][RACE_ID])
+
+    def test_verified_contest_adds_only_private_comparison_at_timely_freeze(self):
+        raw = source_page(formation=(1,'bracket_open',(2,'競り'),(3,'競り'),'bracket_close','space',4,5))
+        note, entry = capture(self.root, raw=raw)
+        started = datetime.fromisoformat(DAY+'T16:06:00+09:00')
+        ended = datetime.fromisoformat(DAY+'T20:00:00+09:00')
+        timing = iter((started, ended))
+        with patch.object(forecast.archive, 'saved_ids', return_value=set()), \
+             patch.object(forecast.archive, 'retain', return_value=dict(new_forecasts=1, already_retained=0)) as persist:
+            report = forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
+                                                    clock=lambda: next(timing), store=self.store)
+        original = persist.call_args.kwargs['records'][RACE_ID]
+        self.assertIn('contest_comparison', original)
+        direct = PublicCardReplay(REPO).predict(card_from_kdreams(RACE_ID,raw,receipt(raw)),
+                                                calculated_at=started.isoformat())
+        self.assertEqual(direct, {key: original[key] for key in direct})
+        self.assertNotIn('contest_comparison', report)
+
+    def test_verified_contest_loses_optional_comparison_when_batch_freezes_late(self):
+        raw = source_page(formation=(1,'bracket_open',(2,'競り'),(3,'競り'),'bracket_close','space',4,5))
+        note, entry = capture(self.root, raw=raw)
+        timing = iter((datetime.fromisoformat(DAY+'T16:06:00+09:00'),
+                       datetime.fromisoformat(DAY+'T20:00:01+09:00')))
+        with patch.object(forecast.archive, 'saved_ids', return_value=set()), \
+             patch.object(forecast.archive, 'retain', return_value=dict(new_forecasts=1, already_retained=0)) as persist:
+            forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
+                                           clock=lambda: next(timing), store=self.store)
+        original = persist.call_args.kwargs['records'][RACE_ID]
+        self.assertNotIn('contest_comparison', original)
+        self.assertEqual(original['evidence']['line_status'], 'CONTESTED')
+
+    def test_unsupported_contest_remains_an_ordinary_first_original(self):
+        raw = source_page(formation=(1,4,'bracket_open',(2,'競り'),(3,'競り'),'bracket_close',5))
+        note, entry = capture(self.root, raw=raw)
+        at = datetime.fromisoformat(DAY+'T16:06:00+09:00')
+        with patch.object(forecast.archive, 'saved_ids', return_value=set()), \
+             patch.object(forecast.archive, 'retain', return_value=dict(new_forecasts=1, already_retained=0)) as persist:
+            report = forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
+                                                    clock=lambda: at, store=self.store)
+        original = persist.call_args.kwargs['records'][RACE_ID]
+        self.assertNotIn('contest_comparison', original)
+        self.assertEqual(original['evidence']['line_status'], 'CONTESTED')
+        self.assertEqual(report['held_cards'], 0)
 
     def test_existing_originals_are_skipped_before_loading_the_model(self):
         note,entry = capture(self.root)
