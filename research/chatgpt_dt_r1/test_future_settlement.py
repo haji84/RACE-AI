@@ -710,6 +710,42 @@ class FutureSettlementTests(unittest.TestCase):
                 for key, value in held.items():
                     self.assertEqual(out[key], value)
 
+    def test_nov30_primary_probability_audit_reuses_confirmed_profile(self):
+        pinned = 'a' * 40
+        archived_result = dict(fixed_one_probability_audit={'state': 'SEALED'}, registered_races=35,
+            independently_timed_candidates=30, forecast_holds={}, forecast_replay_diagnostics={},
+            exact_numerical_replay={}, result_states={'VERIFIED_NORMAL': 29})
+        for day, primary_only, profile_options in (
+                ('2026-11-30', True, {'confirm_haswell_avx2': True}),
+                ('2026-11-30', False, {}),
+                ('2026-11-29', True, {})):
+            with self.subTest(day=day, primary_only=primary_only), TemporaryDirectory() as folder:
+                repo = Path(folder)
+                with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                      patch.object(settle.sys, 'version_info', (3, 12, 16)),
+                      patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c'*40)),
+                      patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery,
+                      patch('research.chatgpt_dt_r1.replay_numerics.numerical_runtime', return_value={}),
+                      patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                      patch.object(settle.archive, '_cmd'),
+                      patch.object(settle.records, 'fetch_partial_head', return_value='b'*40),
+                      patch.object(settle.records, '_check_archive_commit') as lineage,
+                      patch.object(settle.records, 'RecordStore'),
+                      patch.object(settle, 'OfficialFeatureAudit'),
+                      patch.object(settle, '_score_archived_day', return_value=archived_result) as score):
+                    out = settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None,
+                        owner_private_pem=b'', day=day, archived_day=True, recover_exact_numerics=True,
+                        probability_audit_archive=pinned, probability_audit_output=repo / 'audit.sealed.json',
+                        probability_audit_primary_only=primary_only)
+                recovery.assert_called_once_with(repo, **profile_options)
+                self.assertIs(score.call_args.kwargs['exact_replay'], recovery.return_value)
+                context = score.call_args.kwargs['probability_audit'].keywords['context']
+                self.assertEqual(context.get('replay_profile_reference_run_id'),
+                                 settle.PRIMARY_PROFILE_REFERENCE_RUN if profile_options else None)
+                lineage.assert_called_once()
+                self.assertEqual(out['result_archive_commit'], pinned)
+                self.assertEqual(out['state'], 'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED')
+
     def test_fixed_profile_pair_cli_only_allows_the_pinned_day_and_replay(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
                 '--settle-codex-primary-profile']

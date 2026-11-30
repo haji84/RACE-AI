@@ -182,7 +182,8 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('            exit 0', branch)
 
     def test_primary_numerics_route_uses_only_fixed_day_and_saved_readback(self):
-        python_version = self.job().split('python-version: ', 1)[1].splitlines()[0]
+        python_step = self.job().split('python-version: >-', 1)[1].split('- name:', 1)[0]
+        python_version = ' '.join(python_step.split())
         pin = python_version.split("&& '3.12.16'", 1)[0]
         for mode in ('dt-r1-primary-numerics', 'dt-r1-primary-profile-confirm', 'codex-primary-profile-settle',
                      'dt-r1-order-profile-diagnose', 'dt-r1-order-profile-settle'):

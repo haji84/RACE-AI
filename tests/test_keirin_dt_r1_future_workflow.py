@@ -66,6 +66,9 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('[[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]',
                       self.job)
         self.assertIn('--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"', self.job)
+        setup = ' '.join(self.job.split('python-version: >-', 1)[1].split('- name:', 1)[0].split())
+        self.assertIn("(inputs.mode == 'dt-r1-exact-settle' && inputs.dossier_day == '2026-11-30' && "
+                      "inputs.dt_r1_probability_primary_only)) && '3.12.16'", setup)
         step = self.job.split('Retain only the encrypted fixed-one probability audit', 1)[1].split('- name:', 1)[0]
         self.assertIn('if: success()', step)
         self.assertIn("github.event_name == 'workflow_dispatch'", step)

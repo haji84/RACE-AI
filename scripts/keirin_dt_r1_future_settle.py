@@ -205,7 +205,8 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
             primary_numerical_counts['cold_absent' if control is None else 'cold_native_exact'] += 1
     if cold_hold:
         primary_cold_controls['encountered'] += 1
-    elif exact_replay is not None and control_rows and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED':
+    elif (primary_cold_controls is None and exact_replay is not None and control_rows and
+          diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'):
         def matches_control(candidate):
             try:
                 return (candidate['status'] == 'READY' and candidate['model_sha256'] == shadow.MODEL_SHA and
@@ -1443,6 +1444,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
     need(not probability_audit_primary_only or
          (probability_audit_archive is not None and probability_audit_output is not None),
          'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT')
+    fixed_probability_profile = probability_audit_primary_only and day == PRIMARY_NUMERICS_DAY
+    need(not fixed_probability_profile or sys.version_info[:3] == PRIMARY_PROFILE_PYTHON,
+         'PROBABILITY_AUDIT_PYTHON_RUNTIME_CHANGED')
     probability_cold_controls = Counter() if probability_audit_primary_only else None
     codex_primary_controls = Counter() if compare_codex_primary_only else None
     if probability_audit_archive is not None or probability_audit_output is not None:
@@ -1568,7 +1572,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             exact_replay = None
             if recover_exact_numerics or compare_codex_primary_only:
                 from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
-                exact_replay = ExactReplayRecovery(repo)
+                exact_replay = (ExactReplayRecovery(repo, confirm_haswell_avx2=True)
+                                if fixed_probability_profile else ExactReplayRecovery(repo))
             probability_audit = None
             if probability_audit_archive is not None:
                 from research.chatgpt_dt_r1.fixed_one_probability_audit import seal
@@ -1576,6 +1581,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                                reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'])
                 if probability_audit_primary_only:
                     context['replay_policy'] = EXACT_PRIMARY_POLICY
+                if fixed_probability_profile:
+                    context['replay_profile_reference_run_id'] = PRIMARY_PROFILE_REFERENCE_RUN
                 probability_audit = partial(seal, context=context, cipher_output=probability_audit_output,
                     owner_public=owner_public, owner_private=owner_private_pem, now=now)
             result = _score_archived_day(work, current, owner_private_pem, trained, venues,
