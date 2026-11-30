@@ -22,6 +22,8 @@ _MOVED_READBACK = 'KEIRIN_NOTE_FEED_REMOTE_READBACK'
 _MAX_PUBLISH_ATTEMPTS = 3
 _FAILURES = (ValueError, KeyError, TypeError, OSError, RuntimeError, subprocess.SubprocessError)
 _SECONDARY_CONTEXT_HOLD = 'HOLD_PUBLIC_RIDER_CONTEXT_SECONDARY'
+_DT_R1_FORECAST_HOLD = 'HOLD_DT_R1_NOTE_FORECAST'
+_DT_R1_FORECAST_STATES = {'DT_R1_NOTE_ARCHIVE_SAVED', 'DT_R1_NOTE_ARCHIVE_UNCHANGED', 'DT_R1_NOTE_NO_VERIFIED_CARDS'}
 _SECONDARY_CONTEXT_STATES = frozenset({
     'PUBLIC_RIDER_CONTEXT_SECONDARY_UPDATED', 'PUBLIC_RIDER_CONTEXT_SECONDARY_UNCHANGED',
     'PUBLIC_RIDER_CONTEXT_SECONDARY_NO_QUALIFYING_ROWS',
@@ -174,8 +176,31 @@ def _secondary_context_receipt(receipt):
     return safe
 
 
+
+def _freeze_dt_r1_note_projection(repo,root,note,entry,*,source_note_commit,clock):
+    from scripts.keirin_dt_r1_note_forecast import freeze_note_forecasts
+
+    return freeze_note_forecasts(repo,root,note,entry,source_note_commit=source_note_commit,clock=clock)
+
+
+def _dt_r1_forecast_receipt(receipt):
+    state = receipt['state']
+    if (state not in _DT_R1_FORECAST_STATES or type(receipt.get('provider_requests')) is not int
+            or receipt['provider_requests'] != 0):
+        return {'state':_DT_R1_FORECAST_HOLD}
+    safe = dict(state=state,provider_requests=0)
+    for key in ('eligible_card_races','new_forecasts','already_retained','held_cards'):
+        value = receipt.get(key)
+        if type(value) is int and 0 <= value <= 300:
+            safe[key] = value
+    commit = receipt.get('archive_commit')
+    if type(commit) is str and re.fullmatch('[0-9a-f]{40}',commit):
+        safe['archive_commit'] = commit
+    return safe
+
+
 def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,clock=None,source_commit=None,
-          reference_publisher=None,odds_stager=None,secondary_context_publisher=None):
+          reference_publisher=None,odds_stager=None,secondary_context_publisher=None,dt_r1_forecaster=None):
     with _phase('OWNER_FEED_READ'):
         repo=Path(repo).resolve();store=store or NoteFeedGit(repo)
         recipient=checked_recipient(recipient or json.loads(
@@ -225,6 +250,16 @@ def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,
                 result['acquisition']=safe
                 verified_archive = (not safe['provider_denied'] and
                                     result['state']=='KEIRIN_NOTE_ENCRYPTED_GIT_READBACK_VERIFIED')
+                selected_races = safe.get('selected_races')
+                verified_raw_cards = (verified_archive and type(selected_races) is int and selected_races > 0
+                                      and result.get('provider_denied') is False)
+                if dt_r1_forecaster is not None and verified_raw_cards:
+                    try:
+                        forecast = dt_r1_forecaster(repo,root,note,sealed['entry'],
+                            source_note_commit=result['source_commit'],clock=clock)
+                        result['dt_r1_note_forecast'] = _dt_r1_forecast_receipt(forecast)
+                    except (_FAILURES + (ImportError,)):
+                        result['dt_r1_note_forecast'] = {'state':_DT_R1_FORECAST_HOLD}
                 verified_capture = verified_archive and safe['captured_race_ids']
                 if reference_publisher is not None and verified_capture:
                     result['public_reference']=reference_publisher(repo,note,sealed['entry'],published_at=clock())
@@ -234,10 +269,7 @@ def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,
                     except (_FAILURES + (ImportError,)):
                         result['public_odds_handoff']={'state':'HOLD_PUBLIC_ODDS_HANDOFF'}
                 # Racecard comments can qualify independently of normalized forecast inputs.
-                selected_races = safe.get('selected_races')
-                if (secondary_context_publisher is not None and verified_archive
-                        and type(selected_races) is int and selected_races > 0
-                        and result.get('provider_denied') is False):
+                if secondary_context_publisher is not None and verified_raw_cards:
                     try:
                         published = secondary_context_publisher(repo,root,note,sealed['entry'],published_at=clock())
                         result['public_rider_context_secondary'] = _secondary_context_receipt(published)
@@ -365,6 +397,7 @@ def main(argv=None):
             if args.publish_reference:
                 callbacks['reference_publisher']=_publish_reference_projection
                 callbacks['secondary_context_publisher']=_publish_secondary_context_projection
+                callbacks['dt_r1_forecaster']=_freeze_dt_r1_note_projection
             if args.odds_handoff is not None:
                 def stage(root,note,entry):
                     from scripts.keirin_publish_forecast_odds import retain_admitted_book, stage_reference_handoff
