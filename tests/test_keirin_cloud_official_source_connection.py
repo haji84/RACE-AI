@@ -193,10 +193,10 @@ class OfficialConnectionTests(unittest.TestCase):
 
 class OfficialWorkflowTests(unittest.TestCase):
     def test_workflow_definitions_match_reviewed_structure_outside_run_bodies(self):
-        # Includes the reviewed SP and daily note module/test path filters; job definitions,
-        # permissions, schedules, source pins and conditions stay protected.
+        # Includes the reviewed DT-R1 dispatch and the production secrets
+        # scoped to the legacy archive step alongside the existing guards.
         digest = sha256(structural_lines(FLOW.read_text()).encode()).hexdigest()
-        self.assertEqual(digest, '56b6bd50be92d0b0e557d5292f8e6eea21673ae2627c467c7a3dc384a34c28d5')
+        self.assertEqual(digest, '1413333d654f32cf4316e95efd2bd292e8178f5a480bc9c71002d929d81e0903')
 
     def test_real_consumers_reuse_browser_version_in_existing_run_steps(self):
         content = FLOW.read_text()

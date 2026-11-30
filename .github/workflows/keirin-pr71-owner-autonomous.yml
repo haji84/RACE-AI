@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: false
+      dt_r1_note_capture:
+        description: "DT-R1 Site forecast only (YYYY-MM-DD@exact-main-SHA)"
+        required: false
+        type: string
+        default: ''
   push:
     branches: [main]
     paths:
@@ -206,6 +211,7 @@ jobs:
       github.repository == 'haji84/RACE-AI' &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '') &&
       inputs.manual71_pilot == true
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -243,6 +249,7 @@ jobs:
         vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
         vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
       !(github.event_name == 'workflow_dispatch' && inputs.manual71_pilot == true) &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '') &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'schedule' && github.event.schedule == '3,33 * * * *'))
     runs-on: ubuntu-24.04
@@ -332,6 +339,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       !(github.event_name == 'workflow_dispatch' && inputs.manual71_pilot == true) &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '') &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -363,37 +371,31 @@ jobs:
   github-hosted-pr71-cycle:
     needs: config_readiness
     if: >-
+      !cancelled() &&
       !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
         vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
         vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
         vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
       github.ref == 'refs/heads/main' &&
       !(github.event_name == 'workflow_dispatch' && inputs.manual71_pilot == true) &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'schedule' && needs.config_readiness.outputs.eligible == 'true'))
+      ((github.repository == 'haji84/RACE-AI' &&
+        github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '') ||
+       (needs.config_readiness.result == 'success' &&
+        (github.event_name == 'workflow_dispatch' ||
+         (github.event_name == 'schedule' && needs.config_readiness.outputs.eligible == 'true'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     outputs:
       committed: ${{ steps.archive.outputs.committed }}
-    env:
-      RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED }}
-      RACE_AI_AB_PUBLIC_CAPTURE_ENABLED: ${{ vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED }}
-      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}
-      RACE_AI_AB_SOURCE_S3_PREFIX: ${{ vars.RACE_AI_AB_SOURCE_S3_PREFIX }}
-      RACE_AI_STATE_KEY: ${{ secrets.RACE_AI_STATE_KEY }}
-      RACE_AI_KEIRIN_FEED_ENDPOINT: ${{ secrets.RACE_AI_KEIRIN_FEED_ENDPOINT }}
-      RACE_AI_KEIRIN_FEED_RIGHTS_REF: ${{ secrets.RACE_AI_KEIRIN_FEED_RIGHTS_REF }}
-      RACE_AI_KEIRIN_LICENSE_MANIFEST_B64: ${{ secrets.RACE_AI_KEIRIN_LICENSE_MANIFEST_B64 }}
-      RACE_AI_KEIRIN_LICENSE_DOCUMENT_B64: ${{ secrets.RACE_AI_KEIRIN_LICENSE_DOCUMENT_B64 }}
-      RACE_AI_KEIRIN_FEED_TOKEN: ${{ secrets.RACE_AI_KEIRIN_FEED_TOKEN }}
-      RACE_AI_OWNER_AUTO_SOURCE_PROFILE: owner-approved-winticket-keirinjp-20261109
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
       - uses: actions/checkout@v4
+        if: >-
+          !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '')
         with:
           ref: fe7e5581263b2b31fbd45536ac6a611c2779fa65
           path: pr71-source
@@ -401,8 +403,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Freeze DT-R1 from the Site before any result read
+        if: github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != ''
+        env:
+          DT_R1_NOTE_CAPTURE: ${{ inputs.dt_r1_note_capture }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DT_R1_NOTE_CAPTURE" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})@([0-9a-f]{40})$ ]]
+          capture_day="${BASH_REMATCH[1]}"
+          capture_head="${BASH_REMATCH[2]}"
+          [[ "$GITHUB_SHA" == "$capture_head" && "$(git rev-parse HEAD)" == "$capture_head" ]]
+          [[ "$(TZ=Asia/Tokyo date +%F)" == "$capture_day" ]]
+          python -m pip install --disable-pip-version-check --only-binary=:all: \
+            'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5' 'numpy==2.3.5' 'scipy==1.17.0'
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m scripts.keirin_note_feed_cycle \
+            --repo "$GITHUB_WORKSPACE" --dt-r1-capture "$DT_R1_NOTE_CAPTURE"
       - name: Restore Git AES state, run existing four models, encrypt only verified changes
+        if: >-
+          !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '')
         id: archive
+        env:
+          RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED }}
+          RACE_AI_AB_PUBLIC_CAPTURE_ENABLED: ${{ vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}
+          RACE_AI_AB_SOURCE_S3_PREFIX: ${{ vars.RACE_AI_AB_SOURCE_S3_PREFIX }}
+          RACE_AI_STATE_KEY: ${{ secrets.RACE_AI_STATE_KEY }}
+          RACE_AI_KEIRIN_FEED_ENDPOINT: ${{ secrets.RACE_AI_KEIRIN_FEED_ENDPOINT }}
+          RACE_AI_KEIRIN_FEED_RIGHTS_REF: ${{ secrets.RACE_AI_KEIRIN_FEED_RIGHTS_REF }}
+          RACE_AI_KEIRIN_LICENSE_MANIFEST_B64: ${{ secrets.RACE_AI_KEIRIN_LICENSE_MANIFEST_B64 }}
+          RACE_AI_KEIRIN_LICENSE_DOCUMENT_B64: ${{ secrets.RACE_AI_KEIRIN_LICENSE_DOCUMENT_B64 }}
+          RACE_AI_KEIRIN_FEED_TOKEN: ${{ secrets.RACE_AI_KEIRIN_FEED_TOKEN }}
+          RACE_AI_OWNER_AUTO_SOURCE_PROFILE: owner-approved-winticket-keirinjp-20261109
         shell: bash
         run: |
           set -euo pipefail
@@ -478,6 +511,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       github.ref == 'refs/heads/main' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != '') &&
       (needs.github-hosted-pr71-cycle.outputs.committed == 'true' ||
        (vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
         vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&

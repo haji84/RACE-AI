@@ -33,7 +33,7 @@ class FeedCycleTests(unittest.TestCase):
     def cycle(self,**kwargs):
         return importlib.import_module('scripts.keirin_note_feed_cycle').cycle(
             self.repo,recipient=self.recipient,store=self.store,collector=self.collect,
-            result_collector=self.collect_results,
+            result_collector=kwargs.pop('result_collector',self.collect_results),
             clock=kwargs.pop('clock',lambda:datetime(2030,1,15,0,0,tzinfo=timezone.utc)),
             source_commit='a'*40,**kwargs)
 
@@ -152,6 +152,64 @@ class FeedCycleTests(unittest.TestCase):
         self.assertEqual(len(self.result_calls),1)
         self.assertEqual(result['dt_r1_note_forecast'],dict(state='DT_R1_NOTE_ARCHIVE_SAVED',
             provider_requests=0,archive_commit='b'*40,new_forecasts=7,eligible_card_races=7,already_retained=0))
+
+    def test_dt_r1_capture_only_reaches_freeze_without_importing_or_calling_results(self):
+        self.seed()
+        self.collect=self.collect_raw_only
+        imported=__import__
+
+        def guard(name,*args,**kwargs):
+            if name == 'scripts.keirin_note_collect_results':
+                self.fail('capture-only mode imported the result collector')
+            return imported(name,*args,**kwargs)
+
+        forecast=Mock(return_value=dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,
+            archive_commit='b'*40,new_forecasts=1,eligible_card_races=1,already_retained=0,held_cards=0))
+        emit=Mock()
+        with patch('builtins.__import__',side_effect=guard):
+            report=self.cycle(dt_r1_capture_day='2030-01-15',dt_r1_forecaster=forecast,
+                              dt_r1_receipt_emitter=emit,result_collector=None)
+        forecast.assert_called_once()
+        emit.assert_called_once()
+        self.assertEqual(report['dt_r1_note_forecast']['new_forecasts'],1)
+        self.assertNotIn('results',report)
+        self.assertEqual(self.result_calls,[])
+
+    def test_dt_r1_capture_only_rechecks_jst_before_collecting(self):
+        self.seed()
+        for day, clock in (('2030-01-15',lambda:datetime(2030,1,15,15,tzinfo=timezone.utc)),
+                           ('2030-01-14',lambda:datetime(2030,1,15,0,tzinfo=timezone.utc))):
+            with self.subTest(day=day),self.assertRaisesRegex(ValueError,'DT_R1_NOTE_CAPTURE_JST_DAY'):
+                self.cycle(dt_r1_capture_day=day,clock=clock)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.result_calls,[])
+
+    def test_dt_r1_capture_only_preserves_source_and_provider_stop_holds(self):
+        self.seed()
+        forecaster=Mock()
+        options=dict(dt_r1_capture_day='2030-01-15',dt_r1_forecaster=forecaster)
+        self.collect=self.collect_empty
+        first=self.cycle(**options)
+        self.assertNotIn('dt_r1_note_forecast',first)
+        self.assertEqual(self.cycle(**options)['state'],'NOTE_NO_NEW_ELIGIBLE_RESEARCH_INPUTS')
+        self.assertEqual(self.result_calls,[])
+
+        def denied(**kwargs):
+            captured=self.collect_empty(**kwargs)
+            captured['safe_report']['provider_denied']=True
+            return captured
+
+        self.collect=denied
+        denied_result=self.cycle(**options)
+        self.assertTrue(denied_result['provider_denied'])
+        index=feed.load_index(self.store,self.recipient,self.store.head())
+        self.assertTrue(index['provider_denied'])
+        denied_again=self.cycle(**options)
+        self.assertEqual(denied_again['state'],'HOLD_NOTE_PREVIOUS_PROVIDER_DENIAL_NO_RETRY')
+        self.assertEqual(denied_again['provider_requests'],0)
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual(self.result_calls,[])
+        forecaster.assert_not_called()
 
     def test_dt_r1_marker_is_already_written_when_legacy_results_fail(self):
         from scripts import keirin_note_feed_cycle as cycle
@@ -375,6 +433,48 @@ class FeedCycleTests(unittest.TestCase):
             self.assertEqual(cycle.main(['--repo',str(self.repo),'--publish-reference']),0)
             emit=roll.call_args.kwargs['dt_r1_receipt_emitter']
             self.assertEqual(emit.keywords,dict(run_id='5',run_attempt='2'))
+
+    def test_dt_r1_capture_only_cli_requires_pinned_main_explicit_dispatch_and_arms_only_dt_r1(self):
+        from scripts import keirin_note_feed_cycle as cycle
+
+        today=datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+        head='a'*40
+        env=dict(GITHUB_REPOSITORY='haji84/RACE-AI',GITHUB_REPOSITORY_ID='1416489937',
+            GITHUB_REF='refs/heads/main',GITHUB_ACTIONS='true',GITHUB_EVENT_NAME='workflow_dispatch',
+            GITHUB_WORKFLOW_REF='haji84/RACE-AI/.github/workflows/keirin-pr71-owner-autonomous.yml@refs/heads/main',
+            GITHUB_JOB='github-hosted-pr71-cycle',GITHUB_SHA=head,GITHUB_RUN_ID='5',GITHUB_RUN_ATTEMPT='2')
+        command=['--repo',str(self.repo),'--dt-r1-capture',f'{today}@{head}']
+        with patch.dict(os.environ,env,clear=True),patch.object(cycle,'cycle',return_value={}) as roll, \
+             patch.object(cycle.subprocess,'check_output',return_value=head.encode()),redirect_stdout(StringIO()):
+            self.assertEqual(cycle.main(command),0)
+            self.assertEqual(set(roll.call_args.kwargs),{'dt_r1_capture_day','source_commit','dt_r1_forecaster',
+                                                       'dt_r1_receipt_emitter'})
+            self.assertEqual(roll.call_args.kwargs['dt_r1_capture_day'],today)
+            self.assertEqual(roll.call_args.kwargs['source_commit'],head)
+            self.assertIs(roll.call_args.kwargs['dt_r1_forecaster'],cycle._freeze_dt_r1_note_projection)
+            self.assertEqual(roll.call_args.kwargs['dt_r1_receipt_emitter'].keywords,dict(run_id='5',run_attempt='2'))
+
+        for changes,pin,checkout,options in (
+                ({'GITHUB_EVENT_NAME':'schedule'},command[-1],head,[]),
+                ({'GITHUB_JOB':'other-job'},command[-1],head,[]),
+                ({'GITHUB_REPOSITORY_ID':'other'},command[-1],head,[]),
+                ({'GITHUB_ACTIONS':'false'},command[-1],head,[]),
+                ({'GITHUB_REF':'refs/heads/fork'},command[-1],head,[]),
+                ({'GITHUB_REPOSITORY':'fork/RACE-AI'},command[-1],head,[]),
+                ({'GITHUB_WORKFLOW_REF':'same-job-in-another-workflow'},command[-1],head,[]),
+                ({},f'{today}@{"b"*40}',head,[]),
+                ({},f'{today}@{"A"*40}',head,[]),
+                ({},f'2030-02-31@{head}',head,[]),
+                ({},f'2020-01-01@{head}',head,[]),
+                ({},command[-1],'b'*40,[]),
+                ({},command[-1],head,['--publish-reference']),
+                ({},command[-1],head,['--odds-handoff',str(self.root)])):
+            with self.subTest(changes=changes,pin=pin,checkout=checkout,options=options), \
+                 patch.dict(os.environ,dict(env,**changes),clear=True),patch.object(cycle,'cycle') as roll, \
+                 patch.object(cycle.subprocess,'check_output',return_value=checkout.encode()), \
+                 self.assertRaises(ValueError):
+                cycle.main(command[:-1]+[pin]+options)
+            roll.assert_not_called()
 
     def append_archive(self):
         incoming=feed.seal_snapshot(packet(),self.recipient,kind='archive')
