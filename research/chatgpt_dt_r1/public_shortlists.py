@@ -98,8 +98,6 @@ def select(forecast, *, cutoff_at, source_at, selected_at, odds=None):
     ranked = f['trifectas']
     cap = min(_cap(odds, f['race_id'], ranked[0]['cars'], cutoff, selected), len(ranked))
     reason = 'ODDS_CAP' if cap < min(MAX_POINTS, len(ranked)) else 'MAX_POINTS'
-    if f['day'] >= '2026-12-01' and cap >= 8:
-        cap, reason = 8, 'STANDARD_CAP'
     count = cap
     for n in range(1, cap + 1):
         if fsum(item['probability'] for item in ranked[:n]) >= COVERAGE_TARGET:
@@ -110,6 +108,13 @@ def select(forecast, *, cutoff_at, source_at, selected_at, odds=None):
                tickets=[item['cars'] for item in ranked[:count]], reason=reason)
     _row(row, f['day'], selected)
     return row
+
+
+def standalone_points(selection, day):
+    """Keep the standalone public slate within its provisional limit from December 1."""
+    if day >= '2026-12-01' and len(selection['tickets']) > 8:
+        return dict(selection, tickets=selection['tickets'][:8], reason='STANDARD_CAP')
+    return selection
 
 
 def project_day(day, *, model_sha256, input_commit, published_at, races):

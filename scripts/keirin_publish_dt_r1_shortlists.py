@@ -11,6 +11,7 @@ from research.chatgpt_dt_r1.policy import clock
 
 def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc)):
     day = shortlists.checked(proposal)['day']
+    capped = dict(proposal, races=[shortlists.standalone_points(row, day) for row in proposal['races']])
     path = f'dt-r1/{day}.json'
     store = store or public.PublicForecastGit(repo)
     parent = store.head()
@@ -19,7 +20,8 @@ def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc
     previous = store.read_previous(parent, path)
     if previous is not None:
         prior = shortlists.checked(public._json(previous))
-        public.need(prior == dict(proposal, published_at=prior['published_at']), 'DT_R1_DAY_ALREADY_PUBLISHED')
+        public.need(any(prior == dict(item, published_at=prior['published_at']) for item in (proposal, capped)),
+                    'DT_R1_DAY_ALREADY_PUBLISHED')
         return public._candidates_receipt('DT_R1_PUBLIC_CURRENT', prior, parent)
     store.run(['merge-base', '--is-ancestor', proposal['input_commit'], parent])
     raw = store.read_previous(parent, f'forecasts/{day}.json')
@@ -30,7 +32,7 @@ def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc
     for row in proposal['races']:
         official = cutoffs[row['race_id']]
         public.need(official is None or clock(row['cutoff_at']) <= clock(official), 'DT_R1_REGISTRY_CUTOFF_CHANGED')
-    body = shortlists.checked(dict(proposal, published_at=now().isoformat()))
+    body = shortlists.checked(dict(capped, published_at=now().isoformat()))
     commit, packed = public._commit_projection(store, parent, path, body)
     public._push_projection(store, parent, path, commit, packed)
     return public._candidates_receipt('DT_R1_PUBLIC_PUBLISHED', body, commit)

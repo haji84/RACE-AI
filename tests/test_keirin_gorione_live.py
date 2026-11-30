@@ -73,7 +73,9 @@ class GorioneProjectionTest(unittest.TestCase):
         b = dict(f, model_sha256=DT_SHA, prediction_at=f['inputs_as_of'])
         selected = '2026-12-01T11:02:00+09:00'
         separate = public_shortlists.select(b, cutoff_at=b['cutoff_at'], source_at=b['inputs_as_of'], selected_at=selected)
-        self.assertEqual((len(separate['tickets']), separate['reason']), (8, 'STANDARD_CAP'))
+        self.assertEqual(len(separate['tickets']), 12)
+        offered = public_shortlists.standalone_points(separate, b['day'])
+        self.assertEqual((len(offered['tickets']), offered['reason']), (8, 'STANDARD_CAP'))
         for multiple, observed, cap in [(None, selected, 8), (10, selected, 2), (20, selected, 4),
                                         (99.9, selected, 8), (100, selected, 12),
                                         (100, '2026-12-01T11:03:00+09:00', 8)]:
