@@ -24,6 +24,7 @@ class LiveWorkflowTests(unittest.TestCase):
             ('workflow_dispatch', 'dt-r1-official-back-residual', 15),
             ('workflow_dispatch', 'dt-r1-official-prior-back-head-replay', 22),
             ('workflow_dispatch', 'dt-r1-settle', 15),
+            ('workflow_dispatch', 'codex-primary-settle', 15),
             ('workflow_dispatch', 'dt-r1-shadow', 15),
             ('schedule', 'dt-r1-exact-settle', 15),
             ('schedule', 'dt-r1-official-opponent-residual', 15),
@@ -48,7 +49,7 @@ class LiveWorkflowTests(unittest.TestCase):
     def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
         group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
         group = ' '.join(group.split()).removeprefix('>- ')
-        saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle', 'dt-r1-official-prior-back-head-replay',
+        saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle', 'codex-primary-settle', 'dt-r1-official-prior-back-head-replay',
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore')
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
@@ -99,6 +100,8 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','ref':'refs/heads/feature'},False),
+                ({'event':'workflow_dispatch','mode':'codex-primary-settle','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'codex-primary-settle','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','ref':'refs/heads/feature'},False),
@@ -120,6 +123,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle'},True),
+                ({'event':'workflow_dispatch','mode':'codex-primary-settle'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-opponent-residual'},True),
@@ -133,6 +137,23 @@ class LiveWorkflowTests(unittest.TestCase):
                 always=lambda:True,cancelled=lambda:v['cancelled'])
             with self.subTest(changes=changes):
                 self.assertEqual(bool(eval(expression,{'__builtins__':{}},context)),wanted)
+
+    def test_primary_codex_settlement_is_a_separate_saved_only_route(self):
+        self.assertIn('codex-settle, codex-primary-settle]', self.text())
+        branch = self.job().split('if [[ "$RESULT_MODE" = dt-r1-settle', 1)[1].split(
+            '          if [[ "$RESULT_MODE" == dt-r1-official-holdout', 1)[0]
+        self.assertIn('codex-primary-settle', branch.splitlines()[0])
+        strict = branch.split('if [ "$RESULT_MODE" = codex-settle ]; then', 1)[1].split(
+            'elif [ "$RESULT_MODE" = codex-primary-settle ]; then', 1)[0]
+        self.assertIn('day_arg+=(--compare-codex)', strict)
+        self.assertNotIn('--compare-codex-primary-only', strict)
+        primary = branch.split('elif [ "$RESULT_MODE" = codex-primary-settle ]; then', 1)[1].split(
+            'elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then', 1)[0]
+        self.assertIn('[[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]', primary)
+        self.assertIn('day_arg+=(--compare-codex-primary-only)', primary)
+        self.assertIn('python -m scripts.keirin_dt_r1_future_settle', branch)
+        self.assertIn(' | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"', branch)
+        self.assertIn('            exit 0', branch)
 
     def test_continuation_does_not_turn_on_the_legacy_source_variable(self):
         block = self.job()
