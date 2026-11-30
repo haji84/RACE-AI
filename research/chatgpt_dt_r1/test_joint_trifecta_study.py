@@ -1,9 +1,11 @@
 from itertools import permutations
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from .history_mix_study import exacta_marginal
+from . import joint_trifecta_study as study
 from .joint_trifecta_study import COLUMNS, correct_joint, fit_joint, joint_features
 
 
@@ -47,3 +49,17 @@ class JointTrifectaStudyTests(TestCase):
         self.assertLess(top_one['fitted_loss'], top_one['baseline_loss'])
         self.assertFalse(np.allclose(likelihood['coefficients'], top_one['coefficients']))
         self.assertTrue(np.all(np.abs(top_one['coefficients']) <= 2.))
+
+    def test_evaluation_summarizes_paired_full_laws(self):
+        model = Mock()
+        model.distribution.return_value = {'trifectas': [
+            {'cars': ticket, 'probability': probability}
+            for ticket, probability in zip(self.tickets, self.probabilities, strict=True)]}
+        row = dict(feature_status='READY', lines_known=True, line_groups=self.groups)
+        with (patch.object(study, '_cards', return_value=[('2026-05-01', [({}, row)])]),
+              patch.object(study, '_result_key', return_value=self.tickets[-1])):
+            result = study._evaluate(model, [], {name: np.zeros(9) for name in study.ARMS[1:]})
+        self.assertEqual(result['coverage']['common'], 1)
+        self.assertEqual(result['arms']['joint_top_one']['hits']['tri1'], 1)
+        paired = result['paired']['joint_top_one_minus_fixed_106']['tri1']
+        self.assertEqual(paired, {'delta': 0., 'ci95': [0., 0.]})
