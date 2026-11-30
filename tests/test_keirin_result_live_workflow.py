@@ -22,6 +22,7 @@ class LiveWorkflowTests(unittest.TestCase):
             ('workflow_dispatch', 'dt-r1-exact-settle', 22),
             ('workflow_dispatch', 'dt-r1-official-opponent-residual', 22),
             ('workflow_dispatch', 'dt-r1-official-back-residual', 15),
+            ('workflow_dispatch', 'dt-r1-official-prior-back-head-replay', 22),
             ('workflow_dispatch', 'dt-r1-settle', 15),
             ('workflow_dispatch', 'dt-r1-shadow', 15),
             ('schedule', 'dt-r1-exact-settle', 15),
@@ -47,7 +48,7 @@ class LiveWorkflowTests(unittest.TestCase):
     def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
         group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
         group = ' '.join(group.split()).removeprefix('>- ')
-        saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle',
+        saved = ('dt-r1-settle', 'dt-r1-exact-settle', 'codex-settle', 'dt-r1-official-prior-back-head-replay',
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore')
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
@@ -99,6 +100,8 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','tests':'failure'},False),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual','ref':'refs/heads/feature'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-opponent-residual','tests':'failure'},False),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-opponent-residual','ref':'refs/heads/feature'},False),
@@ -118,6 +121,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-tactics-back-audit'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-exact-settle'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-back-residual'},True),
+                ({'event':'workflow_dispatch','mode':'dt-r1-official-prior-back-head-replay'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-opponent-residual'},True),
                 ({'event':'workflow_dispatch','mode':'dt-r1-official-holdout'},True)]:
             v=dict(event='schedule',ref='refs/heads/main',repo='haji84/RACE-AI',id='1416489937',

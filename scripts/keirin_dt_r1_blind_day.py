@@ -226,7 +226,7 @@ def _frozen_source(repo, day, pin, current_head):
     return records.RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
 
 
-def _rescore(current, *, repo, day, private, producer_run, client, now):
+def _admitted_replay(current, *, repo, day, private, producer_run, client, now):
     packet, forecasts, report = _restore_private_projection(client, producer_run, day, private, now)
     pin = report['source_archive_commit']
     source = _frozen_source(repo, day, pin, current.head)
@@ -242,10 +242,17 @@ def _rescore(current, *, repo, day, private, producer_run, client, now):
         current_originals.keys() - originals.keys() <= missing_at_freeze and
         all(current.index['results'].get(rid, [])[:len(revisions)] == revisions
             for rid, revisions in source.index['results'].items()), 'BLIND_DAY_RESULT_INDEX_LINEAGE')
+    return source, races, packet, forecasts, report
+
+
+def _rescore(current, *, repo, day, private, producer_run, client, now):
+    source, races, packet, forecasts, report = _admitted_replay(
+        current, repo=repo, day=day, private=private, producer_run=producer_run, client=client, now=now)
+    current_originals = current.index['originals']
     settlement._prefetch_result_ciphers(current, races)
     result = _score_frozen(packet, forecasts, report['forecast_cipher_sha256'],
         lambda rid: settlement._result_row(current, rid, private, current_originals.get(rid), now()))
-    return result, pin
+    return result, source.head
 
 
 def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now, include_back=False):
@@ -258,12 +265,39 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
     race_ids = settlement._load_registry(source, private)['registered_race_ids']
     originals = source.index['originals']
     _verify_frozen_races(packet, forecasts, receipt, race_ids, originals)
-    records.prefetch_original_sources(source, forecasts)
     print(f'DT_R1_TACTICS_AUDIT_SOURCE_VERIFIED {len(forecasts)} {pin}', file=sys.stderr, flush=True)
-
     audit = OfficialTacticsInputAudit(include_back=include_back)
+    holds = Counter()
+    for _, row, history, hold in _tactics_input_rows(
+            source, forecasts, day=day, private=private, client=client, include_back=include_back):
+        if hold:
+            holds[hold] += 1
+            continue
+        try:
+            audit.add(row, timing_verified=True,
+                      back_history_records=history if include_back else None,
+                      line_history_records=history)
+        except (ValueError, KeyError, TypeError, OSError):
+            holds['TACTICS_INPUT_COVERAGE_UNVERIFIED'] += 1
+
+    support = audit.report()
+    count = support['audited_races']
+    settlement.need(count + sum(holds.values()) == len(forecasts), 'BLIND_DAY_TACTICS_DENOMINATOR')
+    return dict(schema=TACTICS_BACK_SCHEMA if include_back else TACTICS_SCHEMA, scope=TACTICS_SCOPE, day_jst=day,
+        state='OFFICIAL_TACTICS_INPUTS_AUDITED' if count else 'HOLD_NO_VERIFIED_TACTICS_INPUTS',
+        registered_races=len(race_ids), producer_forecast_races=len(forecasts),
+        producer_unforecasted_races=len(race_ids) - len(forecasts), audit_holds=dict(holds),
+        source_archive_commit=pin, tactics_input_support=support,
+        forecast_cipher_sha256=receipt['forecast_cipher_sha256'], projection_sha256=receipt['projection_sha256'],
+        target_result_reads=0, new_forecasts=0, provider_source_requests=0, state_writes=0,
+        formal_three_way_races=0, production_promoted=False)
+
+
+def _tactics_input_rows(source, forecasts, *, day, private, client, include_back):
+    records.prefetch_original_sources(source, forecasts)
     prior = OfficialHistory(source, private, include_half_lap=True, include_back=include_back)
-    cache, holds = {}, Counter()
+    cache = {}
+    originals = source.index['originals']
     for rid, frozen in forecasts.items():
         stage = 'OFFICIAL_PRERACE_SOURCE_UNVERIFIED'
         try:
@@ -280,23 +314,69 @@ def _audit_tactics_inputs(head, *, repo, day, private, producer_run, client, now
                 clock(row['context_as_of']) == clock(at) and all(row[key] == frozen[key] for key in
                     ('input_sha256', 'source_attestation_sha256')), 'BLIND_DAY_TACTICS_SOURCE_BINDING')
             stage = 'TACTICS_INPUT_COVERAGE_UNVERIFIED'
-            audit.add(row, timing_verified=True,
-                      back_history_records=history['history_records'] if include_back else None,
-                      line_history_records=history['history_records'])
+            history_records = history['history_records']
         except (ValueError, KeyError, TypeError, OSError):
-            holds[stage] += 1
+            yield rid, None, None, stage
+            continue
+        yield rid, row, history_records, None
 
-    support = audit.report()
-    count = support['audited_races']
-    settlement.need(count + sum(holds.values()) == len(forecasts), 'BLIND_DAY_TACTICS_DENOMINATOR')
-    return dict(schema=TACTICS_BACK_SCHEMA if include_back else TACTICS_SCHEMA, scope=TACTICS_SCOPE, day_jst=day,
-        state='OFFICIAL_TACTICS_INPUTS_AUDITED' if count else 'HOLD_NO_VERIFIED_TACTICS_INPUTS',
-        registered_races=len(race_ids), producer_forecast_races=len(forecasts),
-        producer_unforecasted_races=len(race_ids) - len(forecasts), audit_holds=dict(holds),
-        source_archive_commit=pin, tactics_input_support=support,
+
+def _replay_prior_back_head(current, *, repo, model_repo, day, private, producer_run, client, now):
+    from research.chatgpt_dt_r1 import official_prior_back_head as head
+
+    settlement.need(current.head == head.RESULT_PIN, 'B_HEAD_RESULT_PIN_MISMATCH')
+    source, races, _, frozen, receipt = _admitted_replay(
+        current, repo=repo, day=day, private=private, producer_run=producer_run, client=client, now=now)
+    settlement.need(source.head == head.SOURCE_PIN, 'B_HEAD_SOURCE_PIN_MISMATCH')
+    settlement.need((len(races), len(frozen)) == (head.REPLAY_REGISTRY_SIZE, head.REPLAY_COHORT_SIZE),
+                    'B_HEAD_FIXED_COHORT_MISMATCH')
+    models = head.load_models(model_repo, private)
+    predictions, input_holds, result_holds = {}, Counter(), Counter()
+    for rid, row, history, hold in _tactics_input_rows(
+            source, frozen, day=day, private=private, client=client, include_back=True):
+        if hold:
+            input_holds[hold] += 1
+            continue
+        try:
+            earlier = validate_forecast(frozen[rid])
+            settlement.need(clock(row['cutoff_at']) == clock(earlier['cutoff_at']) and
+                tuple(sorted(rider['car'] for rider in row['riders'])) == tuple(earlier['starters']),
+                'B_HEAD_FROZEN_CARD_MISMATCH')
+            predictions[rid] = head.replay_probabilities(models, row, history, inputs_as_of=row['context_as_of'])
+        except (ValueError, KeyError, TypeError, OSError):
+            input_holds['B_HEAD_PROJECTION_UNVERIFIED'] += 1
+
+    # Finish both arms on the full input cohort before opening any target result.
+    settlement.need(len(predictions) + sum(input_holds.values()) == len(frozen), 'B_HEAD_INPUT_PARTITION')
+    phases = settlement.OfficialPhaseFieldAudit()
+    common = []
+    if predictions:
+        settlement._prefetch_result_ciphers(current, predictions)
+    for rid, (probabilities, supported, riders) in predictions.items():
+        outcome = settlement._result_row(current, rid, private, source.index['originals'][rid], now(),
+                                         phase_fields=phases)
+        status = outcome['result_status']
+        leader = outcome.get('back_leader_car')
+        if status != 'VERIFIED_NORMAL':
+            result_holds[status] += 1
+        elif type(leader) is not int or any(leader not in arm for arm in probabilities.values()):
+            result_holds['OFFICIAL_B_LABEL_UNAVAILABLE'] += 1
+        else:
+            common.append((leader, probabilities, supported, riders))
+    settlement.need(len(common) + sum(result_holds.values()) == len(predictions), 'B_HEAD_RESULT_PARTITION')
+    return dict(schema=head.REPLAY_SCHEMA, scope=head.REPLAY_SCOPE, day_jst=day,
+        state='OFFICIAL_PRIOR_BACK_HEAD_REPLAY_SCORED' if common else 'HOLD_NO_OFFICIAL_B_COMMON',
+        registered_races=len(races), producer_forecast_races=len(frozen),
+        producer_unforecasted_races=len(races) - len(frozen), replayed_races=len(predictions),
+        source_archive_commit=source.head, result_archive_commit=current.head,
         forecast_cipher_sha256=receipt['forecast_cipher_sha256'], projection_sha256=receipt['projection_sha256'],
-        target_result_reads=0, new_forecasts=0, provider_source_requests=0, state_writes=0,
-        formal_three_way_races=0, production_promoted=False)
+        model_sha256=dict(zip(head.ARMS, (head.BASE_SHA, head.CANDIDATE_SHA), strict=True)),
+        input_holds=dict(input_holds), result_holds=dict(result_holds),
+        replayed_races_with_prior=sum(supported > 0 for _, supported, _ in predictions.values()),
+        replayed_riders_with_prior=sum(supported for _, supported, _ in predictions.values()),
+        replayed_rider_rows=sum(riders for _, _, riders in predictions.values()),
+        target_result_checks=len(predictions), new_forecasts=0, provider_source_requests=0,
+        state_writes=0, formal_three_way_races=0, production_promoted=False, **head.summarize(common))
 
 
 def _line_hold_supplement(*, repo, store, day, source_run, public, private, cipher_output, now):
@@ -353,13 +433,19 @@ def _line_hold_supplement(*, repo, store, day, source_run, public, private, ciph
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_output=None, rescore_producer=None,
-        audit_tactics_producer=None, audit_tactics_back=False, line_hold_source_run=None, now=continuation.now_utc):
+        audit_tactics_producer=None, audit_tactics_back=False, replay_prior_back_producer=None,
+        line_hold_source_run=None, now=continuation.now_utc):
     settlement.need(sum(operation is not None for operation in (cipher_output, rescore_producer,
-        audit_tactics_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
+        audit_tactics_producer, replay_prior_back_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
     settlement.need(type(audit_tactics_back) is bool and (not audit_tactics_back or audit_tactics_producer is not None),
                     'TACTICS_BACK_AUDIT_REQUIRES_PRODUCER')
     settlement.need(line_hold_source_run is None or (cipher_output is not None and
         re.fullmatch(r'[1-9][0-9]{0,17}', line_hold_source_run) is not None), 'LINE_HOLD_SOURCE_RUN_REQUIRED')
+    if replay_prior_back_producer is not None:
+        from research.chatgpt_dt_r1 import official_prior_back_head as head
+
+        settlement.need(day == head.REPLAY_DAY and replay_prior_back_producer == head.PRODUCER_RUN,
+                        'B_HEAD_REPLAY_SCOPE_MISMATCH')
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     settlement.need(day <= now().astimezone(continuation.form.JST).date().isoformat(), 'BLIND_DAY_FUTURE')
@@ -370,6 +456,14 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
         archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         pin = records.fetch_partial_head(work, with_ancestry=True)
+        if replay_prior_back_producer is not None:
+            records._check_archive_commit(work, head.RESULT_PIN)
+            store = records.RecordStore(work, day, index_commit=head.RESULT_PIN, reuse_owner_key=True)
+            result = _replay_prior_back_head(store, repo=work, model_repo=repo, day=day,
+                private=owner_private_pem, producer_run=replay_prior_back_producer,
+                client=GitHubEvidenceClient(), now=now)
+            return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                        replay_prior_back_producer_run_id=replay_prior_back_producer)
         if audit_tactics_producer is not None:
             result = _audit_tactics_inputs(pin, repo=work, day=day, private=owner_private_pem,
                 producer_run=audit_tactics_producer, client=GitHubEvidenceClient(), now=now,
@@ -435,7 +529,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
 
 def _exit_status(report):
     finished = (report['state'] in {'RESULT_BLIND_DAY_SCORED', 'OFFICIAL_TACTICS_INPUTS_AUDITED',
-                    'LINE_HOLD_BLIND_FORECASTS_FROZEN'} or
+                    'LINE_HOLD_BLIND_FORECASTS_FROZEN', 'OFFICIAL_PRIOR_BACK_HEAD_REPLAY_SCORED'} or
                 (report['state'] == 'HOLD_NO_VERIFIED_COMMON_RACE' and report['forecast_races'] > 0))
     return 0 if finished else 2
 
@@ -449,6 +543,7 @@ def main():
     operation.add_argument('--cipher-output', type=Path)
     operation.add_argument('--rescore-producer', metavar='RUN_ID')
     operation.add_argument('--audit-tactics-producer', metavar='RUN_ID')
+    operation.add_argument('--replay-prior-back-producer', metavar='RUN_ID')
     parser.add_argument('--audit-tactics-back', action='store_true')
     parser.add_argument('--line-hold-source-run', metavar='CAPTURE_RUN_ID')
     parser.add_argument('--day', required=True)
@@ -459,7 +554,11 @@ def main():
     except Exception as exc:
         reason = exc.reason if isinstance(exc, settlement.SettlementError) else 'BLIND_DAY_RUNTIME_UNVERIFIED'
         schema, scope = SCHEMA, SCOPE
-        if args.line_hold_source_run is not None:
+        if args.replay_prior_back_producer is not None:
+            from research.chatgpt_dt_r1 import official_prior_back_head as head
+
+            schema, scope = head.REPLAY_SCHEMA, head.REPLAY_SCOPE
+        elif args.line_hold_source_run is not None:
             schema, scope = LINE_HOLD_SCHEMA, LINE_HOLD_SCOPE
         if args.audit_tactics_producer is not None:
             schema, scope = (TACTICS_BACK_SCHEMA if args.audit_tactics_back else TACTICS_SCHEMA), TACTICS_SCOPE
