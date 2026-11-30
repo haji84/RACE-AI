@@ -183,7 +183,10 @@ def _recovery_worker():
 class ExactReplayRecovery:
     """Try alternate inference settings while retaining the caller's exact admission check."""
 
-    def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False):
+    def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False, case_limit=None):
+        if case_limit is not None and (confirm_haswell_avx2 or type(case_limit) is not int
+                                        or not 1 <= case_limit <= FIXED_HASWELL_AVX2_MAX_CASES):
+            raise ValueError('INVALID_RECOVERY_CASE_LIMIT')
         self.repo = repo
         self.environment = {key: os.environ[key] for key in NUMERIC_ENV if key in os.environ}
         profiles = _profiles()
@@ -194,7 +197,7 @@ class ExactReplayRecovery:
             profiles[HASWELL_AVX2_PROFILE] = dict(profiles['openblas_haswell'], **profiles['numpy_without_avx512'])
         self.profiles = {}
         self.required_runtime = None
-        self.case_limit = MAX_RECOVERY_CASES
+        self.case_limit = MAX_RECOVERY_CASES if case_limit is None else case_limit
         if confirm_haswell_avx2:
             self.required_runtime = _runtime_key(HASWELL_AVX2_RUNTIME)
             self.case_limit = FIXED_HASWELL_AVX2_MAX_CASES
