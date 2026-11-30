@@ -18,28 +18,45 @@ class OfficialLineRelationshipRunTests(TestCase):
         self.report = dict(day_jst=self.day, registered_races=35, forecast_races=1, source_archive_commit='a'*40,
                            forecast_cipher_sha256='b'*64, projection_sha256='c'*64)
 
-    def test_after_cutoff_audit_checks_weights_and_support_without_prediction_or_results(self):
-        audits = {'line_relationship': {'per_car_samples': {'1': {'role': 1, 'teammate': 1, 'adjacent': 1}}}}
-        cases = [(self.race, {'field_size': 7}, {'history_evidence': audits})]
+    def test_after_cutoff_audit_replays_distributions_without_saving_forecasts_or_reading_results(self):
+        as_of = self.day + 'T06:00:00+09:00'
+        base = {'context_as_of': as_of, 'field_size': 7}
+        enriched = {'history_evidence': {'line_relationship': {'per_car_samples': {
+            '1': {'role': 1, 'teammate': 1, 'adjacent': 1}}}}}
+        cases = [(self.race, base, enriched)]
+        control = dict(starters=list(range(1, 8)), trifectas=[{'cars': [1, 2, 3]}], exactas=[{'cars': [1, 2]}])
+        candidate = dict(control, trifectas=[{'cars': [1, 2, 4]}],
+                         line_relationship_support={'role': 1, 'teammate': 1, 'adjacent': 1})
+        predicted = dict(two_year_106=control, line_113_zero=control, line_113=candidate)
         late = lambda: clock(self.day + 'T21:00:00+09:00')
         with (patch.object(runner.auxiliary, '_restore_base', return_value=(object(), [], self.baseline, self.report)),
               patch.object(runner, '_cases', return_value=cases) as prepare,
               patch.object(runner.trial, 'load_models') as load,
-              patch.object(runner.trial, 'predict') as predict,
+              patch.object(runner.trial, 'predict', return_value=predicted) as predict,
+              patch.object(runner.trial, 'validate_arms', side_effect=lambda arms: arms) as verify,
               patch.object(runner.codec, 'seal_evidence') as seal,
-              patch.object(runner.settlement, '_prefetch_result_ciphers') as results):
+              patch.object(runner.settlement, '_prefetch_result_ciphers') as results,
+              patch.object(runner.settlement, '_result_row') as result):
             receipt = runner.generate(self.current, repo=None, model_repo=None, private=b'fixture', public=None,
                 destination=None, client=None, now=late, base_producer='46284792196')
         self.assertEqual(receipt['state'], runner.AUDITED)
         self.assertEqual(receipt['support']['adjacent_rows'], 1)
         self.assertEqual(receipt['support']['rider_rows'], 7)
+        self.assertEqual(receipt['replayed_races'], 1)
+        self.assertEqual(receipt['replayed_candidate_distributions'], 3)
+        self.assertEqual(receipt['top1_changes_vs_zero'], {'trifectas': 1, 'exactas': 0})
         self.assertEqual(receipt['new_forecasts'], 0)
         self.assertEqual(receipt['target_result_reads'], 0)
+        self.assertNotIn('arms', receipt)
+        self.assertNotIn('forecast_cipher_sha256', receipt)
         load.assert_called_once()
         prepare.assert_called_once()
-        predict.assert_not_called()
+        predict.assert_called_once_with(load.return_value, base, enriched, prediction_at=as_of)
+        verify.assert_called_once_with(dict(frozen_dt_r1=self.baseline,
+                                             **{arm: {self.race: row} for arm, row in predicted.items()}))
         seal.assert_not_called()
         results.assert_not_called()
+        result.assert_not_called()
 
     def test_future_freeze_refuses_late_run_before_loading_weights_or_cards(self):
         late = lambda: clock(self.day + 'T10:46:00+09:00')

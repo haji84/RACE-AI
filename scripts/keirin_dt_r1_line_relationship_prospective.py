@@ -87,22 +87,28 @@ def generate(current, *, repo, model_repo, private, public, destination, client,
     safe = dict(_scope(report, base_producer), **auxiliary._base_pins(report),
                 target_result_reads=0, provider_source_requests=0, state_writes=0, production_promoted=False)
     deadline = min(clock(row['cutoff_at']) for row in baseline.values()) - auxiliary.MARGIN
-    _need(destination is None or now() <= deadline, 'T15')
+    replay_only = destination is None
+    _need(replay_only or now() <= deadline, 'T15')
     models = trial.load_models(model_repo, private)
-    if destination is None:
-        cases = _cases(source, baseline, private=private, client=client, now=now, deadline=None)
-        support = trial.support_summary((base['field_size'], trial.card_support(enriched))
-                                        for _, base, enriched in cases)
-        return dict(safe, state=AUDITED, support=support, new_forecasts=0)
-
     arms = {arm: {} for arm in trial.MODEL_SHA256}
-    for rid, base, enriched in _cases(source, baseline, private=private, client=client,
-                                      now=now, deadline=deadline):
-        calculated = now()
-        _need(calculated <= deadline, 'T15')
-        for arm, forecast in trial.predict(models, base, enriched, prediction_at=calculated.isoformat()).items():
+    cases = _cases(source, baseline, private=private, client=client, now=now,
+                   deadline=None if replay_only else deadline)
+    for rid, base, enriched in cases:
+        if replay_only:
+            # Reproduce the admitted input clock in memory; no sealed prediction is issued.
+            prediction_at = base['context_as_of']
+        else:
+            calculated = now()
+            _need(calculated <= deadline, 'T15')
+            prediction_at = calculated.isoformat()
+        for arm, forecast in trial.predict(models, base, enriched, prediction_at=prediction_at).items():
             arms[arm][rid] = forecast
     checked = trial.validate_arms(dict(frozen_dt_r1=baseline, **arms))
+    if replay_only:
+        return dict(safe, state=AUDITED, support=_measure(checked), new_forecasts=0,
+                    replayed_races=len(baseline), replayed_candidate_distributions=sum(map(len, arms.values())),
+                    top1_changes_vs_zero=_zero_effect_counts(checked))
+
     frozen = now()
     _need(frozen <= deadline, 'T15')
     frozen_at = frozen.isoformat()
