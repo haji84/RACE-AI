@@ -42,9 +42,12 @@ from scripts.keirin_dt_r1_owner_restore import BACK_RECEIPT
 SCHEMA = 'DT_R1_FIRST_FUTURE_SETTLEMENT_V1'
 DAY_SCHEMA = 'DT_R1_ARCHIVED_DAY_SETTLEMENT_V1'
 AUDIT_SCHEMA = 'DT_R1_ARCHIVED_DAY_FIXED_ONE_AUDIT_V1'
+CODEX_PRIMARY_SCHEMA = 'DT_R1_CODEX_PRIMARY_SETTLEMENT_V1'
 FIRST_SCOPE = 'FIRST_PINNED_DT_ONLY_COHORT'
 DAY_SCOPE = 'REGISTERED_DAY_FIRST_T15_ORIGINALS'
 AUDIT_SCOPE = 'REGISTERED_DAY_FIRST_T15_FIXED_ONE_PROBABILITY'
+CODEX_PRIMARY_SCOPE = 'REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR'
+EXACT_PRIMARY_POLICY = 'EXACT_PRIMARY_COLD_MARKET_HELD_V1'
 PDCA_TRIFECTA_POINTS = 4
 BACK_ARMS = ('back_mixture', 'direct')
 FINAL_RESULT_STATES = {'VERIFIED_NORMAL', 'NON_UNIQUE_TOP3', 'OFFICIAL_REFUND', 'OFFICIAL_CANCELLED'}
@@ -81,7 +84,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
                             personal_add=None, personal_pairs=None, personal_holds=None, numerical_probe=None,
                             read_forecast_evidence=None, exact_replay=None,
-                            probability_cold_controls=None):
+                            primary_cold_controls=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
     with _stage('FORECAST_DECRYPT_UNVERIFIED'):
@@ -170,11 +173,11 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     if numerical_probe is not None and control_rows and diagnostic in (None, 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'):
         numerical_probe.observe(trained, control_rows[0], base['no_history_control']['markets_sha256'],
                                 expected['no_history_control']['markets_sha256'])
-    cold_hold = (probability_cold_controls is not None and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'
+    cold_hold = (primary_cold_controls is not None and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'
                  and shadow._sha(base['no_history_control']['markets_sha256'])
                  and shadow._sha(expected['no_history_control']['markets_sha256']))
     if cold_hold:
-        probability_cold_controls['encountered'] += 1
+        primary_cold_controls['encountered'] += 1
     elif exact_replay is not None and control_rows and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED':
         def matches_control(candidate):
             try:
@@ -211,11 +214,12 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     checked = validate_forecast(saved['forecast'])
     need(checked['starters'] == sorted(r['car'] for r in original['snapshot']['riders']),
          'FORECAST_ROSTER_CHANGED')
-    if probability_cold_controls is not None:
-        # Probability-only audit requires exact agreement for the entire primary forecast.
-        # Its comparison forecasts remain outside this audit's admitted originals.
+    if primary_cold_controls is not None:
+        # Only the full exact primary forecast is admitted in these scopes.
         if cold_hold:
-            probability_cold_controls['primary_replayed'] += 1
+            primary_cold_controls['primary_replayed'] += 1
+        else:
+            primary_cold_controls['control_absent' if control is None else 'control_exact'] += 1
         return saved['forecast']
     if personal_add is not None:
         personal_add(payload=payload, original=original, baseline=row, prior=prior, prediction_at=replay_at)
@@ -645,9 +649,11 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
                         phase_fields=None, exact_replay=None, probability_audit=None,
-                        probability_cold_controls=None):
+                        probability_cold_controls=None, codex_primary_controls=None):
     need(probability_cold_controls is None or probability_audit is not None,
          'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT')
+    need(codex_primary_controls is None or (codex_repo is not None and probability_audit is None),
+         'CODEX_PRIMARY_ONLY_REQUIRES_PAIR_SETTLEMENT')
     day = current.day
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         registry = _load_registry(current, private)
@@ -694,8 +700,9 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     personal_pairs, personal_holds = {}, {}
     read_forecast_evidence = codec.verified_evidence_reader(private)
     replay_options = {'exact_replay': exact_replay} if exact_replay is not None else {}
-    if probability_cold_controls is not None:
-        replay_options['probability_cold_controls'] = probability_cold_controls
+    primary_controls = codex_primary_controls if codex_primary_controls is not None else probability_cold_controls
+    if primary_controls is not None:
+        replay_options['primary_cold_controls'] = primary_controls
     codex_report = None
     if codex_repo is not None:
         try:
@@ -1045,12 +1052,33 @@ def _numerical_diagnosis_state(result):
     return state, 'HOLD_NO_PROFILE_EVALUATED'
 
 
+def _codex_primary_denominators(result, controls):
+    candidates = result['independently_timed_candidates']
+    primary = result['owner_originals_replayed']
+    exact = controls['control_exact']
+    absent = controls['control_absent']
+    held = controls['primary_replayed']
+    encountered = controls['encountered']
+    need(exact + absent + held == primary and 0 <= held <= encountered <= candidates and
+         encountered - held <= candidates - primary, 'CODEX_PRIMARY_ONLY_DENOMINATOR')
+    return dict(replay_policy=EXACT_PRIMARY_POLICY, primary=dict(independently_timed=candidates, replayed=primary),
+                no_history_control=dict(exact_among_replayed_primary=exact, absent_among_replayed_primary=absent,
+                    market_hash_held_among_replayed_primary=held, market_hash_mismatch_encountered=encountered,
+                    market_hash_mismatch_primary_held=encountered - held, scored_pairs=0))
+
+
 def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, day=DAY,
                    archived_day=False, compare_personal_history=False, compare_codex=False,
                    order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
                    prospective_order_half_lap=False, recover_exact_numerics=False,
                    probability_audit_archive=None, probability_audit_output=None,
-                   probability_audit_primary_only=False, now=continuation.now_utc, progress=None):
+                   probability_audit_primary_only=False, compare_codex_primary_only=False,
+                   now=continuation.now_utc, progress=None):
+    need(not compare_codex_primary_only or (archived_day and day is not None and not any((
+        compare_codex, compare_personal_history, order_only_producer is not None, compare_order_half_lap,
+        diagnose_order_numerics, prospective_order_half_lap, recover_exact_numerics,
+        probability_audit_archive is not None, probability_audit_output is not None, probability_audit_primary_only))),
+        'CODEX_PRIMARY_ONLY_REQUIRES_ONLY_EXPLICIT_DAY')
     need(not (compare_order_half_lap or prospective_order_half_lap) or
          (archived_day and day is not None and order_only_producer is not None),
          'ORDER_HALF_LAP_REQUIRES_EXPLICIT_DAY_AND_ORDER_ONLY_PRODUCER')
@@ -1065,6 +1093,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
          (probability_audit_archive is not None and probability_audit_output is not None),
          'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT')
     probability_cold_controls = Counter() if probability_audit_primary_only else None
+    codex_primary_controls = Counter() if compare_codex_primary_only else None
     if probability_audit_archive is not None or probability_audit_output is not None:
         need(recover_exact_numerics and archived_day and day is not None and
              type(probability_audit_archive) is str and archive.COMMIT.fullmatch(probability_audit_archive) and
@@ -1111,7 +1140,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 from research.chatgpt_dt_r1.official_personal_study import OfficialPersonalStudy
                 personal = OfficialPersonalStudy(trained, venues)
             exact_replay = None
-            if recover_exact_numerics:
+            if recover_exact_numerics or compare_codex_primary_only:
                 from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
                 exact_replay = ExactReplayRecovery(repo)
             probability_audit = None
@@ -1120,17 +1149,20 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 context = dict(day_jst=day, model_sha256=shadow.MODEL_SHA, result_archive_commit=tip,
                                reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'])
                 if probability_audit_primary_only:
-                    context['replay_policy'] = 'EXACT_PRIMARY_COLD_MARKET_HELD_V1'
+                    context['replay_policy'] = EXACT_PRIMARY_POLICY
                 probability_audit = partial(seal, context=context, cipher_output=probability_audit_output,
                     owner_public=owner_public, owner_private=owner_private_pem, now=now)
             result = _score_archived_day(work, current, owner_private_pem, trained, venues,
                                          client, now, legacy[:2] if legacy else None,
                                          back_trial=_lazy_back_trial(contexts, repo, root, owner_private_pem),
-                                         feature_audit=OfficialFeatureAudit(trained), personal_study=personal,
-                                         codex_repo=repo if compare_codex else None, progress=progress,
-                                         phase_fields=OfficialPhaseFieldAudit(), exact_replay=exact_replay,
+                                         feature_audit=None if compare_codex_primary_only else OfficialFeatureAudit(trained),
+                                         personal_study=personal,
+                                         codex_repo=repo if compare_codex or compare_codex_primary_only else None,
+                                         progress=progress, exact_replay=exact_replay,
+                                         phase_fields=None if compare_codex_primary_only else OfficialPhaseFieldAudit(),
                                          probability_audit=probability_audit,
-                                         probability_cold_controls=probability_cold_controls)
+                                         probability_cold_controls=probability_cold_controls,
+                                         codex_primary_controls=codex_primary_controls)
             scope_fields = dict(schema=DAY_SCHEMA, scope=DAY_SCOPE)
         else:
             verified, origin, retention = legacy
@@ -1179,6 +1211,13 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
         elif diagnose_order_numerics:
             scope_fields = dict(schema=ORDER_NUMERICS_SCHEMA, scope=ORDER_NUMERICS_SCOPE)
             state, result['order_only_numerics_state'] = _numerical_diagnosis_state(result)
+        elif compare_codex_primary_only:
+            scope_fields = dict(schema=CODEX_PRIMARY_SCHEMA, scope=CODEX_PRIMARY_SCOPE)
+            result['exact_primary_comparison'] = _codex_primary_denominators(result, codex_primary_controls)
+            result.pop('pdca')
+            paired = result['metrics']['paired_codex']
+            state = ('DT_CODEX_PRIMARY_PAIR_SCORED' if paired.get('official_scorable_pairs', 0)
+                     else 'HOLD_NO_VERIFIED_CODEX_PRIMARY_PAIR')
         elif prospective_order_half_lap:
             state = ('DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED'
                      if result['order_half_lap_study'].get('common_official_scorable', 0)
@@ -1203,6 +1242,8 @@ def main(argv=None):
     parser.add_argument('--compare-personal-history', action='store_true',
                         help='In-memory retrospective comparison on that explicit day')
     parser.add_argument('--compare-codex', action='store_true', help='Score both independently retained first originals')
+    parser.add_argument('--compare-codex-primary-only', action='store_true',
+                        help='Compare exactly replayed first originals, holding auxiliary cold market differences')
     parser.add_argument('--order-only-producer', help='Score this independently retained order-only comparison batch')
     half_lap = parser.add_mutually_exclusive_group()
     half_lap.add_argument('--compare-order-half-lap', action='store_true',
@@ -1218,6 +1259,11 @@ def main(argv=None):
     parser.add_argument('--probability-audit-primary-only', action='store_true',
                         help='Require exact primary replay and report deferred cold market hash differences')
     args = parser.parse_args(argv)
+    if args.compare_codex_primary_only and (not args.day or any((args.compare_codex, args.compare_personal_history,
+            args.order_only_producer is not None, args.compare_order_half_lap, args.diagnose_order_numerics,
+            args.settle_prospective_order_half_lap, args.recover_exact_numerics, args.probability_audit_primary_only,
+            args.probability_audit_archive is not None, args.probability_audit_output is not None))):
+        parser.error('--compare-codex-primary-only requires --day without other studies')
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
     if args.settle_prospective_order_half_lap and (not args.day or not args.order_only_producer or
@@ -1244,6 +1290,7 @@ def main(argv=None):
             owner_public_pem=args.owner_public_pem, owner_private_pem=private,
             day=args.day if args.day is not None else DAY, archived_day=args.day is not None,
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
+            compare_codex_primary_only=args.compare_codex_primary_only,
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
@@ -1254,7 +1301,9 @@ def main(argv=None):
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        if args.probability_audit_archive is not None or args.probability_audit_output is not None:
+        if args.compare_codex_primary_only:
+            schema, scope = CODEX_PRIMARY_SCHEMA, CODEX_PRIMARY_SCOPE
+        elif args.probability_audit_archive is not None or args.probability_audit_output is not None:
             schema, scope = AUDIT_SCHEMA, AUDIT_SCOPE
         elif args.diagnose_order_numerics:
             schema, scope = ORDER_NUMERICS_SCHEMA, ORDER_NUMERICS_SCOPE
@@ -1271,7 +1320,7 @@ def main(argv=None):
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
                                     'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
-                                    'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED') else 2
+                                    'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED') else 2
 
 
 if __name__ == '__main__':

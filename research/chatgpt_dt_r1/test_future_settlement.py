@@ -7,6 +7,7 @@ from itertools import permutations
 from io import StringIO
 import json
 from math import nextafter, inf
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -243,6 +244,69 @@ class FutureSettlementTests(unittest.TestCase):
               redirect_stdout(StringIO())):
             self.assertEqual(settle.main([*args, '--day', DAY]), 0)
             self.assertTrue(run.call_args.kwargs['recover_exact_numerics'])
+
+    def test_primary_pair_cli_is_separate_from_strict_settlement_and_other_studies(self):
+        root = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        flag = ['--compare-codex-primary-only']
+        for extra in ([], ['--day', DAY, '--compare-codex'], ['--day', DAY, '--compare-personal-history'],
+                      ['--day', DAY, '--order-only-producer', '123'], ['--day', DAY, '--recover-exact-numerics'],
+                      ['--day', DAY, '--probability-audit-output', '/sealed']):
+            with self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*root, *flag, *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_CODEX_PRIMARY_PAIR_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*root, *flag, '--day', DAY]), 0)
+            self.assertTrue(run.call_args.kwargs['compare_codex_primary_only'])
+            self.assertFalse(run.call_args.kwargs['compare_codex'])
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_OFFICIAL_RESULTS_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*root, '--compare-codex', '--day', DAY]), 0)
+            self.assertTrue(run.call_args.kwargs['compare_codex'])
+            self.assertFalse(run.call_args.kwargs['compare_codex_primary_only'])
+
+    def test_primary_pair_reports_replay_partitions_and_requires_a_common_official_result(self):
+        day = '2026-11-30'
+        for common in (0, 1):
+            with self.subTest(common=common), TemporaryDirectory() as folder:
+                repo = Path(folder)
+                pair = dict(same_source_originals=3, official_scorable_pairs=common, formal_three_way_races=0)
+
+                def archived_day(*args, codex_repo, exact_replay, codex_primary_controls,
+                                 probability_audit, probability_cold_controls, **kwargs):
+                    self.assertEqual(codex_repo, repo)
+                    self.assertIs(exact_replay, recovery.return_value)
+                    self.assertIsNone(probability_audit)
+                    self.assertIsNone(probability_cold_controls)
+                    codex_primary_controls.update(control_exact=1, control_absent=1, primary_replayed=1, encountered=2)
+                    return dict(registered_races=5, independently_timed_candidates=4, owner_originals_replayed=3,
+                                metrics=dict(paired_codex=pair), pdca={})
+
+                with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                      patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'a'*40)),
+                      patch.object(settle.archive, '_cmd'),
+                      patch.object(settle.records, 'fetch_partial_head', return_value='b'*40),
+                      patch.object(settle.records, 'RecordStore'),
+                      patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                      patch.object(settle, '_score_archived_day', side_effect=archived_day),
+                      patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery):
+                    result = settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None,
+                        owner_private_pem=b'', day=day, archived_day=True, compare_codex_primary_only=True)
+                self.assertEqual(result['schema'], settle.CODEX_PRIMARY_SCHEMA)
+                self.assertEqual(result['state'], 'DT_CODEX_PRIMARY_PAIR_SCORED' if common else
+                                 'HOLD_NO_VERIFIED_CODEX_PRIMARY_PAIR')
+                self.assertEqual(result['exact_primary_comparison'], dict(
+                    replay_policy='EXACT_PRIMARY_COLD_MARKET_HELD_V1',
+                    primary=dict(independently_timed=4, replayed=3), no_history_control=dict(
+                        exact_among_replayed_primary=1, absent_among_replayed_primary=1,
+                        market_hash_held_among_replayed_primary=1, market_hash_mismatch_encountered=2,
+                        market_hash_mismatch_primary_held=1, scored_pairs=0)))
+                self.assertEqual(result['metrics']['paired_codex'], pair)
+                self.assertNotIn('pdca', result)
+                for key in ('state_writes', 'training_runs', 'new_forecasts', 'provider_source_requests',
+                            'formal_three_way_races'):
+                    self.assertEqual(result[key], 0)
 
     def test_prospective_half_lap_cli_requires_a_distinct_scope_and_real_pair(self):
         root = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
@@ -823,7 +887,7 @@ class FutureSettlementTests(unittest.TestCase):
                 replay(None)
             holds, controls, pairs = Counter(), {}, {}
             recovery = SimpleNamespace(recover=Mock())
-            self.assertEqual(replay(recovery, probability_cold_controls=holds,
+            self.assertEqual(replay(recovery, primary_cold_controls=holds,
                                    history_controls=controls, back_pairs=pairs), saved)
             self.assertEqual(dict(holds), {'encountered': 1, 'primary_replayed': 1})
             self.assertEqual((controls, pairs), ({}, {}))
@@ -833,9 +897,50 @@ class FutureSettlementTests(unittest.TestCase):
             recovery.recover.return_value = None
             with patch.object(settle, 'forecast_row', side_effect=drift):
                 with self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED'):
-                    replay(recovery, probability_cold_controls=holds)
+                    replay(recovery, primary_cold_controls=holds)
             self.assertEqual(dict(holds), {'encountered': 1})
             self.assertEqual([call.kwargs['role'] for call in recovery.recover.call_args_list], ['forecast'])
+
+            holds.clear()
+            different_distribution = deepcopy(saved)
+            first = different_distribution['trifectas'][0]
+            first['probability'] = nextafter(first['probability'], inf)
+            recovery.recover = Mock(return_value=different_distribution)
+            with (patch.object(settle, 'forecast_row', side_effect=drift),
+                  self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED')):
+                replay(recovery, primary_cold_controls=holds)
+            self.assertEqual(dict(holds), {'encountered': 1})
+
+            holds.clear()
+            recovery.recover = Mock(side_effect=exact_candidate)
+            with patch.object(settle, 'forecast_row', side_effect=drift):
+                self.assertEqual(replay(recovery, primary_cold_controls=holds), saved)
+            self.assertEqual(dict(holds), {'encountered': 1, 'primary_replayed': 1})
+            self.assertEqual([call.kwargs['role'] for call in recovery.recover.call_args_list], ['forecast'])
+
+        retained = settle.codec.decrypt_evidence(sealed, fixture.private)
+        for kind in ('different_projection', 'invalid_auxiliary_digest', 'different_auxiliary_ranking'):
+            with self.subTest(kind=kind):
+                payload = deepcopy(retained)
+                shared = payload['shared_material']
+                if kind == 'different_projection':
+                    shared['source_projection_sha256'] = '0' * 64
+                if kind == 'invalid_auxiliary_digest':
+                    shared['no_history_control']['markets_sha256'] = 'malformed'
+                if kind == 'different_auxiliary_ranking':
+                    shared['no_history_control']['trifecta_top12'].reverse()
+                modified = settle.codec.seal_evidence(payload, fixture.public, fixture.day,
+                                                       entry['clocks']['seal_started_at'])
+                manifest_entry = deepcopy(entry)
+                manifest_entry['cipher']['sha256'] = sha256(modified).hexdigest()
+                manifest_entry['bindings']['shared_material_sha256'] = settle.digest(shared)
+                holds = Counter()
+                with (patch.object(settle, 'OfficialHistory', return_value=prior),
+                      patch.object(shadow, 'forecast_row', side_effect=drift),
+                      self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED')):
+                    settle._forecast_from_original(manifest_entry, modified, manifest, fixture.store,
+                        fixture.rid, fixture.private, trained, venues, object(), {}, primary_cold_controls=holds)
+                self.assertFalse(holds)
 
         def change_cold_features(model, row, **kwargs):
             return dict(predict(model, row, **kwargs), feature_input_sha256='0' * 64)
@@ -844,18 +949,21 @@ class FutureSettlementTests(unittest.TestCase):
               patch.object(shadow, 'forecast_row', side_effect=change_cold_features)):
             holds = Counter()
             with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
-                replay(None, probability_cold_controls=holds)
+                replay(None, primary_cold_controls=holds)
             self.assertFalse(holds)
 
         def changed_metadata(model, row, **kwargs):
             return dict(predict(model, row, **kwargs), confidence={'label': 'CHANGED'})
 
         with (patch.object(settle, 'OfficialHistory', return_value=prior),
-              patch.object(settle, 'forecast_row', side_effect=changed_metadata)):
+              patch.object(settle, 'forecast_row', side_effect=changed_metadata),
+              patch.object(shadow, 'forecast_row', side_effect=drift)):
             recovery = SimpleNamespace(recover=Mock())
+            holds = Counter()
             with self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED'):
-                replay(recovery)
+                replay(recovery, primary_cold_controls=holds)
             recovery.recover.assert_not_called()
+            self.assertEqual(dict(holds), {'encountered': 1})
 
     def test_back_restore_is_lazy_once_even_after_a_failed_restore(self):
         for fails in (False, True):

@@ -162,7 +162,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -227,7 +227,7 @@ concurrency:
   group: >-
     keirin-result-live-${{ github.ref }}${{
     (github.event_name == 'workflow_dispatch' &&
-    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle",
+    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","codex-settle","codex-primary-settle",
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-official-prior-back-head-replay"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
@@ -355,7 +355,7 @@ jobs:
          inputs.mode == 'dt-r1-order-half-lap-shadow' || inputs.mode == 'dt-r1-order-half-lap-prospective-settle' ||
          inputs.mode == 'dt-r1-order-numerics' ||
          inputs.mode == 'codex-shadow' || inputs.mode == 'codex-readback' || inputs.mode == 'codex-retain' ||
-         inputs.mode == 'codex-settle')))
+         inputs.mode == 'codex-settle' || inputs.mode == 'codex-primary-settle')))
     runs-on: ubuntu-24.04
     # Full exact replay finishes authenticating the original batch before reading results.
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'dt-r1-exact-settle' || inputs.mode == 'dt-r1-official-opponent-residual' || inputs.mode == 'dt-r1-official-past-half-lap-freeze' || inputs.mode == 'dt-r1-official-prior-back-head-replay') && 22 || 15 }}
@@ -498,10 +498,10 @@ jobs:
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
+          if [[ "$RESULT_MODE" = dt-r1-settle || "$RESULT_MODE" = dt-r1-exact-settle || "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = codex-primary-settle || "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
             umask 077
             extra_deps=()
-            if [ "$RESULT_MODE" = codex-settle ]; then extra_deps+=('lightgbm==4.6.0'); fi
+            if [[ "$RESULT_MODE" = codex-settle || "$RESULT_MODE" = codex-primary-settle ]]; then extra_deps+=('lightgbm==4.6.0'); fi
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
               python -m pip install --disable-pip-version-check --only-binary=:all: \
                 -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5' "${extra_deps[@]}"
@@ -517,6 +517,9 @@ jobs:
             if [ "$RESULT_MODE" = codex-settle ]; then
               [[ -n "$DOSSIER_DAY" ]]
               day_arg+=(--compare-codex)
+            elif [ "$RESULT_MODE" = codex-primary-settle ]; then
+              [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
+              day_arg+=(--compare-codex-primary-only)
             elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--recover-exact-numerics)
