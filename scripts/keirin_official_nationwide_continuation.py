@@ -623,6 +623,7 @@ class SettlementContext:
         self.lease=None;self.session=None;self.tick=0;self.client=None;self.packet_cache={}
         self.source_day=None;self.closed=False;self.finish_failed=False
         self.attempted={};self.replay_attempted={};self.published_revisions=set();self.stores={}
+        self.store_failures=set()
         self.original_day_signatures={};self.original_day_attempted={}
         self.safe_holds=[]
         self.archive_preflight_pending = True
@@ -700,8 +701,12 @@ def _known_days(repo,clock,context,days=None):
 
 def _store_for_tick(repo,day,context):
     if day not in context.stores:
-        context.stores[day] = records.RecordStore(
-            repo, day, retry_archive_timeout=context.allow_archive_timeout_retry(), blobless_fetch=True)
+        try:
+            context.stores[day] = records.RecordStore(
+                repo, day, retry_archive_timeout=context.allow_archive_timeout_retry(), blobless_fetch=True)
+        except Exception:
+            context.store_failures.add(day)
+            raise
     return context.stores[day]
 
 
@@ -716,7 +721,7 @@ def _refresh_origin_metadata(context):
 
 
 def _recover_saved_originals(repo,private,context,days,commit,publish,report):
-    """Restore at most two saved day displays, before results or any source lease."""
+    """Restore at most two saved day displays without source I/O."""
     if not publish:return
     from race_ai.keirin_nationwide_forecast_view import publish_day
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -756,7 +761,7 @@ def _recover_saved_originals(repo,private,context,days,commit,publish,report):
             _hold(context,'ORIGINAL_DISPLAY_RECOVERY','SAVED_ORIGINAL_ADMISSION_OR_PUBLICATION_HELD')
 
 
-def _recover_saved_results(repo,private,context,days,commit,publish,documents,report):
+def _recover_saved_results(repo,private,context,days,commit,publish,documents,report,*,live_attempts=()):
     """Archive success survives a failed/aborted prior publication, without I/O to sources."""
     attempts=0
     for day in days:
@@ -765,7 +770,7 @@ def _recover_saved_results(repo,private,context,days,commit,publish,documents,re
             context.replay_attempted.get((day,item[0]),0),item[0]))
         for rid,versions in candidates:
             meta=versions[-1];key=(day,rid,meta['evidence_sha256'])
-            if key in context.published_revisions:continue
+            if key in context.published_revisions or key in live_attempts:continue
             if attempts>=8:return
             attempts+=1;context.replay_attempted[(day,rid)]=context.tick
             stage='SAVED_RESULT_REPLAY'
@@ -818,23 +823,20 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
     commit=source_commit or os.environ['GITHUB_SHA']
     need(archive.COMMIT.fullmatch(commit),'RESULT_CODE_IDENTITY')
     owned=context is None;context=context or SettlementContext();context.tick+=1
-    context.stores={};context.safe_holds=[]
+    context.stores={};context.store_failures=set();context.safe_holds=[]
     _refresh_origin_metadata(context)
     report=dict(state='NO_DUE_ADMITTED_OFFICIAL_ORIGINALS',source_requests=0,provider_denied=False,
         source_unavailable=False,no_provider_tick=True,origin_held=0,settled_races=0,
         published_races=0,publication_acks=0,published_originals=0,original_publication_acks=0,
         published_day_status=0,safe_diagnostics=[],safe_holds=[],updates=None)
     documents=[];before=context.session.count if context.session else 0
+    recover=False;live_attempts=set()
     try:
         known=_known_days(repo,clock,context,days)
-        if slot_hashes is None:
-            _recover_saved_originals(repo,owner_private_pem,context,known,commit,publish,report)
-            _recover_saved_results(repo,owner_private_pem,context,known,commit,publish,documents,report)
+        recover=slot_hashes is None
         pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,slot_hashes=slot_hashes)
         report['origin_held']+=held
         if not pending:
-            if report['publication_acks'] or report['original_publication_acks']:
-                report['state']='OFFICIAL_SP_SAVED_RESULT_UPDATES_PUBLISHED'
             return report
         session=context.ensure(repo=repo,private_root=private_root,owner_private_pem=owner_private_pem,
                                clock=clock,commit=commit)
@@ -865,6 +867,7 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                     same=(prior['scored']['official_result']['source_sha256']==scored['official_result']['source_sha256'] and
                           prior['scored']['monetary_comparison_eligible']==scored['monetary_comparison_eligible'])
                     if same:
+                        live_attempts.add((day,rid,previous[-1]['evidence_sha256']))
                         doc=records.replay_saved_result(store,item['meta'],previous[-1],owner_private_pem)
                         documents.append(doc)
                         if publish:
@@ -882,6 +885,7 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 stage='ENCRYPTED_RESULT_ARCHIVE'
                 meta=store.append(kind='result',payload=saved,public_pem=public,observed_at=clock(),
                     race_id=rid,monetary_complete=scored['monetary_comparison_eligible'])
+                live_attempts.add((day,rid,meta['evidence_sha256']))
                 # The encrypted archive/readback precedes every publication.
                 doc=records.result_updates(original,scored,capture);documents.append(doc)
                 report['settled_races']+=1
@@ -913,6 +917,24 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             _hold(context,'RESULT_GATE_OR_SOURCE','CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE')
         return report
     finally:
+        if recover:
+            # Prioritize live collection/readback. Recover the display even
+            # if there was no due race or the source lease could not open.
+            # A failed index read does not prevent recovery for the other days.
+            recover_days=[day for day in known if day not in context.store_failures]
+            try:
+                _recover_saved_originals(repo,owner_private_pem,context,recover_days,commit,publish,report)
+                _recover_saved_results(repo,owner_private_pem,context,recover_days,commit,publish,documents,report,
+                                       live_attempts=live_attempts)
+            except Exception as error:
+                report['origin_held']+=1
+                if isinstance(error,archive.GitCipherFetchTimeout):
+                    _hold(context,'RESULT_ARCHIVE_FETCH','ENCRYPTED_ARCHIVE_FETCH_TIMEOUT')
+                else:
+                    _hold(context,'SAVED_DISPLAY_RECOVERY','CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE')
+            if (report['state']=='NO_DUE_ADMITTED_OFFICIAL_ORIGINALS' and
+                    (report['publication_acks'] or report['original_publication_acks'])):
+                report['state']='OFFICIAL_SP_SAVED_RESULT_UPDATES_PUBLISHED'
         if context.session is not None:
             report.update(source_requests=context.session.count-before,provider_denied=context.session.provider_denied,
                 source_unavailable=report['source_unavailable'] or context.session.halted and not context.session.provider_denied,

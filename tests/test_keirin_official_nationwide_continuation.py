@@ -1,6 +1,6 @@
 """Bounded runner tests: no provider access, ephemeral keys, real source fixtures."""
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import importlib
 from pathlib import Path
@@ -779,6 +779,43 @@ class RunnerTests(unittest.TestCase):
                          [{'stage': 'RESULT_ARCHIVE_FETCH', 'code': 'ENCRYPTED_ARCHIVE_FETCH_TIMEOUT'}])
         self.assertFalse(context.allow_archive_timeout_retry())
 
+    def test_pending_archive_failure_preserves_known_saved_recovery_without_source_access(self):
+        from race_ai import keirin_nationwide_forecast_view as display
+        api=self.api();context=api.SettlementContext()
+        older=(date.fromisoformat(DAY)-timedelta(days=1)).isoformat()
+        rid=older.replace('-','')+'9801'
+        store=FakeStore('/synthetic',older)
+        store.index.update(registry={'evidence_sha256':'a'*64},originals={rid:{'evidence_sha256':'b'*64}},
+            results={rid:[dict(evidence_sha256='c'*64,monetary_complete=True)]})
+        timed_out=api.archive.GitCipherFetchTimeout('GIT_COMMAND_OR_REMOTE_UNAVAILABLE')
+        events=[];doc={'races':[]}
+        def read_store(_,day,**_options):
+            if day==DAY:raise timed_out
+            self.assertEqual(day,older)
+            return store
+        def original(*_):
+            events.append('original')
+            return dict(state='KEIRIN_NOTE_ENCRYPTED_GIT_READBACK_VERIFIED',provider_requests=0,
+                published_originals=1,published_day_status=1)
+        def result(*_):
+            events.append('result')
+            return dict(published_races=1)
+        with (patch.object(api.records,'RecordStore',side_effect=read_store) as load,
+              patch.object(context,'ensure') as open_provider,
+              patch.object(api.records,'load_admitted_day',return_value={'records':[{'race_id':rid}]}),
+              patch.object(display,'publish_day',side_effect=original),
+              patch.object(api.records,'replay_saved_result',return_value=doc),
+              patch.object(api,'_publish_result',side_effect=result),
+              patch.object(api,'_join_updates',return_value=doc)):
+            report=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
+                clock=lambda:AT,context=context,days=[DAY,older],source_commit='a'*40)
+        self.assertEqual(events,['original','result'])
+        self.assertEqual([call.args[1] for call in load.call_args_list],[DAY,older])
+        self.assertEqual((report['published_originals'],report['published_races']),(1,1))
+        self.assertEqual(report['source_requests'],0)
+        self.assertTrue(report['no_provider_tick'])
+        open_provider.assert_not_called()
+
     def test_capture_archive_timeout_reports_an_explicit_pre_source_hold(self):
         api = self.api()
         timeout = api.archive.GitCipherFetchTimeout('GIT_COMMAND_OR_REMOTE_UNAVAILABLE')
@@ -890,47 +927,67 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(report['safe_holds'], [
                     dict(stage='OFFICIAL_FINAL_RESULT', code=expected, race_id=race_id)])
 
-    def test_archive_success_publication_failure_recovers_on_next_tick_without_result_fetch(self):
-        api=self.api();day='2030-01-15';rid='203001159801';clock=lambda:datetime.fromisoformat(day+'T15:00:00+09:00')
-        store=FakeStore('/synthetic',day);meta=dict(race_id=rid,cutoff_at=day+'T12:00:00+09:00',evidence_sha256='a'*64)
-        store.index['originals'][rid]=meta
+    def test_live_readback_precedes_display_recovery_and_failed_publication_retries_next_tick(self):
+        api=self.api();day='2030-01-15';rid='203001159801';older='203001159802'
+        clock=lambda:datetime.fromisoformat(day+'T15:00:00+09:00')
+        store=FakeStore('/synthetic',day)
+        for race in (rid,older):
+            store.index['originals'][race]=dict(
+                race_id=race,cutoff_at=day+'T12:00:00+09:00',evidence_sha256='a'*64)
+        store.index['results'][older]=[dict(evidence_sha256='c'*64,monetary_complete=True)]
         payload=dict(race_id=rid);store.read=lambda receipt,key:payload
         original=dict(race_id=rid,day_jst=day)
-        events=[]
+        events=[];failed=False
         def append(**kwargs):
-            events.append('archive')
+            events.append('encrypted_readback')
             store.index['results'][rid]=[dict(evidence_sha256='b'*64,monetary_complete=True)]
             return store.index['results'][rid][-1]
         store.append=append
         context=api.SettlementContext();context.client=object()
         session=Mock(halted=False,provider_denied=False,count=0,safe_diagnostics=[])
-        context.ensure=Mock(return_value=session)
+        def ensure(**_):
+            events.append('lease')
+            return session
+        context.ensure=Mock(side_effect=ensure)
         doc={'races':[]};scored=dict(official_result=dict(source_sha256='c'*64),monetary_comparison_eligible=True,comparison=None)
+        def collect_final(**_):
+            events.append('live_result')
+            return {}
+        def replay_result(_,meta,*__):
+            events.append(('saved_result',meta['race_id']))
+            return doc
         def publish(*args):
+            nonlocal failed
             events.append('publish')
-            if events.count('publish')==1:raise ValueError('PRIVATE_PUBLISH_FAILURE')
+            if not failed:
+                failed=True
+                raise ValueError('PRIVATE_PUBLISH_FAILURE')
             return dict(published_races=1)
         with patch.dict('os.environ',{'GITHUB_RUN_ID':'123456789','GITHUB_SHA':'a'*40}),\
                 patch.object(api.pipeline,'check_owner_private_key',return_value=self.public),\
                 patch.object(api.records,'RecordStore',return_value=store),\
                 patch.object(api.records,'admit_original',return_value=(original,{})),\
                 patch.object(api.extension,'collect_day_inventory',return_value={'registry':{},'list_sources':[]}),\
-                patch.object(api.sources,'collect_final',return_value={}) as collect,\
+                patch.object(api.sources,'collect_final',side_effect=collect_final) as collect,\
                 patch.object(api.records,'archived_original',return_value=(b'base',None)),\
                 patch.object(api.records,'compare_result',return_value=scored),\
                 patch.object(api.records,'result_updates',return_value=doc),\
-                patch.object(api.records,'replay_saved_result',return_value=doc) as replay,\
+                patch.object(api.records,'replay_saved_result',side_effect=replay_result),\
+                patch.object(api,'_recover_saved_originals',side_effect=lambda *_:events.append('saved_originals')),\
                 patch.object(api,'_join_updates',return_value=doc),\
                 patch.object(api,'_publish_result',side_effect=publish):
             first=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
                 clock=clock,context=context,days=[day])
+            self.assertEqual(events,['lease','live_result','encrypted_readback','publish',
+                                    'saved_originals',('saved_result',older),'publish'])
+            events.clear()
             second=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
                 clock=clock,context=context,days=[day])
-        self.assertEqual(events,['archive','publish','publish'])
+        self.assertEqual(events,['saved_originals',('saved_result',rid),'publish'])
         self.assertEqual(collect.call_count,1)
         self.assertEqual(context.ensure.call_count,1)
-        self.assertEqual(replay.call_count,1)
         self.assertEqual(first['settled_races'],1)
+        self.assertEqual(first['published_races'],1)
         self.assertEqual(second['published_races'],1)
         self.assertTrue(second['no_provider_tick'])
         self.assertNotIn('PRIVATE_PUBLISH_FAILURE',str(first))
