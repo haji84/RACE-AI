@@ -84,7 +84,16 @@ def offset_loss(probs, features, truth, beta):
     return float(-np.log(values).mean() + RIDGE * beta ** 2)
 
 
-def chronological_archive(archive, phase, model, geometry, coefficients=None):
+def feature_choices(builder, record, model, geometry):
+    card = builder.transform(blind_target(record))
+    if card['feature_status'] != 'READY':
+        return None
+    context = augment_features([card], venue_store=geometry, as_of=GEOMETRY_AT,
+                               allow_current_geometry_assumption=False)
+    return rank_choices(model, augment_abilities(augment_agari(context))[0])
+
+
+def chronological_archive(archive, phase, model, geometry, coefficients=None, *, audit_cold=False):
     path, source_sha = archive
     start, end = map(date.fromisoformat, PERIODS[phase])
     warm = start - timedelta(days=HISTORY_DAYS + VENUE_DAYS)
@@ -97,6 +106,7 @@ def chronological_archive(archive, phase, model, geometry, coefficients=None):
     check(races and {start.strftime('%Y%m%d'), end.strftime('%Y%m%d')} <= {r['race_date'] for r in races},
           'RECENT_VENUE_DATE_RANGE')
     old_outcomes, previous_venue = deque(), deque()
+    cold = FeatureBuilder()
     for encoded, day_races in groupby(races, key=lambda row: row['race_date']):
         records = []
         for race in day_races:
@@ -117,15 +127,17 @@ def chronological_archive(archive, phase, model, geometry, coefficients=None):
         identity_count = Counter(_history_key(rider) for _, record in records for rider in record['riders'])
         scored = {}
         for key, record in records:
-            card = builder.transform(blind_target(record))
-            if card['feature_status'] != 'READY':
+            prepared = feature_choices(builder, record, model, geometry)
+            if prepared is None:
                 continue
-            context = augment_features([card], venue_store=geometry, as_of=GEOMETRY_AT,
-                                       allow_current_geometry_assumption=False)
-            cars, choices = rank_choices(model, augment_abilities(augment_agari(context))[0])
+            cars, choices = prepared
             check(cars == [rider['car'] for rider in record['riders']], 'RECENT_VENUE_RIDER_ALIGNMENT')
             features, support = venue_features(record['riders'], record['venue_code'], day, previous_venue)
-            if coefficients is None or day < start:
+            if audit_cold and day >= start:
+                cold_roster, cold_choices = feature_choices(cold, record, model, geometry)
+                check(cold_roster == cars, 'RECENT_VENUE_AUDIT_ROSTER')
+                laws = [joint_from_choices(choices), joint_from_choices(cold_choices)]
+            elif coefficients is None or day < start:
                 laws = None
             else:
                 laws = [joint_from_choices(choices)]
@@ -220,9 +232,9 @@ def fit(repo, archive, output):
     return dict(fit_sha256=sha256(path.read_bytes()).hexdigest(), counts=result['fit'], seconds=result['fit_seconds'])
 
 
-def summarize(days):
+def summarize(days, arms=ARMS):
     out = {}
-    for arm in ARMS:
+    for arm in arms:
         total = sum((day[arm] for day in days.values()), Counter())
         n = total['n']
         out[arm] = dict(n=n, hits={key: total[key] for key in RANK_METRICS},
@@ -264,11 +276,48 @@ def evaluate(repo, archive, output, fit_sha):
     return {key: result[key] for key in ('scoring', 'metrics', 'gate', 'advance', 'score_seconds')}
 
 
+def audit_history_input(repo, archive, output, score_sha):
+    """Diagnose the frozen baseline only. Do not train or revisit candidate selection."""
+    start = monotonic()
+    prior_raw = (output / 'aggregate.json').read_bytes()
+    check(sha256(prior_raw).hexdigest() == score_sha, 'RECENT_VENUE_AUDIT_SCORE_SHA')
+    prior = json.loads(prior_raw)
+    configuration = contract(repo)
+    check(all(prior[key] == value for key, value in configuration.items() if key != 'code_sha'),
+          'RECENT_VENUE_AUDIT_CONTRACT')
+    arms = ('frozen_462', 'no_prior_history')
+    model, geometry = load_frozen(repo)
+    counts = Counter()
+    daily = {}
+    strata = {'recent_same_venue': {}, 'without_recent_same_venue': {}}
+    for day, rows in chronological_archive(archive, 'score', model, geometry, audit_cold=True):
+        for truth, (cars, _, _, support, laws) in cohort(rows, counts):
+            sums = daily.setdefault(day, {arm: Counter() for arm in arms})
+            key = 'recent_same_venue' if np.any(support) else 'without_recent_same_venue'
+            subgroup = strata[key].setdefault(day, {arm: Counter() for arm in arms})
+            for arm, scores in zip(arms, score_market(cars, laws, truth), strict=True):
+                sums[arm].update(dict(scores, n=1))
+                subgroup[arm].update(dict(scores, n=1))
+    metrics = summarize(daily, arms)
+    check(dict(counts) == prior['scoring'] and metrics['frozen_462'] == prior['metrics']['frozen_462'],
+          'RECENT_VENUE_AUDIT_REPLAY_DRIFT')
+    result = dict(configuration, scope='POST_HOC_MATCHED_HISTORY_INPUT_DIAGNOSIS', previous_score_sha256=score_sha,
+                  previous_score_code_sha=prior['code_sha'], scoring=dict(counts), metrics=metrics,
+                  strata={key: summarize(value, arms) for key, value in strata.items()},
+                  paired=paired_difference(daily, 'frozen_462', 'no_prior_history'),
+                  model_weights_updated=False, candidate_reselected=False, independent_future_races=0,
+                  seconds=round(monotonic() - start, 3))
+    write_private_json(output / 'history-input-audit.json', result)
+    return {key: result[key] for key in ('scoring', 'metrics', 'seconds')}
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--score-fit-sha')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--score-fit-sha')
+    mode.add_argument('--audit-score-sha')
     args = parser.parse_args()
     output = args.output.resolve()
     repo = Path(__file__).resolve().parents[2]
@@ -277,7 +326,12 @@ def main():
     check(repo not in (output, *output.parents) and output.is_dir() and output.stat().st_mode & 0o077 == 0,
           'RECENT_VENUE_PRIVATE_OUTPUT_REQUIRED')
     archive = (path, pin)
-    result = evaluate(repo, archive, output, args.score_fit_sha) if args.score_fit_sha else fit(repo, archive, output)
+    if args.audit_score_sha:
+        result = audit_history_input(repo, archive, output, args.audit_score_sha)
+    elif args.score_fit_sha:
+        result = evaluate(repo, archive, output, args.score_fit_sha)
+    else:
+        result = fit(repo, archive, output)
     print(json.dumps(result, sort_keys=True))
 
 
