@@ -1,0 +1,456 @@
+{
+  "contract": {
+    "calibration": [
+      "2026-09-21",
+      "2026-09-30"
+    ],
+    "candidate_count": 1,
+    "comparison": "same training races and settings, same calibration and evaluation cards, training line inputs alone change",
+    "evaluation": [
+      "2026-10-01",
+      "2026-11-22"
+    ],
+    "fit": [
+      "2026-01-01",
+      "2026-09-20"
+    ],
+    "gate": "Hit@1 95% paired day-bootstrap lower bound above zero, Hit@4 and exacta Hit@2 no decrease, trifecta log loss no increase",
+    "geometry_sha256": "a7d832a2661c6f05167e7a412a55e51183c21e746447f91dac44e14eeb4dfe19",
+    "input_archive_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+    "odds_used": false,
+    "official_reference_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "pre_cutoff_source_authenticated": false,
+    "primary": "trifecta hit@1",
+    "recovered_cards_sha256": "7d24761b1dce587a597cabbf29e6cac3ae1a7eb232e425def074bd919d5ee807",
+    "registered_at": "2026-11-30T08:27:09.234250+00:00",
+    "replay_revision": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+    "result_file_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+    "schema": "DT_R1_RECOVERED_LINE_REFIT_CONTRACT_V1",
+    "scope": "retrospective_previously_evaluated_dates",
+    "study_code_sha256": "72dce5c44458347256d7105d821a22417b6a3faf4db6d79267a50ad1dc65da61",
+    "timing_estimate_seconds": [
+      180,
+      480
+    ]
+  },
+  "contract_sha256": "43c738e2e7fcf1e2de1f2c2ea6118f3623586ad8ebc0410a10099ee0141f0ca1",
+  "eligible_for_prospective_validation": false,
+  "fits": {
+    "refit_control": {
+      "file_sha256": "d40a17d36ff162584b30a497fdd507032182c9e6f29efa81c7fc88693f91e5fa",
+      "iterations": 143,
+      "model_sha256": "cef38ed31b0fc4afd9dccbd3f3bf978b872ed9b821990453f8ddc818888848cc",
+      "objective": 4.932525516802074,
+      "optimizer_converged": true,
+      "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+      "runtime_seconds": 41.438,
+      "temperature_calibration": {
+        "end_day": "2026-09-30",
+        "loss": 4.121290857840873,
+        "races": 701,
+        "start_day": "2026-09-21"
+      },
+      "training_fingerprint": "2ad3b4a788b4c73a21f8fe669c6d1b5413e49fe04aed169fdfd71f511c1d242f",
+      "training_first_day": "2026-01-01",
+      "training_last_day": "2026-09-20",
+      "training_races": 19693
+    },
+    "refit_recovered": {
+      "file_sha256": "01dfb820e906f675e43d9e023e66cc0b29d2143120b27e2e4d7afb058bc0677c",
+      "iterations": 137,
+      "model_sha256": "3b44ca6740b3f4656a2a6052569927150abe6c1f19311ae4c180a8e42712639d",
+      "objective": 4.8984658307977,
+      "optimizer_converged": true,
+      "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+      "runtime_seconds": 41.697,
+      "temperature_calibration": {
+        "end_day": "2026-09-30",
+        "loss": 4.117139708524109,
+        "races": 701,
+        "start_day": "2026-09-21"
+      },
+      "training_fingerprint": "f8329c07194e0e624fcc84f9d07fbb45acfde24e01a56f7578f683841162b7e2",
+      "training_first_day": "2026-01-01",
+      "training_last_day": "2026-09-20",
+      "training_races": 19693
+    }
+  },
+  "forecast_freeze": {
+    "frozen_at": "2026-11-30T08:31:01.253585+00:00",
+    "models": {
+      "official_frozen": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+      "refit_control": "cef38ed31b0fc4afd9dccbd3f3bf978b872ed9b821990453f8ddc818888848cc",
+      "refit_recovered": "3b44ca6740b3f4656a2a6052569927150abe6c1f19311ae4c180a8e42712639d"
+    },
+    "rows": 3508,
+    "sha256": "57035d64ab5b6557636e8f1b73dcd3c555755973f572fb3d19608c0c944cd946"
+  },
+  "production_promoted": false,
+  "runtime_seconds": 236.73,
+  "schema": "DT_R1_RECOVERED_LINE_REFIT_V1",
+  "score": {
+    "2t": {
+      "arms": {
+        "official_frozen": {
+          "brier_n": 3486,
+          "brier_unique_paid_order": 0.8796896545390982,
+          "hit1": 860,
+          "hit2": 1331,
+          "log_loss": 2.7819233952630036,
+          "n": 3503
+        },
+        "refit_control": {
+          "brier_n": 3486,
+          "brier_unique_paid_order": 0.8787157998953543,
+          "hit1": 868,
+          "hit2": 1329,
+          "log_loss": 2.777818594998493,
+          "n": 3503
+        },
+        "refit_recovered": {
+          "brier_n": 3486,
+          "brier_unique_paid_order": 0.8787143310154633,
+          "hit1": 855,
+          "hit2": 1330,
+          "log_loss": 2.77633819936692,
+          "n": 3503
+        }
+      },
+      "holds": {
+        "MISSING": 5
+      },
+      "paid_orders_multiple": 17,
+      "versus_official_frozen": {
+        "hit1": {
+          "ci95": [
+            -0.007016756229162751,
+            0.003764355336807563
+          ],
+          "delta": -0.0014273479874393378
+        },
+        "hit2": {
+          "ci95": [
+            -0.005962540245557494,
+            0.00493655226886934
+          ],
+          "delta": -0.00028546959748786756
+        },
+        "log_loss": {
+          "ci95": [
+            -0.010786988524366789,
+            -0.00042854984031175884
+          ],
+          "delta": -0.00558519589608298
+        }
+      },
+      "versus_refit_control": {
+        "hit1": {
+          "ci95": [
+            -0.007223398045604782,
+            -0.000284644854612596
+          ],
+          "delta": -0.003711104767342278
+        },
+        "hit2": {
+          "ci95": [
+            -0.0023549064905043914,
+            0.003067591737578871
+          ],
+          "delta": 0.00028546959748786756
+        },
+        "log_loss": {
+          "ci95": [
+            -0.0031621238287969596,
+            0.00022160944335962335
+          ],
+          "delta": -0.0014803956315724448
+        }
+      }
+    },
+    "3t": {
+      "arms": {
+        "official_frozen": {
+          "brier_n": 3480,
+          "brier_unique_paid_order": 0.9589756709132272,
+          "hit1": 425,
+          "hit12": 1686,
+          "hit2": 682,
+          "hit4": 1004,
+          "hit9": 1505,
+          "log_loss": 4.16389154470226,
+          "n": 3503,
+          "winner_hit": 1582,
+          "winner_log_loss": 1.4294502121176704
+        },
+        "refit_control": {
+          "brier_n": 3480,
+          "brier_unique_paid_order": 0.958367038024047,
+          "hit1": 419,
+          "hit12": 1687,
+          "hit2": 682,
+          "hit4": 1017,
+          "hit9": 1503,
+          "log_loss": 4.157264752389984,
+          "n": 3503,
+          "winner_hit": 1587,
+          "winner_log_loss": 1.4259833809371858
+        },
+        "refit_recovered": {
+          "brier_n": 3480,
+          "brier_unique_paid_order": 0.9583903764996875,
+          "hit1": 410,
+          "hit12": 1689,
+          "hit2": 679,
+          "hit4": 1012,
+          "hit9": 1510,
+          "log_loss": 4.156079293493863,
+          "n": 3503,
+          "winner_hit": 1594,
+          "winner_log_loss": 1.4252717913116988
+        }
+      },
+      "holds": {
+        "MISSING": 5
+      },
+      "paid_orders_multiple": 23,
+      "versus_official_frozen": {
+        "hit1": {
+          "ci95": [
+            -0.009474999609839186,
+            0.0011204837634102693
+          ],
+          "delta": -0.004282043962318013
+        },
+        "hit12": {
+          "ci95": [
+            -0.005486611956086736,
+            0.006660013288197995
+          ],
+          "delta": 0.0008564087924636027
+        },
+        "hit2": {
+          "ci95": [
+            -0.005772297877561035,
+            0.003754079073394477
+          ],
+          "delta": -0.0008564087924636027
+        },
+        "hit4": {
+          "ci95": [
+            -0.002836155396932916,
+            0.007315146554468186
+          ],
+          "delta": 0.0022837567799029405
+        },
+        "hit9": {
+          "ci95": [
+            -0.003911053426882105,
+            0.00663058393333522
+          ],
+          "delta": 0.0014273479874393378
+        },
+        "log_loss": {
+          "ci95": [
+            -0.0139704122864509,
+            -0.0014553708132606837
+          ],
+          "delta": -0.0078122512083964556
+        },
+        "winner_hit": {
+          "ci95": [
+            -0.0022884278717224104,
+            0.0090398036659253
+          ],
+          "delta": 0.0034256351698544107
+        },
+        "winner_log_loss": {
+          "ci95": [
+            -0.007972301867976756,
+            -0.000382437321105561
+          ],
+          "delta": -0.004178420805971654
+        }
+      },
+      "versus_refit_control": {
+        "hit1": {
+          "ci95": [
+            -0.005132995695434891,
+            0.0
+          ],
+          "delta": -0.002569226377390808
+        },
+        "hit12": {
+          "ci95": [
+            -0.0036589829159488605,
+            0.004930969069600157
+          ],
+          "delta": 0.0005709391949757351
+        },
+        "hit2": {
+          "ci95": [
+            -0.003400469041297397,
+            0.0017196904557179708
+          ],
+          "delta": -0.0008564087924636027
+        },
+        "hit4": {
+          "ci95": [
+            -0.005391033434650455,
+            0.0022735188464088714
+          ],
+          "delta": -0.0014273479874393378
+        },
+        "hit9": {
+          "ci95": [
+            -0.001726346604760995,
+            0.005765391806087398
+          ],
+          "delta": 0.0019982871824150727
+        },
+        "log_loss": {
+          "ci95": [
+            -0.0032080766629640814,
+            0.0007929461861188656
+          ],
+          "delta": -0.0011854588961213329
+        },
+        "winner_hit": {
+          "ci95": [
+            -0.002004624992243664,
+            0.0058061499532427495
+          ],
+          "delta": 0.0019982871824150727
+        },
+        "winner_log_loss": {
+          "ci95": [
+            -0.0021539343276866614,
+            0.000714053943047926
+          ],
+          "delta": -0.0007115896254870501
+        }
+      }
+    }
+  },
+  "training": {
+    "calibration_races": 701,
+    "races": 19693,
+    "recovered_admitted": 1333,
+    "recovered_without_usable_finish": 12
+  },
+  "private_aggregate_sha256": "ae5ea7f4742d6cab32c7e5ddcb69f439687b7e4dee3941a5a7950246b120fc2a",
+  "independent_readback": {
+    "coverage": 3508,
+    "days": 48,
+    "forecasts_sha256": "57035d64ab5b6557636e8f1b73dcd3c555755973f572fb3d19608c0c944cd946",
+    "hits": {
+      "2t": {
+        "official_frozen": {
+          "1": 860,
+          "2": 1331
+        },
+        "refit_control": {
+          "1": 868,
+          "2": 1329
+        },
+        "refit_recovered": {
+          "1": 855,
+          "2": 1330
+        }
+      },
+      "3t": {
+        "official_frozen": {
+          "1": 425,
+          "4": 1004
+        },
+        "refit_control": {
+          "1": 419,
+          "4": 1017
+        },
+        "refit_recovered": {
+          "1": 410,
+          "4": 1012
+        }
+      }
+    },
+    "optimizer_converged": {
+      "refit_control": true,
+      "refit_recovered": true
+    },
+    "outcome_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+    "settlement": {
+      "2t": {
+        "MISSING": 5,
+        "VALID": 3503,
+        "multiple": 17,
+        "refund": 39
+      },
+      "3t": {
+        "MISSING": 5,
+        "VALID": 3503,
+        "multiple": 23,
+        "refund": 39
+      }
+    },
+    "verifier_code_sha256": "1f4a1c0168e777acbad253f8c6cef57b5147a1588461df35830e620a631b06e2"
+  },
+  "top1_order_diagnostic": {
+    "first_error_in_top_trifecta": {
+      "official_frozen": {
+        "first": 1921,
+        "hit": 425,
+        "second": 717,
+        "third": 440
+      },
+      "refit_control": {
+        "first": 1939,
+        "hit": 419,
+        "second": 705,
+        "third": 440
+      },
+      "refit_recovered": {
+        "first": 1949,
+        "hit": 410,
+        "second": 708,
+        "third": 436
+      }
+    },
+    "flipped_hits": {
+      "gained": {
+        "first": 6,
+        "third": 1
+      },
+      "lost": {
+        "first": 14,
+        "second": 2
+      }
+    },
+    "forecast_sha256": "57035d64ab5b6557636e8f1b73dcd3c555755973f572fb3d19608c0c944cd946",
+    "scope": "postscore_diagnostic_only"
+  },
+  "coverage_context": {
+    "missing_card_days": [
+      "2026-10-21",
+      "2026-10-22",
+      "2026-10-23",
+      "2026-10-24",
+      "2026-10-25"
+    ],
+    "evaluation_dates_previously_studied": true,
+    "no_further_candidate_selection_on_this_evaluation": true
+  },
+  "verification": {
+    "study_regression_tests_passed": 136,
+    "refit_optimizers_converged": true,
+    "independent_readback_matches": true,
+    "pre_cutoff_authentication": false
+  },
+  "delivery": {
+    "same_history_builder_reused": true,
+    "training_inputs_changed_only_on_recovered_line_fields": true,
+    "subprocess_runtime_measured": true,
+    "goal_acceptance_time": null,
+    "total_tokens": null,
+    "correction_runs": 0,
+    "additional_owner_instructions_during_run": 0
+  }
+}
