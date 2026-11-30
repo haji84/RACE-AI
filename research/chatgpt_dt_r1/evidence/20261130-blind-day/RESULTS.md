@@ -90,6 +90,8 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 玉野7Rの公式結果は14:02:09 JSTに所有者向け暗号表示でも読み戻した。同じ公式取得ジョブは14:05:45 JSTに正常終了し、取得の利用枠の終了記録と公開受領1件を確認した。 [公式取得と暗号表示の固定集計](seventh-official-observer.json)
 
+14:25:14 JST、玉野8Rの公式着順・払戻を暗号保管した。14:27 JST、公開2媒体による照合を8件に更新した。元の公開買い目の三連単は0/8件、8レースの計27点。同じ凍結原本による公式採点を起動した。 [公開8件の固定集計](eighth-public-score.json) · [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46358644514) · [公式採点](https://github.com/haji84/RACE-AI/actions/runs/46359656742)
+
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。

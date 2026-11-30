@@ -1,0 +1,151 @@
+{
+  "alternate_case_order": "REVERSE_PINNED_REGISTRY",
+  "alternate_cases_attempted_by_producer": {
+    "46277892836": 0,
+    "46292049258": 6
+  },
+  "alternate_replay": {
+    "attempted": 10,
+    "cases": 6,
+    "errors": 0,
+    "matched": 6,
+    "max_cases": 6,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "numpy_without_avx512": {
+        "attempted": 1,
+        "errors": 0,
+        "evaluated": 1,
+        "exact_match_runtimes": [],
+        "exact_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 4,
+            "cases": 1,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_haswell": {
+        "attempted": 1,
+        "errors": 0,
+        "evaluated": 1,
+        "exact_match_runtimes": [],
+        "exact_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 1,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "openblas_haswell_avx2": {
+        "attempted": 6,
+        "errors": 0,
+        "evaluated": 6,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 6,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 6,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 6,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      },
+      "openblas_nehalem": {
+        "attempted": 1,
+        "errors": 0,
+        "evaluated": 1,
+        "exact_match_runtimes": [],
+        "exact_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "Nehalem",
+            "blas_threads": 4,
+            "cases": 1,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      },
+      "single_thread": {
+        "attempted": 1,
+        "errors": 0,
+        "evaluated": 1,
+        "exact_match_runtimes": [],
+        "exact_matches": 0,
+        "runtimes": [
+          {
+            "blas_kernel": "SkylakeX",
+            "blas_threads": 1,
+            "cases": 1,
+            "exp_kernel": "AVX512_SKX"
+          }
+        ]
+      }
+    },
+    "skip_reasons": {
+      "case_limit": 17
+    },
+    "skipped": 17
+  },
+  "authenticated_producer_counts": {
+    "46277892836": 7,
+    "46292049258": 23
+  },
+  "day_jst": "2026-11-30",
+  "forecast_archive_commit": "76b02fc7524a3ded5633080801cea653d205d5a3",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "0a55b8bf572b0a9797d830a2bbb4651d0ec935e5",
+  "independently_timed_candidates": 30,
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "new_forecasts": 0,
+  "no_history_control": {
+    "absent": 0,
+    "market_hash_held": 23,
+    "native_exact": 7,
+    "unverified": 0
+  },
+  "primary": {
+    "alternate_exact": 6,
+    "native_exact": 7,
+    "unverified": 17
+  },
+  "primary_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T05:24:59Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141648001479,
+  "protected_job_started_at": "2026-11-30T05:16:32Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "0a55b8bf572b0a9797d830a2bbb4651d0ec935e5",
+  "reader_run_id": "46358221357",
+  "receipt_artifact_id": 15349043292,
+  "receipt_sha256": "010db60eaee0b2a9866204ed3ba73f2f98c5a74688bc49ead013dfb9ccae1f7e",
+  "receipt_zip_sha256": "7a65a1430a061a7414d8332ebbb822230de6ff605fd467164a28409e64dcbdcc",
+  "registered_races": 35,
+  "schema": "DT_R1_PRIMARY_NUMERICS_REPLAY_V1",
+  "scope": "NOV30_AUTHENTICATED_FIRST_ORIGINALS",
+  "scoring_runs": 0,
+  "state": "DT_PRIMARY_NUMERICS_DIAGNOSED",
+  "state_writes": 0,
+  "target_result_reads": 0,
+  "training_runs": 0,
+  "workflow_run_id": "46358221357"
+}
