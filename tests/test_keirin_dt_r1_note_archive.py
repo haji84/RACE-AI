@@ -81,6 +81,8 @@ class NoteForecastArchiveTests(unittest.TestCase):
         self.assertEqual(self.store.read_previous(head, f'forecasts/{DAY}.json'), b'unchanged\n')
         self.assertEqual(archive.read_one(self.store, head=head, day=DAY, race_id=RACE_ID,
                                          owner_private_pem=self.private), first_record)
+        self.assertEqual(archive.decode_original(raw, day=DAY, race_id=RACE_ID,
+                                                 decrypt=codec.verified_evidence_reader(self.private)), first_record)
         amended = self._retain({RACE_ID: self._record(note_hash='d' * 64)})
         self.assertEqual(amended, dict(state='DT_R1_NOTE_ARCHIVE_UNCHANGED', archive_commit=head,
                                      new_forecasts=0, already_retained=1))
@@ -113,9 +115,11 @@ class NoteForecastArchiveTests(unittest.TestCase):
 
     def test_push_acknowledgement_race_readbacks_the_successful_write_once(self):
         original_push = self.store.push
+        first_commits = []
 
         def advance_after_write(commit, parent):
             original_push(commit, parent)
+            first_commits.append(commit)
             changed = self.store.commit({f'references/{DAY}.json': b'other update\n'}, commit)
             original_push(changed, commit)
             raise ValueError('KEIRIN_NOTE_FEED_REMOTE_READBACK')
@@ -124,9 +128,23 @@ class NoteForecastArchiveTests(unittest.TestCase):
             result = self._retain({RACE_ID: self._record()})
 
         self.assertEqual(attempted.call_count, 1)
-        self.assertEqual(result, dict(state='DT_R1_NOTE_ARCHIVE_SAVED', archive_commit=self.store.head(),
+        self.assertNotEqual(first_commits[0], self.store.head())
+        self.assertEqual(result, dict(state='DT_R1_NOTE_ARCHIVE_SAVED', archive_commit=first_commits[0],
                                      new_forecasts=1, already_retained=0))
         self.assertEqual(self.store.read_previous(self.store.head(), f'references/{DAY}.json'), b'other update\n')
+
+    def test_a_descendant_cannot_attest_a_replaced_first_origin(self):
+        original_push = self.store.push
+
+        def replace_after_write(commit, parent):
+            original_push(commit, parent)
+            changed = self.store.commit({origin(RACE_ID): b'replaced'}, commit)
+            original_push(changed, commit)
+            raise ValueError('KEIRIN_NOTE_FEED_REMOTE_READBACK')
+
+        with patch.object(self.store, 'push', side_effect=replace_after_write), \
+             self.assertRaisesRegex(ValueError, 'DT_R1_NOTE_ARCHIVE_READBACK'):
+            self._retain({RACE_ID: self._record()})
 
     def test_mixed_authority_outcome_and_future_clocks_are_rejected_before_writing(self):
         record = self._record()

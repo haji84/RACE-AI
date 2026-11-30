@@ -150,12 +150,10 @@ def retain(store, *, day, records, owner_public_pem, frozen_at):
         present = _listed_ids(store, parent, day)
         _need(len(present | records.keys()) <= public_shortlists.MAX_RACES, 'RACE_COUNT')
         retained = present & records.keys()
-        confirmed = 0
         for race_id in retained:
             path = paths[race_id]
             saved = store.read_previous(parent, path)
             _checked_cipher(saved, day, race_id)
-            confirmed += int(saved == proposed.get(path))
 
         additions = {}
         for race_id in sorted(records.keys() - retained):
@@ -168,7 +166,7 @@ def retain(store, *, day, records, owner_public_pem, frozen_at):
                 proposed[path] = raw
             additions[path] = proposed[path]
         if not additions:
-            return _receipt(parent, confirmed, len(retained) - confirmed)
+            return _receipt(parent, 0, len(retained))
 
         commit = _head(store.commit(additions, parent))
         changes = store.run(['diff-tree', '--no-commit-id', '--name-only', '-r', parent, commit]).decode().splitlines()
@@ -177,11 +175,18 @@ def retain(store, *, day, records, owner_public_pem, frozen_at):
             store.push(commit, parent)
         except ValueError as error:
             if str(error) not in ('KEIRIN_NOTE_FEED_CONCURRENT_UPDATE', 'KEIRIN_NOTE_FEED_REMOTE_READBACK',
-                                  'KEIRIN_NOTE_FEED_GIT_OPERATION_FAILED') or store.head() == parent:
+                                  'KEIRIN_NOTE_FEED_GIT_OPERATION_FAILED'):
                 raise
-            continue
+            newer = _head(store.head())
+            if newer == parent:
+                raise
+            store.fetch(newer)
+            merge_base = store.run(['merge-base', commit, newer]).decode().strip()
+            if merge_base != commit:
+                continue
+            _need(all(store.read_previous(newer, path) == raw for path, raw in additions.items()), 'READBACK')
         _need(all(store.read_previous(commit, path) == raw for path, raw in additions.items()), 'READBACK')
-        return _receipt(commit, confirmed + len(additions), len(retained) - confirmed)
+        return _receipt(commit, len(additions), len(retained))
     raise ValueError('DT_R1_NOTE_ARCHIVE_RETRY_EXHAUSTED')
 
 
@@ -191,8 +196,14 @@ def read_one(store, *, head, day, race_id, owner_private_pem):
     store.fetch(_head(head))
     raw = store.read_previous(head, path)
     _need(raw is not None, 'NOT_FOUND')
+    return decode_original(raw, day=day, race_id=race_id, owner_private_pem=owner_private_pem)
+
+
+def decode_original(raw, *, day, race_id, owner_private_pem=None, decrypt=None):
+    """Verify a fetched slot using the owner key or the trusted batch evidence reader."""
+    _path(day, race_id)
     header = _checked_cipher(raw, day, race_id)
-    packet = codec.decrypt_evidence(raw, owner_private_pem)
+    packet = codec.decrypt_evidence(raw, owner_private_pem) if decrypt is None else decrypt(raw)
     _need(set(packet) == {'schema', 'day_jst', 'race_id', 'frozen_at', 'original', 'safe_report'} and
           packet['schema'] == SCHEMA and packet['day_jst'] == day and packet['race_id'] == race_id and
           packet['frozen_at'] == header['observed_at'] and packet['safe_report'] == _report(day, race_id),
