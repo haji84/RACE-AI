@@ -1,0 +1,91 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "baseline_producer_run_id": "46292049258",
+  "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "day_jst": "2026-11-30",
+  "fixed_baseline_exact": 3,
+  "fixed_baseline_recovery": {
+    "attempted": 3,
+    "cases": 3,
+    "errors": 0,
+    "matched": 3,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 3,
+        "errors": 0,
+        "evaluated": 3,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 3,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 3,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "forecast_archive_commit": "41b08da259d85094faeeced22875185d7dfff0c6",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "712d7f61ff2cf4648253f313a9b6e246cf6de8de",
+  "independently_timed_candidates": 23,
+  "native_candidate_exact": 3,
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "new_forecasts": 0,
+  "no_history_control": {
+    "absent": 0,
+    "market_hash_held": 3,
+    "native_exact": 0,
+    "unverified": 0
+  },
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T07:23:40Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141692097351,
+  "protected_job_started_at": "2026-11-30T07:16:14Z",
+  "provider_source_requests": 0,
+  "python_version": "3.12.16",
+  "reader_code_commit": "712d7f61ff2cf4648253f313a9b6e246cf6de8de",
+  "reader_run_id": "46372152286",
+  "receipt_artifact_id": 15354928789,
+  "receipt_sha256": "f90b341bc8888b4cd221b00f153f808918c46896269a69028d5721608bf1f458",
+  "receipt_zip_sha256": "9c3226f873452bc5983771ac2d2d6430d77de671c122d948bba71b998671a5ed",
+  "registered_races": 35,
+  "replay_holds": {},
+  "sample_limit": 3,
+  "sample_order": "FIRST_PINNED_REGISTRY_SLOTS",
+  "sampled_candidates": 3,
+  "schema": "DT_R1_ORDER_FIXED_PROFILE_DIAGNOSIS_V1",
+  "scope": "NOV30_FIXED_106_NATIVE_EXACT_REPLAY_SAMPLE",
+  "scoring_runs": 0,
+  "state": "DT_ORDER_PROFILE_DIAGNOSED",
+  "state_writes": 0,
+  "target_result_reads": 0,
+  "training_runs": 0,
+  "trial_producer_run_id": "46303930955",
+  "workflow_run_id": "46372152286"
+}
