@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from urllib.parse import quote
 import zipfile
 
@@ -19,10 +20,14 @@ try:
     from scripts import keirin_official_sp_watchdog as sp
 except ModuleNotFoundError:
     # The installed watchdog can invoke this file with Python's isolated mode.
-    spec = importlib.util.spec_from_file_location(
-        'existing_official_sp_watchdog', Path(__file__).with_name('keirin_official_sp_watchdog.py'))
-    sp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sp)
+    sibling = Path(__file__).with_name('keirin_official_sp_watchdog.py').resolve()
+    running = sys.modules['__main__']
+    if Path(getattr(running, '__file__', '')).resolve() == sibling:
+        sp = running
+    else:
+        spec = importlib.util.spec_from_file_location('existing_official_sp_watchdog', sibling)
+        sp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sp)
 
 
 BASE = 'dt-r1-official-blind-day'
@@ -89,7 +94,7 @@ def _index(gh, day, now):
     head = _branch(gh, sp.ARCHIVE_BRANCH)
     root = f'{INDEX_ROOT}/{day}'
     try:
-        index = sp.decode(_blob(gh, f'{root}/index.json', head, 600_000), 600_000, HOLD)
+        index = sp.decode(_blob(gh, f'{root}/index.json', head, 2_000_000), 2_000_000, HOLD)
     except sp.Hold:
         raise sp.Hold('WAIT_OFFICIAL_SAME_DAY_INDEX') from None
     registry, originals, results = (index.get(key) for key in ('registry', 'originals', 'results'))
@@ -265,10 +270,12 @@ def decide(gh, *, day, now):
                         report.get('packet_sha256') == reports[READ].get('packet_sha256'), HOLD)
                 if candidate == PUBLISH:
                     sp.require(report.get('state') in ('GORIONE_PUBLIC_UPDATED', 'GORIONE_PUBLIC_CURRENT') and
+                               sp.sha(report.get('original_archive_commit')) and
                                end <= first_cutoff, 'HOLD_PUBLICATION_AFTER_CUTOFF')
                 if candidate == SCORE:
                     sp.require(report.get('state') == 'GORIONE_PROSPECTIVE_SCORED' and
-                               sp.sha(report.get('result_archive_commit')), HOLD)
+                               sp.sha(report.get('result_archive_commit')) and sp.sha(report.get('score_archive_commit')) and
+                               _sha(report.get('result_revision_sha256')), HOLD)
         if mode in (SCORE, 'COMPLETE'):
             public_head = _branch(gh, 'state/keirin-public-forecasts')
             saved = sp.decode(_blob(gh, f'gorione/{day}.json', public_head, 200_000), 200_000, HOLD)
