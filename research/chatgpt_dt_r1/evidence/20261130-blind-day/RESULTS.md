@@ -126,6 +126,12 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 16:51 JST、奈良3Rの確定順が2媒体で一致し、公開照合は17/35件になった。元の買い目で奈良3Rも的中し、可変三連単は2/17件、最上位1点は1/17件。17件に使った公開買い目は計82点。奈良3Rの公式着順・払戻の保護取得を開始した。次の小倉3Rは追補原本の枠で、両締切後の確定順が2媒体で確認でき次第、同じ原本から採点する。 [公開17件の固定集計](seventeenth-public-score.json) · [公開更新](https://github.com/haji84/RACE-AI/actions/runs/46376807205) · [奈良3Rの公式取得](https://github.com/haji84/RACE-AI/actions/runs/46377017159)
 
+16:59 JST、公開サイトでDT-R1の全35予想と、当日照合17件に対する三連単2件（11.8%）を表示で確認した。奈良3Rの公式着順・払戻は暗号索引にも入り、17:03:32 JSTの処理終了時に公開受領1件と利用枠の終了を確認した。 [公開サイト](https://haji84.github.io/RACE-AI/#keirin-public) · [公式取得の終了証跡](seventeenth-official-observer.json)
+
+17:03 JST、両締切後の小倉3Rを2媒体で確認し、公開照合は18/35件。可変三連単は2/18件、最上位1点は1/18件、18枠の買い目は計90点。通常原本には奈良3R、追補原本には小倉3Rの確定順を加えて採点する。 [公開18件の固定集計](eighteenth-public-score.json) · [追補の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46378540306) · [通常の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46378593167)
+
+17:09:54 JST、同じ予想原本から通常の公式15件と追補3件を採点し、保護採点も18/35件になった。可変三連単2/18件。固定三連単1・2・4・9・12点は1・2・4・5・6件、固定二車単1・2点は2・6件。全国35件のうち17件は結果待ち。次の通常枠は17:04 JST締切の奈良4R。 [全国18件の保護合算](eighteenth-combined-score.json) · [通常公式15件](eighteenth-official-score.json) · [追補3件](eighteenth-supplement-score.json)
+
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。
