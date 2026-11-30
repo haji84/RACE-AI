@@ -1,4 +1,7 @@
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -57,6 +60,39 @@ class OfficialLineRelationshipRunTests(TestCase):
         seal.assert_not_called()
         results.assert_not_called()
         result.assert_not_called()
+
+    def test_candidate_error_emits_only_a_safe_diagnostic_and_fails_the_audit(self):
+        base = {'context_as_of': self.day + 'T06:00:00+09:00'}
+        cases = [(self.race, base, {})]
+        late = lambda: clock(self.day + 'T21:00:00+09:00')
+        argv = ['--repo', '.', '--private-root', '.', '--owner-public-pem', 'fixture',
+                '--day', self.day, '--base-producer', '46284792196', '--audit']
+
+        def generate(**kwargs):
+            return runner.generate(self.current, repo=None, model_repo=None, private=b'fixture', public=None,
+                destination=None, client=None, now=late, base_producer=kwargs['base_producer'])
+
+        for message, safe_reason in (('MODEL_FROM_FUTURE', 'MODEL_FROM_FUTURE'),
+                                     ('private source content', 'UNCLASSIFIED')):
+            with (self.subTest(message=message),
+                patch.object(runner, 'run', side_effect=generate),
+                patch.object(runner.auxiliary, '_restore_base', return_value=(object(), [], self.baseline, self.report)),
+                patch.object(runner, '_cases', return_value=cases),
+                patch.object(runner.trial, 'load_models'),
+                patch.object(runner.trial, 'predict', side_effect=ValueError(message)),
+                patch.object(runner.codec, 'seal_evidence') as seal,
+                patch.object(runner.settlement, '_result_row') as result,
+                redirect_stdout(StringIO()) as observed,
+            ):
+                self.assertEqual(runner.main(argv), 2)
+                seal.assert_not_called()
+                result.assert_not_called()
+            report = json.loads(observed.getvalue())
+            self.assertEqual(report['reason'], 'LINE_RELATIONSHIP_CANDIDATE_FORECAST_UNVERIFIED')
+            self.assertEqual(report['diagnostic'], {'cause': safe_reason, 'completed_replay_races': 0})
+            self.assertFalse(report['production_promoted'])
+            self.assertNotIn(self.race, observed.getvalue())
+            self.assertNotIn('private source content', observed.getvalue())
 
     def test_future_freeze_refuses_late_run_before_loading_weights_or_cards(self):
         late = lambda: clock(self.day + 'T10:46:00+09:00')

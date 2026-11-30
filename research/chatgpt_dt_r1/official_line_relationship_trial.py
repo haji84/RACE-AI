@@ -31,6 +31,11 @@ MODEL_SHA256 = dict(two_year_106=ARTIFACTS['two_year_106'][2], line_113_zero=ART
 ARM_PINS = dict(frozen_dt_r1=PUBLISHED_SHA, **MODEL_SHA256)
 RELATIONSHIP_FEATURES = FEATURE_NAMES + LINE_RELATIONSHIP_NAMES
 SUPPORT_TYPES = ('role', 'teammate', 'adjacent')
+MODEL_HOLD_REASONS = frozenset((
+    'FEATURE_SCHEMA_MISMATCH', 'FINITE_FEATURE_MATRIX_REQUIRED', 'FEATURE_INPUT_HASH_REQUIRED',
+    'FEATURE_INPUT_HASH_INVALID', 'FEATURE_INPUT_HASH_MISMATCH', 'TEMPERATURE_INVALID',
+    'RETIRED_FULL_LAP_WEIGHT_NONZERO_RETRAIN_REQUIRED', 'VALID_ROSTER_REQUIRED',
+))
 
 
 def load_models(repo, private):
@@ -72,8 +77,11 @@ def predict(models, base, enriched, *, prediction_at):
     forecasts = {}
     for arm, row in rows.items():
         model = models['two_year_106' if arm == 'two_year_106' else 'line_113']
-        forecast = validate_forecast(dict(forecast_row(model, row, prediction_at=prediction_at),
-                                          inputs_as_of=base['context_as_of']))
+        forecast = forecast_row(model, row, prediction_at=prediction_at)
+        if forecast['status'] == 'HOLD':
+            reason = forecast['reason']
+            raise ValueError(reason if reason in MODEL_HOLD_REASONS else 'FORECAST_HOLD')
+        forecast = validate_forecast(dict(forecast, inputs_as_of=base['context_as_of']))
         require(forecast['model_sha256'] == MODEL_SHA256[arm], 'LINE_RELATIONSHIP_FORECAST_MODEL_IDENTITY')
         forecasts[arm] = forecast
     forecasts['line_113']['line_relationship_support'] = card_support(enriched)
