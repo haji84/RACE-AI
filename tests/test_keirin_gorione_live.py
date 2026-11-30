@@ -9,6 +9,7 @@ from research.chatgpt_dt_r1 import gorione
 from research.chatgpt_dt_r1 import public_shortlists
 from research.chatgpt_dt_r1.public_shortlists import MODEL_SHA as DT_SHA
 from scripts import keirin_gorione_live as live
+from scripts import keirin_publish_dt_r1_shortlists as publisher
 from race_ai import keirin_official_run_history as codec
 
 
@@ -77,7 +78,7 @@ class GorioneProjectionTest(unittest.TestCase):
         offered = public_shortlists.standalone_points(separate, b['day'])
         self.assertEqual((len(offered['tickets']), offered['reason']), (8, 'STANDARD_CAP'))
         for multiple, observed, cap in [(None, selected, 8), (10, selected, 2), (20, selected, 4),
-                                        (99.9, selected, 8), (100, selected, 12),
+                                        (99.9, selected, 8), (100, selected, 8),
                                         (100, '2026-12-01T11:03:00+09:00', 8)]:
             with self.subTest(multiple=multiple, observed=observed):
                 book = None if multiple is None else dict(published_at=observed, races=[dict(
@@ -91,6 +92,42 @@ class GorioneProjectionTest(unittest.TestCase):
         book['published_at'] = book['races'][0]['observed_at'] = selected
         book['races'][0]['starter_cars'] = [1, 2, 3, 4, 5, 6, 8]
         self.assertIsNone(gorione.market_pair(f, b, selected, book)['odds'])
+
+    def test_three_competing_winners_allow_wide_slates_without_a_price_threshold(self):
+        f, _ = self.pair()
+        cars = list(range(1, 8))
+        orders = list(permutations(cars, 3))
+        for count in (8, 9, 10, 11, 12):
+            with self.subTest(count=count):
+                leading = {order for winner in (1, 2, 3) for order in
+                           [ticket for ticket in orders if ticket[0] == winner][:count // 3 + (winner <= count % 3)]}
+                mass = {order: .015 if order in leading else (1 - .015 * count) / (210 - count)
+                        for order in orders}
+                candidate = dict(f, trifectas=[dict(cars=list(order), probability=p) for order, p in mass.items()],
+                    exactas=[dict(cars=list(pair), probability=sum(mass[pair + (car,)] for car in cars if car not in pair))
+                             for pair in permutations(cars, 2)])
+                baseline = dict(candidate, model_sha256=DT_SHA, prediction_at=f['inputs_as_of'])
+                selected = '2026-12-01T11:02:00+09:00'
+                row = gorione.market_pair(candidate, baseline, selected, None)
+                separate = public_shortlists.select(baseline, cutoff_at=f['cutoff_at'], source_at=f['inputs_as_of'],
+                                                    selected_at=selected)
+                offered = public_shortlists.standalone_points(separate, f['day'], forecast=baseline)
+                for selection in (row, row['dt_r1'], offered):
+                    self.assertEqual(len(selection['tickets']), count)
+                    self.assertEqual(selection['reason'] == 'UPSET_SPREAD', count > 8)
+                gorione.project_day(f['day'], 'a' * 40, selected, [row], policy=gorione.ODDS_POLICY)
+                if count > 8:
+                    book = dict(published_at=selected, races=[dict(race_id=f['race_id'], starter_cars=cars,
+                        source_at=selected, observed_at=selected, quotes={'1-2-3': 10})])
+                    self.assertEqual(gorione.market_pair(candidate, baseline, selected, book)['tickets'], row['tickets'])
+                    packet = public_shortlists.project_day(f['day'], model_sha256=DT_SHA, input_commit='a'*40,
+                                                           published_at=selected, races=[separate])
+                    self.assertEqual(publisher._display(packet, datetime.fromisoformat(selected), {
+                        f['race_id']: baseline})['races'], [offered])
+                    self.assertEqual(len(publisher._display(packet, datetime.fromisoformat(f['cutoff_at']), {
+                        f['race_id']: baseline})['races'][0]['tickets']), 8)
+                    with self.assertRaisesRegex(ValueError, 'DT_R1_UPSET_REQUIRES_ORIGINAL'):
+                        publisher.publish(None, dict(packet, races=[offered]))
 
     def test_compares_actual_selected_tickets_separately_from_the_fixed_ranks(self):
         f, b = self.pair()

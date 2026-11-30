@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
-from math import isfinite
+from math import isfinite, sqrt
 from pathlib import Path
 import re
 
@@ -27,6 +27,9 @@ PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|ope
                   r'dt-r1-note-origins/20[0-9]{2}-[0-9]{2}-[0-9]{2}/20[0-9]{8}(?:0[1-9]|1[0-2])\.sealed\.json)')
 LIMIT = offers.STANDARD_CAP
 MAX_BYTES = 512 * 1024
+AB_ARMS = ('a', 'b')
+# A has no forecast probabilities. A score gap of .12 halves relative support.
+A_SUPPORT_HALF_GAP = .12
 
 
 def need(ok, code):
@@ -62,13 +65,18 @@ def checked(body):
         if row['status'] == 'saved':
             saved = when(row['saved_at'])
             market = row.get('market')
-            maximum = LIMIT if market is None else offers.HIGH_DIVIDEND_CAP
+            maximum = LIMIT if market is None else offers.UPSET_CAP
             need(cutoff is not None and saved < cutoff and saved <= posted and
                  _tickets(row['a'], maximum) and _tickets(row['b'], maximum), 'SAVED_RACE')
             if 'market' in row:
-                need(type(market) is dict and set(market) == {'a', 'b'} and any(market.values()), 'MARKET_PROVENANCE')
-                for arm in ('a', 'b'):
-                    offers.validate_prices(market[arm], row[arm], saved)
+                need(type(market) is dict and set(market) in ({'a', 'b'}, {'a', 'b', 'upset'}), 'MARKET_PROVENANCE')
+                legacy = 'upset' not in market
+                wide = market.get('upset', [])
+                need((legacy or (wide == [arm for arm in AB_ARMS if len(row[arm]) > LIMIT] and
+                      saved <= cutoff - timedelta(minutes=15))) and (wide or market['a'] or market['b']),
+                     'MARKET_PROVENANCE')
+                for arm in AB_ARMS:
+                    offers.validate_prices(market[arm], row[arm], saved, upset=arm in wide, legacy=legacy)
         else:
             need(row['status'] == 'pending' and row['saved_at'] is None and
                  row['a'] == row['b'] == [] and 'market' not in row, 'PENDING_RACE')
@@ -83,6 +91,22 @@ def same_original(row, source):
                   row['saved_at'] == original['baseline_sealed_at'])
     return row['cutoff_at'] == source['cutoff_at'] and same_clock and all(
         row[arm] == original['baseline'][arm.upper()]['ranked_tickets'][:len(row[arm])] for arm in ('a', 'b'))
+
+
+def _upset_caps(original):
+    baseline = original['baseline']
+    ranked_a = baseline['A']['ranked_tickets']
+    facts = original['facts']
+    top_scores = model._ranked_A(facts, model._strengths(facts['riders']))[:offers.UPSET_CAP]
+    peak = top_scores[0][0]
+    support_a = {order: 2 ** ((score - peak) / A_SUPPORT_HALF_GAP) for score, order in top_scores}
+    support_b = {}
+    for scenario in baseline['B']['six_phase_scenarios']:
+        order = tuple(scenario['projected_3ren_tan'])
+        support_b[order] = support_b.get(order, 0) + scenario['relative_research_weight']
+    # Temper the weights of endings counted by several alternate paths in B.
+    return {'a': offers.upset_cap(ranked_a, support_a),
+            'b': offers.upset_cap(baseline['B']['ranked_tickets'], {order: sqrt(w) for order, w in support_b.items()})}
 
 
 def project(doc, *, published_at, odds_book=None, retained=None):
@@ -107,13 +131,16 @@ def project(doc, *, published_at, odds_book=None, retained=None):
         elif saved and published_at <= when(row['cutoff_at']) - timedelta(minutes=15):
             cars = [rider['car'] for rider in original['facts']['riders']]
             prices = offers.fresh_prices(odds_book, row['race_id'], published_at, cars)
-            market = {}
-            for arm in ('a', 'b'):
+            market = {'upset': []}
+            upset_caps = _upset_caps(original)
+            for arm in AB_ARMS:
                 ranked = baseline[arm.upper()]['ranked_tickets']
-                cap = offers.maximum(offers.anchor_quote(ranked, prices))
+                cap = upset_caps[arm] or offers.maximum(offers.anchor_quote(ranked, prices))
                 if arm == 'a' and baseline['B']['ranked_tickets'] == ranked[:1]:
                     cap = 1
                 projection[arm] = [ticket.copy() for ticket in ranked[:cap]]
+                if cap > LIMIT:
+                    market['upset'].append(arm)
                 market[arm] = offers.selected_prices(prices, projection[arm])
             if any(market.values()):
                 projection['market'] = market

@@ -115,27 +115,31 @@ def select_pair(forecast, baseline, frozen_at, baseline_frozen_at):
     return row
 
 
-def _market_choices(forecast, prices):
+def _market_choices(forecast, prices, *, legacy):
     ranked = forecast['trifectas']
     orders = [item['cars'] for item in ranked]
     anchor = offers.anchor_quote(orders, prices)
-    cap = min(offers.maximum(anchor), len(ranked))
+    cap = min(offers.maximum(anchor, legacy=legacy), len(ranked))
     count = next((n for n in range(1, cap + 1)
                   if fsum(item['probability'] for item in ranked[:n]) >= shortlist.COVERAGE_TARGET), None)
-    tickets = orders[:count or cap]
+    wide = 0
+    if not legacy and fsum(item['probability'] for item in ranked[:offers.STANDARD_CAP]) < shortlist.COVERAGE_TARGET:
+        wide = offers.upset_cap(orders, {tuple(item['cars']): item['probability'] for item in ranked[:offers.UPSET_CAP]})
+    tickets = orders[:wide or count or cap]
     odds = offers.selected_prices(prices, tickets)
     exactas = forecast['exactas']
     exacta_count = 1 if exactas[0]['probability'] >= shortlist.COVERAGE_TARGET else 2
+    reason = 'COVERAGE_REACHED' if count is not None else 'ODDS_CAP' if anchor is not None else 'MAX_POINTS'
     return dict(tickets=tickets, exacta_top2=[item['cars'] for item in exactas[:exacta_count]], odds=odds,
-                reason='COVERAGE_REACHED' if count is not None else 'ODDS_CAP' if anchor is not None else 'MAX_POINTS')
+                reason=offers.UPSET_REASON if wide else reason)
 
 
-def market_pair(forecast, baseline, frozen_at, book):
+def market_pair(forecast, baseline, frozen_at, book, *, legacy=False):
     """Apply the same cutoff-time book and point rules to both trained arms."""
     row = select_pair(forecast, baseline, frozen_at, frozen_at)
     prices = offers.fresh_prices(book, row['race_id'], clock(frozen_at), row['starter_cars'])
-    row.update(_market_choices(validate_forecast(forecast), prices))
-    row['dt_r1'].update(_market_choices(validate_forecast(baseline), prices))
+    row.update(_market_choices(validate_forecast(forecast), prices, legacy=legacy))
+    row['dt_r1'].update(_market_choices(validate_forecast(baseline), prices, legacy=legacy))
     return row
 
 
@@ -160,7 +164,7 @@ def checked(packet):
         need(type(row) is dict and set(row) == shortlist.RACE_FIELDS | {'exacta_top2', 'dt_r1'} | extra, 'PUBLIC_ROW')
         selection = {key: row[key] for key in shortlist.RACE_FIELDS}
         shortlist._row(selection, day, published, market_policy=revised)
-        need((revised or row['reason'] != 'ODDS_CAP') and
+        need((revised or row['reason'] not in ('ODDS_CAP', offers.UPSET_REASON)) and
              clock(row['selected_at']) <= clock(row['cutoff_at']) - MARGIN, 'PUBLIC_SELECTION')
         _exactas(row['exacta_top2'], row['starter_cars'], revised=revised)
         control = row['dt_r1']
@@ -171,8 +175,11 @@ def checked(packet):
                        day, published, market_policy=revised)
         _exactas(control['exacta_top2'], row['starter_cars'], revised=revised)
         if revised:
-            offers.validate_prices(row['odds'], row['tickets'], clock(row['selected_at']))
-            offers.validate_prices(control['odds'], control['tickets'], clock(control['selected_at']))
+            for arm in (row, control):
+                upset = arm['reason'] == offers.UPSET_REASON
+                offers.validate_prices(arm['odds'], arm['tickets'], clock(arm['selected_at']), upset=upset, legacy=not upset)
+        else:
+            need(control['reason'] != offers.UPSET_REASON, 'PUBLIC_PAIR_BINDING')
     need(len({row['race_id'] for row in rows}) == len(rows), 'PUBLIC_DUPLICATES')
     return packet
 

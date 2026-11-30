@@ -231,7 +231,7 @@ def _official_inventory(repo, private, day):
     return official_records.replay_registry(store.read(meta, private)) if meta is not None else None
 
 
-def _publish(repo, day, receipt, selections, *, store, now, load_official):
+def _publish(repo, day, receipt, selections, *, forecasts, store, now, load_official):
     _need(len(selections) == receipt['observed_races'] == receipt['eligible_card_races'],
           'PUBLIC_SITE_COVERAGE')
     parent = store.head()
@@ -267,7 +267,7 @@ def _publish(repo, day, receipt, selections, *, store, now, load_official):
     # separately checked public parent must still be current at CAS write.
     proposal = public_shortlists.project_day(day, model_sha256=public_shortlists.MODEL_SHA,
         input_commit=receipt['archive_commit'], published_at=now().isoformat(), races=selections.values())
-    return dict(public_writer.publish(repo, proposal, store=store, now=now, expected_head=parent),
+    return dict(public_writer.publish(repo, proposal, store=store, now=now, expected_head=parent, forecasts=forecasts),
                 public_validation_commit=parent, public_roster_commit=roster_pin)
 
 
@@ -302,7 +302,7 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
     if publish_public:
         store = public_store or public.PublicForecastGit(repo)
         official = load_official or (lambda: _official_inventory(repo, private, day))
-        published = _publish(repo, day, r, selections, store=store, now=now, load_official=official)
+        published = _publish(repo, day, r, selections, forecasts=forecasts, store=store, now=now, load_official=official)
         return {**report, **published, 'state_writes': int(published['state'] == 'DT_R1_PUBLIC_PUBLISHED')}
     if load_results is None:
         return report

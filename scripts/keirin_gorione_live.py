@@ -68,8 +68,8 @@ def _read_odds(repo, day, private, *, pinned=None):
     return head, market_archive.read(store, head, day, private)
 
 
-def _market_choices(baseline, forecasts, frozen_at, book):
-    return [gorione.market_pair(forecasts[rid], baseline[rid], frozen_at, book) for rid in sorted(forecasts)]
+def _market_choices(baseline, forecasts, frozen_at, book, *, legacy=False):
+    return [gorione.market_pair(forecasts[rid], baseline[rid], frozen_at, book, legacy=legacy) for rid in sorted(forecasts)]
 
 
 def freeze(source, baseline, headers, *, repo, model_cipher, private, key, client, destination, now, deadline):
@@ -80,7 +80,8 @@ def freeze(source, baseline, headers, *, repo, model_cipher, private, key, clien
     gorione.need(frozen <= deadline, 'T15')
     headers = dict(headers, forecasts_frozen_at=frozen.isoformat())
     packet = dict(headers, arms={gorione.MODEL: forecasts},
-                  market=dict(book_commit=book_commit, rows=_market_choices(baseline, forecasts, frozen.isoformat(), book)),
+                  market=dict(book_commit=book_commit, selection_policy=gorione.offers.UPSET_POLICY,
+                              rows=_market_choices(baseline, forecasts, frozen.isoformat(), book)),
                   safe_report={key: headers[key] for key in proof._COHORT_FIELDS})
     cipher = codec.seal_evidence(packet, key, headers['day_jst'], headers['forecasts_frozen_at'])
     gorione.need(now() <= deadline, 'T15')
@@ -154,7 +155,9 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
     forecasts, frozen_at = arms[gorione.MODEL], doc['forecasts_frozen_at']
     market = doc.get('market')
     if market is not None:
-        gorione.need(type(market) is dict and set(market) == {'book_commit', 'rows'}, 'MARKET_EVIDENCE')
+        gorione.need(type(market) is dict and set(market) in (
+            {'book_commit', 'rows'}, {'book_commit', 'rows', 'selection_policy'}) and
+            market.get('selection_policy', gorione.offers.UPSET_POLICY) == gorione.offers.UPSET_POLICY, 'MARKET_EVIDENCE')
         gorione.project_day(current.day, source.head, frozen_at, market['rows'], policy=gorione.ODDS_POLICY)
     gorione.need(clock(frozen_at) <= clock(lineage['server_witness_at']) <= deadline and all(
         clock(lineage['producer_started_at']) <= clock(item['prediction_at']) <= clock(frozen_at)
@@ -169,7 +172,8 @@ def evaluate(current, source, races, baseline, headers, *, repo, model_cipher, p
         if market is not None:
             book_pin = market['book_commit']
             book = _read_odds(repo, current.day, private, pinned=book_pin)[1] if book_pin is not None else None
-            gorione.need(market['rows'] == _market_choices(baseline, replay, frozen_at, book), 'INDEPENDENT_MARKET_REPLAY')
+            gorione.need(market['rows'] == _market_choices(baseline, replay, frozen_at, book,
+                legacy='selection_policy' not in market), 'INDEPENDENT_MARKET_REPLAY')
         observed = now()
         gorione.need(digest(replay) == digest(forecasts) and observed <= deadline, 'INDEPENDENT_REPLAY_OR_T15')
         return dict(safe, state=READY, readback_verified_at=observed.isoformat(), target_result_reads=0,

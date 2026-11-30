@@ -130,7 +130,8 @@ def _publish_day(repo, work, client, producer_run, public_base_run, day, private
     _need(public_parent is not None, 'PUBLIC_FORECAST_PARENT')
     proposal = blind_public_day.project(day, normal, normal_forecasts, supplement,
         input_commit=public_parent, published_at=now().isoformat())
-    published = public_dt_r1.publish(repo, proposal, store=store, now=now)
+    published = public_dt_r1.publish(repo, proposal, store=store, now=now,
+        forecasts=normal_forecasts | supplement['forecasts'])
     return dict(published, registered_races=len(registered), primary_forecasts=len(normal_forecasts),
         supplemented_forecasts=supplement_receipt['forecast_races'], primary_producer_run_id=public_base_run,
         supplement_producer_run_id=producer_run, target_result_reads=0)
