@@ -114,6 +114,8 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 16:21 JST、玉野12Rを2媒体で照合し、公開14/35件、可変三連単0/14件、公開買い目計72点。小倉1Rと玉野12Rの最初の公式取得は16:20:29 JSTに保存または取得の検査で保留し、媒体への要求0件。別の承認済み収集が同じ時間に索引を更新し、16:20:37 JSTに利用枠を終了したことを確認した。2件の取得はその終了後に再開した。 [公開14件の固定集計](fourteenth-public-score.json) · [保留と並行実行の固定集計](fourteenth-official-observer-first-hold.json) · [公式取得の再開](https://github.com/haji84/RACE-AI/actions/runs/46373288030)
 
+16:27 JST、奈良2Rまで2媒体で照合し、公開15/35件。公開した三連単は1/15件で、最初の的中は奈良2Rの最上位買い目だった。15件の公開買い目は計76点。公開最上位の着順が最初に違ったのは1着7件、2着6件、3着1件。小倉1Rと玉野12Rの公式結果を暗号索引に確認し、通常原本からの保護採点を開始した。 [公開15件の固定集計](fifteenth-public-score.json) · [最上位買い目の差](fifteenth-public-top-choice-diagnosis.json) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46373892537)
+
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。
