@@ -64,6 +64,8 @@ CODEX_PROFILE_ARCHIVE = 'ac8532994626ab97487f419361f18730db74d96d'
 CODEX_PROFILE_BATCHES = {'46298693629': 7, '46300633475': 23}
 ORDER_PROFILE_SCHEMA = 'DT_R1_ORDER_FIXED_PROFILE_DIAGNOSIS_V1'
 ORDER_PROFILE_SCOPE = 'NOV30_FIXED_106_NATIVE_EXACT_REPLAY_SAMPLE'
+ORDER_PROFILE_SETTLE_SCHEMA = 'DT_R1_ORDER_FIXED_PROFILE_SETTLEMENT_V1'
+ORDER_PROFILE_SETTLE_SCOPE = 'NOV30_FIXED_106_EXACT_SECOND_BATCH'
 ORDER_PROFILE_ARCHIVE = '41b08da259d85094faeeced22875185d7dfff0c6'
 ORDER_PROFILE_PRODUCER = '46303930955'
 ORDER_PROFILE_BATCHES = {'46288235694': 7, ORDER_PROFILE_PRODUCER: 23}
@@ -1058,13 +1060,67 @@ def _order_half_lap_report(baseline, assessments, outcomes, *, prospectively_sea
     return report
 
 
-def _diagnose_order_profile(work, current, private, trained, venues, client, *, repo, recovery, progress=None):
+def _order_scored_comparisons(outcomes, baseline, candidate):
+    paired = _paired_one_point(outcomes, baseline='frozen_dt_r1', baseline_forecasts=baseline,
+        comparison='order_only_dt_r1', comparison_forecasts=candidate)
+    scores = {name: _fixed_point_hits(list(rows.values()), outcomes, 'ORDER_ONLY_SCORE_DENOMINATOR')
+              for name, rows in (('frozen_dt_r1', baseline), ('order_only_dt_r1', candidate))}
+    return dict(paired_one_point=paired, metrics=dict(predicted_evaluable=len(outcomes), arms=scores))
+
+
+def _order_prefix_report(prefix_trials, outcomes):
+    from research.chatgpt_dt_r1.order_only_future_candidate import PREFIX_TRIAL_POLICY
+
+    comparable = [(prefix_trials[row['race_id']], row['top3']) for row in outcomes
+                  if row['race_id'] in prefix_trials]
+    return dict(policy=PREFIX_TRIAL_POLICY, replayed_policy_originals=len(prefix_trials),
+        common_official_scorable=len(comparable), joint_top_hits=sum(trial['joint_best'] == result for trial, result in comparable),
+        exacta_prefix_rule_hits=sum(trial['exacta_first'] == result for trial, result in comparable))
+
+
+def _score_fixed_order_profile(report, replayed, prefix_trials, result_store, private, now):
+    expected = ORDER_PROFILE_BATCHES[ORDER_PROFILE_PRODUCER]
+    need(report['independently_timed_candidates'] == expected and report['registered_races'] == PRIMARY_NUMERICS_REGISTERED,
+         'ORDER_PROFILE_SETTLEMENT_DENOMINATOR')
+    summary = dict(report, both_replayed=len(replayed), outside_comparison=report['registered_races'] - expected,
+                   target_result_checks=0, target_result_checks_basis='PINNED_SLOTS_CHECKED', scoring_runs=0)
+    if len(replayed) != expected:
+        return dict(summary, pair_hold='ORDER_PROFILE_REPLAY_INCOMPLETE')
+    if set(prefix_trials) != replayed.keys():
+        return dict(summary, pair_hold='ORDER_PROFILE_PREFIX_REPLAY_INCOMPLETE')
+    if not all(result_store.index['originals'].get(rid) == meta for rid, (_, _, meta) in replayed.items()):
+        return dict(summary, pair_hold='ORDER_PROFILE_RESULT_ORIGINAL_CHANGED')
+    try:
+        for _, _, meta in replayed.values():
+            result_store.read_cipher(meta)
+    except (ValueError, KeyError, TypeError, OSError):
+        return dict(summary, pair_hold='ORDER_PROFILE_RESULT_ORIGINAL_CIPHER_UNVERIFIED')
+    _prefetch_result_ciphers(result_store, replayed)
+    baseline, candidate, outcomes = {}, {}, []
+    result_states = Counter()
+    for rid, (frozen, trial, meta) in replayed.items():
+        result = _result_row(result_store, rid, private, meta, now())
+        result_states[result['result_status']] += 1
+        if result['result_status'] == 'VERIFIED_NORMAL':
+            baseline[rid], candidate[rid] = frozen, trial
+            outcomes.append(dict(result, input_sha256=frozen['input_sha256']))
+    return dict(summary, **_order_scored_comparisons(outcomes, baseline, candidate),
+        common_official_scorable=len(outcomes), paired_result_states=dict(result_states),
+        trifecta_prefix_trial=_order_prefix_report(prefix_trials, outcomes),
+        target_result_checks=len(replayed), scoring_runs=int(bool(outcomes)))
+
+
+def _diagnose_order_profile(work, current, private, trained, venues, client, *, repo, recovery, progress=None,
+                            result_store=None, now=None):
     from research.chatgpt_dt_r1 import order_only_future_candidate
     from research.chatgpt_dt_r1.replay_numerics import MAX_DIAGNOSTIC_CASES, reported_runtime
     from scripts.keirin_dt_r1_order_only_replay import OrderOnlyReplayError, replay_order_only
 
     need(current.day == PRIMARY_NUMERICS_DAY and current.head == ORDER_PROFILE_ARCHIVE and not current.index['results'],
          'ORDER_PROFILE_ARCHIVE_CHANGED')
+    if result_store is not None:
+        need(result_store.day == current.day and result_store.repo == current.repo and callable(now),
+             'ORDER_PROFILE_RESULT_ARCHIVE_CHANGED')
     registry = _load_registry(current, private)
     slots = {shadow.slot(current.day, rid): rid for rid in registry['registered_race_ids']}
     need(len(slots) == PRIMARY_NUMERICS_REGISTERED, 'ORDER_PROFILE_REGISTRY_CHANGED')
@@ -1095,7 +1151,8 @@ def _diagnose_order_profile(work, current, private, trained, venues, client, *, 
     read_evidence = codec.verified_evidence_reader(private)
     histories = {source.head: OfficialHistory(source, private)}
     cache, numeric, holds = {}, Counter(), Counter()
-    selected = cohort[:MAX_DIAGNOSTIC_CASES]
+    selected = cohort[:MAX_DIAGNOSTIC_CASES] if result_store is None else cohort
+    replayed, prefixes = {}, {}
     native_matches = baseline_matches = 0
     for slot in selected:
         rid, peer, trial = slots[slot], baseline[slot], retained[slot]
@@ -1103,16 +1160,19 @@ def _diagnose_order_profile(work, current, private, trained, venues, client, *, 
             peer_raw = archive.read_blob_bytes(work, current.head, peer['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
             rows = {}
             prior_exact = numeric['alternate_exact']
-            _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
+            frozen = _forecast_from_original(peer['entry'], peer_raw, peer['manifest'], source, rid, private,
                 trained, venues, client, cache, history_sources=histories, read_forecast_evidence=read_evidence,
                 exact_replay=recovery, primary_cold_controls=Counter(), primary_numerical_counts=numeric,
                 authenticated_primary_rows=rows)
             need(numeric['alternate_exact'] == prior_exact + 1, 'ORDER_PROFILE_FIXED_BASELINE_UNVERIFIED')
             baseline_matches += 1
             trial_raw = archive.read_blob_bytes(work, current.head, trial['cipher_path'], max_bytes=codec.MAX_CIPHER_BYTES + 1)
-            replay_order_only(trial['entry'], trial_raw, trial['manifest'], source, rid, private, candidate, client,
+            options = {'prefix_trials': prefixes} if result_store is not None else {}
+            replayed_trial = replay_order_only(trial['entry'], trial_raw, trial['manifest'], source, rid, private, candidate, client,
                 cache, baseline_entry=peer['entry'], baseline_manifest=peer['manifest'], baseline_row=rows[rid],
-                official_history=histories[source.head], read_forecast_evidence=read_evidence)
+                official_history=histories[source.head], read_forecast_evidence=read_evidence, **options)
+            if result_store is not None:
+                replayed[rid] = (frozen, replayed_trial, source.index['originals'][rid])
             native_matches += 1
         except SettlementError as error:
             holds[error.reason] += 1
@@ -1122,20 +1182,24 @@ def _diagnose_order_profile(work, current, private, trained, venues, client, *, 
             holds['ORDER_PROFILE_ORIGINAL_UNVERIFIED'] += 1
     need(native_matches + sum(holds.values()) == len(selected), 'ORDER_PROFILE_SAMPLE_PARTITION')
     if progress is not None:
-        progress('ORDER_PROFILE_SAMPLE_FINISHED')
+        progress('ORDER_PROFILE_SAMPLE_FINISHED' if result_store is None else 'ORDER_PROFILE_COHORT_REPLAY_FINISHED')
     cold = {key: numeric['cold_' + key] for key in ('native_exact', 'absent', 'market_hash_held')}
     runtime = reported_runtime()
     need(runtime == CODEX_PROFILE_NATIVE_RUNTIME, 'ORDER_PROFILE_NATIVE_RUNTIME_CHANGED')
     fixed = recovery.report()
     need(baseline_matches == fixed['matched'] <= fixed['attempted'] <= fixed['cases'] <= len(selected),
          'ORDER_PROFILE_FIXED_SAMPLE_PARTITION')
-    return dict(registered_races=len(slots), independently_timed_candidates=len(cohort),
+    report = dict(registered_races=len(slots), independently_timed_candidates=len(cohort),
         trial_producer_run_id=ORDER_PROFILE_PRODUCER, baseline_producer_run_id=PRIMARY_PROFILE_BATCH,
         candidate_model_sha256=identity['model_sha256'], baseline_model_sha256=shadow.MODEL_SHA,
         sample_order='FIRST_PINNED_REGISTRY_SLOTS', sample_limit=MAX_DIAGNOSTIC_CASES, sampled_candidates=len(selected),
         fixed_baseline_exact=baseline_matches, native_candidate_exact=native_matches, replay_holds=dict(holds),
         no_history_control=dict(cold, unverified=len(selected) - sum(cold.values())),
         native_runtime=runtime, fixed_baseline_recovery=fixed)
+    if result_store is not None:
+        del report['sample_order'], report['sample_limit'], report['sampled_candidates']
+        return _score_fixed_order_profile(report, replayed, prefixes, result_store, private, now)
+    return report
 
 
 def _score_order_only_day(work, current, private, trained, venues, client, now, *, repo, producer_run,
@@ -1246,27 +1310,17 @@ def _score_order_only_day(work, current, private, trained, venues, client, now, 
         outcomes.append(result)
     if progress is not None:
         progress('ORDER_ONLY_RESULT_REPLAY_FINISHED')
-    paired = _paired_one_point(outcomes, baseline='frozen_dt_r1', baseline_forecasts=baseline_forecasts,
-        comparison='order_only_dt_r1', comparison_forecasts=candidate_forecasts)
-    scores = {name: _fixed_point_hits(list(rows.values()), outcomes, 'ORDER_ONLY_SCORE_DENOMINATOR')
-              for name, rows in (('frozen_dt_r1', baseline_forecasts), ('order_only_dt_r1', candidate_forecasts))}
     need(len(selected) == sum(result_states.values()) + sum(replay_holds.values()), 'ORDER_ONLY_REPLAY_DENOMINATOR')
     report = dict(registered_races=len(races), trial_producer_run_id=producer_run,
         baseline_model_sha256=shadow.MODEL_SHA, trial_model_sha256=candidate_identity['model_sha256'],
         retained_trial_first_originals=len(selected), retained_frozen_first_originals_for_trial=len(baseline),
         both_replayed=sum(result_states.values()), common_official_scorable=len(outcomes),
-        replay_holds=dict(replay_holds), paired_result_states=dict(result_states), paired_one_point=paired,
-        metrics=dict(predicted_evaluable=len(outcomes), arms=scores))
+        replay_holds=dict(replay_holds), paired_result_states=dict(result_states),
+        **_order_scored_comparisons(outcomes, baseline_forecasts, candidate_forecasts))
     if forecast_diagnostics:
         report['forecast_replay_diagnostics'] = dict(forecast_diagnostics)
     if prefix_trials:
-        comparable = [(prefix_trials[row['race_id']], row['top3']) for row in outcomes
-                      if row['race_id'] in prefix_trials]
-        report['trifecta_prefix_trial'] = dict(
-            policy=order_only_future_candidate.PREFIX_TRIAL_POLICY,
-            replayed_policy_originals=len(prefix_trials), common_official_scorable=len(comparable),
-            joint_top_hits=sum(trial['joint_best'] == result for trial, result in comparable),
-            exacta_prefix_rule_hits=sum(trial['exacta_first'] == result for trial, result in comparable))
+        report['trifecta_prefix_trial'] = _order_prefix_report(prefix_trials, outcomes)
     if half_lap_enabled:
         backed = {rid: item[1] for rid, item in replayed.items()}
         try:
@@ -1351,9 +1405,11 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    probability_audit_archive=None, probability_audit_output=None,
                    probability_audit_primary_only=False, compare_codex_primary_only=False,
                    diagnose_primary_numerics=False, confirm_primary_profile=False, settle_codex_primary_profile=False,
-                   diagnose_order_profile=False,
+                   diagnose_order_profile=False, settle_order_profile=False,
                    now=continuation.now_utc, progress=None):
-    need(not diagnose_order_profile or (archived_day and day == PRIMARY_NUMERICS_DAY and
+    order_profile = diagnose_order_profile or settle_order_profile
+    need(not (diagnose_order_profile and settle_order_profile), 'ORDER_PROFILE_MODE_AMBIGUOUS')
+    need(not order_profile or (archived_day and day == PRIMARY_NUMERICS_DAY and
         order_only_producer == ORDER_PROFILE_PRODUCER and not any((compare_codex, compare_codex_primary_only,
         compare_personal_history, compare_order_half_lap, prospective_order_half_lap, diagnose_order_numerics,
         recover_exact_numerics, probability_audit_archive is not None, probability_audit_output is not None,
@@ -1398,9 +1454,11 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
             clock=now, mode='study')
     profile_recovery = None
-    if settle_codex_primary_profile or diagnose_order_profile:
-        profile_recovery, hold = _preflight_fixed_profile_runtime(repo, day, commit, order_profile=diagnose_order_profile)
+    if settle_codex_primary_profile or order_profile:
+        profile_recovery, hold = _preflight_fixed_profile_runtime(repo, day, commit, order_profile=order_profile)
         if hold is not None:
+            if settle_order_profile:
+                hold.update(schema=ORDER_PROFILE_SETTLE_SCHEMA, scope=ORDER_PROFILE_SETTLE_SCOPE)
             return hold
     need(archived_day or day == DAY, 'FIRST_BATCH_ONLY')
     need(not compare_personal_history or archived_day, 'PROFILE_STUDY_REQUIRES_EXPLICIT_DAY')
@@ -1427,15 +1485,28 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 tip = PRIMARY_NUMERICS_ARCHIVE
                 if settle_codex_primary_profile:
                     records._check_archive_commit(work, CODEX_PROFILE_ARCHIVE)
-            elif diagnose_order_profile:
+            elif order_profile:
                 records._check_archive_commit(work, ORDER_PROFILE_ARCHIVE)
                 tip = ORDER_PROFILE_ARCHIVE
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
-        if diagnose_order_profile:
+        if order_profile:
+            settlement = {}
+            if settle_order_profile:
+                with _stage('ORDER_PROFILE_RESULT_ARCHIVE_UNVERIFIED'):
+                    settlement = dict(result_store=records.RecordStore(work, day, index_commit=result_tip,
+                                                                      reuse_owner_key=True), now=now)
             result = _diagnose_order_profile(work, current, owner_private_pem, trained, venues, client, repo=repo,
-                recovery=profile_recovery, progress=progress)
+                recovery=profile_recovery, progress=progress, **settlement)
+            if settle_order_profile:
+                state = ('DT_ORDER_PROFILE_RESULTS_SCORED' if result.get('common_official_scorable', 0)
+                         else 'HOLD_NO_VERIFIED_ORDER_PROFILE_PAIR')
+                return dict(schema=ORDER_PROFILE_SETTLE_SCHEMA, scope=ORDER_PROFILE_SETTLE_SCOPE,
+                    state=state, day_jst=day, **result, forecast_archive_commit=tip, result_archive_commit=result_tip,
+                    reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                    python_version='.'.join(map(str, sys.version_info[:3])), provider_source_requests=0,
+                    state_writes=0, new_forecasts=0, training_runs=0, formal_three_way_races=0, production_promoted=False)
             state = ('DT_ORDER_PROFILE_DIAGNOSED' if result['fixed_baseline_exact']
                      else 'HOLD_ORDER_PROFILE_BASELINE_UNVERIFIED')
             return dict(schema=ORDER_PROFILE_SCHEMA, scope=ORDER_PROFILE_SCOPE, state=state, day_jst=day, **result,
@@ -1609,6 +1680,8 @@ def main(argv=None):
                         help='Probe archived control markets without opening target race results')
     parser.add_argument('--diagnose-order-profile', action='store_true',
                         help='Check the pinned 11/30 fixed-106 sample on its native profile without results')
+    parser.add_argument('--settle-order-profile', action='store_true',
+                        help='Score the pinned 11/30 fixed-106 second batch after all exact replays')
     parser.add_argument('--diagnose-primary-numerics', action='store_true',
                         help='Diagnose the 11/30 frozen primary originals without opening target race results')
     parser.add_argument('--confirm-primary-profile', action='store_true',
@@ -1622,8 +1695,11 @@ def main(argv=None):
     parser.add_argument('--probability-audit-primary-only', action='store_true',
                         help='Require exact primary replay and report deferred cold market hash differences')
     args = parser.parse_args(argv)
-    if args.diagnose_order_profile and (args.day != PRIMARY_NUMERICS_DAY or args.order_only_producer != ORDER_PROFILE_PRODUCER):
-        parser.error('--diagnose-order-profile requires the pinned day and producer')
+    if (args.diagnose_order_profile or args.settle_order_profile) and (
+            args.day != PRIMARY_NUMERICS_DAY or args.order_only_producer != ORDER_PROFILE_PRODUCER):
+        parser.error('order profile requires the pinned day and producer')
+    if args.diagnose_order_profile and args.settle_order_profile:
+        parser.error('select only one order profile mode')
     if args.settle_codex_primary_profile and not (args.diagnose_primary_numerics and args.confirm_primary_profile):
         parser.error('--settle-codex-primary-profile requires the pinned primary replay')
     if args.confirm_primary_profile and not args.diagnose_primary_numerics:
@@ -1672,6 +1748,7 @@ def main(argv=None):
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
             diagnose_order_profile=args.diagnose_order_profile,
+            settle_order_profile=args.settle_order_profile,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
             recover_exact_numerics=args.recover_exact_numerics,
             probability_audit_archive=args.probability_audit_archive,
@@ -1680,7 +1757,9 @@ def main(argv=None):
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        if args.diagnose_order_profile:
+        if args.settle_order_profile:
+            schema, scope = ORDER_PROFILE_SETTLE_SCHEMA, ORDER_PROFILE_SETTLE_SCOPE
+        elif args.diagnose_order_profile:
             schema, scope = ORDER_PROFILE_SCHEMA, ORDER_PROFILE_SCOPE
         elif args.settle_codex_primary_profile:
             schema, scope = CODEX_PROFILE_SETTLEMENT_SCHEMA, CODEX_PRIMARY_SCOPE
@@ -1711,7 +1790,8 @@ def main(argv=None):
                                     'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
                                     'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED',
                                     'DT_PRIMARY_NUMERICS_DIAGNOSED', 'DT_PRIMARY_PROFILE_CONFIRMED',
-                                    'DT_CODEX_PROFILE_PAIR_SCORED', 'DT_ORDER_PROFILE_DIAGNOSED') else 2
+                                    'DT_CODEX_PROFILE_PAIR_SCORED', 'DT_ORDER_PROFILE_DIAGNOSED',
+                                    'DT_ORDER_PROFILE_RESULTS_SCORED') else 2
 
 
 if __name__ == '__main__':
