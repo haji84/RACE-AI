@@ -67,6 +67,29 @@ def numerical_runtime():
     return dict(exp_kernel=exp_kernel, blas_kernel=blas_kernel, blas_threads=blas_threads)
 
 
+def reported_runtime():
+    try:
+        return numerical_runtime()
+    except (OSError, ValueError, TypeError, KeyError):
+        return dict(exp_kernel=None, blas_kernel=None, blas_threads=None)
+
+
+def _runtime_key(receipt):
+    kernels = (receipt['exp_kernel'], receipt['blas_kernel'])
+    threads = receipt['blas_threads']
+    # NumPy can describe its actual baseline with the compiled feature names.
+    kernel_pattern = r'[A-Za-z][A-Za-z0-9_-]{0,31}(?:\([A-Za-z][A-Za-z0-9_]*(?: [A-Za-z][A-Za-z0-9_]*)*\))?'
+    if any(value is not None and (type(value) is not str or len(value) > 160 or not re.fullmatch(kernel_pattern, value))
+           for value in kernels) or (threads is not None and (type(threads) is not int or not 1 <= threads <= 1024)):
+        raise ValueError('NUMERIC_RUNTIME_RESPONSE')
+    return (*kernels, threads)
+
+
+def _runtime_counts(runtimes):
+    return [dict(exp_kernel=exp, blas_kernel=blas, blas_threads=threads, cases=cases)
+            for (exp, blas, threads), cases in runtimes.items()]
+
+
 def _worker():
     payload = json.load(sys.stdin)
     row = payload['row']
@@ -128,11 +151,9 @@ class OrderNumericalProbe:
     def report(self):
         profiles = {}
         for name, stats in self.counts.items():
-            runtimes = [dict(exp_kernel=exp, blas_kernel=blas, blas_threads=threads, cases=cases)
-                        for (exp, blas, threads), cases in self.runtimes[name].items()]
             profiles[name] = dict({field: stats[field] for field in
                                    ('evaluated', 'expected_matches', 'native_matches', 'errors')},
-                                  runtimes=runtimes)
+                                  runtimes=_runtime_counts(self.runtimes[name]))
         cases = 'forecasts' if self.order_only else 'controls'
         return {f'eligible_{cases}': self.eligible_cases, f'probed_{cases}': self.probed_cases,
                 f'max_{cases}': MAX_DIAGNOSTIC_CASES, 'profiles': profiles}
@@ -159,7 +180,7 @@ def _recovery_worker():
 class ExactReplayRecovery:
     """Try alternate inference settings while retaining the caller's exact admission check."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, *, report_profiles=False):
         self.repo = repo
         self.environment = {key: os.environ[key] for key in NUMERIC_ENV if key in os.environ}
         profiles = _profiles()
@@ -186,12 +207,21 @@ class ExactReplayRecovery:
         self.remaining_seconds = RECOVERY_SECONDS
         self.cases = 0
         self.counts = Counter()
+        self.report_profiles = report_profiles
+        self.profile_counts = {name: Counter() for name in self.profiles}
+        self.profile_runtimes = {name: Counter() for name in self.profiles}
+        self.exact_match_runtimes = {name: Counter() for name in self.profiles}
+        self.skip_reasons = Counter()
 
     def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
         if role not in RECOVERY_ROLES or not callable(matches):
             raise ValueError('INVALID_RECOVERY_REQUEST')
         if self.cases >= MAX_RECOVERY_CASES or self.remaining_seconds <= 0 or not self.profiles:
             self.counts['skipped'] += 1
+            if self.report_profiles:
+                reason = ('case_limit' if self.cases >= MAX_RECOVERY_CASES else
+                          'time_limit' if self.remaining_seconds <= 0 else 'no_alternate_profiles')
+                self.skip_reasons[reason] += 1
             return None
         self.cases += 1
         started = monotonic()
@@ -200,28 +230,46 @@ class ExactReplayRecovery:
             request = json.dumps(dict(model=model.to_dict(), row=serialized_row, role=role,
                                       prediction_started_at=prediction_started_at, prediction_at=prediction_at),
                                  allow_nan=False).encode()
-            for profile in sorted(self.profiles, key=lambda name: name != self.preferred_profile):
+            profiles = sorted(self.profiles, key=lambda name: name != self.preferred_profile)
+            for position, profile in enumerate(profiles):
                 remaining = self.remaining_seconds - (monotonic() - started)
                 if remaining <= 0:
+                    if self.report_profiles:
+                        self.counts['profile_attempts_skipped_for_time'] += len(profiles) - position
                     break
                 environment = dict(self.environment, **self.profiles[profile])
                 environment.update(PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1')
                 self.counts['attempted'] += 1
+                stats = self.profile_counts[profile]
+                if self.report_profiles:
+                    stats['attempted'] += 1
                 try:
+                    mode = '--recover-with-runtime' if self.report_profiles else '--recover'
                     child = subprocess.run(
-                        [sys.executable, '-m', 'research.chatgpt_dt_r1.replay_numerics', '--recover'],
+                        [sys.executable, '-m', 'research.chatgpt_dt_r1.replay_numerics', mode],
                         cwd=self.repo, input=request, env=environment,
                         timeout=min(RECOVERY_ATTEMPT_SECONDS, remaining), stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL, check=True)
                     candidate = json.loads(child.stdout)
+                    if self.report_profiles:
+                        runtime = _runtime_key(candidate['runtime'])
+                        candidate = candidate['forecast']
                     if type(candidate) is not dict or candidate.get('status') != 'READY':
                         raise ValueError('INVALID_RECOVERY_RESPONSE')
+                    if self.report_profiles:
+                        stats['evaluated'] += 1
+                        self.profile_runtimes[profile][runtime] += 1
                     if matches(candidate) is True:
                         self.preferred_profile = profile
                         self.counts['matched'] += 1
+                        if self.report_profiles:
+                            stats['exact_matches'] += 1
+                            self.exact_match_runtimes[profile][runtime] += 1
                         return candidate
                 except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
                     self.counts['errors'] += 1
+                    if self.report_profiles:
+                        stats['errors'] += 1
         except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
             self.counts['errors'] += 1
         finally:
@@ -229,14 +277,24 @@ class ExactReplayRecovery:
         return None
 
     def report(self):
-        return dict(cases=self.cases, max_cases=MAX_RECOVERY_CASES, max_seconds=RECOVERY_SECONDS,
-                    **{name: self.counts[name] for name in ('attempted', 'matched', 'errors', 'skipped')})
+        report = dict(cases=self.cases, max_cases=MAX_RECOVERY_CASES, max_seconds=RECOVERY_SECONDS,
+                      **{name: self.counts[name] for name in ('attempted', 'matched', 'errors', 'skipped')})
+        if self.report_profiles:
+            report.update(skip_reasons=dict(self.skip_reasons),
+                profile_attempts_skipped_for_time=self.counts['profile_attempts_skipped_for_time'],
+                profiles={name: dict({key: count[key] for key in ('attempted', 'evaluated', 'exact_matches', 'errors')},
+                                     runtimes=_runtime_counts(self.profile_runtimes[name]),
+                                     exact_match_runtimes=_runtime_counts(self.exact_match_runtimes[name]))
+                          for name, count in self.profile_counts.items()})
+        return report
 
 
 if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--recover']:
             receipt = _recovery_worker()
+        elif sys.argv[1:] == ['--recover-with-runtime']:
+            receipt = dict(forecast=_recovery_worker(), runtime=reported_runtime())
         elif not sys.argv[1:]:
             receipt = _worker()
         else:
