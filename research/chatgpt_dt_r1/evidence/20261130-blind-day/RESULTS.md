@@ -156,6 +156,12 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 19:37 JST、サイトで全35予想と公開三連単2/30件（6.7%）を確認した。19:44:07 JST、小倉9Rの公式着順・払戻を暗号保管し、公開受領1件と利用枠の終了を確認した。通常の公式索引は25/30件。残りは奈良10〜12Rと小倉10・11Rで、次の確認は20:09 JST。 [小倉9Rの取得の終了証跡](thirtieth-official-observer.json)
 
+20:10 JST、奈良10・11Rを加え、公開自動照合は32/35件。奈良11Rが的中し、可変三連単3/32件、最上位1点1/32件、採点した買い目は165点。2枠の公式取得を開始した。 [公開32件の固定集計](thirty-second-public-score.json) · [公開更新](https://github.com/haji84/RACE-AI/actions/runs/46406593067) · [2枠の公式取得](https://github.com/haji84/RACE-AI/actions/runs/46406756118)
+
+20:14 JST、小倉10Rの3着同着を両媒体の公開結果で独立に照合した。両媒体が三連単7–3–1と7–3–5を掲載し、払戻も一致した。DT-R1の固定した5点には両方が含まれ、7–3–5は最上位。1レースとして加えると33/35件を照合し、可変三連単4件・最上位2件になる。現行の公開自動照合は小倉10Rを保留表示する。固定点数の成績は上位3着が一意に確定したレースを対象とする。 [同着の照合記録](kokura-tenth-dead-heat.json) · [Kドリームス](https://keirin.kdreams.jp/kokura/racedetail/8120261128030010/?pageType=showResult) · [netkeirin](https://keirin.netkeiba.com/race/result/?race_id=202611308110)
+
+20:21:51 JST、奈良10・11Rの公式着順・払戻を保管し、公開受領2件と利用枠の終了を確認した。通常の公式索引は27/30件。20:22:41 JST、小倉10Rを指定して同着の公式資料の保護取得を始めた。残る小倉11Rと奈良12Rの最終締切はそれぞれ20:12と20:27 JST。 [2枠の取得終了証跡](thirty-second-official-observer.json) · [小倉10Rの公式取得](https://github.com/haji84/RACE-AI/actions/runs/46408760968)
+
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。
