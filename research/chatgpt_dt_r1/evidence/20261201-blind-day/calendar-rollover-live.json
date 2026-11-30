@@ -1,0 +1,41 @@
+{
+  "capture_run_id": 46506818111,
+  "day_jst": "2026-12-01",
+  "forecast_originals_archived": 0,
+  "main_sha": "719cd3f4689f34a5efd1a9b8eccd029a0f7b2913",
+  "mode": "official-capture-only",
+  "protected_workflow_conclusion": "success",
+  "provider_denied": false,
+  "pull_request": 575,
+  "receipt_artifact_id": 15420258317,
+  "receipt_reason": "KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED",
+  "receipt_state": "HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE",
+  "receipt_zip_sha256": "51b10e46cd17a80eecfdaabecb768ccefc00d10f21c3b45ee1277e7e6f94ec06",
+  "registered_races": 0,
+  "result_jobs": {
+    "form-canary-settle": "skipped",
+    "github-only-research-results": "skipped",
+    "official-sp-settle": "skipped",
+    "real-secondary-result-20261118-smoke": "skipped"
+  },
+  "schema": "DT_R1_OFFICIAL_CALENDAR_ROLLOVER_LIVE_V1",
+  "source_finish_blob": "bdf1c7912d541faed16b948f3c86e55a741becb2",
+  "source_http_status": 200,
+  "source_index_observation": {
+    "archive": {
+      "head": "c5ca7a0d58aea791a47ffc65db2c063adc9a085f",
+      "state": "not_published"
+    },
+    "coverage": {
+      "head": "a670300751fb3913498ffa1d9d96a01f1dd5219f",
+      "state": "not_published"
+    },
+    "day_jst": "2026-12-01",
+    "observed_at": "2026-12-01T05:33:55+09:00"
+  },
+  "source_lease_state": "PARTIAL",
+  "source_observed_at": "2026-11-30T20:32:22.468397+00:00",
+  "source_requests": 1,
+  "target_result_reads": 0,
+  "tested_tree": "2aba97ab00011b7b33a1725acfc6b6117d4c0465"
+}
