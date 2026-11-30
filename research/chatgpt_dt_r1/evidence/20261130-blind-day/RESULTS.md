@@ -1,10 +1,16 @@
 # 2026年11月30日のDT-R1結果非参照検証
 
-全国の公式台帳35レースを対象に、凍結DT-R1 `chatgpt-dt-r1` と認証済みの出走資料・前日までの公式選手履歴を用いる。入力時刻は実行時刻と各レースの締切15分前の早い方に固定し、対象日の着順を取り込む前に予想を暗号化する。 [入力時刻の修正](https://github.com/haji84/RACE-AI/pull/518) · [一括予想の実行](https://github.com/haji84/RACE-AI/actions/runs/46284792196)
+初回の公式台帳35レースを対象に、凍結DT-R1 `chatgpt-dt-r1` と認証済みの出走資料・前日までの公式選手履歴を用いた。入力時刻は実行時刻と各レースの締切15分前の早い方に固定し、対象日の着順を取り込む前に予想を暗号化した。 [入力時刻の修正](https://github.com/haji84/RACE-AI/pull/518) · [一括予想の実行](https://github.com/haji84/RACE-AI/actions/runs/46284792196)
+
+21:34 JST、実際の開催は7会場63レースと確認した。初回台帳の奈良・玉野・小倉35件に加え、岐阜・豊橋・広島・熊本が各7件。旧集計の「全国35件」は初回台帳内35件に訂正する。以下の原本・成績・SHAは当時の台帳の範囲で維持する。残る28件は当時のDT-R1未予想枠として記録した。 [公開サイトと開催範囲の実測](live-site-coverage-readback.json) · [Kドリームス開催一覧](https://keirin.kdreams.jp/kaisai/2026/11/30/) · [netkeirin開催日程](https://keirin.netkeiba.com/race/race_calendar/)
+
+既存の公式取得を再実行し、公式SP開催表と3会場の個別一覧を含む6要求で台帳35件を読戻した。追加原本は0件。別の既存GitHub暗号保管では01:49:48 JSTの資料に63枠があり、未予想の4会場28件をすべて含む。暗号文と保存SHAは一致した。閲覧権限を確認できる出走資料の提供を待つ間、残り28件の予想と結果照合は未実施と記録する。 [公式SPの再取得](late-official-roster-refresh.json) · [締切前暗号資料の読戻し](archived-full-roster-readback.json)
+
+締切前の出走資料を使い、予想の実行時刻をそのまま記録するDT-R1の追試経路を試験した。凍結モデルと既存の1〜12点選択を使い、結果項目が含まれる入力を拒否する。仮データの試験で履歴欠損、締切後計算、未知の並びを確認済み。残る28件の実データには、対象の出走資料を元の観測時刻とともに読み戻し、対象結果に触れず予想を暗号固定してから照合する。 [追試コード](../../public_card_replay.py) · [試験](../../test_public_card_replay.py)
 
 ## 最終集計
 
-2026年11月30日の全35レースを結果参照前に固定し、確定後に35/35件を照合した。三連単は1〜12点、全国で計177点。可変点数で4/35件（11.4%）、最上位1点で2/35件（5.7%）だった。 [全35件の最終集計](final-all-races-verified.json) · [公開予想](https://haji84.github.io/RACE-AI/#keirin-public)
+2026年11月30日の初回台帳35レースを結果参照前に固定し、確定後に35件を照合した。三連単は1〜12点、計177点。可変点数で4/35件（11.4%）、最上位1点で2/35件（5.7%）だった。 [初回35件の最終集計](final-all-races-verified.json) · [公開予想](https://haji84.github.io/RACE-AI/#keirin-public)
 
 | 開催場 | 照合数 | 三連単の的中 | 最上位1点の的中 |
 | --- | ---: | ---: | ---: |
@@ -12,7 +18,7 @@
 | 玉野 | 12/12 | 0 | 0 |
 | 小倉 | 11/11 | 1 | 1 |
 
-的中は奈良2・3・11Rと小倉10R。小倉10Rは3着同着で、固定した5点に含まれた7–3–5と7–3–1が払戻対象だった。7–3–5は最上位。集計では1レースの的中とした。サイトの自動集計はこの同着を保留表示し、3/34件を表示した。 [同着の照合](kokura-tenth-dead-heat.json) · [Kドリームス](https://keirin.kdreams.jp/kokura/racedetail/8120261128030010/?pageType=showResult) · [netkeirin](https://keirin.netkeiba.com/race/result/?race_id=202611308110)
+的中は奈良2・3・11Rと小倉10R。小倉10Rは3着同着で、固定した5点に含まれた7–3–5と7–3–1が払戻対象だった。7–3–5は最上位。集計では1レースの的中とした。修正前の公開サイトは同着を保留し、3/34件と表示した。修正後の21:34 JSTに、通常の公開URLで同着2通りとDT-R1の4/35件を確認した。 [同着の照合](kokura-tenth-dead-heat.json) · [修正と独立レビュー](https://github.com/haji84/RACE-AI/pull/558) · [実サイトの読戻し](live-site-coverage-readback.json)
 
 20:57:17 JST、上位3着が一意に確定した34件を固定点数で採点した。公式結果と照合した29件と、確定順が2媒体で一致した追補5件が共通対象。 [固定点数の集計](final-standard-unique-order-score.json) · [通常原本の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46413456598) · [追補原本の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46412298651)
 

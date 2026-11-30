@@ -1,0 +1,275 @@
+{
+  "arms": {
+    "frozen_dt_r1": {
+      "evaluable": 29,
+      "exacta": {
+        "1": {
+          "all_target_rate": 0.06896551724137931,
+          "hits": 2,
+          "predicted_rate": 0.06896551724137931
+        },
+        "2": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        }
+      },
+      "holds": {},
+      "not_evaluable": {
+        "NON_UNIQUE_TOP3": 1,
+        "NO_SAVED_OFFICIAL_ORIGINAL": 5
+      },
+      "predicted_evaluable": 29,
+      "prediction_coverage": 1.0,
+      "proper_scores": {
+        "exacta_log_loss": 3.16165397587027,
+        "joint_top3_log_loss": 4.4353119552687605,
+        "multiclass_brier": 0.9871107991939997,
+        "n": 29
+      },
+      "registered": 35,
+      "trifecta": {
+        "1": {
+          "all_target_rate": 0.034482758620689655,
+          "hits": 1,
+          "predicted_rate": 0.034482758620689655
+        },
+        "12": {
+          "all_target_rate": 0.3448275862068966,
+          "hits": 10,
+          "predicted_rate": 0.3448275862068966
+        },
+        "2": {
+          "all_target_rate": 0.06896551724137931,
+          "hits": 2,
+          "predicted_rate": 0.06896551724137931
+        },
+        "4": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        },
+        "9": {
+          "all_target_rate": 0.3103448275862069,
+          "hits": 9,
+          "predicted_rate": 0.3103448275862069
+        }
+      }
+    },
+    "past_half_lap": {
+      "evaluable": 29,
+      "exacta": {
+        "1": {
+          "all_target_rate": 0.10344827586206896,
+          "hits": 3,
+          "predicted_rate": 0.10344827586206896
+        },
+        "2": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        }
+      },
+      "holds": {},
+      "not_evaluable": {
+        "NON_UNIQUE_TOP3": 1,
+        "NO_SAVED_OFFICIAL_ORIGINAL": 5
+      },
+      "predicted_evaluable": 29,
+      "prediction_coverage": 1.0,
+      "proper_scores": {
+        "exacta_log_loss": 3.07789377788764,
+        "joint_top3_log_loss": 4.3165345245635764,
+        "multiclass_brier": 0.98051447149842,
+        "n": 29
+      },
+      "registered": 35,
+      "trifecta": {
+        "1": {
+          "all_target_rate": 0.034482758620689655,
+          "hits": 1,
+          "predicted_rate": 0.034482758620689655
+        },
+        "12": {
+          "all_target_rate": 0.41379310344827586,
+          "hits": 12,
+          "predicted_rate": 0.41379310344827586
+        },
+        "2": {
+          "all_target_rate": 0.13793103448275862,
+          "hits": 4,
+          "predicted_rate": 0.13793103448275862
+        },
+        "4": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        },
+        "9": {
+          "all_target_rate": 0.3448275862068966,
+          "hits": 10,
+          "predicted_rate": 0.3448275862068966
+        }
+      }
+    },
+    "timed_106": {
+      "evaluable": 29,
+      "exacta": {
+        "1": {
+          "all_target_rate": 0.10344827586206896,
+          "hits": 3,
+          "predicted_rate": 0.10344827586206896
+        },
+        "2": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        }
+      },
+      "holds": {},
+      "not_evaluable": {
+        "NON_UNIQUE_TOP3": 1,
+        "NO_SAVED_OFFICIAL_ORIGINAL": 5
+      },
+      "predicted_evaluable": 29,
+      "prediction_coverage": 1.0,
+      "proper_scores": {
+        "exacta_log_loss": 3.076091836984055,
+        "joint_top3_log_loss": 4.314732583659993,
+        "multiclass_brier": 0.9805407085398371,
+        "n": 29
+      },
+      "registered": 35,
+      "trifecta": {
+        "1": {
+          "all_target_rate": 0.034482758620689655,
+          "hits": 1,
+          "predicted_rate": 0.034482758620689655
+        },
+        "12": {
+          "all_target_rate": 0.41379310344827586,
+          "hits": 12,
+          "predicted_rate": 0.41379310344827586
+        },
+        "2": {
+          "all_target_rate": 0.13793103448275862,
+          "hits": 4,
+          "predicted_rate": 0.13793103448275862
+        },
+        "4": {
+          "all_target_rate": 0.1724137931034483,
+          "hits": 5,
+          "predicted_rate": 0.1724137931034483
+        },
+        "9": {
+          "all_target_rate": 0.3793103448275862,
+          "hits": 11,
+          "predicted_rate": 0.3793103448275862
+        }
+      }
+    }
+  },
+  "base_forecast_cipher_sha256": "3a6076fe21e9038d4cef3bd1b54bbfe2d7ec68fb3e84151df2e9ba2400673307",
+  "base_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "base_producer_run_id": "46284792196",
+  "base_projection_sha256": "010e6873c568ef5b45de1c78160079b8eb7fd75778afacf55fe50a092699ec1e",
+  "common_scorable": 29,
+  "day_jst": "2026-11-30",
+  "forecast_cipher_sha256": "d80ff584078e4d29967bdc43221ca2bc71f0cb0c79bba2d1f43ed46a66e39503",
+  "forecast_races": 30,
+  "forecasts_frozen_at": "2026-11-29T22:17:17.336086+00:00",
+  "host_workflow_head": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "independent_readback_completed_at": "2026-11-29T22:20:11+00:00",
+  "independent_readback_job_id": 141516595428,
+  "independent_readback_receipt_sha256": "f587691c721df9a76f678bcb81fb4a157b077b0c92606290eda469bd4b49a4cf",
+  "independent_readback_run_id": "46316983028",
+  "model_sha256": {
+    "past_half_lap": "3cf3ab2f8be3cc486af8efca1ca3fa73812692208f65af4f7c4a2e463d5a2d8d",
+    "timed_106": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0"
+  },
+  "new_forecasts": 0,
+  "official_scorable": 29,
+  "packet_sha256": "277a01df30498476adb320161348613582866560d0462a4189bc5d3f792c8fb7",
+  "paired_top1": {
+    "past_half_lap_minus_frozen_dt_r1": {
+      "exacta": {
+        "both_hit": 2,
+        "both_miss": 26,
+        "candidate_only": 1,
+        "comparator_only": 0
+      },
+      "trifecta": {
+        "both_hit": 0,
+        "both_miss": 27,
+        "candidate_only": 1,
+        "comparator_only": 1
+      }
+    },
+    "past_half_lap_minus_timed_106": {
+      "exacta": {
+        "both_hit": 3,
+        "both_miss": 26,
+        "candidate_only": 0,
+        "comparator_only": 0
+      },
+      "trifecta": {
+        "both_hit": 1,
+        "both_miss": 28,
+        "candidate_only": 0,
+        "comparator_only": 0
+      }
+    },
+    "timed_106_minus_frozen_dt_r1": {
+      "exacta": {
+        "both_hit": 2,
+        "both_miss": 26,
+        "candidate_only": 1,
+        "comparator_only": 0
+      },
+      "trifecta": {
+        "both_hit": 0,
+        "both_miss": 27,
+        "candidate_only": 1,
+        "comparator_only": 1
+      }
+    }
+  },
+  "producer_run_id": "46315654528",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T12:32:11Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141850076609,
+  "protected_job_started_at": "2026-11-30T12:30:38Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "reader_run_id": "46419023728",
+  "receipt_artifact_id": 15378360886,
+  "receipt_sha256": "7acddcc32a04a4171c6680e6e58b03ab27188d230bc9b0e3fd6427b927e05cdc",
+  "receipt_zip_sha256": "72cd8cc598e3b6495c0795074662ddafccc6f554efb09679863fee0884798cf8",
+  "registered_races": 35,
+  "result_archive_commit": "f2a7f5758ed5623132b42a61e7cdc7618eba973f",
+  "schema": "DT_R1_PAST_HALF_LAP_PROSPECTIVE_V1",
+  "scope": "OFFICIAL_PAST_HALF_LAP_PROSPECTIVE_RESEARCH",
+  "server_witness_at": "2026-11-29T22:17:21+00:00",
+  "source_archive_commit": "87072c37551bc297bab7986b55a0b8273486a81c",
+  "state": "PAST_HALF_LAP_PROSPECTIVE_SCORED",
+  "state_writes": 0,
+  "target_result_lookups": 35,
+  "target_result_reads": 30,
+  "timing_support": {
+    "races": 30,
+    "rider_rows": 206,
+    "timed_rider_rows": 199
+  },
+  "top1_changes_vs_timed_106": {
+    "frozen_dt_r1": {
+      "exacta": 5,
+      "trifecta": 8
+    },
+    "past_half_lap": {
+      "exacta": 2,
+      "trifecta": 1
+    }
+  },
+  "workflow_run_id": "46419023728"
+}
