@@ -314,6 +314,29 @@ def _prioritize_capture_races(races, source_attempts, saved_cutoffs, fresh_cutof
     return sorted(races, key=priority)
 
 
+# The failed calendar can contain opaque navigation values. Expose fixed parser
+# codes so a delayed month rollover and a structural parse failure are distinguishable.
+_REPORTABLE_DAY_SOURCE_HOLDS = frozenset({
+    'KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED',
+    'KEIRIN_OFFICIAL_CALENDAR_ATTRIBUTE_BOUND_OR_DUPLICATE',
+    'KEIRIN_OFFICIAL_CALENDAR_CHARSET_UNVERIFIED',
+    'KEIRIN_OFFICIAL_CALENDAR_DISPLAYED_MONTH_NOT_EXPLICIT',
+    'KEIRIN_OFFICIAL_CALENDAR_DOCUMENT_BOUND',
+    'KEIRIN_OFFICIAL_CALENDAR_MEETING_NAVIGATION_DUPLICATE',
+    'KEIRIN_OFFICIAL_CALENDAR_MEETING_NAVIGATION_UNSUPPORTED',
+    'KEIRIN_OFFICIAL_CALENDAR_MEETING_PERIOD_MISSING_OR_DUPLICATE',
+    'KEIRIN_OFFICIAL_CALENDAR_MEETING_TABLE_INCOMPLETE',
+    'KEIRIN_OFFICIAL_CALENDAR_MEETING_VENUE_UNBOUND',
+    'KEIRIN_OFFICIAL_CALENDAR_NO_BOUNDED_CALENDAR_MEETINGS',
+    'KEIRIN_OFFICIAL_CALENDAR_PERIOD_NOT_EXPLICIT',
+    'KEIRIN_OFFICIAL_CALENDAR_PERIOD_YEAR_OR_WEEKDAY_AMBIGUOUS',
+    'KEIRIN_OFFICIAL_CALENDAR_VENUE_HEADER_DUPLICATE_OR_INVALID',
+    'HOLD_CALENDAR_DAY_INVALID',
+    'OFFICIAL_EXTENSION_PROVIDER_TIMEOUT',
+    'OFFICIAL_EXTENSION_PROVIDER_TRANSPORT_UNAVAILABLE',
+})
+
+
 _REPORTABLE_BASELINE_HOLDS = {
     sources.SourceError: frozenset({
         'OFFICIAL_CONTINUATION_CAPTURE_START_MARGIN_REQUIRED',
@@ -423,6 +446,10 @@ def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,
         registry=inventory['registry']
         if registry is None:
             report['state']='HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE'
+            failure_code = inventory.get('failure_code')
+            report['day_source_hold_reason'] = (
+                failure_code if type(failure_code) is str and failure_code in _REPORTABLE_DAY_SOURCE_HOLDS
+                else 'OFFICIAL_DAY_SOURCE_REASON_UNAVAILABLE')
             finish='PROVIDER_STOPPED' if session.provider_denied else 'PARTIAL'
             return report
         need(len(registry['registered_race_ids'])<=records.MAX_RACES,'REGISTRY_RACE_BOUND')

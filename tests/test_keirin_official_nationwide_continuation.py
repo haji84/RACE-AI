@@ -257,6 +257,44 @@ class RunnerTests(unittest.TestCase):
                     cutoffs = api._probe_capture_cutoffs(session, inventory, store, 23, lambda: AT)
                 self.assertEqual(list(cutoffs), [f'{prefix}{i:02d}01' for i in range(1, expected+1)])
 
+    def test_missing_day_registry_reports_only_allowlisted_reasons(self):
+        api = self.api()
+        month_mismatch = page([venue(98, [meeting('2029-12-14', '2029-12-16')])],
+                              year='2029', month='12')
+        private_marker = 'PRIVATE_FORM_TOKEN_SHAPED_LIKE_CODE'
+        for raw, error, reason in (
+                (month_mismatch, None, 'KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED'),
+                (b'<html></html>', None, 'KEIRIN_OFFICIAL_CALENDAR_DISPLAYED_MONTH_NOT_EXPLICIT'),
+                (None, None, 'OFFICIAL_EXTENSION_PROVIDER_TRANSPORT_UNAVAILABLE'),
+                (month_mismatch, private_marker, 'OFFICIAL_DAY_SOURCE_REASON_UNAVAILABLE')):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                store, lease = FakeStore('/synthetic', DAY), FakeLease()
+                session = Mock(halted=False, provider_denied=False, count=1, safe_diagnostics=[])
+                if raw is None:
+                    session.request.side_effect = OSError(private_marker)
+                else:
+                    session.request.return_value = dict(status=200, url=extension.calendar.OFFICIAL_DOCUMENT,
+                                                       raw=raw, observed_at=AT)
+                with (patch.object(api, '_runtime', return_value=(Path('/synthetic'), root, DAY, self.public, 'a'*40)),
+                      patch.object(api, '_begin_lease', return_value=lease),
+                      patch.object(api.records, 'RecordStore', return_value=store),
+                      patch.object(api.sources, 'OfficialSourceSession', return_value=session),
+                      patch.object(extension, 'register_day', wraps=extension.register_day,
+                                   side_effect=ValueError(error) if error else None)):
+                    report = api.run_capture(repo='/synthetic', private_root=root,
+                        owner_public_pem=root/'public.pem', owner_private_pem=self.private, day=DAY, clock=lambda: AT)
+                self.assertEqual(report['state'], 'HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE')
+                self.assertEqual(report.get('day_source_hold_reason'), reason)
+                self.assertEqual(report['registered_races'], 0)
+                self.assertEqual(report['source_requests'], 1)
+                self.assertNotIn(private_marker, json.dumps(report))
+                self.assertNotIn('INVENTED_PRIVATE_TOKEN', json.dumps(report))
+                session.request.assert_called_once_with(extension.calendar.OFFICIAL_DOCUMENT, None, None)
+                session.close.assert_called_once_with()
+                self.assertEqual(lease.finished, ['PARTIAL'])
+                self.assertEqual(store.saved, [])
+
     def run_fixture(self,folder,*,condition_error=True,existing=False,capacity=(300,900),history_unavailable=False,
                     history_cutoff_margin=None,hold_line=False):
         from race_ai import keirin_official_nationwide_sources as sources
