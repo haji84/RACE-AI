@@ -59,6 +59,32 @@ class WorkflowIsolation(unittest.TestCase):
         self.assertIn("contents: read",private_reader)
         self.assertIn("steps",private_reader)
 
+    def test_dt_r1_capture_can_only_run_the_pinned_forecast_step(self):
+        option = "github.event_name == 'workflow_dispatch' && inputs.dt_r1_note_capture != ''"
+        exclude = f"!({option})"
+        for job_name in ("manual71-owner-one-race-preflight", "public-preflight", "config_readiness",
+                         "independent-cloud-readback"):
+            with self.subTest(job=job_name):
+                self.assertIn(exclude, job_block(self.wf, job_name).split("    runs-on:", 1)[0])
+        producer = job_block(self.wf, "github-hosted-pr71-cycle")
+        guard, steps = producer.split("    steps:", 1)
+        self.assertIn(option, guard)
+        self.assertIn("!cancelled()", guard)
+        self.assertIn("needs.config_readiness.result == 'success'", guard)
+        self.assertNotIn("secrets.", guard)
+        checkout = steps.split("          path: pr71-source", 1)[0].rsplit("      - uses:", 1)[1]
+        self.assertIn(f"if: >-\n          {exclude}", checkout)
+        blind, normal = steps.split("      - name: Restore Git AES state", 1)
+        blind = blind.split("      - name: Freeze DT-R1 from the Site before any result read", 1)[1]
+        self.assertIn(f"if: {option}", blind)
+        self.assertIn('[[ "$GITHUB_SHA" == "$capture_head"', blind)
+        self.assertIn('$(TZ=Asia/Tokyo date +%F)', blind)
+        self.assertIn('--dt-r1-capture "$DT_R1_NOTE_CAPTURE"', blind)
+        self.assertNotIn("secrets.", blind)
+        self.assertNotIn("--publish-reference", blind)
+        self.assertIn(f"if: >-\n          {exclude}", normal)
+        self.assertIn("secrets.RACE_AI_STATE_KEY", normal)
+
     def test_pr_ci_has_no_secret_for_RSA_or_approved_provider(self):
         ci=job_block(self.wf,"synthetic-ci")
         self.assertIn("tests.test_keirin_manual71_matsuyama7_preflight",ci)

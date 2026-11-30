@@ -233,7 +233,7 @@ def _emit_dt_r1_forecast_marker(*, day, source_commit, source_note_commit, sourc
 
 def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,clock=None,source_commit=None,
           reference_publisher=None,odds_stager=None,secondary_context_publisher=None,dt_r1_forecaster=None,
-          dt_r1_receipt_emitter=None):
+          dt_r1_receipt_emitter=None,dt_r1_capture_day=None):
     with _phase('OWNER_FEED_READ'):
         repo=Path(repo).resolve();store=store or NoteFeedGit(repo)
         recipient=checked_recipient(recipient or json.loads(
@@ -246,6 +246,10 @@ def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,
     clock=clock or (lambda:datetime.now(timezone.utc))
     now=clock();need(isinstance(now,datetime) and now.utcoffset() is not None,'CLOCK')
     day=now.astimezone(ZoneInfo('Asia/Tokyo')).date().isoformat()
+    if dt_r1_capture_day is not None:
+        need(day==dt_r1_capture_day,'DT_R1_NOTE_CAPTURE_JST_DAY')
+        need(reference_publisher is odds_stager is secondary_context_publisher is None,
+             'DT_R1_NOTE_CAPTURE_CONFLICT')
     if collector is None:
         from scripts.keirin_note_collect_inputs import collect_day
         collector=collect_day
@@ -320,7 +324,7 @@ def cycle(repo,*,recipient=None,store=None,collector=None,result_collector=None,
             with _phase('PROVIDER_STOP_PERSISTENCE'):
                 if private_denial(root,safe):latch_denial(store,recipient)
             raise
-    if safe['provider_denied']:return result
+    if dt_r1_capture_day is not None or safe['provider_denied']:return result
     # Publish pre-cutoff output FIRST. Historical result work uses a distinct
     # temporary root and refreshed CAS parent, including no-new-input ticks.
     if result_collector is None:
@@ -418,25 +422,40 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--repo',required=True)
     parser.add_argument('--publish-reference',action='store_true')
     parser.add_argument('--odds-handoff',type=Path)
+    parser.add_argument('--dt-r1-capture',metavar='YYYY-MM-DD@MAIN_SHA',
+                        help='Capture DT-R1 pre-race inputs only in the pinned main dispatch')
     args=parser.parse_args(argv)
     # This new source profile never grants production-state access or executes
     # code from untrusted PRs. No new workflow trigger/permission is required.
     need(os.getenv('GITHUB_REPOSITORY')==REPO and os.getenv('GITHUB_REF')=='refs/heads/main'
          and os.getenv('GITHUB_EVENT_NAME') in {'schedule','workflow_dispatch'},'TRUSTED_MAIN_EVENT')
+    capture_day=None
+    if args.dt_r1_capture is not None:
+        need(not args.publish_reference and args.odds_handoff is None,'DT_R1_NOTE_CAPTURE_CONFLICT')
+        need(os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch','DT_R1_NOTE_CAPTURE_DISPATCH_REQUIRED')
+        pin=re.fullmatch(r'(20[0-9]{2}-[0-9]{2}-[0-9]{2})@([0-9a-f]{40})',args.dt_r1_capture)
+        need(pin is not None,'DT_R1_NOTE_CAPTURE_PIN')
+        capture_day,expected_commit=pin.groups()
+        need(capture_day==datetime.now(ZoneInfo('Asia/Tokyo')).date().isoformat(),'DT_R1_NOTE_CAPTURE_JST_DAY')
     need(args.odds_handoff is None or args.publish_reference,'PUBLIC_ODDS_TRUSTED_REFERENCE_RUN_REQUIRED')
-    if args.publish_reference:
+    if args.publish_reference or capture_day is not None:
         need(os.getenv('GITHUB_ACTIONS')=='true' and
              os.getenv('GITHUB_REPOSITORY_ID')=='1416489937' and
              os.getenv('GITHUB_WORKFLOW_REF')=='haji84/RACE-AI/.github/workflows/keirin-pr71-owner-autonomous.yml@refs/heads/main' and
              os.getenv('GITHUB_JOB')=='github-hosted-pr71-cycle','PUBLIC_REFERENCE_TRUSTED_MAIN_RUN')
         checked_out=subprocess.check_output(['git','rev-parse','HEAD'],cwd=args.repo).decode().strip()
         need(os.getenv('GITHUB_SHA')==checked_out,'PUBLIC_REFERENCE_TRUSTED_CHECKOUT')
+        if capture_day is not None:
+            need(expected_commit==checked_out,'DT_R1_NOTE_CAPTURE_PIN')
     try:
         with _phase('RUN_CONTEXT'):
             callbacks={}
             if args.publish_reference:
                 callbacks['reference_publisher']=_publish_reference_projection
                 callbacks['secondary_context_publisher']=_publish_secondary_context_projection
+            if capture_day is not None:
+                callbacks.update(dt_r1_capture_day=capture_day,source_commit=checked_out)
+            if args.publish_reference or capture_day is not None:
                 callbacks['dt_r1_forecaster']=_freeze_dt_r1_note_projection
                 callbacks['dt_r1_receipt_emitter']=partial(_emit_dt_r1_forecast_marker,
                     run_id=os.getenv('GITHUB_RUN_ID'),run_attempt=os.getenv('GITHUB_RUN_ATTEMPT'))
