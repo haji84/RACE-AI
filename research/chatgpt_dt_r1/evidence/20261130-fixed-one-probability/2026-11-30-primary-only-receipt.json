@@ -1,0 +1,72 @@
+{
+  "confidence": "HOLD",
+  "day_jst": "2026-11-30",
+  "exact_numerical_replay": {
+    "attempted": 10,
+    "cases": 6,
+    "errors": 0,
+    "matched": 6,
+    "max_cases": 6,
+    "max_seconds": 40,
+    "skipped": 17
+  },
+  "fixed_one_probability_audit": {
+    "calibration_status": "MEASUREMENT_ONLY",
+    "cipher_sha256": "a065175a323dcbcbc1f7de1c9ad468e28e395b3a15d07c6066f6421f27f5123c",
+    "day_jst": "2026-11-30",
+    "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "owner_roundtrip_verified": true,
+    "reader_code_commit": "609bae11b209440a467162df26eeb65e6a9fc309",
+    "reader_run_id": "46427265076",
+    "registered_races": 35,
+    "replay_policy": "EXACT_PRIMARY_COLD_MARKET_HELD_V1",
+    "replayed_forecasts": 13,
+    "result_archive_commit": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+    "schema": "DT_R1_FIXED_ONE_PROBABILITY_AUDIT_V1",
+    "scored_races": 13,
+    "state": "SEALED"
+  },
+  "forecast_holds": {
+    "FROZEN_FORECAST_REPLAY_CHANGED": 17,
+    "SAVED_ORIGINAL_MISSING": 5
+  },
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 17
+  },
+  "formal_three_way_races": 0,
+  "host_workflow_head": "609bae11b209440a467162df26eeb65e6a9fc309",
+  "independently_timed_candidates": 30,
+  "new_forecasts": 0,
+  "numerical_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "official_normal_results": 29,
+  "payout_evaluation": "NOT_RUN",
+  "primary_only_cold_controls": {
+    "encountered": 23,
+    "primary_held": 17,
+    "primary_replayed": 6
+  },
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T13:39:14Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141883258767,
+  "protected_job_started_at": "2026-11-30T13:29:47Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "609bae11b209440a467162df26eeb65e6a9fc309",
+  "reader_run_id": "46427265076",
+  "receipt_artifact_id": 15384867445,
+  "receipt_sha256": "c4f8990c10006c4ac02a6fe89dc42f33f160a3f2b93fbfebce533afa68415b6a",
+  "receipt_zip_sha256": "b630f97b376b40c6f58f940bb8e2bc1b6fb7e4198ffacb526625409307397e02",
+  "registered_races": 35,
+  "result_archive_commit": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+  "schema": "DT_R1_ARCHIVED_DAY_FIXED_ONE_AUDIT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_FIXED_ONE_PROBABILITY",
+  "state": "DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED",
+  "state_writes": 0,
+  "training_runs": 0,
+  "video_required": false,
+  "workflow_run_id": "46427265076"
+}
