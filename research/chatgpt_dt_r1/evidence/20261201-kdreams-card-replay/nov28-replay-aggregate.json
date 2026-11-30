@@ -1,0 +1,136 @@
+{
+  "absent_capture_races": 71,
+  "adaptive_point_counts": {
+    "11": 2,
+    "12": 3,
+    "7": 1,
+    "9": 1
+  },
+  "capture_and_seal_seconds": 0.862,
+  "capture_manifest_sha256": "d02a2dc6951c64d82d158d7c66600f9cf2992dfbba3d110fede591f8bdd34389",
+  "captured_races": 7,
+  "code_commit": "7a855ce0a57de206f21cff113b688ad5e5281779",
+  "day_jst": "2026-11-28",
+  "elapsed_seconds": 2.098,
+  "forecast_cipher_sha256": "de61b26704c536e49865b053dc5e470256866848f34be83a9dc4c2d6f068b971",
+  "forecast_holds": {},
+  "forecast_projection_sha256": "d637e30df9162e418fbf4b2144674ed271e2ce0216f0d2bc44bba5ad52534942",
+  "forecast_races": 7,
+  "frozen_at": "2026-11-30T19:09:12.613140+00:00",
+  "line_states": {
+    "MISSING": 7
+  },
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "official_prospective_races": 0,
+  "official_schedule_sha256": "30ddd7721e2612c1443a85e0671eff3173111958e9744d4b05c6b43fda767df0",
+  "policy": "dt-r1-public-ranked-mass-v1",
+  "provider_requests": 0,
+  "registered_races": 78,
+  "result_roster_sha256": "e1bdd4b0009bd2e0b3ec27b8345ff0cfc5e48c51557f5cf4a73f7a493f7ce81d",
+  "result_sha256": "251dce7dfaac8f5e12c0e4191c5af75683c4b78d63c958c55f9daf53e02e0b70",
+  "result_state_commit": "a933eab80cbeb8248b9d6dc6bd3b291445f66a14",
+  "rider_field_rows": {
+    "b_count": 49,
+    "gear_ratio": 49,
+    "points": 49,
+    "rider_class": 49,
+    "rider_rows": 49,
+    "top2_rate": 49,
+    "top3_rate": 49,
+    "win_rate": 49
+  },
+  "schema": "DT_R1_SAVED_KDREAMS_CARD_REPLAY_V1",
+  "scope": "RETROSPECTIVE_RESULT_FREE_STARTER_CARD",
+  "score": {
+    "adaptive_point_counts": {
+      "11": 2,
+      "12": 3,
+      "7": 1,
+      "9": 1
+    },
+    "adaptive_trifecta": {
+      "all_target_rate": 0.16666666666666666,
+      "hits": 1,
+      "predicted_rate": 0.16666666666666666,
+      "scored_points": 62
+    },
+    "common_scorable": 6,
+    "cutoff_evidence": {
+      "distinct_cutoffs_scored": 4,
+      "same_cutoff_scored": 2
+    },
+    "day_jst": "2026-11-28",
+    "exacta": {
+      "1": {
+        "all_target_rate": 0.16666666666666666,
+        "hits": 1,
+        "predicted_rate": 0.16666666666666666
+      },
+      "2": {
+        "all_target_rate": 0.16666666666666666,
+        "hits": 1,
+        "predicted_rate": 0.16666666666666666
+      }
+    },
+    "fixed_prefix_policy": "UP_TO_K_AVAILABLE_OUTCOMES",
+    "fixed_prefix_shortfalls": {
+      "exacta": {},
+      "trifecta": {}
+    },
+    "forecast_races": 7,
+    "formal_three_way_races": 0,
+    "model_id": "chatgpt-dt-r1",
+    "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "official_result_authenticated": false,
+    "production_promoted": false,
+    "result_states": {
+      "held": 1,
+      "malformed": 0,
+      "matched": 6,
+      "missing": 0,
+      "pending": 0,
+      "roster_unverified": 0
+    },
+    "results_checked_at": "2026-11-30T15:54:57.056442+00:00",
+    "schema": "DT_R1_LINE_HOLD_PUBLIC_SCORE_V1",
+    "scope": "KDREAMS_NETKEIRIN_POST_CUTOFF_CORROBORATION",
+    "selection_policy": "dt-r1-public-ranked-mass-v1",
+    "state": "LINE_HOLD_PUBLIC_RESULTS_SCORED",
+    "trifecta": {
+      "1": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "12": {
+        "all_target_rate": 0.16666666666666666,
+        "hits": 1,
+        "predicted_rate": 0.16666666666666666
+      },
+      "2": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "4": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      },
+      "9": {
+        "all_target_rate": 0.0,
+        "hits": 0,
+        "predicted_rate": 0.0
+      }
+    }
+  },
+  "source_clocks": {
+    "differs_from_official": 7
+  },
+  "source_clocks_checked_older_than_official_for_all_scored": true,
+  "source_rider_history_rows": 0,
+  "target_day_result_source": "EXISTING_TWO_PROVIDER_PUBLIC_CORROBORATION",
+  "target_result_checks_after_freeze": 7,
+  "target_result_reads_before_freeze": 0
+}
