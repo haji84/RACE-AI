@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from race_ai.keirin_note_view import attach_archive, canonical, import_site
+from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay, card_from_kdreams
 from research.chatgpt_dt_r1.public_shortlists import MODEL_SHA
 from tests.test_keirin_dt_r1_public_card_replay import KDREAMS_CUTOFF, receipt, source_page
 from scripts import keirin_dt_r1_note_forecast as forecast
@@ -77,6 +78,37 @@ class NoteForecastTests(unittest.TestCase):
         self.assertEqual(record['source_note_cipher_sha256'],entry['cipher_sha256'])
         self.assertEqual(record['evidence']['registered_riders'],0)
         self.assertNotIn('source_body',record)
+
+    def test_timely_origin_keeps_exact_card_and_name_hashes_without_changing_forecast(self):
+        note,entry = capture(self.root)
+        started = datetime.fromisoformat(DAY+'T16:06:00+09:00')
+        frozen = datetime.fromisoformat(DAY+'T20:00:00+09:00')
+        raw = source_page()
+        card = card_from_kdreams(RACE_ID, raw, receipt(raw))
+        timing = iter((started, frozen))
+        with patch.object(forecast.archive, 'saved_ids', return_value=set()), \
+             patch.object(forecast.archive, 'retain', return_value=dict(new_forecasts=1, already_retained=0)) as persist:
+            forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
+                                           clock=lambda: next(timing), store=self.store)
+        record = persist.call_args.kwargs['records'][RACE_ID]
+        replay = PublicCardReplay(REPO).predict(card, calculated_at=started.isoformat())
+        self.assertEqual({key: record[key] for key in replay}, replay)
+        saved = record['starter_input']
+        self.assertEqual(saved['card'], card)
+        self.assertEqual(saved['name_sha256_by_car'],
+                         {str(car): sha256(f'例示選手{car}'.encode()).hexdigest() for car in range(1, 6)})
+        self.assertNotIn('例示選手', str(saved))
+        self.assertNotIn('registration', str(saved))
+
+    def test_origin_after_margin_has_no_capsule_even_if_calculation_started_early(self):
+        note,entry = capture(self.root)
+        timing = iter((datetime.fromisoformat(DAY+'T16:06:00+09:00'),
+                       datetime.fromisoformat(DAY+'T20:00:01+09:00')))
+        with patch.object(forecast.archive, 'saved_ids', return_value=set()), \
+             patch.object(forecast.archive, 'retain', return_value=dict(new_forecasts=1, already_retained=0)) as persist:
+            forecast.freeze_note_forecasts(REPO, self.root, note, entry, source_note_commit='a'*40,
+                                           clock=lambda: next(timing), store=self.store)
+        self.assertNotIn('starter_input', persist.call_args.kwargs['records'][RACE_ID])
 
     def test_existing_originals_are_skipped_before_loading_the_model(self):
         note,entry = capture(self.root)

@@ -4,8 +4,9 @@ import re
 from urllib.parse import urlsplit
 
 from research.chatgpt_dt_r1 import public_shortlists
-from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock
-from research.chatgpt_dt_r1.public_card_replay import SCOPE
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock
+from research.chatgpt_dt_r1.prospective_contest import MARGIN
+from research.chatgpt_dt_r1.public_card_replay import SCOPE, _project
 
 from . import keirin_official_run_history as codec
 from . import keirin_public_forecasts as public
@@ -79,8 +80,35 @@ def saved_ids(store, *, day):
     return race_ids
 
 
+def starter_input_timely(day, evidence, frozen_at):
+    """Allow optional starter-input retention only within the same race-day T−15 margin."""
+    observed, calculated, frozen, cutoff = (clock(value) for value in
+        (evidence['observed_at'], evidence['calculated_at'], frozen_at, evidence['published_cutoff_at']))
+    return (all(at.astimezone(RACE_TIMEZONE).date().isoformat() == day for at in
+                (observed, calculated, frozen, cutoff)) and observed <= calculated <= frozen <= cutoff - MARGIN)
+
+
+def _checked_starter_input(value, day, race_id, forecast, evidence, frozen_at):
+    _need(type(value) is dict and set(value) == {'card', 'name_sha256_by_car'}, 'STARTER_INPUT')
+    _need(starter_input_timely(day, evidence, frozen_at), 'STARTER_INPUT_CLOCK')
+    card, names = value['card'], value['name_sha256_by_car']
+    _need(type(card) is dict and card.get('race_id') == race_id and card.get('competition') is None and
+          all(card.get(key) == evidence[key] for key in
+              ('source_url', 'source_sha256', 'observed_at', 'published_cutoff_at')), 'STARTER_INPUT_SOURCE')
+    projected = _project(card, evidence['calculated_at'])
+    cars = [rider['car'] for rider in projected['riders']]
+    _need(cars == forecast['starters'] and all('registration' not in rider for rider in card['riders']),
+          'STARTER_INPUT_CARS')
+    _need(type(names) is dict and names.keys() == {str(car) for car in cars} and all(
+          type(name_digest) is str and re.fullmatch(r'[a-f0-9]{64}', name_digest) for name_digest in names.values()),
+          'STARTER_INPUT_NAME_DIGESTS')
+    _need(projected['input_sha256'] == forecast['input_sha256'] and
+          projected['race_type'] == card['round_stage'] and projected['line_status'] == evidence['line_status'] and projected['lines_known'] == evidence['lines_known'],
+          'STARTER_INPUT_FORECAST_BINDING')
+
+
 def _checked_record(record, day, race_id, frozen_at):
-    _need(type(record) is dict and set(record) == _RECORD_FIELDS, 'RECORD')
+    _need(type(record) is dict and _RECORD_FIELDS <= record.keys() <= _RECORD_FIELDS | {'starter_input'}, 'RECORD')
     _head(record['source_note_commit'])
     checked_sha(record['source_note_cipher_sha256'])
     forecast, selection, evidence = (record[name] for name in ('forecast', 'selection', 'evidence'))
@@ -115,6 +143,8 @@ def _checked_record(record, day, race_id, frozen_at):
     rebuilt = public_shortlists.select(forecast, cutoff_at=published, source_at=observed, selected_at=calculated)
     _need(selection == rebuilt and forecast['starters'] == rebuilt['starter_cars'] and
           len(rebuilt['starter_cars']) >= 5, 'SELECTION')
+    if 'starter_input' in record:
+        _checked_starter_input(record['starter_input'], day, race_id, forecast, evidence, frozen_at)
     return record
 
 
