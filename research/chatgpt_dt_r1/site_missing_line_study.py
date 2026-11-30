@@ -7,6 +7,7 @@ from itertools import groupby
 import json
 from math import fsum
 from pathlib import Path
+import re
 import subprocess
 from time import monotonic
 
@@ -30,7 +31,7 @@ EVAL_FILE = 'keirin_2026q4.db'
 FIT_FILE = 'fitted-models.json'
 REPORT_FILE = 'aggregate.json'
 SCHEMA = 'DT_R1_SITE_MISSING_LINE_STUDY_V1'
-GEOMETRY_AS_OF = datetime(2026, 11, 30, 15, tzinfo=timezone.utc)
+GEOMETRY_AS_OF = '2026-11-30T15:00:00+00:00'
 FITTED_ARMS = ('train_with_lines', 'train_without_lines')
 MISSING_ARMS = ('frozen_without_lines', *FITTED_ARMS)
 WITH_LINES_ARM = 'frozen_with_lines'
@@ -144,7 +145,11 @@ def evaluate(repo, archive, output, expected_fit_sha):
     check(sha256(raw).hexdigest() == expected_fit_sha, 'SITE_LINE_FITTED_PIN')
     fitted = json.loads(raw)
     contract = _contract(repo)
-    check(all(fitted[key] == value for key, value in contract.items()) and
+    fit_revision = fitted['code_commit']
+    check(type(fit_revision) is str and re.fullmatch(r'[0-9a-f]{40}', fit_revision) is not None and
+          subprocess.run(['git', 'merge-base', '--is-ancestor', fit_revision, contract['code_commit']],
+                         cwd=repo, check=False).returncode == 0, 'SITE_LINE_FIT_REVISION')
+    check(all(fitted[key] == value for key, value in contract.items() if key != 'code_commit') and
           set(fitted['models']) == set(FITTED_ARMS), 'SITE_LINE_FITTED_CONTRACT')
     fresh = {arm: RankModel.from_dict(fitted['models'][arm]) for arm in FITTED_ARMS}
     check(all(model.feature_names == FEATURE_NAMES for model in fresh.values()), 'SITE_LINE_FITTED_FEATURES')
@@ -199,7 +204,7 @@ def evaluate(repo, archive, output, expected_fit_sha):
                 exacta_one=all(d['ex1']['delta'] >= 0 for d in diff.values()),
                 proper_scores=all(d[key]['delta'] <= 0 for d in diff.values() for key in PROPER_METRICS))
     result = dict(contract, scope='ARCHIVED_RACES_WITH_SIMULATED_MISSING_LINEUP',
-                  frozen_fit_sha256=expected_fit_sha, fit_action=fitted['frozen_at'],
+                  frozen_fit_sha256=expected_fit_sha, fit_code_commit=fit_revision, fit_action=fitted['frozen_at'],
                   fit_dataset_sha256=fitted['fit_dataset_sha256'], evaluation_dataset_sha256=dataset,
                   training_counts=fitted['training_counts'], evaluation_counts=dict(counts),
                   model_sha={arm: value['model_sha256'] for arm, value in fitted['models'].items()},

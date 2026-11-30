@@ -1,7 +1,8 @@
 import unittest
 
 from .data import input_digest
-from .site_missing_line_study import site_card
+from .features import FeatureBuilder
+from .site_missing_line_study import _wider, site_card
 
 
 class SiteMissingLineStudyTests(unittest.TestCase):
@@ -33,3 +34,6 @@ class SiteMissingLineStudyTests(unittest.TestCase):
                 self.assertFalse(rider['identity_usable'])
                 self.assertIsNone(rider['identity_key'])
                 self.assertNotIn('published_line_role', rider)
+        frozen = _wider(FeatureBuilder().transform(hidden), None)
+        self.assertEqual(frozen['features'].shape, (3, 462))
+        self.assertEqual(frozen['context_evidence']['as_of'], '2026-11-30T15:00:00+00:00')
