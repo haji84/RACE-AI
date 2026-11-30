@@ -108,12 +108,11 @@ def replay_and_report(source, *, replay, client, private, proof, originals, bind
             holds['EARLIER_CUTOFF_MARGIN_PASSED'] += 1
             del pairs[rid]
     _need(len(pairs)+sum(holds.values()) == marked, 'CONTEST_COUNTS')
-    earliest = min((eligible[rid] for rid in pairs), default=None)
     report = dict(_binding(proof, bindings), state=READY if pairs else HOLD,
                   source_archive_commit=source.head if source is not None else None,
                   marked_contest_races=marked, direct_originals=len(originals), contest_pairs_saved=len(candidates),
                   independently_replayed_pairs=len(pairs), held_pairs=dict(sorted(holds.items())),
-                  pair_snapshot_sha256=digest(pairs), earliest_deadline=earliest.isoformat() if earliest else None,
+                  pair_snapshot_sha256=digest(pairs),
                   assessment_at=as_of.isoformat(), readback_verified_at=observed.isoformat(),
                   target_result_reads=0, target_result_lookups=0, state_writes=0)
     return report, pairs
@@ -138,13 +137,16 @@ def authenticated_readback(client, run_id, proof, at):
     return witness
 
 
-def verify_replay_receipt(witness, reconstructed, proof):
+def verify_replay_receipt(witness, reconstructed, proof, pairs):
     report = witness['report']
     _need(report == dict(reconstructed, reader_run_id=str(witness['run_id']),
-                        reader_code_commit=witness['commit']) and reconstructed['state'] == READY,
-          'INDEPENDENT_READBACK_BINDING')
+                        reader_code_commit=witness['commit']) and reconstructed['state'] == READY and
+          len(pairs) == reconstructed['independently_replayed_pairs'] > 0 and
+          reconstructed['pair_snapshot_sha256'] == digest(pairs), 'INDEPENDENT_READBACK_BINDING')
+    deadline = min(site.comparison_deadline(pair['site_cutoff'], pair['official_cutoff'])
+                   for pair in pairs.values())
     _need(clock(proof.receipt['forecasts_frozen_at']) <= proof.logged <=
-          witness['completed_at'] <= clock(reconstructed['earliest_deadline']), 'INDEPENDENT_SERVER_T15')
+          witness['completed_at'] <= deadline, 'INDEPENDENT_SERVER_T15')
 
 
 def _exacta_brier(forecasts, common):
@@ -181,6 +183,19 @@ def score_closed(current, source, pairs, private, *, at):
         target_result_reads=sum(bool(current.index['results'].get(rid)) for rid in closed)), proper
 
 
+def score_receipt(pins, measured, proper, public, destination, *, at):
+    count = measured['common_scorable']
+    safe = {key: measured[key] for key in
+            ('common_scorable', 'result_states', 'target_result_lookups', 'target_result_reads')}
+    summary = dict(day_jst=pins['day_jst'], schema='DT_R1_NOTE_CONTEST_PRIVATE_SCORES_V1', **safe)
+    # A hit on a single publicly known result would reveal the private top ticket.
+    measurements = dict(measured, proper_scores=proper)
+    cipher = codec.seal_evidence(dict(summary, safe_report=summary, comparison=pins,
+                                       measurements=measurements), public, pins['day_jst'], at.isoformat())
+    return dict(pins | safe, state='NOTE_CONTEST_SCORED' if count else 'NOTE_CONTEST_WAIT_RESULTS',
+                score_cipher_sha256=_write_cipher(destination, cipher))
+
+
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, producer_run,
         readback_run=None, score_output=None, now=continuation.now_utc):
     _need((readback_run is None) == (score_output is None) and
@@ -212,18 +227,13 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, produce
             source = blind._frozen_source(work, day, witness['report']['source_archive_commit'], head)
             report, pairs = replay_and_report(source, as_of=clock(witness['report']['assessment_at']),
                 verified_at=lambda: clock(witness['report']['readback_verified_at']), **common)
-            verify_replay_receipt(witness, report, proof)
+            verify_replay_receipt(witness, report, proof, pairs)
             current = records.RecordStore(work, day, index_commit=head, reuse_owner_key=True)
             at = now()
             measured, proper = score_closed(current, source, pairs, owner_private_pem, at=at)
             pins = dict(report, result_archive_commit=head, independent_readback_run_id=readback_run,
                         independent_readback_receipt_sha256=witness['archive_sha256'])
-            count = measured['common_scorable']
-            summary = dict(day_jst=day, schema='DT_R1_NOTE_CONTEST_PRIVATE_SCORES_V1', common_scorable=count)
-            cipher = codec.seal_evidence(dict(summary, safe_report=summary, comparison=pins,
-                                               proper_scores=proper), public, day, at.isoformat())
-            report = dict(pins | measured, state='NOTE_CONTEST_SCORED' if count else 'NOTE_CONTEST_WAIT_RESULTS',
-                          probability_score_cipher_sha256=_write_cipher(score_output, cipher))
+            report = score_receipt(pins, measured, proper, public, score_output, at=at)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 

@@ -97,7 +97,7 @@ class NoteContestTests(unittest.TestCase):
             self.assertEqual(summary['state'], self.runtime.READY)
             self.assertEqual(summary['independently_replayed_pairs'], 1)
             self.assertEqual(summary['target_result_reads'], 0)
-            self.assertEqual(summary['earliest_deadline'], clock(DAY+'T19:00:00+09:00').isoformat())
+            self.assertNotIn('earliest_deadline', summary)
             self.assertEqual(cases[self.rid]['arms'], self.arms)
             self.assertNotIn(self.rid, str(summary))
             replay.assert_called_once_with(self.model, self.originals[self.rid])
@@ -180,12 +180,12 @@ class NoteContestTests(unittest.TestCase):
                                           at=clock(DAY+'T19:16:00+09:00'))
             prefetch.assert_not_called()
             official_result.assert_not_called()
-            self.runtime.verify_replay_receipt(proof, summary, self.proof)
+            self.runtime.verify_replay_receipt(proof, summary, self.proof, cases)
             with self.assertRaisesRegex(ValueError, 'INDEPENDENT_READBACK_BINDING'):
-                self.runtime.verify_replay_receipt(proof, dict(summary, pair_snapshot_sha256='f'*64), self.proof)
+                self.runtime.verify_replay_receipt(proof, dict(summary, pair_snapshot_sha256='f'*64), self.proof, cases)
             late = dict(proof, completed_at=clock(DAY+'T19:01:00+09:00'))
             with self.assertRaisesRegex(ValueError, 'INDEPENDENT_SERVER_T15'):
-                self.runtime.verify_replay_receipt(late, summary, self.proof)
+                self.runtime.verify_replay_receipt(late, summary, self.proof, cases)
             measured, private_scores = self.runtime.score_closed(self.source, self.source, cases, self.private,
                                                                 at=clock(RESULT))
             self.assertEqual(measured['common_scorable'], 1)
@@ -194,6 +194,24 @@ class NoteContestTests(unittest.TestCase):
             self.assertIn('multiclass_brier', private_scores['direct'])
             self.assertIn('exacta_brier', private_scores['contest_uniform'])
             official_result.assert_called_once_with(self.source, self.rid, self.private, self.meta, clock(RESULT))
+
+
+    def test_one_race_hit_counts_and_paired_differences_stay_inside_owner_cipher(self):
+        measured = dict(common_scorable=1, result_states={'VERIFIED_NORMAL':1}, target_result_lookups=1,
+            target_result_reads=1, arms={'direct':{'trifecta':{'1':{'hits':1}}}},
+            paired_one_point={'trifecta':{'difference':-1.}})
+        proper = {'direct':{'exacta_brier':.25}}
+        with patch.object(self.runtime.codec, 'seal_evidence', return_value=b'real ciphertext substitute') as seal, \
+             patch.object(self.runtime, '_write_cipher', return_value='9'*64):
+            public = self.runtime.score_receipt(dict(day_jst=DAY), measured, proper, b'owner public',
+                                                Mock(), at=clock(RESULT))
+        self.assertEqual(public['common_scorable'], 1)
+        self.assertEqual(public['result_states'], measured['result_states'])
+        for field in ('arms','paired_one_point','proper_scores'):
+            self.assertNotIn(field, public)
+        private = seal.call_args.args[0]
+        self.assertEqual(private['measurements'], dict(measured, proper_scores=proper))
+        self.assertNotIn('measurements', private['safe_report'])
 
 
 if __name__ == '__main__':
