@@ -119,7 +119,8 @@ class LiveWorkflowTests(unittest.TestCase):
         job=self.job()
         paths=re.findall(r'^\s+path: (.+)$',job,flags=re.M)
         safe = '${{ runner.temp }}/keirin-result-live-${{ github.run_id }}/safe/'
-        self.assertEqual(paths, [safe + 'summary.json', safe + 'dt-r1-blind-day.sealed.json',
+        self.assertEqual(paths, [safe + 'summary.json', safe + 'dt-r1-fixed-one-probability.sealed.json',
+                                 safe + 'dt-r1-blind-day.sealed.json',
                                  safe + 'combined-study-*.sealed.json',
                                  safe + 'official-learned-replay-forecasts.sealed.json',
                                  safe + 'dt-future-cipher/', safe + 'codex-future-cipher/',

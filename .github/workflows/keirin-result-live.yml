@@ -12,6 +12,7 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
+      - 'research/chatgpt_dt_r1/fixed_one_probability_audit.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -85,6 +86,7 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
+      - 'research/chatgpt_dt_r1/fixed_one_probability_audit.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
       - 'scripts/keirin_dt_r1_order_only_replay.py'
       - 'tests/test_keirin_dt_r1_order_only_replay.py'
@@ -203,6 +205,10 @@ on:
       dt_r1_observe_slots:
         type: string
         description: Optional comma-separated saved DT-R1 slot hashes for manual official result observation
+        required: false
+      dt_r1_probability_archive:
+        type: string
+        description: Optional fixed result archive SHA for an owner-only probability audit in dt-r1-exact-settle
         required: false
   schedule:
     # Start/recover the bounded observer during 08:00-23:59 JST.
@@ -371,10 +377,14 @@ jobs:
           DT_R1_COMPARE_PERSONAL: ${{ inputs.dt_r1_compare_personal || false }}
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
+          DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
+          if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
+            [[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+          fi
           if [ "$RESULT_MODE" = dt-r1-restore ]; then
             umask 077
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
@@ -494,6 +504,10 @@ jobs:
             elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--recover-exact-numerics)
+              if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
+                day_arg+=(--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"
+                          --probability-audit-output "$root/safe/dt-r1-fixed-one-probability.sealed.json")
+              fi
             fi
             if [[ "$RESULT_MODE" = dt-r1-order-settle || "$RESULT_MODE" = dt-r1-order-half-lap-settle || "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle || "$RESULT_MODE" = dt-r1-order-numerics ]]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
@@ -685,6 +699,14 @@ jobs:
           path: ${{ runner.temp }}/keirin-result-live-${{ github.run_id }}/safe/summary.json
           retention-days: 21
           if-no-files-found: warn
+      - name: Retain only the encrypted fixed-one probability audit
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.mode == 'dt-r1-exact-settle' && inputs.dt_r1_probability_archive != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-dt-r1-fixed-one-probability-cipher-${{ github.run_id }}
+          path: ${{ runner.temp }}/keirin-result-live-${{ github.run_id }}/safe/dt-r1-fixed-one-probability.sealed.json
+          retention-days: 21
+          if-no-files-found: error
       - name: Retain encrypted retrospective DT-R1 forecasts
         if: always() && github.event_name == 'workflow_dispatch' && (inputs.mode == 'dt-r1-official-blind-day' || inputs.mode == 'dt-r1-official-blind-supplement' || inputs.mode == 'dt-r1-official-back-auxiliary-freeze' || inputs.mode == 'dt-r1-official-past-half-lap-freeze')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
