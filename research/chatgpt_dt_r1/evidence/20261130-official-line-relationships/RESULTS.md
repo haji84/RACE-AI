@@ -17,6 +17,9 @@
 
 [PR #563](https://github.com/haji84/RACE-AI/pull/563) の統合版で、対象日の結果を読まず、11月30日の保存済み30出走資料から候補3方式の分布を再計算する監査を実行した。12月1日00:00:09 JSTに保護ジョブが `LINE_RELATIONSHIP_RUNTIME_UNVERIFIED` で終了した。GitHubから読み戻した集計のSHA-256は `d174dc65bb21ce2809783cf1838ffa1a6f9dcce17d9023a74e87ab3d568f0e2d`。重みと入力の監査まで実証済み。候補確率の再計算と照合はこの実行で確認できていない。再実行時は個別資料を出さず、失敗段階と完了件数を記録する。 [分布監査の保護実行](https://github.com/haji84/RACE-AI/actions/runs/46442831305) · [失敗の読戻し](nov30-replay-failure-readback.json)
 
+
+12月1日00:26:14 JST、段階別診断を入れたmain `40f4c9d064e3ec53c6c3dd247ba00b06e6ece135` の保護実行は、基準原本と重みの復元を通過し、最初の出走資料の復元で停止した。完了した候補分布は0件。内部の失敗理由は未分類。既存の出典照合の段階と許可済み理由を使って、出走原本の取得、証跡の認証、過去履歴、入力投影、特徴追加を切り分ける。 [診断実行](https://github.com/haji84/RACE-AI/actions/runs/46449718039) · [診断の読戻し](nov30-card-replay-failure-readback.json)
+
 12月1日の公式出走資料取得は00時台の1要求で公式台帳を取得できず、認証済み原本は0件だった。公開参照も00:13 JSTの観測では未保存。次の実行は、当日の台帳と少なくとも1件の認証済み事前原本が保存された時点で対象数と締切を確認する。 [資料取得実行](https://github.com/haji84/RACE-AI/actions/runs/46445346710) · [12月1日の取得状況](../20261201-blind-day/official-source-readback.json)
 
 ## 次の実行
