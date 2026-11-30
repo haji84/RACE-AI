@@ -2,6 +2,7 @@
 
 from argparse import ArgumentParser
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from research.chatgpt_dt_r1 import site_official_history as study
 from research.chatgpt_dt_r1.official_history import HALF_LAP_POLICY, OfficialHistory
 from research.chatgpt_dt_r1.pipeline import summarize_predictions
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, clock, digest
+from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay
 from scripts import keirin_dt_r1_back_auxiliary_prospective as trial
 from scripts import keirin_dt_r1_blind_day as blind
 from scripts import keirin_dt_r1_future_readback as readback
@@ -33,6 +35,12 @@ SAVED = 'SITE_OFFICIAL_HISTORY_COMPARISON_SAVED'
 READY = 'SITE_OFFICIAL_HISTORY_READY_FOR_OFFICIAL_RESULTS'
 HOLD = 'HOLD_SITE_OFFICIAL_HISTORY_NO_COMPARISON'
 _SOURCE_ERRORS = (ValueError, KeyError, TypeError)
+AUDIT_SCHEMA = 'DT_R1_SITE_OFFICIAL_HISTORY_INPUT_AUDIT_V1'
+AUDIT_DAY = '2026-11-28'
+AUDIT_OFFICIAL_ARCHIVE = '02cebfa4fb53c5be7c763c5db770d5abe869bf67'
+AUDIT_CIPHER_SHA = '63a67b8d7b10811a43ee1fd659830ee2459a3636e279f0e4950c563f80cd4345'
+AUDIT_CIPHER_PATH = ('research/chatgpt_dt_r1/evidence/20261201-site-official-history/'
+                     'archived-site-inputs.sealed.json')
 
 
 def _need(ok, reason):
@@ -162,6 +170,57 @@ def freeze(source, model_repo, client, private, public, origin, originals, sourc
                 forecast_cipher_sha256=cipher_sha, packet_sha256=digest(packet))
 
 
+def audit(source, model_repo, client, private, encrypted):
+    """Measure use of real preserved input without a new forecast or a target result read."""
+    packet = codec.decrypt_evidence(encrypted, private)
+    cards = packet['cards']
+    _need(packet == dict(schema=AUDIT_SCHEMA, day_jst=source.day, source_archive_commit=source.head,
+                        cards=cards, safe_report=dict(day_jst=source.day, site_cards=len(cards))) and
+          type(cards) is list and 0 < len(cards) <= public_shortlists.MAX_RACES, 'ARCHIVED_INPUT_PACKET')
+    by_race = {row['card']['race_id']: row for row in cards}
+    _need(len(by_race) == len(cards) and list(by_race) == sorted(by_race) and
+          all(type(rid) is str and rid.startswith(source.day.replace('-', '')) for rid in by_race),
+          'ARCHIVED_INPUT_ROSTER')
+    cipher_sha = sha256(encrypted).hexdigest()
+    common = sorted(by_race.keys() & source.index['originals'].keys())
+    holds = Counter()
+    if len(common) < len(cards):
+        holds['OFFICIAL_ORIGINAL_MISSING'] = len(cards)-len(common)
+    arms = {name: {} for name in study.ARMS}
+    support = {}
+    if common:
+        records.prefetch_original_sources(source, common)
+        replay = PublicCardReplay(model_repo)
+        history = OfficialHistory(source, private, include_half_lap=True)
+        cache = {}
+        for rid in common:
+            starter_input = by_race[rid]
+            card = starter_input['card']
+            at = clock(card['published_cutoff_at']) - study.MARGIN
+            try:
+                original = replay.predict(card, calculated_at=at.isoformat())
+                original.update(starter_input=starter_input, source_note_cipher_sha256=cipher_sha)
+                pair = _pair(source, rid, original, replay._model, replay._venues, history, private, client,
+                             cache, at.isoformat(), lambda: at)
+            except git.GitCipherArchiveError:
+                raise
+            except _SOURCE_ERRORS as error:
+                reason = str(error)
+                if not re.fullmatch('SITE_OFFICIAL_HISTORY_[A-Z0-9_]{1,60}', reason):
+                    reason = 'OFFICIAL_SOURCE_OR_HISTORY_UNVERIFIED'
+                holds[reason] += 1
+                continue
+            support[rid] = pair['support']
+            for name, forecast in pair['arms'].items():
+                arms[name][rid] = forecast
+    return dict(schema=AUDIT_SCHEMA, day_jst=source.day, state='SITE_OFFICIAL_HISTORY_ARCHIVED_INPUTS_AUDITED',
+                scope='ARCHIVED_SITE_INPUT_REPLAY_ONLY', encrypted_input_sha256=cipher_sha,
+                source_archive_commit=source.head, official_history_policy=HALF_LAP_POLICY,
+                site_cards=len(cards), exact_race_id_overlaps=len(common), compared_races=len(support),
+                **_totals(arms, support), holds=dict(sorted(holds.items())), target_result_reads=0,
+                provider_source_requests=0, new_forecasts=0, production_promoted=False)
+
+
 def _score(arms, outcomes):
     common = [row for row in outcomes if row['result_status'] == 'VERIFIED_NORMAL']
     results = {}
@@ -264,9 +323,10 @@ def evaluate(current, repo, model_repo, client, private, public, origin, origina
                 target_result_lookups=len(closed))
 
 
-def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, site_producer, cipher_output=None,
-        comparison_run=None, readback_run=None, score_output=None, now=continuation.now_utc):
-    _need((cipher_output is None) != (comparison_run is None) and
+def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, site_producer=None, cipher_output=None,
+        comparison_run=None, readback_run=None, score_output=None, audit_saved_input=False, now=continuation.now_utc):
+    _need(sum((cipher_output is not None, comparison_run is not None, audit_saved_input)) == 1 and
+          (site_producer is None) == audit_saved_input and (not audit_saved_input or day == AUDIT_DAY) and
           (readback_run is None) == (score_output is None) and
           (comparison_run is not None or readback_run is None) and
           all(identifier is None or git.RUN.fullmatch(identifier) for identifier in (comparison_run, readback_run)),
@@ -282,16 +342,22 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, site_pr
         note._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         note._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         client = GitHubEvidenceClient()
-        origin = note.inspect_producer(client, site_producer, day, now=now())
-        originals, bindings = note.read_originals(work, origin, owner_private_pem, recipient)
         head = records.fetch_partial_head(work, with_ancestry=True)
-        source = records.RecordStore(work, day, index_commit=head, reuse_owner_key=True)
-        if comparison_run is None:
-            report = freeze(source, repo, client, owner_private_pem, public, origin,
-                            originals, bindings, cipher_output, now)
+        if audit_saved_input:
+            encrypted = (repo/AUDIT_CIPHER_PATH).read_bytes()
+            _need(sha256(encrypted).hexdigest() == AUDIT_CIPHER_SHA, 'ARCHIVED_CIPHER_PIN')
+            source = blind._frozen_source(work, day, AUDIT_OFFICIAL_ARCHIVE, head)
+            report = audit(source, repo, client, owner_private_pem, encrypted)
         else:
-            report = evaluate(source, work, repo, client, owner_private_pem, public, origin, originals,
-                              bindings, comparison_run, readback_run, score_output, now)
+            origin = note.inspect_producer(client, site_producer, day, now=now())
+            originals, bindings = note.read_originals(work, origin, owner_private_pem, recipient)
+            source = records.RecordStore(work, day, index_commit=head, reuse_owner_key=True)
+            if comparison_run is None:
+                report = freeze(source, repo, client, owner_private_pem, public, origin,
+                                originals, bindings, cipher_output, now)
+            else:
+                report = evaluate(source, work, repo, client, owner_private_pem, public, origin, originals,
+                                  bindings, comparison_run, readback_run, score_output, now)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -301,10 +367,11 @@ def main(argv=None):
     parser.add_argument('--private-root', type=Path, required=True)
     parser.add_argument('--owner-public-pem', type=Path, required=True)
     parser.add_argument('--day', required=True)
-    parser.add_argument('--site-producer', required=True)
+    parser.add_argument('--site-producer')
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--cipher-output', type=Path)
     modes.add_argument('--comparison-run')
+    modes.add_argument('--audit-saved-input', action='store_true')
     parser.add_argument('--readback-run')
     parser.add_argument('--score-output', type=Path)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()

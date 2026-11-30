@@ -255,5 +255,32 @@ class SiteOfficialHistoryTests(unittest.TestCase):
                          {r['car']: r['athlete_id'] for r in original['snapshot']['riders']})
 
 
+    def test_archived_audit_reports_actual_sample_separately_without_target_outcomes(self):
+        from scripts import keirin_dt_r1_site_official_history as runtime
+
+        rid = self.orig['forecast']['race_id']
+        source = Mock(day=DAY, head='0'*40, index={'originals': {
+            rid: dict(observed_at=OFFICIAL_VERIFIED)}})
+        day_two = dict(self.orig['starter_input'], card=dict(self.orig['starter_input']['card'],
+                                                           race_id=rid[:-2]+'09'))
+        packet = dict(schema=runtime.AUDIT_SCHEMA, day_jst=DAY, source_archive_commit=source.head,
+                      cards=[day_two, self.orig['starter_input']],
+                      safe_report=dict(day_jst=DAY, site_cards=2))
+        with patch.object(runtime.codec, 'decrypt_evidence', return_value=packet), \
+             patch.object(runtime.records, 'prefetch_original_sources'), \
+             patch.object(runtime, '_official_card', return_value=(self.official, self.proof)), \
+             patch.object(runtime, 'OfficialHistory', return_value=self.prior), \
+             patch.object(runtime.settlement, '_result_row') as result:
+            report = runtime.audit(source, ROOT, Mock(), b'fixture', b'encrypted fixture')
+        result.assert_not_called()
+        self.assertEqual(report['state'], 'SITE_OFFICIAL_HISTORY_ARCHIVED_INPUTS_AUDITED')
+        self.assertEqual(report['site_cards'], 2)
+        self.assertEqual(report['compared_races'], 1)
+        self.assertEqual(report['holds'], {'OFFICIAL_ORIGINAL_MISSING': 1})
+        self.assertEqual(report['target_result_reads'], 0)
+        self.assertEqual(report['new_forecasts'], 0)
+        self.assertNotIn('arms', report)
+
+
 if __name__ == '__main__':
     unittest.main()
