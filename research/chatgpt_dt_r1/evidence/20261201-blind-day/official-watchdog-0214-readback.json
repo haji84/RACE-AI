@@ -1,0 +1,21 @@
+{
+  "schema": "DT_R1_OFFICIAL_WATCHDOG_HOLD_READBACK_V1",
+  "label": "com.race-ai.keirin-official-sp-watchdog",
+  "module_sha256": {
+    "keirin_official_sp_watchdog.py": "5a628a80d951104dc456c0ba13d832037100917d8648da33dbe739ccacfd9d84",
+    "keirin_gorione_watch.py": "ac52638b35b4fffd2da6af90c196b7558e0a57fdb24a2b3a5d218e8a65ec0ab4"
+  },
+  "main_sha": "c99d09c340850cbc4f33a3dbefe7655ff758cf8c",
+  "read_at": "2026-12-01T02:14:49+09:00",
+  "log_modified_at": "2026-12-01T02:12:00+09:00",
+  "log_row_sha256": "b84e7667c41fe861f4ce05dd5bf6d402c6157a5980e8dad878d83405855634a8",
+  "interval_seconds": 600,
+  "decision": "HOLD_CAPTURE_STOPPING_STATE",
+  "last_actual_capture_run_id": 46465605319,
+  "dispatch_attempted": false,
+  "comparison": {
+    "day_jst": "2026-12-01",
+    "action": "WAIT",
+    "reason": "WAIT_OFFICIAL_SAME_DAY_INDEX"
+  }
+}
