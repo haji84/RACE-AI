@@ -46,6 +46,10 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 
 11:13 JSTの先行取得は玉野1Rの公式結果を1回取得し、結果の検証段階で保留した。11:21 JSTの再試行は取得前に保留され、公式への要求は0回。キャンセルされた `observe-results` が残した同じジョブの利用枠は終了記録がなく、11:31:29 JSTに失効する。公式保管の再試行は失効後に行い、その間は公開2媒体の照合を続ける。 [2件の実行と利用枠の固定集計](official-observation-hold.json) · [先行取得](https://github.com/haji84/RACE-AI/actions/runs/46338693121) · [範囲を絞った再試行](https://github.com/haji84/RACE-AI/actions/runs/46340106094)
 
+11:35:30 JST、利用枠の失効後に再開した公式取得で、玉野1Rの着順と払戻を暗号保管した。11:40 JSTまでに独立ジョブで通常30件の予想原本を復元し、公式着順との共通1件を採点した。三連単の可変点数と固定1・2・4・9・12点、二車単の固定1・2点はいずれも0/1件。予想凍結前の当日結果読取りは0件。公式結果の固定索引は `99270f9683a802a0a61c33a906af0609790f84f4`。 [公式結果の再取得](https://github.com/haji84/RACE-AI/actions/runs/46341459300) · [原本の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46341896729) · [公式の固定集計](first-official-score.json)
+
+11:40 JST、公開2媒体では玉野1Rと2Rを照合した。公開した三連単は3点と5点で、両方とも不的中。全35予想を掲載したサイトのDT-R1集計も0/2件。照合に使った公開台帳の35件は奈良12、玉野12、小倉11。残り33件の公開結果を順に照合する。 [公開の固定集計](second-public-score.json) · [公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46342102584) · [公開サイト](https://haji84.github.io/RACE-AI/#keirin-public)
+
 当日分の照合では両時刻を採用し、出走車番がすべて一致した同じレースについて、Kdreamsとnetkeirinの両取得時刻および着順の観測時刻が二つの締切より後の場合に採点する。締切が一致した採点件数と異なる締切で採点した件数を集計に残す。通常30件は公式着順の保全から採点する。
 
 ## 買い目を選んだ時点のオッズ資料
