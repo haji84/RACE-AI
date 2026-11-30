@@ -1,0 +1,448 @@
+{
+  "archive_dataset_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+  "changed_hits": {
+    "2026-09": {
+      "only_baseline_hit": 0,
+      "only_candidate_hit": 2
+    },
+    "2026-10": {
+      "only_baseline_hit": 0,
+      "only_candidate_hit": 1
+    }
+  },
+  "combined": {
+    "arms": {
+      "baseline": {
+        "n": 3989,
+        "tri1": 385,
+        "tri4": 1006,
+        "tri_log_loss": 4.297169930303415,
+        "winner_hit": 1746,
+        "winner_log_loss": 1.4594874243248748
+      },
+      "line_winner": {
+        "n": 3989,
+        "tri1": 388,
+        "tri4": 1009,
+        "tri_log_loss": 4.297383548781605,
+        "winner_hit": 1746,
+        "winner_log_loss": 1.459701042803067
+      }
+    },
+    "paired": {
+      "tri1": {
+        "ci95": [
+          0.0,
+          0.0017284912975336134
+        ],
+        "delta": 0.0007520681875156681
+      },
+      "tri4": {
+        "ci95": [
+          -0.0009913874714262624,
+          0.0025246149962130774
+        ],
+        "delta": 0.0007520681875156681
+      },
+      "tri_log_loss": {
+        "ci95": [
+          -0.0010309259406850223,
+          0.0014427571750388914
+        ],
+        "delta": 0.00021361847819159274
+      },
+      "winner_hit": {
+        "ci95": [
+          -0.0017370158485970225,
+          0.0017601760855027178
+        ],
+        "delta": 0.0
+      },
+      "winner_log_loss": {
+        "ci95": [
+          -0.0010309259406849891,
+          0.0014427571750386722
+        ],
+        "delta": 0.00021361847819169252
+      }
+    }
+  },
+  "contract": {
+    "candidate_count": 1,
+    "fit_months": [
+      "2026-07",
+      "2026-08"
+    ],
+    "fixed_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "forecast_files": {
+      "2026-07": {
+        "count": 2416,
+        "sha256": "89d38688c13c0ede03cc234031eaddeb13736da54516437c36885abc9c84c4da"
+      },
+      "2026-08": {
+        "count": 2350,
+        "sha256": "0eca96b38df8237155a1f79691dbb0176c084ce50f307b23483f543e9ebc3fbe"
+      },
+      "2026-09": {
+        "count": 2186,
+        "sha256": "54fe24bcd8ec57815d1e6bb9ee91c3811eddb6afe422ce4126aa975e3f03bf1e"
+      },
+      "2026-10": {
+        "count": 1866,
+        "sha256": "fecb41f2666fdd440777bf5f99005709ecd45728ab77e045160e8b7a3524094a"
+      }
+    },
+    "gate": "Positive hit@1 delta in each month, positive pooled day-bootstrap 95% lower bound, and no increase in pooled winner or trifecta log loss",
+    "odds_used": false,
+    "penalty_center": [
+      1.0,
+      0.0,
+      1.0
+    ],
+    "primary": "Trifecta hit@1 on all matched races, including identity-fallback races",
+    "registered_at": "2026-11-30T07:56:22.120053+00:00",
+    "replay_revision": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+    "ridge": 0.01,
+    "scope": "retrospective_reused_archive",
+    "score_months": [
+      "2026-09",
+      "2026-10"
+    ],
+    "study_code_sha256": "0fe87a466f19c3d8ebfbe5605e0c264db8c4bcc3d5150da909d66e2aef9118a5",
+    "weights": [
+      "log original line mass",
+      "log line size",
+      "within-line rider log probability"
+    ]
+  },
+  "contract_sha256": "c534b1827cdafccffc3b813a56ae302c309d7b93916e1f90f9110672f0fafc52",
+  "eligible_for_prospective_validation": false,
+  "fitted_sha256": "17bb0387ce191fae4484fdd0e7c4f12a08096969d96d4dcb9d6b137998e7417e",
+  "forecast_factors_sha256": "0f1636f71951d2faa995185de59bfc9d65229755717e58b9c3cfa096e1aab666",
+  "production_promoted": false,
+  "result_source": {
+    "commit": "b7996aa5ede0d99cad3240beb55c31a53b3ff178",
+    "files": {
+      "2026-01": {
+        "rows": 2305,
+        "sha256": "a106dc6859ad15249e772545c65bf844e2aaf8489db2f3ec6db405804f876f3a"
+      },
+      "2026-02": {
+        "rows": 2134,
+        "sha256": "6ba1f8046234ea291ee0fc94f733eb97a044768506d7522442c390351556e8af"
+      },
+      "2026-03": {
+        "rows": 2257,
+        "sha256": "1408614c3311da9684a433e0f89d65dd5723627f293e62f416b6beb58cfd2943"
+      },
+      "2026-04": {
+        "rows": 2340,
+        "sha256": "5e6d708d3851ab04ece7ad5e36879293e96ff94727f499454e9f8fcf45b5b51b"
+      },
+      "2026-05": {
+        "rows": 2309,
+        "sha256": "38cce1aa08a226c1aed60bf24f7fcc40b5a539a1a68db428d3b670c760707558"
+      },
+      "2026-06": {
+        "rows": 2263,
+        "sha256": "2eb9ae26ed8db6c2e95869e6fdc0bf975d44287d79f66afc319c2e4228407e57"
+      },
+      "2026-07": {
+        "rows": 2414,
+        "sha256": "5e639b189557b7ef58380a56dae94987e9a67aa646a873752ee422bce70dc06f"
+      },
+      "2026-08": {
+        "rows": 2352,
+        "sha256": "4ab2fb18495fadef9121fc8bd87c762c247ed853b4be040970abc239fa1d3ed2"
+      },
+      "2026-09": {
+        "rows": 2264,
+        "sha256": "9cdcbb62c2a2aa1040fc109390ec9747fb68ba69dfc866e00abbc4ddaef99eda"
+      },
+      "2026-10": {
+        "rows": 2268,
+        "sha256": "11f7f212a0625a2b71a6efba13de3061f900db4aa44e8eef31347476e4961050"
+      }
+    },
+    "manifest_sha256": "3a32a256c1a0d2697a315d60a91e7c1ead395ef8be2a0f85fa8bb06a92b67d58"
+  },
+  "runtime_seconds": 16.058,
+  "schema": "DT_R1_LINE_WINNER_STUDY_V1",
+  "score": {
+    "2026-09": {
+      "applied": 940,
+      "arms": {
+        "baseline": {
+          "n": 2155,
+          "tri1": 166,
+          "tri4": 492,
+          "tri_log_loss": 4.3761450191649,
+          "winner_hit": 939,
+          "winner_log_loss": 1.4724593780280981
+        },
+        "line_winner": {
+          "n": 2155,
+          "tri1": 168,
+          "tri4": 489,
+          "tri_log_loss": 4.3769774957322465,
+          "winner_hit": 941,
+          "winner_log_loss": 1.4732918545954448
+        }
+      },
+      "forecast_rows": 2186,
+      "holds": {
+        "different_starters": 12,
+        "multiple_public_orders": 18,
+        "no_public_result": 1
+      },
+      "paired": {
+        "tri1": {
+          "ci95": [
+            0.0,
+            0.0023386342376052385
+          ],
+          "delta": 0.0009280742459396752
+        },
+        "tri4": {
+          "ci95": [
+            -0.002905639428228713,
+            0.0
+          ],
+          "delta": -0.0013921113689095127
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -0.0007306498057334547,
+            0.0023129273234728603
+          ],
+          "delta": 0.0008324765673459273
+        },
+        "winner_hit": {
+          "ci95": [
+            -0.0014279937159143447,
+            0.0036068936934166794
+          ],
+          "delta": 0.0009280742459396752
+        },
+        "winner_log_loss": {
+          "ci95": [
+            -0.000730649805733142,
+            0.0023129273234726955
+          ],
+          "delta": 0.000832476567346191
+        }
+      }
+    },
+    "2026-10": {
+      "applied": 1652,
+      "arms": {
+        "baseline": {
+          "n": 1834,
+          "tri1": 219,
+          "tri4": 514,
+          "tri_log_loss": 4.204372047808046,
+          "winner_hit": 807,
+          "winner_log_loss": 1.4442450250716328
+        },
+        "line_winner": {
+          "n": 1834,
+          "tri1": 220,
+          "tri4": 520,
+          "tri_log_loss": 4.203858491159669,
+          "winner_hit": 805,
+          "winner_log_loss": 1.4437314684232552
+        }
+      },
+      "forecast_rows": 1866,
+      "holds": {
+        "different_starters": 16,
+        "multiple_public_orders": 14,
+        "no_public_result": 2
+      },
+      "paired": {
+        "tri1": {
+          "ci95": [
+            0.0,
+            0.0016492578339747114
+          ],
+          "delta": 0.0005452562704471102
+        },
+        "tri4": {
+          "ci95": [
+            0.0005309694626420507,
+            0.006557466679812492
+          ],
+          "delta": 0.003271537622682661
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -0.002575448516312207,
+            0.0015545965149892614
+          ],
+          "delta": -0.0005135566483774317
+        },
+        "winner_hit": {
+          "ci95": [
+            -0.003302191854220662,
+            0.001081665765278529
+          ],
+          "delta": -0.0010905125408942203
+        },
+        "winner_log_loss": {
+          "ci95": [
+            -0.002575448516311477,
+            0.0015545965149886074
+          ],
+          "delta": -0.0005135566483775246
+        }
+      }
+    }
+  },
+  "training": {
+    "2026-07": {
+      "holds": {
+        "different_starters": 14,
+        "multiple_public_orders": 21,
+        "no_public_result": 2
+      },
+      "matched": 2379,
+      "used": 2136
+    },
+    "2026-08": {
+      "holds": {
+        "different_starters": 21,
+        "multiple_public_orders": 21
+      },
+      "matched": 2308,
+      "used": 1749
+    }
+  },
+  "private_aggregate_sha256": "f2f69c3a861e15f2824d945056748117444c0967208afde538b781aba72fc92b",
+  "observed_archived_line_coverage": {
+    "2026-07": {
+      "count": 2379,
+      "holds": {
+        "different_starters": 14,
+        "multiple_public_orders": 21,
+        "no_public_result": 2
+      },
+      "line_use": {
+        "contested": 31,
+        "has_group": 2136,
+        "not_applicable": 211,
+        "only_singletons": 1
+      },
+      "missing_days": 0
+    },
+    "2026-08": {
+      "count": 2308,
+      "holds": {
+        "different_starters": 21,
+        "multiple_public_orders": 21
+      },
+      "line_use": {
+        "contested": 30,
+        "has_group": 1749,
+        "missing": 328,
+        "not_applicable": 195,
+        "only_singletons": 6
+      },
+      "missing_days": 5
+    },
+    "2026-09": {
+      "count": 2155,
+      "holds": {
+        "different_starters": 12,
+        "multiple_public_orders": 18,
+        "no_public_result": 1
+      },
+      "line_use": {
+        "contested": 15,
+        "has_group": 940,
+        "missing": 1012,
+        "not_applicable": 188
+      },
+      "missing_days": 14
+    },
+    "2026-10": {
+      "count": 1834,
+      "holds": {
+        "different_starters": 16,
+        "multiple_public_orders": 14,
+        "no_public_result": 2
+      },
+      "line_use": {
+        "contested": 28,
+        "has_group": 1652,
+        "not_applicable": 154
+      },
+      "missing_days": 0
+    }
+  },
+  "historical_line_recovery": {
+    "acquisition_code_sha256": "5c8b738e1208f1b20e429897a8273d4f86e835399f21bf9001cbdc767e1e4ccd",
+    "archive_dataset_sha256": "9bc3fbda8339b32ba178f5c9c39d6623216ad5c2d5519774870ac5491ba0a847",
+    "lineups_sha256": "1e409a197ca6c3d89f7b1242aff7e029ee50645be4663851c3b81e6b02aacbd6",
+    "months": {
+      "2026-08": {
+        "meeting_days": 37,
+        "meeting_pages_read": 37,
+        "missing_in_archive": 334,
+        "published_complete": 329
+      },
+      "2026-09": {
+        "meeting_days": 113,
+        "meeting_pages_read": 113,
+        "missing_in_archive": 1025,
+        "published_complete": 1016
+      }
+    },
+    "pre_cutoff_source_authenticated": false,
+    "provider_interval_seconds": 1.0,
+    "runtime_seconds": 162.432,
+    "schema": "DT_R1_HISTORICAL_PUBLISHED_LINE_RECOVERY_V1",
+    "source_index_commit": "b7996aa5ede0d99cad3240beb55c31a53b3ff178",
+    "source_status": {
+      "attempted": 150,
+      "ok": 150
+    },
+    "stop_reason": null,
+    "training_input_readback": {
+      "archive_adapter_sha256": "5423dd77a69ece0af19ef308373db93edaf31a17c8a65c2c53c383aa8aabbb5e",
+      "feature_input_artifact_sha256": "7d24761b1dce587a597cabbf29e6cac3ae1a7eb232e425def074bd919d5ee807",
+      "features_ready_by_month": {
+        "2026-08": 329,
+        "2026-09": 1016
+      },
+      "pre_cutoff_source_authenticated": false,
+      "schema": "DT_R1_RECOVERED_LINE_FEATURE_READBACK_V1",
+      "source_lineups_sha256": "1e409a197ca6c3d89f7b1242aff7e029ee50645be4663851c3b81e6b02aacbd6",
+      "source_pages_crosschecked": 150,
+      "training_or_change_to_live_model_performed": false
+    },
+    "held_reasons": {
+      "contested_source_line": 13,
+      "different_starters": 1
+    }
+  },
+  "independent_review": {
+    "recount": "same archived probabilities and fixed factors, direct SQLite and cross-checked published results",
+    "fixed_hashes_verified": true,
+    "meeting_pages_sampled": 2,
+    "lineups_verified_from_saved_html": 8
+  },
+  "verification": {
+    "focused_tests_passed": 2,
+    "history_regression_tests_passed": 126,
+    "archived_result_labels_consumed_for_fit_only_in_fit_months": true,
+    "production_promotion": false,
+    "current_model_version_unchanged": true
+  },
+  "delivery": {
+    "prior_full_replay_reused": true,
+    "timing_scope": "measured fitted replay and archive acquisition subprocesses",
+    "total_token_count": null,
+    "total_goal_acceptance_time": null,
+    "initial_estimate_recorded": false
+  }
+}
