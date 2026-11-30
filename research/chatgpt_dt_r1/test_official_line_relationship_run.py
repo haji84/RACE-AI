@@ -1,0 +1,101 @@
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from research.chatgpt_dt_r1.policy import clock
+from scripts import keirin_dt_r1_line_relationship_prospective as runner
+
+
+class OfficialLineRelationshipRunTests(TestCase):
+    def setUp(self):
+        self.day = '2026-11-30'
+        self.race = '202611305301'
+        self.current = SimpleNamespace(day=self.day)
+        self.baseline = {self.race: {'cutoff_at': self.day + 'T11:00:00+09:00'}}
+        self.report = dict(day_jst=self.day, registered_races=35, forecast_races=1, source_archive_commit='a'*40,
+                           forecast_cipher_sha256='b'*64, projection_sha256='c'*64)
+
+    def test_after_cutoff_audit_checks_weights_and_support_without_prediction_or_results(self):
+        audits = {'line_relationship': {'per_car_samples': {'1': {'role': 1, 'teammate': 1, 'adjacent': 1}}}}
+        cases = [(self.race, {'field_size': 7}, {'history_evidence': audits})]
+        late = lambda: clock(self.day + 'T21:00:00+09:00')
+        with (patch.object(runner.auxiliary, '_restore_base', return_value=(object(), [], self.baseline, self.report)),
+              patch.object(runner, '_cases', return_value=cases) as prepare,
+              patch.object(runner.trial, 'load_models') as load,
+              patch.object(runner.trial, 'predict') as predict,
+              patch.object(runner.codec, 'seal_evidence') as seal,
+              patch.object(runner.settlement, '_prefetch_result_ciphers') as results):
+            receipt = runner.generate(self.current, repo=None, model_repo=None, private=b'fixture', public=None,
+                destination=None, client=None, now=late, base_producer='46284792196')
+        self.assertEqual(receipt['state'], runner.AUDITED)
+        self.assertEqual(receipt['support']['adjacent_rows'], 1)
+        self.assertEqual(receipt['support']['rider_rows'], 7)
+        self.assertEqual(receipt['new_forecasts'], 0)
+        self.assertEqual(receipt['target_result_reads'], 0)
+        load.assert_called_once()
+        prepare.assert_called_once()
+        predict.assert_not_called()
+        seal.assert_not_called()
+        results.assert_not_called()
+
+    def test_future_freeze_refuses_late_run_before_loading_weights_or_cards(self):
+        late = lambda: clock(self.day + 'T10:46:00+09:00')
+        with (patch.object(runner.auxiliary, '_restore_base', return_value=(object(), [], self.baseline, self.report)),
+              patch.object(runner.trial, 'load_models') as load,
+              patch.object(runner, '_cases') as prepare):
+            with self.assertRaisesRegex(runner.settlement.SettlementError, 'LINE_RELATIONSHIP_T15'):
+                runner.generate(self.current, repo=None, model_repo=None, private=b'fixture', public=None,
+                    destination=object(), client=None, now=late, base_producer='46284792196')
+        load.assert_not_called()
+        prepare.assert_not_called()
+
+    def test_score_reads_results_only_after_independent_witness_and_keeps_probabilities_encrypted(self):
+        self.current.head = 'a' * 40
+        self.current.index = {'results': {self.race: [{}]}}
+        source = SimpleNamespace(index={'originals': {self.race: {}}})
+        forecast = dict(prediction_at=self.day + 'T06:01:00+09:00', starters=list(range(1, 8)),
+            trifectas=[{'cars': [1, 2, 3]}], exactas=[{'cars': [1, 2]}],
+            line_relationship_support={'role': 2, 'teammate': 1, 'adjacent': 1})
+        arms = {arm: {self.race: forecast} for arm in runner.trial.MODEL_SHA256}
+        document = dict(runner.auxiliary._base_pins(self.report), arms=arms,
+                        forecasts_frozen_at=self.day + 'T06:02:00+09:00')
+        proof = dict(producer_started_at=self.day + 'T06:00:00+09:00',
+            server_witness_at=self.day + 'T06:10:00+09:00', forecast_cipher_sha256='d'*64,
+            packet_sha256='e'*64, support=runner._measure(arms), top1_changes_vs_zero=runner._zero_effect_counts(arms))
+        early = lambda: clock(self.day + 'T07:00:00+09:00')
+        late = lambda: clock(self.day + 'T21:00:00+09:00')
+        metrics = dict(common_scorable=1, arms={'line_113': {
+            'trifecta': {'1': {'hits': 1}}, 'proper_scores': {'joint_top3_log_loss': 1.5}}})
+        args = dict(repo=None, private=b'fixture', producer_run='123456789', client=None, base_producer='46284792196')
+        with (patch.object(runner.auxiliary, '_restore_base', return_value=(source, [self.race], self.baseline, self.report)),
+              patch.object(runner.auxiliary, '_restore_trial', return_value=(document, proof)),
+              patch.object(runner.trial, 'validate_arms', return_value=arms),
+              patch.object(runner.auxiliary, '_authenticate_independent_readback') as verify,
+              patch.object(runner.trial, 'score', return_value=metrics),
+              patch.object(runner.codec, 'seal_evidence', return_value=b'opaque-fixture-cipher') as seal,
+              patch.object(runner.settlement, '_prefetch_result_ciphers') as fetch,
+              patch.object(runner.settlement, '_result_row', return_value={}) as result,
+              TemporaryDirectory() as folder):
+            ready = runner.evaluate(self.current, now=early, **args)
+            self.assertEqual(ready['state'], runner.READY)
+            self.assertEqual(ready['target_result_reads'], 0)
+            output = Path(folder) / 'scores.sealed.json'
+            verify.side_effect = ValueError('unverified clock')
+            with self.assertRaisesRegex(ValueError, 'unverified clock'):
+                runner.evaluate(self.current, now=late, readback_run='123456790', score_output=output, **args)
+            self.assertFalse(output.exists())
+            fetch.assert_not_called()
+            result.assert_not_called()
+            verify.side_effect = None
+            verify.return_value = {'independent_readback_run_id': '123456790'}
+            summary = runner.evaluate(self.current, now=late, readback_run='123456790', score_output=output, **args)
+            self.assertEqual(summary['state'], runner.SCORED)
+            self.assertEqual(summary['arms']['line_113']['trifecta']['1']['hits'], 1)
+            self.assertNotIn('proper_scores', summary['arms']['line_113'])
+            self.assertEqual(summary['probability_score_cipher_sha256'], sha256(output.read_bytes()).hexdigest())
+            self.assertEqual(seal.call_args.args[0]['proper_scores']['line_113']['joint_top3_log_loss'], 1.5)
+            fetch.assert_called_once()
+            result.assert_called_once()
