@@ -67,6 +67,78 @@ class NoteForecastArchiveTests(unittest.TestCase):
     def _retain(self, records):
         return archive.retain(self.store, day=DAY, records=records, owner_public_pem=self.public, frozen_at=FROZEN_AT)
 
+    def _early_record(self):
+        from research.chatgpt_dt_r1.public_card_replay import starter_input_from_kdreams
+        raw = source_page()
+        capsule = starter_input_from_kdreams(RACE_ID, raw, receipt(raw))
+        at = DAY+'T17:00:00+09:00'
+        record = self.replay.predict(capsule['card'], calculated_at=at)
+        return dict(record, source_note_commit='b'*40, source_note_cipher_sha256='c'*64, starter_input=capsule)
+
+    def _retain_early(self, records):
+        return archive.retain(self.store, day=DAY, records=records, owner_public_pem=self.public,
+                              frozen_at=DAY+'T20:00:00+09:00')
+
+    def test_encrypted_capsule_roundtrip_with_first_origin_unchanged(self):
+        original = self._early_record()
+        committed = self._retain_early({RACE_ID: original})
+        head = committed['archive_commit']
+        raw = self.store.read_previous(head, origin(RACE_ID))
+        self.assertNotIn(b'starter_input', raw)
+        self.assertNotIn(next(iter(original['starter_input']['name_sha256_by_car'].values())).encode(), raw)
+        self.assertEqual(archive.read_one(self.store, head=head, day=DAY, race_id=RACE_ID,
+                                         owner_private_pem=self.private), original)
+        self.assertEqual(self._retain({RACE_ID: self._record()})['archive_commit'], head)
+        self.assertEqual(self.store.read_previous(head, origin(RACE_ID)), raw)
+
+    def test_legacy_first_origin_is_never_upgraded_with_a_capsule(self):
+        capsule_record = self._early_record()
+        first_record = {key: value for key, value in capsule_record.items() if key != 'starter_input'}
+        head = self._retain_early({RACE_ID: first_record})['archive_commit']
+        raw = self.store.read_previous(head, origin(RACE_ID))
+        result = self._retain_early({RACE_ID: capsule_record})
+        self.assertEqual(result, dict(state='DT_R1_NOTE_ARCHIVE_UNCHANGED', archive_commit=head,
+                                      new_forecasts=0, already_retained=1))
+        self.assertEqual(self.store.read_previous(head, origin(RACE_ID)), raw)
+        self.assertEqual(archive.read_one(self.store, head=head, day=DAY, race_id=RACE_ID,
+                                         owner_private_pem=self.private), first_record)
+
+    def test_capsule_rejects_wrong_bindings_input_or_time(self):
+        record = self._early_record()
+        altered = []
+        for key, value in (
+            ('race_id', SECOND), ('source_sha256', 'c'*64), ('source_url', KDREAMS_URL+'?foo=1'),
+            ('published_cutoff_at', DAY+'T20:16:00+09:00'), ('observed_at', DAY+'T16:01:00+09:00'),
+            ('round_stage', '予選 例示選手1'),
+        ):
+            invalid = deepcopy(record)
+            invalid['starter_input']['card'][key] = value
+            altered.append(invalid)
+        changed = deepcopy(record)
+        changed['starter_input']['card']['riders'][0]['points'] += 1
+        altered.append(changed)
+        missing = deepcopy(record)
+        missing['starter_input']['name_sha256_by_car'].pop('1')
+        altered.append(missing)
+        plaintext = deepcopy(record)
+        plaintext['starter_input']['name_sha256_by_car']['1'] = '例示選手1'
+        altered.append(plaintext)
+        registered = deepcopy(record)
+        registered['starter_input']['card']['riders'][0]['registration'] = '123456'
+        altered.append(registered)
+        for index, invalid in enumerate(altered):
+            with self.subTest(case=index), self.assertRaises(ValueError):
+                self._retain_early({RACE_ID: invalid})
+        with self.assertRaisesRegex(ValueError, 'STARTER_INPUT_CLOCK'):
+            self._retain({RACE_ID: record})
+        self.assertEqual(self.store.head(), self.baseline)
+
+    def test_normalizes_starter_names_without_guessing_identity(self):
+        from research.chatgpt_dt_r1.public_card_replay import starter_name_sha256
+        self.assertEqual(starter_name_sha256(' Ａ　例　示 '), sha256('A例示'.encode()).hexdigest())
+        with self.assertRaises(ValueError):
+            starter_name_sha256('　 ')
+
     def test_first_retention_is_encrypted_and_refresh_preserves_the_original(self):
         self.assertEqual(archive.saved_ids(self.store, day=DAY), set())
         first_record = self._record()

@@ -8,7 +8,7 @@ import re
 from race_ai import keirin_dt_r1_note_archive as archive
 from race_ai import keirin_public_forecasts as public
 from race_ai.keirin_note_view import canonical
-from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay, card_from_kdreams
+from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay, starter_input_from_kdreams
 from scripts.keirin_capture_public_two_sources import private_dir
 from scripts.keirin_publish_secondary_context import _saved_cards
 
@@ -45,19 +45,23 @@ def freeze_note_forecasts(repo, root, note, entry, *, source_note_commit, clock=
         return status
 
     replay = PublicCardReplay(repo)
-    records = {}
+    records, starter_inputs = {}, {}
     for race_id, raw, receipt, cutoff in unseen:
         try:
-            card = card_from_kdreams(race_id,raw,receipt,cutoff_hint=cutoff)
-            forecast = replay.predict(card,calculated_at=began.isoformat())
+            starter_input = starter_input_from_kdreams(race_id,raw,receipt,cutoff_hint=cutoff)
+            forecast = replay.predict(starter_input['card'],calculated_at=began.isoformat())
         except (ValueError, KeyError, TypeError, OSError):
             status['held_cards'] += 1
             continue
         records[race_id] = dict(forecast,source_note_commit=source_note_commit,
                                 source_note_cipher_sha256=entry['cipher_sha256'])
+        starter_inputs[race_id] = starter_input
     if records:
         ended = clock()
         public.need(ended.utcoffset() is not None and began <= ended, 'DT_R1_NOTE_FREEZE_CLOCK')
+        for race_id, record in records.items():
+            if archive.starter_input_timely(day, record['evidence'], ended.isoformat()):
+                record['starter_input'] = starter_inputs[race_id]
         saved_now = archive.retain(store,day=day,records=records,
             owner_public_pem=(Path(repo)/OWNER_PUBLIC_KEY).read_bytes(),frozen_at=ended)
         saved_now['already_retained'] += status['already_retained']

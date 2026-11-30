@@ -8,6 +8,7 @@ from datetime import date
 from hashlib import sha256
 import math
 import re
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from race_ai.keirin_dossier_conditions import GRADES, ROUND_PATTERNS, round_stage
@@ -120,8 +121,15 @@ def _project(card, calculated_at):
 
 
 
-def card_from_kdreams(race_id, raw, receipt, *, cutoff_hint=None):
-    """Bind retained raw bytes to a pre-cutoff entry receipt without fetching a provider."""
+def starter_name_sha256(name):
+    """Use the compact, NFKC-normalized printed name inside protected comparisons."""
+    _require(type(name) is str, 'STARTER_NAME')
+    compact = ''.join(normalize('NFKC', name).split())
+    _require(bool(compact), 'STARTER_NAME')
+    return sha256(compact.encode('utf-8')).hexdigest()
+
+
+def _kdreams_card(race_id, raw, receipt, *, cutoff_hint):
     _require(type(receipt) is dict and set(receipt) == {'url', 'bytes_sha256', 'bytes', 'status', 'captured_at'}
              and type(receipt['status']) is int and receipt['status'] == 200
              and type(receipt['bytes']) is int and type(raw) is bytes and 0 < len(raw) == receipt['bytes'] <= 6_000_000
@@ -142,7 +150,20 @@ def card_from_kdreams(race_id, raw, receipt, *, cutoff_hint=None):
         card['line_status'] = 'CONTESTED'
     elif snapshot['competition'] != 'GIRLS' and snapshot['line_groups']:
         card['line_groups'] = snapshot['line_groups']
-    return card
+    return card, snapshot['riders']
+
+
+def card_from_kdreams(race_id, raw, receipt, *, cutoff_hint=None):
+    """Bind retained raw bytes to a pre-cutoff entry receipt without fetching a provider."""
+    return _kdreams_card(race_id, raw, receipt, cutoff_hint=cutoff_hint)[0]
+
+
+def starter_input_from_kdreams(race_id, raw, receipt, *, cutoff_hint=None):
+    """Return the unchanged racecard and name digests for private encrypted retention."""
+    card, riders = _kdreams_card(race_id, raw, receipt, cutoff_hint=cutoff_hint)
+    return dict(card=card, name_sha256_by_car={str(rider['car']): starter_name_sha256(rider['name'])
+                                             for rider in riders})
+
 
 class PublicCardReplay:
     """Read the pinned model and geometry once for repeated offline inference."""
