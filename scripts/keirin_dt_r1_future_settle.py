@@ -41,8 +41,10 @@ from scripts.keirin_dt_r1_owner_restore import BACK_RECEIPT
 
 SCHEMA = 'DT_R1_FIRST_FUTURE_SETTLEMENT_V1'
 DAY_SCHEMA = 'DT_R1_ARCHIVED_DAY_SETTLEMENT_V1'
+AUDIT_SCHEMA = 'DT_R1_ARCHIVED_DAY_FIXED_ONE_AUDIT_V1'
 FIRST_SCOPE = 'FIRST_PINNED_DT_ONLY_COHORT'
 DAY_SCOPE = 'REGISTERED_DAY_FIRST_T15_ORIGINALS'
+AUDIT_SCOPE = 'REGISTERED_DAY_FIRST_T15_FIXED_ONE_PROBABILITY'
 PDCA_TRIFECTA_POINTS = 4
 BACK_ARMS = ('back_mixture', 'direct')
 FINAL_RESULT_STATES = {'VERIFIED_NORMAL', 'NON_UNIQUE_TOP3', 'OFFICIAL_REFUND', 'OFFICIAL_CANCELLED'}
@@ -263,7 +265,8 @@ def _prefetch_result_ciphers(store, race_ids):
         pass
 
 
-def _result_row(result_store, rid, private, original_meta, now, *, phase_fields=None):
+def _result_row(result_store, rid, private, original_meta, now, *, phase_fields=None,
+                include_probability_evidence=False):
     row = dict(race_id=rid, day=result_store.day)
     current = result_store.index['originals'].get(rid)
     if current is None:
@@ -313,6 +316,10 @@ def _result_row(result_store, rid, private, original_meta, now, *, phase_fields=
                 # Keep the authenticated scoring row and account for skipped audit rows in the day summary.
                 pass
         outcome = dict(row, result_status='VERIFIED_NORMAL', top3=top)
+        if include_probability_evidence:
+            outcome['probability_evidence'] = dict(result_at=meta['observed_at'],
+                                                   official_result_observed_at=final['observed_at'],
+                                                   cipher_sha256=meta['cipher_sha256'])
         if type(back_leader) is int and back_leader in cars:
             outcome['back_leader_car'] = back_leader
         return outcome
@@ -444,7 +451,7 @@ def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *
 def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader, result_loader,
                       *, history_controls=None, back_pairs=None, back_holds=None, personal_report=None,
                       personal_pairs=None, personal_holds=None, codex_report=None, prefetch_results=None,
-                      back_day_closed=False):
+                      back_day_closed=False, probability_audit=None):
     """Reverify all admitted forecast originals before opening any outcome."""
     need(len(race_ids) == len(set(race_ids)), 'DUPLICATE_REGISTRY')
     slots = {shadow.slot(day, rid): rid for rid in race_ids}
@@ -493,6 +500,11 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
     # A running series of exact probability means would disclose a private
     # outcome probability whenever a single newly verified result is added.
     del metrics['proper_scores']
+    if probability_audit is not None:
+        with _stage('FIXED_ONE_PROBABILITY_EVIDENCE_UNVERIFIED'):
+            original_ciphers = {rid: by_slot[shadow.slot(day, rid)]['cipher']['sha256'] for rid in admitted}
+            audit_receipt = probability_audit(admitted, outcomes, original_ciphers)
+            need(audit_receipt['scored_races'] == metrics['predicted_evaluable'], 'PROBABILITY_AUDIT_DENOMINATOR')
     paired_races = set(admitted).intersection(history_controls or {})
     if paired_races:
         paired_rows = [row for row in outcomes if row['race_id'] in paired_races]
@@ -528,7 +540,7 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
             metrics['paired_codex'] = codex_report(admitted, outcomes)
         except Exception:
             metrics['paired_codex'] = dict(state='HOLD_CODEX_PAIR_SCORING_UNVERIFIED', formal_three_way_races=0)
-    return dict(registered_races=len(race_ids), independently_timed_candidates=len(eligible),
+    result = dict(registered_races=len(race_ids), independently_timed_candidates=len(eligible),
                 owner_originals_replayed=len(admitted), forecast_holds=dict(holds),
                 forecast_replay_diagnostics=dict(diagnostics),
                 result_states=dict(Counter(row['result_status'] for row in outcomes)),
@@ -539,6 +551,9 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
                           flow_checked=sum(d['flow']['state'] in ('match', 'different') for d in development),
                           grade_counts=dict(Counter(d['grade'] for d in development if d['grade']))),
                 metrics=metrics)
+    if probability_audit is not None:
+        result['fixed_one_probability_audit'] = audit_receipt
+    return result
 
 
 def _load_registry(store, private, manifest=None):
@@ -617,7 +632,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
 
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
-                        phase_fields=None, exact_replay=None):
+                        phase_fields=None, exact_replay=None, probability_audit=None):
     day = current.day
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         registry = _load_registry(current, private)
@@ -727,6 +742,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         _prefetch_result_ciphers(current, races)
 
     result_audits = {'phase_fields': phase_fields} if phase_fields is not None else {}
+    if probability_audit is not None:
+        result_audits['include_probability_evidence'] = True
     back_day_closed = (registry['day_inventory_complete'] and
                        continuation.form._aware(now()).astimezone(continuation.form.JST).date().isoformat() > day)
     result = _score_registered(races, day, entries, [slot for slot in slots if slot in selected], {},
@@ -734,7 +751,7 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         history_controls=history_controls, back_pairs=back_pairs, back_holds=back_holds,
         personal_pairs=personal_pairs, personal_holds=personal_holds,
         personal_report=report_personal if personal_study is not None else None, codex_report=codex_report,
-        prefetch_results=prepare_result_reads, back_day_closed=back_day_closed)
+        prefetch_results=prepare_result_reads, back_day_closed=back_day_closed, probability_audit=probability_audit)
     if progress is not None:
         progress('RESULT_REPLAY_FINISHED')
     if exact_replay is not None:
@@ -1015,6 +1032,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    archived_day=False, compare_personal_history=False, compare_codex=False,
                    order_only_producer=None, compare_order_half_lap=False, diagnose_order_numerics=False,
                    prospective_order_half_lap=False, recover_exact_numerics=False,
+                   probability_audit_archive=None, probability_audit_output=None,
                    now=continuation.now_utc, progress=None):
     need(not (compare_order_half_lap or prospective_order_half_lap) or
          (archived_day and day is not None and order_only_producer is not None),
@@ -1026,8 +1044,12 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
     need(not recover_exact_numerics or (archived_day and day is not None and order_only_producer is None and
          not any((compare_order_half_lap, prospective_order_half_lap, compare_personal_history,
                   compare_codex, diagnose_order_numerics))), 'EXACT_NUMERICS_REQUIRES_ONLY_EXPLICIT_DAY')
+    if probability_audit_archive is not None or probability_audit_output is not None:
+        need(recover_exact_numerics and archived_day and day is not None and
+             type(probability_audit_archive) is str and archive.COMMIT.fullmatch(probability_audit_archive) and
+             isinstance(probability_audit_output, Path), 'PROBABILITY_AUDIT_REQUIRES_EXACT_DAY_AND_ARCHIVE')
     with _stage('PROTECTED_RUNTIME_UNVERIFIED'):
-        repo, root, day, _, commit = continuation._runtime(repo=repo, private_root=private_root,
+        repo, root, day, owner_public, commit = continuation._runtime(repo=repo, private_root=private_root,
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
             clock=now, mode='study')
     need(archived_day or day == DAY, 'FIRST_BATCH_ONLY')
@@ -1047,6 +1069,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
             archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
             tip = records.fetch_partial_head(work, with_ancestry=True)
+            if probability_audit_archive is not None:
+                records._check_archive_commit(work, probability_audit_archive)
+                tip = probability_audit_archive
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
@@ -1068,12 +1093,20 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             if recover_exact_numerics:
                 from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
                 exact_replay = ExactReplayRecovery(repo)
+            probability_audit = None
+            if probability_audit_archive is not None:
+                from research.chatgpt_dt_r1.fixed_one_probability_audit import seal
+                context = dict(day_jst=day, model_sha256=shadow.MODEL_SHA, result_archive_commit=tip,
+                               reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'])
+                probability_audit = partial(seal, context=context, cipher_output=probability_audit_output,
+                    owner_public=owner_public, owner_private=owner_private_pem, now=now)
             result = _score_archived_day(work, current, owner_private_pem, trained, venues,
                                          client, now, legacy[:2] if legacy else None,
                                          back_trial=_lazy_back_trial(contexts, repo, root, owner_private_pem),
                                          feature_audit=OfficialFeatureAudit(trained), personal_study=personal,
                                          codex_repo=repo if compare_codex else None, progress=progress,
-                                         phase_fields=OfficialPhaseFieldAudit(), exact_replay=exact_replay)
+                                         phase_fields=OfficialPhaseFieldAudit(), exact_replay=exact_replay,
+                                         probability_audit=probability_audit)
             scope_fields = dict(schema=DAY_SCHEMA, scope=DAY_SCOPE)
         else:
             verified, origin, retention = legacy
@@ -1093,7 +1126,17 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 independent_readback_run_id=READER, independent_server_evidence_at=origin['latest_server_evidence_at'],
                 minimum_margin_seconds=origin['minimum_margin_seconds'], latest_registry_races=len(latest),
                 added_after_frozen_registry=len(set(latest) - set(races)))
-        if diagnose_order_numerics:
+        if probability_audit_archive is not None:
+            audit_receipt = result['fixed_one_probability_audit']
+            scope_fields = dict(schema=AUDIT_SCHEMA, scope=AUDIT_SCOPE)
+            state = ('DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED' if audit_receipt['state'] == 'SEALED'
+                     else 'HOLD_NO_VERIFIED_PROBABILITY_OUTCOME')
+            # A caller may pin an older revision; do not publish score changes across revisions.
+            result = dict(registered_races=result['registered_races'],
+                          independently_timed_candidates=result['independently_timed_candidates'],
+                          official_normal_results=result['result_states'].get('VERIFIED_NORMAL', 0),
+                          fixed_one_probability_audit=audit_receipt)
+        elif diagnose_order_numerics:
             scope_fields = dict(schema=ORDER_NUMERICS_SCHEMA, scope=ORDER_NUMERICS_SCOPE)
             state, result['order_only_numerics_state'] = _numerical_diagnosis_state(result)
         elif prospective_order_half_lap:
@@ -1130,6 +1173,8 @@ def main(argv=None):
                         help='Probe archived control markets without opening target race results')
     parser.add_argument('--recover-exact-numerics', action='store_true',
                         help='Try bounded numerical profiles on exact replay mismatches for the explicit day')
+    parser.add_argument('--probability-audit-archive', help='Immutable result archive for the owner-only audit')
+    parser.add_argument('--probability-audit-output', type=Path, help='Write only the sealed fixed-one probability audit')
     args = parser.parse_args(argv)
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
@@ -1158,11 +1203,15 @@ def main(argv=None):
             diagnose_order_numerics=args.diagnose_order_numerics,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
             recover_exact_numerics=args.recover_exact_numerics,
+            probability_audit_archive=args.probability_audit_archive,
+            probability_audit_output=args.probability_audit_output,
             progress=report_stage)
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        if args.diagnose_order_numerics:
+        if args.probability_audit_archive is not None or args.probability_audit_output is not None:
+            schema, scope = AUDIT_SCHEMA, AUDIT_SCOPE
+        elif args.diagnose_order_numerics:
             schema, scope = ORDER_NUMERICS_SCHEMA, ORDER_NUMERICS_SCOPE
         elif args.order_only_producer:
             schema, scope = ORDER_ONLY_SCHEMA, ORDER_ONLY_SCOPE
@@ -1176,6 +1225,7 @@ def main(argv=None):
         private = b''
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
+                                    'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
                                     'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED') else 2
 
 

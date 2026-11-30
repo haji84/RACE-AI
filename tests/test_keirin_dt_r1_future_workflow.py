@@ -60,6 +60,19 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertNotIn('scripts.keirin_result_watch', branch)
         self.assertNotIn('RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', branch)
 
+    def test_probability_audit_is_an_explicit_exact_settlement_pin_and_uploads_only_ciphertext(self):
+        self.assertIn('dt_r1_probability_archive:', self.text.split('  schedule:', 1)[0])
+        self.assertIn('DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}', self.job)
+        self.assertIn('[[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]',
+                      self.job)
+        self.assertIn('--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"', self.job)
+        step = self.job.split('Retain only the encrypted fixed-one probability audit', 1)[1].split('- name:', 1)[0]
+        self.assertIn('if: success()', step)
+        self.assertIn("github.event_name == 'workflow_dispatch'", step)
+        self.assertIn("inputs.mode == 'dt-r1-exact-settle'", step)
+        self.assertIn('safe/dt-r1-fixed-one-probability.sealed.json', step)
+        self.assertNotIn('/private/', step)
+
     def test_personal_study_is_opt_in_for_protected_shadow_and_retrospective_settlement(self):
         self.assertIn('dt_r1_compare_personal:', self.text.split('  schedule:', 1)[0])
         start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle')
