@@ -107,6 +107,7 @@ class ExactReplayRecoveryTests(unittest.TestCase):
                    for value in (runtime, *([other_runtime] * 5))]
         with (patch.object(replay_numerics, '_profiles', return_value={'alternative': {'OPENBLAS_NUM_THREADS': '1'}}),
               patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '2'}),
               patch.object(replay_numerics.subprocess, 'run', side_effect=replies) as run):
             recovery = replay_numerics.ExactReplayRecovery(self.repo, report_profiles=True)
             for case in range(7):
