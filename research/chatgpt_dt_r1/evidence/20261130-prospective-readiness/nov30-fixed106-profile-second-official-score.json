@@ -1,0 +1,156 @@
+{
+  "baseline_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "baseline_producer_run_id": "46292049258",
+  "both_replayed": 23,
+  "candidate_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "common_official_scorable": 8,
+  "day_jst": "2026-11-30",
+  "fixed_baseline_exact": 23,
+  "fixed_baseline_recovery": {
+    "attempted": 23,
+    "cases": 23,
+    "errors": 0,
+    "matched": 23,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 23,
+        "errors": 0,
+        "evaluated": 23,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 23,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 23,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 23,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "forecast_archive_commit": "41b08da259d85094faeeced22875185d7dfff0c6",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "independently_timed_candidates": 23,
+  "metrics": {
+    "arms": {
+      "frozen_dt_r1": {
+        "exacta": {
+          "1": 1,
+          "2": 3
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 4,
+          "2": 0,
+          "4": 2,
+          "9": 3
+        }
+      },
+      "order_only_dt_r1": {
+        "exacta": {
+          "1": 1,
+          "2": 3
+        },
+        "trifecta": {
+          "1": 0,
+          "12": 5,
+          "2": 2,
+          "4": 2,
+          "9": 5
+        }
+      }
+    },
+    "predicted_evaluable": 8
+  },
+  "native_candidate_exact": 23,
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "new_forecasts": 0,
+  "no_history_control": {
+    "absent": 0,
+    "market_hash_held": 23,
+    "native_exact": 0,
+    "unverified": 0
+  },
+  "outside_comparison": 12,
+  "paired_one_point": {
+    "baseline": "frozen_dt_r1",
+    "comparison": "order_only_dt_r1",
+    "exacta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.38574401795741253,
+        0.38574401795741253
+      ],
+      "paired_races": 8
+    },
+    "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+    "trifecta": {
+      "difference": 0.0,
+      "difference_ci95": [
+        -0.38574401795741253,
+        0.38574401795741253
+      ],
+      "paired_races": 8
+    }
+  },
+  "paired_result_states": {
+    "MISSING_SAVED_RESULT": 15,
+    "VERIFIED_NORMAL": 8
+  },
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T07:46:10Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141700229287,
+  "protected_job_started_at": "2026-11-30T07:36:06Z",
+  "provider_source_requests": 0,
+  "python_version": "3.12.16",
+  "reader_code_commit": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "reader_run_id": "46374694285",
+  "receipt_artifact_id": 15356317814,
+  "receipt_sha256": "bc12190936b8f013a78fc22e3a8291f584c4697f640411ced70531f183dcfafc",
+  "receipt_zip_sha256": "f5bd06ed8379b4c7da3d323bd276b32f5ddaa0276489b5d043eff41bfa013d6c",
+  "registered_races": 35,
+  "replay_holds": {},
+  "result_archive_commit": "eeae25555ce01eb1e2b5f465a99f004588e5dc4b",
+  "schema": "DT_R1_ORDER_FIXED_PROFILE_SETTLEMENT_V1",
+  "scope": "NOV30_FIXED_106_EXACT_SECOND_BATCH",
+  "scoring_runs": 1,
+  "state": "DT_ORDER_PROFILE_RESULTS_SCORED",
+  "state_writes": 0,
+  "target_result_checks": 23,
+  "target_result_checks_basis": "PINNED_SLOTS_CHECKED",
+  "training_runs": 0,
+  "trial_producer_run_id": "46303930955",
+  "trifecta_prefix_trial": {
+    "common_official_scorable": 8,
+    "exacta_prefix_rule_hits": 0,
+    "joint_top_hits": 0,
+    "policy": "dt-r1-best-exacta-then-third-v1",
+    "replayed_policy_originals": 23
+  },
+  "workflow_run_id": "46374694285"
+}
