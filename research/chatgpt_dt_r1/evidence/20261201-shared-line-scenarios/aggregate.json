@@ -1,0 +1,291 @@
+{
+  "advance": false,
+  "archive_sha256": {
+    "keirin.db": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "keirin_2026q4.db": "d915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d"
+  },
+  "bounds": [
+    0.0,
+    1.5
+  ],
+  "code_sha": "e75946d0a7d240108d08b398cbd8b27f88a101fb",
+  "eligible_metrics": {
+    "frozen_462": {
+      "hits": {
+        "ex1": 714,
+        "ex2": 1133,
+        "tri1": 346,
+        "tri2": 555,
+        "tri4": 833
+      },
+      "n": 3129,
+      "proper": {
+        "ex_brier": 0.891481577189758,
+        "ex_log_loss": 2.8801724725572764,
+        "tri_brier": 0.9640146744221894,
+        "tri_log_loss": 4.290271309692792
+      }
+    },
+    "redrawn_line": {
+      "hits": {
+        "ex1": 714,
+        "ex2": 1133,
+        "tri1": 346,
+        "tri2": 555,
+        "tri4": 833
+      },
+      "n": 3129,
+      "proper": {
+        "ex_brier": 0.891481577189758,
+        "ex_log_loss": 2.8801724725572764,
+        "tri_brier": 0.9640146744221894,
+        "tri_log_loss": 4.290271309692792
+      }
+    },
+    "shared_line": {
+      "hits": {
+        "ex1": 714,
+        "ex2": 1133,
+        "tri1": 346,
+        "tri2": 555,
+        "tri4": 833
+      },
+      "n": 3129,
+      "proper": {
+        "ex_brier": 0.891481577189758,
+        "ex_log_loss": 2.8801724725572764,
+        "tri_brier": 0.9640146744221894,
+        "tri_log_loss": 4.290271309692792
+      }
+    }
+  },
+  "evaluation": {
+    "common": 3480,
+    "eligible_common": 3129,
+    "predicted": 3508,
+    "registered": 3508,
+    "result_held": 28
+  },
+  "fit_seconds": 16.371,
+  "fit_sha256": "77ec2d56ce04a94b99d134f6f3d85f1c150cfbeec70e44e1749358073cdd5b45",
+  "frozen_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "gate": {
+    "exacta_one": true,
+    "proper": true,
+    "shared_state_value": false,
+    "trifecta_one": false
+  },
+  "geometry_at": "2026-11-30T15:00:00+00:00",
+  "independent_future_races": 0,
+  "line_pair_brier": {
+    "frozen_462": 0.10670103099390336,
+    "redrawn_line": 0.10670103099390336,
+    "shared_line": 0.10670103099390336
+  },
+  "metrics": {
+    "frozen_462": {
+      "hits": {
+        "ex1": 801,
+        "ex2": 1280,
+        "tri1": 385,
+        "tri2": 614,
+        "tri4": 937
+      },
+      "n": 3480,
+      "proper": {
+        "ex_brier": 0.8901798753798331,
+        "ex_log_loss": 2.856648960484527,
+        "tri_brier": 0.9643130816157585,
+        "tri_log_loss": 4.266990345214395
+      }
+    },
+    "redrawn_line": {
+      "hits": {
+        "ex1": 801,
+        "ex2": 1280,
+        "tri1": 385,
+        "tri2": 614,
+        "tri4": 937
+      },
+      "n": 3480,
+      "proper": {
+        "ex_brier": 0.8901798753798331,
+        "ex_log_loss": 2.856648960484527,
+        "tri_brier": 0.9643130816157585,
+        "tri_log_loss": 4.266990345214395
+      }
+    },
+    "shared_line": {
+      "hits": {
+        "ex1": 801,
+        "ex2": 1280,
+        "tri1": 385,
+        "tri2": 614,
+        "tri4": 937
+      },
+      "n": 3480,
+      "proper": {
+        "ex_brier": 0.8901798753798331,
+        "ex_log_loss": 2.856648960484527,
+        "tri_brier": 0.9643130816157585,
+        "tri_log_loss": 4.266990345214395
+      }
+    }
+  },
+  "paired_differences": {
+    "frozen_462": {
+      "ex1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_brier": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_log_loss": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri4": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_brier": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_log_loss": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      }
+    },
+    "redrawn_line": {
+      "ex1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_brier": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "ex_log_loss": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri1": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri2": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri4": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_brier": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      },
+      "tri_log_loss": {
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "delta": 0.0
+      }
+    }
+  },
+  "periods": {
+    "evaluate": [
+      "keirin_2026q4.db",
+      "2026-10-01",
+      "2026-11-22"
+    ],
+    "fit": [
+      "keirin.db",
+      "2026-08-01",
+      "2026-09-29"
+    ]
+  },
+  "production_promoted": false,
+  "ridge": 0.002,
+  "schema": "DT_R1_SHARED_LINE_SCENARIO_STUDY_V1",
+  "score_scope": "REUSED_ARCHIVE_NOT_PROSPECTIVE",
+  "seconds": 14.644,
+  "source_commit": "2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2",
+  "training": {
+    "common": 2594,
+    "ineligible_line": 1794,
+    "registered": 4412,
+    "result_held": 24
+  }
+}
