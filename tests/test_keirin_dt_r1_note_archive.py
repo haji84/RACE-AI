@@ -79,6 +79,59 @@ class NoteForecastArchiveTests(unittest.TestCase):
         return archive.retain(self.store, day=DAY, records=records, owner_public_pem=self.public,
                               frozen_at=DAY+'T20:00:00+09:00')
 
+    def _contest_record(self):
+        from research.chatgpt_dt_r1.contest_site_shadow import contest_comparison_from_card
+        from research.chatgpt_dt_r1.public_card_replay import starter_input_from_kdreams
+        raw = source_page(formation=(1,'bracket_open',(2,'競り'),(3,'競り'),'bracket_close','space',4,5))
+        capsule = starter_input_from_kdreams(RACE_ID, raw, receipt(raw))
+        record = self.replay.predict(capsule['card'], calculated_at=DAY+'T17:00:00+09:00')
+        original = dict(record, source_note_commit='b'*40, source_note_cipher_sha256='c'*64, starter_input=capsule)
+        return dict(original, contest_comparison=contest_comparison_from_card(self.replay, original, raw=raw))
+
+    def test_contest_comparison_encrypted_readback_and_independent_replay(self):
+        from research.chatgpt_dt_r1.contest_site_shadow import replay_contest_comparison
+        original = self._contest_record()
+        head = self._retain_early({RACE_ID: original})['archive_commit']
+        raw = self.store.read_previous(head, origin(RACE_ID))
+        self.assertNotIn(b'contest_comparison', raw)
+        read = archive.read_one(self.store, head=head, day=DAY, race_id=RACE_ID, owner_private_pem=self.private)
+        self.assertEqual(read, original)
+        self.assertEqual(replay_contest_comparison(self.replay, read), dict(
+            direct=original['forecast'], contest_uniform=original['contest_comparison']['mixture']['forecast']))
+
+    def test_contest_comparison_rejects_projected_slot_hash_and_selection_tamper(self):
+        valid = self._contest_record()
+        for section, invalid_value in (
+            ('projection_sha256', '0'*64),
+            ('direct_forecast_sha256', '0'*64),
+            ('mixture_forecast_sha256', '0'*64),
+            ('hypotheses', []),
+            ('mixture', dict(valid['contest_comparison']['mixture'],
+                             selection=dict(valid['contest_comparison']['mixture']['selection'], tickets=[]))),
+        ):
+            invalid = deepcopy(valid)
+            invalid['contest_comparison'][section] = invalid_value
+            with self.subTest(section=section), self.assertRaises(ValueError):
+                self._retain_early({RACE_ID: invalid})
+        self.assertEqual(self.store.head(), self.baseline)
+
+    def test_structurally_valid_altered_probabilities_cannot_pass_independent_replay(self):
+        from research.chatgpt_dt_r1.contest_site_shadow import replay_contest_comparison
+        from research.chatgpt_dt_r1.policy import digest
+
+        original = self._contest_record()
+        candidate = original['contest_comparison']
+        mixture = candidate['mixture']
+        mixture['forecast'].update(trifectas=original['forecast']['trifectas'],
+                                    exactas=original['forecast']['exactas'])
+        mixture['selection'] = original['selection']
+        candidate['mixture_forecast_sha256'] = digest(mixture['forecast'])
+        # Content and the marginal are well-formed, but the independent model
+        # replay must still reject a coherently forged mixture.
+        archive._checked_record(original, DAY, RACE_ID, DAY+'T20:00:00+09:00')
+        with self.assertRaisesRegex(ValueError, 'DT_R1_SITE_CONTEST_MIXTURE_REPLAY'):
+            replay_contest_comparison(self.replay, original)
+
     def test_encrypted_capsule_roundtrip_with_first_origin_unchanged(self):
         original = self._early_record()
         committed = self._retain_early({RACE_ID: original})
