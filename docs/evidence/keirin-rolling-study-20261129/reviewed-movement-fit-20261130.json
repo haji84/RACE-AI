@@ -1,0 +1,308 @@
+{
+  "evaluation": {
+    "arms": {
+      "reference": {
+        "trifecta": {
+          "1": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 0,
+            "hit_percent": 12.04681701398801,
+            "hits": 422,
+            "net": -579500,
+            "paid_winners": 422,
+            "payout": 8178000,
+            "profitable_races": 422,
+            "races": 3503,
+            "refund": 12500,
+            "return_percent": 93.38281473023123,
+            "stake": 8757500
+          },
+          "2": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 34,
+            "hit_percent": 19.297744790179845,
+            "hits": 676,
+            "net": -1001120,
+            "paid_winners": 677,
+            "payout": 7756380,
+            "profitable_races": 642,
+            "races": 3503,
+            "refund": 11300,
+            "return_percent": 88.56842706251784,
+            "stake": 8757500
+          },
+          "4": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 152,
+            "hit_percent": 27.804738795318297,
+            "hits": 974,
+            "net": -1340390,
+            "paid_winners": 977,
+            "payout": 7417110,
+            "profitable_races": 822,
+            "races": 3503,
+            "refund": 10400,
+            "return_percent": 84.69437624892949,
+            "stake": 8757500
+          },
+          "8": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 390,
+            "hit_percent": 40.079931487296605,
+            "hits": 1404,
+            "net": -1555300,
+            "paid_winners": 1408,
+            "payout": 7202200,
+            "profitable_races": 1011,
+            "races": 3503,
+            "refund": 9400,
+            "return_percent": 82.24036540108479,
+            "stake": 8757500
+          }
+        },
+        "winner_brier": 0.6790625904970253,
+        "winner_hits": 1582,
+        "winner_races": 3497
+      },
+      "replay": {
+        "trifecta": {
+          "1": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 0,
+            "hit_percent": 11.96117613474165,
+            "hits": 419,
+            "net": -297000,
+            "paid_winners": 419,
+            "payout": 8460500,
+            "profitable_races": 419,
+            "races": 3503,
+            "refund": 12500,
+            "return_percent": 96.60862118184413,
+            "stake": 8757500
+          },
+          "2": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 34,
+            "hit_percent": 19.240650870682273,
+            "hits": 674,
+            "net": -684780,
+            "paid_winners": 675,
+            "payout": 8072720,
+            "profitable_races": 640,
+            "races": 3503,
+            "refund": 11300,
+            "return_percent": 92.18064516129033,
+            "stake": 8757500
+          },
+          "4": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 153,
+            "hit_percent": 27.97602055381102,
+            "hits": 980,
+            "net": -1161720,
+            "paid_winners": 983,
+            "payout": 7595780,
+            "profitable_races": 827,
+            "races": 3503,
+            "refund": 10600,
+            "return_percent": 86.73457036825577,
+            "stake": 8757500
+          },
+          "8": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 400,
+            "hit_percent": 39.68027405081359,
+            "hits": 1390,
+            "net": -1614510,
+            "paid_winners": 1394,
+            "payout": 7142990,
+            "profitable_races": 987,
+            "races": 3503,
+            "refund": 9300,
+            "return_percent": 81.56425920639452,
+            "stake": 8757500
+          }
+        },
+        "winner_brier": 0.6794931207254147,
+        "winner_hits": 1581,
+        "winner_races": 3497
+      }
+    },
+    "coverage": {
+      "paired_forecasts": 3508,
+      "schedules": 3508,
+      "trifecta_MISSING": 5,
+      "trifecta_VALID": 3503
+    },
+    "dates": [
+      "2026-10-01",
+      "2026-11-22"
+    ],
+    "independently_recounted": true,
+    "paired_day_bootstrap": {
+      "hit_rate_difference_percentage_points_95_interval_rounded": {
+        "1": [
+          -0.425,
+          0.256
+        ],
+        "2": [
+          -0.458,
+          0.347
+        ],
+        "4": [
+          -0.455,
+          0.779
+        ],
+        "8": [
+          -0.984,
+          0.172
+        ]
+      },
+      "observed_days": 48,
+      "resamples": 50000
+    }
+  },
+  "expected_result_archive_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+  "observed_at_jst": "2026-11-30T15:10:48.568718+09:00",
+  "official_report_sha256": "842c0f3d3b683c4f9e4e9d3273b7d8514b49e9e78f4c3df646484f350524c61b",
+  "private_output_evidence": {
+    "receipt_sha256": "14717df66de0f4307e3fdb0ee8e0ce10effee1bef235387b645aab57fb62afd8",
+    "verified_artifact_sha256s": {
+      "dt-r1-replay-model.private.json": "433e8cbf08073153c7b7d05c1427b73e2a1cf3da5dbdaf8c7fad24caeaeb635a",
+      "forecast-freeze.json": "1970c6e812fdf3d076293dcb5d2767ee152995154eed7f6410a5713cabd8fd4e",
+      "paired-previous-replay/forecast-freeze.json": "e181b09c30f83fb9de6e67f8ed5cac52b000284133dc85b8a77d6167337d60b2",
+      "paired-previous-replay/same-race-projections.private.jsonl": "73034bfcda0ec4f3c16be0bdb25f7fdd885514deb0fccc3edfb6d983c3fe5f19",
+      "same-race-projections.private.jsonl": "36a9aecaf41de8a313666523e5517300e5b398ff7819cd61cb5377f975b9f596"
+    },
+    "verified_ledger_sha256": "0cede505e5294052e8787839005a4a3acf2632cb6f910896c9ca309f5cfffb0b"
+  },
+  "review_packet_sha256s": [
+    "4e0bf36ff2783c2490b946122e8bbacd349c1a80c7ef5b3cecc163642a395840",
+    "50e4ca92c8a9f6b0ebf2e625db7478a37ecd526244e70f6a2a11be09419fc7ed",
+    "b616042bbcb46900432e482d6c8497db92773606bb767a3925346decd05de01a"
+  ],
+  "runtime": {
+    "config_backup_sha256": "88f041909bba4f556c8d6ef82e98e2e05945072aa8687d28d81346475a0f0e57",
+    "finished_at_jst": "2026-11-30T15:08:48.479066+09:00",
+    "first_attempt_approx_accounts_at_465_seconds": 6253,
+    "first_attempt_preserved": true,
+    "installed_plist_sha256": "0b99c8d912cd06f3eccbc89def36440d50fdac8e899f5280a35d7609cfd2af8c",
+    "job": "com.race-ai.keirin-reviewed-replay-study",
+    "production_promoted": false,
+    "prospective_pairs": 0,
+    "refresh_manifest_sha256": "69df533ed47b9db9ace6d52cad37e8beccab506ea5b29b743a1bc24d4154bca8",
+    "regression_tests_passed": 83,
+    "retry_accounts_at_45_seconds": 6845,
+    "retry_elapsed_seconds": 421.557,
+    "started_retry_at_jst": "2026-11-30T15:01:46.179235+09:00",
+    "watch_readback": {
+      "at_jst": "2026-11-30T15:09:27.188098+09:00",
+      "exit": 0,
+      "run": 2,
+      "status": "ALREADY_SCORED"
+    }
+  },
+  "schema": "RACE_AI_KEIRIN_REVIEWED_MOVEMENT_FIT_V1",
+  "scope": "retrospective research",
+  "training": {
+    "candidate_model_sha256": "3c5075e9d8556242885d5f8ee12aa0c1dfa39c4c8c856783eb465d74d81f487a",
+    "converged": true,
+    "dates": [
+      "2024-01-01",
+      "2025-12-31"
+    ],
+    "feature_columns": 242,
+    "identical_control_inputs_sha256": "849b22c8ec60e4f98cd5e5319545f58f8d936ea504bf4a2cb208fe0ad80f9ef6",
+    "individual_position_evidence": {
+      "races_with_full_field_at_each_phase": 0,
+      "races_with_some_evidence_in_each_phase": 1,
+      "separately_reviewed_entries": 161
+    },
+    "movement_counts_by_year": {
+      "2024": {
+        "admitted_movement_races": 29,
+        "changes_to_BELL": 3,
+        "changes_to_FINAL_BACK": 1,
+        "changes_to_FINAL_HOME": 7,
+        "changes_to_FOURTH_CORNER": 28,
+        "changes_to_GOAL": 32,
+        "documented_KAMASHI": 35,
+        "documented_TSUPPARI": 147,
+        "following_role_2_held": 1,
+        "following_role_2_lost": 1,
+        "following_role_3_lost": 1,
+        "following_with_observed_line": 1,
+        "races_at_BELL": 1,
+        "races_at_FINAL_BACK": 24,
+        "races_at_FINAL_HOME": 2,
+        "races_at_FOURTH_CORNER": 23,
+        "races_at_GOAL": 25628,
+        "races_at_INITIAL": 4,
+        "races_with_all_six_phases_observed": 1,
+        "response_resisted": 1,
+        "response_to_OTHER": 1,
+        "riders_at_BELL": 7,
+        "riders_at_FINAL_BACK": 33,
+        "riders_at_FINAL_HOME": 8,
+        "riders_at_FOURTH_CORNER": 32,
+        "riders_at_GOAL": 181509,
+        "riders_at_INITIAL": 6,
+        "timed_KAMASHI": 8,
+        "timed_TSUPPARI": 43
+      },
+      "2025": {
+        "admitted_movement_races": 25,
+        "changes_to_FOURTH_CORNER": 18,
+        "changes_to_GOAL": 25,
+        "documented_KAMASHI": 25,
+        "documented_TSUPPARI": 194,
+        "following_role_2_held": 2,
+        "following_role_3_held": 1,
+        "following_role_3_lost": 1,
+        "following_with_observed_line": 1,
+        "races_at_BELL": 2,
+        "races_at_FINAL_BACK": 6601,
+        "races_at_FINAL_HOME": 0,
+        "races_at_FOURTH_CORNER": 16,
+        "races_at_GOAL": 25441,
+        "races_at_INITIAL": 0,
+        "races_with_all_six_phases_observed": 0,
+        "response_countered": 1,
+        "response_resisted": 2,
+        "response_to_MAKURI": 1,
+        "response_to_OSAE": 1,
+        "response_to_OTHER": 1,
+        "riders_at_BELL": 2,
+        "riders_at_FINAL_BACK": 6607,
+        "riders_at_FINAL_HOME": 0,
+        "riders_at_FOURTH_CORNER": 26,
+        "riders_at_GOAL": 180483,
+        "riders_at_INITIAL": 0,
+        "timed_KAMASHI": 7,
+        "timed_TSUPPARI": 84
+      }
+    },
+    "movement_feature_columns": 55,
+    "nonzero_movement_columns_by_domain_per_fitted_head": {
+      "following": 4,
+      "kamashi_tsuppari": 7,
+      "opponent_response": 11,
+      "positions": 22
+    },
+    "prior_model_sha256": "45dea1864805f60f34c2ea3c33314b69cb4b63310d9226d2deac4c69ea00d0d4",
+    "race_count": 54709
+  },
+  "worker_commit": "6e6b349f61ebfbd729eb56c16b4ed953576ed649",
+  "worker_file_sha256s": {
+    "keirin_dt_r1_race_history_study.py": "d208bce9d103a96cda1473a5c9f4bd303573231e8ac19b62363e48f4c25a3c4a",
+    "keirin_race_history_analysis.py": "8eaf2eaddf1e6b41e383b204b01941256c20550230a60b641fd0eb432cc5dcbd"
+  }
+}
