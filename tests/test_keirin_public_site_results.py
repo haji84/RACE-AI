@@ -239,6 +239,167 @@ class PublicDailyRosterTests(unittest.TestCase):
         collect.assert_not_called()
 
 
+class PublicThirdPlaceDeadHeatTests(unittest.TestCase):
+    def result_page(self, provider, *, second_payout="1,050円", finish=None, title=None, notice=""):
+        finish = finish or [(7, 1), (3, 2), (1, 3), (5, 3), (2, 5), (6, 6), (4, 7)]
+        title = title or "広島競輪 2026年11月23日 1R レース詳細"
+        if provider == "Kdreams":
+            rewards = f'''<table class="refund_table">
+                <tr><th>2枠連</th><th>2車連</th><th>3連勝</th><th>ワイド</th></tr>
+                <tr><td>単</td><td></td><td>単</td><td>7-3 560円(1)</td><td>単</td>
+                    <td><div>7-3-1<br>1,610円(9)</div><div>7-3-5<br>{second_payout}(3)</div>{notice}</td></tr>
+                </table>'''
+            rows = "".join(f"<tr><td></td><td>{place}</td><td>{car}</td><td>選手 {car}</td></tr>"
+                           for car, place in finish)
+            return (f"<title>{title}</title><div>払戻・結果</div>{rewards}"
+                    '<table class="result_table"><tr><th>予想</th><th>着順</th><th>車番</th>'
+                    f"<th>選手名</th></tr>{rows}</table>").encode()
+
+        rewards = f'''<table class="Payout_Detail_Table">
+            <tr><th>2車単</th><td class="Result">7&gt;3</td><td class="Payout">560円</td></tr>
+            <tr><th rowspan="2">3連単</th><td class="Result">7&gt;3&gt;5</td><td class="Payout">{second_payout}</td></tr>
+            <tr><td class="Result">7&gt;3&gt;1</td><td class="Payout">1,610円</td></tr>{notice}</table>'''
+        rows = "".join(
+            f'<tr><td>{place}着</td><td>1</td><td>{car}</td><td>'
+            f'<a href="/db/profile/?id={14000 + car}"><dl><dt class="PlayerName">選手{car}</dt></dl></a></td></tr>'
+            for car, place in finish)
+        return (f"<title>{title}</title><div>払戻・結果</div>{rewards}"
+                '<table id="All_Result_Table"><tr><th>着</th><th>枠番</th><th>車番</th>'
+                f"<th>選手名</th></tr>{rows}</table>").encode()
+
+    def publish(self, state, pages, *, observed=NOW):
+        with (patch('sys.argv', ['publisher', '--state-directory', str(state)]),
+              patch.object(publisher, 'datetime', wraps=datetime) as clock,
+              patch.object(capture, 'fetch_once', side_effect=pages) as fetch,
+              redirect_stdout(io.StringIO())):
+            clock.now.return_value = observed
+            status = publisher.main()
+        return status, [call.args[0] for call in fetch.call_args_list]
+
+    def initialize(self, root, racers=None):
+        (root / "rosters").mkdir()
+        (root / "results").mkdir()
+        (root / "rosters" / f"{DATE}.json").write_text(json.dumps(roster(racers or [race(0)])))
+        held = {"race_id": IDS[0], "state": "held", "reason": "source_disagreement"}
+        (root / "results" / f"{DATE}.json").write_text(json.dumps(snapshot([held])))
+        return root / "results" / "dead-heats" / f"{DATE}.json"
+
+    def test_dual_finish_and_payments_publish_once_from_existing_held_row(self):
+        kd, net = (self.result_page(provider) for provider in ("Kdreams", "netkeirin"))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            missing = "2026-11-23T12:00:00+09:00"
+            path = self.initialize(root, [race(0), race(1, missing), race(2, missing)])
+            result_path = root / "results" / f"{DATE}.json"
+            matched = {"race_id": IDS[2], "state": "matched", "comparison": {"race_id": IDS[2]}}
+            previous = json.loads(result_path.read_bytes())
+            previous["races"].append(matched)
+            result_path.write_text(json.dumps(previous))
+            status, urls = self.publish(root, [kd, net])
+            self.assertEqual(status, 0)
+            self.assertEqual(urls, [race(0)["source_url"] + "?pageType=result",
+                                    f"https://keirin.netkeiba.com/race/result/?race_id={IDS[0]}"])
+            expected = {"race_id": IDS[0], "state": "held", "reason": "special_result"}
+            self.assertEqual(json.loads(result_path.read_bytes())["races"], [expected, matched])
+            sidecar = json.loads(path.read_bytes())
+            self.assertEqual(set(sidecar), {"schema", "date", "checked_at", "races"})
+            self.assertEqual(sidecar["schema"], "KEIRIN_PUBLISHED_DEAD_HEATS_V1")
+            self.assertEqual(sidecar["date"], DATE)
+            row, = sidecar["races"]
+            self.assertEqual(row, {
+                "race_id": IDS[0], "observed_at": NOW.isoformat(),
+                "published_cutoff_at": race(0)["published_cutoff_at"],
+                "starter_cars": list(range(1, 8)), "winning_2t": [7, 3], "payout_2t_100yen": 560,
+                "winning_trifectas": [{"cars": [7, 3, 1], "payout_100yen": 1610},
+                                      {"cars": [7, 3, 5], "payout_100yen": 1050}],
+                "sources": [{"source_id": provider, "url": url, "checked_at": NOW.isoformat(),
+                             "source_sha256": publisher.sha256(data).hexdigest()}
+                            for provider, url, data in zip(("kdreams", "netkeirin"), urls, (kd, net))],
+            })
+            saved = path.read_bytes()
+            self.assertEqual(self.publish(root, []), (0, []))
+            self.assertEqual(path.read_bytes(), saved)
+
+    def test_invalid_market_field_refund_or_identity_never_produces_a_sidecar(self):
+        kd = self.result_page("Kdreams")
+        finish = [(7, 1), (3, 2), (1, 3), (5, 3), (2, 5), (6, 6)]
+        cases = [
+            self.result_page("netkeirin", second_payout="1,060円"),
+            self.result_page("netkeirin").replace("560円".encode(), "570円".encode()),
+            self.result_page("netkeirin").replace(b"7&gt;3&gt;5", b"7&gt;3&gt;1"),
+            self.result_page("netkeirin", finish=finish),
+            self.result_page("netkeirin", finish=finish + [(4, 6)]),
+            self.result_page("netkeirin", title="広島競輪 2026年11月22日 1R 結果"),
+            self.result_page("netkeirin", notice="<tr><td>返還</td></tr>"),
+            self.result_page("netkeirin", notice="<tr><td>レース中止</td></tr>"),
+        ]
+        for index, net in enumerate(cases):
+            with self.subTest(case=index), TemporaryDirectory() as folder:
+                root = Path(folder)
+                path = self.initialize(root)
+                status, urls = self.publish(root, [kd, net])
+                self.assertEqual(status, 0)
+                self.assertEqual(len(urls), 2)
+                self.assertFalse(path.exists())
+                result = json.loads((root / "results" / f"{DATE}.json").read_bytes())
+                self.assertEqual(result["races"][0]["state"], "held")
+
+    def test_cutoff_at_poll_and_older_unverified_special_holds_use_no_provider(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = self.initialize(root, [race(0, NOW.isoformat())])
+            self.assertEqual(self.publish(root, []), (0, []))
+            self.assertFalse(path.exists())
+            row = {"race_id": IDS[0], "state": "held", "reason": "special_result"}
+            (root / "results" / f"{DATE}.json").write_text(json.dumps(snapshot([row])))
+            (root / "rosters" / f"{DATE}.json").write_text(json.dumps(roster([race(0)])))
+            self.assertEqual(self.publish(root, []), (0, []))
+            self.assertFalse(path.exists())
+
+    def test_post_cutoff_clock_required_for_each_captured_page(self):
+        cutoff = datetime.fromisoformat(race(0)["published_cutoff_at"])
+        kd, net = (self.result_page(provider) for provider in ("Kdreams", "netkeirin"))
+        for times, expected_requests in [([cutoff, NOW, NOW], 1), ([NOW, NOW, cutoff, NOW], 2)]:
+            with self.subTest(times=times), patch.object(publisher, 'datetime', wraps=datetime) as clock:
+                clock.now.side_effect = times
+                fetch = Mock(side_effect=[kd, net])
+                dead_heats = {}
+                publisher.collect(roster([race(0)]), fetch, consensus, now=NOW, dead_heats=dead_heats)
+                self.assertEqual(dead_heats, {})
+                self.assertEqual(fetch.call_count, expected_requests)
+
+    def test_retained_sidecar_is_bound_to_the_same_day_and_roster_cutoff(self):
+        kd, net = (self.result_page(provider) for provider in ("Kdreams", "netkeirin"))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = self.initialize(root)
+            self.assertEqual(self.publish(root, [kd, net])[0], 0)
+            previous = json.loads((root / "results" / f"{DATE}.json").read_bytes())
+            original = path.read_bytes()
+            self.assertEqual(list(publisher._read_dead_heats(path, roster([race(0)]), previous, NOW, consensus)),
+                             [IDS[0]])
+            stale = roster([race(0, "2026-11-23T09:30:00+09:00")])
+            self.assertEqual(publisher._read_dead_heats(path, stale, previous, NOW, consensus), {})
+            (root / "rosters" / f"{DATE}.json").write_text(json.dumps(stale))
+            self.assertEqual(self.publish(root, []), (0, []))
+            self.assertEqual(path.read_bytes(), original)
+            path.write_text(json.dumps(dict(json.loads(original), date="2026-11-22")))
+            self.assertEqual(publisher._read_dead_heats(path, roster([race(0)]), previous, NOW, consensus), {})
+
+    def test_provider_refusal_after_first_tied_page_preserves_stop_policy(self):
+        kd = self.result_page("Kdreams")
+        denied = capture.SourceCaptureError("PROVIDER_DENIED_OR_RATE_LIMITED_STOP", http_status=403)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = self.initialize(root)
+            status, urls = self.publish(root, [kd, denied])
+            self.assertEqual(status, 75)
+            self.assertEqual(len(urls), 2)
+            self.assertEqual(json.loads((root / "results" / "provider-pause.json").read_bytes()),
+                             {"status": 403, "retry_at": None})
+            self.assertFalse(path.exists())
+
+
 class PublicResultRefreshTests(unittest.TestCase):
     def test_publish_rider_finishes_from_the_existing_pair_of_result_pages(self):
         order = [1, 2, 4, 5, 3, 7, 6]
