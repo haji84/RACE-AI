@@ -973,7 +973,7 @@ class RunnerTests(unittest.TestCase):
                 patch.object(api.records,'compare_result',return_value=scored),\
                 patch.object(api.records,'result_updates',return_value=doc),\
                 patch.object(api.records,'replay_saved_result',side_effect=replay_result),\
-                patch.object(api,'_recover_saved_originals',side_effect=lambda *_:events.append('saved_originals')),\
+                patch.object(api,'_recover_saved_originals',side_effect=lambda *_, **__:events.append('saved_originals')),\
                 patch.object(api,'_join_updates',return_value=doc),\
                 patch.object(api,'_publish_result',side_effect=publish):
             first=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
@@ -1027,6 +1027,88 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(load.call_count,1);self.assertEqual(publish.call_count,1)
         self.assertEqual(load.call_args.kwargs['index_commit'], store.head)
         self.assertEqual(gate.call_count,2);transport.assert_not_called()
+
+    def test_window_end_retains_current_readback_and_defers_remaining_work(self):
+        api = self.api()
+        day = '2030-01-15'
+        first, second = '203001159801', '203001159802'
+        prior_day, older = '2030-01-14', '203001149801'
+        clock = lambda: datetime.fromisoformat(day + 'T15:00:00+09:00')
+        store = FakeStore('/synthetic', day)
+        store.index['originals'] = {rid: dict(race_id=rid, day_jst=day,
+            cutoff_at=day + 'T12:00:00+09:00', evidence_sha256='a'*64) for rid in (first, second)}
+        store.read = lambda meta, _: meta
+        older_store = FakeStore('/synthetic', prior_day)
+        older_store.index['originals'][older] = dict(race_id=older, day_jst=prior_day,
+            cutoff_at=prior_day + 'T12:00:00+09:00', evidence_sha256='a'*64)
+        older_store.read = store.read
+        context = api.SettlementContext()
+        context.client = object()
+        session = Mock(halted=False, provider_denied=False, count=0, safe_diagnostics=[])
+        context.ensure = Mock(return_value=session)
+        events = []
+        window_open = True
+
+        def collect(**kwargs):
+            nonlocal window_open
+            events.append(('live', kwargs['original']['race_id']))
+            window_open = False
+            return {}
+
+        def append(**kwargs):
+            events.append(('encrypted_readback', kwargs['race_id']))
+            meta = dict(evidence_sha256='b'*64, monetary_complete=True)
+            store.index['results'][kwargs['race_id']] = [meta]
+            return meta
+
+        def publish(*_):
+            events.append(('publish', None))
+            return dict(published_races=1)
+
+        store.append = append
+        scored = dict(official_result={}, monetary_comparison_eligible=True, comparison=None)
+        with (patch.dict('os.environ', {'GITHUB_RUN_ID': '123456789', 'GITHUB_SHA': 'a'*40}),
+              patch.object(api.records, 'RecordStore', side_effect=lambda _, day, **kw:
+                           {store.day: store, older_store.day: older_store}[day]),
+              patch.object(api.records, 'admit_original', side_effect=lambda _, meta, *a, **k: (meta, {})),
+              patch.object(api.extension, 'collect_day_inventory', return_value={'registry': {}}),
+              patch.object(api.sources, 'collect_final', side_effect=collect),
+              patch.object(api.records, 'archived_original', return_value=(b'base', None)),
+              patch.object(api.records, 'compare_result', return_value=scored),
+              patch.object(api.records, 'result_updates', return_value={'races': []}),
+              patch.object(api, '_join_updates', return_value={'races': []}),
+              patch.object(api, '_recover_saved_originals') as recover_originals,
+              patch.object(api, '_recover_saved_results') as recover_results,
+              patch.object(api, '_publish_result', side_effect=publish)):
+            out = api.settle_tick(repo='/synthetic', owner_private_pem=self.private, private_root='/private',
+                clock=clock, context=context, days=[day, prior_day], within_window=lambda: window_open)
+        self.assertEqual(events, [('live', first), ('encrypted_readback', first), ('publish', None)])
+        self.assertEqual((out['settled_races'], out['publication_acks']), (1, 1))
+        recover_originals.assert_not_called()
+        recover_results.assert_not_called()
+
+    def test_saved_result_replay_can_defer_publication_without_losing_its_retry(self):
+        api = self.api()
+        day, rid = '2030-01-14', '203001149801'
+        store = FakeStore('/synthetic', day)
+        store.index['originals'][rid] = dict(evidence_sha256='a'*64)
+        store.index['results'][rid] = [dict(evidence_sha256='b'*64)]
+        context = api.SettlementContext()
+        documents = []
+        report = dict(published_races=0, publication_acks=0, origin_held=0)
+        doc = dict(races=[])
+        with (patch.object(api.records, 'RecordStore', return_value=store),
+              patch.object(api.records, 'replay_saved_result', return_value=doc) as replay,
+              patch.object(api, '_publish_result', return_value=dict(published_races=1)) as publish):
+            api._recover_saved_results('/synthetic', self.private, context, [day], 'a'*40,
+                True, documents, report, within_window=lambda: replay.call_count == 0)
+            self.assertEqual(documents, [doc])
+            self.assertEqual(report['publication_acks'], 0)
+            self.assertEqual(context.published_revisions, set())
+            publish.assert_not_called()
+            api._recover_saved_results('/synthetic', self.private, context, [day], 'a'*40,
+                True, [], report, within_window=lambda: True)
+        self.assertEqual((replay.call_count, publish.call_count, report['publication_acks']), (2, 1, 1))
 
     def test_original_recovery_retries_failed_or_pending_admission_before_caching(self):
         from race_ai import keirin_nationwide_forecast_view as display

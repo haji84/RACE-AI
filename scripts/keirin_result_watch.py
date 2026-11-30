@@ -179,8 +179,26 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
                           interval_seconds,duration_seconds,max_ticks,selection=None):
     from scripts import keirin_official_nationwide_continuation as continuation
     context=continuation.SettlementContext();last_state=None
-    scope = {}
-    if selection is not None:
+    observer_clock = monotonic
+    if selection is None:
+        started = None
+
+        def observer_clock():
+            nonlocal started
+            current = monotonic()
+            if started is None:
+                started = current
+            return current
+
+        def within_window():
+            try:
+                current = monotonic()
+                return type(current) in (int, float) and started <= current < started + duration_seconds
+            except Exception:
+                return False
+
+        scope = dict(within_window=within_window)
+    else:
         day, slots = selection
         scope = dict(days=(day,), slot_hashes=slots)
         summary['requested_slot_count'] = len(slots)
@@ -211,13 +229,12 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         if selection is not None:
             summary['safe_holds'] = [{k: v for k, v in row.items() if k != 'race_id'}
                                      for row in summary['safe_holds']]
-        # settle_tick publishes each captured, archived race immediately. The
-        # controller only bounds the next poll; no private result enters this
-        # summary or waits for the whole observation window to end.
+        # A started race publishes immediately after authenticated readback.
+        # The window can defer other work between operations.
         return dict(snapshot=None,provider_denied=out['provider_denied'],done=out['source_unavailable'])
     try:
         observed=run_observer(tick=tick,publish=lambda _:None,stop_check=stop_check,
-            monotonic=monotonic,sleep=sleep,interval_seconds=interval_seconds,
+            monotonic=observer_clock,sleep=sleep,interval_seconds=interval_seconds,
             duration_seconds=duration_seconds,max_ticks=max_ticks)
     finally:context.close(clock)
     for key in ('state','ticks','done'):summary[key]=observed[key]
