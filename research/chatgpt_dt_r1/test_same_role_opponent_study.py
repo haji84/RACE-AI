@@ -21,10 +21,10 @@ def card(day, race='11', points=(90, 80, 70), groups=((1, 2), (3,)), outcome=(2,
 
 class SameRoleOpponentTests(TestCase):
     def test_prior_pair_compares_same_observed_opponents_for_both_definitions(self):
-        observations, missing = study.prior_observations(card('2026-04-30', points=(90, None, 70)))
-        riders = {row.identity: row for row in observations}
+        prior = study.prior_observations(card('2026-04-30', points=(90, None, 70)))
+        riders = {row.identity: row for row in prior.observations}
         self.assertEqual(set(riders), {'a', 'c'})
-        self.assertEqual(missing, 1)
+        self.assertEqual(prior.missing_points, 1)
         self.assertEqual(riders['c'].role, 'solo')
         self.assertEqual(riders['c'].opponents, 1)
         self.assertEqual(riders['c'].raw, .5)
@@ -50,6 +50,17 @@ class SameRoleOpponentTests(TestCase):
         self.assertEqual(free, role_free)
         self.assertEqual(set(raw.values()) | set(adjusted.values()), {0.})
         self.assertEqual(support['same_role_rider_rows'], 0)
+
+    def test_prior_without_published_order_changes_neither_free_nor_role_form(self):
+        today = date(2026, 5, 1)
+        observed = card('2026-04-30')
+        unknown = card('2026-04-30', race='12', groups=())
+        earlier = date(2026, 4, 30)
+        one = study.role_totals(((earlier, [observed]),), today, {})
+        cache = {}
+        both = study.role_totals(((earlier, [observed, unknown]),), today, cache)
+        self.assertEqual(both, one)
+        self.assertEqual(study._support(cache)['prior_races_without_published_order'], 1)
 
     def test_history_refuses_same_day_or_duplicate_race(self):
         today = date(2026, 5, 1)

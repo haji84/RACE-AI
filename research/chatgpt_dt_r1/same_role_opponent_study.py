@@ -42,31 +42,40 @@ REPORT_FILE = 'aggregate.json'
 
 class Start(NamedTuple):
     identity: str
-    role: str | None
+    role: str
     raw: float
     adjusted: float
     opponents: int
 
 
+class PriorRace(NamedTuple):
+    observations: tuple[Start, ...]
+    missing_points: int | None
+    exclusion: str | None
+
+
 def prior_observations(row):
     """Use the same completed pair comparisons for observed and adjusted form."""
     if not row.get('field_supported', True):
-        return (), None
-    cars = set(_cars(row))
+        return PriorRace((), None, 'field_unsupported')
+    roles = _published_roles(row)
+    if not roles:
+        return PriorRace((), None, 'published_order_unavailable')
+    cars = set(roles)
     results = row['result_rows']
     if (len(results) != len(cars) or {r['car'] for r in results} != cars or
             any(type(r.get('rank')) is not int or r.get('status', 'FINISHED') != 'FINISHED' or
                 any(r.get(flag) for flag in ('incident', 'absence', 'cancelled')) for r in results) or
             {r['rank'] for r in results} != set(range(1, len(cars) + 1))):
-        return (), None
+        return PriorRace((), None, 'normal_finish_unavailable')
     rank = {r['car']: r['rank'] for r in results}
     points = {r['car']: r['competition_points'] for r in row['riders']
               if type(r.get('competition_points')) in (int, float) and isfinite(r['competition_points'])
               and 0 < r['competition_points'] <= 150}
     missing = len(cars) - len(points)
     if len(points) < 2:
-        return (), missing
-    ids, roles = _usable_identities(row), _published_roles(row)
+        return PriorRace((), missing, 'insufficient_opponent_points')
+    ids = _usable_identities(row)
     observations = []
     for car, identity in ids.items():
         if car not in points:
@@ -75,8 +84,8 @@ def prior_observations(row):
         observed = sum(rank[car] < rank[other] for other in rivals) / len(rivals)
         expected = fsum(1 / (1 + exp((points[other] - points[car]) / POINT_SCALE))
                         for other in rivals) / len(rivals)
-        observations.append(Start(identity, roles.get(car), observed - .5, observed - expected, len(rivals)))
-    return tuple(observations), missing
+        observations.append(Start(identity, roles[car], observed - .5, observed - expected, len(rivals)))
+    return PriorRace(tuple(observations), missing, None)
 
 
 def role_totals(earlier, target_day, previous):
@@ -93,10 +102,9 @@ def role_totals(earlier, target_day, previous):
             seen.add(rid)
             if rid not in previous:
                 previous[rid] = prior_observations(row)
-            for start in previous[rid][0]:
+            for start in previous[rid].observations:
                 groups[start.identity, None].append(start)
-                if start.role is not None:
-                    groups[start.identity, start.role].append(start)
+                groups[start.identity, start.role].append(start)
     return {key: (len(group), fsum(r.raw for r in group), fsum(r.adjusted for r in group))
             for key, group in groups.items()}
 
@@ -190,10 +198,13 @@ def _learn(records, smaller, prior):
 
 def _support(prior):
     return dict(distinct_prior_races=len(prior),
-                complete_normal_prior_races=sum(missing is not None for _, missing in prior.values()),
-                prior_races_with_missing_opponent_points=sum((missing or 0) > 0 for _, missing in prior.values()),
-                prior_riders_missing_points=sum(missing or 0 for _, missing in prior.values()),
-                prior_pair_comparisons=sum(r.opponents for rows, _ in prior.values() for r in rows))
+                complete_normal_prior_races_with_published_order=sum(item.missing_points is not None
+                                                                     for item in prior.values()),
+                prior_races_without_published_order=sum(item.exclusion == 'published_order_unavailable'
+                                                      for item in prior.values()),
+                prior_races_with_missing_opponent_points=sum((item.missing_points or 0) > 0 for item in prior.values()),
+                prior_riders_missing_points=sum(item.missing_points or 0 for item in prior.values()),
+                prior_pair_comparisons=sum(r.opponents for item in prior.values() for r in item.observations))
 
 
 def _evaluate(records, smaller, wider, venues, at, coefficients, prior):
