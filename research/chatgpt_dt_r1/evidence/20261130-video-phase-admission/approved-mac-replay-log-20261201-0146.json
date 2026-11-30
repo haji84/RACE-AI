@@ -1,0 +1,39 @@
+{
+  "distinct_logged_races": 528,
+  "distinct_with_numeric_samples": 497,
+  "log_batches": 327,
+  "logged_rows": 563,
+  "logged_rows_with_phase_labels": 0,
+  "module_reference_commit": "92dfc6f15bb90ef3ce5c807610c4c9417068e781",
+  "module_reference_sha256": "6b3f2d36f967677d8e7e3c389b6b4f420c3dd191121efa947ce08238f620c707",
+  "new_full_phase_training_labels_admitted": 0,
+  "observed_at": "2026-12-01T01:46:58.852117+09:00",
+  "previous_counts_exact": true,
+  "previous_module_reference_commit": "af50c65e89394fd9eb486f6f9c9cdd5a74c71101",
+  "previous_observed_chunk_sha256": "5a36f1f7647c945b0263aeb9bf8a5157c884212f07a3f7ec898432ea0450407c",
+  "prior_day_review_notes": {
+    "additional_result_hash_present": 2,
+    "back_leader_agrees_with_recorded_b_mark": 3,
+    "back_leader_note": 3,
+    "candidate_notes": 3,
+    "fourth_corner_leader_note": 3,
+    "media_retained": 0,
+    "numeric_sample_hash_bound": 3,
+    "text_independent_review_note": 3
+  },
+  "replay_log_modified_at": "2026-12-01T01:45:18.507703+09:00",
+  "replay_log_sha256": "93f52d461b59c6d7765666905741e57cca8c85a4c462e7c3b3205a5a309debed",
+  "replay_process_live_at_observation": true,
+  "review_note_file_sha256": [
+    "88ed3eda4952db016d32a639b8b8d4a4c151e7a171706ade0750512c992348fa",
+    "97206b9639f54db2bfe7939b3daa948724b787d180b05f397d66e03f21d11e3b",
+    "cce9016bfdeabf22b128401260e0c758d0990cb733d4612a0b9e1adb36f01b6d"
+  ],
+  "reviewed_note_cipher_independent_binding_available": false,
+  "row_statuses": {
+    "NEEDS_INDEPENDENT_REVIEW": 497,
+    "REPLAY_UNAVAILABLE": 66
+  },
+  "schema": "DT_R1_APPROVED_MAC_REPLAY_LOG_AND_PHASE_NOTES_V1",
+  "source_requests_by_audit": 0
+}
