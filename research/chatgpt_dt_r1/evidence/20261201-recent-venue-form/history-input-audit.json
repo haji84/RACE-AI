@@ -1,0 +1,214 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "bounds": [
+    -3.0,
+    3.0
+  ],
+  "candidate_reselected": false,
+  "code_sha": "7c0911119a1334264245244c5a98202e1a4bf25c",
+  "frozen_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "history_days": 7,
+  "independent_future_races": 0,
+  "metrics": {
+    "frozen_462": {
+      "hits": {
+        "ex1": 362,
+        "ex2": 626,
+        "tri1": 138,
+        "tri2": 238,
+        "tri4": 414
+      },
+      "n": 2043,
+      "proper": {
+        "ex_brier": 0.9146767547097371,
+        "ex_log_loss": 3.0100683823402914,
+        "tri_brier": 0.9773515896125868,
+        "tri_log_loss": 4.525491242053682
+      }
+    },
+    "no_prior_history": {
+      "hits": {
+        "ex1": 391,
+        "ex2": 671,
+        "tri1": 143,
+        "tri2": 280,
+        "tri4": 454
+      },
+      "n": 2043,
+      "proper": {
+        "ex_brier": 0.9067480688013219,
+        "ex_log_loss": 2.9372126558875045,
+        "tri_brier": 0.974016141224151,
+        "tri_log_loss": 4.420065727652851
+      }
+    }
+  },
+  "model_weights_updated": false,
+  "paired": {
+    "ex1": {
+      "ci95": [
+        -0.026814609338881183,
+        -0.002044574969822922
+      ],
+      "delta": -0.014194811551639746
+    },
+    "ex2": {
+      "ci95": [
+        -0.0369281065698494,
+        -0.006696402551526942
+      ],
+      "delta": -0.022026431718061675
+    },
+    "ex_brier": {
+      "ci95": [
+        0.004224764114672826,
+        0.011716175198083488
+      ],
+      "delta": 0.007928685908415318
+    },
+    "ex_log_loss": {
+      "ci95": [
+        0.047622049824668215,
+        0.09988657737274477
+      ],
+      "delta": 0.07285572645278734
+    },
+    "tri1": {
+      "ci95": [
+        -0.010685946241471877,
+        0.005139488140076335
+      ],
+      "delta": -0.0024473813020068525
+    },
+    "tri2": {
+      "ci95": [
+        -0.031312152338494284,
+        -0.009313611407326281
+      ],
+      "delta": -0.020558002936857563
+    },
+    "tri4": {
+      "ci95": [
+        -0.03285906757912746,
+        -0.006470720148194389
+      ],
+      "delta": -0.01957905041605482
+    },
+    "tri_brier": {
+      "ci95": [
+        0.002189669711939253,
+        0.004404426750184796
+      ],
+      "delta": 0.003335448388435821
+    },
+    "tri_log_loss": {
+      "ci95": [
+        0.07358200005162825,
+        0.1379438904449383
+      ],
+      "delta": 0.10542551440083138
+    }
+  },
+  "periods": {
+    "fit": [
+      "2026-08-01",
+      "2026-08-31"
+    ],
+    "score": [
+      "2026-09-01",
+      "2026-09-29"
+    ]
+  },
+  "previous_score_code_sha": "78cd5b5dbd31c19f36c440d2ac8bec42b93238e0",
+  "previous_score_sha256": "6c7e559fae0400f8f6e9c1e688469b4955659760f60cd3e343b4ea55774d70aa",
+  "prior": 2.0,
+  "ridge": 0.005,
+  "schema": "DT_R1_RECENT_VENUE_FORM_STUDY_V1",
+  "scope": "POST_HOC_MATCHED_HISTORY_INPUT_DIAGNOSIS",
+  "scoring": {
+    "common": 2043,
+    "predicted": 2062,
+    "registered": 2062,
+    "result_held": 19,
+    "riders": 14532,
+    "supported_races": 1360,
+    "supported_riders": 9151
+  },
+  "seconds": 20.481,
+  "source_commit": "2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2",
+  "strata": {
+    "recent_same_venue": {
+      "frozen_462": {
+        "hits": {
+          "ex1": 201,
+          "ex2": 366,
+          "tri1": 75,
+          "tri2": 136,
+          "tri4": 245
+        },
+        "n": 1360,
+        "proper": {
+          "ex_brier": 0.92890709448243,
+          "ex_log_loss": 3.111749990176449,
+          "tri_brier": 0.9821502917981673,
+          "tri_log_loss": 4.634251538879649
+        }
+      },
+      "no_prior_history": {
+        "hits": {
+          "ex1": 211,
+          "ex2": 396,
+          "tri1": 73,
+          "tri2": 157,
+          "tri4": 257
+        },
+        "n": 1360,
+        "proper": {
+          "ex_brier": 0.9222883809994065,
+          "ex_log_loss": 3.0363274112655563,
+          "tri_brier": 0.9800009546788956,
+          "tri_log_loss": 4.545841614709741
+        }
+      }
+    },
+    "without_recent_same_venue": {
+      "frozen_462": {
+        "hits": {
+          "ex1": 161,
+          "ex2": 260,
+          "tri1": 63,
+          "tri2": 102,
+          "tri4": 169
+        },
+        "n": 683,
+        "proper": {
+          "ex_brier": 0.8863410854698207,
+          "ex_log_loss": 2.807598416517195,
+          "tri_brier": 0.9677963407511088,
+          "tri_log_loss": 4.308926082927304
+        }
+      },
+      "no_prior_history": {
+        "hits": {
+          "ex1": 180,
+          "ex2": 275,
+          "tri1": 70,
+          "tri2": 123,
+          "tri4": 197
+        },
+        "n": 683,
+        "proper": {
+          "ex_brier": 0.8758039625210937,
+          "ex_log_loss": 2.7398538457642974,
+          "tri_brier": 0.9620990895426673,
+          "tri_log_loss": 4.169618866163287
+        }
+      }
+    }
+  },
+  "venue_weights": [
+    1.0,
+    0.5,
+    0.25
+  ]
+}
