@@ -88,7 +88,15 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, readiness, saved-only, run, form-canary, form-canary-reconcile, official-continue]
+        options: [test, readiness, saved-only, run, form-canary, form-canary-reconcile, official-continue, official-capture-only]
+      official_capture_head:
+        description: Pinned main SHA for official-capture-only
+        type: string
+        required: false
+      official_capture_day:
+        description: Intended JST day for official-capture-only
+        type: string
+        required: false
   schedule:
     # Can be delayed, so published cutoff is checked again at actual save.
     - cron: '*/10 * * * *'
@@ -105,7 +113,8 @@ jobs:
     if: >-
       github.event_name == 'push' || github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' &&
-       (inputs.mode == 'test' || inputs.mode == 'readiness' || inputs.mode == 'saved-only' || inputs.mode == 'form-canary' || inputs.mode == 'form-canary-reconcile' || inputs.mode == 'official-continue'))
+       (inputs.mode == 'test' || inputs.mode == 'readiness' || inputs.mode == 'saved-only' || inputs.mode == 'form-canary' || inputs.mode == 'form-canary-reconcile' ||
+        inputs.mode == 'official-continue' || inputs.mode == 'official-capture-only'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -1525,7 +1534,10 @@ jobs:
       github.ref == 'refs/heads/main' &&
       vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
       (github.event_name == 'schedule' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'official-continue' &&
+       (github.event_name == 'workflow_dispatch' &&
+        (inputs.mode == 'official-continue' ||
+         (inputs.mode == 'official-capture-only' && inputs.official_capture_head == github.sha &&
+          inputs.official_capture_day != '')) &&
         needs.source-free-tests.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -1552,15 +1564,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          OFFICIAL_CAPTURE_MODE: ${{ inputs.mode }}
+          OFFICIAL_CAPTURE_DAY: ${{ inputs.official_capture_day }}
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5'
           root="$RUNNER_TEMP/keirin-official-sp-capture-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/safe"
           chmod 700 "$root"
+          capture_day_args=()
+          if [[ "$OFFICIAL_CAPTURE_MODE" == official-capture-only ]]; then
+            [[ "$OFFICIAL_CAPTURE_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
+            capture_day_args+=(--day "$OFFICIAL_CAPTURE_DAY")
+          fi
           status=0
           python -m scripts.keirin_official_nationwide_continuation capture \
-            --repo "$GITHUB_WORKSPACE" --private-root "$root" \
+            --repo "$GITHUB_WORKSPACE" --private-root "$root" "${capture_day_args[@]}" \
             --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
             --report "$root/safe/summary.json" --max-races 8 > "$root/counts.json" || status=$?
           if [ -f "$root/safe/summary.json" ]; then
@@ -1652,7 +1671,8 @@ jobs:
       github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'official-continue')) &&
+       (github.event_name == 'workflow_dispatch' &&
+        (inputs.mode == 'official-continue' || inputs.mode == 'official-capture-only'))) &&
       needs.official-sp-capture.result == 'success' &&
       (needs.official-sp-capture.outputs.archived != 'true' ||
        needs.official-sp-independent-readback.result == 'success')

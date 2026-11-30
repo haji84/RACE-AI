@@ -268,6 +268,72 @@ class ArchiveTimeoutGithub(PublicationFailureGithub):
         return json.dumps(data).encode()
 
 
+ROLLOVER_NOW = datetime(2026, 11, 30, 20, 30, tzinfo=timezone.utc)
+ROLLOVER_WRITE = (*WRITE[:-1], "mode=official-capture-only", "-f", f"official_capture_head={MAIN}",
+                  "-f", "official_capture_day=2026-12-01")
+
+
+class CalendarRolloverGithub(Github):
+    archive_head = "f" * 40
+    stop_root = "state/keirin/ab/provider-stop/v1"
+    lease_root = "state/keirin/ab/official-source-continuation/v1/leases"
+
+    def __init__(self, *, now=ROLLOVER_NOW, age=75):
+        super().__init__(now=now, age=age)
+        self.day = self.receipt["day_jst"]
+        self.receipt.update(
+            state="HOLD_OFFICIAL_DAY_SOURCE_UNAVAILABLE", source_requests=1, statuses={},
+            day_source_hold_reason="KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED",
+            registered_races=0, new_A_B_sealed=0, new_A_B_git_archived=0,
+            new_conditioned_A_B_git_archived=0, paired_comparable_races=0, new_encrypted_originals=[],
+            day_inventory_complete=False, all_prediction_coverage_complete=False,
+            safe_diagnostics=[{
+                "schema": "RACE_AI_KEIRIN_RESULT_DIAGNOSTIC_V1", "purpose": "OFFICIAL_CALENDAR",
+                "method": "GET", "source_host": "keirin.jp", "source_path": "/sp/raceschedule",
+                "stage": "CONTENT_CHECK", "http_status": 200, "reason": "SOURCE_ACCEPTED",
+                "observed_at": timestamp(age + 2, now),
+            }],
+        )
+        identity = dict(event_day=self.day, run_id="7", job="official-sp-capture", attempt_id="a" * 32,
+                        source_commit="b" * 40, policy="EXISTING_OFFICIAL_PUBLIC_SP_20261121_V1",
+                        general_source_release=False)
+        self.claim = dict(identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_CLAIM_V1",
+                          started_at=timestamp(age + 3, now), max_source_requests=300,
+                          expires_at=timestamp(age - 12, now))
+        self.finish = dict(identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_FINISH_V1",
+                           state="PARTIAL", finished_at=timestamp(age + 1, now), requests_consumed=1,
+                           claim_commit="c" * 40, purpose_counts={"OFFICIAL_CALENDAR": 1})
+        self.leases = {"7.official-sp-capture.claim.json": self.claim, "7.official-sp-capture.finish.json": self.finish}
+        self.stops = [{"name": "2026-11-20.json", "type": "file",
+                       "sha": "78983856f723be165b07aefc2aee951534ff1857"}]
+        self.blobs = {}
+
+    def __call__(self, args):
+        path = args[-1]
+        base = "repos/haji84/RACE-AI"
+        if tuple(args) == ROLLOVER_WRITE:
+            self.calls.append(tuple(args))
+            return b"accepted"
+        if path == f"{base}/branches/state%2Fkeirin-encrypted-history":
+            data = {"name": "state/keirin-encrypted-history", "commit": {"sha": self.archive_head}}
+        elif path == f"{base}/contents/{self.stop_root}?ref={self.archive_head}":
+            data = self.stops
+        elif path == f"{base}/contents/{self.lease_root}/{self.day}?ref={self.archive_head}":
+            data = []
+            for name, document in self.leases.items():
+                raw = json.dumps(document).encode()
+                digest = sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                data.append({"type": "file", "name": name, "sha": digest, "size": len(raw)})
+                self.blobs[digest] = {"sha": digest, "size": len(raw), "encoding": "base64",
+                                      "content": b64encode(raw).decode()}
+        elif path.startswith(f"{base}/git/blobs/"):
+            data = self.blobs[path.rsplit("/", 1)[1]]
+        else:
+            return super().__call__(args)
+        self.calls.append(tuple(args))
+        return json.dumps(data).encode()
+
+
 class WatchdogTests(unittest.TestCase):
     def setUp(self):
         # The first cycle intentionally fails here, before the CLI exists.
@@ -280,6 +346,104 @@ class WatchdogTests(unittest.TestCase):
 
     def supervise(self, client, *, dispatch=False, now=NOW, **options):
         return self.watchdog.supervise(client, now=now, dispatch=dispatch, state_dir=self.state, **options)
+
+    def test_rollover_uses_the_normal_interval_and_dispatches_capture_only(self):
+        recent = CalendarRolloverGithub(age=45)
+        decision = self.supervise(recent, now=ROLLOVER_NOW, dispatch=True)
+        self.assertEqual(decision["decision"], "SKIP_RECENT_OFFICIAL_SP_CAPTURE")
+        self.assertNotIn(ROLLOVER_WRITE, recent.calls)
+
+        gh = CalendarRolloverGithub(age=46)
+        preview = self.supervise(gh, now=ROLLOVER_NOW)
+        self.assertEqual(preview["decision"], "WOULD_DISPATCH_OFFICIAL_CAPTURE_ONLY")
+        self.assertTrue(preview["calendar_rollover_verified"])
+        self.assertEqual(preview["recovery_delay_minutes"], 45)
+        self.assertNotIn(ROLLOVER_WRITE, gh.calls)
+        result = self.supervise(gh, now=ROLLOVER_NOW, dispatch=True)
+        self.assertEqual(result["decision"], "DISPATCHED_OFFICIAL_CAPTURE_ONLY")
+        self.assertEqual(gh.calls.count(ROLLOVER_WRITE), 1)
+        self.assertNotIn(WRITE, gh.calls)
+
+    def test_rollover_refuses_a_second_watchdog_attempt_even_after_a_new_capture(self):
+        first = CalendarRolloverGithub()
+        self.assertEqual(self.supervise(first, now=ROLLOVER_NOW, dispatch=True)["decision"],
+                         "DISPATCHED_OFFICIAL_CAPTURE_ONLY")
+        later = ROLLOVER_NOW + timedelta(hours=2)
+        second = CalendarRolloverGithub(now=later, age=60)
+        self.assertEqual(self.supervise(second, now=later, dispatch=True)["decision"],
+                         "HOLD_CALENDAR_ROLLOVER_ALREADY_ATTEMPTED")
+        self.assertNotIn(ROLLOVER_WRITE, second.calls)
+
+    def test_rollover_requires_an_unambiguous_source_receipt_and_a_closed_lease(self):
+        for problem in ("denied", "new_stop", "more_requests", "wrong_route", "empty_diagnostic",
+                        "lease_missing", "lease_wrong_job", "lease_wrong_purpose", "lease_wrong_count", "outside_month_start",
+                        "prior_day", "lease_failed", "different_reason"):
+            with self.subTest(problem=problem):
+                now = ROLLOVER_NOW
+                if problem == "outside_month_start":
+                    now += timedelta(days=1)
+                if problem == "prior_day":
+                    now = ROLLOVER_NOW.replace(hour=15, minute=10)
+                gh = CalendarRolloverGithub(now=now)
+                if problem == "denied":
+                    gh.receipt["provider_denied"] = True
+                elif problem == "new_stop":
+                    gh.stops.append({"type": "file", "name": "2026-12-01.json", "sha": "d" * 40})
+                elif problem == "more_requests":
+                    gh.receipt["source_requests"] = 2
+                elif problem == "wrong_route":
+                    gh.receipt["safe_diagnostics"][0]["source_path"] = "/sp/race"
+                elif problem == "empty_diagnostic":
+                    gh.receipt["safe_diagnostics"].clear()
+                elif problem == "lease_missing":
+                    gh.leases.pop("7.official-sp-capture.finish.json")
+                elif problem == "lease_wrong_job":
+                    gh.finish["job"] = "official-sp-settle"
+                elif problem == "lease_wrong_purpose":
+                    gh.finish["purpose_counts"] = {"OFFICIAL_CARD": 1}
+                elif problem == "lease_wrong_count":
+                    gh.finish["purpose_counts"] = {"OFFICIAL_CALENDAR": True}
+                elif problem == "lease_failed":
+                    gh.receipt["source_lease_finish_failed"] = True
+                elif problem == "different_reason":
+                    gh.receipt["day_source_hold_reason"] = "OFFICIAL_EXTENSION_PROVIDER_TIMEOUT"
+                report = self.supervise(gh, now=now, dispatch=True)
+                self.assertTrue(report["decision"].startswith("HOLD_"))
+                self.assertNotIn(ROLLOVER_WRITE, gh.calls)
+                self.assertNotIn(WRITE, gh.calls)
+
+    def test_rollover_rechecks_provider_stop_under_the_dispatch_lock(self):
+        gh = CalendarRolloverGithub()
+
+        def change_stops_on_history_read():
+            if sum(args[-1] == WORKFLOW + "/runs?branch=main&per_page=100" for args in gh.calls) == 2:
+                gh.stops.append({"type": "file", "name": "2026-12-01.json", "sha": "d" * 40})
+
+        gh.on_history = change_stops_on_history_read
+        report = self.supervise(gh, now=ROLLOVER_NOW, dispatch=True)
+        self.assertEqual(report["decision"], "HOLD_CAPTURE_PROVIDER_STOP")
+        self.assertFalse(report["dispatch_attempted"])
+        self.assertNotIn(ROLLOVER_WRITE, gh.calls)
+
+    def test_rollover_checks_clock_after_the_last_archive_proof(self):
+        now = ROLLOVER_NOW + timedelta(hours=18, minutes=29)
+        gh = CalendarRolloverGithub(now=now)
+
+        def clock():
+            archive_reads = sum(args[-1].endswith("branches/state%2Fkeirin-encrypted-history")
+                                for args in gh.calls)
+            return now + timedelta(minutes=2) if archive_reads >= 2 else now
+
+        report = self.supervise(gh, now=now, dispatch=True, clock=clock)
+        self.assertEqual(report["decision"], "HOLD_CAPTURE_JST_DAY_CHANGED_NO_DISPATCH")
+        self.assertNotIn(ROLLOVER_WRITE, gh.calls)
+
+    def test_crossing_jst_midnight_before_rollover_dispatch_holds(self):
+        now = ROLLOVER_NOW + timedelta(hours=18, minutes=29)
+        gh = CalendarRolloverGithub(now=now)
+        report = self.supervise(gh, now=now, dispatch=True, clock=lambda: now + timedelta(minutes=2))
+        self.assertEqual(report["decision"], "HOLD_CAPTURE_JST_DAY_CHANGED_NO_DISPATCH")
+        self.assertNotIn(ROLLOVER_WRITE, gh.calls)
 
     def test_pre_source_timeout_requires_opt_in_and_allows_one_guarded_recovery(self):
         gh = ArchiveTimeoutGithub()
