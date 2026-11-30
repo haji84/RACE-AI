@@ -76,6 +76,17 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('safe/dt-r1-fixed-one-probability.sealed.json', step)
         self.assertNotIn('/private/', step)
 
+    def test_fixed_one_rollup_returns_before_provider_or_result_publication(self):
+        self.assertIn('dt-r1-probability-rollup', self.text.split('  schedule:', 1)[0])
+        selector = self.job.split('    runs-on:', 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", selector)
+        self.assertIn("inputs.mode == 'dt-r1-probability-rollup'", selector)
+        branch = self.job.split('if [ "$RESULT_MODE" = dt-r1-probability-rollup ]; then', 1)[1].split('          fi', 1)[0]
+        self.assertIn('python -m scripts.keirin_dt_r1_probability_rollup', branch)
+        self.assertIn('tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"', branch)
+        self.assertIn('exit 0', branch)
+        self.assertNotIn('RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', branch)
+
     def test_personal_study_is_opt_in_for_protected_shadow_and_retrospective_settlement(self):
         self.assertIn('dt_r1_compare_personal:', self.text.split('  schedule:', 1)[0])
         start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle')
