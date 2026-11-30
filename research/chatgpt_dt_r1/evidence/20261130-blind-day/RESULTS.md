@@ -2,6 +2,31 @@
 
 全国の公式台帳35レースを対象に、凍結DT-R1 `chatgpt-dt-r1` と認証済みの出走資料・前日までの公式選手履歴を用いる。入力時刻は実行時刻と各レースの締切15分前の早い方に固定し、対象日の着順を取り込む前に予想を暗号化する。 [入力時刻の修正](https://github.com/haji84/RACE-AI/pull/518) · [一括予想の実行](https://github.com/haji84/RACE-AI/actions/runs/46284792196)
 
+## 最終集計
+
+2026年11月30日の全35レースを結果参照前に固定し、確定後に35/35件を照合した。三連単は1〜12点、全国で計177点。可変点数で4/35件（11.4%）、最上位1点で2/35件（5.7%）だった。 [全35件の最終集計](final-all-races-verified.json) · [公開予想](https://haji84.github.io/RACE-AI/#keirin-public)
+
+| 開催場 | 照合数 | 三連単の的中 | 最上位1点の的中 |
+| --- | ---: | ---: | ---: |
+| 奈良 | 12/12 | 3 | 1 |
+| 玉野 | 12/12 | 0 | 0 |
+| 小倉 | 11/11 | 1 | 1 |
+
+的中は奈良2・3・11Rと小倉10R。小倉10Rは3着同着で、固定した5点に含まれた7–3–5と7–3–1が払戻対象だった。7–3–5は最上位。集計では1レースの的中とした。サイトの自動集計はこの同着を保留表示し、3/34件を表示した。 [同着の照合](kokura-tenth-dead-heat.json) · [Kドリームス](https://keirin.kdreams.jp/kokura/racedetail/8120261128030010/?pageType=showResult) · [netkeirin](https://keirin.netkeiba.com/race/result/?race_id=202611308110)
+
+20:57:17 JST、上位3着が一意に確定した34件を固定点数で採点した。公式結果と照合した29件と、確定順が2媒体で一致した追補5件が共通対象。 [固定点数の集計](final-standard-unique-order-score.json) · [通常原本の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46413456598) · [追補原本の保護採点](https://github.com/haji84/RACE-AI/actions/runs/46412298651)
+
+| 券種 | 1点 | 2点 | 4点 | 9点 | 12点 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 三連単 | 1/34 | 2/34 | 5/34 | 9/34 | 10/34 |
+| 二車単 | 2/34 | 6/34 | — | — | — |
+
+可変三連単の全177点について、1点100円と仮定した合計は17,700円。両媒体が確認した払戻の合計は5,350円で、仮想回収率は30.2%。同着の的中2点の払戻を合算した。 [全35件の最終集計](final-all-races-verified.json)
+
+保護された2本の採点レシートと原本台帳から固定点数の成績を再計算し、公開照合と同着の証跡を加えて全35件の集計を再現した。 [固定点数の再計算](merge_scores.py) · [全35件の再計算](reconcile_final_day.py)
+
+## 予想と照合の時系列
+
 公式事前資料30件を確認した。取得した30件の締切は11:02〜20:27 JST。予想保留の対象は奈良1R・9R、玉野9R、小倉3R・8R。公式並びの分類と図が一致しない資料が3件、競り・多段表示を既存の認証経路で扱えない資料が2件だった。5件は登録35件の分母に含める。 [最後の公式取得と独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46283810486) · [資料の固定索引](official-input-readiness.json) · [取得の理由別集計](final-input-capture.json) · [保留枠の照合](public-source-holds.json)
 
 01:44:19 JST、30レースの予想を暗号化して固定した。固定前の対象日結果の読取りは0件。保護実行のログに残った固定時刻と2つのハッシュを、GitHubから読み戻した集計と暗号原本に照合した。モデルSHA-256は `5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c`。暗号原本SHA-256は `3a6076fe21e9038d4cef3bd1b54bbfe2d7ec68fb3e84151df2e9ba2400673307`。 [固定集計](freeze-receipt.json) · [暗号原本](frozen-forecast.sealed.json)
@@ -163,6 +188,10 @@ gh workflow run keirin-result-live.yml -R haji84/RACE-AI --ref main \
 20:21:51 JST、奈良10・11Rの公式着順・払戻を保管し、公開受領2件と利用枠の終了を確認した。通常の公式索引は27/30件。20:22:41 JST、小倉10Rを指定して同着の公式資料の保護取得を始めた。残る小倉11Rと奈良12Rの最終締切はそれぞれ20:12と20:27 JST。 [2枠の取得終了証跡](thirty-second-official-observer.json) · [小倉10Rの公式取得](https://github.com/haji84/RACE-AI/actions/runs/46408760968)
 
 20:34:02 JST、小倉10Rの公式着順・払戻の取得が正常終了した。公式暗号索引で払戻付きの結果1件を読み戻し、公開受領1件と利用枠の終了を確認した。通常の公式索引は28/30件。 [小倉10Rの公式取得の終了証跡](kokura-tenth-official-observer.json) · [同着の買い目照合](kokura-tenth-dead-heat.json)
+
+20:41 JST、小倉11Rと奈良12Rの確定順を2媒体で確認した。公開自動照合34件の可変三連単は3件、最上位1点は1件。小倉10Rを含めて全35件を照合し、可変三連単4/35件、最上位1点2/35件だった。全35件の買い目は計177点。最後の2枠は公式結果の保護取得を始めた。 [公開34件の固定集計](final-public-score.json) · [開催場別の固定集計](final-public-day-details.json) · [公開更新](https://github.com/haji84/RACE-AI/actions/runs/46411412934) · [最後の2枠の公式取得](https://github.com/haji84/RACE-AI/actions/runs/46411571533)
+
+20:45 JST、サイトで全35予想と自動の三連単3/34件を確認し、小倉10Rには照合保留が表示された。20:48:45 JST、追補5件を元の暗号予想から採点した。最終の公開台帳では、小倉8Rの公開締切が当初の18:52 JSTから18:50 JSTに変わっていた。公式締切は18:52 JSTで、追補5枠すべてを両資料の締切後に照合した。20:52:42 JST、最後の通常2枠の公式結果を保全し、通常の公式索引が30/30件になった。 [追補5件の保護採点](final-supplement-score.json) · [最後の取得の終了証跡](final-official-observer.json)
 
 11:44 JSTに起動した当日の定期取得は、全国35件の台帳と保留を確認し、日別状況1件を暗号表示へ保存した。新たなA/B原本と公式採点は0件だった。当日の定期の結果監視は05:55 JST起動分がキャンセルで終了し、公開結果の定期実行は06:03 JST起動分の出走台帳公開で失敗した。取得済み原本を使う全日自動採点の受入は、保護された実行の証跡で引き続き確認する。 [定期の台帳取得](https://github.com/haji84/RACE-AI/actions/runs/46342719758) · [定期の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46309176995) · [定期の公開結果更新](https://github.com/haji84/RACE-AI/actions/runs/46309948196)
 

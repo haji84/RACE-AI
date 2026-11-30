@@ -1,0 +1,104 @@
+{
+  "adaptive_point_counts": {
+    "10": 1,
+    "12": 1,
+    "8": 3
+  },
+  "adaptive_trifecta": {
+    "all_target_rate": 0.0,
+    "hits": 0,
+    "predicted_rate": 0.0,
+    "scored_points": 46
+  },
+  "common_scorable": 5,
+  "cutoff_evidence": {
+    "distinct_cutoffs_scored": 5,
+    "same_cutoff_scored": 0
+  },
+  "day_jst": "2026-11-30",
+  "exacta": {
+    "1": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "2": {
+      "all_target_rate": 0.2,
+      "hits": 1,
+      "predicted_rate": 0.2
+    }
+  },
+  "fixed_prefix_policy": "UP_TO_K_AVAILABLE_OUTCOMES",
+  "fixed_prefix_shortfalls": {
+    "exacta": {},
+    "trifecta": {}
+  },
+  "forecast_cipher_sha256": "de7203ebb90c31b928154945bc1de12b195c0c795a4c078c55595941db681d09",
+  "forecast_packet_sha256": "84d3f6014b81429c00338eacd6ead98f3665cd3544cbacbb34e7f31a3b09ce78",
+  "forecast_races": 5,
+  "forecasts_frozen_at": "2026-11-29T20:47:47.732725+00:00",
+  "formal_three_way_races": 0,
+  "host_workflow_head": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "model_id": "chatgpt-dt-r1",
+  "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "new_forecasts": 0,
+  "official_result_authenticated": false,
+  "producer_run_id": "46307326639",
+  "production_promoted": false,
+  "protected_job_completed_at": "2026-11-30T11:48:45Z",
+  "protected_job_conclusion": "success",
+  "protected_job_id": 141827269342,
+  "protected_job_started_at": "2026-11-30T11:48:24Z",
+  "provider_source_requests": 0,
+  "reader_code_commit": "ce970cbfc678fab6c7e14d17daea0c2b5e1b62d2",
+  "reader_run_id": "46412298651",
+  "receipt_artifact_id": 15374372542,
+  "receipt_sha256": "e3378cf466e365f930b19b53439fa24a1620b274331d13561f0f6b0bf10906a4",
+  "receipt_zip_sha256": "ee7a2e03f934c88770b8b476703e2df9a28a47efa37fc1fdcd7e7fcae486d0ad",
+  "registered_races": 35,
+  "result_snapshot_commit": "37cd9f7e26e5ad0bff2661f8f040490c2bce5e09",
+  "result_snapshot_sha256": "f39450bb8642f3c91f5d7942ab951820d30baf8e891dda47b36dafc7d1d79e27",
+  "result_states": {
+    "held": 0,
+    "malformed": 0,
+    "matched": 5,
+    "missing": 0,
+    "pending": 0,
+    "roster_unverified": 0
+  },
+  "results_checked_at": "2026-11-30T11:40:31.322656+00:00",
+  "roster_snapshot_sha256": "4c31501cf6c46b6acc029fa5bb7ed8757d335a9582256fb54d01b5bf1c483029",
+  "schema": "DT_R1_BLIND_DAY_LINE_HOLD_RESULT_REFERENCE_V1",
+  "scope": "KDREAMS_NETKEIRIN_POST_CUTOFF_CORROBORATION",
+  "selection_policy": "dt-r1-public-ranked-mass-v1",
+  "state": "LINE_HOLD_PUBLIC_RESULTS_SCORED",
+  "state_writes": 0,
+  "trifecta": {
+    "1": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "12": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "2": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "4": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    },
+    "9": {
+      "all_target_rate": 0.0,
+      "hits": 0,
+      "predicted_rate": 0.0
+    }
+  },
+  "workflow_run_id": "46412298651"
+}

@@ -1,0 +1,133 @@
+{
+  "adaptive_total_points": 177,
+  "adaptive_trifecta": {
+    "hits": 4,
+    "rate": 0.11428571428571428,
+    "scored": 35
+  },
+  "by_venue": {
+    "奈良": {
+      "forecast": 12,
+      "scored": 12,
+      "scored_points": 67,
+      "trifecta_first_hits": 1,
+      "trifecta_hits": 3
+    },
+    "小倉": {
+      "forecast": 11,
+      "scored": 11,
+      "scored_points": 53,
+      "trifecta_first_hits": 1,
+      "trifecta_hits": 1
+    },
+    "玉野": {
+      "forecast": 12,
+      "scored": 12,
+      "scored_points": 57,
+      "trifecta_first_hits": 0,
+      "trifecta_hits": 0
+    }
+  },
+  "day_jst": "2026-11-30",
+  "declared_unique_order_fixed": {
+    "exacta": {
+      "1": {
+        "hits": 2,
+        "rate": 0.058823529411764705,
+        "scored": 34
+      },
+      "2": {
+        "hits": 6,
+        "rate": 0.17647058823529413,
+        "scored": 34
+      }
+    },
+    "scored_races": 34,
+    "trifecta": {
+      "1": {
+        "hits": 1,
+        "rate": 0.029411764705882353,
+        "scored": 34
+      },
+      "12": {
+        "hits": 10,
+        "rate": 0.29411764705882354,
+        "scored": 34
+      },
+      "2": {
+        "hits": 2,
+        "rate": 0.058823529411764705,
+        "scored": 34
+      },
+      "4": {
+        "hits": 5,
+        "rate": 0.14705882352941177,
+        "scored": 34
+      },
+      "9": {
+        "hits": 9,
+        "rate": 0.2647058823529412,
+        "scored": 34
+      }
+    }
+  },
+  "evidence_sha256": {
+    "dead_heat": "ebe25001b3efc0f021efb864e4ac16bdd6fee5da76d5289762c32114c70340dc",
+    "full_forecast_coverage": "596af3bc9eb705cf73d3c38d0b05d69fb53251ac7e60b483190055c59ac22dc7",
+    "public_detail": "eeb37d431d2060b9921691b012216c020dd3650c4f028a812cbc5fb782d588f8",
+    "public_score": "9f75095d03f0e36714e82c28fe15281e3727d0e7af0e87da078d0980fabeadd4",
+    "unique_order": "721db2a1406d453135e513d4e79b09de931067ff81f0c17b881963006e53b817"
+  },
+  "first_trifecta": {
+    "hits": 2,
+    "rate": 0.05714285714285714,
+    "scored": 35
+  },
+  "forecast_races": 35,
+  "hit_races": [
+    {
+      "first_pick_correct": true,
+      "forecast_points": 4,
+      "race_number": 2,
+      "venue": "奈良"
+    },
+    {
+      "first_pick_correct": false,
+      "forecast_points": 3,
+      "race_number": 3,
+      "venue": "奈良"
+    },
+    {
+      "first_pick_correct": false,
+      "forecast_points": 7,
+      "race_number": 11,
+      "venue": "奈良"
+    },
+    {
+      "first_pick_correct": true,
+      "forecast_points": 5,
+      "race_number": 10,
+      "venue": "小倉",
+      "winning_forecast_points": 2
+    }
+  ],
+  "hypothetical_public_trifecta": {
+    "agreed_payout_yen": 5350,
+    "gross_return_rate": 0.3022598870056497,
+    "virtual_stake_yen": 17700,
+    "yen_per_forecast_point": 100
+  },
+  "independently_checked_dead_heat_races": 1,
+  "official_result_archive": "4540c16d8c0e34b7c7ca0dd56e573405c8f532a5",
+  "protected_workflow_runs": {
+    "primary": "46413456598",
+    "supplement": "46412298651"
+  },
+  "public_automatic_unique_order_races": 34,
+  "public_result_pin": "37cd9f7e26e5ad0bff2661f8f040490c2bce5e09",
+  "publication_pin": "a7f867f5f459606c5761147109965e031bc83746",
+  "registered_races": 35,
+  "schema": "DT_R1_20261130_PUBLIC_TICKETS_35_RACES_VERIFIED_V1",
+  "target_results_read_before_forecast": 0,
+  "verified_races": 35
+}
