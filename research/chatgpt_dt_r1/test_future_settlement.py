@@ -30,6 +30,42 @@ def forecast(rid):
 
 
 class FutureSettlementTests(unittest.TestCase):
+    def test_fixed_order_profile_scores_only_after_all_twenty_three_paired_originals(self):
+        day = '2026-11-30'
+        races = [f'2026113099{i:02d}' for i in range(1, 36)]
+        selected = races[7:30]
+        meta = {rid: dict(evidence_sha256='same', cutoff_at=day+'T16:00:00+09:00') for rid in races}
+        replayed = {rid: (forecast(rid), forecast(rid), meta[rid]) for rid in selected}
+        prefixes = {rid: dict(joint_best=[1, 2, 3], exacta_first=[1, 3, 2]) for rid in selected}
+        store = SimpleNamespace(day=day, index=dict(originals=deepcopy(meta)), read_cipher=Mock())
+        report = dict(registered_races=35, independently_timed_candidates=23)
+
+        def outcome(_, rid, *args):
+            if rid == selected[0]:
+                return dict(race_id=rid, day=day, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
+            return dict(race_id=rid, day=day, result_status='MISSING_SAVED_RESULT')
+
+        with (patch.object(settle, '_prefetch_result_ciphers') as prefetch,
+              patch.object(settle, '_result_row', side_effect=outcome) as result):
+            held = settle._score_fixed_order_profile(report, dict(list(replayed.items())[:-1]), prefixes, store, b'', lambda: None)
+            self.assertEqual(held['pair_hold'], 'ORDER_PROFILE_REPLAY_INCOMPLETE')
+            self.assertEqual((held['target_result_checks'], held['scoring_runs']), (0, 0))
+            store.index['originals'][selected[0]] = {'changed': True}
+            changed = settle._score_fixed_order_profile(report, replayed, prefixes, store, b'', lambda: None)
+            self.assertEqual(changed['pair_hold'], 'ORDER_PROFILE_RESULT_ORIGINAL_CHANGED')
+            prefetch.assert_not_called()
+            result.assert_not_called()
+            store.index['originals'][selected[0]] = meta[selected[0]]
+            scored = settle._score_fixed_order_profile(report, replayed, prefixes, store, b'', lambda: None)
+        self.assertEqual(list(prefetch.call_args.args[1]), selected)
+        self.assertEqual([call.args[1] for call in result.call_args_list], selected)
+        self.assertEqual(store.read_cipher.call_count, 23)
+        self.assertEqual((scored['registered_races'], scored['both_replayed'], scored['common_official_scorable'],
+                          scored['outside_comparison'], scored['target_result_checks'], scored['scoring_runs']), (35, 23, 1, 12, 23, 1))
+        self.assertEqual((scored['trifecta_prefix_trial']['joint_top_hits'],
+                          scored['trifecta_prefix_trial']['exacta_prefix_rule_hits']), (1, 0))
+        self.assertNotIn(selected[0], json.dumps(scored))
+
     def test_order_profile_diagnosis_requires_the_fixed_day_and_producer(self):
         args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
                 '--diagnose-order-profile']
@@ -38,6 +74,36 @@ class FutureSettlementTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     settle.main([*args, '--day', day, '--order-only-producer', producer])
                 run.assert_not_called()
+
+    def test_fixed_order_profile_settlement_pins_results_separately_from_originals(self):
+        day = '2026-11-30'
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            latest = 'b'*40
+            recovery, pre_result, official = object(), object(), object()
+            aggregate = dict(both_replayed=23, common_official_scorable=4, scoring_runs=1)
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'a'*40)),
+                  patch.object(settle, '_preflight_fixed_profile_runtime', return_value=(recovery, None)) as gate,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value=latest),
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore', side_effect=[pre_result, official]) as store,
+                  patch.object(settle, '_diagnose_order_profile', return_value=aggregate) as replay):
+                result = settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                    day=day, archived_day=True, order_only_producer='46303930955', settle_order_profile=True)
+            gate.assert_called_once_with(repo, day, 'a'*40, order_profile=True)
+            self.assertEqual(lineage.call_args.args[1], settle.ORDER_PROFILE_ARCHIVE)
+            self.assertEqual([call.kwargs['index_commit'] for call in store.call_args_list],
+                             [settle.ORDER_PROFILE_ARCHIVE, latest])
+            self.assertIs(replay.call_args.args[1], pre_result)
+            self.assertIs(replay.call_args.kwargs['result_store'], official)
+            self.assertIs(replay.call_args.kwargs['recovery'], recovery)
+            self.assertEqual(result['state'], 'DT_ORDER_PROFILE_RESULTS_SCORED')
+            self.assertEqual((result['forecast_archive_commit'], result['result_archive_commit']),
+                             (settle.ORDER_PROFILE_ARCHIVE, latest))
+            self.assertEqual(result['scoring_runs'], 1)
 
     def test_order_profile_diagnosis_holds_nonmatching_host_before_archive_fetch(self):
         with (patch.dict(os.environ, {'GITHUB_RUN_ID': '101'}), patch.object(settle.sys, 'version_info', (3, 12, 16)),
