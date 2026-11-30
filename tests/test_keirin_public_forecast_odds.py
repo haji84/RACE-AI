@@ -33,6 +33,17 @@ def page():
 
 
 class PublicForecastOddsTests(unittest.TestCase):
+    def test_known_learned_models_add_only_their_public_ticket_identifiers(self):
+        from race_ai import keirin_public_forecasts as public
+        from scripts import keirin_publish_forecast_odds as publisher
+
+        self.assertIsNotNone(public.PATH.fullmatch(f'gorione/{DAY}.json'))
+        state = dict(forecasts=None, references=None, research=None, updates=None)
+        state['gorione'] = dict(races=[dict(race_id=RID, tickets=[[1, 3, 4]],
+                                          dt_r1=dict(tickets=[[4, 7, 1]]))])
+        state['dt-r1'] = dict(races=[dict(race_id=RID, tickets=[[6, 3, 4]])])
+        self.assertEqual(publisher._displayed_tickets(state), {RID: {'1-3-4', '4-7-1', '6-3-4'}})
+
     def test_five_car_trifecta_quotes_are_timed_and_bound_to_an_ordinary_racecard(self):
         from race_ai import keirin_public_forecast_odds as odds
 

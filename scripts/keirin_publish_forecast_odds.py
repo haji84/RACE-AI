@@ -20,6 +20,10 @@ from race_ai.keirin_official_public_source import reparse_day_schedule
 
 HANDOFF_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_ODDS_HANDOFF_V1'
 HANDOFF_FILE = 'admitted-cards.json'
+MODEL_LANES = {
+    'dt-r1': ('RACE_AI_KEIRIN_PUBLIC_DT_R1_V1', 'chatgpt-dt-r1'),
+    'gorione': ('RACE_AI_KEIRIN_PUBLIC_GORIONE_V1', 'gorione'),
+}
 
 
 def _displayed_tickets(state):
@@ -35,7 +39,36 @@ def _displayed_tickets(state):
                 else:
                     tickets = arm or []
                 keys.update('-'.join(map(str,ticket)) for ticket in tickets)
+    for lane in MODEL_LANES:
+        for row in (state.get(lane) or {}).get('races', []):
+            keys = displayed.setdefault(row['race_id'], set())
+            for model in (row, row.get('dt_r1') or {}):
+                keys.update('-'.join(map(str, ticket)) for ticket in model.get('tickets', ()))
     return displayed
+
+
+def _read_model_lanes(store, head, day):
+    """Accept only ticket identifiers and registered starters from the public model projections."""
+    models = {}
+    for lane, (schema, model_id) in MODEL_LANES.items():
+        raw = store.read_previous(head, f'{lane}/{day}.json')
+        if raw is None:
+            continue
+        doc = public._json(raw)
+        rows = doc['races']
+        public.need(doc['schema'] == schema and doc['model_id'] == model_id and doc['day'] == day and
+                    type(rows) is list and 0 < len(rows) <= odds.nationwide.MAX_RACES, 'ODDS_MODEL_PACKET')
+        odds.nationwide._ids([row['race_id'] for row in rows], day)
+        for row in rows:
+            cars = row['starter_cars']
+            public.need(_starter_cars(cars), 'ODDS_MODEL_STARTERS')
+            for model in (row, row.get('dt_r1') or {}):
+                tickets = model.get('tickets', [])
+                public.need(type(tickets) is list and len(tickets) <= 12 and all(type(ticket) is list and
+                            len(ticket) == len(set(ticket)) == 3 and set(ticket) <= set(cars) for ticket in tickets),
+                            'ODDS_MODEL_TICKETS')
+        models[lane] = doc
+    return models
 
 
 def _starter_cars(cars):
@@ -131,8 +164,8 @@ def prepare_handoff(target, state, *, now):
     public.need(state['forecasts']['day'] == day, 'ODDS_HANDOFF_DAY_MISMATCH')
     registry = {row['race_id'] for row in state['forecasts']['races']}
     rosters = {}
-    for lane in ('research','updates'):
-        for row in (state[lane] or {}).get('races', []):
+    for lane in ('research', 'updates', *MODEL_LANES):
+        for row in (state.get(lane) or {}).get('races', []):
             rosters.setdefault(row['race_id'], []).append(row['starter_cars'])
     cards, issues = {}, Counter()
     for row in payload['races']:
@@ -202,6 +235,7 @@ def main(argv=None):
         day = schedule['day_jst']
     store = public.PublicForecastGit(args.repo)
     head,state = updates.day_state(store,day)
+    state.update(_read_model_lanes(store, head, day))
     now = datetime.now(timezone.utc)
     body,summary = (prepare_handoff(args.handoff,state,now=now) if args.handoff is not None else
                     prepare(schedule,args.capture_dir,state,now=now))

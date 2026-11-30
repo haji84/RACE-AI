@@ -63,6 +63,36 @@ class GorioneProjectionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'GORIONE_COMMON_FEATURES'):
             gorione.checked_arms({rid: baseline}, {rid: dict(candidate, feature_input_sha256='4' * 64)})
 
+    def test_shortlist_caps_follow_only_timely_anchor_odds(self):
+        f, b = self.pair()
+        # Uniform seven-rider law keeps the probability mass below the coverage target at twelve picks.
+        cars = list(range(1, 8))
+        f = dict(f, trifectas=[dict(cars=list(x), probability=1/210) for x in permutations(cars, 3)],
+                 exactas=[dict(cars=list(x), probability=1/42) for x in permutations(cars, 2)])
+        b = dict(f, model_sha256=DT_SHA, prediction_at=f['inputs_as_of'])
+        selected = '2026-12-01T11:02:00+09:00'
+        for multiple, observed, cap in [(None, selected, 8), (10, selected, 2), (20, selected, 4),
+                                        (99.9, selected, 8), (100, selected, 12),
+                                        (100, '2026-12-01T11:03:00+09:00', 8)]:
+            with self.subTest(multiple=multiple, observed=observed):
+                book = None if multiple is None else dict(published_at=observed, races=[dict(
+                    race_id=f['race_id'], source_at='2026-12-01T11:00:00+09:00', observed_at=observed,
+                    quotes={'1-2-3': multiple})])
+                row = gorione.market_pair(f, b, selected, book)
+                self.assertEqual(len(row['tickets']), cap)
+                self.assertEqual(len(row['dt_r1']['tickets']), cap)
+                self.assertEqual(row['odds'] is not None, multiple is not None and observed == selected)
+                gorione.project_day(f['day'], 'a' * 40, selected, [row], policy=gorione.ODDS_POLICY)
+
+    def test_compares_actual_selected_tickets_separately_from_the_fixed_ranks(self):
+        f, b = self.pair()
+        offer = gorione.market_pair(f, b, '2026-12-01T11:02:00+09:00', None)
+        offer['tickets'] = [[2, 1, 3]]
+        outcome = dict(race_id=offer['race_id'], result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
+        scored = live._score_offered([offer], [outcome])
+        self.assertEqual(scored['gorione']['trifecta'], dict(scored=1, hits=0, quoted=0))
+        self.assertEqual(scored['frozen_dt_r1']['trifecta'], dict(scored=1, hits=1, quoted=0))
+
     def test_publication_appends_only_to_separate_lane_while_open(self):
         forecast, control = self.pair()
         forecasts = {forecast['race_id']: forecast}

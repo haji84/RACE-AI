@@ -86,6 +86,18 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
     return true;
   }
 
+  function validMarketTickets(tickets, market, saved) {
+    if (market == null) return validTickets(tickets);
+    if (!validTickets(tickets, 12) || ![market.source_at, market.observed_at, market.published_at].every(validClock)) return false;
+    const [source, observed, published, selected] = [market.source_at, market.observed_at, market.published_at, saved].map(Date.parse);
+    const keys = tickets.map(row => row.join("-")), anchor = market.quotes?.[keys[0]];
+    if (!(source <= observed && observed <= published && published <= selected && selected - source <= 300000 &&
+        Number.isFinite(anchor) && anchor >= 1 && anchor < 9999.9)) return false;
+    const cap = anchor <= 10 ? 2 : anchor <= 20 ? 4 : anchor >= 100 ? 12 : 8;
+    return tickets.length <= cap && Object.entries(market.quotes).every(([ticket, value]) =>
+      keys.includes(ticket) && Number.isFinite(value) && value >= 1 && value < 9999.9);
+  }
+
   function validSnapshot(snapshot, day) {
     if (!validPacket(snapshot, day, "RACE_AI_KEIRIN_PUBLIC_FORECASTS_V1")) return false;
     const seen = new Set(), datePrefix = day.replaceAll("-", "");
@@ -96,7 +108,7 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
       return row.status === "saved" && validClock(row.saved_at) && row.cutoff_at !== null &&
         Date.parse(row.saved_at) < Date.parse(row.cutoff_at) &&
         Date.parse(row.saved_at) <= Date.parse(snapshot.published_at) &&
-        validTickets(row.a) && validTickets(row.b);
+        validMarketTickets(row.a, row.market?.a, row.saved_at) && validMarketTickets(row.b, row.market?.b, row.saved_at);
     });
   }
 

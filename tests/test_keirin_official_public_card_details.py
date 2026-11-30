@@ -90,6 +90,26 @@ class OfficialPublicCardDetailsTests(unittest.TestCase):
                 body = self.api().project(doc, shortlist, published_at=NOW)
                 self.assertEqual(body['races'], [])
 
+    def test_official_ab_cap_uses_ratified_preseal_price_and_retains_the_chosen_set(self):
+        doc = five_starter_day()
+        original = doc['races'][0]['original']
+        saved = model.when(original['baseline_sealed_at'])
+        posted = saved + timedelta(seconds=1)
+        doc['observed_at'] = saved.isoformat()
+        start = (saved - timedelta(minutes=1)).isoformat()
+        tickets = original['baseline']['A']['ranked_tickets']
+        anchor = '-'.join(map(str, tickets[0]))
+        snapshot = {'published_at': start, 'races': [{'race_id': RACE, 'source_at': start,
+                    'observed_at': start, 'quotes': {anchor: 100}}]}
+        before = public.project(doc, published_at=posted, odds_book=snapshot)
+        row = before['races'][0]
+        self.assertEqual(row['a'], tickets[:12])
+        self.assertEqual(row['market']['a']['quotes'], {anchor: 100})
+        self.assertEqual(self.api().project(doc, before, published_at=posted)['races'][0]['a']['tickets'], tickets[:12])
+        snapshot['published_at'] = (saved + timedelta(seconds=1)).isoformat()
+        self.assertEqual(len(public.project(doc, published_at=posted, odds_book=snapshot)['races'][0]['a']), 8)
+        self.assertEqual(public.project(doc, published_at=posted, odds_book=snapshot, retained=before)['races'][0], row)
+
     def test_publish_replaces_only_matched_rows_and_preserves_research(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

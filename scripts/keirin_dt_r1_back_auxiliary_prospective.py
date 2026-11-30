@@ -114,7 +114,7 @@ def freeze(current, *, repo, model_repo, private, public, destination, client, m
 
 
 def _restore_trial(client, producer_run, private, models_api, now, *, scope=None,
-                   saved_state='BACK_AUXILIARY_PROSPECTIVE_CIPHER_SAVED'):
+                   saved_state='BACK_AUXILIARY_PROSPECTIVE_CIPHER_SAVED', optional_fields=()):
     scope = _scope(models_api.MODEL_SHA256) if scope is None else scope
     cohort = {key: scope[key] for key in _COHORT_FIELDS}
     bundle = client.read_run_bundle(producer_run, policy=blind._RESCORE_POLICY)
@@ -146,9 +146,10 @@ def _restore_trial(client, producer_run, private, models_api, now, *, scope=None
           envelope['day_jst'] == cohort['day_jst'] and envelope['observed_at'] == frozen_at, 'PRODUCER_CIPHER')
     private_doc = codec.decrypt_evidence(raw, private)
     base_pins = {key: report[key] for key in _BASE_FIELDS}
+    extra = {key: private_doc[key] for key in optional_fields if key in private_doc}
     _need(digest(private_doc) == checked_sha(report['packet_sha256']) and
           private_doc == dict(scope, **base_pins, forecasts_frozen_at=frozen_at,
-            arms=private_doc['arms'], safe_report=cohort), 'PRIVATE_PACKET')
+            arms=private_doc['arms'], safe_report=cohort, **extra), 'PRIVATE_PACKET')
     return private_doc, dict(report, server_witness_at=witnessed.isoformat(), producer_job_id=readback['job_id'],
                              producer_started_at=readback['started_at'].isoformat())
 

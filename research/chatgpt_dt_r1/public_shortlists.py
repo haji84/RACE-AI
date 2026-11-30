@@ -34,7 +34,7 @@ def _public_clock(value):
     return clock(value)
 
 
-def _row(row, day, published):
+def _row(row, day, published, *, market_policy=False):
     _need(type(row) is dict and set(row) == RACE_FIELDS, 'ROW')
     rid = row['race_id']
     _need(type(rid) is str and re.fullmatch(day.replace('-', '') + r'\d\d(?:0[1-9]|1[0-2])', rid),
@@ -50,6 +50,8 @@ def _row(row, day, published):
     _need(len(set(ordered)) == len(ordered) and all(set(ticket) <= set(cars) for ticket in ordered), 'TICKETS')
     reason = row['reason']
     _need(type(reason) is str and reason in REASONS, 'REASON')
+    if market_policy:
+        return
     if reason == 'ODDS_CAP':
         _need(len(tickets) in (2, 4, 9), 'ODDS_CAP')
     elif reason == 'MAX_POINTS':
