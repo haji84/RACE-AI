@@ -32,7 +32,7 @@ on:
       - 'scripts/keirin_dt_r1_note_settle.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
       - 'research/chatgpt_dt_r1/contest_site_shadow.py'
-      - 'research/chatgpt_dt_r1/test_contest_site_shadow.py'
+      - 'tests/test_keirin_dt_r1_contest_site_shadow.py'
       - 'tests/test_keirin_dt_r1_note_contest.py'
       - 'scripts/keirin_dt_r1_note_forecast.py'
       - 'scripts/keirin_dt_r1_site_official_history.py'
@@ -132,7 +132,7 @@ on:
       - 'scripts/keirin_dt_r1_note_settle.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
       - 'research/chatgpt_dt_r1/contest_site_shadow.py'
-      - 'research/chatgpt_dt_r1/test_contest_site_shadow.py'
+      - 'tests/test_keirin_dt_r1_contest_site_shadow.py'
       - 'tests/test_keirin_dt_r1_note_contest.py'
       - 'scripts/keirin_dt_r1_note_forecast.py'
       - 'scripts/keirin_dt_r1_site_official_history.py'
@@ -366,7 +366,7 @@ jobs:
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m unittest -v \
             tests.test_keirin_dt_r1_note_settle tests.test_keirin_github_evidence_client \
             tests.test_keirin_dt_r1_site_official_history tests.test_keirin_dt_r1_note_contest \
-            research.chatgpt_dt_r1.test_contest_site_shadow
+            tests.test_keirin_dt_r1_contest_site_shadow
           node --test tests/keirin_note_*.test.cjs
           node --test tests/keirin_joint*.test.cjs
           node --test tests/keirin_rider_history.test.cjs
