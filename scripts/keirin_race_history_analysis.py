@@ -219,6 +219,12 @@ def _checked_positions(account, review, active, known):
                     or not {row['car'], row[peer]} <= bound.keys()
                     or row['phase'] is not None and row['phase'] not in _PHASE_ORDER):
                 raise ValueError('MOVEMENT_EPISODE_UNBOUND')
+            if key == 'contacts' and 'line_at_event' in row:
+                line = row['line_at_event']
+                if (not isinstance(line, list) or len(line) not in (2, 3)
+                        or any(type(car) is not int or car not in bound for car in line)
+                        or len(set(line)) != len(line) or line[-2:] != [row['target'], row['car']]):
+                    raise ValueError('MOVEMENT_CONTACT_LINE_UNBOUND')
     return positions
 
 
@@ -256,14 +262,23 @@ class RiderMovementHistory:
 
     def _contacts(self, events, identities, slots, counts):
         observed = defaultdict(set)
+        event_lines = defaultdict(set)
         for row in events:
-            observed[row['car'], row['target'], row['phase']].add(row['outcome'])
-        for (car, target, phase), outcomes in sorted(observed.items(), key=lambda item: repr(item[0])):
-            if len(outcomes) != 1:
+            key = row['car'], row['target'], row['phase']
+            observed[key].add(row['outcome'])
+            if 'line_at_event' in row:
+                event_lines[key].add(tuple(row['line_at_event']))
+        for key, outcomes in sorted(observed.items(), key=lambda item: repr(item[0])):
+            car, target, phase = key
+            witnessed = event_lines.get(key, ())
+            if len(outcomes) != 1 or len(witnessed) > 1:
                 counts['held_following_conflicts'] += 1
                 continue
             result, = outcomes
             _, role, predecessor = slots.get(car, (None, None, None))
+            if witnessed:
+                line, = witnessed
+                role, predecessor = len(line) - 1, line[-2]
             rider, leader = identities.get(car), identities.get(target)
             if (role not in (1, 2) or predecessor != target or not rider or not leader
                     or result not in ('held', 'lost')):
@@ -273,6 +288,7 @@ class RiderMovementHistory:
             self._record(rider, ('follow_role', role), value)
             self._record(rider, ('follow_predecessor', role, leader), value)
             counts[f'following_role_{role + 1}_{result}'] += 1
+            counts['following_with_observed_line'] += bool(witnessed)
             if phase is not None:
                 self._record(rider, (f'follow_{result}_phase', role), _PHASE_ORDER[phase])
                 counts[f'following_phase_{phase}'] += 1

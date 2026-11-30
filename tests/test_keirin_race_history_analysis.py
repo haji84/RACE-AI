@@ -144,3 +144,22 @@ class RaceHistoryAnalysisTest(unittest.TestCase):
             self.assertEqual(counts[f'riders_at_{phase}'], 5)
         self.assertEqual(counts['held_following_conflicts'], 1)
         self.assertEqual(counts['following_role_2_held'] + counts['following_role_2_lost'], 0)
+
+    def test_reported_third_wheel_break_uses_bound_line_at_the_event(self):
+        from scripts.keirin_race_history_analysis import MOVEMENT_FEATURES, RiderMovementHistory
+
+        registrations = {car: f'{car:06d}' for car in self.names}
+        account = analyze_race(dict(self.card, lines_known=False), self.result, self.names,
+                               registered=registrations)
+        review = dict(race_id=self.card['race_id'], day=self.card['day'],
+                      registrations={str(car): registrations[car] for car in (5, 1, 3)},
+                      positions={}, responses=[],
+                      contacts=[dict(car=3, target=1, outcome='lost', phase=None, line_at_event=[5, 1, 3])])
+        history = RiderMovementHistory()
+        history.update_day(self.card['day'], [(account, registrations, review)])
+        forecast = dict(self.card, day='2024-01-02', line_groups=[[5, 1, 3], [2, 4]],
+                        riders=[dict(car=n, line_relationship_identity=reg) for n, reg in registrations.items()])
+        profiles = history.features(forecast)
+        self.assertLess(profiles[2][MOVEMENT_FEATURES.index('motion_follow_predecessor')], 0)
+        self.assertEqual(history.counts['2024']['following_role_3_lost'], 1)
+        self.assertEqual(history.counts['2024']['following_with_observed_line'], 1)
