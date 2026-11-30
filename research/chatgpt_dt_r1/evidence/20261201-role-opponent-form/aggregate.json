@@ -1,0 +1,528 @@
+{
+  "code_commit": "3a0700bd82777f4a9e163ab4a60f4f3f2e53e897",
+  "evaluation": {
+    "advance": false,
+    "arms": {
+      "fixed_106": {
+        "hits": {
+          "ex1": 522,
+          "ex2": 843,
+          "tri1": 268,
+          "tri12": 1094,
+          "tri2": 433,
+          "tri4": 637,
+          "tri9": 957
+        },
+        "proper": {
+          "ex_brier": 0.8825545800022141,
+          "ex_log_loss": 2.8027958622728706,
+          "tri_brier": 0.960187916610838,
+          "tri_log_loss": 4.201533991606498
+        }
+      },
+      "frozen_462": {
+        "hits": {
+          "ex1": 530,
+          "ex2": 844,
+          "tri1": 260,
+          "tri12": 1080,
+          "tri2": 407,
+          "tri4": 619,
+          "tri9": 931
+        },
+        "proper": {
+          "ex_brier": 0.883748923386949,
+          "ex_log_loss": 2.802394841244374,
+          "tri_brier": 0.9624323210924947,
+          "tri_log_loss": 4.230997975986349
+        }
+      },
+      "role_free_adjusted": {
+        "hits": {
+          "ex1": 522,
+          "ex2": 844,
+          "tri1": 268,
+          "tri12": 1095,
+          "tri2": 433,
+          "tri4": 637,
+          "tri9": 957
+        },
+        "proper": {
+          "ex_brier": 0.8825498435782356,
+          "ex_log_loss": 2.8027011195525096,
+          "tri_brier": 0.9601867346601025,
+          "tri_log_loss": 4.201439248886137
+        }
+      },
+      "same_role_adjusted": {
+        "hits": {
+          "ex1": 522,
+          "ex2": 844,
+          "tri1": 268,
+          "tri12": 1095,
+          "tri2": 433,
+          "tri4": 637,
+          "tri9": 957
+        },
+        "proper": {
+          "ex_brier": 0.8825497457980896,
+          "ex_log_loss": 2.8026996136597955,
+          "tri_brier": 0.9601867246849348,
+          "tri_log_loss": 4.201437742993423
+        }
+      },
+      "same_role_raw": {
+        "hits": {
+          "ex1": 522,
+          "ex2": 844,
+          "tri1": 268,
+          "tri12": 1095,
+          "tri2": 433,
+          "tri4": 637,
+          "tri9": 957
+        },
+        "proper": {
+          "ex_brier": 0.88254896135506,
+          "ex_log_loss": 2.802700375628612,
+          "tri_brier": 0.9601865815385503,
+          "tri_log_loss": 4.20143850496224
+        }
+      }
+    },
+    "coverage": {
+      "common": 2292,
+      "free_rider_rows": 11068,
+      "free_supported_races": 2008,
+      "input_held": 0,
+      "registered": 2312,
+      "result_held": 20,
+      "rider_rows": 16296,
+      "role_available_rider_rows": 14616,
+      "role_unavailable_races": 241,
+      "same_role_leader": 3424,
+      "same_role_rear": 951,
+      "same_role_rider_rows": 7754,
+      "same_role_second": 2807,
+      "same_role_solo": 572,
+      "same_role_supported_races": 1915
+    },
+    "gates": {
+      "exacta_one": false,
+      "proper": true,
+      "trifecta_one": false
+    },
+    "max_third_given_first_two_shift": 2.220446049250313e-16,
+    "paired": {
+      "fixed_106": {
+        "ex1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "ex2": {
+          "ci95": [
+            0.0,
+            0.0013215859030837004
+          ],
+          "delta": 0.0004363001745200698
+        },
+        "ex_brier": {
+          "ci95": [
+            -1.970591314125792e-05,
+            1.0348029872920128e-05
+          ],
+          "delta": -4.834204124312472e-06
+        },
+        "ex_log_loss": {
+          "ci95": [
+            -0.00018458453361183254,
+            -1.4185840388330374e-05
+          ],
+          "delta": -9.624861307540464e-05
+        },
+        "tri1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri12": {
+          "ci95": [
+            0.0,
+            0.0013215859030837004
+          ],
+          "delta": 0.0004363001745200698
+        },
+        "tri2": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri4": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri9": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri_brier": {
+          "ci95": [
+            -5.956534517524226e-06,
+            3.8030762632206674e-06
+          ],
+          "delta": -1.191925903217737e-06
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -0.00018458453361228856,
+            -1.4185840388087818e-05
+          ],
+          "delta": -9.624861307564024e-05
+        }
+      },
+      "frozen_462": {
+        "ex1": {
+          "ci95": [
+            -0.014738876010629275,
+            0.00791794512296077
+          ],
+          "delta": -0.0034904013961605585
+        },
+        "ex2": {
+          "ci95": [
+            -0.00798041759004746,
+            0.008147721735224192
+          ],
+          "delta": 0.0
+        },
+        "ex_brier": {
+          "ci95": [
+            -0.0031934282025695426,
+            0.0008180126928571661
+          ],
+          "delta": -0.0011991775888594537
+        },
+        "ex_log_loss": {
+          "ci95": [
+            -0.012813271366070907,
+            0.013406319418077399
+          ],
+          "delta": 0.000304772415420978
+        },
+        "tri1": {
+          "ci95": [
+            -0.00865184853597787,
+            0.016021897289077058
+          ],
+          "delta": 0.0034904013961605585
+        },
+        "tri12": {
+          "ci95": [
+            -0.005632704451201823,
+            0.018331250741444594
+          ],
+          "delta": 0.006544502617801047
+        },
+        "tri2": {
+          "ci95": [
+            0.003428841388872447,
+            0.020247657143204645
+          ],
+          "delta": 0.011343804537521814
+        },
+        "tri4": {
+          "ci95": [
+            -0.0030192652433203558,
+            0.0188203007775393
+          ],
+          "delta": 0.007853403141361256
+        },
+        "tri9": {
+          "ci95": [
+            -0.0008514988791616817,
+            0.023124876106297876
+          ],
+          "delta": 0.011343804537521814
+        },
+        "tri_brier": {
+          "ci95": [
+            -0.0037153605645041652,
+            -0.000795361422052981
+          ],
+          "delta": -0.002245596407559608
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -0.0508677526463451,
+            -0.00835984970252999
+          ],
+          "delta": -0.029560232992925862
+        }
+      },
+      "role_free_adjusted": {
+        "ex1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "ex2": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "ex_brier": {
+          "ci95": [
+            -4.4492360970004605e-07,
+            2.702334595036744e-07
+          ],
+          "delta": -9.77801457006567e-08
+        },
+        "ex_log_loss": {
+          "ci95": [
+            -3.7122758613942913e-06,
+            6.190959236161453e-07
+          ],
+          "delta": -1.505892714391315e-06
+        },
+        "tri1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri12": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri2": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri4": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri9": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri_brier": {
+          "ci95": [
+            -1.4529508546893723e-07,
+            1.2898461901841212e-07
+          ],
+          "delta": -9.975167523094152e-09
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -3.712275861779699e-06,
+            6.190959231031185e-07
+          ],
+          "delta": -1.5058927147633267e-06
+        }
+      },
+      "same_role_raw": {
+        "ex1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "ex2": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "ex_brier": {
+          "ci95": [
+            -3.4444360062546275e-07,
+            2.026121342815494e-06
+          ],
+          "delta": 7.844430298738289e-07
+        },
+        "ex_log_loss": {
+          "ci95": [
+            -7.2016359215940614e-06,
+            5.551915609049098e-06
+          ],
+          "delta": -7.619688170243606e-07
+        },
+        "tri1": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri12": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri2": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri4": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri9": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "delta": 0.0
+        },
+        "tri_brier": {
+          "ci95": [
+            -1.761606938378046e-07,
+            5.091707061183756e-07
+          ],
+          "delta": 1.4314638472977465e-07
+        },
+        "tri_log_loss": {
+          "ci95": [
+            -7.201635921600063e-06,
+            5.551915609044641e-06
+          ],
+          "delta": -7.61968817098763e-07
+        }
+      }
+    }
+  },
+  "evaluation_dataset": {
+    "dataset_sha256": "8a35664a1fea11f40537ed1197ba098d49474c16731b3e286f60aa7c2bb91ef1",
+    "query_rows": {
+      "entries": 20152,
+      "line_predictions": 20147,
+      "races": 2839,
+      "results": 20152
+    }
+  },
+  "evaluation_history": {
+    "complete_normal_prior_races_with_published_order": 2269,
+    "distinct_prior_races": 2765,
+    "prior_pair_comparisons": 96964,
+    "prior_races_with_missing_opponent_points": 78,
+    "prior_races_without_published_order": 300,
+    "prior_riders_missing_points": 216
+  },
+  "evaluation_period": [
+    "2026-05-01",
+    "2026-05-31"
+  ],
+  "evaluation_query": [
+    "2026-04-24",
+    "2026-05-31"
+  ],
+  "evaluation_seconds": 18.181009,
+  "fit_dataset": {
+    "dataset_sha256": "2d6b4904e1d686e88ff5ab2254b92af7234fb0d6220cf44a64e01c4855a33d37",
+    "query_rows": {
+      "entries": 36551,
+      "line_predictions": 36541,
+      "races": 5140,
+      "results": 36474
+    }
+  },
+  "fit_seconds": 10.19602,
+  "frozen_at": "2026-11-30T20:44:05.571874+00:00",
+  "frozen_fit_sha256": "332c5b8be64177ba8eddeabeee4af69a853277582fd1aa6b535b4dc5b6aedefb",
+  "independent_future_races": 0,
+  "official_registration_and_precutoff_verified": false,
+  "production_promoted": false,
+  "schema": "DT_R1_ROLE_OPPONENT_DEVELOPMENT_V1",
+  "scope": "REUSED_DEVELOPMENT_ARCHIVE",
+  "study": {
+    "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "coefficient_bounds": [
+      -2.0,
+      2.0
+    ],
+    "fixed_106_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+    "free_prior_starts": 3,
+    "frozen_462_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "history_jst_days": 7,
+    "model_id": "chatgpt-dt-r1",
+    "points_scale": 10.0,
+    "preregistration": 7287746920,
+    "ridge": 0.05,
+    "role_prior_starts": 8,
+    "schema": "DT_R1_ROLE_OPPONENT_FIT_V1",
+    "source_commit": "2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2",
+    "training_period": [
+      "2026-03-01",
+      "2026-04-30"
+    ],
+    "training_query": [
+      "2026-02-22",
+      "2026-04-30"
+    ]
+  },
+  "training": {
+    "common": 4565,
+    "free_rider_rows": 23094,
+    "free_supported_races": 4107,
+    "input_held": 0,
+    "registered": 4615,
+    "result_held": 50,
+    "rider_rows": 32469,
+    "role_available_rider_rows": 29489,
+    "role_unavailable_races": 430,
+    "same_role_leader": 7306,
+    "same_role_rear": 2102,
+    "same_role_rider_rows": 16402,
+    "same_role_second": 5958,
+    "same_role_solo": 1036,
+    "same_role_supported_races": 3924
+  },
+  "training_history": {
+    "complete_normal_prior_races_with_published_order": 4212,
+    "distinct_prior_races": 5069,
+    "prior_pair_comparisons": 183914,
+    "prior_races_with_missing_opponent_points": 91,
+    "prior_races_without_published_order": 463,
+    "prior_riders_missing_points": 91
+  }
+}
