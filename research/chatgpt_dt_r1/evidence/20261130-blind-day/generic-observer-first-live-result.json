@@ -11,6 +11,13 @@
   },
   "checked_at": "2026-11-30T12:23:54.357418+09:00",
   "day_jst": "2026-11-30",
+  "encrypted_owner_display": {
+    "archive_to_display_seconds": 235.243586,
+    "index_commit": "fcbf0887e38eeb131d42cc4a1f11de909b82dd47",
+    "index_sha256": "daaaeb37042369d5c7c90d00dc5b1bb1299f98d7158b9fd4cd98612c9cb26f07",
+    "result_entry_created_at": "2026-11-30T03:21:46.591332+00:00",
+    "result_rows_with_matching_slot": 1
+  },
   "new": {
     "code_commit": "6e32820c20a3b23afcc577efc0ff9eafad5c8fec",
     "conclusion_at_readback": "",
@@ -30,5 +37,21 @@
   "registry_count": 35,
   "schema": "DT_R1_OFFICIAL_GENERIC_OBSERVER_LIVE_RESULT_V1",
   "scope": "FIRST_CURRENT_OFFICIAL_RESULT_AFTER_ORDER_CHANGE",
-  "scoped_slots": false
+  "scoped_slots": false,
+  "terminal": {
+    "finish_lease_archive_commit": "4c0d5c78fa1c501aec3a5853242bc7bdaabed037",
+    "observe_job_finished": "2026-11-30T03:31:42Z",
+    "original_publication_acks": 2,
+    "provider_denied": false,
+    "provider_requests": 29,
+    "publication_acks": 9,
+    "published_originals": 0,
+    "published_races": 1,
+    "source_lease_finish_failed": false,
+    "source_unavailable": false,
+    "state": "RESULT_OBSERVER_WINDOW_ENDED",
+    "summary_sha256": "7a51f359cc48395e6bdcaffcbd00e57b5ae92d53f310ada2ea6f6e371b50115f",
+    "ticks": 1,
+    "workflow_conclusion": "cancelled"
+  }
 }
