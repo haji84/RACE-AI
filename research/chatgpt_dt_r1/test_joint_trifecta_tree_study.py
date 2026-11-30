@@ -1,11 +1,14 @@
+from datetime import datetime, timezone
 from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from .features import FEATURE_NAMES
+from . import joint_trifecta_tree_study as study
 from .history_mix_study import exacta_marginal
 from .data import load_archives
 from .joint_trifecta_tree_study import _development_archive, joint_design, joint_law
@@ -46,6 +49,25 @@ class JointTrifectaTests(unittest.TestCase):
                                                        features=x[reverse]))
         self.assertEqual(tickets, same_tickets)
         np.testing.assert_array_equal(matrix, same_matrix)
+
+    def test_one_archived_day_reaches_both_frozen_controls(self):
+        class FlatTree:
+            def predict(self, matrix, **kwargs):
+                return np.zeros(len(matrix))
+
+        repo = Path(__file__).resolve().parents[2]
+        frozen, venues = study.frozen_source.load_frozen(repo)
+        order = study.order_only_future_candidate.load_frozen(repo)
+        at = datetime(2026, 11, 30, 18, 26, 20, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'development.db'
+            pins = archive(path, [{'day': '20260601', 'n': 7}])
+            rows, _ = _development_archive(path, expected=pins)
+            with patch.dict(study.EXPECTED_COMMON, june=1):
+                result = study._evaluate(rows, 'june', FlatTree(), 1., frozen, order, venues, at)
+        self.assertEqual(result['coverage']['common'], 1)
+        self.assertEqual(set(result['metrics']), set(study.PEERS))
+        self.assertTrue(all(row['hits']['tri1'] in (0, 1) for row in result['metrics'].values()))
 
     def test_full_support_normalized_with_prefix_marginal_and_invalid_input_held(self):
         tickets = tuple(permutations([1, 2, 3, 4], 3))

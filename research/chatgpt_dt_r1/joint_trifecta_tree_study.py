@@ -213,9 +213,10 @@ def _favorite(probabilities):
 def _evaluate(records, period, fitted, temperature, frozen, ordered, venues, at):
     days, coverage = {}, Counter()
     prefix_hits = 0
+    as_of = at.isoformat()
     for day, rows, masked, cards, history in _days(records, period):
         predictions = _predict_day(cards, fitted)
-        frozen_cards = _features([masked[i] for i in predictions], history, frozen, venues, at)
+        frozen_cards = _features([masked[i] for i in predictions], history, frozen, venues, as_of)
         laws = {i: (_control_law(frozen, wide), _control_law(ordered, cards[i]), joint_law(*item, temperature))
                 for (i, item), wide in zip(predictions.items(), frozen_cards, strict=True)}
         coverage.update(registered=len(rows), three_way_input_ready=len(laws))
