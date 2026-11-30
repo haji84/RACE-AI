@@ -23,7 +23,8 @@ RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
 PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
                   r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
-                  r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json)')
+                  r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json|'
+                  r'dt-r1-note-origins/20[0-9]{2}-[0-9]{2}-[0-9]{2}/20[0-9]{8}(?:0[1-9]|1[0-2])\.sealed\.json)')
 LIMIT = offers.STANDARD_CAP
 MAX_BYTES = 512 * 1024
 

@@ -7,9 +7,11 @@ import re
 from unicodedata import normalize
 from urllib.parse import urlsplit
 
+from .keirin_dossier_conditions import round_stage
 from .keirin_nationwide_auto_generator import VENUE, generate_evidence_analysis
 from .keirin_public_two_source_normalizer import (
-    PublicPageNormalizeError, _float, _mark, _selected_net_link, _style, _url_role, need,
+    PublicPageNormalizeError, _count, _float, _kdreams_header_cutoff, _mark,
+    _selected_net_link, _style, _url_role, need,
 )
 
 
@@ -74,7 +76,33 @@ def _competition(content):
     need(False, 'KDREAMS_SELECTED_CLASS_REQUIRED')
 
 
-def _kdreams_riders(content):
+def _kdreams_entry_statistics(cells, headings):
+    """Read only named pre-race statistics from the selected entrant row."""
+    first, recent = headings
+    grade = _compact(_text(cells[0]))
+    if _compact(_text(first[6])) != '級班' or not re.fullmatch(r'(?:SS|S[12]|A[123]|L1)', grade):
+        grade = None
+    fields = {'rider_class': grade}
+    missing = ('', '-', '--', '―', '—')
+    back_count = _compact(_text(cells[5]))
+    if _compact(_text(recent[2])) == 'B' and back_count not in missing:
+        fields['b_count'] = _count(back_count)
+    columns = (
+        ('gear_ratio', first[8], 'ギヤ倍数', 2, 10, 1),
+        ('win_rate', recent[11], '勝率', 14, 100, 100),
+        ('top2_rate', recent[12], '2連対率', 15, 100, 100),
+        ('top3_rate', recent[13], '3連対率', 16, 100, 100),
+    )
+    for key, heading, label, index, maximum, scale in columns:
+        if _compact(_text(heading)) != label:
+            continue
+        value = _compact(_text(cells[index]))
+        if value not in missing:
+            fields[key] = _float(value, lo=0, hi=maximum) / scale
+    return fields
+
+
+def _kdreams_riders(content, *, entry_statistics=False):
     table = _one(content.select(':scope > div.racecard_contents > '
                                 'table.racecard_table:not(.none,.past_racecard_table,[hidden])'),
                  'KDREAMS_SELECTED_ENTRY_TABLE_REQUIRED')
@@ -114,6 +142,8 @@ def _kdreams_riders(content):
         riders[car] = dict(car=car, name=name, competition_points=points,
                            mark_rank=_mark(_text(tip), 9),
                            style=_style(published_style) if published_style in ('逃', '追', '両') else 'UNKNOWN')
+        if entry_statistics:
+            riders[car].update(_kdreams_entry_statistics(cells[offset + 1:], headings))
     return riders, scratches
 
 
@@ -192,7 +222,8 @@ def _predicted_lines(layout, cars):
     return groups, []
 
 
-def _snapshot_and_layout(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw, netkeirin_url):
+def _snapshot_and_layout(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw, netkeirin_url,
+                         entry_statistics=False):
     need(type(race_id) is str and VENUE.fullmatch(race_id), 'RACECARD_RACE_ID_REQUIRED')
     _url_role(kdreams_url, 'k', race_id)
     expected = 'https://keirin.kdreams.jp' + urlsplit(kdreams_url).path
@@ -203,7 +234,7 @@ def _snapshot_and_layout(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw, ne
     content = _one(document.select('section.raceinfo_section div.raceinfo_contents'),
                    'KDREAMS_SELECTED_RACE_CONTENT_REQUIRED')
     competition = _competition(content)
-    riders, scratches = _kdreams_riders(content)
+    riders, scratches = _kdreams_riders(content, entry_statistics=entry_statistics)
     if netkeirin_raw is not None:
         _url_role(netkeirin_url, 'net', race_id)
         need(netkeirin_url == f'https://keirin.netkeiba.com/race/entry/?race_id={race_id}',
@@ -230,8 +261,13 @@ def _snapshot_and_layout(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw, ne
             warnings.append('ガールズは車番順の単独枠で扱い、掲載の初周位置は未確認です。')
         else:
             groups = [[car] for group in groups for car in group]
-    return dict(race_id=race_id, riders=starters, competition=competition,
-                line_groups=groups, line_warnings=warnings), layout
+    snapshot = dict(race_id=race_id, riders=starters, competition=competition,
+                    line_groups=groups, line_warnings=warnings)
+    if entry_statistics:
+        header = _one(content.select(':scope > div.racecard_header'), 'KDREAMS_RACE_HEADER_AMBIGUOUS')
+        snapshot['published_cutoff_at'] = _kdreams_header_cutoff(header, race_id)
+        snapshot['round_stage'] = round_stage(_text(header.select_one('h2.title > span.status')))
+    return snapshot, layout
 
 
 def snapshot_from_cards(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw=None, netkeirin_url=None):
@@ -245,6 +281,13 @@ def snapshot_from_cards(*, race_id, kdreams_raw, kdreams_url, netkeirin_raw=None
                                       netkeirin_raw=netkeirin_raw, netkeirin_url=netkeirin_url)
     return snapshot
 
+
+
+def kdreams_starter_facts(*, race_id, raw, url):
+    """Project only the selected Kdreams starter table, cutoff and published line."""
+    snapshot, _ = _snapshot_and_layout(race_id=race_id, kdreams_raw=raw, kdreams_url=url,
+                                      netkeirin_raw=None, netkeirin_url=None, entry_statistics=True)
+    return snapshot
 
 def _contest_slots(layout, cars):
     need(layout is not None, 'RACECARD_CONTEST_BRACKET_REQUIRED')

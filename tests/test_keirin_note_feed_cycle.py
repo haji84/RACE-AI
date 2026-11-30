@@ -130,6 +130,56 @@ class FeedCycleTests(unittest.TestCase):
         self.assertEqual(result['public_odds_handoff'],{'state':'HOLD_PUBLIC_ODDS_HANDOFF'})
         self.assertEqual(len(self.result_calls),1)
 
+    def test_verified_raw_cards_are_frozen_for_dt_r1_before_any_result_collection(self):
+        self.seed()
+        self.collect=self.collect_raw_only
+        calls=[]
+
+        def forecast(repo,root,note,entry,*,source_note_commit,clock):
+            self.assertEqual(self.result_calls,[])
+            self.assertEqual(source_note_commit,self.store.head())
+            self.assertIn(entry,feed.load_index(self.store,self.recipient,source_note_commit)['entries'])
+            self.assertEqual(entry['captured_race_ids'],[])
+            self.assertTrue((root/'raw/kdreams.html').is_file())
+            calls.append(clock())
+            return dict(state='DT_R1_NOTE_ARCHIVE_SAVED',provider_requests=0,archive_commit='b'*40,
+                        new_forecasts=7,eligible_card_races=7,already_retained=0,
+                        source_body='never log raw input')
+
+        result=self.cycle(dt_r1_forecaster=forecast)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(self.result_calls),1)
+        self.assertEqual(result['dt_r1_note_forecast'],dict(state='DT_R1_NOTE_ARCHIVE_SAVED',
+            provider_requests=0,archive_commit='b'*40,new_forecasts=7,eligible_card_races=7,already_retained=0))
+
+    def test_dt_r1_forecast_is_held_without_source_or_does_not_interrupt_legacy_results(self):
+        self.seed()
+        self.collect=self.collect_empty
+        forecaster=Mock(side_effect=OSError('private exception text must remain local'))
+        self.assertNotIn('dt_r1_note_forecast',self.cycle(dt_r1_forecaster=forecaster))
+        forecaster.assert_not_called()
+        self.collect=self.collect_raw_only
+        result=self.cycle(dt_r1_forecaster=forecaster)
+        forecaster.assert_called_once()
+        self.assertEqual(result['dt_r1_note_forecast'],{'state':'HOLD_DT_R1_NOTE_FORECAST'})
+        self.assertEqual(len(self.result_calls),2)
+
+    def test_dt_r1_forecast_respects_provider_stop(self):
+        self.seed()
+        collect=self.collect_raw_only
+
+        def denied(**kwargs):
+            result=collect(**kwargs)
+            result['safe_report']['provider_denied']=True
+            return result
+
+        self.collect=denied
+        forecaster=Mock()
+        result=self.cycle(dt_r1_forecaster=forecaster)
+        self.assertTrue(result['provider_denied'])
+        forecaster.assert_not_called()
+        self.assertEqual(self.result_calls,[])
+
     def test_secondary_context_follows_public_reference_and_receives_verified_private_capture(self):
         self.seed()
         order=[]
