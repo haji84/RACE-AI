@@ -155,6 +155,29 @@ class ExactReplayRecoveryTests(unittest.TestCase):
         self.assertEqual(set(report['profiles']), {'openblas_haswell_avx2'})
         self.assertEqual(report['profiles']['openblas_haswell_avx2']['exact_match_runtimes'], [dict(runtime, cases=1)])
 
+    def test_configured_limit_covers_seven_no_history_controls(self):
+        response = SimpleNamespace(stdout=json.dumps(dict(status='READY', value='exact')).encode())
+        with (
+            patch.object(replay_numerics, '_profiles', return_value={'alternative': {'OPENBLAS_NUM_THREADS': '1'}}),
+            patch.object(replay_numerics, '_openblas_runtime', return_value=('Haswell', 4)),
+            patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+            patch.dict('os.environ', {'OPENBLAS_NUM_THREADS': '4'}),
+            patch.object(replay_numerics.subprocess, 'run', return_value=response) as run,
+        ):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, case_limit=7)
+            for case in range(8):
+                actual = recovery.recover(self.model, self.row, role='no_history_control',
+                    prediction_started_at=self.start, prediction_at=self.sealed,
+                    matches=lambda trial: trial['value'] == 'exact')
+                self.assertEqual(actual, dict(status='READY', value='exact') if case < 7 else None)
+        self.assertEqual(run.call_count, 7)
+        self.assertEqual(recovery.report(), dict(
+            cases=7, max_cases=7, max_seconds=40, attempted=7, matched=7, errors=0, skipped=1))
+        with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_CASE_LIMIT'):
+            replay_numerics.ExactReplayRecovery(self.repo, case_limit=24)
+        with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_CASE_LIMIT'):
+            replay_numerics.ExactReplayRecovery(self.repo, case_limit=7, confirm_haswell_avx2=True)
+
     def test_fixed_confirmation_stops_at_twenty_three_cases_or_the_shared_time_budget(self):
         profile = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
                    'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'}}
