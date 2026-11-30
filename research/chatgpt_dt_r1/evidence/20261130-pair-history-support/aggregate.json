@@ -1,0 +1,81 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "days": 30,
+  "history_starts": "2026-01-31",
+  "missing_source_dates": 0,
+  "official_identity_verified": false,
+  "original_cutoff_authenticated": false,
+  "pair_totals": {
+    "ordered_adjacent": {
+      "identifiable_pairs": 7873,
+      "published_pairs": 7873,
+      "races_with_pairs": 2059
+    },
+    "same_line_unordered": {
+      "identifiable_pairs": 10620,
+      "published_pairs": 10620,
+      "races_with_pairs": 2059
+    }
+  },
+  "registered_races": 2341,
+  "same_day_outcome_inputs": 0,
+  "schema": "DT_R1_ARCHIVE_PAIR_HISTORY_SUPPORT_V1",
+  "target_end": "2026-04-30",
+  "target_start": "2026-04-01",
+  "windows": {
+    "7": {
+      "ordered_adjacent": {
+        "pairs_at_least_1": 969,
+        "pairs_at_least_2": 62,
+        "pairs_at_least_4": 0,
+        "races_at_least_1": 704,
+        "races_at_least_2": 55,
+        "races_at_least_4": 0
+      },
+      "same_line_unordered": {
+        "pairs_at_least_1": 1461,
+        "pairs_at_least_2": 90,
+        "pairs_at_least_4": 0,
+        "races_at_least_1": 922,
+        "races_at_least_2": 80,
+        "races_at_least_4": 0
+      }
+    },
+    "30": {
+      "ordered_adjacent": {
+        "pairs_at_least_1": 1236,
+        "pairs_at_least_2": 179,
+        "pairs_at_least_4": 3,
+        "races_at_least_1": 900,
+        "races_at_least_2": 163,
+        "races_at_least_4": 3
+      },
+      "same_line_unordered": {
+        "pairs_at_least_1": 1893,
+        "pairs_at_least_2": 288,
+        "pairs_at_least_4": 8,
+        "races_at_least_1": 1175,
+        "races_at_least_2": 258,
+        "races_at_least_4": 8
+      }
+    },
+    "60": {
+      "ordered_adjacent": {
+        "pairs_at_least_1": 1541,
+        "pairs_at_least_2": 314,
+        "pairs_at_least_4": 17,
+        "races_at_least_1": 1083,
+        "races_at_least_2": 284,
+        "races_at_least_4": 17
+      },
+      "same_line_unordered": {
+        "pairs_at_least_1": 2318,
+        "pairs_at_least_2": 504,
+        "pairs_at_least_4": 33,
+        "races_at_least_1": 1376,
+        "races_at_least_2": 432,
+        "races_at_least_4": 32
+      }
+    }
+  }
+}
