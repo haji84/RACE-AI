@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+import json
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +98,42 @@ class ExactReplayRecoveryTests(unittest.TestCase):
                 self.assertEqual(attempt.kwargs['env']['OPENBLAS_NUM_THREADS'], '1')
                 self.assertNotIn('GITHUB_TOKEN', attempt.kwargs['env'])
                 self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', attempt.kwargs['env'])
+
+    def test_diagnostic_classifies_case_limit_and_keeps_only_effective_runtime_and_counts(self):
+        candidate = {'status': 'READY', 'private_fixture_value': self.row['race_id']}
+        runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=1)
+        stdout = json.dumps(dict(forecast=candidate, runtime=runtime)).encode()
+        with (patch.object(replay_numerics, '_profiles', return_value={'alternative': {'OPENBLAS_NUM_THREADS': '1'}}),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.object(replay_numerics.subprocess, 'run', return_value=SimpleNamespace(stdout=stdout)) as run):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, report_profiles=True)
+            for case in range(7):
+                recovery.recover(self.model, self.row, role='forecast', prediction_started_at=self.start,
+                                 prediction_at=self.sealed, matches=lambda _: case == 0)
+        self.assertEqual(run.call_count, 6)
+        self.assertEqual(run.call_args.args[0][-1], '--recover-with-runtime')
+        report = recovery.report()
+        self.assertEqual(report['skip_reasons'], {'case_limit': 1})
+        self.assertEqual(report['profiles']['alternative'], dict(attempted=6, evaluated=6,
+            exact_matches=1, errors=0, runtimes=[dict(runtime, cases=6)]))
+        self.assertNotIn(self.row['race_id'], str(report))
+        self.assertNotIn('private_fixture_value', str(report))
+
+    def test_diagnostic_worker_reports_its_runtime_without_changing_the_exact_match(self):
+        with (patch.object(replay_numerics, '_profiles', return_value={'alternate': {'OMP_NUM_THREADS': '1'}}),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.dict('os.environ', {'OMP_NUM_THREADS': '2'})):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, report_profiles=True)
+            expected = forecast_row(self.model, self.row, prediction_at=self.start, full=True)
+            expected.update(prediction_at=self.sealed, scope='DT_ONLY_FUTURE_SHADOW_PENDING_INDEPENDENT_READBACK',
+                            forecast_original_independently_read_back=False, production_promoted=False)
+            result = recovery.recover(self.model, self.row, role='forecast', prediction_started_at=self.start,
+                prediction_at=self.sealed, matches=lambda candidate: digest(candidate) == digest(expected))
+        self.assertEqual(result, expected)
+        profile = recovery.report()['profiles']['alternate']
+        self.assertEqual(profile['exact_matches'], 1)
+        self.assertEqual(len(profile['runtimes']), 1)
+        self.assertEqual(set(profile['runtimes'][0]), {'exp_kernel', 'blas_kernel', 'blas_threads', 'cases'})
 
     def test_timeout_spends_recovery_budget_without_admitting_a_result(self):
         with (

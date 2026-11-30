@@ -266,6 +266,82 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertTrue(run.call_args.kwargs['compare_codex'])
             self.assertFalse(run.call_args.kwargs['compare_codex_primary_only'])
 
+    def test_primary_numerics_cli_is_fixed_and_cannot_open_result_modes(self):
+        args = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--diagnose-primary-numerics']
+        for extra in ([], ['--day', DAY], ['--day', '2026-11-30', '--recover-exact-numerics'],
+                      ['--day', '2026-11-30', '--compare-codex-primary-only'],
+                      ['--day', '2026-11-30', '--probability-audit-archive', 'a'*40]):
+            with self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*args, *extra])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_PRIMARY_NUMERICS_DIAGNOSED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*args, '--day', '2026-11-30']), 0)
+            self.assertTrue(run.call_args.kwargs['diagnose_primary_numerics'])
+
+    def test_primary_numerics_replays_fixed_batches_in_reverse_without_opening_results(self):
+        day = '2026-11-30'
+        races = [f'2026113099{i:02d}' for i in range(1, 36)]
+        retained = {}
+        original_meta = {rid: {} for rid in races}
+        current = SimpleNamespace(repo=object(), day=day, index={'originals': original_meta, 'results': {}},
+                                  head='76b02fc7524a3ded5633080801cea653d205d5a3')
+        for i, rid in enumerate(races[:30]):
+            slot = shadow.slot(day, rid)
+            run = '46277892836' if i < 7 else '46292049258'
+            retained[slot] = dict(cipher_path='retained.sealed.json', entry=dict(slot_sha256=slot, state=shadow.READY),
+                manifest=dict(summary=dict(reader_run_id=run, source_archive_commit='e'*40)))
+        source = SimpleNamespace(day=day, index={'originals': original_meta, 'results': {}})
+        seen = []
+        recovery = SimpleNamespace(counts=Counter(), report=lambda: dict(matched=1, cases=1))
+
+        def verify(entry, raw, manifest, store, rid, *args, primary_numerical_counts, exact_replay, **kwargs):
+            self.assertIs(exact_replay, recovery)
+            self.assertIs(store, source)
+            seen.append(rid)
+            primary_numerical_counts['cold_market_hash_held' if rid in races[:2] else 'cold_native_exact'] += 1
+            if rid == races[0]:
+                raise settle.SettlementError('FROZEN_FORECAST_REPLAY_CHANGED')
+            if rid == races[29]:
+                exact_replay.counts['attempted'] += 1
+                primary_numerical_counts['alternate_exact'] += 1
+            else:
+                primary_numerical_counts['native_exact'] += 1
+            return dict(forecast(rid), day=day)
+
+        with (patch.object(settle, '_load_registry', return_value=dict(registered_race_ids=races)),
+              patch.object(settle.batch_retention, 'read_retained_forecasts', return_value=retained),
+              patch.object(settle.records, 'RecordStore', return_value=source),
+              patch.object(settle.records, 'prefetch_original_sources', return_value='PINNED'),
+              patch.object(settle.codec, 'verified_evidence_reader'),
+              patch.object(settle.archive, 'read_blob_bytes', return_value=b'fixture'),
+              patch.object(settle, '_forecast_from_original', side_effect=verify),
+              patch.object(settle, '_score_registered') as score,
+              patch.object(settle, '_prefetch_result_ciphers') as prefetch,
+              patch.object(settle, '_result_row') as result):
+            def diagnose():
+                return settle._score_archived_day(None, current, b'', None, None, None, None, None,
+                    exact_replay=recovery, diagnose_primary_numerics=True)
+
+            report = diagnose()
+            self.assertEqual(seen, list(reversed(races[:30])))
+            self.assertEqual(report['primary'], dict(native_exact=28, alternate_exact=1, unverified=1))
+            self.assertEqual(report['no_history_control'], dict(native_exact=28, absent=0, market_hash_held=2,
+                                                              unverified=0))
+            self.assertEqual(report['alternate_cases_attempted_by_producer'], {'46277892836': 0, '46292049258': 1})
+            self.assertEqual(report['target_result_reads'], 0)
+            for rid in races:
+                self.assertNotIn(rid, json.dumps(report))
+            retained.pop(shadow.slot(day, races[29]))
+            with self.assertRaisesRegex(settle.SettlementError, 'PRIMARY_NUMERICS_COHORT_CHANGED'):
+                diagnose()
+            self.assertEqual(len(seen), 30)
+            score.assert_not_called()
+            prefetch.assert_not_called()
+            result.assert_not_called()
+
     def test_primary_pair_reports_replay_partitions_and_requires_a_common_official_result(self):
         day = '2026-11-30'
         for common in (0, 1):
@@ -893,12 +969,18 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual((controls, pairs), ({}, {}))
             recovery.recover.assert_not_called()
 
+            counts = Counter()
+            self.assertEqual(replay(recovery, primary_cold_controls=Counter(), primary_numerical_counts=counts), saved)
+            self.assertEqual(dict(counts), {'cold_market_hash_held': 1, 'native_exact': 1})
+
             holds.clear()
             recovery.recover.return_value = None
+            counts.clear()
             with patch.object(settle, 'forecast_row', side_effect=drift):
                 with self.assertRaisesRegex(settle.SettlementError, 'FROZEN_FORECAST_REPLAY_CHANGED'):
-                    replay(recovery, primary_cold_controls=holds)
+                    replay(recovery, primary_cold_controls=holds, primary_numerical_counts=counts)
             self.assertEqual(dict(holds), {'encountered': 1})
+            self.assertEqual(dict(counts), {'cold_market_hash_held': 1})
             self.assertEqual([call.kwargs['role'] for call in recovery.recover.call_args_list], ['forecast'])
 
             holds.clear()

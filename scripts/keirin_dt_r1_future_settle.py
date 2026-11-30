@@ -48,6 +48,12 @@ DAY_SCOPE = 'REGISTERED_DAY_FIRST_T15_ORIGINALS'
 AUDIT_SCOPE = 'REGISTERED_DAY_FIRST_T15_FIXED_ONE_PROBABILITY'
 CODEX_PRIMARY_SCOPE = 'REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR'
 EXACT_PRIMARY_POLICY = 'EXACT_PRIMARY_COLD_MARKET_HELD_V1'
+PRIMARY_NUMERICS_SCHEMA = 'DT_R1_PRIMARY_NUMERICS_REPLAY_V1'
+PRIMARY_NUMERICS_SCOPE = 'NOV30_AUTHENTICATED_FIRST_ORIGINALS'
+PRIMARY_NUMERICS_DAY = '2026-11-30'
+PRIMARY_NUMERICS_ARCHIVE = '76b02fc7524a3ded5633080801cea653d205d5a3'
+PRIMARY_NUMERICS_BATCHES = {'46277892836': 7, '46292049258': 23}
+PRIMARY_NUMERICS_REGISTERED = 35
 PDCA_TRIFECTA_POINTS = 4
 BACK_ARMS = ('back_mixture', 'direct')
 FINAL_RESULT_STATES = {'VERIFIED_NORMAL', 'NON_UNIQUE_TOP3', 'OFFICIAL_REFUND', 'OFFICIAL_CANCELLED'}
@@ -84,7 +90,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
                             personal_add=None, personal_pairs=None, personal_holds=None, numerical_probe=None,
                             read_forecast_evidence=None, exact_replay=None,
-                            primary_cold_controls=None):
+                            primary_cold_controls=None, primary_numerical_counts=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
     with _stage('FORECAST_DECRYPT_UNVERIFIED'):
@@ -176,6 +182,11 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     cold_hold = (primary_cold_controls is not None and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED'
                  and shadow._sha(base['no_history_control']['markets_sha256'])
                  and shadow._sha(expected['no_history_control']['markets_sha256']))
+    if primary_numerical_counts is not None:
+        if cold_hold:
+            primary_numerical_counts['cold_market_hash_held'] += 1
+        elif diagnostic is None:
+            primary_numerical_counts['cold_absent' if control is None else 'cold_native_exact'] += 1
     if cold_hold:
         primary_cold_controls['encountered'] += 1
     elif exact_replay is not None and control_rows and diagnostic == 'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED':
@@ -203,7 +214,8 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
          forecast_replay_hold, 'PREDICTION_NOT_READY')
     replay = records.wire(replay)
     sealed_forecast = records.wire(saved['forecast'])
-    if digest(replay) != digest(sealed_forecast):
+    native_exact = digest(replay) == digest(sealed_forecast)
+    if not native_exact:
         failure = classify_difference(sealed_forecast, replay)
         recovered = None
         if exact_replay is not None and failure == 'SMALL_NUMERIC_DIFFERENCE':
@@ -214,6 +226,8 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
     checked = validate_forecast(saved['forecast'])
     need(checked['starters'] == sorted(r['car'] for r in original['snapshot']['riders']),
          'FORECAST_ROSTER_CHANGED')
+    if primary_numerical_counts is not None:
+        primary_numerical_counts['native_exact' if native_exact else 'alternate_exact'] += 1
     if primary_cold_controls is not None:
         # Only the full exact primary forecast is admitted in these scopes.
         if cold_hold:
@@ -464,11 +478,7 @@ def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *
             comparison='dt_r1', comparison_forecasts=admitted))
 
 
-def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader, result_loader,
-                      *, history_controls=None, back_pairs=None, back_holds=None, personal_report=None,
-                      personal_pairs=None, personal_holds=None, codex_report=None, prefetch_results=None,
-                      back_day_closed=False, probability_audit=None):
-    """Reverify all admitted forecast originals before opening any outcome."""
+def _replay_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader):
     need(len(race_ids) == len(set(race_ids)), 'DUPLICATE_REGISTRY')
     slots = {shadow.slot(day, rid): rid for rid in race_ids}
     by_slot = {e['slot_sha256']: e for e in entries}
@@ -500,6 +510,16 @@ def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_l
         except Exception:
             holds['FORECAST_REPLAY_UNVERIFIED'] += 1
     need(len(admitted) + sum(holds.values()) == len(race_ids), 'FORECAST_COUNT_PARTITION')
+    return by_slot, admitted, holds, diagnostics
+
+
+def _score_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader, result_loader,
+                      *, history_controls=None, back_pairs=None, back_holds=None, personal_report=None,
+                      personal_pairs=None, personal_holds=None, codex_report=None, prefetch_results=None,
+                      back_day_closed=False, probability_audit=None):
+    """Reverify all admitted forecast originals before opening any outcome."""
+    by_slot, admitted, holds, diagnostics = _replay_registered(race_ids, day, entries, eligible, reader_holds,
+                                                              forecast_loader)
     if prefetch_results is not None:
         prefetch_results()
     outcomes, development = [], []
@@ -649,11 +669,14 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
                         phase_fields=None, exact_replay=None, probability_audit=None,
-                        probability_cold_controls=None, codex_primary_controls=None):
+                        probability_cold_controls=None, codex_primary_controls=None, diagnose_primary_numerics=False):
     need(probability_cold_controls is None or probability_audit is not None,
          'PROBABILITY_PRIMARY_ONLY_REQUIRES_PINNED_AUDIT')
     need(codex_primary_controls is None or (codex_repo is not None and probability_audit is None),
          'CODEX_PRIMARY_ONLY_REQUIRES_PAIR_SETTLEMENT')
+    need(not diagnose_primary_numerics or (exact_replay is not None and all(option is None for option in
+         (back_trial, feature_audit, personal_study, codex_repo, phase_fields, probability_audit,
+          probability_cold_controls, codex_primary_controls))), 'PRIMARY_NUMERICS_REPLAY_ONLY')
     day = current.day
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         registry = _load_registry(current, private)
@@ -676,6 +699,12 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         legacy_late = origin['held_slots']
     legacy_count = len(selected)
     selected.update(additional)
+    if diagnose_primary_numerics:
+        batch_sizes = Counter(item['manifest']['summary']['reader_run_id'] for item in selected.values())
+        need(day == PRIMARY_NUMERICS_DAY and current.head == PRIMARY_NUMERICS_ARCHIVE and not legacy and
+             len(races) == PRIMARY_NUMERICS_REGISTERED and batch_sizes == PRIMARY_NUMERICS_BATCHES,
+             'PRIMARY_NUMERICS_COHORT_CHANGED')
+        need(not current.index['results'], 'PRIMARY_NUMERICS_TARGET_RESULTS_PRESENT')
     sources, loaded = {}, {}
     with _stage('REGISTRY_REPLAY_UNVERIFIED'):
         for candidate in selected.values():
@@ -686,6 +715,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                 if commit not in loaded:
                     loaded[commit] = records.RecordStore(work, day, index_commit=commit, reuse_owner_key=True)
                 source = loaded[commit]
+                if diagnose_primary_numerics:
+                    need(not source.index['results'], 'PRIMARY_NUMERICS_TARGET_RESULTS_PRESENT')
                 original_registry = _load_registry(source, private, manifest)
                 need(set(original_registry['registered_race_ids']) <= race_set, 'REGISTRY_LINEAGE')
                 sources[run] = source
@@ -701,6 +732,10 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     read_forecast_evidence = codec.verified_evidence_reader(private)
     replay_options = {'exact_replay': exact_replay} if exact_replay is not None else {}
     primary_controls = codex_primary_controls if codex_primary_controls is not None else probability_cold_controls
+    numerical_counts = Counter() if diagnose_primary_numerics else None
+    if diagnose_primary_numerics:
+        primary_controls = Counter()
+        replay_options['primary_numerical_counts'] = numerical_counts
     if primary_controls is not None:
         replay_options['primary_cold_controls'] = primary_controls
     codex_report = None
@@ -765,12 +800,46 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
             progress('DT_REPLAY_FINISHED')
         _prefetch_result_ciphers(current, races)
 
+    eligible = [slot for slot in slots if slot in selected]
+    if diagnose_primary_numerics:
+        from research.chatgpt_dt_r1.replay_numerics import reported_runtime
+
+        attempted_batches = Counter()
+
+        def probe_forecast(entry, rid):
+            before = exact_replay.counts['attempted']
+            try:
+                return forecast_loader(entry, rid)
+            finally:
+                if exact_replay.counts['attempted'] > before:
+                    run = selected[entry['slot_sha256']]['manifest']['summary']['reader_run_id']
+                    attempted_batches[run] += 1
+
+        # Sample the opposite end of the frozen registry for the bounded
+        # alternatives. The native verifier still evaluates all 30 originals.
+        _, admitted, _, _ = _replay_registered(races, day, entries, eligible[::-1], {}, probe_forecast)
+        recovery = exact_replay.report()
+        native, alternate = numerical_counts['native_exact'], numerical_counts['alternate_exact']
+        need(native + alternate == len(admitted) and alternate == recovery['matched'],
+             'PRIMARY_NUMERICS_EXACT_PARTITION')
+        need(alternate <= sum(attempted_batches.values()) <= recovery['cases'], 'PRIMARY_NUMERICS_ATTEMPT_PARTITION')
+        cold = {key: numerical_counts['cold_' + key] for key in ('native_exact', 'absent', 'market_hash_held')}
+        need(len(admitted) <= sum(cold.values()) <= len(eligible), 'PRIMARY_NUMERICS_COLD_PARTITION')
+        return dict(registered_races=len(races), independently_timed_candidates=len(eligible),
+                    authenticated_producer_counts=dict(batch_sizes), primary_model_sha256=shadow.MODEL_SHA,
+                    primary=dict(native_exact=native, alternate_exact=alternate,
+                                 unverified=len(eligible) - len(admitted)),
+                    no_history_control=dict(cold, unverified=len(eligible) - sum(cold.values())),
+                    native_runtime=reported_runtime(), alternate_replay=recovery,
+                    alternate_cases_attempted_by_producer={run: attempted_batches[run] for run in batch_sizes},
+                    alternate_case_order='REVERSE_PINNED_REGISTRY', target_result_reads=0)
+
     result_audits = {'phase_fields': phase_fields} if phase_fields is not None else {}
     if probability_audit is not None:
         result_audits['include_probability_evidence'] = True
     back_day_closed = (registry['day_inventory_complete'] and
                        continuation.form._aware(now()).astimezone(continuation.form.JST).date().isoformat() > day)
-    result = _score_registered(races, day, entries, [slot for slot in slots if slot in selected], {},
+    result = _score_registered(races, day, entries, eligible, {},
         forecast_loader, lambda rid: _result_row(current, rid, private, pinned_originals.get(rid), now(), **result_audits),
         history_controls=history_controls, back_pairs=back_pairs, back_holds=back_holds,
         personal_pairs=personal_pairs, personal_holds=personal_holds,
@@ -1073,7 +1142,13 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    prospective_order_half_lap=False, recover_exact_numerics=False,
                    probability_audit_archive=None, probability_audit_output=None,
                    probability_audit_primary_only=False, compare_codex_primary_only=False,
+                   diagnose_primary_numerics=False,
                    now=continuation.now_utc, progress=None):
+    need(not diagnose_primary_numerics or (archived_day and day == PRIMARY_NUMERICS_DAY and not any((
+        compare_codex, compare_codex_primary_only, compare_personal_history, order_only_producer is not None,
+        compare_order_half_lap, diagnose_order_numerics, prospective_order_half_lap, recover_exact_numerics,
+        probability_audit_archive is not None, probability_audit_output is not None, probability_audit_primary_only))),
+        'PRIMARY_NUMERICS_REQUIRES_ONLY_PINNED_DAY')
     need(not compare_codex_primary_only or (archived_day and day is not None and not any((
         compare_codex, compare_personal_history, order_only_producer is not None, compare_order_half_lap,
         diagnose_order_numerics, prospective_order_half_lap, recover_exact_numerics,
@@ -1122,9 +1197,25 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             if probability_audit_archive is not None:
                 records._check_archive_commit(work, probability_audit_archive)
                 tip = probability_audit_archive
+            elif diagnose_primary_numerics:
+                records._check_archive_commit(work, PRIMARY_NUMERICS_ARCHIVE)
+                tip = PRIMARY_NUMERICS_ARCHIVE
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
+        if diagnose_primary_numerics:
+            from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
+
+            result = _score_archived_day(work, current, owner_private_pem, trained, venues, client, now,
+                None, progress=progress, exact_replay=ExactReplayRecovery(repo, report_profiles=True),
+                diagnose_primary_numerics=True)
+            state = ('DT_PRIMARY_NUMERICS_DIAGNOSED' if result['no_history_control']['unverified'] <
+                     result['independently_timed_candidates'] else 'HOLD_PRIMARY_NUMERICS_NO_VERIFIED_INPUTS')
+            return dict(schema=PRIMARY_NUMERICS_SCHEMA, scope=PRIMARY_NUMERICS_SCOPE, day_jst=day, state=state,
+                        **result, forecast_archive_commit=tip, reader_code_commit=commit,
+                        reader_run_id=os.environ['GITHUB_RUN_ID'], provider_source_requests=0, state_writes=0,
+                        training_runs=0, new_forecasts=0, scoring_runs=0, formal_three_way_races=0,
+                        production_promoted=False)
         if order_only_producer is not None:
             result = _score_order_only_day(work, current, owner_private_pem, trained, venues, client, now,
                                            repo=repo, producer_run=order_only_producer, progress=progress,
@@ -1252,6 +1343,8 @@ def main(argv=None):
                         help='Compare only half-lap alternatives sealed in their first originals')
     parser.add_argument('--diagnose-order-numerics', action='store_true',
                         help='Probe archived control markets without opening target race results')
+    parser.add_argument('--diagnose-primary-numerics', action='store_true',
+                        help='Diagnose the 11/30 frozen primary originals without opening target race results')
     parser.add_argument('--recover-exact-numerics', action='store_true',
                         help='Try bounded numerical profiles on exact replay mismatches for the explicit day')
     parser.add_argument('--probability-audit-archive', help='Immutable result archive for the owner-only audit')
@@ -1259,6 +1352,12 @@ def main(argv=None):
     parser.add_argument('--probability-audit-primary-only', action='store_true',
                         help='Require exact primary replay and report deferred cold market hash differences')
     args = parser.parse_args(argv)
+    if args.diagnose_primary_numerics and (args.day != PRIMARY_NUMERICS_DAY or any((args.compare_codex,
+            args.compare_codex_primary_only, args.compare_personal_history, args.order_only_producer is not None,
+            args.compare_order_half_lap, args.diagnose_order_numerics, args.settle_prospective_order_half_lap,
+            args.recover_exact_numerics, args.probability_audit_primary_only, args.probability_audit_archive is not None,
+            args.probability_audit_output is not None))):
+        parser.error('--diagnose-primary-numerics requires only the pinned --day')
     if args.compare_codex_primary_only and (not args.day or any((args.compare_codex, args.compare_personal_history,
             args.order_only_producer is not None, args.compare_order_half_lap, args.diagnose_order_numerics,
             args.settle_prospective_order_half_lap, args.recover_exact_numerics, args.probability_audit_primary_only,
@@ -1291,6 +1390,7 @@ def main(argv=None):
             day=args.day if args.day is not None else DAY, archived_day=args.day is not None,
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
             compare_codex_primary_only=args.compare_codex_primary_only,
+            diagnose_primary_numerics=args.diagnose_primary_numerics,
             order_only_producer=args.order_only_producer, compare_order_half_lap=args.compare_order_half_lap,
             diagnose_order_numerics=args.diagnose_order_numerics,
             prospective_order_half_lap=args.settle_prospective_order_half_lap,
@@ -1301,7 +1401,9 @@ def main(argv=None):
     except Exception as error:
         reason = (error.reason if isinstance(error, SettlementError)
                   else 'RUNTIME_OR_ORIGINAL_AUTHENTICATION_FAILED')
-        if args.compare_codex_primary_only:
+        if args.diagnose_primary_numerics:
+            schema, scope = PRIMARY_NUMERICS_SCHEMA, PRIMARY_NUMERICS_SCOPE
+        elif args.compare_codex_primary_only:
             schema, scope = CODEX_PRIMARY_SCHEMA, CODEX_PRIMARY_SCOPE
         elif args.probability_audit_archive is not None or args.probability_audit_output is not None:
             schema, scope = AUDIT_SCHEMA, AUDIT_SCOPE
@@ -1315,12 +1417,15 @@ def main(argv=None):
             state='HOLD_SETTLEMENT_RUNTIME_OR_ORIGIN_UNVERIFIED', registered_races=None,
             reason=reason, production_promoted=False,
             formal_three_way_races=0, provider_source_requests=0, state_writes=0)
+        if args.diagnose_primary_numerics:
+            report.update(target_result_reads=0, scoring_runs=0, training_runs=0, new_forecasts=0)
     finally:
         private = b''
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
                                     'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
-                                    'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED') else 2
+                                    'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED',
+                                    'DT_PRIMARY_NUMERICS_DIAGNOSED') else 2
 
 
 if __name__ == '__main__':
