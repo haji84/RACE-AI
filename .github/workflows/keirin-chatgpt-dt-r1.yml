@@ -11,6 +11,9 @@ on:
       - tests/test_keirin_dt_r1_future_*.py
       - scripts/keirin_dt_r1_order_only_replay.py
       - tests/test_keirin_dt_r1_order_only_replay.py
+      - scripts/keirin_gorione_*.py
+      - tests/test_keirin_gorione_*.py
+      - scripts/keirin_official_sp_watchdog.py
   pull_request:
     branches: [main]
     paths:
@@ -20,6 +23,9 @@ on:
       - tests/test_keirin_dt_r1_future_*.py
       - scripts/keirin_dt_r1_order_only_replay.py
       - tests/test_keirin_dt_r1_order_only_replay.py
+      - scripts/keirin_gorione_*.py
+      - tests/test_keirin_gorione_*.py
+      - scripts/keirin_official_sp_watchdog.py
   workflow_dispatch:
 
 permissions:
@@ -54,7 +60,11 @@ jobs:
           python -m unittest -v tests.test_keirin_dt_r1_future_shadow \
             tests.test_keirin_dt_r1_future_readback \
             tests.test_keirin_dt_r1_future_workflow \
-            tests.test_keirin_dt_r1_order_only_replay
+            tests.test_keirin_dt_r1_order_only_replay \
+            tests.test_keirin_gorione_live \
+            tests.test_keirin_gorione_watch \
+            tests.test_keirin_gorione_watchdog_dispatch \
+            tests.test_keirin_official_sp_watchdog
       - name: Verify documented command interface
         run: |
           python -m research.chatgpt_dt_r1.cli --help

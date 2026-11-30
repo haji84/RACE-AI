@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import fcntl
 from hashlib import sha1, sha256
+import importlib.util
 import io
 import json
 import os
@@ -611,10 +612,73 @@ def supervise(gh, *, now, dispatch=False, state_dir=None, clock=None, recovery=N
     return report
 
 
+def track_gorione(gh, *, now, clock, folder, dispatch):
+    if __package__:
+        from . import keirin_gorione_watch as models
+    else:
+        # The installed watchdog runs with Python isolated mode and two pinned files.
+        spec = importlib.util.spec_from_file_location(
+            "keirin_gorione_watch", Path(__file__).with_name("keirin_gorione_watch.py"))
+        models = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(models)
+
+    local = now.astimezone(JST)
+    today = local.date()
+    current = models.decide(gh, day=today.isoformat(), now=now)
+    report = {"current": current}
+    decision = current
+    previous_day = today - timedelta(days=1)
+    if current["action"] not in models.MODES and local.hour < 2 and previous_day >= date(2026, 12, 1):
+        previous = models.decide(gh, day=previous_day.isoformat(), now=now)
+        report["previous"] = previous
+        if previous["action"] == models.SCORE:
+            decision = previous
+    mode = decision["action"]
+    if not dispatch or mode not in models.MODES:
+        return report
+
+    names = ("dt_r1_blind_base_run", "dt_r1_producer_run", "dt_r1_readback_run")
+    required = set(names[:models.MODES.index(mode)])
+    try:
+        inputs = decision["inputs"]
+        key = decision["decision_key"]
+        require(decision["workflow"] == models.WORKFLOW and type(key) is str and
+                re.fullmatch(r"[a-f0-9]{64}", key) and sha(decision["head_sha"]) and
+                inputs.get("mode") == mode and inputs.get("dossier_day") == decision["day_jst"] and
+                set(inputs) == required | {"mode", "dossier_day"} and
+                all(type(inputs[name]) is str and re.fullmatch(r"[1-9][0-9]{0,17}", inputs[name])
+                    for name in required), "HOLD_GORIONE_DECISION_INVALID")
+        with attempt_lock(folder) as directory:
+            require(main_head(gh) == decision["head_sha"], "HOLD_MAIN_MOVED_NO_DISPATCH")
+            require(clock().astimezone(JST).date() == today, "HOLD_GORIONE_JST_DAY_CHANGED")
+            name = key + ".json"
+            try:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            except FileExistsError:
+                raise Hold("HOLD_GORIONE_ATTEMPT_RECORDED") from None
+            with os.fdopen(fd, "w", encoding="utf-8") as marker:
+                json.dump({"attempted_at": clock().isoformat(), "inputs": inputs}, marker)
+                marker.flush()
+                os.fsync(marker.fileno())
+            os.fsync(directory)
+            command = ["workflow", "run", decision["workflow"], "--repo", f"github.com/{REPO}", "--ref", "main"]
+            for key, value in inputs.items():
+                command.extend(("-f", f"{key}={value}"))
+            gh(tuple(command))
+            report["dispatch"] = "REQUESTED"
+    except Hold as exc:
+        report["dispatch"] = str(exc)
+    except (KeyError, OSError, subprocess.SubprocessError, TypeError):
+        report["dispatch"] = "HOLD_GORIONE_DISPATCH_UNCONFIRMED"
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dispatch", action="store_true",
                         help="Allow the existing official-continue dispatch when all checks pass")
+    parser.add_argument("--track-gorione", action="store_true",
+                        help="Check the official model pair after the existing official capture check")
     parser.add_argument("--recover-archive-timeout", nargs=2, metavar=("FAILED_RUN_ID", "REPAIRED_MAIN_SHA"),
                         help="Verify one pre-source archive timeout on an explicitly selected repaired main")
     args = parser.parse_args(argv)
@@ -629,6 +693,10 @@ def main(argv=None):
         return datetime.now(timezone.utc)
 
     report = supervise(call_gh, now=clock(), dispatch=args.dispatch, clock=clock, recovery=recovery)
+    if args.track_gorione and recovery is None:
+        model_state = Path.home() / "Library/Application Support/RACE-AI/keirin-production-watch/state/gorione"
+        report["gorione"] = track_gorione(call_gh, now=clock(), clock=clock,
+                                          folder=model_state, dispatch=args.dispatch)
     print(json.dumps(report, sort_keys=True))
     return 0
 

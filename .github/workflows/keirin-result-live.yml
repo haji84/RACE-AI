@@ -1,4 +1,8 @@
 name: KEIRIN result updates
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      (startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') &&
+      format('KEIRIN GORIONE {0} {1}', inputs.mode, inputs.dossier_day) || github.workflow }}
 
 on:
   push:
@@ -19,6 +23,10 @@ on:
       - 'research/chatgpt_dt_r1/evidence/20261201-back-third-transition/frozen-coefficients.sealed.json'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_gorione_live.py'
+      - 'research/chatgpt_dt_r1/gorione.py'
+      - 'config/keirin-gorione-20261130.sealed.json'
+      - 'tests/test_keirin_gorione_live.py'
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
@@ -103,6 +111,10 @@ on:
       - 'research/chatgpt_dt_r1/evidence/20261201-back-third-transition/frozen-coefficients.sealed.json'
       - 'tests/test_keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_future_*.py'
+      - 'scripts/keirin_gorione_live.py'
+      - 'research/chatgpt_dt_r1/gorione.py'
+      - 'config/keirin-gorione-20261130.sealed.json'
+      - 'tests/test_keirin_gorione_live.py'
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
@@ -182,7 +194,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, codex-settle, codex-primary-settle, codex-primary-profile-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -201,7 +213,7 @@ on:
         required: false
       dt_r1_blind_base_run:
         type: string
-        description: Frozen original day run for full-day publication or a later past half-lap readback and score
+        description: Frozen DT-R1 day run for full-day publication or a paired prospective study
         required: false
       dt_r1_readback_run:
         type: string
@@ -246,6 +258,8 @@ concurrency:
   # Saved DT-R1 settlement reads the archive while the live observer uses the main lane.
   group: >-
     keirin-result-live-${{ github.ref }}${{
+    (github.event_name == 'workflow_dispatch' &&
+    (startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') && '-gorione') ||
     (github.event_name == 'workflow_dispatch' &&
     contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle",
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-official-prior-back-head-replay",
@@ -370,7 +384,8 @@ jobs:
          inputs.mode == 'dt-r1-official-blind-supplement-rescore' || inputs.mode == 'dt-r1-official-blind-publish' ||
          inputs.mode == 'dt-r1-official-tactics-audit' ||
          inputs.mode == 'dt-r1-official-tactics-back-audit' || inputs.mode == 'dt-r1-official-prior-back-head-replay' ||
-         inputs.mode == 'dt-r1-official-holdout' ||
+         inputs.mode == 'dt-r1-official-holdout' || inputs.mode == 'gorione-freeze' ||
+         inputs.mode == 'gorione-readback' || inputs.mode == 'gorione-publish' || inputs.mode == 'gorione-score' ||
          inputs.mode == 'dt-r1-official-residual-holdout' || inputs.mode == 'dt-r1-official-back-residual' ||
          inputs.mode == 'dt-r1-official-opponent-residual' ||
          inputs.mode == 'dt-r1-official-back-auxiliary-freeze' || inputs.mode == 'dt-r1-official-back-auxiliary-rescore' ||
@@ -412,7 +427,7 @@ jobs:
             inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' ||
             inputs.mode == 'dt-r1-probability-rollup' || inputs.mode == 'dt-r1-retain' ||
             startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') ||
-            startsWith(inputs.mode, 'codex-')) && '3.12' || '3.11' }}
+            startsWith(inputs.mode, 'codex-') || startsWith(inputs.mode, 'gorione-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
         shell: bash
         env:
@@ -540,6 +555,39 @@ jobs:
               "${auxiliary_args[@]}" > "$root/safe/summary.json"
             jq '{state,day_jst,registered_races,forecast_races,common_scorable,forecast_cipher_sha256,server_witness_at} | with_entries(select(.value != null))' \
               "$root/safe/summary.json" | tee "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$RESULT_MODE" = gorione-* ]]; then
+            umask 077
+            [[ "$DOSSIER_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+            base_run=$(jq -r '.inputs.dt_r1_blind_base_run // empty' "$GITHUB_EVENT_PATH")
+            [[ "$base_run" =~ ^[1-9][0-9]{0,17}$ ]]
+            args=(--base-producer "$base_run")
+            model="$GITHUB_WORKSPACE/config/keirin-gorione-20261130.sealed.json"
+            if [ "$RESULT_MODE" = gorione-freeze ]; then
+              args+=(--model-cipher "$model" --cipher-output "$root/safe/dt-r1-blind-day.sealed.json")
+            else
+              producer_run=$(jq -r '.inputs.dt_r1_producer_run // empty' "$GITHUB_EVENT_PATH")
+              [[ "$producer_run" =~ ^[1-9][0-9]{0,17}$ ]]
+              args+=(--rescore-producer "$producer_run")
+              case "$RESULT_MODE" in
+                gorione-readback)
+                  args+=(--model-cipher "$model") ;;
+                gorione-publish|gorione-score)
+                  readback_run=$(jq -r '.inputs.dt_r1_readback_run // empty' "$GITHUB_EVENT_PATH")
+                  [[ "$readback_run" =~ ^[1-9][0-9]{0,17}$ ]]
+                  args+=(--readback-run "$readback_run")
+                  if [ "$RESULT_MODE" = gorione-publish ]; then args+=(--publish); fi ;;
+                *) exit 2 ;;
+              esac
+            fi
+            env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+            python -m scripts.keirin_gorione_live --repo "$GITHUB_WORKSPACE" \
+              --private-root "$root/private" --day "$DOSSIER_DAY" "${args[@]}" \
+              --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [[ "$RESULT_MODE" = dt-r1-official-blind-day || "$RESULT_MODE" = dt-r1-official-blind-rescore || "$RESULT_MODE" = dt-r1-official-blind-supplement || "$RESULT_MODE" = dt-r1-official-tactics-audit || "$RESULT_MODE" = dt-r1-official-tactics-back-audit || "$RESULT_MODE" = dt-r1-official-prior-back-head-replay ]]; then
@@ -843,6 +891,7 @@ jobs:
           always() && github.event_name == 'workflow_dispatch' &&
           (inputs.mode == 'dt-r1-official-blind-day' || inputs.mode == 'dt-r1-official-blind-supplement' ||
            inputs.mode == 'dt-r1-official-back-auxiliary-freeze' || inputs.mode == 'dt-r1-official-past-half-lap-freeze' ||
+           (success() && inputs.mode == 'gorione-freeze') ||
            (success() && (inputs.mode == 'dt-r1-official-line-relationship-freeze' ||
              inputs.mode == 'dt-r1-official-back-third-freeze' ||
              ((inputs.mode == 'dt-r1-official-line-relationship-rescore' ||
