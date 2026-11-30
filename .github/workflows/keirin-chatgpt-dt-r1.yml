@@ -54,7 +54,8 @@ jobs:
           python -m unittest -v tests.test_keirin_dt_r1_future_shadow \
             tests.test_keirin_dt_r1_future_readback \
             tests.test_keirin_dt_r1_future_workflow \
-            tests.test_keirin_dt_r1_order_only_replay
+            tests.test_keirin_dt_r1_order_only_replay \
+            tests.test_keirin_gorione_live
       - name: Verify documented command interface
         run: |
           python -m research.chatgpt_dt_r1.cli --help

@@ -1,0 +1,46 @@
+{
+  "day_jst": "2026-12-01",
+  "site": {
+    "url": "https://keirin-20261119-race-note.chankuma.chatgpt.site",
+    "version": 60,
+    "source_commit": "3d11335f1364272143f20b22cfbe69407d9dce4c",
+    "deployment_id": "appgdep_6b0da81892b88191a7e2920cbd115f9d",
+    "access": "public_unchanged",
+    "static_archive_sha256": "d19ba0dc2fea05a7e7ab165c0c1712aef2d2ef2fa4d339a4fcab08d6b9ab85d8",
+    "js_assets_matching_target": {
+      "official-models.js": "0cab588d67ad45f6bd6f2fa6ea705303e064d99f00ba0cc50f2f897b23585e6a",
+      "keirin-note-view.js": "306ff27fcae5c90cf84a10cc5483bd402ccaadebd4d23adc81ed35190305c189",
+      "published-presentation.js": "ea34a10d5286c8e91f064fe4271c6e1e78acdaf8195e0e457cc4a622f21b223c"
+    },
+    "live_mobile_view_width": 390,
+    "live_forecast_choices": [
+      "all",
+      "A",
+      "B",
+      "dt-r1",
+      "gorione"
+    ],
+    "live_official_result_rows": 2,
+    "synthetic_positive_picks_in_browser_separate_from_live_readback": true,
+    "static_only": true
+  },
+  "model_cipher_sha256": "6b3a7f5dca311dc110296b995dade7bcd9033a4455f915301f681f81eb285f76",
+  "model_sha256": "3b44ca6740b3f4656a2a6052569927150abe6c1f19311ae4c180a8e42712639d",
+  "video_priority": {
+    "runtime_revision": "92dfc6f15bb90ef3ce5c807610c4c9417068e781",
+    "runtime_readback_sha256": "1fdff12d2ef4f57cab68572f07f2b635bd50de4e9a5701d375677336c731f466",
+    "previous_last_archive_date": "2024-01-07",
+    "observed_archive_date": "2026-11-28",
+    "numeric_observations": 12,
+    "raw_video_saved": false,
+    "independent_review_required": true,
+    "numeric_receipt_sha256": "1816ef00e450ec2523ea9a9d8a501f98decd11f2e73b71fde2540795b68c08f2"
+  },
+  "official_source": {
+    "previous_run": 46456861823,
+    "current_run": 46465605319,
+    "hold": "KEIRIN_OFFICIAL_CALENDAR_REQUESTED_MONTH_NOT_DISPLAYED",
+    "dated_json_venues_diagnostic_only": 9,
+    "displayed_authorized_calendar_month": "2026-11"
+  }
+}
