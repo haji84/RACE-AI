@@ -1,0 +1,34 @@
+{
+  "baseline": {
+    "code_commit": "9b1f7119d9dce7c707a51f9a78949140b0615906",
+    "conclusion_at_readback": "cancelled",
+    "observer_step_started_at": "2026-11-30T02:01:49Z",
+    "observer_step_to_lease_seconds": 880.339061,
+    "run_id": "46338075453",
+    "source_lease_started_at": "2026-11-30T02:16:29.339061+00:00",
+    "state_archive_commit": "690fbc3e108a4260bd8c136f65933baa8ec7ed8c",
+    "status_at_readback": "completed"
+  },
+  "checked_at": "2026-11-30T12:23:54.357418+09:00",
+  "day_jst": "2026-11-30",
+  "new": {
+    "code_commit": "6e32820c20a3b23afcc577efc0ff9eafad5c8fec",
+    "conclusion_at_readback": "",
+    "current_verified_result_races": 1,
+    "monetary_complete": true,
+    "observer_step_started_at": "2026-11-30T03:16:38Z",
+    "observer_step_to_lease_seconds": 40.239021,
+    "result_observed_at": "2026-11-30T03:17:51.347746+00:00",
+    "run_id": "46345773841",
+    "source_lease_started_at": "2026-11-30T03:17:18.239021+00:00",
+    "state_archive_commit": "18b0d15c2fdaa8720ca110c70aaec6a0983be3c3",
+    "status_at_readback": "in_progress",
+    "step_to_first_archived_current_result_seconds": 73.347746
+  },
+  "observed_count": 3,
+  "pull_request": 549,
+  "registry_count": 35,
+  "schema": "DT_R1_OFFICIAL_GENERIC_OBSERVER_LIVE_RESULT_V1",
+  "scope": "FIRST_CURRENT_OFFICIAL_RESULT_AFTER_ORDER_CHANGE",
+  "scoped_slots": false
+}
