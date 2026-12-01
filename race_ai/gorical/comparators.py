@@ -3,8 +3,9 @@
 from datetime import timedelta
 from multiprocessing import get_context
 import os
+from pathlib import Path
 
-from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs
+from research.chatgpt_dt_r1 import codex_future_candidate, gorione, official_inputs
 from research.chatgpt_dt_r1.abilities import augment_abilities
 from research.chatgpt_dt_r1.agari import augment_agari
 from research.chatgpt_dt_r1.context import augment_features
@@ -17,6 +18,7 @@ from scripts import keirin_dt_r1_future_shadow as dt_shadow
 
 
 _MARGIN = timedelta(minutes=15)
+_GORIONE_CIPHER = Path('config/keirin-gorione-20261130.sealed.json')
 _IDENTITY = ('model_id', 'model_sha256', 'model_file_sha256')
 _ADMISSION_FIELDS = frozenset((
     'source_attestation_sha256', 'source_verified_at', 'source_available_at_verified',
@@ -158,14 +160,51 @@ def predict_comparators(comparators, *, payload, original, original_meta, target
     return predictions
 
 
-def _compare_in_worker(output, repo, private_pem, day, inputs, input_at, prediction_at):
+def _gorione_forecast(repo, private_pem, day, inputs, input_at, prediction_at, dt_feature_sha256):
+    target = inputs['target']
+    require(target['day'] == day and day >= gorione.FIRST_DAY
+            and clock(prediction_at) < clock(target['cutoff_at']) - _MARGIN,
+            'GORICAL_GORIONE_DAY_OR_CLOCK')
+    cars = _shared_inputs(inputs['payload'], inputs['original'], inputs['original_meta'], target,
+                          input_at, prediction_at)
+    dt = dt_shadow.load_frozen(repo)
+    # This reconstructed DT-R1 law carries the source clock for the native
+    # feature gate; only the forecast at the observed start is returned.
+    row, reference, dt_identity = _dt_r1(dt, target, inputs['history_args'], input_at)
+    require(row['feature_input_sha256'] == checked_sha(dt_feature_sha256),
+            'GORICAL_GORIONE_FROZEN_DT_FEATURES')
+    model = gorione.load_encrypted_model(Path(repo) / _GORIONE_CIPHER, private_pem)
+    require(model.feature_names == dt[0].feature_names, 'GORICAL_GORIONE_FEATURE_SCHEMA')
+    forecast = gorione.predict(model, row, reference, prediction_at=prediction_at)
+    race_id = target['race_id']
+    native = gorione.checked_arms({race_id: reference}, {race_id: forecast})[gorione.MODEL][race_id]
+    identity = dict(model_id=dt_identity['model_id'], model_sha256=gorione.MODEL_SHA,
+                    model_file_sha256=gorione.MODEL_FILE_SHA)
+    return _compact(row, native, identity, target, prediction_at, cars)
+
+
+def _silence_worker():
     with open(os.devnull, 'wb') as sink:
         os.dup2(sink.fileno(), 1)
         os.dup2(sink.fileno(), 2)
+
+
+def _compare_in_worker(output, repo, private_pem, day, inputs, input_at, prediction_at):
+    _silence_worker()
     with output:
         models = load_comparators(repo, private_pem, day)
         forecasts = predict_comparators(models, **inputs, input_at=input_at, prediction_at=prediction_at)
         output.send((tuple(models), forecasts))
+
+
+def _gorione_in_worker(output, *args):
+    _silence_worker()
+    with output:
+        try:
+            forecast = _gorione_forecast(*args)
+        except Exception:
+            return
+        output.send((('gorione',), {'gorione': forecast}))
 
 
 def _bounded_worker(target, args, timeout):
@@ -194,4 +233,14 @@ def _bounded_worker(target, args, timeout):
 
 def compare_with_budget(repo, private_pem, day, inputs, input_at, prediction_at):
     """Pass verified material through a local pipe; never write decrypted inputs."""
-    return _bounded_worker(_compare_in_worker, (repo, private_pem, day, inputs, input_at, prediction_at), 25)
+    args = (repo, private_pem, day, inputs, input_at, prediction_at)
+    loaded, forecasts = _bounded_worker(_compare_in_worker, args, 25)
+    if 'dt_r1' not in forecasts or day < gorione.FIRST_DAY:
+        return loaded, forecasts
+    try:
+        more, candidate = _bounded_worker(_gorione_in_worker,
+                                          (*args, forecasts['dt_r1']['feature_input_sha256']), 12)
+    except Exception:
+        # A GORIONE worker failure must preserve the earlier certified arms.
+        return loaded, forecasts
+    return loaded + more, {**forecasts, **candidate}

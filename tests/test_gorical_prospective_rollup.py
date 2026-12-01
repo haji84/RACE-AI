@@ -38,6 +38,16 @@ class GoricalProspectiveRollupTests(unittest.TestCase):
         self.assertIsNone(group['scores']['trifecta']['paired_jst_day_log_loss_ci95'])
         self.assertEqual(summarize_matched_days({}), [])
 
+    def test_gorione_keeps_its_pin_and_marks_verified_history(self):
+        gorione = (DT[0], 'gorione', DT[2], 'e' * 64, 'f' * 64)
+        pair = (_score(.6), _score(.55))
+        grouped = {row['arm']: row for row in summarize_matched_days({
+            DAY_1: {DT: {'trifecta': [pair]}, gorione: {'trifecta': [pair]}}
+        })}
+        self.assertEqual(set(grouped), {'dt_r1', 'gorione'})
+        self.assertEqual(grouped['gorione']['model_sha256'], gorione[3])
+        self.assertTrue(grouped['gorione']['previous_results_replayed_for_existing'])
+
     def test_unequal_daily_sizes_are_pooled_and_intervals_cluster_by_day(self):
         first = [(_score(.61), _score(.57))]
         second = [(_score(.64, hit=False), _score(.55)),

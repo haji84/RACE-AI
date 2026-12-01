@@ -135,7 +135,7 @@ def _matched_summary(paired):
                 gorical_minus_existing_log_loss=gorical['log_loss'] - existing['log_loss'])
         groups.append(dict(gorical_model_version=version, arm=arm, model_id=model_id, model_sha256=model_sha,
                            model_file_sha256=model_file_sha, paired_races=scores['trifecta']['gorical']['races'],
-                           information_clock_shared=True, previous_results_replayed_for_existing=arm == 'dt_r1',
+                           information_clock_shared=True, previous_results_replayed_for_existing=arm in ('dt_r1', 'gorione'),
                            scores=scores))
     return groups
 

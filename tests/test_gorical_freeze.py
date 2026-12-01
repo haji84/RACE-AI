@@ -108,6 +108,35 @@ class GoricalFreezeTests(unittest.TestCase):
             freeze.validate_shadow_cipher(replaced, private_pem=self.private,
                 expected_cipher_sha256=sha256(replaced).hexdigest())
 
+    def test_gorione_requires_native_pins_and_same_frozen_dt_features(self):
+        from research.chatgpt_dt_r1 import gorione, public_shortlists
+
+        at = '2026-12-02T01:00:00+00:00'
+        race_id, day = '202612022801', '2026-12-02'
+        cutoff = '2026-12-02T01:30:00+00:00'
+        forecast = predict(dict(card(), race_id=race_id, cutoff_at=cutoff, inputs_as_of=at), [],
+                           seed=611, config=SimulationConfig(trials=16, max_trials=16))
+        payload = dict(race_id=race_id, day_jst=day, cutoff_at=cutoff, input_at=at, archive_commit=COMMIT,
+                       source_record_sha256='a' * 64, source_read_at=at, seal_started_at=at,
+                       forecast_sha256=freeze.digest(forecast), forecast=forecast)
+        arms = matched_arms(forecast)
+        arms['dt_r1'].update(model_id=public_shortlists.MODEL, model_sha256=public_shortlists.MODEL_SHA)
+        arms['gorione'] = dict(arms['dt_r1'], model_id=public_shortlists.MODEL,
+                               model_sha256=gorione.MODEL_SHA, model_file_sha256=gorione.MODEL_FILE_SHA)
+        matched = freeze.make_matched_inputs(payload, matched_source_proof(), arms, at)
+        self.assertEqual(freeze.checked_matched_models(dict(payload, matched_inputs=matched)), arms)
+        for key in ('feature_input_sha256', 'model_id', 'model_sha256', 'model_file_sha256'):
+            other = dict(arms, gorione=dict(arms['gorione'], **{key: 'c' * 64}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'MATCHED_GORIONE_BINDING'):
+                freeze.make_matched_inputs(payload, matched_source_proof(), other, at)
+        unknown_reference = dict(arms, dt_r1=dict(arms['dt_r1'], model_sha256='d' * 64))
+        with self.assertRaisesRegex(ValueError, 'MATCHED_GORIONE_BINDING'):
+            freeze.make_matched_inputs(payload, matched_source_proof(), unknown_reference, at)
+        with self.assertRaisesRegex(ValueError, 'MATCHED_GORIONE_BINDING'):
+            freeze.make_matched_inputs(payload, matched_source_proof(), {'gorione': arms['gorione']}, at)
+        with self.assertRaisesRegex(ValueError, 'MATCHED_GORIONE_BINDING'):
+            freeze.make_matched_inputs(dict(payload, day_jst='2026-11-30'), matched_source_proof(), arms, at)
+
     def test_unavailable_or_late_comparators_leave_an_ordinary_original(self):
         def common(race_id, at):
             source = self.source(race_id, at)

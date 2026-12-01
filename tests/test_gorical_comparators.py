@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from race_ai.gorical import comparators
 from race_ai.gorical.official import _VerifiedHistoryReceipt
-from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs
+from research.chatgpt_dt_r1 import codex_future_candidate, gorione, official_inputs, pipeline
 from research.chatgpt_dt_r1.data import input_digest
 from research.chatgpt_dt_r1.policy import clock
 from research.chatgpt_dt_r1 import test_codex_future_candidate as codex_fixture
@@ -130,3 +130,77 @@ class GoricalComparatorTests(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, 'COMPUTE_BUDGET'):
             comparators._bounded_worker(_stall, (), 0.1)
         self.assertEqual({process.pid for process in active_children()}, children)
+
+    def test_gorione_uses_native_gates_and_shares_the_original_dt_features(self):
+        history = dict(history_records=[self.official_fixture.history(self.target)],
+                       history_verifier=self.official_fixture.verifier)
+        dt_model = dt_shadow.load_frozen(ROOT)
+        dt = self.predict({'dt_r1': dt_model}, history_args=history)['dt_r1']
+        original_forecast = pipeline.forecast_row
+
+        def candidate_forecast(model, row, *, prediction_at):
+            self.assertIs(model, dt_model[0])
+            self.assertEqual(row['feature_input_sha256'], dt['feature_input_sha256'])
+            self.assertEqual(row['context_as_of'], self.input_at)
+            self.assertEqual(prediction_at, self.prediction_at)
+            return dict(original_forecast(model, row, prediction_at=prediction_at), model_sha256=gorione.MODEL_SHA)
+
+        args = dict(payload=self.payload, original=self.original, original_meta=self.original_meta,
+                    target=self.target, history_args=history)
+        with (patch.object(comparators.dt_shadow, 'load_frozen', return_value=dt_model),
+              patch.object(gorione, 'load_encrypted_model', return_value=dt_model[0]) as load,
+              patch.object(gorione, 'checked_arms', wraps=gorione.checked_arms) as check,
+              patch.object(pipeline, 'forecast_row', side_effect=candidate_forecast) as infer):
+            arm = comparators._gorione_forecast(ROOT, b'fixture-only', self.day, args,
+                                                self.input_at, self.prediction_at, dt['feature_input_sha256'])
+            self.assertEqual(set(arm), FIELDS)
+            self.assertEqual(arm['model_id'], dt['model_id'])
+            self.assertEqual(arm['model_sha256'], gorione.MODEL_SHA)
+            self.assertEqual(arm['model_file_sha256'], gorione.MODEL_FILE_SHA)
+            self.assertEqual(arm['feature_input_sha256'], dt['feature_input_sha256'])
+            self.assertEqual(arm['trifecta'], dt['trifecta'])
+            load.assert_called_once_with(ROOT / 'config/keirin-gorione-20261130.sealed.json', b'fixture-only')
+            infer.assert_called_once()
+            control, native = check.call_args.args
+            self.assertEqual(control[self.target['race_id']]['prediction_at'], self.input_at)
+            self.assertEqual(native[self.target['race_id']]['prediction_at'], self.prediction_at)
+            for changed_args, observed, feature in (
+                (args, self.prediction_at, 'e' * 64),
+                (args, (clock(self.target['cutoff_at']) - timedelta(minutes=15)).isoformat(),
+                 dt['feature_input_sha256']),
+                (dict(args, original_meta=dict(self.original_meta, baseline_cipher_sha256='f' * 64)),
+                 self.prediction_at, dt['feature_input_sha256']),
+            ):
+                with self.assertRaises(ValueError):
+                    comparators._gorione_forecast(ROOT, b'fixture-only', self.day, changed_args,
+                                                  self.input_at, observed, feature)
+            infer.assert_called_once()
+        with (patch.object(comparators.dt_shadow, 'load_frozen', return_value=dt_model),
+              patch.object(gorione, 'load_encrypted_model', return_value=dt_model[0])):
+            with self.assertRaisesRegex(ValueError, 'COMMON_INPUT'):
+                comparators._gorione_forecast(ROOT, b'fixture-only', self.day, args,
+                                              self.input_at, self.prediction_at, dt['feature_input_sha256'])
+        with patch.object(gorione, 'load_encrypted_model', side_effect=OSError('missing encrypted model')):
+            with self.assertRaises(OSError):
+                comparators._gorione_forecast(ROOT, b'fixture-only', self.day, args,
+                                              self.input_at, self.prediction_at, dt['feature_input_sha256'])
+
+    def test_separate_budget_holds_only_gorione_and_does_not_run_without_dt(self):
+        originals = {'dt_r1': {'feature_input_sha256': 'a' * 64}, 'codex': {}}
+        initial = ('dt_r1', 'codex'), originals
+        with patch.object(comparators, '_bounded_worker', side_effect=[initial, TimeoutError()]) as worker:
+            self.assertEqual(comparators.compare_with_budget(ROOT, b'fixture-only', gorione.FIRST_DAY, {},
+                                                             self.input_at, self.prediction_at), initial)
+            self.assertEqual([call.args[2] for call in worker.call_args_list], [25, 12])
+            self.assertEqual(worker.call_args.args[1][-1], originals['dt_r1']['feature_input_sha256'])
+        with patch.object(comparators, '_bounded_worker', side_effect=[initial, (('gorione',), {'gorione': {}})]):
+            loaded, results = comparators.compare_with_budget(ROOT, b'fixture-only', gorione.FIRST_DAY, {},
+                                                              self.input_at, self.prediction_at)
+            self.assertEqual(loaded, ('dt_r1', 'codex', 'gorione'))
+            self.assertEqual(set(results), {'dt_r1', 'codex', 'gorione'})
+            self.assertNotIn('gorione', originals)
+        for day, first in (('2026-11-30', initial), (gorione.FIRST_DAY, (('codex',), {'codex': {}}))):
+            with patch.object(comparators, '_bounded_worker', return_value=first) as worker:
+                self.assertEqual(comparators.compare_with_budget(ROOT, b'fixture-only', day, {},
+                                                                 self.input_at, self.prediction_at), first)
+                worker.assert_called_once()
