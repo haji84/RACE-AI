@@ -169,7 +169,31 @@ class BlindDayTests(unittest.TestCase):
             with self.subTest(now=now):
                 self._check_runtime_freeze(now, input_at, result_status)
 
-    def _check_runtime_freeze(self, now, input_at, result_status):
+    def test_prospective_runtime_seals_with_the_actual_clock_and_never_reads_target_results(self):
+        early = datetime.fromisoformat('2026-11-29T12:00:00+09:00')
+        self._check_runtime_freeze(early, early, 'VERIFIED_NORMAL', prospective=True)
+
+    def test_prospective_freeze_rejects_a_closed_window_before_writing(self):
+        freeze = Mock()
+        with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_BASELINE_T15$'):
+            blind.evaluate_day(DAY, RACES, lambda rid: (forecast(rid), AS_OF), freeze,
+                               None, now=lambda: NOW)
+        freeze.assert_not_called()
+
+    def test_prospective_freeze_rejects_a_write_that_could_not_finish_before_t15(self):
+        deadline = datetime.fromisoformat(AS_OF)
+        moments = [deadline - timedelta(seconds=1)]
+        as_of = (deadline - timedelta(minutes=2)).isoformat()
+
+        def freeze(*_):
+            moments[0] = deadline + timedelta(seconds=1)
+            return 'b' * 64
+
+        with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_BASELINE_T15$'):
+            blind.evaluate_day(DAY, RACES, lambda rid: (dict(forecast(rid), prediction_at=as_of), as_of), freeze,
+                               None, now=lambda: moments[0])
+
+    def _check_runtime_freeze(self, now, input_at, result_status, *, prospective=False):
         rid = RACES[0]
         pin = 'c' * 40
         source_at = '2026-11-29T11:00:00+09:00'
@@ -205,16 +229,26 @@ class BlindDayTests(unittest.TestCase):
                   patch.object(blind.settlement, '_result_row', return_value=result) as read_result,
                   patch.object(blind.codec, 'seal_evidence', return_value=b'encrypted-fixture') as seal,
                   patch.dict(blind.os.environ, {'GITHUB_RUN_ID': '123'}), redirect_stderr(StringIO())):
+                option = {'prospective_baseline': True} if prospective else {}
                 summary = blind.run(repo=root, private_root=root, owner_public_pem=root / 'key.pem',
-                    owner_private_pem=b'private', day=DAY, cipher_output=cipher, now=lambda: now)
+                    owner_private_pem=b'private', day=DAY, cipher_output=cipher, now=lambda: now, **option)
             self.assertEqual(summary['forecast_races'], 1)
-            self.assertEqual(summary['common_scorable'], int(result_status == 'VERIFIED_NORMAL'))
             self.assertEqual(summary['source_archive_commit'], pin)
             sealed_forecast = seal.call_args.args[0]['forecasts'][rid]
             self.assertEqual(sealed_forecast['race_id'], rid)
             self.assertEqual(datetime.fromisoformat(sealed_forecast['prediction_at']), input_at)
-            before_result.assert_called_once_with(store, [rid])
-            read_result.assert_called_once_with(store, rid, b'private', original, now)
+            if prospective:
+                self.assertEqual(summary['state'], 'PROSPECTIVE_BASELINE_CIPHER_SAVED')
+                self.assertEqual(summary['earliest_forecast_cutoff_at'], CUTOFF)
+                self.assertEqual(summary['target_result_reads'], 0)
+                self.assertEqual(summary['common_scorable'], 0)
+                self.assertIsNone(summary['result_archive_commit'])
+                before_result.assert_not_called()
+                read_result.assert_not_called()
+            else:
+                self.assertEqual(summary['common_scorable'], int(result_status == 'VERIFIED_NORMAL'))
+                before_result.assert_called_once_with(store, [rid])
+                read_result.assert_called_once_with(store, rid, b'private', original, now)
 
     def test_verified_hold_can_be_revisited_without_zero_forecast_success(self):
         self.assertEqual(blind._exit_status({'state': 'HOLD_NO_VERIFIED_COMMON_RACE', 'forecast_races': 2}), 0)
@@ -252,6 +286,12 @@ class BlindDayTests(unittest.TestCase):
                 blind._cipher_member(packet)
 
     def test_rescore_reuses_seal_and_forecasts_before_result_read(self):
+        self._check_rescore()
+
+    def test_prospective_baseline_binds_real_deadline_and_authenticated_job_completion(self):
+        self._check_rescore(prospective=True)
+
+    def _check_rescore(self, *, prospective=False):
         from hashlib import sha256
         from zipfile import ZipFile
         from io import BytesIO
@@ -261,7 +301,9 @@ class BlindDayTests(unittest.TestCase):
         run_id = str(run_fixture[0]['run']['id'])
         code = run_fixture[0]['run']['head_sha']
         pin, latest = 'c' * 40, 'd' * 40
-        cipher = dict(day_jst=DAY, observed_at=NOW.isoformat())
+        freeze_at = datetime.fromisoformat(DAY + 'T12:00:00+09:00') if prospective else NOW
+        input_at = (freeze_at - timedelta(seconds=10)).isoformat() if prospective else AS_OF
+        cipher = dict(day_jst=DAY, observed_at=freeze_at.isoformat())
         raw = report_bytes(cipher)
         original_meta = {rid: dict(race_id=rid, cutoff_at=CUTOFF) for rid in RACES[:2]}
         before = {RACES[0]: [{'revision': 1}]}
@@ -273,7 +315,7 @@ class BlindDayTests(unittest.TestCase):
         saved = {}
 
         def freeze(packet, forecasts):
-            saved.update(schema=blind.SCHEMA, scope=blind.SCOPE, day_jst=DAY,
+            saved.update(schema=blind.SCHEMA, scope=packet['scope'], day_jst=DAY,
                          source_archive_commit=pin, model_sha256=public_shortlists.MODEL_SHA,
                          safety_projection=packet, forecasts=forecasts,
                          safe_report=dict(day_jst=DAY, registered_races=3, forecast_races=2))
@@ -283,23 +325,26 @@ class BlindDayTests(unittest.TestCase):
             return dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3])
 
         def predict(rid):
-            return (forecast(rid), AS_OF) if rid in original_meta else None
+            return (dict(forecast(rid), prediction_at=input_at), input_at) if rid in original_meta else None
 
         def old_result(rid):
             return dict(race_id=rid, day=DAY, result_status='MISSING_SAVED_RESULT')
 
-        producer_summary = blind.evaluate_day(DAY, RACES, predict, freeze, old_result, now=lambda: NOW)
-        expected = blind.evaluate_day(DAY, RACES, predict, freeze, result, now=lambda: NOW)
+        producer_summary = blind.evaluate_day(DAY, RACES, predict, freeze,
+                                              None if prospective else old_result, now=lambda: freeze_at)
+        expected = blind._score_frozen(saved['safety_projection'], saved['forecasts'], sha256(raw).hexdigest(), result)
         receipt = dict(producer_summary, reader_run_id=run_id, reader_code_commit=code, source_archive_commit=pin,
-                       result_archive_commit=pin, provider_source_requests=0, state_writes=0)
+                       result_archive_commit=None if prospective else pin, provider_source_requests=0, state_writes=0)
+        started = (freeze_at - timedelta(minutes=1)).isoformat()
+        completed = (freeze_at + timedelta(minutes=3)).isoformat()
+        created = (freeze_at + timedelta(minutes=2)).isoformat()
         for roles, member, contents, name in zip(run_fixture, ('dt-r1-blind-day.sealed.json', 'summary.json'),
                 (raw, report_bytes(receipt)), ('keirin-dt-r1-blind-day-cipher-', 'keirin-result-live-receipt-')):
             roles['run'].update(event='workflow_dispatch', path='.github/workflows/keirin-result-live.yml',
-                                created_at='2026-11-29T11:59:00Z')
-            roles['job'].update(name='observe-results', started_at='2026-11-29T11:59:00Z',
-                                completed_at='2026-11-29T12:03:00Z')
+                                created_at=started)
+            roles['job'].update(name='observe-results', started_at=started, completed_at=completed)
             roles['archive_bytes'] = archive_bytes(member, contents)
-            roles['artifact'].update(name=name+run_id, created_at='2026-11-29T12:02:00Z',
+            roles['artifact'].update(name=name+run_id, created_at=created,
                                        digest='sha256:'+sha256(roles['archive_bytes']).hexdigest())
         run_fixture[1]['job'] = run_fixture[0]['job'].copy()
         client = Mock()
@@ -321,6 +366,23 @@ class BlindDayTests(unittest.TestCase):
             self.assertEqual(reads.call_count, 3)
             model.assert_not_called()
             reads.reset_mock()
+            if prospective:
+                for role in run_fixture:
+                    role['job']['completed_at'] = CUTOFF
+                with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_BASELINE_SERVER_T15$'):
+                    blind._restore_private_projection(client, run_id, DAY, b'test-only', lambda: NOW)
+                for role in run_fixture:
+                    role['job']['completed_at'] = completed
+                altered = archive_bytes('summary.json', report_bytes(
+                    dict(receipt, earliest_forecast_cutoff_at=DAY + 'T15:00:00+09:00')))
+                run_fixture[1]['archive_bytes'] = altered
+                run_fixture[1]['artifact']['digest'] = 'sha256:' + sha256(altered).hexdigest()
+                with self.assertRaisesRegex(blind.settlement.SettlementError, 'BLIND_DAY_BASELINE_SERVER_T15$'):
+                    blind._restore_private_projection(client, run_id, DAY, b'test-only', lambda: NOW)
+                canonical = archive_bytes('summary.json', report_bytes(receipt))
+                run_fixture[1]['archive_bytes'] = canonical
+                run_fixture[1]['artifact']['digest'] = 'sha256:' + sha256(canonical).hexdigest()
+                reads.assert_not_called()
             current.index['originals'] = {}
             with self.assertRaises(blind.settlement.SettlementError):
                 blind._rescore(current, repo=Path('.'), day=DAY, private=b'test-only',
