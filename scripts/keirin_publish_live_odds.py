@@ -44,6 +44,25 @@ def _keys(tickets, cars):
     return {'-'.join(map(str, ticket)) for ticket in tickets if set(ticket) <= cars}
 
 
+def _add_gorical_targets(store, head, day, targets):
+    from race_ai.gorical.publication import checked_packet
+
+    try:
+        raw = store.read_previous(head, f'gorical/{day}.json')
+        packet = checked_packet(public._json(raw)) if raw is not None else None
+    except (OSError, SubprocessError, KeyError, TypeError, ValueError):
+        return
+    if packet is None or packet['day'] != day:
+        return
+    for row in packet['races']:
+        target = targets.get(row['race_id'])
+        if (target is None or not target.cutoff or row['starter_cars'] != target.starters
+                or live.when(row['cutoff_at']) != live.when(target.cutoff)):
+            continue
+        for market, field in (('3t', 'trifecta'), ('2t', 'exacta')):
+            target.wanted[market].update(row[field])
+
+
 def public_targets(store, head, day, roster):
     documents = (
         ('forecasts', public.checked), ('references', public.checked_reference),
@@ -102,6 +121,7 @@ def public_targets(store, head, day, roster):
             if target is not None and target.starters:
                 for arm in (row, row.get('dt_r1', {})):
                     target.wanted['2t'].update(_keys(arm.get('exacta_top2', ()), set(target.starters)))
+    _add_gorical_targets(store, head, day, targets)
     return {rid: t for rid, t in targets.items() if t.starters and t.cutoff and any(t.wanted.values())}, len(inconsistent)
 
 

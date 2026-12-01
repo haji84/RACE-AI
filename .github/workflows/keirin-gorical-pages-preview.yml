@@ -1,0 +1,124 @@
+name: GORICAL protected Pages preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'JST race day, defaults to today'
+        type: string
+      index_commit:
+        description: 'Optional official archive revision'
+        type: string
+  workflow_run:
+    workflows: ['GORICAL protected P1 shadow']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-protected-pages-preview
+  cancel-in-progress: false
+
+jobs:
+  signal:
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/keirin-gorical-shadow.yml' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.id == 1416489937 &&
+        (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.signal.outputs.ready }}
+    steps:
+      - id: signal
+        name: Check the exact independent-origin job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
+          UPSTREAM_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$UPSTREAM_RUN" =~ ^[1-9][0-9]{0,16}$ ]]
+          [[ "$UPSTREAM_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$UPSTREAM_SHA" =~ ^[a-f0-9]{40}$ ]]
+          inventory="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN/attempts/$UPSTREAM_ATTEMPT/jobs?per_page=100")"
+          if jq -es --arg run "$UPSTREAM_RUN" --arg attempt "$UPSTREAM_ATTEMPT" --arg head "$UPSTREAM_SHA" '
+            . as $pages
+            | length > 0
+              and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
+              and ([.[].jobs[]] as $jobs
+                | ($jobs | length) == $pages[0].total_count
+                  and ([$jobs[].id] | unique | length) == ($jobs | length)
+                  and ([$jobs[] | select(.name == "attest")] | length == 1
+                    and (.[0] | .id > 0 and (.run_id | tostring) == $run
+                      and (.run_attempt | tostring) == $attempt and .head_sha == $head
+                      and .status == "completed" and .conclusion == "success")))
+          ' <<< "$inventory" >/dev/null; then
+            receipt_path="state/keirin/gorical/v1/runs/$UPSTREAM_RUN.github-origin.json"
+            receipt_status=0
+            receipt="$(gh api --method GET "repos/$GITHUB_REPOSITORY/contents/$receipt_path" \
+              --raw-field ref=state/keirin-encrypted-history --jq '.type == "file" and .size > 0 and .size < 131072' 2>&1)" || receipt_status=$?
+            if [ "$receipt_status" -eq 0 ] && [ "$receipt" = true ]; then
+              printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            elif [[ "$receipt" == *'(HTTP 404)'* ]]; then
+              printf '%s\n' 'No retained origin witness for this completed run.'
+            else
+              printf '%s\n' 'Cannot verify the retained origin witness.'
+              exit 1
+            fi
+          fi
+
+  preview:
+    needs: signal
+    if: needs.signal.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
+      - name: Render the independently verified forecasts in a private temporary Pages tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PAGES_DAY: ${{ inputs.day }}
+          PAGES_INDEX: ${{ inputs.index_commit }}
+          UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          status=0
+          output="$(python -m scripts.keirin_gorical_pages_preview --day "$PAGES_DAY" --index-commit "$PAGES_INDEX" \
+            --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")" || status=$?
+          if [ "$status" -ne 0 ]; then
+            printf '%s\n' "$output"
+            exit "$status"
+          fi
+          jq -ce 'select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false)' <<< "$output"
+          {
+            printf '## GORICAL Pages preview proof\n\n~~~json\n'
+            jq '.' <<< "$output"
+            printf '~~~\n'
+          } >> "$GITHUB_STEP_SUMMARY"
