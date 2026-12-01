@@ -837,7 +837,8 @@ jobs:
               day_arg+=(--recover-exact-numerics)
               if [[ -n "$DT_R1_HISTORY_AVX2_ARCHIVE" ]]; then
                 [[ "$DT_R1_HISTORY_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ &&
-                   -z "$DT_R1_PROBABILITY_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" != true ]]
+                   ( ( -z "$DT_R1_PROBABILITY_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" != true ) ||
+                     ( "$DT_R1_PROBABILITY_ARCHIVE" = "$DT_R1_HISTORY_AVX2_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" == true ) ) ]] || exit 2
                 day_arg+=(--history-avx2-archive "$DT_R1_HISTORY_AVX2_ARCHIVE")
               fi
               if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
