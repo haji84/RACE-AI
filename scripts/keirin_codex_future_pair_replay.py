@@ -35,7 +35,7 @@ def _need(ok):
 
 
 def replay_codex_original(entry, raw, manifest, source, rid, private, candidate, client, cache, *,
-                          read_forecast_evidence=None):
+                          read_forecast_evidence=None, probability_recovery=None):
     """Verify and reproduce one sealed original from the caller's admitted batch.
 
     The caller verifies the producer/readback GitHub witness and matches the
@@ -113,6 +113,16 @@ def replay_codex_original(entry, raw, manifest, source, rid, private, candidate,
         reproduced.update(prediction_at=clocks['prediction_at'], scope=scope + '_PENDING_INDEPENDENT_READBACK',
                           forecast_original_independently_read_back=False, production_promoted=False)
         reproduced = records.wire(reproduced)
-        if digest(saved['forecast']) != digest(reproduced):
-            raise CodexReplayError(distribution_hold, classify_difference(saved['forecast'], reproduced))
+        expected = digest(saved['forecast'])
+
+        def matches(forecast):
+            return digest(forecast) == expected
+
+        if not matches(reproduced):
+            diagnostic = classify_difference(saved['forecast'], reproduced)
+            if probability_recovery is not None and diagnostic in ('SMALL_NUMERIC_DIFFERENCE', 'MARKET_ORDER_CHANGED'):
+                recovered = probability_recovery.recover(candidate, row, reproduced, matches=matches)
+                if isinstance(recovered, dict) and matches(recovered):
+                    return saved['forecast']
+            raise CodexReplayError(distribution_hold, diagnostic)
         return saved['forecast']

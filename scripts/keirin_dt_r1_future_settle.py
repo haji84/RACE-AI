@@ -476,7 +476,8 @@ def _score_personal_pairs(admitted, outcomes, personal_pairs, personal_holds):
             comparison='seven_and_personal_days_8_to_30', comparison_forecasts=personal_pairs))
 
 
-def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *, replay_diagnostics=None):
+def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *,
+                      replay_diagnostics=None, exact_probability_replay=None):
     comparable = admitted.keys() & codex.keys() & same_source
     registered = [dict(row, input_sha256=codex[row['race_id']]['input_sha256']) if row['race_id'] in codex else row
                   for row in outcomes]
@@ -485,7 +486,7 @@ def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *
     codex_total = summarize_predictions(list(codex.values()), registered)
     del codex_total['proper_scores']
     need(len(codex) + sum(holds.values()) == retained, 'CODEX_RETAINED_PARTITION')
-    return dict(registered_day=len(outcomes), codex_independently_timed=retained, codex_replayed=len(codex),
+    report = dict(registered_day=len(outcomes), codex_independently_timed=retained, codex_replayed=len(codex),
         dt_r1_replayed=len(admitted), same_source_originals=len(comparable), official_scorable_pairs=len(scorable),
         common_result_states=dict(Counter(row['result_status'] for row in common)), replay_holds=holds,
         replay_diagnostics=replay_diagnostics or {},
@@ -495,6 +496,9 @@ def _score_codex_pair(admitted, outcomes, codex, same_source, retained, holds, *
                 for name, forecasts in (('dt_r1', admitted), ('codex', codex))},
         paired_one_point=_paired_one_point(scorable, baseline='codex', baseline_forecasts=codex,
             comparison='dt_r1', comparison_forecasts=admitted))
+    if exact_probability_replay is not None:
+        report['exact_probability_replay'] = exact_probability_replay
+    return report
 
 
 def _replay_registered(race_ids, day, entries, eligible, reader_holds, forecast_loader):
@@ -647,7 +651,7 @@ def _same_codex_peer(codex, dt):
 
 
 def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selected, loaded, packet_cache,
-                        read_forecast_evidence=None, require_fixed_cohort=False):
+                        read_forecast_evidence=None, require_fixed_cohort=False, probability_recovery=None):
     from research.chatgpt_dt_r1 import codex_future_candidate
     from scripts.keirin_codex_future_pair_replay import CodexReplayError, replay_codex_original
 
@@ -665,7 +669,15 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             trained = codex_future_candidate.load_frozen(repo, private, current.day)
     forecasts, compatible, holds, checked = {}, set(), Counter(), set()
     diagnostics = Counter()
-    for slot, record in retained.items():
+    ordered_slots = retained
+    replay_options = dict(read_forecast_evidence=read_forecast_evidence)
+    if probability_recovery is not None:
+        # Only the existence of a saved result affects the order of bounded attempts.
+        saved_results = current.index['results']
+        ordered_slots = sorted(retained, key=lambda slot: (slots[slot] not in saved_results, slot))
+        replay_options['probability_recovery'] = probability_recovery
+    for slot in ordered_slots:
+        record = retained[slot]
         rid, manifest = slots[slot], record['manifest']
         info = manifest['summary']
         try:
@@ -682,8 +694,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             raw = archive.read_blob_bytes(work, current.head, record['cipher_path'],
                                          max_bytes=batch_retention.MAX_ARCHIVE_BYTES + 1)
             forecast = replay_codex_original(record['entry'], raw, manifest, source, rid, private,
-                                             trained, client, packet_cache,
-                                             read_forecast_evidence=read_forecast_evidence)
+                                             trained, client, packet_cache, **replay_options)
             need(forecast['race_id'] == rid and forecast['day'] == current.day and forecast['status'] == 'READY' and
                  all(forecast[key] == model[key] for key in ('model_id', 'model_sha256')), 'CODEX_FORECAST_IDENTITY')
             if slot in dt_selected and _same_codex_peer(record, dt_selected[slot]):
@@ -701,7 +712,8 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
     if require_fixed_cohort:
         need(len(compatible) == len(forecasts) == len(retained), 'CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
     return partial(_score_codex_pair, codex=forecasts, same_source=compatible, retained=len(retained),
-                   holds=dict(holds), replay_diagnostics=dict(diagnostics))
+                   holds=dict(holds), replay_diagnostics=dict(diagnostics),
+                   exact_probability_replay=probability_recovery.report() if probability_recovery is not None else None)
 
 
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
@@ -790,9 +802,13 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     codex_report = None
     if codex_repo is not None and not profile_pair:
         try:
+            probability_recovery = None
+            if codex_primary_controls is not None:
+                from research.chatgpt_dt_r1.codex_probability_recovery import CodexProbabilityRecovery
+                probability_recovery = CodexProbabilityRecovery(codex_repo)
             codex_report = _prepare_codex_pair(work=work, current=current, private=private, repo=codex_repo,
                 client=client, slots=slots, dt_selected=selected, loaded=loaded, packet_cache=cache,
-                read_forecast_evidence=read_forecast_evidence)
+                read_forecast_evidence=read_forecast_evidence, probability_recovery=probability_recovery)
         except SettlementError as error:
             state = 'HOLD_' + error.reason
             codex_report = lambda *_: dict(state=state, formal_three_way_races=0)

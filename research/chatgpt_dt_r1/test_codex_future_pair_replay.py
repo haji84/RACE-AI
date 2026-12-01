@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs
@@ -81,10 +81,10 @@ class CodexFuturePairReplayTests(TestCase):
         self.reads.append(meta)
         return self.fixture.payload
 
-    def call(self, *, entry=None, raw=None, manifest=None, candidate=None, read_forecast_evidence=None):
+    def call(self, *, entry=None, raw=None, manifest=None, candidate=None, read_forecast_evidence=None, **options):
         return replay.replay_codex_original(entry or self.entry, raw or self.raw,
             manifest or self.manifest, self.source, self.rid, self.private, candidate or self.candidate,
-            object(), {}, read_forecast_evidence=read_forecast_evidence)
+            object(), {}, read_forecast_evidence=read_forecast_evidence, **options)
 
     def rewrite(self, change):
         saved = codec.decrypt_evidence(self.raw, self.private)
@@ -146,6 +146,61 @@ class CodexFuturePairReplayTests(TestCase):
         with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$') as caught:
             self.call(**self.rewrite(change))
         self.assertEqual(caught.exception.diagnostic, 'SMALL_NUMERIC_DIFFERENCE')
+
+    def test_retry_returns_the_untouched_verified_original_only_on_full_digest_match(self):
+        saved = codec.decrypt_evidence(self.raw, self.private)
+        for difference in ('probability', 'order'):
+            with self.subTest(difference=difference):
+                native = deepcopy(self.forecast)
+                if difference == 'probability':
+                    ticket = native['exactas'][0]
+                    ticket['probability'] = nextafter(ticket['probability'], 1.)
+                else:
+                    native['trifectas'][1:3] = native['trifectas'][1:3][::-1]
+                native.update(prediction_at=self.entry['clocks']['prediction_started_at'])
+                recovery = Mock()
+
+                def recover(_, row, reproduced, *, matches):
+                    self.assertEqual(row['feature_input_sha256'], self.row['feature_input_sha256'])
+                    self.assertTrue(matches(saved['forecast']))
+                    self.assertFalse(matches(reproduced))
+                    return deepcopy(saved['forecast'])
+
+                recovery.recover.side_effect = recover
+                with patch.object(codex_future_candidate, 'forecast', return_value=native):
+                    actual = self.call(probability_recovery=recovery, read_forecast_evidence=lambda _: saved)
+                self.assertIs(actual, saved['forecast'])
+                recovery.recover.assert_called_once()
+
+    def test_retry_cannot_admit_changed_metadata_or_a_different_full_forecast(self):
+        recovery = Mock(return_value=None)
+        with self.subTest(difference='different forecast'):
+            saved = codec.decrypt_evidence(self.raw, self.private)
+            ticket = saved['forecast']['exactas'][0]
+            ticket['probability'] = nextafter(ticket['probability'], 1.)
+            wrong = deepcopy(saved['forecast'])
+            wrong['input_sha256'] = 'e' * 64
+            recovery.recover.return_value = wrong
+            with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$') as caught:
+                self.call(probability_recovery=recovery, read_forecast_evidence=lambda _: saved)
+            self.assertEqual(caught.exception.diagnostic, 'SMALL_NUMERIC_DIFFERENCE')
+            recovery.recover.assert_called_once()
+        with self.subTest(difference='changed original metadata'):
+            recovery.reset_mock()
+            changed = self.rewrite(lambda saved: saved['forecast'].update(input_sha256='e' * 64))
+            with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$') as caught:
+                self.call(probability_recovery=recovery, **changed)
+            self.assertEqual(caught.exception.diagnostic, 'FORECAST_METADATA_CHANGED')
+            recovery.recover.assert_not_called()
+
+    def test_successful_native_replay_and_failed_feature_admission_skip_retry(self):
+        recovery = Mock()
+        self.assertEqual(self.call(probability_recovery=recovery), self.forecast)
+        changed = self.rewrite(lambda saved: saved['feature_row']['codex_features']['riders'][0]
+                               .update(points=-1))
+        with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_FEATURES$'):
+            self.call(probability_recovery=recovery, **changed)
+        recovery.recover.assert_not_called()
 
     def test_wrong_candidate_day_and_official_cutoff_fail_closed(self):
         with self.assertRaisesRegex(replay.CodexReplayError, '^CODEX_REPLAY_DISTRIBUTION$'):
