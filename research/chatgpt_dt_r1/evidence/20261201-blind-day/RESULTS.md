@@ -339,3 +339,5 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 18:51 JST、[2候補のActions引継ぎ #598](https://github.com/haji84/RACE-AI/pull/598) を保護main `ebb3477c06f87379cea4ba708a7e5268b2d5650a` へ統合した。独立レビュー、ローカル149テスト、GitHubの対象チェック10件と全ファイル一致を確認。明示登録した公式基準から113特徴版と最終バック3着補正版の固定・別ジョブ読戻しを順につなぎ、GitHub上のT−15完了を検証する。初回の実レース通し確認は、公式事前資料が揃う次の適格日。12月2日の公式保存索引は現時点で未作成。
 
 18:51 JST、[夜間固定106の公式採点](https://github.com/haji84/RACE-AI/actions/runs/46617565758) は索引 `37bcc8153ab095e885029e86af4c9b65b26137bc` で事前原本13組を確認。完全一致0組で公式採点を保留した。通常106版の数値差10、凍結版の数値差1、履歴なし対照の市場ハッシュ差2。既存の凍結版の再試行はHaswell・AVX2・4スレッドで14/14の一致を確認したが、処理上限で3試行が残り、106版と半周版の演算設定は未確定。保全済み原本に完全一致した組だけを採点対象とする。 [固定保留集計](dt-r1-order-night-score-hold-1851.json)
+
+19:03 JST、[18:30枠の公式限定観測](https://github.com/haji84/RACE-AI/actions/runs/46620460651) が公式着順1件を追加し完了。公式暗号索引 `a38943f59ff8a885ba81440c86c5610227a640e0` で全16件、追加夜間候補13件に対応する着順は2件。公開側は [最新の取得](https://github.com/haji84/RACE-AI/actions/runs/46622241598) で一致54件。公開固定83原本の [追加採点](https://github.com/haji84/RACE-AI/actions/runs/46622804744) を開始。 [公式観測の固定集計](dt-r1-official-observation-1903.json)
