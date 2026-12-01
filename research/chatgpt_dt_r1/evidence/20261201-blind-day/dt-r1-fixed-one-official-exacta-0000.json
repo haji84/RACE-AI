@@ -1,0 +1,190 @@
+{
+  "artifact_id": 15502571312,
+  "artifact_sha256": "89ead249b148a92a5cbe4bb006c41782303ba44113470a10bf34015f7ec58efb",
+  "observed_at": "2026-12-01T15:00:08Z",
+  "official_exacta_payout": {
+    "field_structure": {
+      "RH3HaraiGakuDispItemSubData": {
+        "labelled_exacta": 0,
+        "matches_first_second": 0,
+        "present": 127,
+        "valid_ordered_pair": 0
+      },
+      "RT3HaraiGakuDispItemSubData": {
+        "labelled_exacta": 0,
+        "matches_first_second": 0,
+        "present": 127,
+        "valid_ordered_pair": 0
+      }
+    },
+    "forecast_hits": 24,
+    "forecast_result_pairs": 127,
+    "hits": 0,
+    "holds_by_state": {
+      "HOLD_EXACTA_MARKET_LABEL": 127
+    },
+    "market": "exacta",
+    "missing_official_payout_unit": 0,
+    "monetary_scorable_races": 0,
+    "official_result_archive_commits": {
+      "2026-11-28": "9cc627f937f13999a91ce40c8ea11ac880c10c69",
+      "2026-11-29": "b5bbd1b8070fa2dd4606cd819dde81a9c9b3fa52",
+      "2026-11-30": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+      "2026-12-01": "6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2"
+    },
+    "payout_yen": 0,
+    "points_per_race": 1,
+    "return_rate": null,
+    "schema": "DT_R1_FIXED_ONE_OFFICIAL_EXACTA_PAYOUT_V1",
+    "stake_yen": 0,
+    "state": "HOLD_OFFICIAL_EXACTA_PAYOUT_EVIDENCE",
+    "unit_yen": 100,
+    "unverified_official_payout": 127,
+    "virtual_profit_yen": 0,
+    "virtual_roi": null
+  },
+  "official_trifecta_payout": {
+    "forecast_result_pairs": 127,
+    "hits": 14,
+    "market": "trifecta",
+    "missing_official_payout_unit": 0,
+    "monetary_scorable_races": 127,
+    "official_result_archive_commits": {
+      "2026-11-28": "9cc627f937f13999a91ce40c8ea11ac880c10c69",
+      "2026-11-29": "b5bbd1b8070fa2dd4606cd819dde81a9c9b3fa52",
+      "2026-11-30": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+      "2026-12-01": "6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2"
+    },
+    "payout_yen": 8670,
+    "points_per_race": 1,
+    "return_rate": 0.6826771653543308,
+    "schema": "DT_R1_FIXED_ONE_OFFICIAL_TRIFECTA_PAYOUT_V1",
+    "stake_yen": 12700,
+    "state": "OFFICIAL_TRIFECTA_PAYOUT_MEASURED",
+    "unit_yen": 100,
+    "virtual_profit_yen": -4030
+  },
+  "read_only_fields": {
+    "provider_source_requests": 0,
+    "state_writes": 0
+  },
+  "reader_code_commit": "573b070493e86e5ca08484d9bc7386ac7dcd8497",
+  "reader_run_id": 46672439050,
+  "scored_races": 127,
+  "state": "FIXED_ONE_RAW_RELIABILITY_MEASURED",
+  "summary_sha256": "baf97851ad6a8f016233fdd853b49200333004e81c3c7badfdde978fe8ce197e",
+  "trifecta_reference_run": 46644077427,
+  "public_exacta_reference_slot_overlap": {
+    "public_result_commit": "d9adced6ee98cebafb48175d1914dc4ad40bf14b",
+    "cohort": [
+      {
+        "day_jst": "2026-11-28",
+        "official_archive_commit": "9cc627f937f13999a91ce40c8ea11ac880c10c69",
+        "official_index_sha256": "3b5911b02ae56f5cc5827ecd556ff848bde9a9b70675582afc91183367d1f938",
+        "public_results_sha256": "427133440836dca9fdfebf6be677d78a1bc0ff263590702ee6b587a8d0212de4",
+        "official_result_slots": 52,
+        "public_reference_price_slots": 75,
+        "slots_with_both": 50,
+        "sealed_audit_count": 31,
+        "sealed_audit_with_public_slot_lower_bound": 29,
+        "sealed_audit_with_public_slot_upper_bound": 31
+      },
+      {
+        "day_jst": "2026-11-29",
+        "official_archive_commit": "b5bbd1b8070fa2dd4606cd819dde81a9c9b3fa52",
+        "official_index_sha256": "5b38456473bfff75a718bade79c8430f19f333efb142a1af40db254fd21259c2",
+        "public_results_sha256": "6a87e2d152d20ef50950f30c1797942571c47961f41bf07dfa678ddefcc13201",
+        "official_result_slots": 51,
+        "public_reference_price_slots": 54,
+        "slots_with_both": 51,
+        "sealed_audit_count": 51,
+        "sealed_audit_with_public_slot_lower_bound": 51,
+        "sealed_audit_with_public_slot_upper_bound": 51
+      },
+      {
+        "day_jst": "2026-11-30",
+        "official_archive_commit": "defebc0330d3b25a9e613b2ee8c0ff6510201697",
+        "official_index_sha256": "a9d1b397349c5968f44ea7f67474237b9080c07a44bce751066eaf10f0ed9e4c",
+        "public_results_sha256": "282ff6155db2bd70e690aa2709c8d08249a91fd8fc93ae93c78e81e37a3bc362",
+        "official_result_slots": 30,
+        "public_reference_price_slots": 34,
+        "slots_with_both": 29,
+        "sealed_audit_count": 29,
+        "sealed_audit_with_public_slot_lower_bound": 28,
+        "sealed_audit_with_public_slot_upper_bound": 29
+      },
+      {
+        "day_jst": "2026-12-01",
+        "official_archive_commit": "6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2",
+        "official_index_sha256": "0f79fb9407d0c794cbe9702071911c4c3dfb94a0636b54165a1a2b3abe4af3d6",
+        "public_results_sha256": "1f82618d1a27f2e5af772a2bbcad0a9fea4eab4bcf0c4449b1cb25989c5b0419",
+        "official_result_slots": 17,
+        "public_reference_price_slots": 80,
+        "slots_with_both": 17,
+        "sealed_audit_count": 16,
+        "sealed_audit_with_public_slot_lower_bound": 16,
+        "sealed_audit_with_public_slot_upper_bound": 16
+      }
+    ]
+  },
+  "next_prospective_official_signal": {
+    "day_jst": "2026-12-02",
+    "official_archive_commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+    "archive": {
+      "state": "not_stored"
+    },
+    "official": [
+      {
+        "id": 46665022113,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-01T14:14:00Z"
+      },
+      {
+        "id": 46652657662,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-01T13:05:10Z"
+      },
+      {
+        "id": 46578504215,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-01T04:49:26Z"
+      },
+      {
+        "id": 46574755584,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-01T04:18:12Z"
+      }
+    ],
+    "watchdog": [
+      {
+        "id": 46641424514,
+        "event": "schedule",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-01T11:57:31Z"
+      },
+      {
+        "id": 46535640020,
+        "event": "schedule",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-11-30T23:19:57Z"
+      },
+      {
+        "id": 46396166691,
+        "event": "schedule",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-11-30T10:02:13Z"
+      }
+    ]
+  }
+}

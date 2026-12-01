@@ -449,3 +449,11 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 23:20 JST、[復旧モードの実行46665638641](https://github.com/haji84/RACE-AI/actions/runs/46665638641/job/142708716090) が同じ結果版に対して `DT_R1_NOTE_AUTO_SCORE_NO_NEW_SNAPSHOT` を返した。保管枝は `138af7fa88b1eb542f703d914eb156bdf108c500` のまま。保護成果物のZIPと集計のSHAを照合した。同じ版の再採点・重複書込みを省略することを実環境で確認した。
 
 公式取得と別ランナー確認を完了した定期実行は [46563768535](https://github.com/haji84/RACE-AI/actions/runs/46563768535) にあり、公式結果照合まで成功した実行は [46574755584](https://github.com/haji84/RACE-AI/actions/runs/46574755584)。#607後の公式側push [46665022113](https://github.com/haji84/RACE-AI/actions/runs/46665022113) は契約試験成功、準備確認で `HOLD_NATIONWIDE_AB_NOT_SELECTED`。提供元を使う公式取得への切替証拠は次の適格開催日の取得・独立読戻しから集める。旧Mac運用集計の公開履歴を保持し、Hostedの稼働数は既存Actionsの実行結果を使用する。新規映像の再生・観測は既存承認経路からの入力待ち。
+
+### 12月2日 00:00 JST 固定127件の公式払戻監査
+
+[PR #608](https://github.com/haji84/RACE-AI/pull/608) の保護main `573b070493e86e5ca08484d9bc7386ac7dcd8497` で [実行46672439050](https://github.com/haji84/RACE-AI/actions/runs/46672439050/job/142732822299) が成功。11/28〜12/01の固定1点・公式結果127件を同じ暗号原本と結果コミットで再検証した。三連単の127件、14的中、仮想投資12,700円、払戻8,670円と全額認証を [先行実行46644077427](https://github.com/haji84/RACE-AI/actions/runs/46644077427) と一致確認。二車単1点は24/127。公式払戻の対象データには標準欄の `RT3HaraiGakuDispItemSubData` と `RH3HaraiGakuDispItemSubData` が各127件存在し、確認できた二車単欄は0件。公式二車単の払戻認証は0/127で、回収率を保留した。提供元通信と状態書込みは各0件。保護成果物のZIPと集計のSHAを照合。 [固定受領](dt-r1-fixed-one-official-exacta-0000.json)
+
+既存公開2媒体の結果版 `d9adced6ee98cebafb48175d1914dc4ad40bf14b` で、対応する4日分の車券価格を確認。公式結果索引と公開価格の競輪レース識別子が一致する候補は、固定127件中の下限124件、上限127件。固定原本、同一出走者、両締切後の時刻、公式上位3着の再照合と金額の集計を次に行う。公式二車単の払戻認証は保留のまま保持する。
+
+12/02の公式原本索引は00:00 JST直後に未保存。過去7日のB印は公式ID・時刻の認証から既存の履歴へ投影できる。11/29は51枠中37、353選手行中170で確認、30走の履歴を確認した選手0人。単純なB率追加で打ち切った試験を繰り返さず、B先頭確率を3着へ反映する候補は統合済みの保護経路で次の適格日を待つ。 [履歴の実測](https://github.com/haji84/RACE-AI/actions/runs/46271794084) · [前向き試験条件](https://github.com/haji84/RACE-AI/blob/573b070493e86e5ca08484d9bc7386ac7dcd8497/research/chatgpt_dt_r1/evidence/20261201-back-third-transition/PROTOCOL.md)
