@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from research.chatgpt_dt_r1.policy import clock
+from scripts import keirin_dt_r1_blind_day as blind_day
 from scripts import keirin_dt_r1_line_relationship_prospective as runner
 
 
@@ -17,7 +18,8 @@ class OfficialBackThirdRunTests(TestCase):
     new_at = day + 'T07:20:00+09:00'
     baseline = {race: {'cutoff_at': day + 'T11:00:00+09:00'}}
     report = dict(day_jst=day, registered_races=35, forecast_races=1, source_archive_commit='a'*40,
-                  forecast_cipher_sha256='b'*64, projection_sha256='c'*64)
+                  forecast_cipher_sha256='b'*64, projection_sha256='c'*64,
+                  state=blind_day.PROSPECTIVE_BASELINE_SAVED)
     base = dict(context_as_of=base_at)
     fixed = dict(starters=[1, 2, 3, 4], trifectas=[{'cars': [1, 2, 3]}], exactas=[{'cars': [1, 2]}])
     predicted = dict(fixed, trifectas=[{'cars': [1, 2, 4]}])
@@ -73,6 +75,20 @@ class OfficialBackThirdRunTests(TestCase):
         self.assertNotIn('arms', receipt)
         self.assertEqual(receipt['state'], 'BACK_THIRD_PROSPECTIVE_CIPHER_SAVED')
         result.assert_not_called()
+
+    def test_future_candidate_and_reader_reject_retrospective_baseline_before_downstream_work(self):
+        replay = dict(self.report, state='HOLD_NO_VERIFIED_COMMON_RACE')
+        now = lambda: clock(self.new_at)
+        with (patch.object(runner.auxiliary, '_restore_base', return_value=(None, [], self.baseline, replay)),
+              patch.object(self.api, 'load_models') as load,
+              patch.object(runner.auxiliary, '_restore_trial') as restore):
+            with self.assertRaisesRegex(runner.settlement.SettlementError, 'BACK_THIRD_PROSPECTIVE_BASELINE$'):
+                self.generate(object(), now)
+            with self.assertRaisesRegex(runner.settlement.SettlementError, 'BACK_THIRD_PROSPECTIVE_BASELINE$'):
+                runner.evaluate(self.current, repo=None, private=b'private', producer_run='444',
+                    client=None, now=now, base_producer='46284792196', study=self.study)
+            load.assert_not_called()
+            restore.assert_not_called()
 
     def test_readback_checks_third_place_receipt_and_does_not_access_results(self):
         arms = self.api.predict(None, prediction_at=self.new_at)

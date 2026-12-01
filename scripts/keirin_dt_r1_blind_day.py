@@ -30,6 +30,9 @@ from scripts import keirin_official_nationwide_continuation as continuation
 
 SCHEMA = 'DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1'
 SCOPE = 'RETROSPECTIVE_RESULT_BLIND_DAILY_REPLAY'
+PROSPECTIVE_SCOPE = 'PROSPECTIVE_RESULTS_UNREAD_DAILY_BASELINE'
+PROSPECTIVE_BASELINE_SAVED = 'PROSPECTIVE_BASELINE_CIPHER_SAVED'
+FORECAST_MARGIN = timedelta(minutes=15)
 TACTICS_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V1'
 TACTICS_BACK_SCHEMA = 'DT_R1_SAVED_DAY_TACTICS_INPUT_REPLAY_V2'
 TACTICS_SCOPE = 'SAVED_OFFICIAL_PRE_RACE_TACTICS_INPUT_AUDIT'
@@ -46,6 +49,12 @@ _RESCORE_POLICY = origin.OriginPolicy(
     readback_artifact_name='keirin-result-live-receipt-{run_id}',
     producer_report_member=_CIPHER_MEMBER, readback_report_member='summary.json',
 )
+
+
+def _earliest_cutoff(rows):
+    earliest = min((clock(row['cutoff_at']) for row in rows), default=None)
+    settlement.need(earliest is not None, 'BLIND_DAY_BASELINE_EMPTY')
+    return earliest
 
 
 def evaluate_day(day, race_ids, load_forecast, freeze, load_result, *, now):
@@ -73,13 +82,32 @@ def evaluate_day(day, race_ids, load_forecast, freeze, load_result, *, now):
             exacta_top2=[ticket['cars'] for ticket in forecast['exactas'][:2]]))
         forecasts[rid] = forecast
 
-    packet = dict(schema=SCHEMA, scope=SCOPE, day_jst=day, model_id=public_shortlists.MODEL,
+    scope = PROSPECTIVE_SCOPE if load_result is None else SCOPE
+    packet = dict(schema=SCHEMA, scope=scope, day_jst=day, model_id=public_shortlists.MODEL,
                   model_sha256=public_shortlists.MODEL_SHA, selection_policy=public_shortlists.POLICY,
                   forecasts_frozen_at=now().isoformat(), races=picks)
+    if load_result is None:
+        earliest = _earliest_cutoff(forecasts.values())
+        deadline = earliest - FORECAST_MARGIN
+        settlement.need(clock(packet['forecasts_frozen_at']) <= deadline, 'BLIND_DAY_BASELINE_T15')
     projection_sha = digest(packet)
     cipher_sha = checked_sha(freeze(packet, forecasts))
     settlement.need(projection_sha == digest(packet), 'BLIND_DAY_FREEZE_CHANGED')
-    return _score_frozen(packet, forecasts, cipher_sha, load_result)
+    if load_result is not None:
+        return _score_frozen(packet, forecasts, cipher_sha, load_result)
+    settlement.need(now() <= deadline, 'BLIND_DAY_BASELINE_T15')
+    return dict(_freeze_summary(packet, forecasts, cipher_sha), state=PROSPECTIVE_BASELINE_SAVED,
+                earliest_forecast_cutoff_at=earliest.astimezone(continuation.form.JST).isoformat(),
+                official_scorable=0, common_scorable=0, target_result_reads=0)
+
+
+def _freeze_summary(packet, forecasts, cipher_sha):
+    picks = packet['races']
+    return dict({key: value for key, value in packet.items() if key != 'races'},
+                projection_sha256=digest(packet), forecast_cipher_sha256=cipher_sha,
+                registered_races=len(picks), forecast_races=len(forecasts),
+                forecast_holds=dict(Counter(pick['forecast_status'] for pick in picks if pick['forecast_status'] != 'READY')),
+                target_result_reads_before_freeze=0, formal_three_way_races=0, production_promoted=False)
 
 
 def _score_frozen(packet, forecasts, cipher_sha, load_result):
@@ -97,19 +125,14 @@ def _score_frozen(packet, forecasts, cipher_sha, load_result):
             adaptive_hits += outcome['top3'] in tickets
     metrics = summarize_predictions(list(forecasts.values()), outcomes)
     official, common = metrics['evaluable'], metrics['predicted_evaluable']
-    return dict(schema=SCHEMA, scope=SCOPE, day_jst=day, model_id=public_shortlists.MODEL,
-        model_sha256=public_shortlists.MODEL_SHA, selection_policy=public_shortlists.POLICY,
-        forecasts_frozen_at=packet['forecasts_frozen_at'],
+    return dict(_freeze_summary(packet, forecasts, cipher_sha),
         state='RESULT_BLIND_DAY_SCORED' if common else 'HOLD_NO_VERIFIED_COMMON_RACE',
-        projection_sha256=digest(packet), forecast_cipher_sha256=cipher_sha,
-        registered_races=len(picks), forecast_races=len(forecasts), official_scorable=official, common_scorable=common,
+        official_scorable=official, common_scorable=common,
         trifecta=metrics['trifecta'], exacta=metrics['exacta'], result_holds=metrics['not_evaluable'],
-        forecast_holds=dict(Counter(pick['forecast_status'] for pick in picks if pick['forecast_status'] != 'READY')),
         adaptive_point_counts=dict(Counter(str(pick['adaptive_trifecta_points']) for pick in picks
                                            if pick['forecast_status'] == 'READY')),
         adaptive_trifecta=dict(hits=adaptive_hits, predicted_rate=adaptive_hits / common if common else None,
-                              all_target_rate=adaptive_hits / official if official else None),
-        target_result_reads_before_freeze=0, formal_three_way_races=0, production_promoted=False)
+                              all_target_rate=adaptive_hits / official if official else None))
 
 
 
@@ -149,15 +172,21 @@ def _restore_private_projection(client, producer_run, day, private, now):
         all(bundle[role]['run'].get('status') == 'completed' and
             bundle[role]['run'].get('conclusion') == 'success' for role in ('producer', 'readback')),
         'BLIND_DAY_PRODUCER_LINEAGE')
-    fixed = dict(schema=SCHEMA, scope=SCOPE, day_jst=day, model_id=public_shortlists.MODEL,
-                 model_sha256=public_shortlists.MODEL_SHA, selection_policy=public_shortlists.POLICY)
     state = report['state']
+    scope = PROSPECTIVE_SCOPE if state == PROSPECTIVE_BASELINE_SAVED else SCOPE
+    fixed = dict(schema=SCHEMA, scope=scope, day_jst=day, model_id=public_shortlists.MODEL,
+                 model_sha256=public_shortlists.MODEL_SHA, selection_policy=public_shortlists.POLICY)
     common, forecasts_count = report['common_scorable'], report['forecast_races']
+    if state == PROSPECTIVE_BASELINE_SAVED:
+        count_and_archive_match = (common == 0 and report['result_archive_commit'] is None and
+            all(type(report.get(key)) is int and report[key] == 0
+                for key in ('official_scorable', 'target_result_reads')))
+    else:
+        count_and_archive_match = (state == ('RESULT_BLIND_DAY_SCORED' if common else 'HOLD_NO_VERIFIED_COMMON_RACE') and
+                                   report['source_archive_commit'] == report['result_archive_commit'])
     settlement.need(all(report[key] == value for key, value in fixed.items()) and
         type(common) is int and type(forecasts_count) is int and 0 <= common <= forecasts_count and
-        _exit_status(report) == 0 and state == ('RESULT_BLIND_DAY_SCORED' if common else 'HOLD_NO_VERIFIED_COMMON_RACE') and
-        report['reader_run_id'] == producer_run and
-        report['source_archive_commit'] == report['result_archive_commit'] and
+        _exit_status(report) == 0 and count_and_archive_match and report['reader_run_id'] == producer_run and
         report['provider_source_requests'] == report['state_writes'] == 0 and
         type(report['target_result_reads_before_freeze']) is int and report['target_result_reads_before_freeze'] == 0 and
         report['production_promoted'] is False, 'BLIND_DAY_PRODUCER_RECEIPT')
@@ -174,13 +203,21 @@ def _restore_private_projection(client, producer_run, day, private, now):
         'BLIND_DAY_PRODUCER_FREEZE_BINDING')
     private_payload = codec.decrypt_evidence(raw, private)
     packet, forecasts = private_payload['safety_projection'], private_payload['forecasts']
-    settlement.need(private_payload == dict(schema=SCHEMA, scope=SCOPE, day_jst=day, source_archive_commit=pin,
+    settlement.need(private_payload == dict(schema=SCHEMA, scope=scope, day_jst=day, source_archive_commit=pin,
             model_sha256=public_shortlists.MODEL_SHA, safety_projection=packet, forecasts=forecasts,
             safe_report=dict(day_jst=day, registered_races=report['registered_races'],
                              forecast_races=report['forecast_races'])) and
         packet == dict(fixed, forecasts_frozen_at=frozen_at, races=packet['races']) and
         digest(packet) == report['projection_sha256'],
         'BLIND_DAY_PRODUCER_PRIVATE_BINDING')
+    if state == PROSPECTIVE_BASELINE_SAVED:
+        earliest = _earliest_cutoff(forecasts.values())
+        frozen = clock(frozen_at)
+        settlement.need(clock(report['earliest_forecast_cutoff_at']) == earliest and
+            frozen <= min(origin._time(bundle[role]['artifact']['created_at']) for role in ('producer', 'readback')) and
+            readback['completed_at'] <= earliest - FORECAST_MARGIN and
+            all(readback['started_at'] <= clock(forecast['prediction_at']) <= frozen for forecast in forecasts.values()),
+            'BLIND_DAY_BASELINE_SERVER_T15')
     return packet, forecasts, report
 
 
@@ -205,7 +242,7 @@ def _verify_frozen_races(packet, forecasts, report, race_ids, originals):
         settlement.need(forecast['race_id'] == official['race_id'] == rid and forecast['day'] == packet['day_jst'] and
             forecast['status'] == 'READY' and forecast['cohort'] == 'prospective' and
             clock(forecast['cutoff_at']) == clock(official['cutoff_at']) and
-            clock(forecast['prediction_at']) <= clock(official['cutoff_at']) - timedelta(minutes=15),
+            clock(forecast['prediction_at']) <= clock(official['cutoff_at']) - FORECAST_MARGIN,
             'BLIND_DAY_PRODUCER_FORECAST_BINDING')
         # This policy's point count uses the sealed probabilities only. The
         # successful original job already checked the independently admitted
@@ -434,13 +471,16 @@ def _line_hold_supplement(*, repo, store, day, source_run, public, private, ciph
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_output=None, rescore_producer=None,
         audit_tactics_producer=None, audit_tactics_back=False, replay_prior_back_producer=None,
-        line_hold_source_run=None, now=continuation.now_utc):
+        line_hold_source_run=None, prospective_baseline=False, now=continuation.now_utc):
     settlement.need(sum(operation is not None for operation in (cipher_output, rescore_producer,
         audit_tactics_producer, replay_prior_back_producer)) == 1, 'BLIND_DAY_OUTPUT_OR_PRODUCER_REQUIRED')
     settlement.need(type(audit_tactics_back) is bool and (not audit_tactics_back or audit_tactics_producer is not None),
                     'TACTICS_BACK_AUDIT_REQUIRES_PRODUCER')
     settlement.need(line_hold_source_run is None or (cipher_output is not None and
         re.fullmatch(r'[1-9][0-9]{0,17}', line_hold_source_run) is not None), 'LINE_HOLD_SOURCE_RUN_REQUIRED')
+    settlement.need(type(prospective_baseline) is bool and
+        (not prospective_baseline or (cipher_output is not None and line_hold_source_run is None)),
+        'BLIND_DAY_BASELINE_OUTPUT_REQUIRED')
     if replay_prior_back_producer is not None:
         from research.chatgpt_dt_r1 import official_prior_back_head as head
 
@@ -448,7 +488,9 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
                         'B_HEAD_REPLAY_SCOPE_MISMATCH')
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
-    settlement.need(day <= now().astimezone(continuation.form.JST).date().isoformat(), 'BLIND_DAY_FUTURE')
+    current_day = now().astimezone(continuation.form.JST).date().isoformat()
+    settlement.need(day <= current_day, 'BLIND_DAY_FUTURE')
+    settlement.need(not prospective_baseline or day == current_day, 'BLIND_DAY_BASELINE_CURRENT_DAY')
     with TemporaryDirectory(prefix='dt-blind-day-', dir=root) as folder:
         work = Path(folder)
         archive._cmd(work, 'init', '--quiet', '--template=')
@@ -481,12 +523,19 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
             return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
                         source_archive_commit=source_pin, result_archive_commit=pin,
                         rescore_producer_run_id=rescore_producer, provider_source_requests=0, state_writes=0)
-        trained, venues = shadow.load_frozen(repo)
         race_ids = settlement._load_registry(store, owner_private_pem)['registered_race_ids']
+        if prospective_baseline:
+            # Hold the cohort before replay if the earliest saved card has lost
+            # its margin. Never silently drop that card by backdating the clock.
+            baseline_deadline = _earliest_cutoff(store.index['originals'].values()) - FORECAST_MARGIN
+            settlement.need(now() <= baseline_deadline, 'BLIND_DAY_BASELINE_T15')
+        trained, venues = shadow.load_frozen(repo)
         records.prefetch_original_sources(store, race_ids)
         client, cache = GitHubEvidenceClient(), {}
         prior = OfficialHistory(store, owner_private_pem)
         input_ceiling = now()
+        if prospective_baseline:
+            settlement.need(input_ceiling <= baseline_deadline, 'BLIND_DAY_BASELINE_T15')
 
         def predict(rid):
             meta = store.index['originals'].get(rid)
@@ -495,7 +544,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
             payload = store.read(meta, owner_private_pem)
             original, _ = records.admit_original(store, payload, owner_private_pem,
                 origin_client=client, packet_cache=cache)
-            as_of = min(input_ceiling, clock(meta['cutoff_at']) - timedelta(minutes=15))
+            as_of = input_ceiling if prospective_baseline else min(input_ceiling, clock(meta['cutoff_at']) - FORECAST_MARGIN)
             row, at, _ = shadow._candidate(store=store, payload=payload, original=original,
                 trained=trained, venues=venues, private=owner_private_pem, client=client, cache=cache,
                 clock=lambda: as_of, official_history=prior)
@@ -503,7 +552,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
             return forecast_row(trained, row, prediction_at=at), original['snapshot']['as_of']
 
         def freeze(packet, forecasts):
-            cipher = codec.seal_evidence(dict(schema=SCHEMA, day_jst=day, scope=SCOPE,
+            cipher = codec.seal_evidence(dict(schema=SCHEMA, day_jst=day, scope=packet['scope'],
                 source_archive_commit=pin, model_sha256=shadow.MODEL_SHA,
                 safety_projection=packet, forecasts=forecasts,
                 safe_report=dict(day_jst=day, registered_races=len(race_ids), forecast_races=len(forecasts))),
@@ -522,15 +571,16 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, cipher_
                 settlement._prefetch_result_ciphers(store, race_ids)
             return settlement._result_row(store, rid, owner_private_pem, store.index['originals'].get(rid), now())
 
-        result = evaluate_day(day, race_ids, predict, freeze, outcome, now=now)
+        result = evaluate_day(day, race_ids, predict, freeze, None if prospective_baseline else outcome, now=now)
     return dict(result, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
-                source_archive_commit=pin, result_archive_commit=pin, provider_source_requests=0, state_writes=0)
+                source_archive_commit=pin, result_archive_commit=None if prospective_baseline else pin,
+                provider_source_requests=0, state_writes=0)
 
 
 def _exit_status(report):
     finished = (report['state'] in {'RESULT_BLIND_DAY_SCORED', 'OFFICIAL_TACTICS_INPUTS_AUDITED',
                     'LINE_HOLD_BLIND_FORECASTS_FROZEN', 'OFFICIAL_PRIOR_BACK_HEAD_REPLAY_SCORED'} or
-                (report['state'] == 'HOLD_NO_VERIFIED_COMMON_RACE' and report['forecast_races'] > 0))
+                (report['state'] in {'HOLD_NO_VERIFIED_COMMON_RACE', PROSPECTIVE_BASELINE_SAVED} and report['forecast_races'] > 0))
     return 0 if finished else 2
 
 
@@ -544,6 +594,7 @@ def main():
     operation.add_argument('--rescore-producer', metavar='RUN_ID')
     operation.add_argument('--audit-tactics-producer', metavar='RUN_ID')
     operation.add_argument('--replay-prior-back-producer', metavar='RUN_ID')
+    parser.add_argument('--prospective-baseline', action='store_true')
     parser.add_argument('--audit-tactics-back', action='store_true')
     parser.add_argument('--line-hold-source-run', metavar='CAPTURE_RUN_ID')
     parser.add_argument('--day', required=True)
@@ -553,7 +604,7 @@ def main():
         report = run(**vars(args), owner_private_pem=private)
     except Exception as exc:
         reason = exc.reason if isinstance(exc, settlement.SettlementError) else 'BLIND_DAY_RUNTIME_UNVERIFIED'
-        schema, scope = SCHEMA, SCOPE
+        schema, scope = SCHEMA, PROSPECTIVE_SCOPE if args.prospective_baseline else SCOPE
         if args.replay_prior_back_producer is not None:
             from research.chatgpt_dt_r1 import official_prior_back_head as head
 
@@ -564,6 +615,8 @@ def main():
             schema, scope = (TACTICS_BACK_SCHEMA if args.audit_tactics_back else TACTICS_SCHEMA), TACTICS_SCOPE
         report = dict(schema=schema, scope=scope, state='HOLD_BLIND_DAY_UNVERIFIED', reason=reason,
                       production_promoted=False)
+        if args.prospective_baseline:
+            report['target_result_reads'] = 0
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return _exit_status(report)
 

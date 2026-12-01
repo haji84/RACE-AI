@@ -88,7 +88,7 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('exit 0', branch)
         self.assertNotIn('scripts.keirin_result_watch', branch)
         self.assertNotIn('RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', branch)
-        retain = self.job.split('Retain encrypted retrospective DT-R1 forecasts', 1)[1].split('- name:', 1)[0]
+        retain = self.job.split('Retain encrypted DT-R1 day forecasts', 1)[1].split('- name:', 1)[0]
         self.assertIn("inputs.mode == 'dt-r1-official-back-third-freeze'", retain)
         self.assertIn("inputs.mode == 'dt-r1-official-back-third-rescore'", retain)
         self.assertIn("inputs.dt_r1_readback_run != ''", retain)
@@ -158,9 +158,19 @@ class FutureWorkflowTests(unittest.TestCase):
         self.assertIn('--rescore-producer "$producer_run"', branch)
         self.assertIn('--audit-tactics-producer "$producer_run"', branch)
         self.assertNotIn('scripts.keirin_result_watch', branch)
-        upload = self.text.split('Retain encrypted retrospective DT-R1 forecasts', 1)[1]
+        upload = self.text.split('Retain encrypted DT-R1 day forecasts', 1)[1]
         self.assertIn("inputs.mode == 'dt-r1-official-blind-day'", upload.split('        uses:', 1)[0])
         self.assertIn('safe/dt-r1-blind-day.sealed.json', upload)
+
+    def test_prospective_baseline_cannot_inherit_result_loading_or_upload_on_hold(self):
+        options = self.text.split('  schedule:', 1)[0]
+        self.assertIn('dt-r1-official-prospective-base', options)
+        start = self.job.index('if [[ "$RESULT_MODE" = dt-r1-official-blind-day')
+        branch = self.job[start:self.job.index('if [[ "$RESULT_MODE" = dt-r1-settle', start)]
+        self.assertIn('dt-r1-official-prospective-base)', branch)
+        self.assertIn('--prospective-baseline --cipher-output "$root/safe/dt-r1-blind-day.sealed.json"', branch)
+        upload = self.text.split('Retain encrypted DT-R1 day forecasts', 1)[1].split('        uses:', 1)[0]
+        self.assertIn("(success() && inputs.mode == 'dt-r1-official-prospective-base')", upload)
 
     def test_order_numerics_is_manual_and_targets_a_retained_producer(self):
         options = self.text.split('  schedule:', 1)[0]

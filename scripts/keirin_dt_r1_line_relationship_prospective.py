@@ -18,6 +18,7 @@ from research.chatgpt_dt_r1.official_history import OfficialHistory, POLICY as H
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, clock, digest
 from research.chatgpt_dt_r1.public_shortlists import MODEL_SHA as PUBLISHED_SHA
 from scripts import keirin_dt_r1_back_auxiliary_prospective as auxiliary
+from scripts import keirin_dt_r1_blind_day as blind
 from scripts import keirin_dt_r1_future_settle as settlement
 from scripts import keirin_dt_r1_future_shadow as shadow
 from scripts import keirin_official_nationwide_continuation as continuation
@@ -91,6 +92,14 @@ def _scope(report, base_producer, study=_LINE):
         registered_races=report['registered_races'], forecast_races=report['forecast_races'])
 
 
+def _restore_study_baseline(current, *, repo, private, client, now, base_producer, prospective, study):
+    source, races, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
+                                                            client=client, now=now, base_run=base_producer)
+    if prospective and current.day > auxiliary.DAY:
+        _need(report.get('state') == blind.PROSPECTIVE_BASELINE_SAVED, 'PROSPECTIVE_BASELINE', study)
+    return source, races, baseline, report
+
+
 def _cases(source, baseline, *, private, client, now, deadline, record_stage, study=_LINE):
     record_stage('OFFICIAL_CARD_PREFETCH_FAILED')
     history = OfficialHistory(source, private, include_half_lap=study.line_relationships)
@@ -156,8 +165,8 @@ def generate(current, *, repo, model_repo, private, public, destination, client,
         source_stage = value
 
     try:
-        source, _, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
-                                                             client=client, now=now, base_run=base_producer)
+        source, _, baseline, report = _restore_study_baseline(current, repo=repo, private=private,
+            client=client, now=now, base_producer=base_producer, prospective=destination is not None, study=study)
         safe = dict(_scope(report, base_producer, study), **auxiliary._base_pins(report),
                     target_result_reads=0, provider_source_requests=0, state_writes=0, production_promoted=False)
         deadline = min(clock(row['cutoff_at']) for row in baseline.values()) - auxiliary.MARGIN
@@ -223,8 +232,8 @@ def _protect_probability_scores(metrics, provenance, *, public, destination, now
 def evaluate(current, *, repo, private, producer_run, client, now, base_producer, readback_run=None,
              score_output=None, public=None, study=_LINE):
     _need((readback_run is None) == (score_output is None), 'SCORE_CIPHER_OUTPUT_REQUIRED', study)
-    source, races, baseline, report = auxiliary._restore_base(current, repo=repo, private=private,
-                                                             client=client, now=now, base_run=base_producer)
+    source, races, baseline, report = _restore_study_baseline(current, repo=repo, private=private,
+        client=client, now=now, base_producer=base_producer, prospective=True, study=study)
     scope = _scope(report, base_producer, study)
     document, proof = auxiliary._restore_trial(client, producer_run, private, study.models, now,
         scope=scope, saved_state=f'{study.prefix}_PROSPECTIVE_CIPHER_SAVED')
