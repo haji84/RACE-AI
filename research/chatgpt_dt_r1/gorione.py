@@ -10,10 +10,7 @@ import stat
 
 from race_ai import keirin_offer_points as offers
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES, decrypt_evidence
-from . import back_auxiliary_prospective as comparison
 from . import public_shortlists as shortlist
-from .model import RankModel
-from .pipeline import forecast_row
 from .policy import checked_cars, checked_day, clock, validate_forecast
 
 
@@ -38,6 +35,8 @@ def need(condition, code):
 
 def load_model_bytes(raw):
     """Decode the exact fit artifact without changing its internal identity."""
+    from .model import RankModel
+
     need(type(raw) is bytes and sha256(raw).hexdigest() == MODEL_FILE_SHA, 'MODEL_FILE_PIN')
     document = json.loads(raw)
     model = RankModel.from_dict(document)
@@ -70,6 +69,8 @@ def load_encrypted_model(path, owner_private):
 
 def predict(model, row, comparator, *, prediction_at):
     """Infer from the exact authenticated and previously frozen DT-R1 card."""
+    from .pipeline import forecast_row
+
     need(row['day'] >= FIRST_DAY and row['cohort'] == 'prospective' and
          not any(row.get(key) for key in ('finish', 'top3', 'result_rows')) and
          all(row[key] == comparator[key] for key in (
@@ -80,6 +81,8 @@ def predict(model, row, comparator, *, prediction_at):
 
 
 def checked_arms(baseline, forecasts):
+    from . import back_auxiliary_prospective as comparison
+
     arms = comparison.validate_arms(
         {'frozen_dt_r1': baseline, MODEL: forecasts}, pins=ARM_PINS, separate_input_clock=True)
     need(all(f['day'] >= FIRST_DAY and f['feature_input_sha256'] == arms['frozen_dt_r1'][rid]['feature_input_sha256']

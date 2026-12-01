@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 
 from race_ai import keirin_nationwide_auto_generator as ab
 from race_ai import keirin_offer_points as offers
@@ -12,7 +13,6 @@ from race_ai import keirin_public_forecasts as public
 from race_ai import keirin_result_unread_racecard as racecard
 from research.chatgpt_dt_r1 import gorione, public_shortlists
 from research.chatgpt_dt_r1.policy import checked_cars, clock
-from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay, _kdreams_card, starter_name_sha256
 from scripts.keirin_capture_public_two_sources import private_dir
 from scripts.keirin_note_collect_inputs import _read
 from scripts.keirin_publish_result_unread import _source
@@ -33,13 +33,17 @@ def checked(packet):
     published = clock(packet['published_at'])
     public.need(type(races) is list and 0 < len(races) <= public.official.MAX_RACES, 'RACECARD_FORECAST_COUNT')
     for row in races:
-        public.need(type(row) is dict and set(row) == ROW_FIELDS and type(row['models']) is dict and
+        public.need(type(row) is dict and set(row) in (ROW_FIELDS, ROW_FIELDS | {'ab_revision', 'published_at'}) and
+                    type(row['models']) is dict and
                     tuple(sorted(row['models'])) == tuple(sorted(ARMS)), 'RACECARD_FORECAST_ROW')
         cutoff, observed, generated = (clock(row[k]) for k in ('cutoff_at', 'observed_at', 'generated_at'))
         cars = checked_cars(row['starter_cars'])
         public.need(cutoff.astimezone(public.official.JST).date().isoformat() == day and
                     observed <= generated <= published and list(cars) == sorted(cars) and len(cars) >= 3,
                     'RACECARD_FORECAST_CLOCK_OR_FIELD')
+        if 'ab_revision' in row:
+            public.need(type(row['ab_revision']) is str and re.fullmatch(r'[0-9a-f]{64}', row['ab_revision'])
+                        and generated <= clock(row['published_at']) <= published, 'RACECARD_FORECAST_REVISION')
         for arm, selected in row['models'].items():
             public.need(type(selected) is dict and set(selected) == {'trifecta', 'exacta'} and
                         (arm in ('a', 'b') or bool(selected['trifecta'])), 'RACECARD_FORECAST_MODEL')
@@ -57,6 +61,8 @@ def checked(packet):
 
 
 def _project(row, registry, roster, *, root, replay, candidate, now):
+    from research.chatgpt_dt_r1.public_card_replay import _kdreams_card, starter_name_sha256
+
     rid, receipt = row['race_id'], row['kdreams_receipt']
     raw, url = _source(root, receipt, generated_at=now)
     card, riders = _kdreams_card(rid, raw, receipt, cutoff_hint=None, allow_late_entry=True)
@@ -90,6 +96,8 @@ def _project(row, registry, roster, *, root, replay, candidate, now):
 
 
 def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, now=None):
+    from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay
+
     now = now or (lambda:datetime.now(timezone.utc))
     root = private_dir(capture_root)
     registry = public.checked(public._json(registry_raw))
@@ -117,7 +125,16 @@ def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, now=No
         except (KeyError, OSError, TypeError, ValueError) as error:
             reason = str(error)
             holds[reason if reason.isascii() and reason.replace('_','').isalnum() else type(error).__name__] += 1
-    body = checked(dict(schema=SCHEMA, day=day, published_at=now().isoformat(), model_sha256=MODELS, races=rows))
+    if rows:
+        revision = sha256(b'keirin-racecard-ab-v1\0')
+        for module in (ab, racecard, offers):
+            revision.update(sha256(Path(module.__file__).read_bytes()).digest())
+        published_at = now().isoformat()
+        for row in rows:
+            row.update(ab_revision=revision.hexdigest(), published_at=published_at)
+        body = checked(dict(schema=SCHEMA, day=day, published_at=published_at, model_sha256=MODELS, races=rows))
+    else:
+        body = dict(schema=SCHEMA, day=day, published_at=now().isoformat(), model_sha256=MODELS, races=[])
     return body, dict(registered=len(registered), projected=len(rows), holds=dict(holds), closing_replays=sum(
         clock(row['generated_at']) >= clock(row['cutoff_at']) for row in rows), arm_counts={
             arm:sum(bool(row['models'][arm]['trifecta']) for row in rows) for arm in ARMS})
