@@ -347,6 +347,96 @@ class WatchdogTests(unittest.TestCase):
     def supervise(self, client, *, dispatch=False, now=NOW, **options):
         return self.watchdog.supervise(client, now=now, dispatch=dispatch, state_dir=self.state, **options)
 
+    def hosted_environment(self):
+        return {
+            "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+            "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "haji84/RACE-AI",
+            "GITHUB_REPOSITORY_ID": "1416489937", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REF_PROTECTED": "true", "GITHUB_SHA": MAIN, "GITHUB_EVENT_NAME": "schedule",
+            "GITHUB_WORKFLOW_REF":
+                "haji84/RACE-AI/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main",
+            "GH_TOKEN": "fixture",
+        }
+
+    def test_hosted_shadow_reads_official_and_model_decisions_without_writing(self):
+        gh = Github()
+        raw_contents = ("api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.raw+json",
+                        "repos/haji84/RACE-AI/contents/example.json?ref=" + MAIN)
+        reached = []
+
+        def read(args):
+            reached.append(args)
+            return b"fixture raw response" if args == raw_contents else gh(args)
+
+        def preview(transport, *, now, clock, folder, dispatch):
+            self.assertFalse(dispatch)
+            self.assertIsNone(folder)
+            self.assertEqual(transport(raw_contents), b"fixture raw response")
+            return {"current": {"day_jst": "2026-11-26", "action": "WAIT", "reason": "WAIT_OFFICIAL_SAME_DAY_INDEX",
+                                "inputs": {"unapproved": "hidden"}}}
+
+        with patch.object(self.watchdog, "track_gorione", side_effect=preview):
+            result = self.watchdog.hosted_shadow(read, now=NOW, environ=self.hosted_environment())
+        self.assertEqual(result["state"], "OBSERVED")
+        self.assertEqual(result["official_sp"]["decision"], "WOULD_DISPATCH_OFFICIAL_CONTINUE")
+        self.assertEqual(result["gorione"]["current"]["reason"], "WAIT_OFFICIAL_SAME_DAY_INDEX")
+        self.assertNotIn("inputs", result["gorione"]["current"])
+        self.assertFalse(result["dispatch_attempted"])
+        self.assertNotIn(WRITE, reached)
+        self.assertGreater(result["github_reads"]["artifact_zips"], 0)
+        self.assertEqual(result["github_reads"]["raw_contents"], 1)
+        self.assertFalse(self.state.exists())
+
+    def test_hosted_shadow_rejects_noncanonical_runtimes_before_any_calls(self):
+        env = self.hosted_environment()
+        for key, unsafe in (
+            ("GITHUB_EVENT_NAME", "pull_request"), ("RUNNER_ENVIRONMENT", "self-hosted"),
+            ("GITHUB_REF_PROTECTED", "false"), ("GITHUB_REF", "refs/heads/topic"),
+            ("GITHUB_REPOSITORY_ID", "999"), ("GITHUB_SERVER_URL", "https://example.org"),
+            ("GITHUB_WORKFLOW_REF", env["GITHUB_WORKFLOW_REF"].replace("watchdog", "producer")),
+            ("GH_TOKEN", ""),
+        ):
+            gh = Github()
+            with self.subTest(key=key):
+                report = self.watchdog.hosted_shadow(gh, now=NOW, environ={**env, key: unsafe})
+                self.assertEqual(report["state"], "HOLD_HOSTED_RUNTIME")
+                self.assertEqual(gh.calls, [])
+
+    def test_hosted_shadow_refuses_out_of_scope_cli_calls_and_detects_moved_main(self):
+        for unsafe in (
+            WRITE, ("api", "--hostname", "github.com", "-X", "POST", "repos/haji84/RACE-AI/dispatches"),
+            ("api", "--hostname", "github.com", "repos/another/RACE-AI"),
+            ("api", "--hostname", "github.com", "repos/haji84/RACE-AI/../secret"),
+        ):
+            gh = Github()
+
+            def blocked(transport, **kwargs):
+                transport(unsafe)
+
+            with self.subTest(unsafe=unsafe), patch.object(self.watchdog, "track_gorione", side_effect=blocked):
+                report = self.watchdog.hosted_shadow(gh, now=NOW, environ=self.hosted_environment())
+                self.assertEqual(report["state"], "HOLD_HOSTED_NON_READ_REQUEST")
+                self.assertNotIn(unsafe, gh.calls)
+
+        changed = Github()
+        changed.heads = [MAIN, "c" * 40]
+        with patch.object(self.watchdog, "track_gorione", return_value={}):
+            report = self.watchdog.hosted_shadow(changed, now=NOW, environ=self.hosted_environment())
+        self.assertEqual(report["state"], "HOLD_MAIN_MOVED_NO_DISPATCH")
+
+    def test_hosted_shadow_workflow_uses_protected_main_and_read_permissions(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/keirin-pr71-watchdog.yml").read_text()
+        job = workflow.split("\n  official-sp-hosted-shadow:\n", 1)[1].split("\n  trusted-fallback:\n", 1)[0]
+        for required in ("github.repository == 'haji84/RACE-AI'", "github.repository_id == '1416489937'",
+                         "github.ref == 'refs/heads/main'", "github.ref_protected",
+                         "github.event_name == 'schedule' || github.event_name == 'push'",
+                         "runs-on: ubuntu-24.04", "actions: read", "contents: read",
+                         "persist-credentials: false", "GH_TOKEN: ${{ github.token }}",
+                         "python -m scripts.keirin_official_sp_watchdog --hosted-shadow"):
+            self.assertIn(required, job)
+        for forbidden in ("actions: write", "contents: write", "--dispatch", "secrets.", "repository_dispatch"):
+            self.assertNotIn(forbidden, job)
+
     def test_rollover_uses_the_normal_interval_and_dispatches_capture_only(self):
         recent = CalendarRolloverGithub(age=45)
         decision = self.supervise(recent, now=ROLLOVER_NOW, dispatch=True)

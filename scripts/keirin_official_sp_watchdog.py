@@ -19,6 +19,7 @@ import stat
 import subprocess
 import tempfile
 from typing import NamedTuple
+from urllib.parse import unquote
 import zipfile
 import zlib
 
@@ -43,6 +44,8 @@ SAFE_SETTLEMENT_STATES = ("NO_DUE_ADMITTED_OFFICIAL_ORIGINALS", "OFFICIAL_SP_RES
                           "OFFICIAL_SP_SAVED_RESULT_UPDATES_PUBLISHED")
 SAFE_CAPTURE_STATES = ("OFFICIAL_SP_BASELINES_ARCHIVED", "OFFICIAL_SP_DAY_REGISTERED_WITH_EXPLICIT_HOLDS")
 SCHEMA = "RACE_AI_KEIRIN_OFFICIAL_SP_WATCHDOG_V1"
+HOSTED_SCHEMA = "RACE_AI_KEIRIN_OFFICIAL_SP_HOSTED_SHADOW_V1"
+HOSTED_WORKFLOW_REF = f"{REPO}/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main"
 RECENT = timedelta(minutes=45)
 BACKLOG_RECENT = timedelta(minutes=20)
 JST = timezone(timedelta(hours=9))
@@ -749,15 +752,67 @@ def track_gorione(gh, *, now, clock, folder, dispatch):
     return report
 
 
+def hosted_shadow(gh, *, now, environ):
+    """Preview both watchdog decisions on protected main with repository GETs only."""
+    reads = {"json": 0, "artifact_zips": 0, "raw_contents": 0}
+    report = {"schema": HOSTED_SCHEMA, "state": "HOLD_HOSTED_RUNTIME",
+              "dispatch_attempted": False, "github_reads": reads}
+    expected = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": REPO,
+                "GITHUB_REPOSITORY_ID": str(REPO_ID), "GITHUB_REF": "refs/heads/main",
+                "GITHUB_REF_PROTECTED": "true", "GITHUB_WORKFLOW_REF": HOSTED_WORKFLOW_REF}
+    head = environ.get("GITHUB_SHA")
+    if (any(environ.get(name) != value for name, value in expected.items()) or not sha(head)
+            or environ.get("GITHUB_EVENT_NAME") not in ("schedule", "push") or not environ.get("GH_TOKEN")):
+        return report
+
+    def read_repo(args):
+        prefix = ("api", "--hostname", "github.com")
+        raw_header = ("-H", "Accept: application/vnd.github.raw+json")
+        require(args[:-1] in (prefix, prefix + raw_header), "HOLD_HOSTED_NON_READ_REQUEST")
+        endpoint = args[-1]
+        path = unquote(endpoint.partition("?")[0])
+        require((path == REPO_API or path.startswith(REPO_API + "/"))
+                and not {".", ".."}.intersection(path.split("/")), "HOLD_HOSTED_NON_READ_REQUEST")
+        packet = gh(args)
+        kind = ("artifact_zips" if path.startswith(REPO_API + "/actions/artifacts/") and path.endswith("/zip")
+                else "raw_contents" if args[:-1] == prefix + raw_header else "json")
+        reads[kind] += 1
+        return packet
+
+    try:
+        official = supervise(read_repo, now=now)
+        require("main_sha" in official, official["decision"])
+        require(official["main_sha"] == head, "HOLD_MAIN_MOVED_NO_DISPATCH")
+        models = track_gorione(read_repo, now=now, clock=None, folder=None, dispatch=False)
+        require(main_head(read_repo) == head, "HOLD_MAIN_MOVED_NO_DISPATCH")
+        report.update(state="OBSERVED", main_sha=head, official_sp=official,
+                      gorione={label: {key: decision[key] for key in ("day_jst", "action", "reason")
+                                      if key in decision} for label, decision in models.items()})
+    except Hold as exc:
+        report["state"] = str(exc)
+    except (OSError, subprocess.SubprocessError):
+        report["state"] = "HOLD_GITHUB_REQUEST_FAILED"
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dispatch", action="store_true",
                         help="Allow a verified official capture workflow dispatch")
     parser.add_argument("--track-gorione", action="store_true",
                         help="Check the official model pair after the existing official capture check")
+    parser.add_argument("--hosted-shadow", action="store_true",
+                        help="Preview both watchdog decisions in the protected GitHub-hosted job")
     parser.add_argument("--recover-archive-timeout", nargs=2, metavar=("FAILED_RUN_ID", "REPAIRED_MAIN_SHA"),
                         help="Verify one pre-source archive timeout on an explicitly selected repaired main")
     args = parser.parse_args(argv)
+    if args.hosted_shadow:
+        if args.dispatch or args.track_gorione or args.recover_archive_timeout:
+            parser.error("--hosted-shadow runs both read-only checks without other modes")
+        report = hosted_shadow(call_gh, now=datetime.now(timezone.utc), environ=os.environ)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report["state"] == "OBSERVED" else 2
     recovery = None
     if args.recover_archive_timeout:
         run_id, head = args.recover_archive_timeout

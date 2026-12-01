@@ -9,7 +9,10 @@ on:
     # Single writer + recent/active producer guard prevent repeated source work.
     - cron: '1-56/5 * * * *'
   workflow_run:
-    workflows: ['KEIRIN hourly personal research canary', 'KEIRIN result updates']
+    workflows:
+      - 'KEIRIN hourly personal research canary'
+      - 'KEIRIN result updates'
+      - 'KEIRIN nationwide automated A and B research'
     branches: [main]
     types: [completed]
   repository_dispatch:
@@ -19,14 +22,22 @@ on:
     paths:
       - '.github/workflows/keirin-pr71-watchdog.yml'
       - 'scripts/keirin_dt_r1_actions_followup.py'
+      - 'scripts/keirin_dt_r1_actions_enrollment.py'
+      - 'scripts/keirin_official_sp_watchdog.py'
+      - 'scripts/keirin_gorione_watch.py'
   pull_request:
     paths:
       - '.github/workflows/keirin-pr71-watchdog.yml'
       - '.github/workflows/keirin-result-live.yml'
       - 'scripts/keirin_pr71_watchdog.py'
       - 'scripts/keirin_dt_r1_actions_followup.py'
+      - 'scripts/keirin_dt_r1_actions_enrollment.py'
+      - 'scripts/keirin_official_sp_watchdog.py'
+      - 'scripts/keirin_gorione_watch.py'
       - 'tests/test_keirin_pr71_watchdog.py'
       - 'tests/test_keirin_dt_r1_actions_followup.py'
+      - 'tests/test_keirin_dt_r1_actions_enrollment.py'
+      - 'tests/test_keirin_official_sp_watchdog.py'
 
 permissions:
   contents: read
@@ -54,6 +65,36 @@ jobs:
         run: >-
           python -m unittest -v tests.test_keirin_pr71_watchdog
           tests.test_keirin_dt_r1_actions_followup
+          tests.test_keirin_dt_r1_actions_enrollment
+          tests.test_keirin_official_sp_watchdog
+
+  official-sp-hosted-shadow:
+    if: >-
+      github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'schedule' || github.event_name == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Observe official SP and GORIONE watchdog decisions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m scripts.keirin_official_sp_watchdog --hosted-shadow | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check current prospective eligibility without dispatching on push
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json"
 
   trusted-fallback:
     if: >-
@@ -68,6 +109,15 @@ jobs:
          github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
          github.event.workflow_run.event == 'workflow_dispatch' &&
          startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.id == 1416489937 &&
+         github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
+         github.event.workflow_run.run_attempt == 1 &&
+         (github.event.workflow_run.event == 'schedule' ||
+          github.event.workflow_run.event == 'workflow_dispatch')) ||
         (
           !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
             vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
@@ -192,3 +242,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.keirin_dt_r1_actions_followup
+
+      - name: Check official originals, daily history and the registered study limit
+        id: eligibility
+        if: >-
+          github.run_attempt == '1' && !cancelled() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_run' &&
+           github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json"
+      - name: Preserve the daily attempt before making a dispatch request
+        id: claim
+        if: steps.eligibility.outputs.day != '' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-dt-r1-prospective-enrollment-${{ steps.eligibility.outputs.day }}
+          path: ${{ runner.temp }}/dt-r1-prospective-enrollment.json
+          retention-days: 21
+          if-no-files-found: error
+      - name: Enroll the existing protected baseline once
+        if: steps.claim.outputs.artifact-id != '' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DT_R1_ENROLLMENT_CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
+        run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json" --dispatch
