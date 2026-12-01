@@ -288,6 +288,10 @@ on:
         type: string
         description: Encrypted Git history SHA for an exact DT-R1 history comparison with the measured AVX2 profile
         required: false
+      dt_r1_order_half_lap_avx2_archive:
+        type: string
+        description: Encrypted Git history SHA for exact replay of the sealed fixed-106 half-lap pair on AVX2
+        required: false
       dt_r1_probability_archive:
         type: string
         description: Optional fixed result archive SHA for an owner-only probability audit in dt-r1-exact-settle
@@ -312,7 +316,7 @@ concurrency:
     (startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day' ||
      inputs.mode == 'dt-r1-official-prospective-base') && '-gorione') ||
     (github.event_name == 'workflow_dispatch' &&
-    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle",
+    contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle","dt-r1-order-numerics","dt-r1-order-half-lap-prospective-settle",
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore",
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode) && '-settlement') ||
@@ -506,12 +510,16 @@ jobs:
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}
           DT_R1_HISTORY_AVX2_ARCHIVE: ${{ inputs.dt_r1_history_avx2_archive }}
+          DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE: ${{ inputs.dt_r1_order_half_lap_avx2_archive }}
           DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}
           DT_R1_PROBABILITY_PRIMARY_ONLY: ${{ inputs.dt_r1_probability_primary_only || false }}
         run: |
           set -euo pipefail
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
           [[ -z "$DT_R1_HISTORY_AVX2_ARCHIVE" || "$RESULT_MODE" = dt-r1-exact-settle ]]
+          if [[ -n "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE" ]]; then
+            [[ "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle && "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ ]] || exit 2
+          fi
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
@@ -849,6 +857,15 @@ jobs:
                 day_arg+=(--compare-order-half-lap)
               elif [ "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle ]; then
                 day_arg+=(--settle-prospective-order-half-lap)
+                if [[ -n "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE" ]]; then
+                  order_avx2_mask=$(env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN -u GH_TOKEN \
+                    -u NPY_DISABLE_CPU_FEATURES python -c "from research.chatgpt_dt_r1.replay_numerics import _profiles; print(_profiles().get('numpy_without_avx512', {}).get('NPY_DISABLE_CPU_FEATURES', ''))")
+                  [[ -z "$order_avx2_mask" || "$order_avx2_mask" =~ ^AVX512[A-Z0-9_]*(,AVX512[A-Z0-9_]*)*$ ]] || exit 2
+                  export NPY_DISABLE_CPU_FEATURES="$order_avx2_mask"
+                  export OPENBLAS_CORETYPE=HASWELL OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
+                  export OPENBLAS_DEFAULT_NUM_THREADS=4
+                  day_arg+=(--order-half-lap-avx2-archive "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE")
+                fi
               elif [ "$RESULT_MODE" = dt-r1-order-numerics ]; then
                 day_arg+=(--diagnose-order-numerics)
               elif [ "$RESULT_MODE" = dt-r1-order-profile-diagnose ]; then
