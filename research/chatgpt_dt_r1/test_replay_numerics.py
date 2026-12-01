@@ -223,6 +223,33 @@ class ExactReplayRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_CASE_LIMIT'):
             replay_numerics.ExactReplayRecovery(self.repo, case_limit=7, confirm_haswell_avx2=True)
 
+    def test_back_pair_recovery_has_a_fixed_runtime_and_passes_only_prepared_input(self):
+        profiles = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
+                    'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'}}
+        runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
+        candidate = {'status': 'READY', 'synthetic_pair': 1}
+        good = dict(forecast=candidate, runtime=runtime)
+        wrong = dict(good, runtime=dict(runtime, exp_kernel='AVX512_SKX'))
+        responses = [SimpleNamespace(stdout=json.dumps(item).encode()) for item in (wrong, good)]
+        prepared = {'history': [{'fixture': 1}], 'prediction_at': self.start}
+        with (patch.object(replay_numerics, '_profiles', return_value=profiles),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.dict('os.environ', {'GITHUB_TOKEN': 'fixture_token',
+                                        'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture_key'}),
+              patch.object(replay_numerics.subprocess, 'run', side_effect=responses) as run):
+            recovery = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True,
+                                                           confirmed_role='back_study')
+            self.assertIsNone(recovery.recover_back_pair(prepared, matches=lambda pair: pair == candidate))
+            self.assertEqual(recovery.recover_back_pair(prepared, matches=lambda pair: pair == candidate), candidate)
+        self.assertEqual(recovery.report()['matched'], 1)
+        self.assertEqual(recovery.report()['runtime_unconfirmed'], 1)
+        self.assertEqual((recovery.report()['max_cases'], recovery.report()['max_seconds']), (23, 40))
+        for call in run.call_args_list:
+            self.assertEqual(json.loads(call.kwargs['input']), {'role': 'back_study', 'request': prepared})
+            self.assertNotIn('GITHUB_TOKEN', call.kwargs['env'])
+            self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', call.kwargs['env'])
+        self.assertNotIn('synthetic_pair', str(recovery.report()))
+
     def test_fixed_confirmation_stops_at_twenty_three_cases_or_the_shared_time_budget(self):
         profile = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
                    'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'}}

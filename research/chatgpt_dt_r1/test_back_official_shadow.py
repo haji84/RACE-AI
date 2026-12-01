@@ -2,13 +2,19 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from race_ai.keirin_official_nationwide_records import wire
 from research.chatgpt_dt_r1 import back_candidate, back_official_shadow, retained_back_readback
 from research.chatgpt_dt_r1.data import input_digest
 from research.chatgpt_dt_r1.model import digest
 from research.chatgpt_dt_r1.pipeline import write_private_json
+from research.chatgpt_dt_r1.replay_numerics import NUMERIC_ENV
 from research.chatgpt_dt_r1 import test_back_candidate as back_fixture
 from research.chatgpt_dt_r1 import test_official_inputs as official_fixture
 
@@ -123,6 +129,69 @@ class BackOfficialShadowTests(TestCase):
                 forecast(**dict(self.arguments, source_verifier=lambda payload: True))
             with self.assertRaises(ValueError):
                 forecast(**dict(self.arguments, prediction_at=self.target['cutoff_at']))
+
+    def test_authenticated_request_survives_wire_and_replays_identical_pair(self):
+        prepared = Mock()
+        corrupted_original = deepcopy(self.official.original)
+        corrupted_original.update(result_rows=[dict(car=7, rank=1, sb_mark='SECRET_TARGET_RESULT')],
+                                  top3=[7, 6, 5], official_result={'winner': 7})
+        with self.restored() as forecast:
+            native = forecast(**dict(self.arguments, original=corrupted_original), prepare_replay=prepared)
+        prepared.assert_called_once()
+        request, = prepared.call_args.args
+        serialized = json.dumps(request, allow_nan=False)
+        self.assertEqual(json.loads(serialized), request)
+        self.assertEqual(set(request), {'target', 'history', 'support', 'leader', 'direct',
+                                       'conditional', 'evidence', 'prediction_at', 'cutoff_at'})
+        self.assertNotIn('SECRET_TARGET_RESULT', serialized)
+        self.assertNotIn('PRIVATE KEY', serialized)
+        self.assertEqual(request['target']['result_rows'], [])
+        self.assertIsNone(request['target']['top3'])
+        self.assertEqual(request['target']['source_proof'], native['source_proof'])
+        self.assertEqual(request['history'], wire([self.history]))
+        self.assertEqual(request['support'], native['history'])
+        self.assertEqual(request['evidence'], native['candidate'])
+        self.assertEqual(request['direct']['model_sha256'], native['candidate']['direct_model_sha256'])
+        self.assertEqual(request['conditional']['model_sha256'], native['candidate']['conditional_model_sha256'])
+        replayed = back_official_shadow.replay_pair(json.loads(serialized))
+        self.assertEqual(digest(wire(replayed)), digest(wire(native)))
+        process = subprocess.run(
+            [sys.executable, '-m', 'research.chatgpt_dt_r1.replay_numerics', '--recover-with-runtime'],
+            cwd=Path(__file__).resolve().parents[2],
+            env={**{key: os.environ[key] for key in NUMERIC_ENV if key in os.environ},
+                 'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONUTF8': '1'},
+            input=json.dumps(dict(role='back_study', request=request), allow_nan=False).encode(),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=12)
+        receipt = json.loads(process.stdout)
+        self.assertEqual(digest(receipt['forecast']), digest(wire(native)))
+
+    def test_failed_admission_never_prepares_worker_request(self):
+        prepared = Mock()
+        changes = [dict(source_verifier=lambda payload: False), dict(history_verifier=lambda payload: True),
+                   dict(prediction_at=self.target['cutoff_at'])]
+        with self.restored() as forecast:
+            for change in changes:
+                with self.subTest(changed=list(change)), self.assertRaises(ValueError):
+                    forecast(**dict(self.arguments, **change), prepare_replay=prepared)
+        prepared.assert_not_called()
+
+    def test_prepared_replay_rejects_changed_request_bindings(self):
+        prepared = Mock()
+        with self.restored() as forecast:
+            forecast(**self.arguments, prepare_replay=prepared)
+        original, = prepared.call_args.args
+        for changes in ('target', 'cutoff_at', 'history', 'leader', 'direct', 'conditional'):
+            request = deepcopy(original)
+            if changes == 'target':
+                request['target']['result_rows'] = [{'car': 1, 'rank': 1}]
+            elif changes == 'cutoff_at':
+                request['cutoff_at'] = '2030-01-16T12:00:00+09:00'
+            elif changes == 'history':
+                request['history'][0]['result_rows'] = []
+            else:
+                request[changes]['weights'] = [None]
+            with self.subTest(changed=changes), self.assertRaises(ValueError):
+                back_official_shadow.replay_pair(request)
 
     def test_invalid_candidate_pin_blocks_inference_and_leaves_no_plaintext(self):
         self.receipt['candidate_bytes_sha256'] = '0' * 64
