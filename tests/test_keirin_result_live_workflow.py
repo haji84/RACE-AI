@@ -57,7 +57,7 @@ class LiveWorkflowTests(unittest.TestCase):
             ('schedule', 'dt-r1-official-opponent-residual', 15),
         ):
             with self.subTest(event=event, mode=mode):
-                context = dict(github=NS(event_name=event), inputs=NS(mode=mode))
+                context = dict(github=NS(event_name=event), inputs=NS(mode=mode, dt_r1_codex_primary_avx2_archive=''))
                 self.assertEqual(eval(expression, {'__builtins__': {}}, context), limit)
 
     def test_observer_runs_independently_of_forecast_capture_with_same_permissions(self):
@@ -236,6 +236,30 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('python -m scripts.keirin_dt_r1_future_settle', branch)
         self.assertIn(' | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"', branch)
         self.assertIn('            exit 0', branch)
+
+    def test_primary_codex_avx2_replay_is_an_explicit_archive_pinned_dispatch(self):
+        block = self.job()
+        self.assertIn('dt_r1_codex_primary_avx2_archive:\n', self.text())
+        python_step = ' '.join(block.split('python-version: >-', 1)[1].split('- name:', 1)[0].split())
+        pin = python_step.split("&& '3.12.16'", 1)[0]
+        self.assertIn("(inputs.mode == 'codex-primary-settle' && inputs.dt_r1_codex_primary_avx2_archive != '')",
+                      pin)
+        self.assertIn("DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}", block)
+        self.assertIn('[[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]',
+                      block)
+        route = block.split('elif [ "$RESULT_MODE" = codex-primary-settle ]; then', 1)[1].split('elif [', 1)[0]
+        self.assertIn('[[ "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]', route)
+        self.assertIn('day_arg+=(--codex-primary-avx2-archive "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE")', route)
+        expression = block.split('    timeout-minutes: ', 1)[1].splitlines()[0]
+        expression = expression[4:-3].replace('&&', ' and ').replace('||', ' or ')
+        for event, mode, archive, expected in [
+            ('workflow_dispatch', 'codex-primary-settle', 'a' * 40, 22),
+            ('workflow_dispatch', 'codex-primary-settle', '', 15),
+            ('schedule', 'codex-primary-settle', 'a' * 40, 15),
+        ]:
+            context = dict(github=NS(event_name=event),
+                           inputs=NS(mode=mode, dt_r1_codex_primary_avx2_archive=archive))
+            self.assertEqual(eval(expression, {'__builtins__': {}}, context), expected)
 
     def test_primary_numerics_route_uses_only_fixed_day_and_saved_readback(self):
         python_step = self.job().split('python-version: >-', 1)[1].split('- name:', 1)[0]

@@ -778,6 +778,111 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual(settle.main([*args, *fixed, '--day', '2026-11-30']), 0)
             self.assertTrue(run.call_args.kwargs['settle_codex_primary_profile'])
 
+    def test_codex_primary_avx2_cli_requires_an_exact_archive_and_only_the_explicit_day_pair(self):
+        base = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        primary = ['--compare-codex-primary-only', '--day', '2026-12-01']
+        pin = 'a' * 40
+        for args in (
+                ['--day', '2026-12-01', '--codex-primary-avx2-archive', pin],
+                ['--compare-codex-primary-only', '--codex-primary-avx2-archive', pin],
+                [*primary, '--codex-primary-avx2-archive', 'main'],
+                [*primary, '--recover-exact-numerics', '--codex-primary-avx2-archive', pin],
+                [*primary, '--compare-personal-history', '--codex-primary-avx2-archive', pin]):
+            with self.subTest(args=args), patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*base, *args])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_CODEX_PRIMARY_PAIR_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*base, *primary, '--codex-primary-avx2-archive', pin]), 0)
+        self.assertEqual(run.call_args.kwargs['codex_primary_avx2_archive'], pin)
+
+    def test_codex_primary_avx2_pins_both_archives_and_reuses_only_the_measured_dt_recovery(self):
+        day, pin = '2026-12-01', 'a' * 40
+        native_runtime = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            current = object()
+            attempts = {'matched': 22, 'max_cases': 23, 'max_seconds': 40}
+
+            def score_day(*args, codex_repo, exact_replay, codex_primary_controls, **options):
+                self.assertIs(args[1], current)
+                self.assertEqual(codex_repo, repo)
+                self.assertIs(exact_replay, recovery.return_value)
+                self.assertIsNone(options['probability_audit'])
+                self.assertIsNone(options['probability_cold_controls'])
+                self.assertNotIn('profile_result_store', options)
+                codex_primary_controls.update(control_absent=32, primary_replayed=3, encountered=3)
+                return dict(registered_races=59, independently_timed_candidates=35, owner_originals_replayed=35,
+                            exact_numerical_replay=attempts, pdca={},
+                            metrics=dict(paired_codex=dict(same_source_originals=35, official_scorable_pairs=7)))
+
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.sys, 'version_info', (3, 12, 16)),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime', return_value=native_runtime),
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as recovery,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b' * 40) as fetch,
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore', return_value=current) as store,
+                  patch.object(settle, '_lazy_back_trial'),
+                  patch.object(settle, '_score_archived_day', side_effect=score_day) as score):
+                recovery.return_value.report.return_value = {'profiles': {'openblas_haswell_avx2': {}}}
+                args = dict(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                            day=day, archived_day=True, compare_codex_primary_only=True,
+                            codex_primary_avx2_archive=pin)
+                out = settle.run_settlement(**args)
+                fetch.assert_called_once_with(store.call_args.args[0], with_ancestry=True)
+                lineage.assert_called_once_with(store.call_args.args[0], pin)
+                self.assertEqual(store.call_args.kwargs['index_commit'], pin)
+                recovery.assert_called_once_with(repo, report_profiles=True, confirm_haswell_avx2=True)
+                self.assertEqual(out['state'], 'DT_CODEX_PRIMARY_PAIR_SCORED')
+                self.assertEqual(out['forecast_archive_commit'], pin)
+                self.assertEqual(out['result_archive_commit'], pin)
+                self.assertEqual(out['native_runtime'], native_runtime)
+                self.assertEqual(out['python_version'], '3.12.16')
+                self.assertEqual(out['exact_numerical_replay'], attempts)
+                self.assertEqual(out['exact_primary_comparison']['no_history_control']['scored_pairs'], 0)
+                self.assertEqual(out['provider_source_requests'], 0)
+                self.assertEqual(out['state_writes'], 0)
+
+                lineage.side_effect = settle.archive.GitCipherArchiveError('INDEX_COMMIT_OUTSIDE_OFFICIAL_ARCHIVE')
+                store.reset_mock()
+                score.reset_mock()
+                with self.assertRaisesRegex(settle.SettlementError, 'ARCHIVE_FETCH_UNVERIFIED'):
+                    settle.run_settlement(**args)
+                store.assert_not_called()
+                score.assert_not_called()
+
+    def test_codex_primary_avx2_runtime_hold_does_not_open_the_model_archive_or_results(self):
+        day, pin = '2026-12-01', 'a' * 40
+        repo = Path('/synthetic')
+        supported = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
+        for version, native, reason in (
+                ((3, 12, 15), supported, 'CODEX_PROFILE_PYTHON_RUNTIME_CHANGED'),
+                ((3, 12, 16), dict(supported, exp_kernel='AVX2'), 'CODEX_PROFILE_NATIVE_RUNTIME_CHANGED')):
+            with (self.subTest(reason=reason), patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.sys, 'version_info', version),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime', return_value=native),
+                  patch.object(shadow, 'load_frozen') as model,
+                  patch.object(settle, 'GitHubEvidenceClient') as client,
+                  patch.object(settle.records, 'fetch_partial_head') as fetch,
+                  patch.object(settle, '_score_archived_day') as score):
+                out = settle.run_settlement(repo=repo, private_root=repo, owner_public_pem=None,
+                    owner_private_pem=b'', day=day, archived_day=True, compare_codex_primary_only=True,
+                    codex_primary_avx2_archive=pin)
+                self.assertEqual(out['state'], 'HOLD_CODEX_PROFILE_RUNTIME_UNVERIFIED')
+                self.assertEqual(out['reason'], reason)
+                self.assertEqual(out['requested_archive_commit'], pin)
+                self.assertNotIn('forecast_archive_commit', out)
+                self.assertEqual([out[key] for key in ('target_result_reads', 'scoring_runs',
+                                                      'provider_source_requests', 'state_writes')], [0] * 4)
+                for unused in (model, client, fetch, score):
+                    unused.assert_not_called()
+
     def test_primary_pair_reports_replay_partitions_and_requires_a_common_official_result(self):
         day = '2026-11-30'
         for common in (0, 1):
