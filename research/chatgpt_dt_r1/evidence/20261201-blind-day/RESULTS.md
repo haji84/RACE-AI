@@ -67,3 +67,15 @@
 09:55、公式取得 `46547125616` の保全結果を独立読戻しと公式索引の暗号SHAで照合した。公式台帳59件、事前原本5件。追加の小田原・四日市各2件は公式締切15分前の条件を満たす時点で確認した。最早の公式締切は11:02 JST。公式出走資料を使うDT-R1の既存未来比較を `46548932887` で起動した。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46547125616) · [対象と観測時刻](official-future-source-0955.json) · [DT-R1未来予想](https://github.com/haji84/RACE-AI/actions/runs/46548932887)
 
 06:21のサイト予想83原本は初回の全Git blobと一致し、当日の後日形式 `starter_input` を含む新規原本はない。83件に使った出走HTMLはSite Noteの暗号添付に保存されている。既存の保護されたRSA読戻しは予想原本の復元とSite Note暗号文の照合まで行うため、この83原本に公式履歴を足す新規比較は保留した。次に `starter_input` 付きで時点を確認できたサイト原本から履歴あり・なしの比較を行う。 [証跡検査](site-legacy-starter-binding-audit.json) · [元の資料封入](https://github.com/haji84/RACE-AI/blob/719cd3f4689f34a5efd1a9b8eccd029a0f7b2913/scripts/keirin_note_feed_cycle.py#L271) · [同じ本文バイトの照合](https://github.com/haji84/RACE-AI/blob/719cd3f4689f34a5efd1a9b8eccd029a0f7b2913/scripts/keirin_publish_secondary_context.py#L233)
+
+### 09:59の追加結果と10:04の締切前予想保存
+
+公式側の結果更新通知で公開取得 `46549661209` が起動し、同じ着順と払戻を確認できたレースは7件になった。06:21の83原本を読戻してから採点した実行 `46549888569` では、三連単1点0/7、2点1/7、4点3/7、二車単1点1/7、可変の三連単2/7（27点）。公表待ち1件を含め、結果未照合は76件。 [公開取得](https://github.com/haji84/RACE-AI/actions/runs/46549661209) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46549888569) · [採点集計](dt-r1-note-score-0959.json)
+
+公式出走資料を使う未来実行 `46548932887` は、当日の着順読取り0件で新規4予想を暗号化し、全件を個別締切15分前までに保存した。公式履歴参照は延べ2レース分。公式台帳59件中、原本なし54件、締切余裕不足1件。独立読戻し `46550735503` はこのマニフェストを対象とする。 [予想保存](https://github.com/haji84/RACE-AI/actions/runs/46548932887) · [予想集計](dt-r1-future-shadow-1004.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46550735503)
+
+独立ジョブ `46550735503` は10:11の読戻しで同じマニフェストと4件の暗号文を検査した。4件ともローカル読戻し時点で各公式締切15分前。GitHubのジョブ時刻による承認判定と暗号原本の長期保全は、保全実行 `46551835938` が担当する。 [独立読戻しの受領集計](dt-r1-future-readback-1011.json) · [長期保全](https://github.com/haji84/RACE-AI/actions/runs/46551835938)
+
+保全実行 `46551835938` はGitHubの独立ジョブ時刻まで検証し、4件全ての最初の予想原本を暗号保全コミット `9f744e9ca0512dcd1d5ad59ca83061705b0738c1` に追記した。同じ事前資料で独立Codex予想を生成する実行 `46553110208` を起動した。正式3モデル対戦で使用する既存A/B各50%の完全分布原本と、これら4件の公式結果を待つ。 [保全実行](https://github.com/haji84/RACE-AI/actions/runs/46551835938) · [暗号保全コミット](https://github.com/haji84/RACE-AI/commit/9f744e9ca0512dcd1d5ad59ca83061705b0738c1) · [保全集計](dt-r1-future-retention-1018.json) · [独立Codex生成](https://github.com/haji84/RACE-AI/actions/runs/46553110208)
+
+10:15の公開結果版 `090e4c427b4249d7dafdcbf577dd272bf8995cf6` は一致9件、三連単の確定待ち1件。6:21固定版の採点 `46552157283` は三連単1点0/9、4点3/9、二車単1点1/9、可変の三連単2/9（31点）。未照合74件。 [公開取得](https://github.com/haji84/RACE-AI/actions/runs/46551838060) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46552157283) · [採点原本](dt-r1-note-score-1015.json)
