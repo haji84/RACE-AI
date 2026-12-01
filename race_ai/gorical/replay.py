@@ -102,12 +102,14 @@ def race_metrics(distribution, finish, *, top_k=4):
 
 def paired_day_interval(days, *, draws=1000):
     """Percentile interval for a paired mean difference; resample whole JST days."""
-    if len(days) < 2:
-        return None
-    clusters = []
-    for pairs in (days[key] for key in sorted(days)):
-        if pairs:
-            clusters.append((math.fsum(a - b for a, b in pairs), len(pairs)))
+    return day_total_interval({
+        day: (math.fsum(a - b for a, b in pairs), len(pairs)) for day, pairs in days.items() if pairs
+    }, draws=draws)
+
+
+def day_total_interval(days, *, draws=1000):
+    """Bootstrap paired sufficient statistics without sharing individual scores."""
+    clusters = [days[day] for day in sorted(days)]
     if len(clusters) < 2:
         return None
     rng = Random(611)
