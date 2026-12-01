@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import csv
 from datetime import date, datetime, timedelta, timezone
 import fcntl
@@ -127,6 +127,10 @@ def _calendar(raw, first, last):
                 raise ValueError('duplicate dated race in calendar')
             dates[day][key] = number in cancelled
     return dates
+
+
+class _BoardBrowserStartupError(Exception):
+    """Keep browser setup failures outside provider-evidence handling."""
 
 
 @contextmanager
@@ -538,8 +542,22 @@ def main():
         return report
 
     if args.browser and (args.limit_days or args.limit_results):
-        with board_browser(args.browser, headless=args.headless) as fetch:
-            report = scan(fetch)
+        with ExitStack() as contexts:
+            browser_fetch = None
+
+            def fetch_in_browser(url):
+                nonlocal browser_fetch
+                if browser_fetch is None:
+                    try:
+                        browser_fetch = contexts.enter_context(board_browser(args.browser, headless=args.headless))
+                    except Exception as error:
+                        raise _BoardBrowserStartupError from error
+                return browser_fetch(url)
+
+            try:
+                report = scan(fetch_in_browser)
+            except _BoardBrowserStartupError as error:
+                raise error.__cause__ from None
     else:
         report = scan(fetch_once)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))

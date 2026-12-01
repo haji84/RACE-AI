@@ -1,10 +1,13 @@
+from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, call, patch
 
 from scripts.keirin_capture_public_two_sources import SourceCaptureError
 from scripts import keirin_winticket_archive as archive
@@ -89,6 +92,34 @@ class WinticketArchiveTests(unittest.TestCase):
         result = self.run_archive(lambda url: self.fail(f'duplicate request {url}'))
         self.assertEqual(result['source_calls'], 0)
         self.assertEqual(result['date_counts']['VERIFIED_BOARD'], 2)
+
+    def test_cli_reuses_one_browser_for_pending_dates_without_launching_when_idle(self):
+        args = [
+            'keirin_winticket_archive', '--source-approval', str(self.approval),
+            '--calendar', str(self.calendar), '--state-dir', str(self.state),
+            '--start', DAY.isoformat(), '--end', NEXT.isoformat(), '--limit-days', '2',
+            '--browser', 'offline-fixture-browser', '--headless',
+        ]
+        fetch = Mock(side_effect=[
+            board(DAY, [(RESULT + '1', '1R')]),
+            board(NEXT, [(RESULT.replace('/2/', '/3/') + '1', '1R')]),
+        ])
+        with patch('sys.argv', args), patch.object(archive, 'board_browser') as browser:
+            context = browser.return_value
+            context.__enter__.return_value = fetch
+            source_calls = []
+            for _ in range(2):
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(archive.main(), 0)
+                source_calls.append(json.loads(output.getvalue())['source_calls'])
+
+        self.assertEqual(source_calls, [2, 0])
+        browser.assert_called_once_with('offline-fixture-browser', headless=True)
+        context.__exit__.assert_called_once()
+        self.assertEqual(fetch.call_args_list, [
+            call(BASE + '/keirin/results/20240101'),
+            call(BASE + '/keirin/results/20240102'),
+        ])
 
     def test_ambiguous_dates_and_links_remain_unresolved(self):
         html = board(DAY, [(RESULT + '1', '2R')])
