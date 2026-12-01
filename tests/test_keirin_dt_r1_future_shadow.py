@@ -7,9 +7,13 @@ import importlib
 from io import StringIO
 from collections import Counter
 import json
+from math import nextafter
 import os
 from pathlib import Path
+from platform import python_version
 import shutil
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -105,6 +109,92 @@ def second_race_original():
     proof['race_id'] = rid
     proof['evidence_sha256'] = old_model.digest({k: v for k, v in proof.items() if k != 'evidence_sha256'})
     return payload, original
+
+
+class FixedProfileFixtureTests(unittest.TestCase):
+    def setUp(self):
+        from research.chatgpt_dt_r1.test_official_inputs import OfficialInputTests
+        from scripts import keirin_dt_r1_future_shadow as shadow
+
+        fixture = OfficialInputTests()
+        fixture.setUp()
+        history = fixture.history(fixture.project())
+        prior = SimpleNamespace(arguments=lambda *_: dict(history_records=[history],
+                                                            history_verifier=fixture.verifier))
+        self.shadow = shadow
+        self.payload, self.original = fixture.payload, fixture.original
+        self.at = fixture.at
+        self.store = SimpleNamespace(head='b' * 40,
+            index=dict(originals={self.original['race_id']: {'synthetic': True}}))
+        self.model, venues = shadow.load_frozen(ROOT)
+        inputs = dict(store=self.store, payload=self.payload, original=self.original, trained=self.model,
+                      venues=venues, private=None, client=None, cache={}, clock=lambda: NOW)
+        with patch.object(shadow.records, 'admit_original', return_value=(self.original, {})):
+            self.warm, _, self.proof = shadow._candidate(**inputs, official_history=prior)
+            self.cold, _, _ = shadow._candidate(**inputs)
+        self.assertEqual(self.warm['input_sha256'], self.cold['input_sha256'])
+        self.assertEqual(self.warm['history_evidence']['official_support']['history_races'], 1)
+        self.assertEqual(self.cold['history_evidence']['official_support']['history_races'], 0)
+        self.assertNotEqual(self.warm['feature_input_sha256'], self.cold['feature_input_sha256'])
+
+    def _control_material(self, forecast):
+        return self.shadow._shared_material(self.warm, self.payload, self.original, self.store, self.proof,
+                                            control=forecast)['no_history_control']
+
+    def test_one_ulp_change_rejects_exact_cold_replay_even_with_unchanged_rankings(self):
+        from research.chatgpt_dt_r1.pipeline import forecast_row
+        from scripts import keirin_dt_r1_future_settle as settlement
+
+        forecast = forecast_row(self.model, self.cold, prediction_at=self.at)
+        sealed = self._control_material(forecast)
+        ticket = forecast['trifectas'][0]
+        ticket['probability'] = nextafter(ticket['probability'], 0.0)
+        rebuilt = self._control_material(forecast)
+        self.assertFalse(settlement._same(sealed, rebuilt))
+        self.assertEqual(settlement.classify_control_difference(sealed, rebuilt),
+                         'NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED')
+
+    def test_fixed_profile_repeats_warm_forecast_and_cold_markets(self):
+        import numpy as np
+        from research.chatgpt_dt_r1 import replay_numerics
+
+        profiles = replay_numerics._profiles()
+        if 'openblas_haswell' not in profiles:
+            self.skipTest('Haswell/AVX2 profile unavailable on this CPU')
+        environment = dict(profiles['openblas_haswell'], **profiles.get('numpy_without_avx512', {}))
+        environment.update(OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='4',
+                           OPENBLAS_DEFAULT_NUM_THREADS='4', PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1')
+        runtime = replay_numerics.HASWELL_AVX2_RUNTIME
+        model = self.model.to_dict()
+        sealed_at = (NOW + timedelta(seconds=1)).isoformat()
+
+        def run(role, row):
+            request = dict(model=model, role=role, prediction_started_at=self.at, prediction_at=sealed_at,
+                           row=replay_numerics.wire(dict(row, features=row['features'].tolist())))
+            command = [sys.executable, '-m', 'research.chatgpt_dt_r1.replay_numerics', '--recover-with-runtime']
+            child = subprocess.run(command, cwd=ROOT, env=environment, input=json.dumps(request, allow_nan=False),
+                                   text=True, capture_output=True, check=True, timeout=15)
+            receipt = json.loads(child.stdout)
+            if receipt['runtime'] != runtime:
+                self.skipTest(f"Fixed runtime unconfirmed: {receipt['runtime']}")
+            forecast = receipt['forecast']
+            self.assertEqual(forecast['status'], 'READY')
+            self.assertEqual(forecast['model_sha256'], model['model_sha256'])
+            self.assertEqual(forecast['feature_input_sha256'], row['feature_input_sha256'])
+            return forecast
+
+        def fingerprints():
+            warm = run('forecast', self.warm)
+            cold = run('no_history_control', self.cold)
+            return dict(warm_forecast_sha256=digest(warm),
+                        cold_markets_sha256=self._control_material(cold)['markets_sha256'])
+
+        hashes = fingerprints()
+        self.assertEqual(hashes, fingerprints())
+        evidence = dict(model_sha256=model['model_sha256'], runtime=runtime, python=python_version(),
+                        numpy=np.__version__, warm_input_sha256=self.warm['feature_input_sha256'],
+                        cold_input_sha256=self.cold['feature_input_sha256'], **hashes)
+        print('DT_R1_SYNTHETIC_FIXED_PROFILE ' + json.dumps(evidence, sort_keys=True))
 
 
 class FutureShadowTests(unittest.TestCase):
