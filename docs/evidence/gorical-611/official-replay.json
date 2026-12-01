@@ -1,0 +1,54 @@
+{
+  "archive_commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+  "attempted": 12,
+  "code_sha": "531405e393fa76a671e5743c41455cfb0a922e63",
+  "coverage": {
+    "input_races_with_prior_history": 9,
+    "normal_official_result_unavailable": 1,
+    "official_source_or_history_held": 1,
+    "training_race_references": 20
+  },
+  "day": "2026-12-01",
+  "elapsed_seconds": 613.064,
+  "genuine_gorical_pre_cutoff_originals": 0,
+  "model_version": "gorical-motion-v2",
+  "replayed_inputs": 11,
+  "run_id": "46717956831",
+  "saved_input_candidates": 41,
+  "schema": "GORICAL_OFFICIAL_REPLAY_V1",
+  "scope": "REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS",
+  "scores": {
+    "back_leader": {
+      "brier": 0.7190857318286062,
+      "ece_10_equal_width": 0.09959978611428569,
+      "hit1": 4,
+      "hit4": 10,
+      "log_loss": 1.245563186945973,
+      "races": 10
+    },
+    "exacta": {
+      "brier": 1.0585742258512918,
+      "ece_10_equal_width": 0.20659981720952375,
+      "hit1": 0,
+      "hit2": 1,
+      "log_loss": 5.872443390759912,
+      "races": 10
+    },
+    "trifecta": {
+      "brier": 1.0227219373560352,
+      "ece_10_equal_width": 0.10319990156190477,
+      "hit1": 0,
+      "hit4": 1,
+      "log_loss": 9.310152119286196,
+      "races": 10
+    },
+    "winner": {
+      "brier": 1.1598378955234017,
+      "ece_10_equal_width": 0.3402997025571428,
+      "hit1": 1,
+      "hit4": 6,
+      "log_loss": 3.5510985724382715,
+      "races": 10
+    }
+  }
+}

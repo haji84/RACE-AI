@@ -1,0 +1,247 @@
+"""Create and independently inspect owner-encrypted P1 shadow records."""
+
+from collections import Counter
+from datetime import datetime, timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+
+from race_ai import keirin_official_run_history as codec
+from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_sha, clock, digest
+from scripts.keirin_capture_official_form_history import _private_directory
+
+from .official import T15, _source_bundle
+from .replay import JST, seed_for
+
+
+SCHEMA = 'GORICAL_P1_SHADOW_V1'
+SHADOW = 'P1_SHADOW_PENDING_INDEPENDENT_PRE_CUTOFF_PROOF'
+STAGE = 'P1'
+_SHA40 = re.compile(r'[0-9a-f]{40}')
+
+
+def _need(ok, code):
+    if not ok:
+        raise ValueError('GORICAL_SHADOW_' + code)
+
+
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
+def _utc(value):
+    return clock(value.isoformat() if isinstance(value, datetime) else value)
+
+
+def _git_pin(value):
+    _need(type(value) is str and _SHA40.fullmatch(value), 'INVALID_GIT_PIN')
+    return value
+
+
+def _slot(day, race_id):
+    checked_day(day)
+    _need(type(race_id) is str and re.fullmatch(r'20[0-9]{10}', race_id)
+          and race_id[:8] == day.replace('-', ''), 'INVALID_RACE_DAY_IDENTITY')
+    return digest(dict(scope='GORICAL', stage=STAGE, day_jst=day, race_id=race_id))
+
+
+def _timely(at, prior, cutoff, day):
+    return prior <= at <= cutoff - T15 and at.astimezone(JST).date() == checked_day(day)
+
+
+def _safe_report(day):
+    return dict(day_jst=day, scope=SHADOW, stage=STAGE, saved_ciphertexts=1,
+                independently_admitted_pre_cutoff_originals=0)
+
+
+def _check_card(card, rows, race_id, day, at, cutoff):
+    _need(card['race_id'] == race_id and clock(card['cutoff_at']) == cutoff
+          and clock(card['inputs_as_of']) == at, 'SOURCE_CLOCK_OR_IDENTITY')
+    check_race_day(day, card['cutoff_at'])
+    _need(all(row['race_id'] != race_id and checked_day(row['activity_day']) < checked_day(day)
+              and clock(row['available_at']) < at for row in rows), 'NON_PRIOR_HISTORY')
+
+
+def _check_forecast(forecast, *, race_id, cutoff, at):
+    _need(forecast['schema'] == 'RACE_AI_GORICAL_DISTRIBUTION_V1' and forecast['race_id'] == race_id
+          and clock(forecast['cutoff_at']) == cutoff and clock(forecast['inputs_as_of']) == at
+          and type(forecast['seed']) is int and forecast['seed'] == seed_for(race_id)
+          and type(forecast['model_version']) is str and forecast['model_version']
+          and type(forecast.get('config')) is dict and bool(forecast['config']), 'FORECAST_IDENTITY')
+    checked_sha(forecast['input_sha256'])
+    checked_sha(forecast['training_sha256'])
+
+
+def _commit_cipher(path, raw, *, before_commit):
+    """Write and sync ciphertext privately before an atomic create-only link."""
+    with NamedTemporaryFile(mode='wb', dir=path.parent, prefix='.pending-', suffix='.cipher') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+        if not before_commit():
+            return 'outside_margin_before_create'
+        try:
+            os.link(stream.name, path, follow_symlinks=False)
+        except FileExistsError:
+            return 'existing_slot_preserved'
+    return None
+
+
+def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
+                count, predict, config, now, existing_slots=()):
+    _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
+    archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
+    day = store.day
+    started = _utc(now())
+    _need(started.astimezone(JST).date() == checked_day(day), 'NOT_CURRENT_JST_DAY')
+    latest_clock = started
+
+    def observe(cutoff):
+        nonlocal latest_clock
+        at = _utc(now())
+        timely = _timely(at, latest_clock, cutoff, day)
+        latest_clock = max(latest_clock, at)
+        return at, timely
+
+    folder = _private_directory(output_dir)
+    originals = store.index['originals']
+    candidates = sorted((clock(meta['cutoff_at']), race_id, meta) for race_id, meta in originals.items())
+    coverage = Counter()
+    attempted = 0
+    for cutoff, race_id, meta in candidates:
+        at, timely = observe(cutoff)
+        if not timely:
+            coverage['outside_margin_before_source'] += 1
+            continue
+        slot = _slot(day, race_id)
+        path = folder / (slot + '.sealed.json')
+        if slot in existing_slots or os.path.lexists(path):
+            coverage['existing_slot_preserved'] += 1
+            continue
+        if attempted >= count:
+            break
+        attempted += 1
+        try:
+            card, history = load_source(race_id, at.isoformat())
+            _check_card(card, history, race_id, day, at, cutoff)
+        except (KeyError, OSError, ValueError):
+            coverage['official_source_held'] += 1
+            continue
+        source_read_at, timely = observe(cutoff)
+        if not timely:
+            coverage['outside_margin_after_source'] += 1
+            continue
+        forecast = predict(card, history, seed=seed_for(race_id), config=config)
+        seal_at, timely = observe(cutoff)
+        if not timely:
+            coverage['outside_margin_after_prediction'] += 1
+            continue
+        _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+        payload = dict(
+            schema=SCHEMA, scope=SHADOW, stage=STAGE, day_jst=day, race_id=race_id,
+            slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
+            source_record_sha256=digest(meta), cutoff_at=cutoff.isoformat(), input_at=at.isoformat(),
+            source_read_at=source_read_at.isoformat(), seal_started_at=seal_at.isoformat(),
+            forecast_sha256=digest(forecast), forecast=forecast, safe_report=_safe_report(day),
+        )
+        raw = codec.seal_evidence(payload, owner_public_pem, day, seal_at.isoformat())
+        _, timely = observe(cutoff)
+        if not timely:
+            coverage['outside_margin_after_seal'] += 1
+            continue
+
+        def before_commit():
+            return observe(cutoff)[1]
+
+        reason = _commit_cipher(path, raw, before_commit=before_commit)
+        if reason:
+            coverage[reason] += 1
+            continue
+        coverage['new_ciphertexts'] += 1
+        if path.read_bytes() != raw:
+            raise ValueError('GORICAL_SHADOW_LOCAL_CIPHER_READBACK')
+        if observe(cutoff)[1]:
+            coverage['local_create_within_margin'] += 1
+        else:
+            # The immutable first ciphertext stays pending. The independent
+            # transport must demonstrate its receipt arrived within the margin.
+            coverage['local_create_clock_held'] += 1
+    return dict(
+        schema='GORICAL_P1_SHADOW_PRODUCER_REPORT_V1', scope=SHADOW, stage=STAGE, day_jst=day,
+        archive_commit=archive_commit, code_commit=code_commit, official_source_candidates=len(originals),
+        attempted=attempted, new_ciphertexts=coverage['new_ciphertexts'], coverage=dict(coverage),
+        genuine_gorical_pre_cutoff_originals=0,
+    )
+
+
+def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pem,
+                        output_dir, count, predict, config, now=_utc_now, existing_slots=()):
+    """Read prior-day official history and seal new, still-timely P1 candidates.
+
+    Same-day official results are never requested. Files created here require
+    protected platform readback before they are admitted as genuine originals.
+    """
+    from race_ai import keirin_official_nationwide_records as records
+    from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+    from race_ai.keirin_nationwide_cipher_history import _cmd
+    from research.chatgpt_dt_r1.official_history import OfficialHistory
+    from research.chatgpt_dt_r1.venues import VenueStore
+
+    _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
+    _need(_utc(now()).astimezone(JST).date() == checked_day(day), 'NOT_CURRENT_JST_DAY')
+    store = records.RecordStore(Path(repo), day, index_commit=_git_pin(index_commit), reuse_owner_key=True)
+    _need(store.head == index_commit, 'ARCHIVE_COMMIT_MISMATCH')
+    code_commit = _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1]
+    reader = OfficialHistory(store, private_pem, include_back=True)
+    client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
+
+    def load_source(race_id, at):
+        return _source_bundle(store, race_id, private_pem=private_pem, client=client,
+                              cache=cache, reader=reader, venues=venues, at=at)
+
+    return _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
+                       private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
+                       predict=predict, config=config, now=now, existing_slots=existing_slots)
+
+
+def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected_slot=None,
+                           expected_archive_commit=None, independent_at=None):
+    """Validate ciphertext from a separately authenticated origin.
+
+    The caller must authenticate transport digest and the independent receipt's
+    server clock. The timestamp check here cannot establish platform origin.
+    """
+    checked_sha(expected_cipher_sha256)
+    _need(type(raw) is bytes and 0 < len(raw) <= codec.MAX_CIPHER_BYTES
+          and sha256(raw).hexdigest() == expected_cipher_sha256, 'CIPHER_HASH')
+    payload = codec.decrypt_evidence(raw, private_pem)
+    day, race_id = payload['day_jst'], payload['race_id']
+    archive_commit = _git_pin(payload['archive_commit'])
+    code_commit = _git_pin(payload['code_commit'])
+    checked_sha(payload['source_record_sha256'])
+    slot = _slot(day, race_id)
+    _need(payload['schema'] == SCHEMA and payload['scope'] == SHADOW and payload['stage'] == STAGE
+          and payload['safe_report'] == _safe_report(day) and payload['slot_sha256'] == slot
+          and (expected_slot is None or expected_slot == slot)
+          and (expected_archive_commit is None or expected_archive_commit == archive_commit), 'SLOT_BINDING')
+    cutoff, at, source_read, seal_at = (clock(payload[key]) for key in
+                                       ('cutoff_at', 'input_at', 'source_read_at', 'seal_started_at'))
+    check_race_day(day, payload['cutoff_at'])
+    envelope = codec._checked_cipher(raw)
+    _need(envelope['day_jst'] == day and clock(envelope['observed_at']) == seal_at
+          and _timely(at, at, cutoff, day) and _timely(source_read, at, cutoff, day)
+          and _timely(seal_at, source_read, cutoff, day), 'PRODUCER_CLOCK')
+    forecast = payload['forecast']
+    _need(digest(forecast) == payload['forecast_sha256'], 'FORECAST_BINDING')
+    _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+    if independent_at is not None:
+        _need(_timely(_utc(independent_at), seal_at, cutoff, day), 'INDEPENDENT_CLOCK')
+    return dict(
+        schema='GORICAL_P1_SHADOW_READBACK_V1', scope=SHADOW, stage=STAGE, day_jst=day,
+        slot_sha256=slot, cipher_sha256=expected_cipher_sha256, cutoff_at=cutoff.isoformat(),
+        archive_commit=archive_commit, code_commit=code_commit,
+        model_version=forecast['model_version'], clock_check_supplied=independent_at is not None,
+    )

@@ -1,0 +1,132 @@
+"""Bind a GORICAL shadow ciphertext to independent GitHub server records."""
+
+from datetime import timedelta
+from hashlib import sha256
+import re
+
+from race_ai.keirin_github_origin_evidence import COMMIT, SHA, OriginPolicy, _bundle, _time
+from research.chatgpt_dt_r1.policy import digest
+
+
+WORKFLOW = '.github/workflows/keirin-gorical-shadow.yml'
+POLICY = OriginPolicy(
+    producer_workflow_path=WORKFLOW, readback_workflow_path=WORKFLOW,
+    producer_job_name='freeze', readback_job_name='independent-readback',
+    producer_artifact_name='gorical-shadow-frozen-{run_id}',
+    readback_artifact_name='gorical-shadow-readback-{run_id}',
+    producer_report_member='gorical-freeze.json', readback_report_member='gorical-readback.json',
+    allowed_events=('workflow_dispatch', 'schedule', 'workflow_run'),
+    minimum_margin_seconds=15 * 60,
+)
+SCHEMA = 'GORICAL_SHADOW_GITHUB_JOB_REPORT_V1'
+
+
+def _need(valid, error):
+    if not valid:
+        raise ValueError(error)
+
+
+def checked_row(row):
+    _need(isinstance(row, dict) and set(row) == {'slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit'},
+          'GORICAL_ORIGIN_REPORT_ROW_FIELDS')
+    slot, cipher, commit = (row[k] for k in ('slot_sha256', 'cipher_sha256', 'archive_commit'))
+    _need(isinstance(slot, str) and SHA.fullmatch(slot) and isinstance(cipher, str) and SHA.fullmatch(cipher)
+          and isinstance(commit, str) and COMMIT.fullmatch(commit), 'GORICAL_ORIGIN_REPORT_ROW_VALUE')
+    return dict(row, cutoff_at=_time(row['cutoff_at']).isoformat())
+
+
+def evidence_report(role, rows, archive_revision):
+    """Limit the uploaded job report to provenance and the official cutoff."""
+    _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
+          and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
+    by_slot = {}
+    for item in rows:
+        row = checked_row(item)
+        _need(row['slot_sha256'] not in by_slot, 'GORICAL_ORIGIN_DUPLICATE_SLOT')
+        by_slot[row['slot_sha256']] = row
+    return dict(schema=SCHEMA, role=role, archive_revision=archive_revision,
+                rows=[by_slot[key] for key in sorted(by_slot)])
+
+
+def _verified_rows(bundle, role):
+    report = bundle['report']
+    _need(isinstance(report, dict) and report == evidence_report(role, report.get('rows'), report.get('archive_revision')),
+          'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
+    return {row['slot_sha256']: row for row in report['rows']}
+
+
+def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code_sha, archive_revision,
+                         producer, readback):
+    """Verify same-run independent clocks. The separate payload reader verifies AES and source binding."""
+    expected = checked_row(expected)
+    _need(isinstance(raw_cipher, bytes) and raw_cipher and sha256(raw_cipher).hexdigest() == expected['cipher_sha256'] and
+          isinstance(expected_run_id, str) and re.fullmatch('[1-9][0-9]{0,16}', expected_run_id) and
+          isinstance(expected_code_sha, str) and COMMIT.fullmatch(expected_code_sha),
+          'GORICAL_ARCHIVED_CIPHER_OR_RUN_INVALID')
+    first = _bundle(producer, role='producer', policy=POLICY)
+    second = _bundle(readback, role='readback', policy=POLICY)
+    _need(str(first['run_id']) == str(second['run_id']) == expected_run_id and
+          first['commit'] == second['commit'] == expected_code_sha and
+          first['job_id'] != second['job_id'] and first['artifact_id'] != second['artifact_id'] and
+          (not first['runner_id'] or not second['runner_id'] or first['runner_id'] != second['runner_id']) and
+          first['completed_at'] <= second['started_at'], 'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED')
+    verified_at = second['completed_at']
+    _need(_time(expected['cutoff_at']) - verified_at >= timedelta(seconds=POLICY.minimum_margin_seconds),
+          'GORICAL_SERVER_PRE_CUTOFF_MARGIN_NOT_PROVEN')
+    _need(first['report'].get('archive_revision') == second['report'].get('archive_revision') == archive_revision,
+          'GORICAL_READBACK_ARCHIVE_REVISION_MISMATCH')
+    original_rows, readback_rows = _verified_rows(first, 'producer'), _verified_rows(second, 'readback')
+    _need(original_rows.get(expected['slot_sha256']) == readback_rows.get(expected['slot_sha256']) == expected,
+          'GORICAL_READBACK_DOES_NOT_MATCH')
+    receipt = dict(expected, schema='GORICAL_PRE_CUTOFF_ORIGIN_V1', run_id=expected_run_id,
+                   code_sha=expected_code_sha, archive_revision=archive_revision, latest_server_evidence_at=verified_at.isoformat(),
+                   job_ids=[first['job_id'], second['job_id']],
+                   artifact_ids=[first['artifact_id'], second['artifact_id']],
+                   artifact_zip_digests=[first['archive_sha256'], second['archive_sha256']])
+    return dict(receipt, evidence_sha256=digest(receipt))
+
+
+def retain_server_evidence(packets):
+    """Keep only public server lineage and the two digest-bound safe-report ZIPs."""
+    from base64 import b64encode
+
+    saved = {}
+    fields = {
+        'run': ('id', 'url', 'head_sha', 'head_branch', 'event', 'path', 'run_attempt', 'created_at'),
+        'job': ('id', 'run_id', 'url', 'run_url', 'head_sha', 'head_branch', 'name', 'status',
+                'conclusion', 'run_attempt', 'runner_id', 'started_at', 'completed_at'),
+        'artifact': ('id', 'url', 'archive_download_url', 'name', 'created_at', 'digest'),
+    }
+    for role in ('producer', 'readback'):
+        packet = packets[role]
+        bundle = _bundle(packet, role=role, policy=POLICY)
+        _verified_rows(bundle, role)
+        _need(len(packet['archive_bytes']) <= 24_576, 'GORICAL_SERVER_PROOF_ARCHIVE_LIMIT')
+        copied = {key: {name: packet[key][name] for name in names if name in packet[key]}
+                  for key, names in fields.items()}
+        for name in ('repository', 'head_repository'):
+            copied['run'][name] = {key: packet['run'][name][key] for key in ('id', 'full_name')}
+        copied['artifact']['workflow_run'] = {
+            key: packet['artifact']['workflow_run'][key]
+            for key in ('id', 'repository_id', 'head_repository_id', 'head_branch', 'head_sha')
+        }
+        copied['archive_base64'] = b64encode(packet['archive_bytes']).decode('ascii')
+        saved[role] = copied
+    return dict(schema='GORICAL_STORED_GITHUB_SERVER_EVIDENCE_V1', packets=saved)
+
+
+def restore_server_evidence(document):
+    """Restore the bounded exact report bytes for a later independent review."""
+    from base64 import b64decode
+
+    _need(document.get('schema') == 'GORICAL_STORED_GITHUB_SERVER_EVIDENCE_V1',
+          'GORICAL_STORED_SERVER_EVIDENCE_SCHEMA')
+    packets = {}
+    for role in ('producer', 'readback'):
+        retained = dict(document['packets'][role])
+        wire = retained.pop('archive_base64')
+        _need(isinstance(wire, str) and len(wire) <= 32_768, 'GORICAL_SERVER_PROOF_ARCHIVE_LIMIT')
+        retained['archive_bytes'] = b64decode(wire, validate=True)
+        _verified_rows(_bundle(retained, role=role, policy=POLICY), role)
+        packets[role] = retained
+    return packets

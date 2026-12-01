@@ -1,0 +1,92 @@
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from race_ai import keirin_nationwide_cipher_history as archive
+from race_ai import keirin_official_run_history as codec
+from race_ai import keirin_official_nationwide_records as official
+from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
+from research.chatgpt_dt_r1.policy import digest
+from tests.test_keirin_nationwide_cipher_history import git
+
+
+class GoricalShadowArchiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=3072).public_key()
+        cls.pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        cls.pin = sha256(key.public_bytes(serialization.Encoding.DER,
+                                          serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+
+    def seal(self):
+        payload = dict(safe_report=dict(day_jst='2026-12-02'))
+        return codec.seal_evidence(payload, self.pem, '2026-12-02', '2026-12-02T00:00:00Z')
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        backing = folder / 'archive.git'
+        git(folder, 'init', '--bare', '-b', archive.BRANCH, str(backing))
+        self.writer, self.reader = folder / 'writer', folder / 'reader'
+        git(folder, 'clone', str(backing), str(self.writer))
+        git(self.writer, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '--allow-empty', '-m', 'Existing branch')
+        git(self.writer, 'push', 'origin', f'HEAD:refs/heads/{archive.BRANCH}')
+        git(folder, 'clone', str(backing), str(self.reader))
+        pin = patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', self.pin)
+        pin.start()
+        self.addCleanup(pin.stop)
+        self.raw = self.seal()
+        self.row = dict(slot_sha256='b'*64, archive_commit='a'*40,
+                        cipher_sha256=sha256(self.raw).hexdigest(), cutoff_at='2026-12-02T01:15:00Z')
+        self.identity = dict(run_id='123', code_commit='c'*40, synthetic_local=True)
+
+    def append(self, rows, hour):
+        return append_first(self.writer, rows, **self.identity,
+                            now=lambda: datetime(2026, 12, 2, hour, tzinfo=timezone.utc))
+
+    def test_independent_clone_reads_first_cipher_and_retry_never_replaces(self):
+        proof = self.append([(self.row, self.raw)], 0)
+        row, raw = next(read_first(self.reader, proof['write_commit'], proof['archived'], **self.identity))
+        self.assertEqual(raw, self.raw)
+        patched = self.seal()
+        changed_row = dict(self.row, cipher_sha256=sha256(patched).hexdigest())
+        retry = self.append([(changed_row, patched)], 0)
+        self.assertIsNone(retry['write_commit'])
+        self.assertEqual(row['cipher_sha256'], self.row['cipher_sha256'])
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ARCHIVE_READBACK_BINDING'):
+            list(read_first(self.reader, proof['write_commit'], [changed_row], **self.identity))
+
+    def test_late_cipher_does_not_enter_the_archive(self):
+        self.assertEqual(self.append([(self.row, self.raw)], 2)['archived'], [])
+
+    def test_synthetic_origin_proof_remains_available_after_runner_finishes(self):
+        proof = self.append([(self.row, self.raw)], 0)
+        row = proof['archived'][0]
+        evidence = dict(row, schema='GORICAL_PRE_CUTOFF_ORIGIN_V1', run_id=self.identity['run_id'],
+                        code_sha=self.identity['code_commit'], archive_revision=proof['write_commit'], latest_server_evidence_at='2026-12-02T00:10:00Z',
+                        job_ids=[1, 2], artifact_ids=[3, 4], artifact_zip_digests=['f'*64, 'e'*64])
+        evidence['evidence_sha256'] = digest(evidence)
+        restored = append_verified_origins(self.reader, proof['write_commit'], [evidence], **self.identity)
+        self.assertNotEqual(proof['write_commit'], restored)
+        self.assertEqual(frozen_slots(self.reader, restored, '2026-12-02'), {row['slot_sha256']})
+        self.assertEqual(append_verified_origins(self.reader, proof['write_commit'], [evidence], **self.identity), restored)
+
+    def test_interrupted_manifest_can_restore_the_same_run_without_new_cipher(self):
+        proof = self.append([(self.row, self.raw)], 0)
+        self.assertEqual(official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True), proof['write_commit'])
+        restored = resume_same_run(self.reader, proof['write_commit'], '2026-12-02',
+                                   run_id='123', code_commit=self.identity['code_commit'],
+                                   now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
+        self.assertEqual(restored, proof['archived'])
+        other_run = resume_same_run(self.reader, proof['write_commit'], '2026-12-02',
+                                    run_id='124', code_commit=self.identity['code_commit'],
+                                    now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
+        self.assertEqual(other_run, [])

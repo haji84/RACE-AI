@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 
-MODEL_VERSION = 'gorical-motion-v2'
+MODEL_VERSION = 'gorical-motion-v3'
 JST = ZoneInfo('Asia/Tokyo')
 PHASES = ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK', 'FOURTH_CORNER', 'GOAL')
 _ACTIONS = ('hold', 'lead', 'surge', 'follow', 'contest', 'sprint')
@@ -618,14 +618,11 @@ def _history_digest(history):
                  for available, race_id, race_at, cars, finish, observed, context, movement, day in history])
 
 
-def _target_trials(config):
-    if config.tolerance is None:
-        return config.trials
-    target_for_precision = (0.98 / config.tolerance) ** 2
-    limit = config.trials
-    while limit < min(target_for_precision, config.max_trials):
-        limit = min(2 * limit, config.max_trials)
-    return limit
+def _observed_half_width(trials, winner_counts, trifecta_counts):
+    rates = np.concatenate((winner_counts, trifecta_counts)) / trials
+    z = 1.96
+    return float(z / (1 + z * z / trials) * np.sqrt(
+        np.max(rates * (1 - rates)) / trials + z * z / (4 * trials * trials)))
 
 
 def predict(race, history, *, seed, config=None):
@@ -640,7 +637,7 @@ def predict(race, history, *, seed, config=None):
     admitted, excluded = _admit_history(history, card['race_id'], as_of)
     states = _rider_state(card, admitted, as_of, config)
     rng = np.random.default_rng(seed)
-    wanted = _target_trials(config)
+    budget = config.trials if config.tolerance is None else config.max_trials
     cars = list(card['cars'])
     # Bounded matrices retain each phase's final ranking cheaply, while
     # O(batch_size * cars**2) pairwise motion has a separate memory cap.
@@ -651,22 +648,37 @@ def predict(race, history, *, seed, config=None):
     line_counts = np.zeros(len(card['line_hypotheses']), dtype=int)
     convergence = []
     finish_counts = np.zeros(10)
+    trifecta_counts = np.zeros(1000)
     previous = None
-    for offset in range(0, wanted, batch_size):
-        count = min(batch_size, wanted - offset)
+    wanted = 0
+    next_probe = config.trials
+    precision_met = False
+    while wanted < budget:
+        count = min(batch_size, next_probe - wanted)
         orders, action_counts, sums, trials = _motion_batch(card, states, config, rng, count)
+        wanted += count
         phase_order.append(orders)
         for tally, batch in zip(actions, action_counts):
             tally.update(batch)
         motion += sums
         line_counts += trials
-        finish_counts += np.bincount(orders[-1][:, 0], minlength=10)
-        if offset + count >= config.trials:
-            current = finish_counts / (offset + count)
-            convergence.append({'trials': offset + count,
-                                'winner_max_delta': None if previous is None else
-                                float(np.abs(current - previous).max())})
+        finish = orders[-1].astype(np.int64)
+        finish_counts += np.bincount(finish[:, 0], minlength=10)
+        trifecta_counts += np.bincount(finish[:, :3] @ np.array([100, 10, 1]), minlength=1000)
+        if wanted == next_probe:
+            current = (finish_counts / wanted, trifecta_counts / wanted)
+            differences = [None, None] if previous is None else [
+                float(np.abs(now - prior).max()) for now, prior in zip(current, previous, strict=True)
+            ]
+            half_width = _observed_half_width(wanted, finish_counts, trifecta_counts)
+            convergence.append(dict(trials=wanted, winner_max_delta=differences[0],
+                                    trifecta_max_delta=differences[1], observed_half_width=half_width))
             previous = current
+            if config.tolerance is not None and half_width <= config.tolerance:
+                precision_met = differences[0] is None or max(differences) <= config.tolerance
+                if precision_met:
+                    break
+            next_probe = min(budget, 2 * next_probe)
     phases = {}
     for index, (name, batches) in enumerate(zip(PHASES, zip(*phase_order))):
         ranks = np.concatenate(batches)
@@ -712,6 +724,8 @@ def predict(race, history, *, seed, config=None):
         'simulation': {
             'trials': wanted, 'integrated_goal_crossings': wanted * len(cars), 'line_hypothesis_trials': line_counts.tolist(), 'convergence': convergence,
             'approx_max_95pct_monte_carlo_half_width': 0.98 / sqrt(wanted),
+            'observed_max_95pct_monte_carlo_half_width': half_width,
+            'precision_target_met': None if config.tolerance is None else precision_met,
             'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
         },
     }
