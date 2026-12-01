@@ -171,16 +171,22 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
 
-    def test_same_input_laws_wait_then_score_on_the_same_official_field(self):
+    def matched_record(self, *, point_mass=False):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)
+        arms = fixture.matched_arms(payload['forecast'])
+        if point_mass:
+            for market, ticket in (('trifecta', '1-2-3'), ('exacta', '1-2')):
+                arms['dt_r1'][market] = {key: int(key == ticket) for key in arms['dt_r1'][market]}
         payload['matched_inputs'] = freeze.make_matched_inputs(
-            payload, fixture.matched_source_proof(), fixture.matched_arms(payload['forecast']),
-            payload['source_read_at'])
+            payload, fixture.matched_source_proof(), arms, payload['source_read_at'])
         raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
         row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
         proof = dict(self.proof, cipher_sha256=row['cipher_sha256'])
         proof['evidence_sha256'] = digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
-        records = [(row, raw, proof)]
+        return row, raw, proof
+
+    def test_same_input_laws_wait_then_score_on_the_same_official_field(self):
+        records = [self.matched_record()]
         reserved = settlement.score_verified(fixture.DAY, records, lambda _: (self.original, None, ()),
             private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10))
         self.assertEqual(reserved['comparison']['prepared_races'], 1)
@@ -202,6 +208,54 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(held['counts']['scored'], 1)
         self.assertEqual(held['comparison']['eligible_matches'], 0)
         self.assertEqual(held['comparison']['coverage']['official_input_proof_mismatch'], 1)
+
+    def test_period_keeps_one_pair_and_rescores_a_corrected_official_order(self):
+        record = self.matched_record(point_mass=True)
+        ready = dict(self.result, source_attestation_sha256='d' * 64, source_verified_at=fixture.START.isoformat())
+        updated = dict(ready, result_revision_evidence_sha256='5' * 64, result_source_sha256='8' * 64,
+                       result_rows=deepcopy(ready['result_rows']))
+        updated['result_rows'][0]['rank'], updated['result_rows'][1]['rank'] = 2, 1
+        at = fixture.CUTOFF + timedelta(minutes=10)
+        evaluations = []
+        for official, revisions in ((ready, ['2' * 64]), (updated, ['2' * 64, '5' * 64])):
+            collected = {}
+            report = settlement.score_verified(fixture.DAY, [record, record],
+                lambda _: (self.original, official, revisions), private_pem=self.private, at=at,
+                matched_days=collected)
+            self.assertEqual(report['comparison']['eligible_matches'], 1)
+            self.assertEqual(report['counts']['duplicate_records_ignored'], 1)
+            market, = collected[fixture.DAY].values()
+            pair, = market['trifecta']
+            evaluations.append((report['evaluation_sha256'], pair[1]['hit1'], pair[1]['log_loss']))
+        self.assertNotEqual(evaluations[0][0], evaluations[1][0])
+        self.assertEqual([row[1] for row in evaluations], [1, 0])
+        self.assertLess(evaluations[0][2], evaluations[1][2])
+
+    def test_period_skips_nonpaired_lookups_but_keeps_conflict_detection(self):
+        regular = self.row, self.raw, self.proof
+        lookup = Mock()
+        at = fixture.CUTOFF + timedelta(minutes=10)
+        collected = {}
+        report = settlement.score_verified(fixture.DAY, [regular], lookup,
+            private_pem=self.private, at=at, matched_days=collected)
+        lookup.assert_not_called()
+        self.assertEqual(report['counts']['verified_unmatched_skipped'], 1)
+        self.assertFalse(collected[fixture.DAY])
+        report = settlement.score_verified(fixture.DAY, [regular, self.matched_record()],
+            Mock(return_value=(self.original, None, ())), private_pem=self.private, at=at, matched_days={})
+        self.assertEqual(report['coverage']['conflicting_verified_slot'], 1)
+        self.assertEqual(report['counts']['verified_unmatched_skipped'], 0)
+        self.assertEqual(report['comparison']['eligible_matches'], 0)
+
+    def test_period_does_not_count_an_origin_after_the_shared_clock(self):
+        lookup = Mock()
+        collected = {}
+        report = settlement.score_verified(fixture.DAY, [self.matched_record()], lookup,
+            private_pem=self.private, at=fixture.START + timedelta(minutes=1), matched_days=collected)
+        lookup.assert_not_called()
+        self.assertEqual(report['counts']['verified_originals'], 0)
+        self.assertEqual(report['coverage']['origin_after_comparison_clock'], 1)
+        self.assertFalse(collected[fixture.DAY])
 
     def test_pinned_index_preserves_held_revisions_and_checks_original_before_read(self):
         altered = dict(self.original, evidence_sha256='f' * 64)

@@ -180,17 +180,22 @@ def _official_score(payload, lookup, at, baseline_lookup):
     return 'scored', indexed, revision, (scores, tickets, matched)
 
 
-def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None):
+def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
+                   matched_days=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
     The official lookup supplies the original metadata, a result row or its
     read-only loader, and eligible revisions in chronological order.
+    Period evaluation supplies matched_days to retain verified pairs in memory
+    and skip result lookups for originals without a paired forecast.
     """
     day = checked_day(day).isoformat()
     at = _utc(at)
     if not private_pem:
         raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
+    if matched_days is not None and day in matched_days:
+        raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
     counts = Counter(dict(records_read=0, verified_originals=0, scored=0,
                           result_revisions_in_index=0, revised_result_slots=0,
                           duplicate_records_ignored=0))
@@ -201,6 +206,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         try:
             expected, raw, proof = item
             row, payload = _verified_payload(expected, raw, proof, day, private_pem)
+            if matched_days is not None and clock(proof['latest_server_evidence_at']) > at:
+                coverage['origin_after_comparison_clock'] += 1
+                continue
         except (KeyError, TypeError, ValueError, OSError):
             coverage['origin_or_cipher_held'] += 1
             continue
@@ -213,11 +221,13 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 conflicts.add(slot)
             continue
         seen[slot] = identity
-        reason, revisions, selected, metrics = _official_score(payload, official_lookup, at, official_baseline_lookup)
         prepared = tuple(payload.get('matched_inputs', {}).get('models', ()))
+        if matched_days is not None and not prepared:
+            continue
+        reason, revisions, selected, metrics = _official_score(payload, official_lookup, at, official_baseline_lookup)
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared)
     for slot in conflicts:
-        del decisions[slot]
+        decisions.pop(slot, None)
     if conflicts:
         coverage['conflicting_verified_slot'] = len(conflicts)
     all_scores = defaultdict(list)
@@ -261,6 +271,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 matched_laws[(version, *key)][market].append(values)
     counts['back_leader_scored'] = len(all_scores.get('back_leader', ()))
     counts['held_verified_originals'] = counts['verified_originals'] - counts['scored']
+    if matched_days is not None:
+        counts['verified_unmatched_skipped'] = len(seen) - len(conflicts) - len(decisions)
+        matched_days[day] = matched_laws
     comparison = dict(
         eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED',
         required_proof='INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT',
@@ -292,7 +305,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
-def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now):
+def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -325,4 +338,5 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now):
         return store.read(original, private_pem)
 
     return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
-                          official_baseline_lookup=baseline_lookup)
+                          official_baseline_lookup=baseline_lookup if matched_days is None else None,
+                          matched_days=matched_days)
