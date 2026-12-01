@@ -1,4 +1,4 @@
-"""Apply the display point limits to the same pre-cutoff odds evidence for all arms."""
+"""Set public point limits from pre-cutoff rankings and timely odds."""
 
 from datetime import timedelta
 from math import isfinite
@@ -7,7 +7,11 @@ from .keirin_nationwide_auto_generator import when
 
 
 STANDARD_CAP = 8
-HIGH_DIVIDEND_CAP = 12
+UPSET_CAP = 12
+UPSET_REASON = 'UPSET_SPREAD'
+UPSET_POLICY = 'upset-spread-v1'
+UPSET_MIN_SUPPORT_RATIO = .50
+UPSET_MAX_WINNER_SHARE = .50
 QUOTE_AGE = timedelta(minutes=5)
 
 
@@ -19,12 +23,40 @@ def valid_quote(value):
     return type(value) in (int, float) and isfinite(value) and 1 <= value < 9999.9
 
 
-def maximum(anchor):
-    if anchor is None or 20 < anchor < 100:
-        return STANDARD_CAP
-    if anchor <= 10:
+def maximum(anchor, *, legacy=False):
+    if anchor is not None and anchor <= 10:
         return 2
-    return 4 if anchor <= 20 else HIGH_DIVIDEND_CAP
+    if anchor is not None and anchor <= 20:
+        return 4
+    return UPSET_CAP if legacy and anchor is not None and anchor >= 100 else STANDARD_CAP
+
+
+def valid_upset_shape(tickets):
+    return STANDARD_CAP < len(tickets) <= UPSET_CAP and len({ticket[0] for ticket in tickets}) >= 3
+
+
+def upset_cap(tickets, support):
+    """Find the widest existing prefix with credible, competing winners.
+
+    Support can come from a model law or an uncalibrated model score. Only
+    ratios are used here. This assigns neither a hit probability nor confidence.
+    """
+    if not tickets:
+        return 0
+    peak = max(support.get(tuple(ticket), 0) for ticket in tickets[:UPSET_CAP])
+    if not isfinite(peak) or peak <= 0:
+        return 0
+    eligible = 0
+    by_winner = {}
+    for count, ticket in enumerate(tickets[:UPSET_CAP], 1):
+        weight = support.get(tuple(ticket), 0) / peak
+        if not isfinite(weight) or weight < UPSET_MIN_SUPPORT_RATIO:
+            break
+        by_winner[ticket[0]] = by_winner.get(ticket[0], 0) + weight
+        if (count > STANDARD_CAP and len(by_winner) >= 3 and
+                max(by_winner.values()) <= UPSET_MAX_WINNER_SHARE * sum(by_winner.values())):
+            eligible = count
+    return eligible
 
 
 def fresh_prices(book, race_id, selected, starter_cars):
@@ -54,7 +86,7 @@ def selected_prices(prices, tickets):
                                 if key in quotes and valid_quote(quotes[key])})
 
 
-def validate_prices(prices, tickets, selected):
+def validate_prices(prices, tickets, selected, *, upset=False, legacy=False):
     anchor = None
     if prices is not None:
         if type(prices) is not dict or set(prices) != {'source_at', 'observed_at', 'published_at', 'quotes'}:
@@ -68,5 +100,5 @@ def validate_prices(prices, tickets, selected):
         anchor = anchor_quote(tickets, prices)
         if anchor is None:
             raise ValueError('KEIRIN_OFFER_ODDS_ANCHOR')
-    if len(tickets) > maximum(anchor):
+    if not (valid_upset_shape(tickets) if upset else len(tickets) <= maximum(anchor, legacy=legacy)):
         raise ValueError('KEIRIN_OFFER_ODDS_CAP')

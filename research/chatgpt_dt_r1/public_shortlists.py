@@ -3,8 +3,11 @@
 This projection publishes ranked car combinations and clocks. Full probability
 distributions and authenticated forecast originals stay with their owners.
 """
+from datetime import timedelta
 from math import fsum
 import re
+
+from race_ai import keirin_offer_points as offers
 
 from .policy import check_race_day, checked_cars, checked_day, checked_sha, clock, ticket_cap, validate_forecast
 
@@ -17,7 +20,7 @@ POLICY = 'dt-r1-public-ranked-mass-v1'
 COVERAGE_TARGET = .20
 MAX_POINTS = 12
 MAX_RACES = 300
-REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS', 'STANDARD_CAP'}
+REASONS = {'COVERAGE_REACHED', 'ODDS_CAP', 'MAX_POINTS', 'STANDARD_CAP', offers.UPSET_REASON}
 DAY_FIELDS = {'schema', 'day', 'model_id', 'model_sha256', 'policy', 'input_commit', 'published_at', 'races'}
 RACE_FIELDS = {'race_id', 'cutoff_at', 'selected_at', 'source_at', 'starter_cars', 'tickets', 'reason'}
 CLOCK_FORMAT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
@@ -50,6 +53,9 @@ def _row(row, day, published, *, market_policy=False):
     _need(len(set(ordered)) == len(ordered) and all(set(ticket) <= set(cars) for ticket in ordered), 'TICKETS')
     reason = row['reason']
     _need(type(reason) is str and reason in REASONS, 'REASON')
+    if reason == offers.UPSET_REASON:
+        _need(day >= '2026-12-01' and at <= cutoff - timedelta(minutes=15) and
+              offers.valid_upset_shape(ordered), 'UPSET_SPREAD')
     if market_policy:
         return
     if reason == 'STANDARD_CAP':
@@ -110,11 +116,19 @@ def select(forecast, *, cutoff_at, source_at, selected_at, odds=None):
     return row
 
 
-def standalone_points(selection, day):
-    """Keep the standalone public slate within its provisional limit from December 1."""
-    if day >= '2026-12-01' and len(selection['tickets']) > 8:
-        return dict(selection, tickets=selection['tickets'][:8], reason='STANDARD_CAP')
-    return selection
+def standalone_points(selection, day, *, forecast=None):
+    """Project a frozen ranked slate without changing the separately scored original."""
+    tickets = selection['tickets']
+    if day < '2026-12-01' or len(tickets) <= offers.STANDARD_CAP:
+        return selection
+    if forecast is not None and clock(selection['selected_at']) <= clock(selection['cutoff_at']) - timedelta(minutes=15):
+        f = validate_forecast(forecast)
+        _need(f['race_id'] == selection['race_id'] and f['starters'] == selection['starter_cars'] and
+              [row['cars'] for row in f['trifectas'][:len(tickets)]] == tickets, 'UPSET_ORIGINAL')
+        cap = offers.upset_cap(tickets, {tuple(row['cars']): row['probability'] for row in f['trifectas'][:len(tickets)]})
+        if cap:
+            return dict(selection, tickets=tickets[:cap], reason=offers.UPSET_REASON)
+    return dict(selection, tickets=tickets[:offers.STANDARD_CAP], reason='STANDARD_CAP')
 
 
 def project_day(day, *, model_sha256, input_commit, published_at, races):

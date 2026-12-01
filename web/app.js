@@ -86,15 +86,19 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
     return true;
   }
 
-  function validMarketTickets(tickets, market, saved) {
-    if (market == null) return validTickets(tickets);
+  function spreadTickets(tickets) {
+    return tickets.length >= 9 && new Set(tickets.map(order => order[0])).size >= 3;
+  }
+
+  function validMarketTickets(tickets, market, saved, wide, legacy) {
+    if (market == null) return wide ? validTickets(tickets, 12) && spreadTickets(tickets) : validTickets(tickets);
     if (!validTickets(tickets, 12) || ![market.source_at, market.observed_at, market.published_at].every(validClock)) return false;
     const [source, observed, published, selected] = [market.source_at, market.observed_at, market.published_at, saved].map(Date.parse);
     const keys = tickets.map(row => row.join("-")), anchor = market.quotes?.[keys[0]];
     if (!(source <= observed && observed <= published && published <= selected && selected - source <= 300000 &&
         Number.isFinite(anchor) && anchor >= 1 && anchor < 9999.9)) return false;
-    const cap = anchor <= 10 ? 2 : anchor <= 20 ? 4 : anchor >= 100 ? 12 : 8;
-    return tickets.length <= cap && Object.entries(market.quotes).every(([ticket, value]) =>
+    const cap = anchor <= 10 ? 2 : anchor <= 20 ? 4 : legacy && anchor >= 100 ? 12 : 8;
+    return (wide ? spreadTickets(tickets) : tickets.length <= cap) && Object.entries(market.quotes).every(([ticket, value]) =>
       keys.includes(ticket) && Number.isFinite(value) && value >= 1 && value < 9999.9);
   }
 
@@ -105,10 +109,18 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
       if (!validRaceId(row?.race_id, datePrefix, seen) ||
           !Array.isArray(row.a) || !Array.isArray(row.b) || (row.cutoff_at !== null && !validClock(row.cutoff_at))) return false;
       if (row.status === "pending") return row.saved_at === null && row.a.length === 0 && row.b.length === 0;
+      const legacy = !Object.hasOwn(row.market || {}, "upset");
+      const wide = legacy ? [] : row.market.upset;
+      if (!legacy) {
+        const expected = ["a", "b"].filter(arm => row[arm].length > 8);
+        if (!Array.isArray(wide) || wide.length !== expected.length || !wide.every((arm, i) => arm === expected[i]) ||
+            Date.parse(row.saved_at) > Date.parse(row.cutoff_at) - 900000) return false;
+      }
       return row.status === "saved" && validClock(row.saved_at) && row.cutoff_at !== null &&
         Date.parse(row.saved_at) < Date.parse(row.cutoff_at) &&
         Date.parse(row.saved_at) <= Date.parse(snapshot.published_at) &&
-        validMarketTickets(row.a, row.market?.a, row.saved_at) && validMarketTickets(row.b, row.market?.b, row.saved_at);
+        validMarketTickets(row.a, row.market?.a, row.saved_at, wide.includes("a"), legacy) &&
+        validMarketTickets(row.b, row.market?.b, row.saved_at, wide.includes("b"), legacy);
     });
   }
 
@@ -157,11 +169,13 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
       if (!hasFields(row, ["race_id", "cutoff_at", "selected_at", "source_at", "starter_cars", "tickets", "reason"]) ||
           !validRaceId(row.race_id, prefix, seen) || !validCars(row.starter_cars, 3) ||
           !validTickets(row.tickets, 12) || !row.tickets.flat().every(car => row.starter_cars.includes(car)) ||
-          !["COVERAGE_REACHED", "ODDS_CAP", "MAX_POINTS", "STANDARD_CAP"].includes(row.reason) ||
+          !["COVERAGE_REACHED", "ODDS_CAP", "MAX_POINTS", "STANDARD_CAP", "UPSET_SPREAD"].includes(row.reason) ||
           (row.reason === "STANDARD_CAP" && (day < "2026-12-01" || row.tickets.length !== 8))) return new Map();
       const [cutoff, selected, source] = [row.cutoff_at, row.selected_at, row.source_at].map(instant);
       if (cutoff === null || selected === null || source === null || jstToday(new Date(row.cutoff_at)) !== day ||
-          source >= cutoff || source > selected || selected > published) return new Map();
+          source >= cutoff || source > selected || selected > published ||
+          (row.reason === "UPSET_SPREAD" && (day < "2026-12-01" || selected > cutoff - 900000 ||
+            !spreadTickets(row.tickets)))) return new Map();
       const timing = selected >= cutoff ? "締切後の再計算" : published >= cutoff ? "締切後掲載" : "締切前掲載";
       races.set(row.race_id, { ...row, timing, published_at: packet.published_at });
     }

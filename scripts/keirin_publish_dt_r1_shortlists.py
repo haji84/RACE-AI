@@ -4,14 +4,24 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+from race_ai import keirin_offer_points as offers
 from race_ai import keirin_public_forecasts as public
 from research.chatgpt_dt_r1 import public_shortlists as shortlists
 from research.chatgpt_dt_r1.policy import clock
 
 
-def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc), expected_head=None):
+def _display(proposal, published, forecasts):
+    day = proposal['day']
+    return dict(proposal, published_at=published.isoformat(), races=[
+        shortlists.standalone_points(row, day, forecast=forecasts.get(row['race_id'])
+                                    if published < clock(row['cutoff_at']) else None)
+        for row in proposal['races']])
+
+
+def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc), expected_head=None, forecasts=None):
     day = shortlists.checked(proposal)['day']
-    capped = dict(proposal, races=[shortlists.standalone_points(row, day) for row in proposal['races']])
+    public.need(all(row['reason'] != offers.UPSET_REASON for row in proposal['races']), 'DT_R1_UPSET_REQUIRES_ORIGINAL')
+    forecasts = forecasts or {}
     path = f'dt-r1/{day}.json'
     store = store or public.PublicForecastGit(repo)
     parent = store.head()
@@ -22,7 +32,9 @@ def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc
     previous = store.read_previous(parent, path)
     if previous is not None:
         prior = shortlists.checked(public._json(previous))
-        public.need(any(prior == dict(item, published_at=prior['published_at']) for item in (proposal, capped)),
+        published = clock(prior['published_at'])
+        public.need(any(prior == dict(item, published_at=prior['published_at']) for item in
+                    (proposal, _display(proposal, published, {}), _display(proposal, published, forecasts))),
                     'DT_R1_DAY_ALREADY_PUBLISHED')
         return public._candidates_receipt('DT_R1_PUBLIC_CURRENT', prior, parent)
     store.run(['merge-base', '--is-ancestor', proposal['input_commit'], parent])
@@ -34,8 +46,10 @@ def publish(repo, proposal, *, store=None, now=lambda: datetime.now(timezone.utc
     for row in proposal['races']:
         official = cutoffs[row['race_id']]
         public.need(official is None or clock(row['cutoff_at']) <= clock(official), 'DT_R1_REGISTRY_CUTOFF_CHANGED')
-    body = shortlists.checked(dict(capped, published_at=now().isoformat()))
+    body = shortlists.checked(_display(proposal, now(), forecasts))
     commit, packed = public._commit_projection(store, parent, path, body)
+    public.need(all(row['reason'] != offers.UPSET_REASON or now() < clock(row['cutoff_at']) for row in body['races']),
+                'DT_R1_PUBLIC_UPSET_CUTOFF')
     public._push_projection(store, parent, path, commit, packed)
     return public._candidates_receipt('DT_R1_PUBLIC_PUBLISHED', body, commit)
 

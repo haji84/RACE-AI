@@ -20,13 +20,16 @@ from tests.test_keirin_nationwide_forecast_view import DAY, NOW, RACE, nationwid
 
 
 def five_starter_day():
+    return forecast_day(fixture(5), [[1, 2, 3], [4, 5]])
+
+
+def forecast_day(snapshot, lines):
     doc = nationwide_document()
     row = doc['races'][0]
     original = row['original']
     old = original['baseline']
-    snapshot = fixture(5)
     snapshot.update(race_id=RACE, as_of=old['source_as_of'],
-                    published_cutoff_at=old['published_cutoff_at'], line_groups=[[1, 2, 3], [4, 5]])
+                    published_cutoff_at=old['published_cutoff_at'], line_groups=lines)
     snapshot['cutoff_source']['captured_at'] = snapshot['as_of']
     for source in snapshot['source_pages']:
         source['captured_at'] = snapshot['as_of']
@@ -103,12 +106,45 @@ class OfficialPublicCardDetailsTests(unittest.TestCase):
                     'observed_at': start, 'starter_cars': [1, 2, 3, 4, 5], 'quotes': {anchor: 100}}]}
         before = public.project(doc, published_at=posted, odds_book=snapshot)
         row = before['races'][0]
-        self.assertEqual(row['a'], tickets[:12])
+        self.assertEqual(row['a'], tickets[:8])
         self.assertEqual(row['market']['a']['quotes'], {anchor: 100})
-        self.assertEqual(self.api().project(doc, before, published_at=posted)['races'][0]['a']['tickets'], tickets[:12])
+        self.assertEqual(self.api().project(doc, before, published_at=posted)['races'][0]['a']['tickets'], tickets[:8])
         snapshot['published_at'] = (posted + timedelta(seconds=1)).isoformat()
         self.assertEqual(len(public.project(doc, published_at=posted, odds_book=snapshot)['races'][0]['a']), 8)
         self.assertEqual(public.project(doc, published_at=posted, odds_book=snapshot, retained=before)['races'][0], row)
+        archived = dict(row, a=tickets[:12], market={'a': row['market']['a'], 'b': row['market']['b']})
+        retained = dict(before, races=[archived])
+        public.checked(retained)
+        self.assertEqual(public.project(doc, published_at=posted, retained=retained)['races'][0], archived)
+
+    def test_each_ab_arm_can_offer_an_ordered_upset_prefix_without_a_quote(self):
+        cases = (
+            ('a', [[1, 2, 3], [4, 5], [6, 7]], 12, [
+                (96.2, .67, 5, 2), (95.0, .852, 5, 3), (96.0, .571, 6, 0), (95.1, .788, 5, 6),
+                (95.3, .895, 5, 1), (96.3, .762, 5, 0), (96.3, .74, 0, 1)]),
+            ('b', [[6, 3], [1, 8], [4, 9], [5, 2], [7]], 9, [
+                (95.8, .615, 4, 1), (95.1, .686, 1, 6), (96.0, .741, 3, 6), (95.9, .873, 6, 5),
+                (96.3, .52, 3, 4), (95.7, .771, 5, 6), (95.8, .811, 4, 4), (95.0, .716, 0, 6), (95.8, .686, 2, 5)]),
+        )
+        for arm, lines, cap, inputs in cases:
+            with self.subTest(arm=arm):
+                snapshot = fixture(len(inputs))
+                for rider, (points, form, h_count, b_count) in zip(snapshot['riders'], inputs):
+                    rider.update(mark_rank='UNMARKED', competition_points=points, recent_form_score=form,
+                                 h_count=h_count, b_count=b_count)
+                doc = forecast_day(snapshot, lines)
+                original = doc['races'][0]['original']
+                doc['observed_at'] = original['baseline_sealed_at']
+                posted = model.when(original['baseline_sealed_at']) + timedelta(seconds=1)
+                projected = public.project(doc, published_at=posted)
+                row = projected['races'][0]
+                self.assertIn(arm, row['market']['upset'])
+                self.assertIsNone(row['market'][arm])
+                self.assertEqual(len(row[arm]), cap)
+                ranked = original['baseline'][arm.upper()]['ranked_tickets']
+                self.assertEqual(row[arm], ranked[:cap])
+                self.assertEqual(self.api().project(doc, projected, published_at=posted)['races'][0][arm]['tickets'],
+                                 ranked[:cap])
 
     def test_publish_replaces_only_matched_rows_and_preserves_research(self):
         with TemporaryDirectory() as directory:
