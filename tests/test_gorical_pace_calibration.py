@@ -4,6 +4,18 @@ import unittest
 from unittest.mock import Mock, patch
 
 from race_ai.gorical import pace_calibration as pace
+from research.chatgpt_dt_r1.venues import VenueStore
+
+
+def _rolling_source(day, count, *, late=False):
+    prefix = day.replace('-', '')
+    venues = ('11', '12', '13', '21')
+    ids = [f'{prefix}{venues[i // 12]}{i % 12 + 1:02}' for i in range(count)]
+    observed = '2026-12-05T23:59:59+09:00' if late else f'{day}T13:00:00+09:00'
+    return SimpleNamespace(head='a' * 40, index={
+        'originals': {rid: {'cutoff_at': f'{day}T12:00:00+09:00'} for rid in ids},
+        'results': {rid: [{'observed_at': observed}] for rid in ids},
+    })
 
 
 class PaceStudyTests(unittest.TestCase):
@@ -22,40 +34,72 @@ class PaceStudyTests(unittest.TestCase):
     def test_rolling_plan_selects_latest_closed_jst_dates(self):
         from race_ai import keirin_official_nationwide_records as records
 
-        def source(day, count, *, late=False):
-            rid = day.replace('-', '')
-            return SimpleNamespace(head='a' * 40, index={
-                'originals': {f'{rid}{i:04}': {'cutoff_at': f'{day}T12:00:00+09:00'} for i in range(count)},
-                'results': {f'{rid}{i:04}': [{'observed_at': '2026-12-05T23:59:59+09:00' if late
-                                            else f'{day}T13:00:00+09:00'}] for i in range(count)},
-            })
-
         at = datetime.fromisoformat('2026-12-01T15:00:00+00:00')
         calls = []
 
         def load(_, day, *, index_commit):
             self.assertEqual(index_commit, 'a' * 40)
             calls.append(day)
-            return source(day, 40)
+            return _rolling_source(day, 40)
 
-        with patch.object(records, 'RecordStore', side_effect=load):
+        geometry = VenueStore.from_records([
+            dict(venue_code=code, name=code, source_url='https://example.test/venue',
+                 source_sha256='c' * 64, retrieved_at='2026-11-27T02:45:00+00:00', circumference_m=400)
+            for code in ('11', '12', '13', '21')
+        ])
+        with (patch.object(records, 'RecordStore', side_effect=load),
+              patch.object(VenueStore, 'load', return_value=geometry),
+              patch.object(geometry, 'features', wraps=geometry.features) as features):
             outcome = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
         self.assertEqual(calls, ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'])
         self.assertEqual(outcome['state'], 'READY_FOR_AUTHENTICATED_FIT')
         self.assertEqual(outcome['plan']['evaluation_results_before'], '2026-12-02T00:00:00+09:00')
         self.assertEqual(outcome['training_races_upper_bound'], 24)
         self.assertEqual(outcome['evaluation_races_upper_bound'], 144)
+        self.assertEqual(outcome['training_geometry_races_upper_bound'], 24)
+        self.assertEqual(outcome['evaluation_geometry_races_upper_bound'], 144)
+        features.assert_any_call('11', '2026-11-27', '2026-11-27T02:45:00+00:00')
         with patch.object(records, 'RecordStore', side_effect=lambda _, day, **_kw:
-                          source(day, 40, late=day == '2026-12-01')):
+                          _rolling_source(day, 40, late=day == '2026-12-01')):
             held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
         self.assertEqual(held['state'], 'HELD_INDEXED_EVALUATION_COVERAGE')
         self.assertEqual(held['evaluation_races_upper_bound'], 108)
         self.assertEqual(held['indexed_evaluation_days'], 3)
 
         with patch.object(records, 'RecordStore', side_effect=lambda _, day, **_kw:
-                          source(day, 7 if day == '2026-11-27' else 40)):
+                          _rolling_source(day, 7 if day == '2026-11-27' else 40)):
             held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
         self.assertEqual(held['state'], 'HELD_INDEXED_TRAINING_COVERAGE')
+
+    def test_known_fixture_cannot_supply_earlier_closed_fit_day(self):
+        from race_ai import keirin_official_nationwide_records as records
+
+        counts = {'2026-11-27': 23, '2026-11-28': 36, '2026-11-29': 36, '2026-11-30': 30, '2026-12-01': 20}
+        at = datetime.fromisoformat('2026-12-01T15:00:00+00:00')
+        with patch.object(records, 'RecordStore', side_effect=lambda _, day, **kwargs:
+                          _rolling_source(day, counts[day])):
+            held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
+        self.assertEqual(held['state'], 'HELD_TRAINING_GEOMETRY')
+        self.assertEqual(held['training_races_upper_bound'], 23)
+        self.assertEqual(held['training_geometry_races_upper_bound'], 0)
+        self.assertEqual(held['evaluation_races_upper_bound'], 122)
+        self.assertEqual(held['evaluation_geometry_races_upper_bound'], 122)
+
+    def test_evaluation_requires_geometry_on_every_jst_day_even_above_race_threshold(self):
+        from race_ai import keirin_official_nationwide_records as records
+
+        at = datetime.fromisoformat('2026-12-01T15:00:00+00:00')
+        geometry = Mock()
+        geometry.features.side_effect = lambda venue, day, at: {
+            'venue_circumference_m': None if day == '2026-11-29' else 400,
+        }
+        with (patch.object(records, 'RecordStore', side_effect=lambda _, day, **kwargs: _rolling_source(day, 40)),
+              patch.object(VenueStore, 'load', return_value=geometry)):
+            held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
+        self.assertEqual(held['state'], 'HELD_EVALUATION_GEOMETRY')
+        self.assertEqual(held['geometry_evaluation_days'], 3)
+        self.assertEqual(held['evaluation_geometry_races_upper_bound'], 108)
+        self.assertEqual(held['geometry_races_upper_bound_by_day']['2026-11-29'], 0)
 
     def test_scale_is_fit_from_earlier_data_with_hold_and_bounds(self):
         enough = dict(paired_races=10, measured_starts=70, simulated_seconds=840,
