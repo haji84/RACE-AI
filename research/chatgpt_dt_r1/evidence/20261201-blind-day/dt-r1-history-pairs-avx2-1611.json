@@ -1,0 +1,241 @@
+{
+  "schema": "DT_R1_ARCHIVED_DAY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_ORIGINALS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46594603286",
+  "reader_code_commit": "694aba6564f07b3a48091e89a8b4bea66c53bf6f",
+  "forecast_archive_commit": "54952173bf66eb7caa125e11cce809789a97bdd6",
+  "result_archive_commit": "54952173bf66eb7caa125e11cce809789a97bdd6",
+  "python_version": "3.12.16",
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "registered_races": 59,
+  "independently_timed_candidates": 40,
+  "owner_originals_replayed": 40,
+  "forecast_holds": {
+    "NO_RETAINED_FIRST_T15_ORIGINAL": 1,
+    "SAVED_ORIGINAL_MISSING": 18
+  },
+  "forecast_replay_diagnostics": {},
+  "exact_numerical_replay": {
+    "attempted": 22,
+    "cases": 22,
+    "errors": 0,
+    "matched": 22,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 22,
+        "errors": 0,
+        "evaluated": 22,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 22,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "history_control_numerical_replay": {
+    "attempted": 13,
+    "cases": 13,
+    "errors": 0,
+    "matched": 13,
+    "max_cases": 13,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 13,
+        "errors": 0,
+        "evaluated": 13,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 13,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 13,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 13,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 31,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 18,
+    "VERIFIED_NORMAL": 10
+  },
+  "paired_history": {
+    "no_history": {
+      "evaluable": 7,
+      "exacta": {
+        "1": {
+          "all_target_rate": 0.14285714285714285,
+          "hits": 1,
+          "predicted_rate": 0.14285714285714285
+        },
+        "2": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        }
+      },
+      "holds": {},
+      "not_evaluable": {
+        "MISSING_SAVED_RESULT": 13
+      },
+      "predicted_evaluable": 7,
+      "prediction_coverage": 1.0,
+      "registered": 20,
+      "trifecta": {
+        "1": {
+          "all_target_rate": 0.14285714285714285,
+          "hits": 1,
+          "predicted_rate": 0.14285714285714285
+        },
+        "12": {
+          "all_target_rate": 0.42857142857142855,
+          "hits": 3,
+          "predicted_rate": 0.42857142857142855
+        },
+        "2": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        },
+        "4": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        },
+        "9": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        }
+      }
+    },
+    "official_history": {
+      "evaluable": 7,
+      "exacta": {
+        "1": {
+          "all_target_rate": 0.14285714285714285,
+          "hits": 1,
+          "predicted_rate": 0.14285714285714285
+        },
+        "2": {
+          "all_target_rate": 0.14285714285714285,
+          "hits": 1,
+          "predicted_rate": 0.14285714285714285
+        }
+      },
+      "holds": {},
+      "not_evaluable": {
+        "MISSING_SAVED_RESULT": 13
+      },
+      "predicted_evaluable": 7,
+      "prediction_coverage": 1.0,
+      "registered": 20,
+      "trifecta": {
+        "1": {
+          "all_target_rate": 0.14285714285714285,
+          "hits": 1,
+          "predicted_rate": 0.14285714285714285
+        },
+        "12": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        },
+        "2": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        },
+        "4": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        },
+        "9": {
+          "all_target_rate": 0.2857142857142857,
+          "hits": 2,
+          "predicted_rate": 0.2857142857142857
+        }
+      }
+    },
+    "paired_one_point": {
+      "baseline": "no_history",
+      "comparison": "official_history",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.41782549410814074,
+          0.41782549410814074
+        ],
+        "paired_races": 7
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.41782549410814074,
+          0.41782549410814074
+        ],
+        "paired_races": 7
+      }
+    },
+    "policy": "DT_R1_FROZEN_SAME_SOURCE_NO_PRIOR_HISTORY_V1",
+    "registered_day": 59,
+    "retained_pairs": 20
+  },
+  "formal_three_way_races": 0,
+  "provider_source_requests": 0,
+  "state_writes": 0,
+  "production_promoted": false,
+  "source_receipt_sha256": "3b475775af57947b9e75e86f6652a7ca3e2e543c6e7c381d698a84a67306fbb9",
+  "measured_observer_wall_seconds": 592
+}
