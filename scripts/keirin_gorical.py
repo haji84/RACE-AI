@@ -36,6 +36,10 @@ def _parser():
                           help='Compare one fixed official JST cutoff feature during replay.')
     official.add_argument('--verify-half-lap-time', action='store_true',
                           help='Compare integrated last half-lap times with official results.')
+    weather = commands.add_parser('weather-audit', help='Audit retained official weather source shapes.')
+    weather.add_argument('--repo', type=Path, required=True)
+    weather.add_argument('--day', required=True)
+    weather.add_argument('--index-commit', required=True)
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -79,6 +83,13 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command == 'weather-audit':
+            from race_ai.gorical.weather_audit import run_weather_audit
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_weather_audit(args.repo, args.day, args.index_commit, private)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0 if report['coverage']['audited_races'] else 2
         if args.command.startswith('pace-'):
             report = _pace_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
@@ -110,7 +121,7 @@ def main(argv=None):
                 report['candidate_screening'] = choose_research_candidate(report)
             else:
                 report = run_replay(args.archive, first=args.first, last=args.last, predict=predict, config=config)
-    except (CalledProcessError, ImportError, KeyError, OSError, ValueError, OverflowError) as error:
+    except (CalledProcessError, ImportError, KeyError, OSError, TypeError, ValueError, OverflowError) as error:
         # Exceptions from the archive or model must not expose per-race material.
         print(json.dumps(dict(state='GORICAL_RUN_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2
