@@ -1,6 +1,10 @@
 import itertools
+from math import isfinite
 import unittest
 
+import numpy as np
+
+from race_ai.gorical import model
 from race_ai.gorical.model import PHASES, SimulationConfig, predict
 
 
@@ -56,6 +60,53 @@ class GoricalModelTests(unittest.TestCase):
                         self.assertAlmostEqual(sum(rank), 1)
                 self.assertNotEqual(result['phases']['INITIAL']['order'], result['order'])
                 self.assertEqual(result['order'], self.run_race(card(size))['order'])
+
+    def test_half_lap_telemetry_does_not_change_the_existing_simulation(self):
+        lengths = []
+        for field_size, lap_m in ((7, 333.33), (9, 500.0)):
+            with self.subTest(field_size=field_size, lap_m=lap_m):
+                race = card(field_size)
+                race['context']['lap_m'] = lap_m
+                config = SimulationConfig(trials=64, max_trials=128, tolerance=.08)
+                normal = predict(race, [], seed=441, config=config)
+                self.assertNotIn('half_lap_times', normal)
+                optional = predict(race, [], seed=441, config=config, include_half_lap_times=True)
+                timed = optional.pop('half_lap_times')
+                optional['simulation'].pop('elapsed_seconds')
+                normal['simulation'].pop('elapsed_seconds')
+                self.assertTrue(optional == normal)
+                self.assertEqual(set(timed), {str(n) for n in range(1, field_size + 1)})
+                for values in timed.values():
+                    mean, low, high = (values[key] for key in ('mean_seconds', 'p10_seconds', 'p90_seconds'))
+                    self.assertTrue(all(isfinite(x) for x in (mean, low, high)))
+                    self.assertLessEqual(lap_m / 45, low)
+                    self.assertLess(low, mean)
+                    self.assertLess(mean, high)
+                    self.assertLess(high, lap_m / 12)
+                lengths.append(sum(row['mean_seconds'] for row in timed.values()) / field_size)
+        self.assertGreater(lengths[1], lengths[0] + 3)
+
+    def test_half_lap_telemetry_requires_an_explicit_valid_lap_length(self):
+        race = card()
+        del race['context']['lap_m']
+        self.assertNotIn('half_lap_times', predict(race, [], seed=8, config=self.config))
+        with self.assertRaisesRegex(ValueError, '^GORICAL_HALF_LAP_GEOMETRY_REQUIRED$'):
+            predict(race, [], seed=8, config=self.config, include_half_lap_times=True)
+
+    def test_trailing_rider_crosses_back_line_after_truncated_leader_step(self):
+        recorded = np.full((1, 2), np.inf)
+        model._record_first_crossing(
+            recorded, line=600, distance=np.array([[580., 575.]]),
+            advanced=np.array([[620., 615.]]), step_fraction=np.array([[.5]]),
+            elapsed=np.array([[30.]]), dt=np.array([[4.]]),
+        )
+        np.testing.assert_array_equal(recorded, [[32., np.inf]])
+        model._record_first_crossing(
+            recorded, line=600, distance=np.array([[600., 595.]]),
+            advanced=np.array([[625., 635.]]), step_fraction=np.array([[1.]]),
+            elapsed=np.array([[32.]]), dt=np.array([[4.]]),
+        )
+        np.testing.assert_array_equal(recorded, [[32., 32.5]])
 
     def test_goal_records_each_rider_at_an_actual_integrated_crossing(self):
         race = card(9)

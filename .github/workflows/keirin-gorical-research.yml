@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: false
+      verify_half_lap_time:
+        description: 'Measure simulated last half-lap times against official result revisions'
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
@@ -229,6 +234,7 @@ jobs:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
+          VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -240,6 +246,9 @@ jobs:
           replay_args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12)
           if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
             replay_args+=(--compare-cutoff-time-band)
+          fi
+          if [ "$VERIFY_HALF_LAP_TIME" = true ]; then
+            replay_args+=(--verify-half-lap-time)
           fi
           python -m scripts.keirin_gorical official-replay "${replay_args[@]}" > "$private/report.json" || status=$?
           unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
