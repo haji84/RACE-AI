@@ -1,0 +1,204 @@
+import itertools
+import unittest
+
+from race_ai.gorical.model import PHASES, SimulationConfig, predict
+
+
+def card(size=7):
+    numbers = range(1, size + 1)
+    return {
+        'race_id': 'test-race',
+        'cutoff_at': '2026-10-08T01:00:00Z',
+        'entrants': [{'number': n, 'rider_id': str(100 + n)} for n in numbers],
+        'lines': [[1, 2, 3], [4, 5, 6], list(range(7, size + 1))],
+        'context': {'venue': 'synthetic', 'lap_m': 400},
+    }
+
+
+def completed(available_at='2026-10-07T02:00:00Z', race_id='test-past'):
+    return {
+        'race_id': race_id,
+        'race_at': '2026-10-07T01:05:00Z',
+        'available_at': available_at,
+        'entrants': card()['entrants'],
+        'finish': [7, 3, 4, 6, 2, 1, 5],
+        'back_leader': 7,
+    }
+
+
+class GoricalModelTests(unittest.TestCase):
+    config = SimulationConfig(trials=160, max_trials=160)
+
+    def run_race(self, race=None, history=()):
+        return predict(race or card(), history, seed=441, config=self.config)
+
+    def test_probabilities_share_one_strict_order_distribution_in_7_and_9_fields(self):
+        for size in (7, 9):
+            with self.subTest(size=size):
+                result = self.run_race(card(size))
+                entries = set(range(1, size + 1))
+                self.assertEqual(tuple(result['phases']), PHASES)
+                self.assertEqual(result['order'], result['phases']['GOAL']['order'])
+                self.assertEqual(set(result['trifecta']), {
+                    '-'.join(map(str, choice)) for choice in itertools.permutations(entries, 3)
+                })
+                self.assertAlmostEqual(sum(result['trifecta'].values()), 1)
+                for phase in result['phases'].values():
+                    self.assertAlmostEqual(sum(phase['leader'].values()), 1)
+                    self.assertAlmostEqual(sum(phase['order'].values()), 1)
+                    for order in phase['order']:
+                        cars = list(map(int, order.split('-')))
+                        self.assertEqual(len(cars), size)
+                        self.assertEqual(set(cars), entries)
+                    for rider in phase['positions'].values():
+                        self.assertAlmostEqual(sum(rider), 1)
+                    for rank in zip(*phase['positions'].values()):
+                        self.assertAlmostEqual(sum(rank), 1)
+                self.assertNotEqual(result['phases']['INITIAL']['order'], result['order'])
+                self.assertEqual(result['order'], self.run_race(card(size))['order'])
+
+    def test_goal_records_each_rider_at_an_actual_integrated_crossing(self):
+        race = card(9)
+        race['context'].update(lap_m=500, temperature_c=38, wind_mps=8, rain_mm=6)
+        result = self.run_race(race)
+        for movement in result['phases']['GOAL']['simulated_means'].values():
+            self.assertAlmostEqual(movement['progress_m'], 1_000)
+        self.assertEqual(result['simulation']['integrated_goal_crossings'], self.config.trials * 9)
+
+    def test_official_styles_change_interaction_from_unknown_style(self):
+        plain = self.run_race()
+        race = card()
+        race['entrants'][0]['style'] = 'NIGE'
+        result = self.run_race(race)
+        self.assertNotEqual(plain['phases']['FINAL_BACK']['order'], result['phases']['FINAL_BACK']['order'])
+
+    def test_boundary_time_and_target_labels_cannot_improve_a_forecast(self):
+        baseline = self.run_race(history=[completed()])
+        blocked = self.run_race(history=[
+            completed(),
+            completed('2026-10-08T01:00:00Z', 'at-cutoff'),
+            completed('2026-10-10T02:00:00Z', 'future'),
+            completed(race_id='test-race'),
+        ])
+        self.assertEqual(baseline['order'], blocked['order'])
+        self.assertEqual(baseline['input_sha256'], blocked['input_sha256'])
+        self.assertEqual(blocked['coverage']['training_races'], 1)
+        self.assertEqual(blocked['coverage']['excluded_history']['unavailable'], 2)
+        self.assertEqual(blocked['coverage']['excluded_history']['target_race'], 1)
+        self.assertNotEqual(baseline['order'], self.run_race()['order'])
+
+    def test_observations_use_their_own_availability_and_retained_quality(self):
+        history = completed()
+        original = self.run_race(history=[history])
+        history['phase_observations'] = {
+            'INITIAL': {
+                'source': 'reviewed_video', 'leader': 7, 'confidence': 0.8,
+                'available_at': '2026-10-08T01:01:00Z',
+            },
+        }
+        late = self.run_race(history=[history])
+        self.assertEqual(late['training_sha256'], original['training_sha256'])
+        history['phase_observations']['INITIAL']['available_at'] = '2026-10-07T02:15:00Z'
+        eligible = self.run_race(history=[history])
+        self.assertNotEqual(eligible['training_sha256'], original['training_sha256'])
+        self.assertGreater(eligible['rider_state']['7']['early_tendency'], 0)
+        self.assertEqual(eligible['coverage']['training_phase_races']['INITIAL'], 1)
+
+    def test_calibrated_video_motion_is_an_uncertain_observation(self):
+        history = completed()
+        history['phase_observations'] = {
+            'FINAL_HOME': {
+                'source': 'reviewed_video', 'confidence': 0.9,
+                'available_at': '2026-10-07T04:00:00Z',
+                'measurements': {'7': {
+                    'speed_mps': {'value': 18.5, 'error': 0.2},
+                    'acceleration_mps2': {'value': 0.8},
+                }},
+            },
+        }
+        scored = self.run_race(history=[history])
+        state = scored['rider_state']['7']
+        self.assertEqual(state['motion_support']['speed_mps']['observations'], 1)
+        self.assertEqual(state['motion_support']['acceleration_mps2']['observations'], 0)
+        strict = self.run_race(history=[completed()])
+        self.assertNotEqual(scored['training_sha256'], strict['training_sha256'])
+        self.assertNotEqual(scored['phases']['FINAL_HOME']['simulated_means']['7']['speed_mps'],
+                            strict['phases']['FINAL_HOME']['simulated_means']['7']['speed_mps'])
+
+    def test_historical_back_leader_never_upgrades_secondary_evidence(self):
+        secondary = completed()
+        secondary['back_leader_source'] = 'secondary_archive'
+        first = self.run_race(history=[secondary])
+        self.assertEqual(first['coverage']['training_back_leader_races_by_source'], {'secondary_archive': 1})
+        secondary['back_leader_source'] = 'unconfirmed'
+        second = self.run_race(history=[secondary])
+        self.assertEqual(second['coverage']['training_back_leader_races'], 0)
+        self.assertEqual(second['coverage']['training_races'], 1)
+
+    def test_information_clock_precedes_cutoff(self):
+        race = card()
+        race['inputs_as_of'] = '2026-10-07T02:00:00Z'
+        result = self.run_race(race, history=[completed()])
+        self.assertEqual(result['coverage']['training_races'], 0)
+        self.assertEqual(result['coverage']['excluded_history']['unavailable'], 1)
+
+    def test_scratches_are_explicit_and_market_values_cannot_affect_output(self):
+        race = card()
+        race['scratches'] = [2]
+        baseline = self.run_race(race)
+        race['odds'] = {'1-3-4': 90.1}
+        race['entrants'][0]['odds'] = 9
+        self.assertEqual(self.run_race(race)['order'], baseline['order'])
+        self.assertEqual(self.run_race(race)['input_sha256'], baseline['input_sha256'])
+        self.assertEqual(baseline['scratch_cars'], [2])
+        self.assertEqual(len(baseline['trifecta']), 120)
+        self.assertNotIn('2', baseline['marginals'])
+
+    def test_incomplete_and_duplicate_results_cannot_train(self):
+        bad = completed(race_id='incomplete')
+        bad['finish'][-1] = bad['finish'][0]
+        rows = [completed(), completed(), bad]
+        result = self.run_race(history=rows)
+        self.assertEqual(result['coverage']['training_races'], 1)
+        self.assertEqual(result['coverage']['excluded_history']['invalid_result'], 1)
+        self.assertEqual(result['coverage']['excluded_history']['duplicate'], 1)
+
+    def test_latest_non_strict_revision_withholds_an_earlier_result(self):
+        old = completed()
+        correction = completed('2026-10-07T09:00:00Z')
+        correction['finish'][-1] = correction['finish'][0]
+        for history in ([old, correction], [correction, old]):
+            result = self.run_race(history=history)
+            self.assertEqual(result['coverage']['training_races'], 0)
+            self.assertEqual(result['coverage']['excluded_history']['invalid_result'], 1)
+
+    def test_calendar_activity_does_not_invent_a_race_timestamp(self):
+        observed = completed()
+        del observed['race_at']
+        observed['activity_day'] = '2026-10-07'
+        observed['phase_observations'] = {'INITIAL': {
+            'leader': 7, 'source': 'reviewed_video', 'confidence': 1,
+            'available_at': '2026-10-06T01:00:00Z'}}
+        result = self.run_race(history=[observed])
+        self.assertEqual(result['rider_state']['7']['last_race_days'], 1)
+        self.assertEqual(result['coverage']['training_races_with_calendar_activity'], 1)
+        self.assertEqual(result['coverage']['training_phase_races']['INITIAL'], 0)
+
+    def test_ambiguity_is_sampled_and_adaptivity_stays_within_limits(self):
+        race = card()
+        race['line_hypotheses'] = [
+            {'lines': race['lines'], 'weight': 1},
+            {'lines': [[4, 1], [3, 2], [5, 7, 6]], 'weight': 1},
+        ]
+        config = SimulationConfig(trials=64, max_trials=256, tolerance=0.07)
+        result = predict(race, [], seed=9, config=config)
+        counts = result['simulation']['line_hypothesis_trials']
+        self.assertEqual(len(counts), 2)
+        self.assertTrue(all(count > 0 for count in counts))
+        self.assertEqual(sum(counts), result['simulation']['trials'])
+        self.assertLessEqual(sum(counts), 256)
+        self.assertGreater(sum(counts), 64)
+
+
+if __name__ == '__main__':
+    unittest.main()
