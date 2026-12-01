@@ -136,3 +136,30 @@ class HistoryTests(unittest.TestCase):
             result = enroll._verified_days(Mock(), runs, datetime(2026, 12, 5, 1, tzinfo=timezone.utc))
         self.assertEqual(result, {'2026-12-02', '2026-12-03', '2026-12-04'})
         self.assertEqual(verify.call_count, 6)
+
+
+class OfficialWakeTests(unittest.TestCase):
+    def wake(self, *, conclusion='success', readback='success'):
+        root = dict(id=enroll.REPO_ID, full_name=enroll.REPO)
+        run = dict(id=11, head_sha=CHECKOUT, head_branch='main', path=enroll.OFFICIAL_WORKFLOW_PATH,
+                   repository=root, head_repository=root, workflow_id=80, run_attempt=1,
+                   status='completed', conclusion=conclusion, event='schedule', updated_at=NOW.isoformat())
+        jobs = [dict(name=name, run_id=11, run_attempt=1, head_sha=CHECKOUT, status='completed',
+                     conclusion=status) for name, status in (
+                        (enroll.CAPTURE_JOB, 'success'), (enroll.READBACK_JOB, readback))]
+        return dict(action='completed', workflow_run=run), run, jobs
+
+    def test_trusted_official_capture_and_independent_readback_can_wake_enrollment(self):
+        payload, run, jobs = self.wake()
+        with patch.object(enroll, 'active_official_workflow', return_value=80):
+            with patch.object(enroll, 'metadata', side_effect=[run, dict(jobs=jobs, total_count=2)]):
+                self.assertEqual(enroll.verify_official_wake(Mock(), payload, NOW), 11)
+
+    def test_skipped_readback_and_cancelled_workflow_do_not_wake_enrollment(self):
+        for conclusion, readback in (('success', 'skipped'), ('cancelled', 'success')):
+            with self.subTest(conclusion=conclusion, readback=readback):
+                payload, run, jobs = self.wake(conclusion=conclusion, readback=readback)
+                with patch.object(enroll, 'active_official_workflow', return_value=80):
+                    with patch.object(enroll, 'metadata', side_effect=[run, dict(jobs=jobs, total_count=2)]):
+                        with self.assertRaises(enroll.Hold):
+                            enroll.verify_official_wake(Mock(), payload, NOW)

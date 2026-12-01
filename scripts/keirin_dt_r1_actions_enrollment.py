@@ -16,8 +16,10 @@ from scripts.keirin_dt_r1_actions_followup import (
     _queue_clear, _ready, _run_identity,
 )
 from scripts.keirin_official_sp_watchdog import (
-    Hold, REPO, REPO_API, REPO_ID, call_gh, decode, listing, main_head,
-    metadata, positive_id, require, sha, utc,
+    CAPTURE_JOB, READBACK_JOB, TRUSTED_EVENTS as OFFICIAL_EVENTS,
+    WORKFLOW_PATH as OFFICIAL_WORKFLOW_PATH, Hold, REPO, REPO_API, REPO_ID,
+    active_workflow as active_official_workflow, call_gh, decode, listing, main_head,
+    metadata, positive_id, require, sha, utc, validate_run as validate_official_run,
 )
 
 
@@ -37,6 +39,32 @@ def _workflow_id(gh):
             and workflow.get('name') == WORKFLOW_NAME and workflow.get('state') == 'active',
             'HOLD_PROSPECTIVE_RESULT_WORKFLOW_UNVERIFIED')
     return workflow['id']
+
+
+def verify_official_wake(gh, payload, now):
+    """Accept only a completed first-attempt official capture and readback."""
+    reason = 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED'
+    trigger = payload.get('workflow_run')
+    require(payload.get('action') == 'completed' and type(trigger) is dict
+            and positive_id(trigger.get('id')) and trigger.get('path') == OFFICIAL_WORKFLOW_PATH
+            and trigger.get('event') in OFFICIAL_EVENTS and trigger.get('run_attempt') == 1
+            and trigger.get('conclusion') == 'success', reason)
+    workflow_id = active_official_workflow(gh)
+    run_path = f"{REPO_API}/actions/runs/{trigger['id']}"
+    run = metadata(gh, run_path)
+    validate_official_run(run, workflow_id)
+    require(all(run.get(key) == trigger.get(key) for key in ('id', 'head_sha', 'run_attempt', 'event'))
+            and run.get('status') == 'completed' and run.get('conclusion') == 'success'
+            and utc(run.get('updated_at'), now, reason).astimezone(JST).date() == now.astimezone(JST).date(),
+            reason)
+    jobs, total = listing(metadata(gh, run_path + '/attempts/1/jobs?per_page=100'), 'jobs', 100, reason)
+    selected = [job for job in jobs if job.get('name') in (CAPTURE_JOB, READBACK_JOB)]
+    require(total == len(jobs) and len(selected) == 2
+            and {job['name'] for job in selected} == {CAPTURE_JOB, READBACK_JOB}
+            and all(job.get('status') == 'completed' and job.get('conclusion') == 'success'
+                    and job.get('run_id') == run['id'] and job.get('run_attempt') == 1
+                    and job.get('head_sha') == run['head_sha'] for job in selected), reason)
+    return run['id']
 
 
 def _runs_for_study(gh, workflow_id, now, start):
@@ -232,11 +260,16 @@ def main(argv=None):
                 and os.environ.get('GITHUB_REF') == 'refs/heads/main'
                 and os.environ.get('GITHUB_WORKFLOW_REF') == WORKFLOW_REF and sha(checkout)
                 and os.environ.get('GITHUB_SHA') == checkout and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
-                and event in ('schedule', 'push') and os.environ.get('GH_TOKEN'),
+                and event in ('schedule', 'push', 'workflow_run') and os.environ.get('GH_TOKEN'),
                 'HOLD_UNTRUSTED_PROSPECTIVE_ENROLLMENT_RUNTIME')
+        wake_id = None
+        if event == 'workflow_run':
+            with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
+                wake = decode(stream.read(2_000_001), 2_000_000, 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED')
+            wake_id = verify_official_wake(call_gh, wake, datetime.now(timezone.utc))
         claim = None
         if args.dispatch:
-            require(event == 'schedule', 'HOLD_UNTRUSTED_PROSPECTIVE_ENROLLMENT_RUNTIME')
+            require(event != 'push', 'HOLD_UNTRUSTED_PROSPECTIVE_ENROLLMENT_RUNTIME')
             run_id = int(os.environ['GITHUB_RUN_ID'])
             artifact_id = int(os.environ['DT_R1_ENROLLMENT_CLAIM_ID'])
             plan = decode(args.plan.read_bytes(), 4096, 'HOLD_PROSPECTIVE_ENROLLMENT_PLAN_UNVERIFIED')
@@ -248,7 +281,9 @@ def main(argv=None):
             claim = run_id, artifact_id, planned_pin
         result = start_once(call_gh, GitHubEvidenceClient(token=os.environ['GH_TOKEN']), checkout_sha=checkout,
                             now=lambda: datetime.now(timezone.utc), claim=claim)
-        if not args.dispatch and event == 'schedule' and result['state'] == 'READY_PROSPECTIVE_BASELINE':
+        if wake_id is not None:
+            result['official_wake_run_id'] = wake_id
+        if not args.dispatch and event != 'push' and result['state'] == 'READY_PROSPECTIVE_BASELINE':
             with args.plan.open('x') as stream:
                 json.dump(result, stream, sort_keys=True, allow_nan=False)
             with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:

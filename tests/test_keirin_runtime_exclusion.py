@@ -19,10 +19,14 @@ SELECTED = {
 }
 
 
-def job_condition(filename, job):
+def job_condition(filename, job, *, step_id=None):
     source = (ROOT / ".github/workflows" / filename).read_text()
     section = source.split("\n  " + job + ":\n", 1)[1]
-    section = re.split(r"\n  [a-zA-Z][a-zA-Z0-9_-]*:\n", section, 1)[0]
+    section = re.split(r"\n  [a-zA-Z][a-zA-Z0-9_-]*:\n", section, maxsplit=1)[0]
+    if step_id is not None:
+        section = section.split(f"\n        id: {step_id}\n", 1)[1]
+        section = section.split("\n        shell:", 1)[0]
+        section = re.sub(r"^ {4}", "", section, flags=re.M)
     match = re.search(r"^    if: (.+)$", section, re.M)
     expression = match.group(1)
     if expression in (">-", ">", "|", "|-"):
@@ -131,7 +135,9 @@ class WorkflowSelectionTests(unittest.TestCase):
             ("keirin-personal-hourly-canary.yml", "fallback_scheduling_gate"),
             ("keirin-personal-hourly-canary.yml", "fallback_nationwide_capture"),
         ):
-            condition = job_condition(filename, job)
+            # The shared watchdog also runs source-free DT-R1 follow-ups.
+            # The original source path is selected by its own preflight step.
+            condition = job_condition(filename, job, step_id="main-preflight" if job == "trusted-fallback" else None)
             with self.subTest(job=job):
                 self.assertFalse(admitted(condition, env=SELECTED))
                 self.assertTrue(admitted(condition))

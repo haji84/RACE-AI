@@ -9,7 +9,10 @@ on:
     # Single writer + recent/active producer guard prevent repeated source work.
     - cron: '1-56/5 * * * *'
   workflow_run:
-    workflows: ['KEIRIN hourly personal research canary', 'KEIRIN result updates']
+    workflows:
+      - 'KEIRIN hourly personal research canary'
+      - 'KEIRIN result updates'
+      - 'KEIRIN nationwide automated A and B research'
     branches: [main]
     types: [completed]
   repository_dispatch:
@@ -106,6 +109,15 @@ jobs:
          github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
          github.event.workflow_run.event == 'workflow_dispatch' &&
          startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.id == 1416489937 &&
+         github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
+         github.event.workflow_run.run_attempt == 1 &&
+         (github.event.workflow_run.event == 'schedule' ||
+          github.event.workflow_run.event == 'workflow_dispatch')) ||
         (
           !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
             vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
@@ -233,13 +245,16 @@ jobs:
 
       - name: Check official originals, daily history and the registered study limit
         id: eligibility
-        if: github.event_name == 'schedule' && github.run_attempt == '1' && !cancelled()
+        if: >-
+          github.run_attempt == '1' && !cancelled() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_run' &&
+           github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json"
       - name: Preserve the daily attempt before making a dispatch request
         id: claim
-        if: github.event_name == 'schedule' && steps.eligibility.outputs.day != '' && !cancelled()
+        if: steps.eligibility.outputs.day != '' && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: keirin-dt-r1-prospective-enrollment-${{ steps.eligibility.outputs.day }}
@@ -247,7 +262,7 @@ jobs:
           retention-days: 21
           if-no-files-found: error
       - name: Enroll the existing protected baseline once
-        if: github.event_name == 'schedule' && steps.claim.outputs.artifact-id != '' && !cancelled()
+        if: steps.claim.outputs.artifact-id != '' && !cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
           DT_R1_ENROLLMENT_CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
