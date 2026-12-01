@@ -601,14 +601,14 @@ jobs:
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
-            [[ "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]] || exit 2
             case "$RESULT_MODE" in
               dt-r1-exact-settle|dt-r1-shadow) ;;
               dt-r1-official-line-relationship-rescore|dt-r1-official-back-third-rescore)
                 jq -e '
                   (.inputs.dt_r1_prospective_result_sha // "" | test("^[0-9a-f]{64}$")) and
                   (.inputs.dt_r1_readback_run // "" | test("^[1-9][0-9]{0,17}$"))
-                ' "$GITHUB_EVENT_PATH" > /dev/null ;;
+                ' "$GITHUB_EVENT_PATH" > /dev/null || exit 2 ;;
               *) exit 2 ;;
             esac
           fi
