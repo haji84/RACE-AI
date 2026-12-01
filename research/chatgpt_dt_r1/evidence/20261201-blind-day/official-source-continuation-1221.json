@@ -1,0 +1,28 @@
+{
+  "schema": "DT_R1_OFFICIAL_CONTINUATION_SOURCE_READBACK_V1",
+  "day_jst": "2026-12-01",
+  "producer_run_id": "46566717367",
+  "source_index_commit": "f7ed81f0add0986d266151d75dbdde3e0bc28662",
+  "source_index_sha256": "004dffff747cc0d5b25ad1c8bf35531eb117ba3692608ce3b43c80ac4eec6785",
+  "official_originals_total": 30,
+  "added_official_originals": 8,
+  "independently_conditioned": 3,
+  "independent_baseline_and_evidence_matches": 8,
+  "capture_sha256": "bcf4925a4b539d52a640bfb678f25310b6e44ca869701ab513c1aa151b04bd68",
+  "independent_readback_sha256": "e2325905d26301e1f590f942605871ea248488b65ffcf862c9a91919eebee555",
+  "cutoffs": [
+    "2026-12-01T15:20:00+09:00",
+    "2026-12-01T15:49:00+09:00",
+    "2026-12-01T19:22:00+09:00",
+    "2026-12-01T19:48:00+09:00",
+    "2026-12-01T20:14:00+09:00",
+    "2026-12-01T20:38:00+09:00",
+    "2026-12-01T20:46:00+09:00",
+    "2026-12-01T20:54:00+09:00"
+  ],
+  "earliest_new_t15": "2026-12-01T15:05:00+09:00",
+  "result_slots_at_snapshot": 3,
+  "provider_requests": 240,
+  "provider_denied": false,
+  "plaintext_opened_during_metadata_audit": false
+}
