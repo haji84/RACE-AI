@@ -34,6 +34,10 @@ def _read_days():
     return ((today - timedelta(days=1)).isoformat(), today.isoformat())
 
 
+def _has_official_revision(counts):
+    return counts['verified_originals'] > 0 and counts['result_revisions_in_index'] > 0
+
+
 def main():
     try:
         if any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items()):
@@ -53,7 +57,7 @@ def main():
             eligible = verify_day_records(repo, index, day, holds=holds)
             report = run_settlement(repo, day, index, private, eligible)
             saved = (append_score_revision(repo, day, report)
-                     if report['counts']['scored'] > 0 else dict(written=False, revision=None))
+                     if _has_official_revision(report['counts']) else dict(written=False, revision=None))
             print(json.dumps(dict(report=report, origin_holds=dict(holds), saved=saved, code_sha=code_sha),
                              sort_keys=True, allow_nan=False), flush=True)
     except (OSError, TypeError, KeyError, ValueError) as error:
