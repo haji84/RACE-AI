@@ -12,7 +12,7 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, diges
 from .freeze import _git_pin, _utc, codec, validate_shadow_cipher
 from .official import T15, official_history_record
 from .origin import checked_row
-from .replay import _scores, _summarize
+from .replay import _scores, _summarize, race_metrics
 
 
 SCHEMA = 'GORICAL_OFFICIAL_SHADOW_SCORE_V1'
@@ -100,6 +100,46 @@ def _paired_tickets(payload, original, official_result, finish, baseline_lookup)
     return proof, pairs, holds
 
 
+def _matched_scores(payload, official_result, finish, gorical_scores):
+    comparison = payload.get('matched_inputs')
+    if comparison is None:
+        return {}, None
+    proof = comparison['information']
+    if (proof['official_origin_sha256'] != official_result.get('source_attestation_sha256')
+            or official_result.get('pre_cutoff_authenticated') is not True
+            or official_result.get('source_available_at_verified') is not True
+            or {str(car) for car in finish} != set(payload['forecast']['marginals'])):
+        return {}, 'official_input_proof_mismatch'
+    try:
+        if clock(official_result['source_verified_at']) > clock(proof['input_at']):
+            return {}, 'official_input_proof_mismatch'
+    except (KeyError, TypeError, ValueError):
+        return {}, 'official_input_proof_mismatch'
+    paired = {}
+    for arm, model in comparison['models'].items():
+        key = (arm, model['model_id'], model['model_sha256'], model['model_file_sha256'])
+        paired[key] = {
+            'trifecta': (gorical_scores['trifecta'], race_metrics(model['trifecta'], finish[:3])),
+            'exacta': (gorical_scores['exacta'], race_metrics(model['exacta'], finish[:2], top_k=2)),
+        }
+    return paired, None
+
+
+def _matched_summary(paired):
+    groups = []
+    for (version, arm, model_id, model_sha, model_file_sha), markets in sorted(paired.items()):
+        scores = {}
+        for market, pairs in markets.items():
+            gorical, existing = map(_summarize, zip(*pairs, strict=True))
+            scores[market] = dict(gorical=gorical, existing=existing,
+                gorical_minus_existing_log_loss=gorical['log_loss'] - existing['log_loss'])
+        groups.append(dict(gorical_model_version=version, arm=arm, model_id=model_id, model_sha256=model_sha,
+                           model_file_sha256=model_file_sha, paired_races=scores['trifecta']['gorical']['races'],
+                           information_clock_shared=True, previous_results_replayed_for_existing=arm == 'dt_r1',
+                           scores=scores))
+    return groups
+
+
 def _official_score(payload, lookup, at, baseline_lookup):
     race_id = payload['race_id']
     try:
@@ -136,7 +176,8 @@ def _official_score(payload, lookup, at, baseline_lookup):
     except (KeyError, TypeError, ValueError):
         return 'forecast_distribution_held', indexed, revision, None
     tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
-    return 'scored', indexed, revision, (scores, tickets)
+    matched = _matched_scores(payload, result, truth['finish'], scores)
+    return 'scored', indexed, revision, (scores, tickets, matched)
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None):
@@ -173,7 +214,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             continue
         seen[slot] = identity
         reason, revisions, selected, metrics = _official_score(payload, official_lookup, at, official_baseline_lookup)
-        decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics)
+        prepared = tuple(payload.get('matched_inputs', {}).get('models', ()))
+        decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared)
     for slot in conflicts:
         del decisions[slot]
     if conflicts:
@@ -183,17 +225,24 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     ticket_pairs = defaultdict(lambda: defaultdict(Counter))
     ticket_holds = Counter()
     ticket_matched_races = 0
+    matched_laws = defaultdict(lambda: defaultdict(list))
+    matched_holds, prepared_arms = Counter(), Counter()
+    matched_races = prepared_races = 0
     fingerprint = []
-    for slot, (reason, revisions, selected, version, metrics) in sorted(decisions.items()):
+    for slot, (reason, revisions, selected, version, metrics, prepared) in sorted(decisions.items()):
         counts['verified_originals'] += 1
         counts['result_revisions_in_index'] += len(revisions)
         counts['revised_result_slots'] += len(revisions) > 1
         fingerprint.append([slot, *seen[slot], reason, revisions, selected])
+        prepared_races += bool(prepared)
+        prepared_arms.update(prepared)
         if metrics is None:
             coverage[reason] += 1
+            if prepared:
+                matched_holds[reason] += 1
             continue
         counts['scored'] += 1
-        scores, (comparator_proof, paired, holds) = metrics
+        scores, (comparator_proof, paired, holds), (matched, matched_hold) = metrics
         fingerprint[-1].append(comparator_proof)
         ticket_holds.update(holds)
         ticket_matched_races += bool(paired)
@@ -204,17 +253,32 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         for outcome, score in scores.items():
             all_scores[outcome].append(score)
             model_scores[version][outcome].append(score)
+        matched_races += bool(matched)
+        if matched_hold:
+            matched_holds[matched_hold] += 1
+        for key, pairs in matched.items():
+            for market, values in pairs.items():
+                matched_laws[(version, *key)][market].append(values)
     counts['back_leader_scored'] = len(all_scores.get('back_leader', ()))
     counts['held_verified_originals'] = counts['verified_originals'] - counts['scored']
+    comparison = dict(
+        eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED',
+        required_proof='INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT',
+    )
+    if prepared_races:
+        status = ('MATCHED_PROSPECTIVE_MODELS_SCORED' if matched_races else
+                  'HELD_OFFICIAL_RESULTS_FOR_MATCHED_ORIGINALS')
+        if not matched_races and matched_holds['official_input_proof_mismatch']:
+            status = 'HELD_MATCHED_OFFICIAL_INPUT_VERIFICATION'
+        comparison.update(eligible_matches=matched_races, status=status,
+            prepared_races=prepared_races, prepared_by_arm=dict(prepared_arms),
+            coverage=dict(matched_holds), model_comparisons=_matched_summary(matched_laws))
     report = dict(
         schema=SCHEMA, scope=SCOPE, day_jst=day, counts=dict(counts), coverage=dict(coverage),
         scores={outcome: _summarize(rows) for outcome, rows in all_scores.items()},
         scores_by_model={version: {outcome: _summarize(rows) for outcome, rows in metrics.items()}
                          for version, metrics in model_scores.items()},
-        comparison=dict(
-            eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED',
-            required_proof='INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT',
-        ),
+        comparison=comparison,
         paired_official_ab_tickets=dict(
             scope='SHARED_AUTHENTICATED_OFFICIAL_ORIGINAL_AND_DEADLINE',
             same_information_clock_verified=False, minimum_margin_minutes=15,

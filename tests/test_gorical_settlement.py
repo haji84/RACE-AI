@@ -25,6 +25,7 @@ class GoricalSettlementTests(unittest.TestCase):
         self.original['baseline_cipher_sha256'] = 'd' * 64
         producer.freeze_day()
         self.private = producer.private
+        self.public = producer.public
         path, = producer.folder.iterdir()
         self.raw = path.read_bytes()
         self.row = {
@@ -169,6 +170,38 @@ class GoricalSettlementTests(unittest.TestCase):
         previous = self.score(revisions=['2' * 64, '5' * 64])
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
+
+    def test_same_input_laws_wait_then_score_on_the_same_official_field(self):
+        payload = freeze.codec.decrypt_evidence(self.raw, self.private)
+        payload['matched_inputs'] = freeze.make_matched_inputs(
+            payload, fixture.matched_source_proof(), fixture.matched_arms(payload['forecast']),
+            payload['source_read_at'])
+        raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
+        proof = dict(self.proof, cipher_sha256=row['cipher_sha256'])
+        proof['evidence_sha256'] = digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
+        records = [(row, raw, proof)]
+        reserved = settlement.score_verified(fixture.DAY, records, lambda _: (self.original, None, ()),
+            private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10))
+        self.assertEqual(reserved['comparison']['prepared_races'], 1)
+        self.assertEqual(reserved['comparison']['eligible_matches'], 0)
+        self.assertEqual(reserved['comparison']['status'], 'HELD_OFFICIAL_RESULTS_FOR_MATCHED_ORIGINALS')
+        ready = dict(self.result, source_attestation_sha256='d' * 64,
+                     source_verified_at=fixture.START.isoformat())
+        score = self.score(records=records, result=ready)['comparison']
+        self.assertEqual(score['eligible_matches'], 1)
+        self.assertEqual(score['status'], 'MATCHED_PROSPECTIVE_MODELS_SCORED')
+        dt, = score['model_comparisons']
+        self.assertEqual(dt['arm'], 'dt_r1')
+        self.assertEqual(dt['paired_races'], 1)
+        for market in ('trifecta', 'exacta'):
+            metrics = dt['scores'][market]
+            self.assertEqual(metrics['gorical'], metrics['existing'])
+            self.assertEqual(metrics['gorical_minus_existing_log_loss'], 0)
+        held = self.score(records=records, result=dict(ready, source_attestation_sha256='e' * 64))
+        self.assertEqual(held['counts']['scored'], 1)
+        self.assertEqual(held['comparison']['eligible_matches'], 0)
+        self.assertEqual(held['comparison']['coverage']['official_input_proof_mismatch'], 1)
 
     def test_pinned_index_preserves_held_revisions_and_checks_original_before_read(self):
         altered = dict(self.original, evidence_sha256='f' * 64)

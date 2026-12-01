@@ -24,6 +24,18 @@ START = datetime(2026, 10, 8, 1, tzinfo=timezone.utc)
 CUTOFF = START + timedelta(minutes=20)
 
 
+def matched_source_proof():
+    return dict(normalized_card_sha256='a' * 64, source_attestation_sha256='b' * 64,
+                official_origin_sha256='d' * 64,
+                history_snapshot_sha256='c' * 64, history_receipt_sha256=None, history_races=0)
+
+
+def matched_arms(forecast):
+    fields = dict(model_id='fixture-dt-r1', model_sha256='1' * 64, model_file_sha256='2' * 64,
+                  feature_input_sha256='3' * 64)
+    return {'dt_r1': dict(fields, trifecta=forecast['trifecta'], exacta=forecast['exacta'])}
+
+
 class GoricalFreezeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -47,13 +59,79 @@ class GoricalFreezeTests(unittest.TestCase):
         })
 
     def source(self, race_id, at):
-        return dict(card(), race_id=race_id, cutoff_at=CUTOFF.isoformat(), inputs_as_of=at), []
+        return freeze.OfficialInputs(dict(card(), race_id=race_id, cutoff_at=CUTOFF.isoformat(), inputs_as_of=at), [])
 
-    def freeze_day(self, *, now=lambda: START, source=None):
+    def freeze_day(self, *, now=lambda: START, source=None, compare=None):
         return freeze._freeze_day(store=self.store, code_commit=CODE, output_dir=self.folder,
                                   load_source=source or self.source, private_pem=self.private,
                                   owner_public_pem=self.public, count=1, predict=predict,
-                                  config=SimulationConfig(trials=16, max_trials=16), now=now)
+                                  config=SimulationConfig(trials=16, max_trials=16), now=now,
+                                  compare=compare)
+
+    def test_matched_predictions_are_bound_to_shared_input_and_primary_cipher(self):
+        def matched(source, forecast, at, started):
+            self.assertEqual(source.card['inputs_as_of'], at)
+            self.assertLessEqual(at, started)
+            return matched_arms(forecast)
+
+        def common(race_id, at):
+            source = self.source(race_id, at)
+            return freeze.OfficialInputs(source.card, source.history, {}, matched_source_proof())
+
+        report = self.freeze_day(source=common, compare=matched)
+        self.assertEqual(report['coverage']['matched_dt_r1_saved'], 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        clear = freeze.codec.decrypt_evidence(raw, self.private)
+        self.assertEqual(clear['matched_inputs']['information']['input_at'], START.isoformat())
+        self.assertEqual(clear['matched_inputs']['information']['source_record_sha256'],
+                         clear['source_record_sha256'])
+        self.assertEqual(clear['matched_inputs']['gorical_forecast_sha256'], clear['forecast_sha256'])
+        verified = freeze.validate_shadow_cipher(raw, private_pem=self.private,
+            expected_cipher_sha256=sha256(raw).hexdigest(), independent_at=START + timedelta(minutes=3))
+        self.assertEqual(verified['matched_models'], ['dt_r1'])
+        boundary = dict(clear, seal_started_at=(CUTOFF - timedelta(minutes=15)).isoformat())
+        sealed_at_boundary = freeze.codec.seal_evidence(boundary, self.public, DAY, boundary['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'MATCHED_PREDICTION_CLOCK'):
+            freeze.validate_shadow_cipher(sealed_at_boundary, private_pem=self.private,
+                expected_cipher_sha256=sha256(sealed_at_boundary).hexdigest())
+        del boundary['matched_inputs']
+        ordinary_at_boundary = freeze.codec.seal_evidence(boundary, self.public, DAY, boundary['seal_started_at'])
+        self.assertEqual(freeze.validate_shadow_cipher(ordinary_at_boundary, private_pem=self.private,
+            expected_cipher_sha256=sha256(ordinary_at_boundary).hexdigest())['matched_models'], [])
+        bound = clear['matched_inputs']
+        bound['information']['input_at'] = (START + timedelta(seconds=1)).isoformat()
+        bound['comparison_sha256'] = freeze.digest(
+            {key: value for key, value in bound.items() if key != 'comparison_sha256'})
+        replaced = freeze.codec.seal_evidence(clear, self.public, DAY, clear['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'MATCHED_INPUT_BINDING'):
+            freeze.validate_shadow_cipher(replaced, private_pem=self.private,
+                expected_cipher_sha256=sha256(replaced).hexdigest())
+
+    def test_unavailable_or_late_comparators_leave_an_ordinary_original(self):
+        def common(race_id, at):
+            source = self.source(race_id, at)
+            return freeze.OfficialInputs(source.card, source.history, {}, matched_source_proof())
+
+        compare = Mock(side_effect=ValueError('fixed model unavailable'))
+        report = self.freeze_day(source=common, compare=compare)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        self.assertEqual(report['coverage']['matched_model_inference_held'], 1)
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        self.assertNotIn('matched_inputs', payload)
+        self.folder = self.folder.with_name('timed-out')
+        compare.side_effect = TimeoutError('compute budget')
+        report = self.freeze_day(source=common, compare=compare)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        self.assertEqual(report['coverage']['matched_model_compute_budget_held'], 1)
+        self.folder = self.folder.with_name('late')
+        compare.reset_mock()
+        late = START + timedelta(minutes=4, seconds=30)
+        report = self.freeze_day(source=common, compare=compare, now=lambda: late)
+        self.assertEqual(report['coverage']['matched_models_outside_compute_reserve'], 1)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        compare.assert_not_called()
 
     def test_create_only_restore_keeps_first_ciphertext_and_validates_bundle(self):
         report = self.freeze_day()
@@ -95,9 +173,9 @@ class GoricalFreezeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'NOT_CURRENT_JST_DAY'):
             self.freeze_day(now=lambda: START + timedelta(days=1))
         def labelled_card(race_id, at):
-            current, _ = self.source(race_id, at)
-            return current, [{'race_id': 'other', 'activity_day': DAY,
-                              'available_at': (START - timedelta(minutes=1)).isoformat()}]
+            current = self.source(race_id, at)
+            return freeze.OfficialInputs(current.card, [{'race_id': 'other', 'activity_day': DAY,
+                                                        'available_at': (START - timedelta(minutes=1)).isoformat()}])
         report = self.freeze_day(source=labelled_card)
         self.assertEqual(report['new_ciphertexts'], 0)
         self.assertEqual(report['coverage'].get('official_source_held'), 1)
