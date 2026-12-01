@@ -167,3 +167,5 @@ DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠�
 追加の独立Codex3件を、同じDT-R1マニフェスト・公式資料から生成した。当日の着順読取り0件。独立読戻し 46565368473 を起動。今後の候補評価は、既に期限内に保全したDT-R1の3枠に対し、固定106特徴短期モデルで上がり半周入力の有無を比較する既存の実行 46565433451 を予約した。短期モデルSHAは 293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0。同じ出走資料と締切に限り、最早の独立時刻期限は12:26 JST。 [Codex生成集計](codex-future-shadow-1158.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46565368473) · [固定106特徴比較](https://github.com/haji84/RACE-AI/actions/runs/46565433451)
 
 定期公式取得 46563768535 で公式事前原本を6件追加し、独立読戻しと保存索引の事前原本・証拠SHAが6件とも一致。公式出走資料は計22件。次のDT-R1生成に合わせる新着は二回の取得の11件で、最早公式締切13:07、最早の独立時刻期限12:52 JST。 [定期実行](https://github.com/haji84/RACE-AI/actions/runs/46563768535) · [取得の照合記録](official-source-scheduled-1201.json)
+
+12:03のCodex独立読戻しで、追加3件の公式資料索引・出典コミット・レース枠・締切がDT-R1と一致した。モデルSHAは別々。独立ランナーのローカル時刻は3件とも期限内。CodexのGitHub実行時刻検証と長期保全は、先に12:26期限の106特徴版を独立確認する順で行う。 [受領集計](codex-future-readback-1203.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46565368473)
