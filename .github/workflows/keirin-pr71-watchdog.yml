@@ -63,7 +63,7 @@ jobs:
          github.event.workflow_run.conclusion == 'success' &&
          github.event.workflow_run.head_branch == 'main' &&
          github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
-         github.event.workflow_run.name == 'KEIRIN result updates' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
          github.event.workflow_run.event == 'workflow_dispatch' &&
          startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')) ||
         (
@@ -73,7 +73,7 @@ jobs:
             vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
           (
             (github.event_name == 'workflow_run' &&
-             github.event.workflow_run.name == 'KEIRIN hourly personal research canary' &&
+             github.event.workflow_run.path == '.github/workflows/keirin-personal-hourly-canary.yml' &&
              github.event.workflow_run.event == 'schedule' &&
              github.event.workflow_run.conclusion == 'success' &&
              github.event.workflow_run.head_branch == 'main' &&
@@ -101,7 +101,7 @@ jobs:
             vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
             vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
           (github.event_name != 'workflow_run' ||
-           github.event.workflow_run.name == 'KEIRIN hourly personal research canary')
+           github.event.workflow_run.path == '.github/workflows/keirin-personal-hourly-canary.yml')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -184,7 +184,7 @@ jobs:
         if: >-
           (github.event_name == 'schedule' ||
            (github.event_name == 'workflow_run' &&
-            github.event.workflow_run.name == 'KEIRIN result updates')) && !cancelled()
+            github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml')) && !cancelled()
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
