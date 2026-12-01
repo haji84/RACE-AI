@@ -45,14 +45,18 @@ def race_day(now):
     return (local.date() - timedelta(days=int(local.hour == 0))).isoformat()
 
 
-def gh_runtime(env, repo, forecast):
+def gh_runtime(env, repo, forecast, *, operation):
+    jobs = {'probe': 'publish-public-site-results', 'capture': 'publish-protected-daily-racecards',
+            'odds': 'publish-public-site-measurements'}
+    public.need(operation in jobs, 'DAILY_RACECARD_CANONICAL_RUNTIME')
     event = env.get('GITHUB_EVENT_NAME')
+    public_refresh = (operation in ('probe', 'odds') and event == 'repository_dispatch' and
+                      env.get('GITHUB_ACTOR_ID') == '41898282')
     expected = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': REPO, 'GITHUB_REPOSITORY_ID': '1416489937',
                 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': f'{REPO}/{WORKFLOW}@refs/heads/main',
-                'GITHUB_JOB': 'publish-public-site-results', 'GITHUB_WORKSPACE': str(repo)}
+                'GITHUB_JOB': jobs[operation], 'GITHUB_WORKSPACE': str(repo)}
     public.need(all(env.get(k) == v for k, v in expected.items()) and
-                (event in ('schedule', 'workflow_dispatch') or
-                 (event == 'repository_dispatch' and env.get('GITHUB_ACTOR_ID') == '41898282')),
+                (event in ('schedule', 'workflow_dispatch') or public_refresh),
                 'DAILY_RACECARD_CANONICAL_RUNTIME')
     public.need(forecast.run(['rev-parse', 'HEAD']).decode().strip() == env.get('GITHUB_SHA'),
                 'DAILY_RACECARD_CHECKOUT')
@@ -232,7 +236,7 @@ def main():
         from scripts import keirin_publish_racecard_forecasts as producer
 
         forecast = public.PublicForecastGit(repo)
-        gh_runtime(os.environ, repo, forecast)
+        gh_runtime(os.environ, repo, forecast, operation='probe' if args.probe else 'capture')
         day = race_day(utcnow()) if args.probe else public.official._day(args.day)
         registry_raw, registry, prior_raw = forecasts_for(forecast, day)
         if args.probe:

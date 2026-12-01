@@ -8,10 +8,17 @@ import unittest
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/keirin-nationwide-ab-auto.yml'
 
 
-def jobs():
-    text = WORKFLOW.read_text(encoding='utf-8')
+def jobs(workflow=WORKFLOW):
+    text = workflow.read_text(encoding='utf-8')
     parts = re.split(r'^  ([a-z][a-z0-9-]+):\n', text.split('jobs:\n', 1)[1], flags=re.M)
     return text, dict(zip(parts[1::2], parts[2::2]))
+
+
+def matches_guard(block, **context):
+    guard = re.search(r'^    if: >-\n((?:      [^\n]+\n)+)', block, flags=re.M).group(1)
+    guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+    guard = guard.replace('needs.publish-public-site-results', 'collector')
+    return bool(eval(guard, {'__builtins__': {}}, context))
 
 
 class OfficialWorkflow(unittest.TestCase):
@@ -214,12 +221,10 @@ class OfficialWorkflow(unittest.TestCase):
         self.assertNotIn('client_payload', signal)
         self.assertNotIn('secrets.', signal)
 
-        publisher = WORKFLOW.with_name('keirin-public-site-results.yml').read_text(encoding='utf-8')
+        publisher, publisher_jobs = jobs(WORKFLOW.with_name('keirin-public-site-results.yml'))
         self.assertIn(f'  repository_dispatch:\n    types: [{event}]', publisher)
         self.assertIn('  schedule:', publisher)
-        publish = publisher.split('  publish-public-site-results:\n', 1)[1]
-        guard = publish.split('    if: >-\n', 1)[1].split('    concurrency:', 1)[0]
-        guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+        publish = publisher_jobs['publish-public-site-results']
         for overrides, expected in (
             ({}, True),
             ({'actor_id': '1'}, False),
@@ -234,9 +239,57 @@ class OfficialWorkflow(unittest.TestCase):
                           ref='refs/heads/main', event_name='repository_dispatch', actor_id='41898282')
             github.update(overrides)
             with self.subTest(overrides=overrides):
-                self.assertEqual(bool(eval(guard, {'__builtins__': {}}, {'github': NS(**github)})), expected)
-        self.assertIn('group: keirin-public-site-results-state', publish)
+                self.assertEqual(matches_guard(publish, github=NS(**github)), expected)
         self.assertNotIn('secrets.', publish)
+
+    def test_public_workflow_isolates_forecast_key_and_serializes_publication(self):
+        publisher, blocks = jobs(WORKFLOW.with_name('keirin-public-site-results.yml'))
+        self.assertEqual({name for name, block in blocks.items() if 'secrets.' in block},
+                         {'publish-protected-daily-racecards'})
+        header = publisher.split('jobs:\n', 1)[0]
+        self.assertNotIn('secrets.', header)
+        self.assertIn('\nconcurrency:\n', header)
+        self.assertIn("github.event_name == 'pull_request' && format('keirin-public-site-results-pr-{0}', "
+                      "github.event.pull_request.number) || 'keirin-public-site-results-state'", header)
+        self.assertIn('  cancel-in-progress: false', header)
+        self.assertTrue(all('    concurrency:' not in block for block in blocks.values()))
+
+        protected = blocks['publish-protected-daily-racecards']
+        self.assertIn('    needs: publish-public-site-results', protected)
+        configuration, steps = protected.split('    steps:', 1)
+        self.assertNotIn('secrets.', configuration)
+        before, publish = steps.split('      - name: Publish four-model racecards', 1)
+        self.assertNotIn('secrets.', before)
+        self.assertIn('secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM', publish)
+
+        for event, overrides, probe, expected in (
+            ('schedule', {}, 'true', True),
+            ('workflow_dispatch', {}, 'true', True),
+            ('repository_dispatch', {}, 'true', False),
+            ('pull_request', {}, 'true', False),
+            ('schedule', {}, 'false', False),
+            ('schedule', {}, '', False),
+            ('schedule', {'repository': 'fork/RACE-AI'}, 'true', False),
+            ('schedule', {'repository_id': '1'}, 'true', False),
+            ('workflow_dispatch', {'ref': 'refs/heads/feature'}, 'true', False),
+        ):
+            github = dict(repository='haji84/RACE-AI', repository_id='1416489937',
+                          ref='refs/heads/main', event_name=event, actor_id='41898282')
+            github.update(overrides)
+            collector = NS(outputs=NS(capture_required=probe))
+            with self.subTest(event=event, overrides=overrides, probe=probe):
+                self.assertEqual(matches_guard(protected, github=NS(**github), collector=collector), expected)
+
+        finalize = blocks['publish-public-site-measurements']
+        self.assertIn('    needs: [publish-public-site-results, publish-protected-daily-racecards]', finalize)
+        self.assertIn('!cancelled() && needs.publish-public-site-results.result', finalize)
+        self.assertIn("needs.publish-public-site-results.outputs.registry_ready == 'true'", finalize)
+        self.assertIn('scripts.keirin_publish_shortlist_confidence', finalize)
+        self.assertIn('--also-live-odds', protected)
+        self.assertIn('source_started: ${{ steps.racecard-publish.outputs.source_started }}', protected)
+        self.assertIn("needs.publish-public-site-results.outputs.capture_required == 'false'", finalize)
+        self.assertIn("needs.publish-protected-daily-racecards.result != 'success' &&", finalize)
+        self.assertIn("needs.publish-protected-daily-racecards.outputs.source_started != 'true'", finalize)
 
     def test_public_dispatch_can_trigger_private_readback_only_from_the_actions_bot(self):
         readback = WORKFLOW.with_name('keirin-joint-original-readback.yml').read_text(encoding='utf-8')

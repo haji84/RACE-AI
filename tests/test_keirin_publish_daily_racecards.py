@@ -48,6 +48,52 @@ class DailyRacecardTest(unittest.TestCase):
             self.repo, DAY, raw, registry_packet, json.dumps(previous).encode() if previous else None, self.root,
             self.store, self.public_results, self.producer, self.root / 'weights', fetch=fetch or Mock(), now=self.now)
 
+    def test_canonical_runtime_separates_public_probe_and_protected_capture(self):
+        public_job = 'publish-public-site-results'
+        private_job = 'publish-protected-daily-racecards'
+        odds_job = 'publish-public-site-measurements'
+        for operation, job, event, actor, overrides, expected in (
+            ('probe', public_job, 'schedule', '1', {}, True),
+            ('probe', public_job, 'workflow_dispatch', '1', {}, True),
+            ('probe', public_job, 'repository_dispatch', '41898282', {}, True),
+            ('probe', public_job, 'repository_dispatch', '1', {}, False),
+            ('probe', public_job, 'pull_request', '1', {}, False),
+            ('probe', private_job, 'schedule', '1', {}, False),
+            ('capture', private_job, 'schedule', '1', {}, True),
+            ('capture', private_job, 'workflow_dispatch', '1', {}, True),
+            ('capture', private_job, 'repository_dispatch', '41898282', {}, False),
+            ('capture', private_job, 'pull_request', '1', {}, False),
+            ('capture', public_job, 'schedule', '1', {}, False),
+            ('capture', private_job, 'schedule', '1', {'GITHUB_REPOSITORY_ID': '1'}, False),
+            ('capture', private_job, 'schedule', '1', {'GITHUB_REPOSITORY': 'fork/RACE-AI'}, False),
+            ('capture', private_job, 'schedule', '1', {'GITHUB_REF': 'refs/heads/feature'}, False),
+            ('capture', private_job, 'schedule', '1', {'GITHUB_WORKFLOW_REF': 'other'}, False),
+            ('capture', private_job, 'schedule', '1', {'GITHUB_WORKSPACE': '/other'}, False),
+            ('odds', odds_job, 'schedule', '1', {}, True),
+            ('odds', odds_job, 'workflow_dispatch', '1', {}, True),
+            ('odds', odds_job, 'repository_dispatch', '41898282', {}, True),
+            ('odds', odds_job, 'repository_dispatch', '1', {}, False),
+            ('odds', odds_job, 'pull_request', '1', {}, False),
+            ('odds', public_job, 'schedule', '1', {}, False),
+            ('odds', private_job, 'schedule', '1', {}, False),
+            ('capture', odds_job, 'schedule', '1', {}, False),
+            ('unexpected', odds_job, 'schedule', '1', {}, False),
+        ):
+            env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': daily.REPO, 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': f'{daily.REPO}/{daily.WORKFLOW}@refs/heads/main',
+                   'GITHUB_JOB': job, 'GITHUB_WORKSPACE': str(self.repo), 'GITHUB_SHA': 'commit',
+                   'GITHUB_EVENT_NAME': event, 'GITHUB_ACTOR_ID': actor}
+            env.update(overrides)
+            self.store.run.return_value = b'commit\n'
+            with self.subTest(operation=operation, job=job, event=event, actor=actor, overrides=overrides):
+                if expected:
+                    daily.gh_runtime(env, self.repo, self.store, operation=operation)
+                    with self.assertRaisesRegex(ValueError, 'DAILY_RACECARD_CHECKOUT'):
+                        daily.gh_runtime({**env, 'GITHUB_SHA': 'other-commit'}, self.repo, self.store, operation=operation)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'DAILY_RACECARD_CANONICAL_RUNTIME'):
+                        daily.gh_runtime(env, self.repo, self.store, operation=operation)
+
     def test_current_keeps_prior_coverage_and_does_not_read_provider(self):
         fetch = Mock()
         result = self.capture(registry(RACE1, RACE2), previous={'day': DAY, 'races': [row(RACE1), row(RACE2, line=False)]},
