@@ -111,3 +111,17 @@
 #588は公開結果・オッズ・信頼度と鍵付き出走表予想を別ジョブへ分離し、保護されたmain `c84ff43ec53ce3074f4e3d15f4b72fa251f9a16a` に統合した。公開結果通知の実行から鍵付き予想を起動しないよう、ワークフローと予想CLIの両方で検査する。#587のオッズ更新と同一取得の再利用も維持した。公式取得、公開結果の専用CI、必須unitが通過。最初の比較対象1枠の公式結果は既存監視 `46558080995` で確認する。 [修正](https://github.com/haji84/RACE-AI/pull/588) · [公式取得の契約試験](https://github.com/haji84/RACE-AI/actions/runs/46557738725) · [第1枠の公式結果監視](https://github.com/haji84/RACE-AI/actions/runs/46558080995)
 
 mainへの反映後の `46558105993` は公式取得前のテストを通過した。push専用の旧経路準備確認は従来の有効化フラグが未設定のため保留し、所有者鍵のピンと保存枝の読込みは成功した。現行の許可済み公式経路の確認はmain固定 `46558458660`、追加3件のCodex長期保全は `46558293007` で実行する。 [mainの契約試験](https://github.com/haji84/RACE-AI/actions/runs/46558105993/job/142338200854) · [旧経路の準備確認](https://github.com/haji84/RACE-AI/actions/runs/46558105993/job/142338972963) · [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46558458660) · [Codex追加保全](https://github.com/haji84/RACE-AI/actions/runs/46558293007)
+
+### 11:12の公開結果と公式取得の復旧確認
+
+main `c84ff43e` の公式取得 `46558458660` は、公式台帳59件のうち新規3枠を193要求で取得・暗号保存し、別ランナーで読み戻した。提供元拒否0。修正後の公開実行 `46559186006` は鍵なしの結果ジョブとオッズ・信頼度ジョブが成功。公開予想83件は既に揃い、鍵付き予想ジョブは不要だった。三連単・二車単の更新対象は各68件。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46558458660) · [公開実行](https://github.com/haji84/RACE-AI/actions/runs/46559186006) · [復旧の確認記録](official-source-recovery-1115.json)
+
+06:21固定版の11:12再採点は、公開2媒体が一致した15件で三連単1点2/15、4点7/15、二車単1点4/15、可変の三連単6/15（49点）、未照合68件。 [実行](https://github.com/haji84/RACE-AI/actions/runs/46559552005) · [集計](dt-r1-note-score-1112.json)
+
+11:02が公式締切の最初の2モデル共通枠は、公開2媒体の結果が一致した。保護公式監視 `46558080995` では公式結果ページへの応答はHTTP 200だったが、映像URLの公表識別子を検査する段階で保留し、公式結果原本は未保存。受領集計からURLが空欄か形式違いかは確定できない。同じ日・場・R・締切・登録番号を確認し、公式カレンダーの場表示を利用できる場合の照合を検証する。 [公式監視](https://github.com/haji84/RACE-AI/actions/runs/46558080995) · [安全な保留集計](first-common-official-result-hold-1116.json)
+
+### 同じ公式資料の追加3枠と予想への学習成果の反映
+
+11:19のCodex保全で、DT-R1と独立Codexの両方を締切15分前までに保全した公式共通枠は計7件になった。追加3件は公式索引・出典コミット・レース枠・締切が一致し、モデルSHAは別々。3モデルの公式対戦は未採点。追加取得した公式出走資料から、11:23に次のDT-R1予想 46560721763 を開始した。新着の最早締切は12:41 JST。 [追加保全](https://github.com/haji84/RACE-AI/actions/runs/46558293007) · [2モデル照合](dt-r1-codex-common-future-1119.json) · [次回生成](https://github.com/haji84/RACE-AI/actions/runs/46560721763)
+
+朝6:21の83件には学習済みの凍結DT-R1（モデルSHA 5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c）を使った。生成時の公開出走表経路と暗号原本の検証条件は、ともに公式過去走を0件と記録する。別の公式資料経路では初回4予想に公式過去走を延べ2レース分使用し、追加3予想の履歴使用は0件だった。映像や新規の比較候補は朝の83件の予想に含まれない。履歴の有効性は同じ資料・採点対象の履歴なし条件と照合する。 [凍結版の実学習](https://github.com/haji84/RACE-AI/actions/runs/46049489264) · [朝の入力処理](https://github.com/haji84/RACE-AI/blob/719cd3f4689f34a5efd1a9b8eccd029a0f7b2913/research/chatgpt_dt_r1/public_card_replay.py#L148-L172) · [初回公式集計](dt-r1-future-shadow-1004.json) · [追加公式集計](dt-r1-future-shadow-1046.json)

@@ -1,0 +1,23 @@
+{
+  "schema": "DT_R1_FIRST_COMMON_OFFICIAL_RESULT_HOLD_V1",
+  "day_jst": "2026-12-01",
+  "first_common_official_cutoff_jst": "2026-12-01T11:02:00+09:00",
+  "official_result_observer_run": "46558080995",
+  "safe_receipt_sha256": "7bc6bf4b811dd33c5800daf78a24f494a9b460e76b672a6d65c72beab7800005",
+  "requested_slot_count": 1,
+  "ticks": 7,
+  "provider_requests": 89,
+  "provider_denied": false,
+  "source_unavailable": false,
+  "provider_final_result_http_statuses": [
+    200
+  ],
+  "official_result_publications": 0,
+  "hold": {
+    "code": "OFFICIAL_FORM_FINAL_PUBLISHED_IDENTIFIERS_DISAGREE",
+    "stage": "OFFICIAL_FINAL_RESULT"
+  },
+  "public_result_snapshot_commit": "fa75f11b6cca1ddf23bc3d5f61199052833998bf",
+  "first_common_result_matched_by_two_public_sources": true,
+  "official_result_scored": false
+}
