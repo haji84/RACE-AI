@@ -78,6 +78,7 @@ class FakeAPI:
         self.queue = {}
         self.calls, self.downloads, self.posts = [], [], []
         self.head = CODE
+        self.canonical = {}
         self.limit = None
 
     def gh(self, args):
@@ -90,6 +91,11 @@ class FakeAPI:
             data = dict(name='main', protected=True, commit={'sha': self.head})
         elif path.path == WORKFLOW:
             data = dict(id=71, path=PATH, state='active', name='KEIRIN result updates')
+        elif path.path.startswith(f'{ROOT}/actions/runs/'):
+            run_id = int(path.path.rsplit('/', 1)[-1])
+            history, = [row for row in self.runs if row['id'] == run_id]
+            answers = self.canonical.get(run_id, [])
+            data = answers.pop(0) if answers else history
         elif path.path == WORKFLOW + '/runs':
             filters = parse_qs(path.query)
             if 'status' in filters:
@@ -159,9 +165,9 @@ class FakeAPI:
 
 
 class ActionContinuationTests(unittest.TestCase):
-    def tick(self, api, *, environ=ENV, event=None, checkout=CODE):
+    def tick(self, api, *, environ=ENV, event=None, checkout=CODE, **options):
         return followup.continue_once(api.gh, api, environ=environ, checkout_sha=checkout,
-                                      trigger_payload=event, now=NOW)
+                                      trigger_payload=event, now=NOW, **options)
 
     def assert_dispatch(self, api, mode, source, reader_id=None):
         fields = ['-f', 'ref=main', '-f', f'inputs[mode]={mode}',
@@ -321,3 +327,59 @@ class ActionContinuationTests(unittest.TestCase):
         api = ExtraMemberAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
         self.assertEqual(self.tick(api)['state'], 'HOLD_SEALED_RECEIPT_UNVERIFIED')
         self.assertFalse(api.posts)
+
+    def repo_event(self, *, run_id='42', action='keirin-sealed-readback-finished'):
+        return dict(action=action, client_payload={'run_id': run_id})
+
+    def repo_tick(self, api, *, event=None, waits=None):
+        if event is None:
+            event = self.repo_event()
+        delays = [] if waits is None else waits
+        return self.tick(api, environ=dict(ENV, GITHUB_EVENT_NAME='repository_dispatch'),
+                         event=event, wait=delays.append)
+
+    def _wake_reader(self, **overrides):
+        source = producer(41)
+        old = 'b' * 40
+        read = run(42, 'dt-r1-readback 41 -', created_at=DONE, head_sha=old, **overrides)
+        # Another producer is eligible and must not be selected for this event.
+        other = run(77, 'dt-r1-shadow - -')
+        api = FakeAPI([read, run(41, 'dt-r1-shadow - -'), other], {41: source, 77: producer(77)})
+        api.reports[42] = dict(reader(42, source), reader_code_commit=old, producer_job_id=141,
+                               producer_receipt_artifact_id=1041,
+                               producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
+        return api, read
+
+    def test_repo_dispatch_waits_for_canonical_reader_then_retains_only_that_original(self):
+        api, read = self._wake_reader()
+        api.canonical[42] = [dict(read, status='in_progress', conclusion=None)]
+        waits = []
+        result = self.repo_tick(api, waits=waits)
+        self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+        self.assertEqual(len(waits), 1)
+        self.assert_dispatch(api, 'dt-r1-retain', 41, 42)
+        self.assertNotIn('/actions/artifacts/1077/zip', api.downloads)
+
+    def test_repo_dispatch_rejects_invalid_action_id_mode_and_failure_without_other_dispatch(self):
+        for event in (self.repo_event(action='other'), self.repo_event(run_id='42/../77'),
+                      self.repo_event(run_id=42), self.repo_event(run_id='77')):
+            with self.subTest(event=event):
+                api, _ = self._wake_reader()
+                self.assertTrue(self.repo_tick(api, event=event)['state'].startswith('HOLD_'))
+                self.assertEqual((api.posts, api.downloads), ([], []))
+        api, _ = self._wake_reader(conclusion='failure')
+        self.assertTrue(self.repo_tick(api)['state'].startswith('HOLD_'))
+        self.assertEqual((api.posts, api.downloads), ([], []))
+
+    def test_repo_dispatch_pending_is_bounded_and_already_retain_is_never_repeated(self):
+        api, read = self._wake_reader()
+        api.canonical[42] = [dict(read, status='in_progress', conclusion=None)] * 10
+        waits = []
+        self.assertEqual(self.repo_tick(api, waits=waits)['state'], 'HOLD_SIGNALED_READER_PENDING')
+        self.assertGreater(len(waits), 0)
+        self.assertLessEqual(sum(waits), 15)
+        self.assertEqual((api.posts, api.downloads), ([], []))
+        api, _ = self._wake_reader()
+        api.runs.append(run(43, 'dt-r1-retain 41 42', conclusion='failure'))
+        self.assertEqual(self.repo_tick(api)['state'], 'NO_ELIGIBLE_SEALED_FOLLOWUP')
+        self.assertEqual((api.posts, api.downloads), ([], []))

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from time import sleep
 from urllib.parse import urlencode
 from zipfile import BadZipFile, ZipFile
 
@@ -27,6 +28,9 @@ WORKFLOW_PATH = f'.github/workflows/{WORKFLOW}'
 WORKFLOW_API = f'{REPO_API}/actions/workflows/{WORKFLOW}'
 WORKFLOW_REF = f'{REPO}/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main'
 WORKFLOW_NAME = 'KEIRIN result updates'
+READER_EVENT = 'keirin-sealed-readback-finished'
+READER_POLLS = 5
+READER_POLL_SECONDS = 3
 LOOKBACK = timedelta(hours=3)
 T15 = timedelta(seconds=POLICY.minimum_margin_seconds)
 MAX_MANIFEST_BYTES = 2_000_000
@@ -62,7 +66,7 @@ def _trusted_runtime(environ, checkout_sha):
             and environ.get('GITHUB_REPOSITORY_ID') == str(REPO_ID)
             and environ.get('GITHUB_REF') == 'refs/heads/main'
             and environ.get('GITHUB_WORKFLOW_REF') == WORKFLOW_REF
-            and environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_run')
+            and environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_run', 'repository_dispatch')
             and sha(checkout_sha) and environ.get('GITHUB_SHA') == checkout_sha, 'HOLD_UNTRUSTED_ACTIONS_RUNTIME')
 
 
@@ -116,6 +120,35 @@ def _queue_clear(gh, workflow_id):
 def _ready(run):
     return (run['status'] == 'completed' and run.get('conclusion') == 'success'
             and type(run.get('run_attempt')) is int and run['run_attempt'] == 1)
+
+
+def _canonical_reader(gh, workflow_id, run_id, now):
+    run = metadata(gh, f'{REPO_API}/actions/runs/{run_id}')
+    reason = 'HOLD_UNTRUSTED_SIGNALED_READER'
+    require(_run_identity(run, workflow_id) and run['id'] == int(run_id)
+            and run.get('event') == 'workflow_dispatch' and type(run.get('run_attempt')) is int
+            and run['run_attempt'] == 1, reason)
+    label = _label(run)
+    require(label is not None and label[0] in READERS
+            and utc(run.get('created_at'), now, reason) >= now - LOOKBACK, reason)
+    return run, label
+
+
+def _wait_for_reader(gh, workflow_id, trigger, now, wait):
+    # The sender uploads its receipt first, then GitHub marks the whole run complete.
+    payload = trigger.get('client_payload') if isinstance(trigger, dict) else None
+    require(isinstance(payload, dict) and set(payload) == {'run_id'}
+            and trigger.get('action') == READER_EVENT and isinstance(payload['run_id'], str)
+            and re.fullmatch(RUN_ID, payload['run_id']) is not None, 'HOLD_UNTRUSTED_READER_WAKE')
+    for attempt in range(READER_POLLS):
+        reader, label = _canonical_reader(gh, workflow_id, payload['run_id'], now)
+        if reader.get('status') == 'completed':
+            require(_ready(reader), 'HOLD_SIGNALED_READER_FAILED')
+            return reader, label
+        require(reader.get('status') in (*QUEUED, 'in_progress'), 'HOLD_UNTRUSTED_SIGNALED_READER')
+        if attempt + 1 < READER_POLLS:
+            wait(READER_POLL_SECONDS)
+    raise Hold('HOLD_SIGNALED_READER_PENDING')
 
 
 def _candidates(runs, dispatched, now, triggered_run_id):
@@ -242,7 +275,7 @@ def _check_receipts(client, producer_run, producer_label, reader, now):
                 for row in observed['records']), 'HOLD_READER_T15_CLOSED')
 
 
-def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
+def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wait=sleep):
     """Dispatch one allowlisted continuation, or return a fixed receipt status."""
     try:
         _trusted_runtime(environ, checkout_sha)
@@ -253,7 +286,11 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
                 and workflow.get('name') == WORKFLOW_NAME and workflow.get('state') == 'active',
                 'HOLD_RESULT_WORKFLOW_UNVERIFIED')
         triggered_run_id = None
-        if environ['GITHUB_EVENT_NAME'] == 'workflow_run':
+        signaled = None
+        if environ['GITHUB_EVENT_NAME'] == 'repository_dispatch':
+            signaled = _wait_for_reader(gh, workflow_id, trigger_payload, now, wait)
+            triggered_run_id = str(signaled[0]['id'])
+        elif environ['GITHUB_EVENT_NAME'] == 'workflow_run':
             trigger = trigger_payload.get('workflow_run') if isinstance(trigger_payload, dict) else None
             require(_run_identity(trigger, workflow_id) and trigger.get('event') == 'workflow_dispatch'
                     and _label(trigger) is not None
@@ -261,9 +298,17 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
                     and trigger.get('conclusion') == 'success', 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
             triggered_run_id = str(trigger['id'])
         runs, dispatched = _history(gh, workflow_id, now)
+        if signaled is not None:
+            listed, label = runs.get(triggered_run_id, ({}, None))
+            require(label == signaled[1] and listed.get('head_sha') == signaled[0]['head_sha'],
+                    'HOLD_SIGNALED_READER_HISTORY_UNVERIFIED')
+            # The single-run response may already be final while the list is still stale.
+            runs[triggered_run_id] = signaled
         reason = 'NO_ELIGIBLE_SEALED_FOLLOWUP'
-        candidates = islice(_candidates(runs, dispatched, now, triggered_run_id), MAX_CANDIDATES)
-        for number, (target, producer, label, reader) in enumerate(candidates):
+        candidates = _candidates(runs, dispatched, now, triggered_run_id)
+        if signaled is not None:
+            candidates = (row for row in candidates if row[3] is not None and str(row[3]['id']) == triggered_run_id)
+        for number, (target, producer, label, reader) in enumerate(islice(candidates, MAX_CANDIDATES)):
             if number == 0:
                 _queue_clear(gh, workflow_id)
             try:
@@ -278,8 +323,13 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
             require((target, producer_id) not in latest, 'HOLD_FOLLOWUP_ALREADY_DISPATCHED')
             for source in (producer,) if reader is None else (producer, reader):
                 current, current_label = latest_runs.get(str(source['id']), ({}, None))
-                require(current_label == _label(source) and current.get('head_sha') == source['head_sha']
-                        and _ready(current), 'HOLD_SEALED_SOURCE_RUN_CHANGED')
+                require(current_label == _label(source) and current.get('head_sha') == source['head_sha'],
+                        'HOLD_SEALED_SOURCE_RUN_CHANGED')
+                if signaled is not None and source is reader:
+                    current, current_label = _canonical_reader(gh, workflow_id, triggered_run_id, now)
+                    require(current_label == _label(source) and current['head_sha'] == source['head_sha'],
+                            'HOLD_SEALED_SOURCE_RUN_CHANGED')
+                require(_ready(current), 'HOLD_SEALED_SOURCE_RUN_CHANGED')
             _queue_clear(gh, workflow_id)
             require(main_head(gh) == checkout_sha, 'HOLD_MAIN_HEAD_CHANGED')
             fields = ['-f', 'ref=main', '-f', f'inputs[mode]={target}',
@@ -305,7 +355,7 @@ def main():
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                   text=True, check=True, timeout=5).stdout.strip()
         trigger = None
-        if os.environ['GITHUB_EVENT_NAME'] == 'workflow_run':
+        if os.environ['GITHUB_EVENT_NAME'] in ('workflow_run', 'repository_dispatch'):
             with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
                 trigger = decode(stream.read(2_000_001), 2_000_000, 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
         result = continue_once(call_gh, GitHubEvidenceClient(token=token), environ=os.environ,

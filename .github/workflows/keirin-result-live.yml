@@ -987,6 +987,7 @@ jobs:
           fi
           exit "$status"
       - name: Retain only bounded safe result observer receipts
+        id: observer-receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -1073,6 +1074,21 @@ jobs:
           if [ -d "$root" ] && [[ "$root" == "$RUNNER_TEMP"/keirin-result-live-* ]]; then
             rm -rf -- "$root"
           fi
+
+      - name: Notify the sealed readback handoff
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' &&
+          (inputs.mode == 'dt-r1-readback' || inputs.mode == 'codex-readback' ||
+           inputs.mode == 'dt-r1-order-readback') &&
+          steps.observer-receipt.outputs.artifact-id != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
+            -f event_type=keirin-sealed-readback-finished -f "client_payload[run_id]=$GITHUB_RUN_ID"
 
   publish-rider-dossiers:
     # A stopped observer may still have verified saved results available.
