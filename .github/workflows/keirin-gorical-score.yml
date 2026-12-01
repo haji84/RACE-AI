@@ -120,6 +120,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      pages_refresh: ${{ steps.score.outputs.pages_refresh }}
     env:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -134,6 +136,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Score exact GORICAL originals against the retained official result revision
+        id: score
         env:
           GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -141,6 +144,51 @@ jobs:
         run: |
           set -euo pipefail
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pages-refresh:
+    needs: official-score
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run') &&
+      needs.official-score.result == 'success' && needs.official-score.outputs.pages_refresh != ''
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
+      - name: Refresh the private Pages preview from the exact scored revision
+        env:
+          GORICAL_SCORE_PREVIEW: ${{ needs.official-score.outputs.pages_refresh }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          status=0
+          output="$(python -m scripts.keirin_gorical_pages_preview --score-refresh)" || status=$?
+          if [ "$status" -ne 0 ]; then
+            printf '%s\n' "$output"
+            exit "$status"
+          fi
+          jq -ce 'select(.schema == "GORICAL_SCORE_PAGES_REFRESH_V1" and .published == false)' <<< "$output"
+          {
+            printf '## GORICAL Pages result preview\n\n~~~json\n'
+            jq '.' <<< "$output"
+            printf '~~~\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   comparison-period:
     needs: signal

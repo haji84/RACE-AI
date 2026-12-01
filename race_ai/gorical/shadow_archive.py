@@ -240,23 +240,77 @@ def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False):
             yield row, first[0], proof
 
 
-def append_score_revision(repo, day, report, *, official_index_commit, code_commit, synthetic_local=False):
+def _score_paths(day, revision):
+    archive.need(type(revision) is str and archive.SHA.fullmatch(revision), 'GORICAL_SCORE_EVIDENCE_REQUIRED')
+    stem = f'{PREFIX}/scores/{checked_day(day).isoformat()}/{revision}'
+    return stem + '.json', stem + '.receipt.json'
+
+
+def _check_preview_refresh(refresh):
+    archive.need(type(refresh) is dict and refresh.keys() == {'run_id', 'observed_at'}
+                 and type(refresh['run_id']) is str and archive.RUN.fullmatch(refresh['run_id'])
+                 and clock(refresh['observed_at']).isoformat() == refresh['observed_at'],
+                 'GORICAL_SCORE_PREVIEW_REFRESH_INVALID')
+
+
+def _preview_eligible(report):
+    counts, coverage = report.get('counts', {}), report.get('coverage', {})
+    if type(counts) is not dict or type(coverage) is not dict:
+        return False
+    scored = counts.get('scored')
+    if type(scored) is not int or scored < 0:
+        return False
+    # Settlement emits this reason only after authenticating and selecting a
+    # result revision. Such a correction can retract the last strict result.
+    return scored > 0 or all(type(count) is int and count > 0 for count in (
+        counts.get('verified_originals'), counts.get('result_revisions_in_index'),
+        coverage.get('normal_official_result_unavailable'),
+    ))
+
+
+def score_preview_source(repo, pin, day, revision, *, code_commit, run_id):
+    """Read the exact new score revision and its run-bound preview metadata."""
+    path, receipt_path = _score_paths(day, revision)
+    body = archive.read_blob_bytes(repo, pin, path, max_bytes=32_768)
+    raw_receipt = archive.read_blob_bytes(repo, pin, receipt_path, max_bytes=4096)
+    archive.need(body is not None and raw_receipt is not None, 'GORICAL_SCORE_PREVIEW_PAIR_REQUIRED')
+    receipt, report = json.loads(raw_receipt), json.loads(body)
+    archive.need(type(receipt) is dict and receipt.keys() == {'schema', 'evaluation_sha256', 'report_sha256',
+                 'official_index_commit', 'scoring_code_commit', 'preview_refresh'}
+                 and receipt['schema'] == 'GORICAL_SCORE_PROVENANCE_V1'
+                 and receipt['evaluation_sha256'] == revision and receipt['report_sha256'] == sha256(body).hexdigest()
+                 and receipt['scoring_code_commit'] == code_commit and archive.COMMIT.fullmatch(code_commit)
+                 and type(report) is dict and report['day_jst'] == day and report['evaluation_sha256'] == revision
+                 and report['schema'] == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1' and _preview_eligible(report),
+                 'GORICAL_SCORE_PREVIEW_BINDING')
+    refresh, official_pin = receipt['preview_refresh'], receipt['official_index_commit']
+    _check_preview_refresh(refresh)
+    archive.need(refresh['run_id'] == run_id and type(official_pin) is str and archive.COMMIT.fullmatch(official_pin),
+                 'GORICAL_SCORE_PREVIEW_RUN_OR_INDEX')
+    status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', official_pin, pin, okay=True)
+    archive.need(status == 0, 'GORICAL_SCORE_PREVIEW_INDEX_ANCESTRY')
+    return dict(official_index_commit=official_pin, observed_at=refresh['observed_at'], scored=report['counts']['scored'])
+
+
+def append_score_revision(repo, day, report, *, official_index_commit, code_commit, refresh=None, synthetic_local=False):
     """Append an aggregate official result revision once under its evidence digest."""
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     day = checked_day(day).isoformat()
     archive.need(report['day_jst'] == day and report['schema'] == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1',
                  'GORICAL_SCORE_REPORT_REQUIRED')
     revision = report['evaluation_sha256']
-    archive.need(type(revision) is str and archive.SHA.fullmatch(revision), 'GORICAL_SCORE_EVIDENCE_REQUIRED')
+    path, receipt_path = _score_paths(day, revision)
     archive.need(all(type(value) is str and archive.COMMIT.fullmatch(value)
                      for value in (official_index_commit, code_commit)), 'GORICAL_SCORE_PROVENANCE_REQUIRED')
     content = (json.dumps(report, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
     archive.need(len(content) <= 32_768, 'GORICAL_SCORE_REPORT_TOO_LARGE')
-    stem = f'{PREFIX}/scores/{day}/{revision}'
-    path, receipt_path = stem + '.json', stem + '.receipt.json'
     receipt = dict(schema='GORICAL_SCORE_PROVENANCE_V1', official_index_commit=official_index_commit,
                    scoring_code_commit=code_commit, evaluation_sha256=revision,
                    report_sha256=sha256(content).hexdigest())
+    if refresh is not None:
+        _check_preview_refresh(refresh)
+        archive.need(_preview_eligible(report), 'GORICAL_SCORE_PREVIEW_RESULT_REQUIRED')
+        receipt['preview_refresh'] = refresh
     receipt_bytes = (json.dumps(receipt, sort_keys=True, separators=(',', ':')) + '\n').encode()
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
@@ -268,9 +322,17 @@ def append_score_revision(repo, day, report, *, official_index_commit, code_comm
             archive.need(before == content and previous.get('evaluation_sha256') == revision and
                          previous.get('report_sha256') == receipt['report_sha256'],
                          'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
-            return dict(written=False, revision=head)
+            result = dict(written=False, revision=head)
+            if refresh is not None:
+                retained = previous.get('preview_refresh', {})
+                result['preview'] = (type(retained) is dict and retained.get('run_id') == refresh['run_id']
+                                     and previous.get('scoring_code_commit') == code_commit)
+            return result
         status, after = archive._push_archive_files(
             repo, head, {path: content, receipt_path: receipt_bytes}, 'archive(keirin): GORICAL official score revision')
         if status == 0:
-            return dict(written=True, revision=after)
+            result = dict(written=True, revision=after)
+            if refresh is not None:
+                result['preview'] = True
+            return result
     raise archive.GitCipherArchiveError('GORICAL_SCORE_CONCURRENT_WRITE_EXHAUSTED')

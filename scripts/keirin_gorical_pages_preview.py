@@ -25,6 +25,8 @@ RUNTIME = {
     'GITHUB_REF': 'refs/heads/main', 'GITHUB_REF_PROTECTED': 'true', 'GITHUB_JOB': 'preview',
     'GITHUB_WORKFLOW_REF': f'{REPOSITORY}/{WORKFLOW}@refs/heads/main',
 }
+SCORE_RUNTIME = dict(RUNTIME, GITHUB_JOB='pages-refresh',
+                     GITHUB_WORKFLOW_REF=f'{REPOSITORY}/.github/workflows/keirin-gorical-score.yml@refs/heads/main')
 
 
 def _local_time(value):
@@ -235,23 +237,86 @@ def _notification_day(repo, pin, run_id, code_sha):
     return checked_day(packet['day_jst']).isoformat()
 
 
+def _read_pin(repo, pin, current):
+    from race_ai.keirin_nationwide_cipher_history import _cmd
+
+    if (type(pin) is not str or not re.fullmatch(r'[a-f0-9]{40}', pin)
+            or _cmd(repo, 'merge-base', '--is-ancestor', pin, current, okay=True)[0]):
+        raise ValueError('GORICAL_PAGES_OFFICIAL_PIN_INVALID')
+    return pin
+
+
+def _render_report(repo, day, pin, secret, at, code_sha):
+    from race_ai.gorical.publication import build_preview_packet
+
+    odds_pin, book = _odds_snapshot(repo, day)
+    if at is None:
+        at = datetime.now(timezone.utc)
+    packet = build_preview_packet(repo, day, pin, secret, at=at)
+    runner_temp = Path(os.environ['RUNNER_TEMP']).resolve()
+    if runner_temp.is_relative_to(repo):
+        raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
+    with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
+        report = stage_preview(repo, Path(folder), packet, book)
+    return dict(report, schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
+                archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
+                official_originals=packet['official_originals'], holds=packet['holds'])
+
+
+def _score_refresh(repo, current, secret, code_sha):
+    from race_ai.gorical.shadow_archive import score_preview_source
+
+    raw = os.environ['GORICAL_SCORE_PREVIEW']
+    run_id = os.environ['GITHUB_RUN_ID']
+    if len(raw) > 2048 or not re.fullmatch(r'[1-9][0-9]{0,16}', run_id):
+        raise ValueError('GORICAL_PAGES_SCORE_OUTPUT_INVALID')
+    rows = json.loads(raw)
+    if type(rows) is not list or not 1 <= len(rows) <= 2 or any(
+        type(row) is not dict or row.keys() != {'day', 'evaluation_sha256', 'score_commit'} for row in rows
+    ):
+        raise ValueError('GORICAL_PAGES_SCORE_OUTPUT_INVALID')
+    reports, seen = [], set()
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        day = checked_day(row['day']).isoformat()
+        if day in seen:
+            raise ValueError('GORICAL_PAGES_SCORE_DUPLICATE_DAY')
+        seen.add(day)
+        score_pin = _read_pin(repo, row['score_commit'], current)
+        revision = row['evaluation_sha256']
+        source = score_preview_source(repo, score_pin, day, revision, code_commit=code_sha, run_id=run_id)
+        observed = clock(source['observed_at'])
+        if observed > now:
+            raise ValueError('GORICAL_PAGES_SCORE_CLOCK_INVALID')
+        report = _render_report(repo, day, source['official_index_commit'], secret, observed, code_sha)
+        if report['rendered_results'] != source['scored']:
+            raise ValueError('GORICAL_PAGES_SCORE_RESULT_COUNT_MISMATCH')
+        reports.append(dict(report, score_archive_commit=score_pin, evaluation_sha256=revision))
+    return dict(schema='GORICAL_SCORE_PAGES_REFRESH_V1', published=False, previews=reports)
+
+
 def main(argv=None):
     from race_ai.keirin_nationwide_cipher_history import _cmd
     from race_ai.keirin_official_nationwide_records import fetch_partial_head
-    from race_ai.gorical.publication import build_preview_packet
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--day')
     parser.add_argument('--index-commit')
     parser.add_argument('--upstream-run')
     parser.add_argument('--upstream-sha')
+    parser.add_argument('--score-refresh', action='store_true')
     args = parser.parse_args(argv)
     try:
-        if any(os.getenv(key) != value for key, value in RUNTIME.items()):
+        runtime = SCORE_RUNTIME if args.score_refresh else RUNTIME
+        if any(os.getenv(key) != value for key, value in runtime.items()):
             raise ValueError('GORICAL_PAGES_PROTECTED_RUNTIME_REQUIRED')
         event = os.getenv('GITHUB_EVENT_NAME')
-        if event not in ('workflow_run', 'workflow_dispatch'):
+        allowed_events = (('workflow_run', 'repository_dispatch') if args.score_refresh
+                          else ('workflow_run', 'workflow_dispatch'))
+        if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
+        if args.score_refresh and any((args.day, args.index_commit, args.upstream_run, args.upstream_sha)):
+            raise ValueError('GORICAL_PAGES_SCORE_INPUT_MISMATCH')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         code_sha = os.environ['GITHUB_SHA']
         if not re.fullmatch('[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', 'HEAD')[1] != code_sha:
@@ -260,9 +325,10 @@ def main(argv=None):
         if not secret:
             raise ValueError('GORICAL_PAGES_OFFICIAL_KEY_REQUIRED')
         current = fetch_partial_head(repo, with_ancestry=True)
-        pin = args.index_commit or current
-        if not re.fullmatch(r'[a-f0-9]{40}', pin) or _cmd(repo, 'merge-base', '--is-ancestor', pin, current, okay=True)[0]:
-            raise ValueError('GORICAL_PAGES_OFFICIAL_PIN_INVALID')
+        if args.score_refresh:
+            print(json.dumps(_score_refresh(repo, current, secret, code_sha), sort_keys=True, allow_nan=False))
+            return 0
+        pin = _read_pin(repo, args.index_commit or current, current)
         if event == 'workflow_run':
             if args.day or args.index_commit or not args.upstream_run or not args.upstream_sha:
                 raise ValueError('GORICAL_PAGES_NOTIFICATION_INPUT_MISMATCH')
@@ -272,17 +338,7 @@ def main(argv=None):
                 raise ValueError('GORICAL_PAGES_MANUAL_INPUT_MISMATCH')
             day = args.day or datetime.now(JST).date().isoformat()
         day = checked_day(day).isoformat()
-        odds_pin, book = _odds_snapshot(repo, day)
-        at = datetime.now(timezone.utc)
-        packet = build_preview_packet(repo, day, pin, secret, at=at)
-        runner_temp = Path(os.environ['RUNNER_TEMP']).resolve()
-        if runner_temp.is_relative_to(repo):
-            raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
-        with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
-            report = stage_preview(repo, Path(folder), packet, book)
-        report.update(schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
-                      archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
-                      official_originals=packet['official_originals'], holds=packet['holds'])
+        report = _render_report(repo, day, pin, secret, None, code_sha)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
         print(json.dumps(dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)))

@@ -1,9 +1,13 @@
+from contextlib import redirect_stdout
 from copy import deepcopy
+from datetime import datetime, timezone
+from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from research.chatgpt_dt_r1.policy import clock
 from scripts import keirin_gorical_pages_preview as pages, keirin_publish_live_odds as odds_publisher
@@ -36,6 +40,41 @@ def odds():
 
 
 class GoricalPagesPreviewTests(unittest.TestCase):
+    def test_score_refresh_rejects_manual_or_untrusted_invocation_before_key(self):
+        for env, args in (
+            (dict(pages.SCORE_RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch'), ['--score-refresh']),
+            (dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_run'), ['--score-refresh']),
+            (dict(pages.SCORE_RUNTIME, GITHUB_EVENT_NAME='workflow_run'), ['--score-refresh', '--day', DAY]),
+        ):
+            with self.subTest(env=env, args=args), patch.dict(os.environ, dict(
+                env, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only'), clear=True), redirect_stdout(StringIO()) as out:
+                self.assertEqual(pages.main(args), 2)
+                self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
+                self.assertEqual(json.loads(out.getvalue())['state'], 'GORICAL_PAGES_PREVIEW_HELD')
+
+    def test_verified_score_refresh_reuses_the_exact_official_pin_and_observation(self):
+        score_pin, official_pin, code, revision = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 64
+        row = dict(day=DAY, score_commit=score_pin, evaluation_sha256=revision)
+        at = clock(DAY + 'T10:47:00+09:00')
+        score_source = dict(official_index_commit=official_pin, observed_at=at.isoformat(), scored=1)
+        rendered = dict(rendered_results=1, published=False)
+        with (patch.dict(os.environ, {'GORICAL_SCORE_PREVIEW': json.dumps([row]), 'GITHUB_RUN_ID': '1234'}),
+              patch.object(pages, 'datetime', Mock(now=lambda _: datetime(2026, 12, 2, 4, tzinfo=timezone.utc))),
+              patch.object(pages, '_read_pin', return_value=score_pin),
+              patch('race_ai.gorical.shadow_archive.score_preview_source', return_value=score_source) as source,
+              patch.object(pages, '_render_report', return_value=rendered) as render):
+            result = pages._score_refresh(ROOT, 'e' * 40, b'fixture-only', code)
+            self.assertEqual(result, dict(schema='GORICAL_SCORE_PAGES_REFRESH_V1', published=False, previews=[
+                dict(rendered, score_archive_commit=score_pin, evaluation_sha256=revision)]))
+            source.assert_called_once_with(ROOT, score_pin, DAY, revision, code_commit=code, run_id='1234')
+            render.assert_called_once_with(ROOT, DAY, official_pin, b'fixture-only', at, code)
+            render.return_value = dict(rendered, rendered_results=0)
+            with self.assertRaisesRegex(ValueError, 'RESULT_COUNT_MISMATCH'):
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture-only', code)
+            source.return_value = dict(score_source, scored=0)
+            corrected = pages._score_refresh(ROOT, 'e' * 40, b'fixture-only', code)
+            self.assertEqual(corrected['previews'][0]['rendered_results'], 0)
+
     def test_render_uses_known_race_and_only_the_published_candidates(self):
         html, counters = pages.render_preview(packet(), odds())
         self.assertIn('立川', html)

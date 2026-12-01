@@ -12,7 +12,7 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import run_settlement
-from race_ai.gorical.shadow_archive import append_score_revision, verify_day_records
+from race_ai.gorical.shadow_archive import _preview_eligible, append_score_revision, verify_day_records
 from research.chatgpt_dt_r1.policy import checked_day, digest
 
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
@@ -136,14 +136,25 @@ def main():
             result = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
             print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
             return 0
+        previews = []
         for day in days:
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
-            report = run_settlement(repo, day, index, private, eligible)
-            saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha)
+            scored_at = datetime.now(timezone.utc)
+            report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at)
+            refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
+                       if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' and _preview_eligible(report) else {})
+            saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha,
+                                           **refresh)
                      if _has_official_revision(report['counts']) else dict(written=False, revision=None))
+            if refresh and saved.pop('preview', False):
+                previews.append(dict(day=day, evaluation_sha256=report['evaluation_sha256'],
+                                     score_commit=saved['revision']))
             print(json.dumps(dict(report=report, origin_holds=dict(holds), saved=saved, code_sha=code_sha, official_index_commit=index),
                              sort_keys=True, allow_nan=False), flush=True)
+        if previews:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2

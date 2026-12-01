@@ -68,7 +68,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 self.assertFalse(allowed(**changes))
         self.assertIn('KEIRIN nationwide automated A and B research', text.split('permissions:', 1)[0])
         read_only, score = text.split('  official-score:\n', 1)
-        score, period = score.split('  comparison-period:\n', 1)
+        score, rest = score.split('  pages-refresh:\n', 1)
+        pages, period = rest.split('  comparison-period:\n', 1)
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
@@ -80,6 +81,13 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('persist-credentials: false', period)
         self.assertNotIn('contents: write', period)
         self.assertNotIn('GORICAL_COMPARISON_', score)
+        self.assertIn('needs: official-score', pages)
+        self.assertIn("needs.official-score.result == 'success'", pages)
+        self.assertIn("needs.official-score.outputs.pages_refresh != ''", pages)
+        self.assertNotIn('workflow_dispatch', pages)
+        self.assertNotIn('contents: write', pages)
+        self.assertNotIn('upload-artifact', pages)
+        self.assertIn('persist-credentials: false', pages)
         for event, first, last, expected in (
                 ('workflow_dispatch', '2026-12-01', '2026-12-02', (False, True)),
                 ('workflow_dispatch', '', '', (True, False)),
