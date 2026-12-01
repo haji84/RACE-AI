@@ -200,7 +200,7 @@ def _strengths(riders):
     return power
 
 
-def _ranked_A(snap, strengths):
+def _baseline_A(snap, strengths, *, max_tickets=12):
     riders = [r["car"] for r in snap["riders"]]
     group_for = {car: i for i, g in enumerate(snap["line_groups"]) for car in g}
     picks = []
@@ -212,11 +212,8 @@ def _ranked_A(snap, strengths):
              .73 * strengths[top3[1]] +
              .52 * strengths[top3[2]] + bonus)
         picks.append((s, top3))
-    return sorted(picks, key=lambda v: (-v[0], v[1]))
-
-
-def _baseline_A(snap, strengths, *, max_tickets=12):
-    return [list(ticket) for _, ticket in _ranked_A(snap, strengths)[:max_tickets]]
+    picks.sort(key=lambda v: (-v[0], v[1]))
+    return [list(ticket) for _, ticket in picks[:max_tickets]]
 
 
 def _move_line(order, line, *, to_front=True):

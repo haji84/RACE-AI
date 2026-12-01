@@ -97,9 +97,13 @@ def _upset_caps(original):
     baseline = original['baseline']
     ranked_a = baseline['A']['ranked_tickets']
     facts = original['facts']
-    top_scores = model._ranked_A(facts, model._strengths(facts['riders']))[:offers.UPSET_CAP]
-    peak = top_scores[0][0]
-    support_a = {order: 2 ** ((score - peak) / A_SUPPORT_HALF_GAP) for score, order in top_scores}
+    strength = model._strengths(facts['riders'])
+    line = {car: i for i, group in enumerate(facts['line_groups']) for car in group}
+    # Reproduce A's score for the saved orders, retaining the original generator's hash.
+    scores_a = {(first, second, third): strength[first] + .73 * strength[second] + .52 * strength[third] +
+                .055 * (line[first] == line[second]) for first, second, third in ranked_a[:offers.UPSET_CAP]}
+    peak = max(scores_a.values())
+    support_a = {order: 2 ** ((score - peak) / A_SUPPORT_HALF_GAP) for order, score in scores_a.items()}
     support_b = {}
     for scenario in baseline['B']['six_phase_scenarios']:
         order = tuple(scenario['projected_3ren_tan'])
