@@ -341,3 +341,7 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 18:51 JST、[夜間固定106の公式採点](https://github.com/haji84/RACE-AI/actions/runs/46617565758) は索引 `37bcc8153ab095e885029e86af4c9b65b26137bc` で事前原本13組を確認。完全一致0組で公式採点を保留した。通常106版の数値差10、凍結版の数値差1、履歴なし対照の市場ハッシュ差2。既存の凍結版の再試行はHaswell・AVX2・4スレッドで14/14の一致を確認したが、処理上限で3試行が残り、106版と半周版の演算設定は未確定。保全済み原本に完全一致した組だけを採点対象とする。 [固定保留集計](dt-r1-order-night-score-hold-1851.json)
 
 19:03 JST、[18:30枠の公式限定観測](https://github.com/haji84/RACE-AI/actions/runs/46620460651) が公式着順1件を追加し完了。公式暗号索引 `a38943f59ff8a885ba81440c86c5610227a640e0` で全16件、追加夜間候補13件に対応する着順は2件。公開側は [最新の取得](https://github.com/haji84/RACE-AI/actions/runs/46622241598) で一致54件。公開固定83原本の [追加採点](https://github.com/haji84/RACE-AI/actions/runs/46622804744) を開始。 [公式観測の固定集計](dt-r1-official-observation-1903.json)
+
+19:06 JST、[固定83原本の公開採点](https://github.com/haji84/RACE-AI/actions/runs/46622804744) は公開2媒体で一致54件、未保存28件、確定待ち1件。三連単1・2・4・9・12点は8・16・19・27・29/54、二車単1・2点は14・19/54、可変1〜12点は219点で19/54。結果コミット `da4693c0fd24789d5d49afcb7e665353c8be9187`。原本読戻し前の当日結果読取りは0件。 [固定集計](dt-r1-note-score-1906.json)
+
+19:06 JST、[実測Haswell・AVX2の固定原本再現 #599](https://github.com/haji84/RACE-AI/pull/599) を開いた。前向き半周採点の固定アーカイブ指定時だけ演算設定を切り替え、実効条件を原本取得前に検査する。試験134件と独立109件が成功。統合後に前回と同じアーカイブ `37bcc8153ab095e885029e86af4c9b65b26137bc` を指定して実レースの原本一致件数を検証する。既存の [着順を開かない原因診断](https://github.com/haji84/RACE-AI/actions/runs/46621472793) は公式限定観測の完了後に開始した。
