@@ -4,6 +4,8 @@ from functools import partial
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
+from race_ai.keirin_official_nationwide_records import wire
+
 from . import back_candidate, back_phase_study, official_inputs, retained_back_readback
 from .model import MODEL_ID, RankModel
 from .pipeline import validate_prediction_inputs
@@ -61,7 +63,8 @@ def _arm(law, model_sha256, common, starters):
 
 
 def _forecast_pair(candidate, evidence, direct, conditional, *, payload, original,
-                   prediction_at, source_verifier, history_records=(), history_verifier=None):
+                   prediction_at, source_verifier, history_records=(), history_verifier=None,
+                   prepare_replay=None):
     target = official_inputs.project(payload, original, prediction_at=prediction_at,
                                      source_verifier=source_verifier)
     history, support = official_inputs._history(history_records, target, prediction_at,
@@ -70,14 +73,51 @@ def _forecast_pair(candidate, evidence, direct, conditional, *, payload, origina
                       parameter_information_end_day=candidate['parameter_information_end_day'],
                       training_last_day=candidate['parameter_information_end_day'])
     _, cutoff = validate_prediction_inputs(target, prediction_at=prediction_at, model_meta=model_meta)
+    if prepare_replay is not None:
+        require(callable(prepare_replay), 'B_OFFICIAL_REPLAY_CALLBACK_INVALID')
+        prepare_replay(wire(dict(target=target, history=history, support=support, leader=candidate['leader'],
+            direct=candidate['direct'], conditional=candidate['conditional'], evidence=evidence,
+            prediction_at=prediction_at, cutoff_at=cutoff)))
+    return _infer_pair(candidate['leader'], evidence, direct, conditional, target=target, history=history,
+                       support=support, prediction_at=prediction_at, cutoff_at=cutoff)
+
+
+def replay_pair(request):
+    """Recompute authenticated parent input inside a separate numerical runtime."""
+    require(type(request) is dict and set(request) == {'target', 'history', 'support', 'leader', 'direct',
+            'conditional', 'evidence', 'prediction_at', 'cutoff_at'}, 'B_OFFICIAL_REPLAY_REQUEST_INVALID')
+    target, history, support = request['target'], request['history'], request['support']
+    require(type(target) is dict and target.get('cohort') == 'prospective' and
+            target.get('source_admission_status') == 'ADMITTED' and target.get('pre_cutoff_authenticated') is True and
+            target.get('source_available_at_verified') is True and target.get('official_result_authenticated') is False and
+            target.get('result_status') == 'PENDING' and target.get('result_rows') == [] and
+            target.get('finish') is None and target.get('top3') is None, 'B_OFFICIAL_REPLAY_TARGET_INVALID')
+    prediction_at = request['prediction_at']
+    _, cutoff = validate_prediction_inputs(target, prediction_at=prediction_at)
+    require(cutoff == request['cutoff_at'], 'B_OFFICIAL_REPLAY_CUTOFF_CHANGED')
+    require(type(history) is list and type(support) is dict and len(history) == support.get('history_races') and
+            all(type(row) is dict and row.get('race_id') != target['race_id'] and row.get('day', '') < target['day']
+                for row in history) and digest(history) == support.get('history_snapshot_sha256'),
+            'B_OFFICIAL_REPLAY_HISTORY_CHANGED')
+    leader, direct, conditional, evidence = (request[key] for key in ('leader', 'direct', 'conditional', 'evidence'))
+    require(all(type(value) is dict for value in (leader, direct, conditional, evidence)) and
+            evidence.get('leader_sha256') == digest(leader) and
+            evidence.get('direct_model_sha256') == direct.get('model_sha256') and
+            evidence.get('conditional_model_sha256') == conditional.get('model_sha256'),
+            'B_OFFICIAL_REPLAY_WEIGHT_BINDING')
+    return _infer_pair(leader, evidence, RankModel.from_dict(direct), RankModel.from_dict(conditional),
+                       target=target, history=history, support=support, prediction_at=prediction_at, cutoff_at=cutoff)
+
+
+def _infer_pair(leader, evidence, direct, conditional, *, target, history, support, prediction_at, cutoff_at):
     row = next(row for row in back_phase_study.prepare(history + [target])
                if row['race_id'] == target['race_id'])
     require(row['feature_status'] == 'READY', 'B_OFFICIAL_FEATURES_UNAVAILABLE')
     starters = sorted(rider['car'] for rider in target['riders'])
     common = dict(race_id=row['race_id'], day=row['day'], model_id=MODEL_ID,
         status='READY', cohort='prospective', input_sha256=row['input_sha256'],
-        prediction_at=prediction_at, cutoff_at=cutoff, field_size=len(starters))
-    mixture = back_phase_study.mixture(candidate['leader'], conditional, row, full=True)
+        prediction_at=prediction_at, cutoff_at=cutoff_at, field_size=len(starters))
+    mixture = back_phase_study.mixture(leader, conditional, row, full=True)
     arms = {
         'back_mixture': _arm(mixture, evidence['artifact_sha256'], common, starters),
         'direct': _arm(direct.distribution(row, full=True), evidence['direct_model_sha256'], common, starters),

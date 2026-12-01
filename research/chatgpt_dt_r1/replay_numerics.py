@@ -28,6 +28,7 @@ FIXED_HASWELL_AVX2_CONTROL_MAX_CASES = 13
 RECOVERY_SECONDS = 40
 RECOVERY_ATTEMPT_SECONDS = 5
 RECOVERY_ROLES = ('forecast', 'no_history_control')
+BACK_RECOVERY_ROLE = 'back_study'
 HASWELL_AVX2_PROFILE = 'openblas_haswell_avx2'
 HASWELL_AVX2_RUNTIME = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
 
@@ -164,12 +165,16 @@ class OrderNumericalProbe:
 
 
 def _recovery_worker():
-    from .pipeline import forecast_row
-
     payload = json.load(sys.stdin)
     role = payload['role']
+    if role == BACK_RECOVERY_ROLE:
+        from .back_official_shadow import replay_pair
+
+        return wire(replay_pair(payload['request']))
     if role not in RECOVERY_ROLES:
         raise ValueError('INVALID_RECOVERY_ROLE')
+    from .pipeline import forecast_row
+
     row = payload['row']
     row['features'] = np.asarray(row['features'], dtype=np.float64)
     forecast = forecast_row(RankModel.from_dict(payload['model']), row,
@@ -186,7 +191,8 @@ class ExactReplayRecovery:
 
     def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False, case_limit=None,
                  confirmed_role='forecast'):
-        if confirmed_role not in RECOVERY_ROLES or (not confirm_haswell_avx2 and confirmed_role != 'forecast'):
+        if (confirmed_role not in (*RECOVERY_ROLES, BACK_RECOVERY_ROLE)
+                or (not confirm_haswell_avx2 and confirmed_role != 'forecast')):
             raise ValueError('INVALID_CONFIRMED_RECOVERY_ROLE')
         if case_limit is not None and (confirm_haswell_avx2 or type(case_limit) is not int
                                         or not 1 <= case_limit <= FIXED_HASWELL_AVX2_MAX_CASES):
@@ -236,8 +242,23 @@ class ExactReplayRecovery:
         self.skip_reasons = Counter()
 
     def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
-        if (role not in RECOVERY_ROLES or not callable(matches)
-                or (self.confirmed_role is not None and role != self.confirmed_role)):
+        if role not in RECOVERY_ROLES:
+            raise ValueError('INVALID_RECOVERY_REQUEST')
+
+        def payload():
+            serialized_row = wire(dict(row, features=row['features'].tolist()))
+            return dict(model=model.to_dict(), row=serialized_row, role=role,
+                        prediction_started_at=prediction_started_at, prediction_at=prediction_at)
+
+        return self._recover(role, payload, matches)
+
+    def recover_back_pair(self, request, *, matches):
+        if self.confirmed_role != BACK_RECOVERY_ROLE or not isinstance(request, dict):
+            raise ValueError('INVALID_RECOVERY_REQUEST')
+        return self._recover(BACK_RECOVERY_ROLE, lambda: dict(role=BACK_RECOVERY_ROLE, request=wire(request)), matches)
+
+    def _recover(self, role, payload, matches):
+        if not callable(matches) or (self.confirmed_role is not None and role != self.confirmed_role):
             raise ValueError('INVALID_RECOVERY_REQUEST')
         if self.cases >= self.case_limit or self.remaining_seconds <= 0 or not self.profiles:
             self.counts['skipped'] += 1
@@ -252,10 +273,7 @@ class ExactReplayRecovery:
         self.cases += 1
         started = monotonic()
         try:
-            serialized_row = wire(dict(row, features=row['features'].tolist()))
-            request = json.dumps(dict(model=model.to_dict(), row=serialized_row, role=role,
-                                      prediction_started_at=prediction_started_at, prediction_at=prediction_at),
-                                 allow_nan=False).encode()
+            request = json.dumps(payload(), allow_nan=False).encode()
             profiles = sorted(self.profiles, key=lambda name: name != self.preferred_profile)
             for position, profile in enumerate(profiles):
                 remaining = self.remaining_seconds - (monotonic() - started)

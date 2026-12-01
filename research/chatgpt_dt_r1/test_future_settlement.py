@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from scripts import keirin_dt_r1_future_settle as settle
 from scripts import keirin_dt_r1_future_shadow as shadow
 
@@ -905,12 +905,12 @@ class FutureSettlementTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             repo = Path(folder)
             current = object()
-            primary, cold = object(), object()
+            primary, cold, back = object(), object(), object()
             paired_metrics = dict(predicted_evaluable=7)
             with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
                   patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
                   patch.object(settle, '_preflight_fixed_profile_runtime', return_value=(primary, None)) as preflight,
-                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery', return_value=cold) as recovery,
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery', side_effect=(cold, back)) as recovery,
                   patch.object(shadow, 'load_frozen', return_value=(None, None)),
                   patch.object(settle.archive, '_cmd'),
                   patch.object(settle.records, 'fetch_partial_head', return_value='b' * 40),
@@ -930,8 +930,11 @@ class FutureSettlementTests(unittest.TestCase):
                 self.assertEqual(output['result_archive_commit'], pin)
                 self.assertIs(score.call_args.kwargs['exact_replay'], primary)
                 self.assertIs(score.call_args.kwargs['control_exact_replay'], cold)
-                recovery.assert_called_once_with(repo, report_profiles=True, confirm_haswell_avx2=True,
-                                                 confirmed_role='no_history_control')
+                self.assertIs(score.call_args.kwargs['back_exact_replay'], back)
+                self.assertEqual(recovery.call_args_list, [
+                    call(repo, report_profiles=True, confirm_haswell_avx2=True, confirmed_role='no_history_control'),
+                    call(repo, confirm_haswell_avx2=True, confirmed_role='back_study'),
+                ])
                 self.assertIsNone(score.call_args.kwargs['probability_cold_controls'])
                 self.assertEqual(output['provider_source_requests'], 0)
                 self.assertEqual(output['state_writes'], 0)
@@ -1520,6 +1523,8 @@ class FutureSettlementTests(unittest.TestCase):
                         if probe is not None:
                             self._check_exact_numeric_recovery(fixture, entry, sealed, manifest, prior,
                                                                trained, venues, trial, saved['forecast'])
+                            self._check_back_numeric_recovery(fixture, entry, sealed, manifest, prior,
+                                                              trained, venues, trial, saved['forecast'])
                         tampered = deepcopy(entry)
                         if personal:
                             material['back_study']['back_leader_estimate']['estimate_sha256'] = '0' * 64
@@ -1554,6 +1559,62 @@ class FutureSettlementTests(unittest.TestCase):
                         self.assertEqual(study_holds, {fixture.rid: 'BACK_STUDY_RESTORE_UNVERIFIED'})
                 finally:
                     fixture.doCleanups()
+
+    def _check_back_numeric_recovery(self, fixture, entry, sealed, manifest, prior,
+                                     trained, venues, trial, saved):
+        native = shadow._back_study_pair
+        original = []
+        static_change = False
+
+        def drift(*args, **kwargs):
+            pair = native(*args, **kwargs)
+            original[:] = [deepcopy(pair)]
+            if static_change:
+                pair['candidate']['archive_commit'] = 'f' * 40
+            else:
+                ticket = pair['arms']['direct']['trifectas'][0]
+                ticket['probability'] = nextafter(ticket['probability'], inf)
+            return pair
+
+        def exact_back(request, *, matches):
+            self.assertEqual(request['target']['race_id'], fixture.rid)
+            self.assertTrue(matches(original[0]))
+            return original[0]
+
+        def replay(recovery):
+            pairs, holds = {}, {}
+            diagnostics = {'primary_native': Counter(), 'primary_alternate': Counter()}
+            self.assertEqual(settle._forecast_from_original(entry, sealed, manifest, fixture.store, fixture.rid,
+                fixture.private, trained, venues, object(), {}, back_trial=lambda: trial,
+                back_pairs=pairs, back_holds=holds, back_exact_replay=recovery,
+                back_numeric_diagnostics=diagnostics), saved)
+            return pairs, holds, diagnostics
+
+        with (patch.object(settle, 'OfficialHistory', return_value=prior),
+              patch.object(shadow, '_back_study_pair', side_effect=drift)):
+            recovery = SimpleNamespace(recover_back_pair=Mock(side_effect=exact_back))
+            pairs, holds, diagnostics = replay(recovery)
+            self.assertEqual(set(pairs), {fixture.rid})
+            self.assertFalse(holds)
+            self.assertEqual(diagnostics['primary_native'], {'numeric_fields_changed': 1, 'alternate_exact': 1})
+            recovery.recover_back_pair.assert_called_once()
+
+            recovery.recover_back_pair.reset_mock()
+            recovery.recover_back_pair.side_effect = None
+            recovery.recover_back_pair.return_value = {'status': 'READY'}
+            pairs, holds, diagnostics = replay(recovery)
+            self.assertFalse(pairs)
+            self.assertEqual(holds, {fixture.rid: 'BACK_STUDY_MATERIAL_CHANGED'})
+            self.assertEqual(diagnostics['primary_native'], {'numeric_fields_changed': 1})
+            recovery.recover_back_pair.assert_called_once()
+
+            static_change = True
+            recovery.recover_back_pair.reset_mock()
+            pairs, holds, diagnostics = replay(recovery)
+            self.assertFalse(pairs)
+            self.assertEqual(holds, {fixture.rid: 'BACK_STUDY_MATERIAL_CHANGED'})
+            self.assertEqual(diagnostics['primary_native'], {'fixed_material_changed': 1})
+            recovery.recover_back_pair.assert_not_called()
 
     def _check_exact_numeric_recovery(self, fixture, entry, sealed, manifest, prior,
                                       trained, venues, trial, saved):

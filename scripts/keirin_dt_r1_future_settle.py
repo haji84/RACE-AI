@@ -100,11 +100,58 @@ def _same(a, b):
     return digest(records.wire(a)) == digest(records.wire(b))
 
 
+def _back_fixed_material(shared):
+    """Mask numerical evidence only, keeping every other value and member fixed."""
+    pair = shared['back_study']
+    if type(pair) is not dict or type(pair.get('back_leader_estimate')) is not dict or type(pair.get('arms')) is not dict:
+        raise ValueError('BACK_STUDY_STRUCTURE_UNVERIFIED')
+    estimate = pair['back_leader_estimate']
+    if not shadow._sha(pair['feature_input_sha256']) or not shadow._sha(estimate['estimate_sha256']):
+        raise ValueError('BACK_STUDY_HASH_UNVERIFIED')
+    arms = {}
+    for name in BACK_ARMS:
+        arm = pair['arms'][name]
+        if type(arm) is not dict or not shadow._sha(arm['distribution_sha256']) or any(
+            type(arm[key]) is not list for key in ('trifecta_top12', 'exacta_top2')
+        ):
+            raise ValueError('BACK_STUDY_MARKET_UNVERIFIED')
+        arms[name] = dict(arm, distribution_sha256=None, trifecta_top12=None, exacta_top2=None)
+    compact = dict(pair, feature_input_sha256=None, back_leader_estimate=dict(estimate, estimate_sha256=None),
+                   arms=dict(pair['arms'], **arms))
+    return dict(shared, back_study=compact)
+
+
+def _verify_back_pair(shared, pair, material, *, requests, recovery, counts):
+    expected = material(pair)
+    if _same(shared, expected):
+        counts['native_exact'] += 1
+        return pair
+    if recovery is not None:
+        try:
+            numeric_fields_changed = _same(_back_fixed_material(shared), _back_fixed_material(expected))
+        except (KeyError, ValueError, TypeError):
+            numeric_fields_changed = False
+        counts['numeric_fields_changed' if numeric_fields_changed else 'fixed_material_changed'] += 1
+        if numeric_fields_changed and len(requests) == 1:
+            def matches(candidate):
+                try:
+                    return _same(shared, material(candidate))
+                except (KeyError, ValueError, TypeError):
+                    return False
+
+            recovered = recovery.recover_back_pair(requests[0], matches=matches)
+            if recovered is not None and matches(recovered):
+                counts['alternate_exact'] += 1
+                return recovered
+    raise SettlementError('BACK_STUDY_MATERIAL_CHANGED')
+
+
 def _forecast_from_original(entry, raw, manifest, source, rid, private, trained, venues, client, cache,
                             *, history_sources=None, history_controls=None, history_replay_cache=None,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
                             personal_add=None, personal_pairs=None, personal_holds=None, numerical_probe=None,
                             read_forecast_evidence=None, exact_replay=None, control_exact_replay=None,
+                            back_exact_replay=None, back_numeric_diagnostics=None,
                             primary_cold_controls=None, primary_numerical_counts=None,
                             authenticated_primary_rows=None):
     meta = source.index['originals'][rid]
@@ -267,12 +314,20 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                 need(callable(back_trial), 'BACK_STUDY_RESTORE_UNVERIFIED')
                 restored = back_trial()
             with _stage('BACK_STUDY_REPLAY_UNVERIFIED'):
+                requests = []
+                if back_exact_replay is not None:
+                    restored = partial(restored, prepare_replay=requests.append)
                 pair = shadow._back_study_pair(restored, store=source, payload=payload, original=original,
                     private=private, client=client, cache=cache, input_at=clocks['input_at'],
                     official_history=prior, verified_source_receipts=verified_source_receipts)
-                expected = shadow._shared_material(row, payload, original, source, proof,
-                                                   control=control, back_study=pair)
-                need(_same(shared, expected), 'BACK_STUDY_MATERIAL_CHANGED')
+                def material(candidate):
+                    return shadow._shared_material(row, payload, original, source, proof,
+                                                   control=control, back_study=candidate)
+
+                counts = (Counter() if back_numeric_diagnostics is None else
+                          back_numeric_diagnostics['primary_native' if native_exact else 'primary_alternate'])
+                pair = _verify_back_pair(shared, pair, material, requests=requests,
+                                         recovery=back_exact_replay, counts=counts)
                 if back_pairs is not None:
                     arms = {name: dict(race_id=rid, day=source.day, status='READY',
                         input_sha256=row['input_sha256'], trifectas=pair['arms'][name]['trifectas'],
@@ -720,6 +775,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
 def _score_archived_day(work, current, private, trained, venues, client, now, legacy, *, back_trial=None,
                         feature_audit=None, personal_study=None, codex_repo=None, progress=None,
                         phase_fields=None, exact_replay=None, probability_audit=None, control_exact_replay=None,
+                        back_exact_replay=None,
                         probability_cold_controls=None, codex_primary_controls=None, diagnose_primary_numerics=False,
                         confirm_primary_profile=False, profile_result_store=None, profile_codex_store=None):
     profile_pair = profile_result_store is not None
@@ -734,6 +790,9 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
          exact_replay is not None and control_exact_replay is not exact_replay and
          probability_cold_controls is None and codex_primary_controls is None and not diagnose_primary_numerics),
          'HISTORY_CONTROL_RECOVERY_SCOPE')
+    need(back_exact_replay is None or (control_exact_replay is not None and
+         back_exact_replay is not exact_replay and back_exact_replay is not control_exact_replay and back_trial is not None),
+         'BACK_STUDY_RECOVERY_SCOPE')
     need(not diagnose_primary_numerics or (exact_replay is not None and all(option is None for option in
          (back_trial, feature_audit, personal_study, phase_fields, probability_audit,
           probability_cold_controls, codex_primary_controls)) and (codex_repo is None or profile_pair)),
@@ -799,6 +858,10 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     replay_options = {'exact_replay': exact_replay} if exact_replay is not None else {}
     if control_exact_replay is not None:
         replay_options['control_exact_replay'] = control_exact_replay
+    back_numeric_diagnostics = None
+    if back_exact_replay is not None:
+        back_numeric_diagnostics = {'primary_native': Counter(), 'primary_alternate': Counter()}
+        replay_options.update(back_exact_replay=back_exact_replay, back_numeric_diagnostics=back_numeric_diagnostics)
     primary_controls = codex_primary_controls if codex_primary_controls is not None else probability_cold_controls
     numerical_counts = Counter() if diagnose_primary_numerics else None
     if diagnose_primary_numerics:
@@ -969,6 +1032,9 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         result['exact_numerical_replay'] = exact_replay.report()
     if control_exact_replay is not None:
         result['history_control_numerical_replay'] = control_exact_replay.report()
+    if back_exact_replay is not None:
+        result['back_study_numerical_replay'] = dict(back_exact_replay.report(), by_primary_replay=
+            {mode: dict(counts) for mode, counts in back_numeric_diagnostics.items()})
     if phase_fields is not None:
         verified_count = result['result_states'].get('VERIFIED_NORMAL', 0)
         try:
@@ -1633,6 +1699,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
 
                 history_options['control_exact_replay'] = ExactReplayRecovery(repo, report_profiles=True,
                     confirm_haswell_avx2=True, confirmed_role='no_history_control')
+                history_options['back_exact_replay'] = ExactReplayRecovery(repo, confirm_haswell_avx2=True,
+                                                                          confirmed_role='back_study')
             probability_audit = None
             if probability_audit_archive is not None:
                 from research.chatgpt_dt_r1.fixed_one_probability_audit import seal
