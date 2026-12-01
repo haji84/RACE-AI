@@ -391,3 +391,9 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 20:18 JST、19:48枠の公式着順が同じ索引に保存されたことを確認。夜間の固定13組に対する [上がり追加の公式採点46635143944](https://github.com/haji84/RACE-AI/actions/runs/46635143944) を同じ候補原本と実測プロファイル指定で登録した。
 
 20:19 JST、[確率監査の4日集計 #602](https://github.com/haji84/RACE-AI/pull/602) を登録。既存3日の公式111件に12月1日の16件を加え、同じ固定1点・90/80/60%と日別の固定コミットで照合する。4暗号ファイルのSHAを確認し、対象40試験が成功した。実データ集計は保護mainへの統合後に実行する。
+
+20:20 JST、[公式観測46633484887](https://github.com/haji84/RACE-AI/actions/runs/46633484887) は14回の取得要求で登録した1件を保存し、公式着順19件となった。受領ZIPと集計のハッシュをGitHubから再確認した。 [公式観測集計](dt-r1-official-observation-2020.json)
+
+20:22 JST、[確率監査の4日集計 #602](https://github.com/haji84/RACE-AI/pull/602) を必須チェック後に保護main `a67a73e3c428afa0efeca9062f8571a68cfaa318` に統合。レビューした全Gitツリーとの一致を確認し、[公式4日集計46635859854](https://github.com/haji84/RACE-AI/actions/runs/46635859854) を登録した。
+
+20:23 JST、[公開結果の更新46635490189](https://github.com/haji84/RACE-AI/actions/runs/46635490189) の結果版 `4507cd452bd97642b4c5192a7119fceef0595c83` で2媒体一致60件、結果待ち1件を確認し、[固定83原本の追加採点46635906848](https://github.com/haji84/RACE-AI/actions/runs/46635906848) を登録。採点済みの分母は同実行の受領で確認する。
