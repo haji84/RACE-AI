@@ -371,3 +371,5 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 19:40 JST、[同じ予想・結果の2モデル比較の試行2](https://github.com/haji84/RACE-AI/actions/runs/46626678086/attempts/2) も実効Haswell・AVX2・4スレッドで必要プロファイル未達。試行1と同じ受領バイト列で、公式着順読取り、照会、採点各0。試行2の受領ZIP `15478151270` のSHAを確認。次の再現は前回完了証拠の再利用を検討する。19:43 JSTに [40組完全再現・公式13組採点を終えた旧実行](https://github.com/haji84/RACE-AI/actions/runs/46602568620) の固定索引と今回の公式17件索引で、DT-R1とCodexの暗号バッチ・最初のスロットの全Gitツリー、公式事前原本41件と台帳参照、旧公式着順14件の参照が一致することを確認した。 [GitHubの暗号原本比較](dt-r1-codex-pair-original-tree-1943.json)
 
 19:43 JST、最新公式暗号索引 `86e76fde7cd885bab0737324a8e3f2efb03a99ac` で着順18件、夜間候補13件の対応結果4件を確認。固定106および公式上がり追加の [公式追加採点46629548046](https://github.com/haji84/RACE-AI/actions/runs/46629548046) を同じ予想原本と実測Haswell・AVX2で起動した。
+
+19:46 JST、[旧実行46602568620の予想保全版](https://github.com/haji84/RACE-AI/actions/runs/46602568620) `ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7` が公式18件の索引 `86e76fde7cd885bab0737324a8e3f2efb03a99ac` の直接比較で祖先になることをGitHub APIで検証。両モデル4個の暗号GitツリーID、公式事前原本41件、台帳、旧公式14件が一致。旧保護受領に結び付いた全40組の認証を再利用し、同じ暗号原本を復号・認証して全18件の結果を既存採点へ渡せるかを独立確認した。旧14件も同じ確定結果の認証を行う。MAC上の読み取り専用比較では着順・予想の個票を開いていない。 [固定のツリー比較](dt-r1-codex-pair-original-tree-1943.json)

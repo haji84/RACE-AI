@@ -26,5 +26,30 @@
   "hold_attempt": 2,
   "hold_artifact_id": 15478151270,
   "hold_artifact_sha256": "411e819d3786b7caa7f1e3b43b82e915329a2faad1ea44e5f72e9f20e2250bb0",
-  "hold_summary_sha256": "49debaddbef561583adecc2b40bbf4d0b7ee87ab7be2b0eee1d40ac79ef9ff7b"
+  "hold_summary_sha256": "49debaddbef561583adecc2b40bbf4d0b7ee87ab7be2b0eee1d40ac79ef9ff7b",
+  "verified_later_result_archive": {
+    "ancestor": "ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7",
+    "current_results": 18,
+    "forecast_pin": "ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7",
+    "official_original_references_unchanged": true,
+    "official_origins": 41,
+    "original_trees": {
+      "codex": {
+        "batches": "9c5de66a2d9678c1248b5f664bf4933d229ee5a5",
+        "first-slots": "3330e19b73f6d918cfffcebe6e10914cf8f14874"
+      },
+      "dt_r1": {
+        "batches": "25488b406ed8a3e214a8c736ad87682d185f0d5a",
+        "first-slots": "41c68f4879625e4bc18c3b916a73b35d7e526c7a"
+      }
+    },
+    "previous_results": 14,
+    "previous_results_preserved": true,
+    "registry_reference_unchanged": true,
+    "result_pin": "86e76fde7cd885bab0737324a8e3f2efb03a99ac",
+    "unchanged_model_trees": {
+      "codex": true,
+      "dt_r1": true
+    }
+  }
 }
