@@ -37,10 +37,9 @@ def run(run_id, title, **overrides):
 
 
 def manifest_bytes(cutoff=OPEN_CUTOFF):
-    return json.dumps({'entries': [
-        {'state': 'SEALED_PENDING_INDEPENDENT_READBACK', 'cipher': {}, 'clocks': {'cutoff_at': cutoff}},
-        {'state': 'SEALED_PENDING_INDEPENDENT_READBACK', 'cipher': {}, 'clocks': {'cutoff_at': cutoff}},
-    ] + [{'state': 'HOLD', 'cipher': None}] * 10}).encode()
+    saved = [dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cipher={},
+                  slot_sha256=number * 64, clocks={'cutoff_at': cutoff}) for number in ('1', '2')]
+    return json.dumps({'entries': saved + [{'state': 'HOLD', 'cipher': None}] * 10}).encode()
 
 
 def producer(run_id, *, codex=False, order=False, peer=None, cutoff=OPEN_CUTOFF):
@@ -64,7 +63,8 @@ def reader(run_id, source):
                 producer_run_id=source['reader_run_id'], producer_code_commit=CODE,
                 source_archive_commit=source['source_archive_commit'], manifest_sha256=source['manifest_sha256'],
                 registered_races=12, verified_cipher_files=2, locally_read_back_before_t15=1,
-                records=[{'cutoff_at': OPEN_CUTOFF}] * 2, model=dict(model_id='chatgpt-dt-r1', feature_count=462,
+                records=[dict(slot_sha256=number * 64, cutoff_at=OPEN_CUTOFF) for number in ('1', '2')],
+                model=dict(model_id='chatgpt-dt-r1', feature_count=462,
                                             model_sha256='e' * 64),
                 independent_server_timing_verified=False, owner_decryption_verified=False,
                 source_authenticated=False, official_result_verified=False, production_promoted=False,
@@ -106,7 +106,8 @@ class FakeAPI:
         stream = BytesIO()
         with ZipFile(stream, 'w') as out:
             if cipher:
-                out.writestr('manifest.json', manifest_bytes(self.cutoff))
+                cutoff = self.cutoff.get(run_id, OPEN_CUTOFF) if isinstance(self.cutoff, dict) else self.cutoff
+                out.writestr('manifest.json', manifest_bytes(cutoff))
             else:
                 out.writestr('summary.json', json.dumps(self.reports[run_id]))
         return stream.getvalue()
@@ -198,14 +199,31 @@ class ActionContinuationTests(unittest.TestCase):
         self.assertFalse(api.posts)
 
     def test_never_starts_retention_when_the_server_readback_finished_after_all_t15(self):
-        source = producer(41)
+        source = producer(41, cutoff=CLOSED_CUTOFF)
         api = FakeAPI([run(42, 'dt-r1-readback 41 -', created_at=DONE),
-                       run(41, 'dt-r1-shadow - -')], {41: source})
+                       run(41, 'dt-r1-shadow - -')], {41: source}, cutoff=CLOSED_CUTOFF)
         api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
                                producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest(),
-                               records=[{'cutoff_at': CLOSED_CUTOFF}] * 2)
+                               records=[dict(slot_sha256=number * 64, cutoff_at=CLOSED_CUTOFF)
+                                        for number in ('1', '2')])
         self.assertEqual(self.tick(api)['state'], 'HOLD_READER_T15_CLOSED')
         self.assertFalse(api.posts)
+
+    def test_reader_followup_is_not_starved_by_three_closed_readbacks(self):
+        source = producer(41)
+        read = run(42, 'dt-r1-readback 41 -', created_at=DONE)
+        closed = (43, 44, 45)
+        for event, payload in (('schedule', None), ('workflow_run', {'workflow_run': read})):
+            with self.subTest(event=event):
+                runs = [run(number, 'dt-r1-shadow - -', created_at='2026-12-01T01:03:00Z')
+                        for number in closed] + [read, run(41, 'dt-r1-shadow - -')]
+                reports = {41: source} | {number: producer(number, cutoff=CLOSED_CUTOFF) for number in closed}
+                api = FakeAPI(runs, reports, cutoff=dict.fromkeys(closed, CLOSED_CUTOFF))
+                api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
+                                       producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
+                result = self.tick(api, environ=dict(ENV, GITHUB_EVENT_NAME=event), event=payload)
+                self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+                self.assert_dispatch(api, 'dt-r1-retain', 41, 42)
 
     def test_active_or_failed_completed_same_stage_and_producer_disallow_duplicates(self):
         for status in ('in_progress', 'completed'):

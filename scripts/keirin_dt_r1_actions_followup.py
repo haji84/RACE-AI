@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
-from itertools import islice
+from itertools import islice, zip_longest
 import json
 import os
 from pathlib import Path
@@ -118,25 +118,36 @@ def _ready(run):
             and type(run.get('run_attempt')) is int and run['run_attempt'] == 1)
 
 
-def _candidates(runs, dispatched, now):
-    # A readback must complete before its deadline. Retention may happen later.
+def _candidates(runs, dispatched, now, triggered_run_id):
+    # Prioritize the completion that woke us. A scheduled scan leaves room for both stages.
+    readbacks, retentions = [], []
     ordered = sorted(runs.items(), key=lambda item: utc(item[1][0]['created_at'], now), reverse=True)
-    for readback_stage in (True, False):
-        for run_id, (source, label) in ordered:
-            if label is None or not _ready(source):
+    for run_id, (source, label) in ordered:
+        if label is None or not _ready(source):
+            continue
+        mode, producer_id, _ = label
+        if mode in PRODUCERS:
+            target = PRODUCERS[mode][0] + '-readback'
+            if (target, run_id) in dispatched:
                 continue
-            mode, producer_id, _ = label
-            if readback_stage and mode in PRODUCERS:
-                target = PRODUCERS[mode][0] + '-readback'
-                if (target, run_id) not in dispatched:
-                    yield target, source, label, None
-            elif not readback_stage and mode in READERS and producer_id in runs:
-                target = READERS[mode] + '-retain'
-                producer, producer_label = runs[producer_id]
-                if ((target, producer_id) not in dispatched and _ready(producer)
-                        and producer_label is not None and producer_label[0] in PRODUCERS
-                        and PRODUCERS[producer_label[0]][0] == READERS[mode]):
-                    yield target, producer, producer_label, source
+            candidate = target, source, label, None
+            lane = readbacks
+        elif mode in READERS and producer_id in runs:
+            target = READERS[mode] + '-retain'
+            producer, producer_label = runs[producer_id]
+            if ((target, producer_id) in dispatched or not _ready(producer) or producer_label is None
+                    or producer_label[0] not in PRODUCERS or PRODUCERS[producer_label[0]][0] != READERS[mode]):
+                continue
+            candidate = target, producer, producer_label, source
+            lane = retentions
+        else:
+            continue
+        if run_id == triggered_run_id:
+            yield candidate
+        else:
+            lane.append(candidate)
+    for pair in zip_longest(readbacks, retentions):
+        yield from (candidate for candidate in pair if candidate is not None)
 
 
 def _receipt(client, run):
@@ -162,7 +173,7 @@ def _counts(report, *keys):
             and values == sorted(values))
 
 
-def _deadline_from_cipher(client, first, family):
+def _deadlines_from_cipher(client, first, family):
     """Check eligibility from the authenticated manifest without extracting forecast files."""
     report = first['report']
     cipher = _cipher_packet(client, str(first['run_id']), first, codex=family == 'codex',
@@ -178,10 +189,10 @@ def _deadline_from_cipher(client, first, family):
     require(sha256(raw).hexdigest() == report['manifest_sha256'], reason)
     entries = decode(raw, MAX_MANIFEST_BYTES, reason).get('entries')
     require(type(entries) is list and len(entries) == report['registered_races'], reason)
-    eligible = [_time(entry['clocks']['cutoff_at']) for entry in entries
-                if entry['state'] == 'SEALED_PENDING_INDEPENDENT_READBACK' and entry.get('cipher') is not None]
+    eligible = {entry['slot_sha256']: _time(entry['clocks']['cutoff_at']) - T15 for entry in entries
+                if entry['state'] == 'SEALED_PENDING_INDEPENDENT_READBACK' and entry.get('cipher') is not None}
     require(len(eligible) == report['locally_saved_before_t15'], reason)
-    return max(eligible) - T15
+    return eligible
 
 
 def _check_receipts(client, producer_run, producer_label, reader, now):
@@ -199,8 +210,8 @@ def _check_receipts(client, producer_run, producer_label, reader, now):
             and (produced.get('dt_producer_run_id') is None if peer == '-' else
                  produced.get('dt_producer_run_id') == peer), 'HOLD_PRODUCER_RECEIPT_UNVERIFIED')
     if reader is None:
-        deadline = _deadline_from_cipher(client, first, family)
-        require(max(now, first['completed_at']) < deadline, 'HOLD_PRODUCER_T15_CLOSED')
+        deadlines = _deadlines_from_cipher(client, first, family)
+        require(max(now, first['completed_at']) < max(deadlines.values()), 'HOLD_PRODUCER_T15_CLOSED')
         return
     second = _receipt(client, reader)
     observed = second['report']
@@ -226,8 +237,9 @@ def _check_receipts(client, producer_run, producer_label, reader, now):
             and all(observed.get(key) is False for key in ('independent_server_timing_verified',
                     'owner_decryption_verified', 'source_authenticated', 'official_result_verified')),
             'HOLD_READER_RECEIPT_UNVERIFIED')
-    require(second['completed_at'] <= max(_time(row['cutoff_at']) for row in observed['records']) - T15,
-            'HOLD_READER_T15_CLOSED')
+    deadlines = _deadlines_from_cipher(client, first, family)
+    require(any(deadlines.get(row['slot_sha256']) == _time(row['cutoff_at']) - T15 >= second['completed_at']
+                for row in observed['records']), 'HOLD_READER_T15_CLOSED')
 
 
 def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
@@ -240,15 +252,17 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now):
         require(positive_id(workflow_id) and workflow.get('path') == WORKFLOW_PATH
                 and workflow.get('name') == WORKFLOW_NAME and workflow.get('state') == 'active',
                 'HOLD_RESULT_WORKFLOW_UNVERIFIED')
+        triggered_run_id = None
         if environ['GITHUB_EVENT_NAME'] == 'workflow_run':
             trigger = trigger_payload.get('workflow_run') if isinstance(trigger_payload, dict) else None
             require(_run_identity(trigger, workflow_id) and trigger.get('event') == 'workflow_dispatch'
                     and _label(trigger) is not None
                     and trigger.get('status') == 'completed'
                     and trigger.get('conclusion') == 'success', 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
+            triggered_run_id = str(trigger['id'])
         runs, dispatched = _history(gh, workflow_id, now)
         reason = 'NO_ELIGIBLE_SEALED_FOLLOWUP'
-        candidates = islice(_candidates(runs, dispatched, now), MAX_CANDIDATES)
+        candidates = islice(_candidates(runs, dispatched, now, triggered_run_id), MAX_CANDIDATES)
         for number, (target, producer, label, reader) in enumerate(candidates):
             if number == 0:
                 _queue_clear(gh, workflow_id)
