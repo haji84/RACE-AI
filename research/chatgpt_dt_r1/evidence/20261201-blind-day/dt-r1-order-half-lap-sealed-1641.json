@@ -1,0 +1,42 @@
+{
+  "schema": "DT_R1_ORDER_ONLY_FUTURE_SHADOW_SUMMARY_V1",
+  "scope": "DT_R1_ORDER_ONLY_FUTURE_SHADOW",
+  "state": "DT_R1_ORDER_ONLY_SHADOW_SAVED_PENDING_INDEPENDENT_READBACK",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46598372653",
+  "reader_code_commit": "694aba6564f07b3a48091e89a8b4bea66c53bf6f",
+  "registered_races": 59,
+  "source_archive_commit": "f7ed81f0add0986d266151d75dbdde3e0bc28662",
+  "dt_producer_run_id": "46567396200",
+  "dt_manifest_sha256": "a0d587535209386f54b0a832f50b6243e02b9afd2cc4d3d811fa894c228a34dd",
+  "manifest_sha256": "60fd7880b0df02e72e97df2aad7eae6a47f941304d63e2bd9470adf65bf4490b",
+  "started_at": "2026-12-01T07:29:51.120235+00:00",
+  "finished_at": "2026-12-01T07:41:01.459475+00:00",
+  "new_encrypted_forecasts": 13,
+  "locally_saved_before_t15": 13,
+  "half_lap_trial_counts": {
+    "holds": {
+      "ORDER_ONLY_REPLAY_HALF_LAP_HISTORY_UNAVAILABLE": 7
+    },
+    "ready": 6
+  },
+  "hold_reasons": {
+    "PREVIOUS_T15_ORIGINAL_PRESERVED": 3,
+    "SAVED_DT_PAIR_INPUT_MISSING": 14,
+    "SAVED_ORIGINAL_MISSING": 29
+  },
+  "frozen_model_verified": true,
+  "production_promoted": false,
+  "provider_source_requests": 0,
+  "state_writes": 0,
+  "training_runs": 0,
+  "result_reads": 0,
+  "original_receipt_sha256": "2fb8bd57170d8d686a44710eac49b5b90eeadff21c7acd9e0f795ef308d9a212",
+  "original_receipt_artifact_id": 15463561152,
+  "original_receipt_archive_sha256": "01f8a9ae2b71f2e038e6b2e04da490bd01b33f680aa0b3596260a2907ae14ed6",
+  "sealed_packet_artifact_id": 15463496486,
+  "sealed_packet_archive_sha256": "b927300a0e5e5db3561c5aeb6194865309e07da8922d70f85f89e865a2de975a",
+  "automatic_reader_router_run_id": "46600391533",
+  "independent_reader_run_id": "46600440757",
+  "successful_observer_seconds": 711
+}
