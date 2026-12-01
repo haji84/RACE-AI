@@ -61,3 +61,9 @@
 | 保存した可変点数の三連単 | 2 / 5（21点） |
 
 登録83件のうち採点5件、結果が対象版に届いていない77件、公表待ち1件。次の2媒体一致結果も同じ予想原本を使用する。
+
+### 公式出走資料の追加とサイト原本の入力履歴
+
+09:55、公式取得 `46547125616` の保全結果を独立読戻しと公式索引の暗号SHAで照合した。公式台帳59件、事前原本5件。追加の小田原・四日市各2件は公式締切15分前の条件を満たす時点で確認した。最早の公式締切は11:02 JST。公式出走資料を使うDT-R1の既存未来比較を `46548932887` で起動した。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46547125616) · [対象と観測時刻](official-future-source-0955.json) · [DT-R1未来予想](https://github.com/haji84/RACE-AI/actions/runs/46548932887)
+
+06:21のサイト予想83原本は初回の全Git blobと一致し、当日の後日形式 `starter_input` を含む新規原本はない。83件に使った出走HTMLはSite Noteの暗号添付に保存されている。既存の保護されたRSA読戻しは予想原本の復元とSite Note暗号文の照合まで行うため、この83原本に公式履歴を足す新規比較は保留した。次に `starter_input` 付きで時点を確認できたサイト原本から履歴あり・なしの比較を行う。 [証跡検査](site-legacy-starter-binding-audit.json) · [元の資料封入](https://github.com/haji84/RACE-AI/blob/719cd3f4689f34a5efd1a9b8eccd029a0f7b2913/scripts/keirin_note_feed_cycle.py#L271) · [同じ本文バイトの照合](https://github.com/haji84/RACE-AI/blob/719cd3f4689f34a5efd1a9b8eccd029a0f7b2913/scripts/keirin_publish_secondary_context.py#L233)
