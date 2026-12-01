@@ -843,7 +843,7 @@ def _codex_source(day, dt_producer_run, client, *, order_only_private=None, at=N
 def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_private_pem,
                       day=None, clock=continuation.now_utc, source_diagnostics=None, compare_back=False,
                       compare_personal_history=False, dt_producer_run=None, order_only=False,
-                      seal_order_half_lap=False):
+                      seal_order_half_lap=False, source_archive_pin=None):
     repo, root, day, public, commit = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=clock, mode='study')
     need(_same_day(_observe(clock), day), 'ACTUAL_JST_DAY_REQUIRED')
@@ -852,6 +852,9 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
     need(not order_only or paired, 'ORDER_ONLY_PEER_REQUIRED')
     need(not seal_order_half_lap or order_only, 'HALF_LAP_TRIAL_REQUIRES_ORDER_ONLY')
     need(not paired or not (compare_back or compare_personal_history), 'CODEX_PAIR_SCOPE')
+    need(source_archive_pin is None or (not paired and not compare_back and not compare_personal_history
+        and type(source_archive_pin) is str and archive.COMMIT.fullmatch(source_archive_pin)),
+        'PRIMARY_SHADOW_ARCHIVE_SCOPE')
     with TemporaryDirectory(prefix='dt-future-reader-', dir=root) as folder, ExitStack() as research:
         reader = Path(folder)
         archive._cmd(reader, 'init', '--quiet', '--template=')
@@ -866,7 +869,7 @@ def run_future_shadow(*, repo, private_root, output, owner_public_pem, owner_pri
         from scripts.keirin_dt_r1_future_readback import verify_saved_batch
 
         client = GitHubEvidenceClient()
-        source_head, registry, peer, shared_inputs = (head, None, None, None)
+        source_head, registry, peer, shared_inputs = (source_archive_pin or head, None, None, None)
         if order_only:
             source_head, registry, peer, shared_inputs = _codex_source(day, dt_producer_run, client,
                 order_only_private=owner_private_pem, at=_observe(clock))
@@ -912,6 +915,7 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--owner-public-pem', type=Path, required=True)
     parser.add_argument('--day')
+    parser.add_argument('--source-archive-pin')
     parser.add_argument('--compare-back', action='store_true')
     parser.add_argument('--compare-personal-history', action='store_true')
     parser.add_argument('--order-only', action='store_true')
@@ -929,7 +933,8 @@ def main(argv=None):
             owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
             source_diagnostics=source_diagnostics, compare_back=args.compare_back,
             compare_personal_history=args.compare_personal_history, dt_producer_run=args.dt_producer_run,
-            order_only=args.order_only, seal_order_half_lap=args.seal_order_half_lap)
+            order_only=args.order_only, seal_order_half_lap=args.seal_order_half_lap,
+            source_archive_pin=args.source_archive_pin)
     except Exception as error:
         model = 'DT_R1_ORDER_ONLY' if args.order_only else ('CODEX' if codex else 'DT')
         report = dict(schema=shadow_summary_schema(codex=codex, order_only=args.order_only),

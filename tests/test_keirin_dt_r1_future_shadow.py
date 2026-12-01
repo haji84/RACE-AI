@@ -128,6 +128,16 @@ class FutureShadowTests(unittest.TestCase):
         self.assertEqual(json.loads(stream.getvalue()), report)
         self.assertTrue(run.call_args.kwargs['order_only'])
 
+    def test_primary_cli_passes_only_the_fixed_official_source_archive(self):
+        report = {'state': self.api._report_state(True, False, False)}
+        pin = 'b' * 40
+        argv = ['--repo', '.', '--private-root', str(self.root), '--output', str(self.output),
+                '--owner-public-pem', 'owner.pem', '--source-archive-pin', pin]
+        with patch.object(self.api, 'run_future_shadow', return_value=report) as run, redirect_stdout(StringIO()):
+            self.assertEqual(self.api.main(argv), 0)
+        self.assertEqual(run.call_args.kwargs['source_archive_pin'], pin)
+        self.assertIsNone(run.call_args.kwargs['dt_producer_run'])
+
     def test_order_only_original_uses_the_frozen_input_clock_and_new_seal_clock(self):
         frozen_report = self.produce()
         baseline = next(entry for entry in self.manifest()['entries'] if entry['cipher'])

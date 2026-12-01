@@ -326,7 +326,7 @@ on:
         required: false
       dt_r1_probability_archive:
         type: string
-        description: Optional fixed result archive SHA for the probability audit or a registered prospective result
+        description: Optional fixed official archive SHA for probability audit, registered rescore or primary DT-R1 forecast
         required: false
       dt_r1_prospective_result_sha:
         type: string
@@ -344,6 +344,8 @@ on:
         type: boolean
         description: Audit the same-card prices for the fixed December 1 DT-R1 Site originals
         default: false
+  repository_dispatch:
+    types: [keirin-official-sp-settled]
   workflow_run:
     workflows: ['KEIRIN public Site result updates']
     branches: [main]
@@ -368,13 +370,14 @@ concurrency:
     "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-reviewed-numeric-replay","dt-r1-note-score","dt-r1-note-score-auto","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore",
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode)) || github.event_name == 'workflow_run') && '-settlement' ||
+    (github.event_name == 'repository_dispatch' && '-rider-dossiers') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
   queue: max
 
 jobs:
   tests:
-    if: github.event_name != 'schedule' && github.event_name != 'workflow_run'
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_run' && github.event_name != 'repository_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -563,6 +566,7 @@ jobs:
             startsWith(inputs.mode, 'dt-r1-note-') || inputs.mode == 'dt-r1-reviewed-numeric-replay' ||
             startsWith(inputs.mode, 'codex-') || startsWith(inputs.mode, 'gorione-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
+        id: result-task
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -597,7 +601,16 @@ jobs:
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
-            [[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+            case "$RESULT_MODE" in
+              dt-r1-exact-settle|dt-r1-shadow) ;;
+              dt-r1-official-line-relationship-rescore|dt-r1-official-back-third-rescore)
+                jq -e '
+                  (.inputs.dt_r1_prospective_result_sha // "" | test("^[0-9a-f]{64}$")) and
+                  (.inputs.dt_r1_readback_run // "" | test("^[1-9][0-9]{0,17}$"))
+                ' "$GITHUB_EVENT_PATH" > /dev/null ;;
+              *) exit 2 ;;
+            esac
           fi
           if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then
             [[ "$RESULT_MODE" = dt-r1-exact-settle && -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]]
@@ -1081,6 +1094,10 @@ jobs:
               python -m scripts.keirin_dt_r1_future_retain --repo "$GITHUB_WORKSPACE" \
                 --producer-run "$producer_run" --readback-run "$readback_run" "${model_args[@]}" \
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
+            if [[ "$RESULT_MODE" = dt-r1-retain ]] &&
+               jq -e '.state == "DT_R1_FUTURE_BATCH_APPENDED" and .new_first_slots > 0' "$root/safe/summary.json" > /dev/null; then
+              echo 'new_dt_r1_retention=true' >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           if [ "$RESULT_MODE" = codex-shadow ]; then
@@ -1123,6 +1140,10 @@ jobs:
             if [ "$RESULT_MODE" = dt-r1-shadow ]; then
               [[ -n "$DOSSIER_DAY" ]]
               dt_shadow_args=()
+              if [ -n "$DT_R1_PROBABILITY_ARCHIVE" ]; then
+                [[ "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
+                dt_shadow_args+=(--source-archive-pin "$DT_R1_PROBABILITY_ARCHIVE")
+              fi
               if [ "$DT_R1_COMPARE_BACK" = true ]; then
                 dt_shadow_args+=(--compare-back)
               fi
@@ -1303,6 +1324,22 @@ jobs:
           gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
             -f event_type=keirin-sealed-readback-finished -f "client_payload[run_id]=$GITHUB_RUN_ID"
 
+      - name: Notify the archived DT-R1 batch
+        if: >-
+          success() && github.event_name == 'workflow_dispatch' && github.ref_protected &&
+          github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
+          github.run_attempt == '1' && inputs.mode == 'dt-r1-retain' &&
+          steps.result-task.outputs.new_dt_r1_retention == 'true' &&
+          steps.observer-receipt.outputs.artifact-id != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
+            -f event_type=keirin-dt-r1-retained -f "client_payload[run_id]=$GITHUB_RUN_ID"
+
       - name: Notify the prospective DT-R1 handoff
         if: >-
           always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
@@ -1335,6 +1372,9 @@ jobs:
       github.ref == 'refs/heads/main' &&
       vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
       (github.event_name == 'schedule' ||
+       (github.event_name == 'repository_dispatch' && github.ref_protected &&
+        github.event.action == 'keirin-official-sp-settled' && github.actor == 'github-actions[bot]' &&
+        github.run_attempt == '1') ||
        (github.event_name == 'workflow_dispatch' && needs.tests.result == 'success' &&
         inputs.mode == 'rider-dossiers'))
     runs-on: ubuntu-24.04

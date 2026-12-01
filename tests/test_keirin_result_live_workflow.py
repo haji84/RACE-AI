@@ -305,6 +305,15 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('note_args+=(--publish-public)', branch)
         self.assertIn('python -m scripts.keirin_dt_r1_note_settle', branch)
 
+    def test_codex_start_notice_is_limited_to_successful_first_dt_retention(self):
+        job = self.job()
+        step = job.split('Notify the archived DT-R1 batch', 1)[1].split('      - name:', 1)[0]
+        for token in ("github.ref_protected", "github.actor == 'github-actions[bot]'",
+                      "github.run_attempt == '1'", "inputs.mode == 'dt-r1-retain'",
+                      'steps.observer-receipt.outputs.artifact-id', 'event_type=keirin-dt-r1-retained'):
+            self.assertIn(token, step)
+        self.assertNotIn("inputs.mode == 'codex-retain'", step)
+
     def test_public_result_completion_can_only_run_the_enrolled_snapshot_replay(self):
         text = self.text()
         self.assertIn("workflow_run:\n    workflows: ['KEIRIN public Site result updates']", text)
@@ -490,6 +499,12 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('dossier-context', options)
         self.assertIn('needs: [tests, observe-results]', job)
         self.assertIn('scripts.keirin_daily_rider_update', job)
+        self.assertIn("repository_dispatch:\n    types: [keirin-official-sp-settled]", text)
+        self.assertIn("github.event.action == 'keirin-official-sp-settled'", job)
+        self.assertIn("github.actor == 'github-actions[bot]'", job)
+        self.assertIn("github.event_name != 'repository_dispatch'", text.split('  tests:', 1)[1].split('  observe-results:', 1)[0])
+        self.assertIn("(github.event_name == 'repository_dispatch' && '-rider-dossiers')", text)
+        self.assertNotIn("github.event_name == 'repository_dispatch'", self.job())
         self.assertNotIn('scripts.keirin_result_watch', job)
         self.assertNotIn('RACE_AI_STATE_KEY', job)
         observer = self.job()
