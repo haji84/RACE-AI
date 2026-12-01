@@ -54,13 +54,15 @@ def _selected_ids(store, limit):
 
 
 def rolling_study_plan(repo, index_commit, code_sha, *, now):
-    """Select the already elapsed JST window and bound possible matched coverage."""
+    """Bound the closed window by indexed results and independently by timely venue geometry."""
     from race_ai import keirin_official_nationwide_records as records
+    from research.chatgpt_dt_r1.venues import VenueStore
 
     today = clock(now.isoformat()).astimezone(JST).date()
     first = (today - timedelta(days=_EVALUATION_DAY_COUNT + 1)).isoformat()
     plan = study_plan(first, index_commit, code_sha, now=now)
-    by_day = {}
+    venues = VenueStore.load()
+    indexed_by_day, geometry_by_day = {}, {}
     for day in (first, *plan['evaluation_days']):
         fit = day == first
         limit = plan['fit_limit'] if fit else plan['evaluation_limit']
@@ -68,22 +70,38 @@ def rolling_study_plan(repo, index_commit, code_sha, *, now):
         store = records.RecordStore(repo, day, index_commit=index_commit)
         if store.head != index_commit:
             raise ValueError('GORICAL_PACE_INDEX_BINDING_CHANGED')
-        by_day[day] = 0
+        indexed_by_day[day] = geometry_by_day[day] = 0
         for race_id in _selected_ids(store, limit):
             cutoff = clock(store.index['originals'][race_id]['cutoff_at'])
-            by_day[day] += any(cutoff < clock(version['observed_at']) < boundary
-                              for version in store.index['results'].get(race_id, ()))
-    possible = [by_day[day] for day in plan['evaluation_days']]
-    possible_days = sum(value > 0 for value in possible)
-    if by_day[first] < FIT_MIN_RACES:
+            if not any(cutoff < clock(version['observed_at']) < boundary
+                       for version in store.index['results'].get(race_id, ())):
+                continue
+            indexed_by_day[day] += 1
+            geometry = venues.features(race_id[8:10], day, (cutoff - T15).isoformat())
+            geometry_by_day[day] += geometry['venue_circumference_m'] is not None
+
+    indexed_evaluation = [indexed_by_day[day] for day in plan['evaluation_days']]
+    geometry_evaluation = [geometry_by_day[day] for day in plan['evaluation_days']]
+    indexed_days = sum(value > 0 for value in indexed_evaluation)
+    geometry_days = sum(value > 0 for value in geometry_evaluation)
+    indexed_races = sum(indexed_evaluation)
+    geometry_races = sum(geometry_evaluation)
+    if indexed_by_day[first] < FIT_MIN_RACES:
         state = 'HELD_INDEXED_TRAINING_COVERAGE'
-    elif possible_days < _EVALUATION_DAY_COUNT or sum(possible) < EVALUATION_MIN_RACES:
+    elif indexed_days < _EVALUATION_DAY_COUNT or indexed_races < EVALUATION_MIN_RACES:
         state = 'HELD_INDEXED_EVALUATION_COVERAGE'
+    elif geometry_by_day[first] < FIT_MIN_RACES:
+        state = 'HELD_TRAINING_GEOMETRY'
+    elif geometry_days < _EVALUATION_DAY_COUNT or geometry_races < EVALUATION_MIN_RACES:
+        state = 'HELD_EVALUATION_GEOMETRY'
     else:
         state = 'READY_FOR_AUTHENTICATED_FIT'
     return _seal(dict(schema='GORICAL_OFFICIAL_PACE_ROLLING_PREFLIGHT_V1', plan=plan, state=state,
-                      training_races_upper_bound=by_day[first], evaluation_races_upper_bound=sum(possible),
-                      indexed_evaluation_days=possible_days, indexed_races_upper_bound_by_day=by_day))
+                      training_races_upper_bound=indexed_by_day[first], evaluation_races_upper_bound=indexed_races,
+                      indexed_evaluation_days=indexed_days, indexed_races_upper_bound_by_day=indexed_by_day,
+                      training_geometry_races_upper_bound=geometry_by_day[first],
+                      evaluation_geometry_races_upper_bound=geometry_races, geometry_evaluation_days=geometry_days,
+                      geometry_races_upper_bound_by_day=geometry_by_day))
 
 
 def _check_record(record, schema):
