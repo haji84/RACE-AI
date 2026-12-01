@@ -284,6 +284,10 @@ on:
         type: string
         description: Encrypted Git history SHA for an exact primary comparison with the measured DT-R1 AVX2 profile
         required: false
+      dt_r1_codex_prior_pair_archive:
+        type: string
+        description: Result archive SHA for the previously validated December 1 DT-R1 and Codex pair
+        required: false
       dt_r1_history_avx2_archive:
         type: string
         description: Encrypted Git history SHA for an exact DT-R1 history comparison with the measured AVX2 profile
@@ -509,6 +513,7 @@ jobs:
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}
+          DT_R1_CODEX_PRIOR_PAIR_ARCHIVE: ${{ inputs.dt_r1_codex_prior_pair_archive }}
           DT_R1_HISTORY_AVX2_ARCHIVE: ${{ inputs.dt_r1_history_avx2_archive }}
           DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE: ${{ inputs.dt_r1_order_half_lap_avx2_archive }}
           DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}
@@ -516,6 +521,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
+          if [[ -n "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" ]]; then
+            [[ "$RESULT_MODE" = codex-primary-settle && -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" &&
+               "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" =~ ^[0-9a-f]{40}$ ]] || exit 2
+          fi
           [[ -z "$DT_R1_HISTORY_AVX2_ARCHIVE" || "$RESULT_MODE" = dt-r1-exact-settle ]]
           if [[ -n "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE" ]]; then
             [[ "$RESULT_MODE" = dt-r1-order-half-lap-prospective-settle && "$DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ ]] || exit 2
@@ -819,6 +828,9 @@ jobs:
             elif [ "$RESULT_MODE" = codex-primary-settle ]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--compare-codex-primary-only)
+              if [[ -n "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" ]]; then
+                day_arg+=(--codex-prior-pair-archive "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE")
+              fi
               if [[ -n "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" ]]; then
                 [[ "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]
                 day_arg+=(--codex-primary-avx2-archive "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE")

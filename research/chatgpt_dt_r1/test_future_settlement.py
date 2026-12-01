@@ -856,6 +856,121 @@ class FutureSettlementTests(unittest.TestCase):
                 store.assert_not_called()
                 score.assert_not_called()
 
+    def test_prior_pair_archive_requires_exclusive_primary_comparison(self):
+        base = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--day', '2026-12-01']
+        pin = ['--codex-prior-pair-archive', 'a' * 40]
+        for options in (pin, ['--compare-codex-primary-only', *pin, '--codex-primary-avx2-archive', 'b' * 40]):
+            with (self.subTest(options=options), redirect_stderr(StringIO()),
+                  patch.object(settle, 'run_settlement') as run, self.assertRaises(SystemExit)):
+                settle.main([*base, *options])
+                run.assert_not_called()
+        with (redirect_stdout(StringIO()), patch.object(settle, 'run_settlement', return_value={
+                'state': 'DT_CODEX_PRIOR_PAIR_RESCORED'}) as run):
+            self.assertEqual(settle.main([*base, '--compare-codex-primary-only', *pin]), 0)
+            self.assertEqual(run.call_args.kwargs['codex_prior_pair_archive'], 'a' * 40)
+
+    def test_prior_pair_sealed_forecast_stays_bound_to_riders_clocks_and_input(self):
+        rid, day = RACES[0], DAY
+        clocks = dict(prediction_at=day+'T10:30:00+09:00', cutoff_at=day+'T11:00:00+09:00')
+        sealed = dict(forecast(rid), **clocks, model_id='chatgpt-dt-r1', cohort='prospective')
+        row = dict(input_sha256='a'*64, feature_input_sha256='b'*64, source_attestation_sha256='c'*64)
+        shared = {'input_sha256': row['input_sha256']}
+        contents = dict(forecast=sealed, feature_row=row, shared_material=shared)
+        entry = dict(clocks=clocks, bindings=dict(input_sha256=row['input_sha256'],
+            feature_input_sha256=row['feature_input_sha256'], source_receipt_sha256=row['source_attestation_sha256'],
+            shared_material_sha256=settle.digest(shared)))
+        original = dict(day_jst=day, race_id=rid, snapshot=dict(riders=[{'car':car} for car in (1,2,3)]))
+        manifest = dict(model=dict(model_id='chatgpt-dt-r1', model_sha256=shadow.MODEL_SHA))
+        self.assertIs(settle._restore_prior_distribution(contents, entry, original, manifest), sealed)
+        for changed, record in ((dict(sealed, input_sha256='d'*64), original),
+                                (dict(sealed, prediction_at=day+'T10:31:00+09:00'), original),
+                                (sealed, dict(original, snapshot=dict(riders=[{'car':car} for car in (1,2,4)])))):
+            with self.subTest(changed=changed is sealed), self.assertRaisesRegex(settle.SettlementError,
+                                                                                'PRIOR_PAIR_FORECAST_BINDING'):
+                settle._restore_prior_distribution(dict(contents, forecast=changed), entry, record, manifest)
+
+    def test_prior_pair_scoring_requires_both_canonical_pins_and_the_proven_originals(self):
+        from scripts import keirin_dt_r1_prior_pair_evidence as proof
+
+        day, pin, code = '2026-12-01', 'a' * 40, 'c' * 40
+        old, current = object(), object()
+        certificate = dict(prior_forecast_archive_commit=proof.PRIOR_ARCHIVE, independently_replayed_pairs=40)
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+
+            def score_day(work, target, private, trained, venues, client, now, legacy, **options):
+                verify.assert_called_once_with(work, old, current)
+                self.assertIs(target, current)
+                self.assertIs(options['prior_pair_proof'], certificate)
+                self.assertIs(options['codex_repo'], repo)
+                self.assertIsNone(trained)
+                self.assertIsNone(venues)
+                return dict(owner_originals_replayed=40, pdca={},
+                            metrics=dict(paired_codex=dict(official_scorable_pairs=17)))
+
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', code)),
+                  patch.object(settle, 'GitHubEvidenceClient') as client,
+                  patch.object(shadow, 'load_frozen') as load_model,
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head'),
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore', side_effect=(current, old, current, old)) as store,
+                  patch.object(proof, 'authenticate_prior_pair', return_value=certificate) as authenticate,
+                  patch.object(proof, 'verify_unchanged_originals') as verify,
+                  patch.object(settle, '_score_archived_day', side_effect=score_day) as score):
+                options = dict(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                               day=day, archived_day=True, compare_codex_primary_only=True,
+                               codex_prior_pair_archive=pin)
+                result = settle.run_settlement(**options)
+                work = store.call_args.args[0]
+                self.assertEqual(lineage.call_args_list, [call(work, pin), call(work, proof.PRIOR_ARCHIVE)])
+                self.assertEqual([item.kwargs['index_commit'] for item in store.call_args_list],
+                                 [pin, proof.PRIOR_ARCHIVE])
+                authenticate.assert_called_once_with(client.return_value, day)
+                self.assertEqual(result['state'], 'DT_CODEX_PRIOR_PAIR_RESCORED')
+                self.assertEqual(result['forecast_archive_commit'], proof.PRIOR_ARCHIVE)
+                self.assertEqual(result['result_archive_commit'], pin)
+                self.assertEqual(result['owner_originals_restored'], 40)
+                self.assertEqual(result['primary_forecasts_recomputed'], 0)
+                self.assertNotIn('pdca', result)
+
+                verify.side_effect = ValueError('changed prediction tree')
+                score.reset_mock()
+                with self.assertRaisesRegex(settle.SettlementError, 'PRIOR_PAIR_ORIGINAL_TREES_UNVERIFIED'):
+                    settle.run_settlement(**options)
+                score.assert_not_called()
+                load_model.assert_not_called()
+
+    def test_prior_pair_blocks_all_result_reads_when_an_original_cannot_be_restored(self):
+        day = '2026-12-01'
+        races = [f'20261201{10+number//12:02d}{number%12+1:02d}' for number in range(59)]
+        originals = {rid: {'evidence_sha256': rid} for rid in races}
+        source = SimpleNamespace(index=dict(originals=originals))
+        current = SimpleNamespace(day=day, head='b'*40, repo=Path('/reader'), index=source.index)
+        manifest = dict(summary=dict(reader_run_id='123', source_archive_commit='a'*40))
+        selected = {slot: dict(entry=dict(slot_sha256=slot), manifest=manifest)
+                    for rid in races[:40] for slot in (shadow.slot(day, rid),)}
+        with (patch.object(settle, '_load_registry', return_value={'registered_race_ids': races}),
+              patch.object(settle.batch_retention, 'read_retained_forecasts', return_value=selected),
+              patch.object(settle.records, 'RecordStore', return_value=source),
+              patch.object(settle.records, 'prefetch_original_sources'),
+              patch.object(settle, '_prepare_codex_pair', return_value=Mock()) as pair,
+              patch.object(settle, '_replay_registered', return_value=(None, dict.fromkeys(races[:39]), {}, {})),
+              patch.object(settle, '_score_replayed_registered') as score,
+              patch.object(settle, '_prefetch_result_ciphers') as prefetch):
+            with self.assertRaisesRegex(settle.SettlementError, 'PRIOR_PAIR_DT_ORIGINAL_AUTHENTICATION_FAILED'):
+                settle._score_archived_day(None, current, b'', None, None, None, lambda: None, None,
+                    codex_repo=current.repo, prior_pair_proof={'independently_replayed_pairs': 40})
+            self.assertIs(pair.call_args.kwargs['prior_distribution'], settle._restore_prior_distribution)
+            pair.side_effect = settle.SettlementError('CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
+            with self.assertRaisesRegex(settle.SettlementError, 'CODEX_PROFILE_PEER_REPLAY_UNVERIFIED'):
+                settle._score_archived_day(None, current, b'', None, None, None, lambda: None, None,
+                    codex_repo=current.repo, prior_pair_proof={'independently_replayed_pairs': 40})
+            score.assert_not_called()
+            prefetch.assert_not_called()
+
     def test_codex_primary_avx2_runtime_hold_does_not_open_the_model_archive_or_results(self):
         day, pin = '2026-12-01', 'a' * 40
         repo = Path('/synthetic')
