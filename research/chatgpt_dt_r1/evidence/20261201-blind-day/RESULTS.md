@@ -267,3 +267,5 @@ Codexの確率再現はPR #590で、時刻・資料・特徴を検証した後�
 14:00、朝の83原本は公開一致28件を採点。三連単1点4/28、4点11/28、二車単1点7/28。可変の三連単は10/28（採点済み28枠の買い目116点）。未照合55件で、公開の出走表未確認は0件。 [公開採点](https://github.com/haji84/RACE-AI/actions/runs/46579512429) · [固定集計](dt-r1-note-score-1400.json)
 
 14:01、先行するCodex夜間6枠を長期保全し、暗号アーカイブの初回枠を読み戻した。DT-R1とCodexの初回枠が同じ35件であることを確認した。 [長期保全](https://github.com/haji84/RACE-AI/actions/runs/46579368129) · [固定集計](codex-night-retention-1401.json) · [暗号アーカイブ](https://github.com/haji84/RACE-AI/commit/ab42e4ff22b70f5c58b00f5cf21df4decfb32cbd)
+
+14:07、追加5枠のDT-R1原本を独立サーバー時刻で認証して長期保全した。暗号アーカイブの初回枠はDT-R1が40件、Codexが35件で、共通35件。先行する夜間6枠は固定106特徴版の既存3枠と重複がないことを確認し、同じ公式事前資料と締切で固定106特徴版の上がり対照46580391819を開始した。 [追加保全](dt-r1-late-retention-1407.json) · [暗号アーカイブ](https://github.com/haji84/RACE-AI/commit/1cb905d76e8861a5a64d53eadfc043d78d1cee2d) · [夜間6枠の比較予想](https://github.com/haji84/RACE-AI/actions/runs/46580391819)
