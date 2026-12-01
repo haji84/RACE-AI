@@ -195,6 +195,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # Same existing encrypted Git archive as the protected official result job.
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -225,8 +228,11 @@ jobs:
           umask 077
           private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
           trap 'rm -rf -- "$private"' EXIT
+          status=0
           python -m scripts.keirin_gorical official-replay --repo "$GITHUB_WORKSPACE" \
-            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12 > "$private/report.json"
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12 > "$private/report.json" || status=$?
+          unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
+          if [ ! -s "$private/report.json" ]; then exit "$status"; fi
           python - "$private/report.json" <<'PYBLOCK'
           import json, os, sys
           from pathlib import Path
@@ -239,3 +245,4 @@ jobs:
               print('## GORICAL official retrospective results', '~~~json',
                     json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
           PYBLOCK
+          exit "$status"
