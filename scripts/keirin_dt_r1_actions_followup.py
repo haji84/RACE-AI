@@ -1,4 +1,4 @@
-"""Continue one sealed DT-R1, Codex, or order-only batch from GitHub evidence."""
+"""Continue one sealed forecasting or prospective research stage from GitHub evidence."""
 
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from time import sleep
+from time import monotonic, sleep
 from urllib.parse import urlencode
 from zipfile import BadZipFile, ZipFile
 
@@ -29,14 +29,17 @@ WORKFLOW_API = f'{REPO_API}/actions/workflows/{WORKFLOW}'
 WORKFLOW_REF = f'{REPO}/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main'
 WORKFLOW_NAME = 'KEIRIN result updates'
 READER_EVENT = 'keirin-sealed-readback-finished'
+PROSPECTIVE_EVENT = 'keirin-dt-r1-prospective-finished'
 READER_POLLS = 5
 READER_POLL_SECONDS = 3
+PROSPECTIVE_RECOVERY_WINDOW = timedelta(minutes=10)
 LOOKBACK = timedelta(hours=3)
 T15 = timedelta(seconds=POLICY.minimum_margin_seconds)
 MAX_MANIFEST_BYTES = 2_000_000
 MAX_RUNS = 100
 MAX_CANDIDATES = 3
 MAX_RACES = 600  # Same cap as the existing official records schema.
+JST = timezone(timedelta(hours=9))
 QUEUED = ('requested', 'queued', 'pending', 'waiting')
 RUN_ID = r'[1-9][0-9]{0,17}'
 LABEL = re.compile(rf'KEIRIN sealed ([a-z0-9-]+) ({RUN_ID}|-) ({RUN_ID}|-)')
@@ -51,6 +54,13 @@ PRODUCERS = {
 FAMILIES = {item[0] for item in PRODUCERS.values()}
 READERS = {family + '-readback': family for family in FAMILIES}
 RETAINERS = {family + '-retain' for family in FAMILIES}
+PROSPECTIVE_BASE = 'dt-r1-official-prospective-base'
+PROSPECTIVE_FREEZES = {
+    'dt-r1-official-line-relationship-freeze': ('LINE_RELATIONSHIP', 'ARCHIVED_TWO_YEAR_FITS_OFFICIAL_SEVEN_JST_DAY_RESEARCH'),
+    'dt-r1-official-back-third-freeze': ('BACK_THIRD', 'ARCHIVED_BACK_THIRD_FIT_OFFICIAL_SEVEN_JST_DAY_RESEARCH'),
+}
+PROSPECTIVE_READERS = {mode.removesuffix('-freeze') + '-rescore': mode for mode in PROSPECTIVE_FREEZES}
+PROSPECTIVE_FINISHES = PROSPECTIVE_FREEZES.keys() | PROSPECTIVE_READERS.keys()
 
 
 def _run_identity(run, workflow_id):
@@ -77,7 +87,13 @@ def _label(run):
         return None
     mode, producer, reader = match.groups()
     present = producer != '-' and producer != str(run['id'])
-    if mode in PRODUCERS:
+    if mode == PROSPECTIVE_BASE:
+        valid = producer == reader == '-'
+    elif mode in PROSPECTIVE_FREEZES:
+        valid = present and reader == '-'
+    elif mode in PROSPECTIVE_READERS:
+        valid = present and reader not in ('-', producer, str(run['id']))
+    elif mode in PRODUCERS:
         valid = reader == '-' and (producer == '-' if mode == 'dt-r1-shadow' else present)
     elif mode in READERS:
         valid = present and reader == '-'
@@ -117,33 +133,36 @@ def _queue_clear(gh, workflow_id):
             raise Hold('HOLD_SHARED_RESULT_QUEUE')
 
 
-def _ready(run):
-    return (run['status'] == 'completed' and run.get('conclusion') == 'success'
+def _ready(run, *, allow_failure=False):
+    conclusions = ('success', 'failure') if allow_failure else ('success',)
+    return (run['status'] == 'completed' and run.get('conclusion') in conclusions
             and type(run.get('run_attempt')) is int and run['run_attempt'] == 1)
 
 
-def _canonical_reader(gh, workflow_id, run_id, now):
+def _canonical_reader(gh, workflow_id, run_id, now, *, allowed_modes=READERS):
     run = metadata(gh, f'{REPO_API}/actions/runs/{run_id}')
     reason = 'HOLD_UNTRUSTED_SIGNALED_READER'
     require(_run_identity(run, workflow_id) and run['id'] == int(run_id)
             and run.get('event') == 'workflow_dispatch' and type(run.get('run_attempt')) is int
             and run['run_attempt'] == 1, reason)
     label = _label(run)
-    require(label is not None and label[0] in READERS
+    require(label is not None and label[0] in allowed_modes
             and utc(run.get('created_at'), now, reason) >= now - LOOKBACK, reason)
     return run, label
 
 
-def _wait_for_reader(gh, workflow_id, trigger, now, wait):
+def _wait_for_reader(gh, workflow_id, trigger, now, wait, *, event=READER_EVENT):
     # The sender uploads its receipt first, then GitHub marks the whole run complete.
     payload = trigger.get('client_payload') if isinstance(trigger, dict) else None
     require(isinstance(payload, dict) and set(payload) == {'run_id'}
-            and trigger.get('action') == READER_EVENT and isinstance(payload['run_id'], str)
+            and trigger.get('action') == event and isinstance(payload['run_id'], str)
             and re.fullmatch(RUN_ID, payload['run_id']) is not None, 'HOLD_UNTRUSTED_READER_WAKE')
+    prospective = event == PROSPECTIVE_EVENT
+    modes = PROSPECTIVE_FINISHES if prospective else READERS
     for attempt in range(READER_POLLS):
-        reader, label = _canonical_reader(gh, workflow_id, payload['run_id'], now)
+        reader, label = _canonical_reader(gh, workflow_id, payload['run_id'], now, allowed_modes=modes)
         if reader.get('status') == 'completed':
-            require(_ready(reader), 'HOLD_SIGNALED_READER_FAILED')
+            require(_ready(reader, allow_failure=prospective), 'HOLD_SIGNALED_READER_FAILED')
             return reader, label
         require(reader.get('status') in (*QUEUED, 'in_progress'), 'HOLD_UNTRUSTED_SIGNALED_READER')
         if attempt + 1 < READER_POLLS:
@@ -275,8 +294,251 @@ def _check_receipts(client, producer_run, producer_label, reader, now):
                 for row in observed['records']), 'HOLD_READER_T15_CLOSED')
 
 
-def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wait=sleep):
+def _prospective_root(run, label):
+    mode, producer, baseline = label
+    if mode == PROSPECTIVE_BASE:
+        return str(run['id'])
+    return producer if mode in PROSPECTIVE_FREEZES else baseline
+
+
+def _prospective_pick(runs, now, *, root_id=None):
+    """Select one stage for one explicitly enrolled JST day."""
+    day = now.astimezone(JST).date()
+    baselines = [row for row, label in runs.values() if label and label[0] == PROSPECTIVE_BASE
+                 and utc(row['created_at'], now).astimezone(JST).date() == day
+                 and (row['status'] != 'completed' or _ready(row))]
+    require(len(baselines) < 2, 'HOLD_PROSPECTIVE_BASELINE_AMBIGUOUS')
+    if not baselines or not _ready(baselines[0]):
+        return None
+    baseline = baselines[0]
+    baseline_id = str(baseline['id'])
+    if root_id is not None and root_id != baseline_id:
+        return None
+
+    stages = [(row, label) for row, label in runs.values() if label and label[0] in PROSPECTIVE_FINISHES
+              and _prospective_root(row, label) == baseline_id]
+    if any(row['status'] != 'completed' for row, _ in stages):
+        return None
+    require(all(_ready(row, allow_failure=True) for row, _ in stages), 'HOLD_PROSPECTIVE_STAGE_STOPPED')
+    freezes, readbacks = [], []
+    for mode in PROSPECTIVE_FREEZES:
+        attempted = [row for row, label in stages if label[0] == mode]
+        require(len(attempted) < 2, 'HOLD_PROSPECTIVE_FREEZE_AMBIGUOUS')
+        if not attempted:
+            freezes.append((mode, baseline, None))
+            continue
+        frozen = attempted[0]
+        target = mode.removesuffix('-freeze') + '-rescore'
+        readers = [label for _, label in runs.values() if label and label[:2] == (target, str(frozen['id']))]
+        require(all(label[2] == baseline_id for label in readers), 'HOLD_PROSPECTIVE_READBACK_BASELINE_CHANGED')
+        if _ready(frozen) and not readers:
+            readbacks.append((target, baseline, frozen))
+    remaining = readbacks or freezes
+    return remaining[0] if remaining else None
+
+
+def _prospective_receipt(client, run, now):
+    try:
+        receipt = fetch_report(client, str(run['id']))
+    except ValueError as error:
+        raise Hold('HOLD_PROSPECTIVE_RECEIPT_UNVERIFIED') from error
+    report = receipt['report']
+    witness = receipt['packet']['run']
+    require(receipt['commit'] == run['head_sha'] and receipt['run_id'] == run['id'] and
+            witness['display_title'] == run['display_title'] and _ready(witness) and
+            report.get('reader_run_id') == str(run['id']) and report.get('reader_code_commit') == run['head_sha'] and
+            report.get('day_jst') == now.astimezone(JST).date().isoformat() and
+            _counts(report, 'forecast_races', 'registered_races') and sha(report.get('source_archive_commit')) and
+            all(type(report.get(key)) is int and report[key] == 0
+                for key in ('target_result_reads', 'provider_source_requests', 'state_writes')) and
+            report.get('production_promoted') is False, 'HOLD_PROSPECTIVE_RECEIPT_UNVERIFIED')
+    return receipt
+
+
+def _prospective_cipher(client, receipt):
+    """Check immutable encrypted-artifact metadata before the protected reader decrypts it."""
+    run_id = receipt['run_id']
+    name = f'keirin-dt-r1-blind-day-cipher-{run_id}'
+    reason = 'HOLD_PROSPECTIVE_CIPHER_UNVERIFIED'
+    try:
+        data = client.json(f'/actions/runs/{run_id}/artifacts?per_page=100')
+    except ValueError as error:
+        raise Hold(reason) from error
+    rows, total = listing(data, 'artifacts', 100, reason)
+    matching = [row for row in rows if row.get('name') == name]
+    require(len(rows) == total and len(matching) == 1, reason)
+    artifact = matching[0]
+    upload = utc(artifact.get('created_at'), receipt['completed_at'], reason)
+    frozen = utc(receipt['report'].get('forecasts_frozen_at'), receipt['completed_at'], reason)
+    require(positive_id(artifact.get('id')) and artifact['id'] != receipt['artifact_id'] and
+            artifact.get('expired') is False and artifact.get('workflow_run') == receipt['packet']['artifact']['workflow_run']
+            and bool(re.fullmatch(r'sha256:[0-9a-f]{64}', str(artifact.get('digest', '')))) and
+            receipt['started_at'] <= frozen <= upload <= receipt['completed_at'], reason)
+
+
+def _prospective_evidence(client, baseline_run, frozen_run, now):
+    baseline = _prospective_receipt(client, baseline_run, now)
+    report = baseline['report']
+    require(report.get('schema') == 'DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1' and
+            report.get('scope') == 'PROSPECTIVE_RESULTS_UNREAD_DAILY_BASELINE' and
+            report.get('state') == 'PROSPECTIVE_BASELINE_CIPHER_SAVED' and
+            report.get('model_id') == 'chatgpt-dt-r1' and report.get('result_archive_commit') is None and
+            all(type(report.get(key)) is int and report[key] == 0 for key in
+                ('target_result_reads_before_freeze', 'common_scorable', 'official_scorable')) and
+            all(DIGEST.fullmatch(str(report.get(key, ''))) for key in
+                ('model_sha256', 'forecast_cipher_sha256', 'projection_sha256')), 'HOLD_PROSPECTIVE_BASELINE_UNVERIFIED')
+    cutoff = utc(report.get('earliest_forecast_cutoff_at'), now + timedelta(days=1),
+                 'HOLD_PROSPECTIVE_BASELINE_UNVERIFIED')
+    deadline = cutoff - T15
+    require(cutoff.astimezone(JST).date() == now.astimezone(JST).date()
+            and baseline['completed_at'] <= min(deadline, now), 'HOLD_PROSPECTIVE_T15_CLOSED')
+    _prospective_cipher(client, baseline)
+    frozen = None
+    if frozen_run is not None:
+        prefix, scope = PROSPECTIVE_FREEZES[_label(frozen_run)[0]]
+        frozen = _prospective_receipt(client, frozen_run, now)
+        pair = frozen['report']
+        require(pair.get('schema') == f'DT_R1_OFFICIAL_{prefix}_PROSPECTIVE_V1' and pair.get('scope') == scope and
+                pair.get('state') == f'{prefix}_PROSPECTIVE_CIPHER_SAVED' and
+                pair.get('base_producer_run_id') == str(baseline_run['id']) and
+                pair.get('base_model_sha256') == report['model_sha256'] and
+                pair.get('base_forecast_cipher_sha256') == report['forecast_cipher_sha256'] and
+                pair.get('base_projection_sha256') == report['projection_sha256'] and
+                pair.get('new_forecasts') == report['forecast_races'] and
+                all(pair.get(key) == report[key] for key in ('day_jst', 'source_archive_commit', 'registered_races', 'forecast_races')) and
+                all(DIGEST.fullmatch(str(pair.get(key, ''))) for key in ('forecast_cipher_sha256', 'packet_sha256')) and
+                baseline['completed_at'] <= frozen['started_at'] <= frozen['completed_at'] <= min(deadline, now),
+                'HOLD_PROSPECTIVE_FROZEN_COHORT_CHANGED')
+        _prospective_cipher(client, frozen)
+    return baseline, frozen, deadline
+
+
+def _prospective_verified_reader(client, runs, signaled, now):
+    if signaled is None:
+        return {}
+    reader_run, (mode, frozen_id, baseline_id) = signaled
+    if mode not in PROSPECTIVE_READERS or not _ready(reader_run):
+        return {}
+    baseline_run, base_label = runs.get(baseline_id, ({}, None))
+    frozen_run, frozen_label = runs.get(frozen_id, ({}, None))
+    reason = 'HOLD_PROSPECTIVE_READBACK_UNVERIFIED'
+    require(base_label == (PROSPECTIVE_BASE, '-', '-') and
+            frozen_label == (PROSPECTIVE_READERS[mode], baseline_id, '-') and
+            all(_ready(run) and run['head_sha'] == reader_run['head_sha'] for run in (baseline_run, frozen_run)), reason)
+    baseline, frozen, deadline = _prospective_evidence(client, baseline_run, frozen_run, now)
+    reader = _prospective_receipt(client, reader_run, now)
+    report = reader['report']
+    producer = frozen['report']
+    prefix, _ = PROSPECTIVE_FREEZES[frozen_label[0]]
+    shared = ('schema', 'scope', 'day_jst', 'source_archive_commit', 'registered_races', 'forecast_races',
+              'base_producer_run_id', 'base_model_sha256', 'base_forecast_cipher_sha256', 'base_projection_sha256',
+              'model_archive_commit', 'model_sha256', 'official_history_policy', 'forecasts_frozen_at',
+              'forecast_cipher_sha256', 'packet_sha256')
+    upload = utc(reader['packet']['artifact'].get('created_at'), now, reason)
+    observed = utc(report.get('readback_verified_at'), now, reason)
+    witness = utc(report.get('server_witness_at'), now, reason)
+    require(report.get('state') == f'{prefix}_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS' and
+            report.get('producer_run_id') == frozen_id and
+            all(key in report and report[key] == producer.get(key) for key in shared) and
+            all(type(report.get(key)) is int and report[key] == 0
+                for key in ('target_result_lookups', 'common_scorable', 'new_forecasts')) and
+            len({row['job_id'] for row in (baseline, frozen, reader)}) == 3 and
+            len({row['artifact_id'] for row in (baseline, frozen, reader)}) == 3 and
+            frozen['completed_at'] == witness <= reader['started_at'] <= observed <= upload <=
+            reader['completed_at'] <= min(deadline, now), reason)
+    return dict(verified_readback_run_id=str(reader['run_id']), verified_readback_job_id=reader['job_id'],
+                verified_readback_completed_at=reader['completed_at'].isoformat(),
+                verified_readback_receipt_sha256=reader['archive_sha256'])
+
+
+def _refresh_signal(runs, signaled):
+    if signaled is not None:
+        source, label = signaled
+        key = str(source['id'])
+        listed, observed = runs.get(key, ({}, None))
+        require(observed == label and listed.get('head_sha') == source['head_sha'],
+                'HOLD_SIGNALED_READER_HISTORY_UNVERIFIED')
+        # The canonical run response may lead a stale list response.
+        runs[key] = signaled
+
+
+def _prospective_dispatch(gh, client, workflow_id, runs, *, current_time, checkout_sha, triggered_run_id, signaled):
+    now = current_time()
+    root_id = None
+    if triggered_run_id is not None:
+        run, label = runs[triggered_run_id]
+        root_id = _prospective_root(run, label)
+    witness = signaled
+    if witness is None and triggered_run_id is None:
+        # Recover an absent bot notification without repeatedly downloading old receipts.
+        recent_readers = [(row, label) for row, label in runs.values()
+                          if label and label[0] in PROSPECTIVE_READERS and _ready(row)
+                          and row['head_sha'] == checkout_sha
+                          and utc(row['created_at'], now).astimezone(JST).date() == now.astimezone(JST).date()
+                          and utc(row.get('updated_at'), now) >= now - PROSPECTIVE_RECOVERY_WINDOW]
+        witness = max(recent_readers, key=lambda item: utc(item[0]['updated_at'], now), default=None)
+    try:
+        proof = _prospective_verified_reader(client, runs, witness, now)
+    except Hold:
+        if signaled is not None or getattr(client, 'stopped_reason', None):
+            raise
+        proof = {}
+    try:
+        pick = _prospective_pick(runs, now, root_id=root_id)
+        if pick is not None:
+            result = _dispatch_prospective_stage(gh, client, workflow_id, *pick,
+                current_time=current_time, now=now, checkout_sha=checkout_sha, root_id=root_id, signaled=signaled)
+            return dict(result, **proof)
+    except Hold as error:
+        if not proof:
+            raise
+        return dict(schema=SCHEMA, state='VERIFIED_PROSPECTIVE_READBACK', next_stage_hold=str(error), **proof)
+    return dict(schema=SCHEMA, state='VERIFIED_PROSPECTIVE_READBACK', **proof) if proof else None
+
+
+def _dispatch_prospective_stage(gh, client, workflow_id, target, baseline, frozen, *,
+                                current_time, now, checkout_sha, root_id, signaled):
+    sources = (baseline,) if frozen is None else (baseline, frozen)
+    require(all(run['head_sha'] == checkout_sha for run in sources), 'HOLD_PROSPECTIVE_MAIN_CHANGED')
+    _queue_clear(gh, workflow_id)
+    _, _, deadline = _prospective_evidence(client, baseline, frozen, now)
+    require(current_time() < deadline, 'HOLD_PROSPECTIVE_T15_CLOSED')
+    latest_runs, _ = _history(gh, workflow_id, now)
+    if signaled is not None:
+        source, label = signaled
+        current = _canonical_reader(gh, workflow_id, str(source['id']), now,
+                                    allowed_modes=PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE})
+        require(current[1] == label and current[0].get('head_sha') == source['head_sha'] and
+                current[0].get('conclusion') == source['conclusion'] and
+                _ready(current[0], allow_failure=label[0] in PROSPECTIVE_FINISHES),
+                'HOLD_PROSPECTIVE_SOURCE_RUN_CHANGED')
+        _refresh_signal(latest_runs, current)
+    latest = _prospective_pick(latest_runs, now, root_id=root_id)
+    require(latest is not None and latest[0] == target and
+            all((row['id'], row['head_sha']) == (prior['id'], prior['head_sha'])
+                for row, prior in zip((item for item in latest[1:] if item is not None), sources, strict=True)),
+            'HOLD_PROSPECTIVE_STAGE_CHANGED')
+    _queue_clear(gh, workflow_id)
+    require(main_head(gh) == checkout_sha, 'HOLD_MAIN_HEAD_CHANGED')
+    require(current_time() < deadline, 'HOLD_PROSPECTIVE_T15_CLOSED')
+    producer = baseline if frozen is None else frozen
+    day = now.astimezone(JST).date().isoformat()
+    fields = ['-f', 'ref=main', '-f', f'inputs[mode]={target}',
+              '-f', f"inputs[dt_r1_producer_run]={producer['id']}", '-f', f'inputs[dossier_day]={day}']
+    if frozen is not None:
+        fields.extend(('-f', f"inputs[dt_r1_blind_base_run]={baseline['id']}"))
+    gh(('api', '--hostname', 'github.com', '--method', 'POST', WORKFLOW_API + '/dispatches', *fields))
+    return dict(schema=SCHEMA, state='DISPATCHED_PROSPECTIVE_FOLLOWUP', mode=target, day_jst=day,
+                baseline_run_id=str(baseline['id']), producer_run_id=str(producer['id']))
+
+
+def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wait=sleep, clock=monotonic):
     """Dispatch one allowlisted continuation, or return a fixed receipt status."""
+    started = clock()
+
+    def current_time():
+        return now + timedelta(seconds=clock() - started)
+
     try:
         _trusted_runtime(environ, checkout_sha)
         require(main_head(gh) == checkout_sha, 'HOLD_MAIN_HEAD_CHANGED')
@@ -287,8 +549,11 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
                 'HOLD_RESULT_WORKFLOW_UNVERIFIED')
         triggered_run_id = None
         signaled = None
+        prospective = False
         if environ['GITHUB_EVENT_NAME'] == 'repository_dispatch':
-            signaled = _wait_for_reader(gh, workflow_id, trigger_payload, now, wait)
+            prospective = (isinstance(trigger_payload, dict) and trigger_payload.get('action') == PROSPECTIVE_EVENT)
+            signaled = _wait_for_reader(gh, workflow_id, trigger_payload, now, wait,
+                                       event=PROSPECTIVE_EVENT if prospective else READER_EVENT)
             triggered_run_id = str(signaled[0]['id'])
         elif environ['GITHUB_EVENT_NAME'] == 'workflow_run':
             trigger = trigger_payload.get('workflow_run') if isinstance(trigger_payload, dict) else None
@@ -297,14 +562,31 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
                     and trigger.get('status') == 'completed'
                     and trigger.get('conclusion') == 'success', 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
             triggered_run_id = str(trigger['id'])
+            prospective = _label(trigger)[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE}
+            if prospective:
+                signaled = _canonical_reader(gh, workflow_id, triggered_run_id, now,
+                    allowed_modes=PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE})
+                ready, label = signaled
+                require(_ready(ready) and ready['head_sha'] == trigger['head_sha'] and label == _label(trigger),
+                        'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
         runs, dispatched = _history(gh, workflow_id, now)
-        if signaled is not None:
-            listed, label = runs.get(triggered_run_id, ({}, None))
-            require(label == signaled[1] and listed.get('head_sha') == signaled[0]['head_sha'],
-                    'HOLD_SIGNALED_READER_HISTORY_UNVERIFIED')
-            # The single-run response may already be final while the list is still stale.
-            runs[triggered_run_id] = signaled
+        _refresh_signal(runs, signaled)
         reason = 'NO_ELIGIBLE_SEALED_FOLLOWUP'
+        scheduled = environ['GITHUB_EVENT_NAME'] == 'schedule'
+        if prospective or scheduled:
+            try:
+                research = _prospective_dispatch(gh, client, workflow_id, runs, current_time=current_time,
+                    checkout_sha=checkout_sha, triggered_run_id=triggered_run_id, signaled=signaled)
+            except Hold as error:
+                reason = str(error)
+                if prospective or getattr(client, 'stopped_reason', None):
+                    raise
+                # A held study should not starve independently eligible sealed batches.
+            else:
+                if research is not None:
+                    return research
+                if prospective:
+                    return dict(schema=SCHEMA, state='NO_ELIGIBLE_PROSPECTIVE_FOLLOWUP')
         candidates = _candidates(runs, dispatched, now, triggered_run_id)
         if signaled is not None:
             candidates = (row for row in candidates if row[3] is not None and str(row[3]['id']) == triggered_run_id)

@@ -225,7 +225,7 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
 
     def test_explicit_readback_signal_only_enters_the_sealed_job_step(self):
         triggers = self.workflow.split('permissions:', 1)[0]
-        self.assertIn('types: [keirin-sealed-readback-finished]', triggers)
+        self.assertIn('types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished]', triggers)
         followup = self.privileged.split('Advance verified DT-R1 forecast stages', 1)[1]
         self.assertIn("github.event_name == 'repository_dispatch'", followup)
         original = self.privileged.split('Verify current protected main and original PR71 producer active', 1)[1]

@@ -10,6 +10,8 @@
 
 保護済みのGitHub Actionsで、公式事前原本が揃った開催日に `dt-r1-official-prospective-base` を起動する。この実行は当日の結果を読まず、実時刻で現行DT-R1を暗号化する。最早の候補枠の締切15分前までにGitHub上で保存が完了した基準実行IDを `dt-r1-official-line-relationship-freeze` に指定する。候補の固定後は別ランナーの `dt-r1-official-line-relationship-rescore` で先に独立読戻しを行い、公式結果が揃ってから読戻し実行IDを指定して採点する。
 
+保護mainの基準実行で `dt_r1_prospective_followup=true` を指定すると、同じ基準から両候補の固定と独立読戻しを既存のActionsが起動する。独立読戻しのサーバー完了時刻と受領ハッシュを監視ジョブの集計で確認する。
+
 1. 現行の凍結DT-R1原本
 2. 二年学習の106特徴版
 3. 113特徴版の重みをそのまま使い、追加7列を0にした対照

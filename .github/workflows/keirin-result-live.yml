@@ -2,8 +2,15 @@ name: KEIRIN result updates
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' &&
       (
+        (inputs.mode == 'dt-r1-official-prospective-base' && inputs.dt_r1_prospective_followup &&
+         'KEIRIN sealed dt-r1-official-prospective-base - -') ||
         (inputs.mode == 'dt-r1-official-prospective-base' &&
          format('KEIRIN DT-R1 prospective baseline {0}', inputs.dossier_day)) ||
+        (contains(fromJSON('["dt-r1-official-line-relationship-freeze","dt-r1-official-back-third-freeze"]'), inputs.mode) &&
+         format('KEIRIN sealed {0} {1} -', inputs.mode, inputs.dt_r1_producer_run || '-')) ||
+        (contains(fromJSON('["dt-r1-official-line-relationship-rescore","dt-r1-official-back-third-rescore"]'), inputs.mode) &&
+         inputs.dt_r1_readback_run == '' &&
+         format('KEIRIN sealed {0} {1} {2}', inputs.mode, inputs.dt_r1_producer_run || '-', inputs.dt_r1_blind_base_run || '-')) ||
         ((startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') &&
          format('KEIRIN GORIONE {0} {1}', inputs.mode, inputs.dossier_day)) ||
         (contains(fromJSON('["dt-r1-shadow","codex-shadow","dt-r1-order-shadow","dt-r1-order-half-lap-shadow","dt-r1-readback","codex-readback","dt-r1-order-readback","dt-r1-retain","codex-retain","dt-r1-order-retain"]'), inputs.mode) &&
@@ -245,6 +252,11 @@ on:
         type: string
         description: Frozen DT-R1 day run or exact Site RUN@ATTEMPT for the paired history study
         required: false
+      dt_r1_prospective_followup:
+        type: boolean
+        description: Enroll this prospective baseline in both DT-R1 candidate freezes and independent readbacks
+        required: false
+        default: false
       dt_r1_readback_run:
         type: string
         description: Completed independent main readback run for future forecast retention
@@ -1120,6 +1132,23 @@ jobs:
         run: |
           gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
             -f event_type=keirin-sealed-readback-finished -f "client_payload[run_id]=$GITHUB_RUN_ID"
+
+      - name: Notify the prospective DT-R1 handoff
+        if: >-
+          always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
+          steps.observer-receipt.outputs.artifact-id != '' &&
+          (contains(fromJSON('["dt-r1-official-line-relationship-freeze","dt-r1-official-back-third-freeze"]'), inputs.mode) ||
+           (contains(fromJSON('["dt-r1-official-line-relationship-rescore","dt-r1-official-back-third-rescore"]'), inputs.mode) &&
+            inputs.dt_r1_readback_run == ''))
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
+            -f event_type=keirin-dt-r1-prospective-finished -f "client_payload[run_id]=$GITHUB_RUN_ID"
 
   publish-rider-dossiers:
     # A stopped observer may still have verified saved results available.
