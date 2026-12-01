@@ -1,0 +1,232 @@
+{
+  "schema": "DT_R1_ARCHIVED_DAY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_ORIGINALS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46612235056",
+  "reader_code_commit": "18492080686654b41ee511749d304bcb13924906",
+  "forecast_archive_commit": "ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7",
+  "result_archive_commit": "ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7",
+  "registered_races": 59,
+  "owner_originals_replayed": 40,
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 27,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 18,
+    "VERIFIED_NORMAL": 14
+  },
+  "exact_numerical_replay": {
+    "attempted": 22,
+    "cases": 22,
+    "errors": 0,
+    "matched": 22,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 22,
+        "errors": 0,
+        "evaluated": 22,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 22,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "history_control_numerical_replay": {
+    "attempted": 13,
+    "cases": 13,
+    "errors": 0,
+    "matched": 13,
+    "max_cases": 13,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 13,
+        "errors": 0,
+        "evaluated": 13,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 13,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 13,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 13,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "back_study_numerical_replay": {
+    "attempted": 22,
+    "by_primary_replay": {
+      "primary_alternate": {
+        "alternate_exact": 22,
+        "numeric_fields_changed": 22
+      },
+      "primary_native": {
+        "native_exact": 18
+      }
+    },
+    "cases": 22,
+    "errors": 0,
+    "matched": 22,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 22,
+        "errors": 0,
+        "evaluated": 22,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 22,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "formal_three_way_races": 0,
+  "provider_source_requests": 0,
+  "production_promoted": false,
+  "new_forecasts": 0,
+  "training_runs": 0,
+  "state_writes": 0,
+  "paired_back": {
+    "back_leader_observations": 13,
+    "back_leader_top1": {
+      "evaluable": 13,
+      "hits": null
+    },
+    "back_mixture": {
+      "exacta": {
+        "1": 2,
+        "2": 3
+      },
+      "trifecta": {
+        "1": 2,
+        "12": 3,
+        "2": 3,
+        "4": 3,
+        "9": 3
+      }
+    },
+    "direct": {
+      "exacta": {
+        "1": 2,
+        "2": 3
+      },
+      "trifecta": {
+        "1": 2,
+        "12": 3,
+        "2": 3,
+        "4": 3,
+        "9": 3
+      }
+    },
+    "official_scorable_pairs": 13,
+    "paired_one_point": {
+      "baseline": "direct",
+      "comparison": "back_mixture",
+      "exacta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.27873490406584317,
+          0.27873490406584317
+        ],
+        "paired_races": 13
+      },
+      "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+      "trifecta": {
+        "difference": 0.0,
+        "difference_ci95": [
+          -0.27873490406584317,
+          0.27873490406584317
+        ],
+        "paired_races": 13
+      }
+    },
+    "registered_day": 59,
+    "replay_holds": {},
+    "retained_pairs": 40
+  },
+  "prior_comparison_run_id": "46607118184",
+  "raw_summary_sha256": "dce902d908d7ab132b4fbe684c68771cfe13358116c5c893375feeefc6d8629d",
+  "reader_run_attempt": 2,
+  "successful_observer_seconds": 630,
+  "original_receipt_artifact_id": 15468709024,
+  "original_receipt_archive_sha256": "36ab8359b2bd2a76359a2dddee9dce9d03a6a55d1e2ce2baba43720d2acd9567",
+  "prior_attempt": {
+    "reader_run_attempt": 1,
+    "reason": "CODEX_PROFILE_NATIVE_RUNTIME_CHANGED",
+    "target_result_reads": 0,
+    "scoring_runs": 0,
+    "receipt_artifact_id": 15468368176,
+    "receipt_archive_sha256": "64281eeb7fa785721e82977d35f410a8a75395aaba76d3de2da036f38674b6a8"
+  }
+}
