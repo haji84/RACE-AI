@@ -92,10 +92,12 @@ def race_metrics(distribution, finish, *, top_k=4):
     probabilities = {key: (1 - SMOOTHING) * value + mass for key, value in distribution.items()}
     best = sorted(probabilities, key=lambda key: (-probabilities[key], key))
     correct = probabilities[truth]
-    return dict(log_loss=-math.log(correct),
-                brier=math.fsum(value * value for value in probabilities.values()) + 1 - 2 * correct,
-                hit1=int(best[0] == truth), **{f'hit{top_k}': int(truth in best[:top_k])},
-                confidence=probabilities[best[0]])
+    return {
+        'log_loss': -math.log(correct),
+        'brier': math.fsum(value * value for value in probabilities.values()) + 1 - 2 * correct,
+        'hit1': int(best[0] == truth), f'hit{top_k}': int(truth in best[:top_k]),
+        'confidence': probabilities[best[0]],
+    }
 
 
 def paired_day_interval(days, *, draws=1000):
@@ -142,17 +144,19 @@ def _scores(prediction, finish, back):
     return scores
 
 
-def run_replay(archive_paths, *, first, last, predict, config):
+def run_replay(archive_paths, *, first, last, predict, config, alternatives=None):
     """Return aggregate evidence only. Per-race inputs and forecasts stay local."""
     started = perf_counter()
     rows, audit = load_archives(archive_paths)
     registered = [row for row in rows if first <= row['day'] <= last]
     if first < audit['first_day'] or last > audit['last_day'] or not registered:
         raise ValueError('GORICAL_REPLAY_WINDOW_OUTSIDE_ARCHIVE')
-    arms = ('dynamic', 'without_history')
+    arms = {'dynamic': config, 'without_history': config} | (alternatives or {})
     results = {name: defaultdict(list) for name in arms}
     fields = defaultdict(list)
     deltas = defaultdict(lambda: defaultdict(list))
+    alternative_deltas = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    profiles = {}
     coverage = Counter()
     rider_ids = set()
     training_races = set()
@@ -163,30 +167,35 @@ def run_replay(archive_paths, *, first, last, predict, config):
         rider_ids.update(r['rider_id'] for r in card['entrants'] if r['rider_id'].startswith('archive:'))
         training_races.update(row['race_id'] for row in history)
         seed = seed_for(card['race_id'])
-        dynamic = predict(card, history, seed=seed, config=config)
-        without = predict(card, [], seed=seed, config=config)
-        trial_counts.add(dynamic['simulation']['trials'])
+        scores = {}
+        for name, profile in arms.items():
+            prediction = predict(card, [] if name == 'without_history' else history, seed=seed, config=profile)
+            profiles[name] = prediction['config']
+            scores[name] = _scores(prediction, finish, back)
+            for outcome, metrics in scores[name].items():
+                results[name][outcome].append(metrics)
+            if name == 'dynamic':
+                trial_counts.add(prediction['simulation']['trials'])
         previously_seen = {r['rider_id'] for row in history for r in row['entrants']}
         coverage['entrant_starts'] += len(card['entrants'])
         coverage['entrant_starts_with_prior_history'] += sum(
             r['rider_id'] in previously_seen for r in card['entrants'])
         field = len(card['entrants'])
         coverage['strict_finishes'] += 1
-        coverages = (_scores(dynamic, finish, back), _scores(without, finish, back))
-        for name, scores in zip(arms, coverages, strict=True):
-            for outcome, metrics in scores.items():
-                results[name][outcome].append(metrics)
-        for outcome in coverages[0]:
-            deltas[outcome][day].append((coverages[0][outcome]['log_loss'],
-                                         coverages[1][outcome]['log_loss']))
-        fields[field].append(coverages[0]['trifecta'])
+        for outcome, control in scores['dynamic'].items():
+            deltas[outcome][day].append((control['log_loss'], scores['without_history'][outcome]['log_loss']))
+            for name in alternatives or ():
+                alternative_deltas[name][outcome][day].append((scores[name][outcome]['log_loss'],
+                                                                control['log_loss']))
+        fields[field].append(scores['dynamic']['trifecta'])
     if not coverage['strict_finishes']:
         raise ValueError('GORICAL_NO_STRICT_TEST_RESULTS')
     held = Counter(row['result_status'] if row['field_supported'] else 'UNSUPPORTED_FIELD'
                    for row in registered if not archived_card(row)[1])
     return dict(
-        schema='GORICAL_REPLAY_REPORT_V1', scope=ARCHIVE_SCOPE, model_version=dynamic['model_version'],
-        simulation=dict(config=dynamic['config'], numpy_version=dynamic['simulation']['numpy_version'],
+        schema='GORICAL_REPLAY_REPORT_V1', scope=ARCHIVE_SCOPE, model_version=prediction['model_version'],
+        simulation=dict(config=profiles['dynamic'], profiles=profiles,
+                        numpy_version=prediction['simulation']['numpy_version'],
                         seed_rule='FIRST_U64_OF_RACE_ID_SHA256', realized_trials=sorted(trial_counts)),
         dataset={key: audit[key] for key in ('dataset_sha256', 'sources', 'unique_races', 'observed_days',
                                                'first_day', 'last_day', 'line_statuses', 'fields',
@@ -202,6 +211,10 @@ def run_replay(archive_paths, *, first, last, predict, config):
         trifecta_by_field={str(field): _summarize(values) for field, values in sorted(fields.items())},
         dynamic_minus_without_history_log_loss_ci95={name: paired_day_interval(values)
                                                      for name, values in deltas.items()},
+        candidate_minus_dynamic_log_loss_ci95={
+            name: {outcome: paired_day_interval(days) for outcome, days in outcomes.items()}
+            for name, outcomes in alternative_deltas.items()
+        },
         probability_floor_uniform_mix=SMOOTHING, replay_output_only=True,
         elapsed_seconds=round(perf_counter() - started, 3),
     )

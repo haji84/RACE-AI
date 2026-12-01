@@ -19,6 +19,12 @@ def _parser():
     replay.add_argument('--archive', action='append', type=Path, required=True)
     replay.add_argument('--first', required=True, help='First evaluation day (JST, YYYY-MM-DD).')
     replay.add_argument('--last', required=True, help='Last evaluation day (JST, YYYY-MM-DD).')
+    evolution = commands.add_parser('screen', parents=[simulation],
+        help='Run the fixed retrospective GORICAL parameter screen.')
+    evolution.add_argument('--archive', action='append', type=Path, required=True)
+    benchmark = commands.add_parser('benchmark', help='Compare identical vectorized shards across runners.')
+    benchmark.add_argument('--archive', action='append', type=Path, required=True)
+    benchmark.add_argument('--mode', choices=('serial','shard-0','shard-1'), required=True)
     official = commands.add_parser('official-replay', parents=[simulation],
                                    help='Replay a pinned official day using the existing protected owner key.')
     official.add_argument('--repo', type=Path, required=True)
@@ -33,6 +39,12 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command == 'benchmark':
+            from race_ai.gorical.benchmark import run_benchmark
+
+            report = run_benchmark(args.archive, mode=args.mode)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         config = SimulationConfig(trials=args.trials,
             max_trials=args.trials if args.max_trials is None else args.max_trials, tolerance=args.tolerance)
         if args.command == 'official-replay':
@@ -44,7 +56,14 @@ def main(argv=None):
         else:
             from race_ai.gorical.replay import run_replay
 
-            report = run_replay(args.archive, first=args.first, last=args.last, predict=predict, config=config)
+            if args.command == 'screen':
+                from race_ai.gorical.evolution import TUNE_FIRST, TUNE_LAST, choose_research_candidate, research_candidates
+
+                report = run_replay(args.archive, first=TUNE_FIRST, last=TUNE_LAST, predict=predict,
+                                    config=config, alternatives=research_candidates(config))
+                report['candidate_screening'] = choose_research_candidate(report)
+            else:
+                report = run_replay(args.archive, first=args.first, last=args.last, predict=predict, config=config)
     except (ImportError, KeyError, OSError, ValueError, OverflowError) as error:
         # Exceptions from the archive or model must not expose per-race material.
         print(json.dumps(dict(state='GORICAL_RUN_HELD', error_type=type(error).__name__)), file=sys.stderr)

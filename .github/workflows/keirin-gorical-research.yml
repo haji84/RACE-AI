@@ -8,6 +8,16 @@ on:
       - 'race_ai/gorical/**'
       - 'scripts/keirin_gorical.py'
       - 'tests/test_gorical*.py'
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'JST date in the saved official archive'
+        required: true
+        type: string
+      index_commit:
+        description: 'Full Git SHA from the existing official archive'
+        required: true
+        type: string
   pull_request:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
@@ -29,16 +39,16 @@ env:
 
 jobs:
   replay:
-    if: github.repository == 'haji84/RACE-AI'
+    if: github.repository == 'haji84/RACE-AI' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
       digest: ${{ steps.report.outputs.digest }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5
@@ -76,10 +86,10 @@ jobs:
     env:
       EXPECTED_DIGEST: ${{ needs.replay.outputs.digest }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5
@@ -108,3 +118,124 @@ jobs:
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               print(verdict, file=summary)
           PY
+
+  compare-runner-shards:
+    if: github.repository == 'haji84/RACE-AI' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, shard-0, shard-1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5
+      - name: Run vectorized benchmark on an actual archived 9-rider case
+        env:
+          GORICAL_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --connect-timeout 15 --max-time 120 -o "$private/keirin_2026q4.db" "$GORICAL_SOURCE"
+          python -m scripts.keirin_gorical benchmark --archive "$private/keirin_2026q4.db" \
+            --mode "$GORICAL_MODE" > "$private/report.json"
+          printf 'GORICAL_BENCHMARK '
+          cat "$private/report.json"
+          {
+            printf '## GORICAL vector benchmarks\n~~~json\n'
+            cat "$private/report.json"
+            printf '~~~\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  parameter-screen:
+    if: github.repository == 'haji84/RACE-AI' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5
+      - name: Evaluate the fixed historical parameter candidates
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --connect-timeout 15 --max-time 120 -o "$private/keirin_2026q4.db" "$GORICAL_SOURCE"
+          python -m scripts.keirin_gorical screen --archive "$private/keirin_2026q4.db" > "$private/report.json"
+          python - "$private/report.json" <<'PYBLOCK'
+          import json, os, sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_bytes())
+          proof = {key: report[key] for key in ('period', 'coverage', 'candidate_screening')}
+          print('GORICAL_CANDIDATE_SCREEN ' + json.dumps(proof, sort_keys=True))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print('## GORICAL retrospective parameter screen', '~~~json',
+                    json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
+          PYBLOCK
+
+  official-replay:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive index and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Score retrospective forecasts from independently admitted official inputs
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          python -m scripts.keirin_gorical official-replay --repo "$GITHUB_WORKSPACE" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12 > "$private/report.json"
+          python - "$private/report.json" <<'PYBLOCK'
+          import json, os, sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_bytes())
+          report.update(code_sha=os.environ['GITHUB_SHA'], run_id=os.environ['GITHUB_RUN_ID'])
+          # The CLI emits aggregate metrics only. No saved original is written here.
+          print('GORICAL_OFFICIAL_REPLAY ' + json.dumps(report, sort_keys=True))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print('## GORICAL official retrospective results', '~~~json',
+                    json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
+          PYBLOCK
