@@ -1,8 +1,10 @@
 """Create and independently inspect owner-encrypted P1 shadow records."""
 
 from collections import Counter
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from math import isfinite
 import os
 from pathlib import Path
 import re
@@ -12,6 +14,7 @@ from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_sha, clock, digest
 from scripts.keirin_capture_official_form_history import _private_directory
 
+from .model import SimulationConfig
 from .official import OfficialInputs, T15, _source_bundle
 from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
@@ -20,6 +23,8 @@ from .replay import JST, seed_for
 SCHEMA = 'GORICAL_P1_SHADOW_V1'
 SHADOW = 'P1_SHADOW_PENDING_INDEPENDENT_PRE_CUTOFF_PROOF'
 STAGE = 'P1'
+ADAPTIVE_P1_CONFIG = SimulationConfig(max_trials=16_000, tolerance=.01)
+_ADAPTIVE_MODEL_SUFFIX = '-adaptive-p1-v1'
 _SHA40 = re.compile(r'[0-9a-f]{40}')
 _COMPARISON_RESERVE = timedelta(seconds=60)
 
@@ -74,6 +79,24 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           and type(forecast.get('config')) is dict and bool(forecast['config']), 'FORECAST_IDENTITY')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
+
+
+def _adaptive_monte_carlo(forecast):
+    config = ADAPTIVE_P1_CONFIG
+    _need(forecast['config'] == asdict(config), 'ADAPTIVE_MONTE_CARLO_CONFIG')
+    simulation = forecast['simulation']
+    trials, met = simulation['trials'], simulation['precision_target_met']
+    width = simulation['observed_max_95pct_monte_carlo_half_width']
+    seconds = simulation['elapsed_seconds']
+    probes = simulation['convergence']
+    _need(type(trials) is int and config.trials <= trials <= config.max_trials
+          and type(probes) is list and probes and probes[-1]['trials'] == trials
+          and probes[-1]['observed_half_width'] == width
+          and type(met) is bool and type(width) is float and 0 < width < 1
+          and type(seconds) is float and isfinite(seconds) and seconds >= 0
+          and (width <= config.tolerance if met else trials == config.max_trials),
+          'ADAPTIVE_MONTE_CARLO_RESULT')
+    return dict(trials=trials, precision_target_met=met, simulation_seconds=seconds)
 
 
 def _commit_cipher(path, raw, *, before_commit):
@@ -142,6 +165,9 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage['outside_margin_after_prediction'] += 1
             continue
         _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+        if config == ADAPTIVE_P1_CONFIG:
+            forecast['model_version'] += _ADAPTIVE_MODEL_SUFFIX
+            _adaptive_monte_carlo(forecast)
         models, comparison_started_at = {}, seal_at
         if compare is not None:
             if cutoff - T15 - seal_at < _COMPARISON_RESERVE:
@@ -279,10 +305,13 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     matched = checked_matched_models(payload)
     if independent_at is not None:
         _need(_timely(_utc(independent_at), seal_at, cutoff, day), 'INDEPENDENT_CLOCK')
-    return dict(
+    result = dict(
         schema='GORICAL_P1_SHADOW_READBACK_V1', scope=SHADOW, stage=STAGE, day_jst=day,
         slot_sha256=slot, cipher_sha256=expected_cipher_sha256, cutoff_at=cutoff.isoformat(),
         archive_commit=archive_commit, code_commit=code_commit,
         model_version=forecast['model_version'], clock_check_supplied=independent_at is not None,
         matched_models=sorted(matched),
     )
+    if result['model_version'].endswith(_ADAPTIVE_MODEL_SUFFIX):
+        result['adaptive_monte_carlo'] = _adaptive_monte_carlo(forecast)
+    return result

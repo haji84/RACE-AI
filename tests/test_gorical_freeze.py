@@ -61,12 +61,34 @@ class GoricalFreezeTests(unittest.TestCase):
     def source(self, race_id, at):
         return freeze.OfficialInputs(dict(card(), race_id=race_id, cutoff_at=CUTOFF.isoformat(), inputs_as_of=at), [])
 
-    def freeze_day(self, *, now=lambda: START, source=None, compare=None):
+    def freeze_day(self, *, now=lambda: START, source=None, compare=None, config=None):
         return freeze._freeze_day(store=self.store, code_commit=CODE, output_dir=self.folder,
                                   load_source=source or self.source, private_pem=self.private,
                                   owner_public_pem=self.public, count=1, predict=predict,
-                                  config=SimulationConfig(trials=16, max_trials=16), now=now,
+                                  config=config or SimulationConfig(trials=16, max_trials=16), now=now,
                                   compare=compare)
+
+    def test_adaptive_p1_readback_checks_the_trial_budget_and_precision_verdict(self):
+        report = self.freeze_day(config=SimulationConfig(max_trials=16_000, tolerance=.01))
+        self.assertEqual(report['new_ciphertexts'], 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        verified = freeze.validate_shadow_cipher(
+            raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+            independent_at=START + timedelta(minutes=3))
+        self.assertTrue(verified['model_version'].endswith('-adaptive-p1-v1'))
+        adaptive = verified['adaptive_monte_carlo']
+        self.assertIn(adaptive['trials'], (2000, 4000, 8000, 16000))
+        self.assertIs(type(adaptive['precision_target_met']), bool)
+        self.assertGreater(adaptive['simulation_seconds'], 0)
+
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        payload['forecast']['simulation']['trials'] = 2345
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        tampered = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'ADAPTIVE_MONTE_CARLO'):
+            freeze.validate_shadow_cipher(
+                tampered, private_pem=self.private, expected_cipher_sha256=sha256(tampered).hexdigest())
 
     def test_matched_predictions_are_bound_to_shared_input_and_primary_cipher(self):
         def matched(source, forecast, at, started):
