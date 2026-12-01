@@ -184,6 +184,18 @@ class GoricalModelTests(unittest.TestCase):
         self.assertEqual(result['coverage']['training_races_with_calendar_activity'], 1)
         self.assertEqual(result['coverage']['training_phase_races']['INITIAL'], 0)
 
+    def test_adaptive_budget_reports_joint_precision_and_can_stop_early(self):
+        config = SimulationConfig(trials=64, max_trials=512, tolerance=0.20)
+        report = predict(card(), [], seed=611, config=config)['simulation']
+        self.assertLess(report['trials'], config.max_trials)
+        self.assertTrue(report['precision_target_met'])
+        self.assertLessEqual(report['observed_max_95pct_monte_carlo_half_width'], config.tolerance)
+        strict = predict(card(), [], seed=611,
+                         config=SimulationConfig(trials=64, max_trials=128, tolerance=.0001))['simulation']
+        self.assertEqual(strict['trials'], 128)
+        self.assertFalse(strict['precision_target_met'])
+        self.assertIsNotNone(strict['convergence'][-1]['trifecta_max_delta'])
+
     def test_ambiguity_is_sampled_and_adaptivity_stays_within_limits(self):
         race = card()
         race['line_hypotheses'] = [

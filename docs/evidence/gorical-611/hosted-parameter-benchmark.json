@@ -1,0 +1,214 @@
+{
+  "benchmark": {
+    "serial": {
+      "completed_at": "2026-12-01T18:38:35Z",
+      "job_id": 142891935068,
+      "report": {
+        "calendar_lag_days": 2,
+        "compute_elapsed_seconds": 8.491728130999999,
+        "dataset_sha256": "8555eb3fa9c5abccdd460a8de773c218c19a9bb6013d2e75918b8ddfc0f0a86f",
+        "field_size": 9,
+        "history_races_supplied": 3129,
+        "input_sha256": "1f29b9ff42c9e038a6891cbc586c3172a4e4fe524c9bb07787388057474d6f3e",
+        "load_case_elapsed_seconds": 1.7529900520000012,
+        "mode": "serial",
+        "model_version": "gorical-motion-v2",
+        "numpy_version": "2.3.5",
+        "schema": "GORICAL_ARCHIVE_RUNNER_BENCHMARK_V1",
+        "scope": "SECONDARY_ARCHIVE_REPLAY",
+        "seed_policy": "SHA256_DOMAIN_AND_SHARD_V1_FIRST_128_BITS_AS_SEED",
+        "selected_day_jst": "2026-11-20",
+        "shards": {
+          "shard-0": {
+            "approx_max_95pct_monte_carlo_half_width": 0.004382693235899588,
+            "elapsed_seconds": 4.232127109,
+            "law_sha256": "70037a450948449c0b5ca1dafe688ac1bca1a117e3cd804003236007ea2b63c5",
+            "seed": "145805337199866687768609074085483608692",
+            "trial_ids": [
+              0,
+              50000
+            ],
+            "trials": 50000
+          },
+          "shard-1": {
+            "approx_max_95pct_monte_carlo_half_width": 0.004382693235899588,
+            "elapsed_seconds": 4.245871295000001,
+            "law_sha256": "92e6f3e549a73b53a2f182740685506e08e40e2d16f6aa653e237682f3e39371",
+            "seed": "266505652223919510327791454604019415731",
+            "trial_ids": [
+              50000,
+              100000
+            ],
+            "trials": 50000
+          }
+        },
+        "timing_scope": "IN_PROCESS_WALL_TIME_NO_RUNNER_SETUP_OR_DOWNLOAD",
+        "total_elapsed_seconds": 10.244718183,
+        "total_trials": 100000,
+        "training_sha256": "929593ba6973c0bea23c8f236a523b12126749f13bac4e52ebe6848605bfb1c1",
+        "trial_ids_policy": "ZERO_BASED_HALF_OPEN_DISJOINT_SHARD_RANGES",
+        "video_calibration_used": false
+      },
+      "started_at": "2026-12-01T18:38:24Z"
+    },
+    "shard-0": {
+      "completed_at": "2026-12-01T18:38:28Z",
+      "job_id": 142891935242,
+      "report": {
+        "calendar_lag_days": 2,
+        "compute_elapsed_seconds": 3.9883892299999957,
+        "dataset_sha256": "8555eb3fa9c5abccdd460a8de773c218c19a9bb6013d2e75918b8ddfc0f0a86f",
+        "field_size": 9,
+        "history_races_supplied": 3129,
+        "input_sha256": "1f29b9ff42c9e038a6891cbc586c3172a4e4fe524c9bb07787388057474d6f3e",
+        "load_case_elapsed_seconds": 1.3572905150000025,
+        "mode": "shard-0",
+        "model_version": "gorical-motion-v2",
+        "numpy_version": "2.3.5",
+        "schema": "GORICAL_ARCHIVE_RUNNER_BENCHMARK_V1",
+        "scope": "SECONDARY_ARCHIVE_REPLAY",
+        "seed_policy": "SHA256_DOMAIN_AND_SHARD_V1_FIRST_128_BITS_AS_SEED",
+        "selected_day_jst": "2026-11-20",
+        "shards": {
+          "shard-0": {
+            "approx_max_95pct_monte_carlo_half_width": 0.004382693235899588,
+            "elapsed_seconds": 3.9836983499999974,
+            "law_sha256": "70037a450948449c0b5ca1dafe688ac1bca1a117e3cd804003236007ea2b63c5",
+            "seed": "145805337199866687768609074085483608692",
+            "trial_ids": [
+              0,
+              50000
+            ],
+            "trials": 50000
+          }
+        },
+        "timing_scope": "IN_PROCESS_WALL_TIME_NO_RUNNER_SETUP_OR_DOWNLOAD",
+        "total_elapsed_seconds": 5.345679744999998,
+        "total_trials": 50000,
+        "training_sha256": "929593ba6973c0bea23c8f236a523b12126749f13bac4e52ebe6848605bfb1c1",
+        "trial_ids_policy": "ZERO_BASED_HALF_OPEN_DISJOINT_SHARD_RANGES",
+        "video_calibration_used": false
+      },
+      "started_at": "2026-12-01T18:38:22Z"
+    },
+    "shard-1": {
+      "completed_at": "2026-12-01T18:38:32Z",
+      "job_id": 142891935558,
+      "report": {
+        "calendar_lag_days": 2,
+        "compute_elapsed_seconds": 3.5335411970000017,
+        "dataset_sha256": "8555eb3fa9c5abccdd460a8de773c218c19a9bb6013d2e75918b8ddfc0f0a86f",
+        "field_size": 9,
+        "history_races_supplied": 3129,
+        "input_sha256": "1f29b9ff42c9e038a6891cbc586c3172a4e4fe524c9bb07787388057474d6f3e",
+        "load_case_elapsed_seconds": 1.3376210459999989,
+        "mode": "shard-1",
+        "model_version": "gorical-motion-v2",
+        "numpy_version": "2.3.5",
+        "schema": "GORICAL_ARCHIVE_RUNNER_BENCHMARK_V1",
+        "scope": "SECONDARY_ARCHIVE_REPLAY",
+        "seed_policy": "SHA256_DOMAIN_AND_SHARD_V1_FIRST_128_BITS_AS_SEED",
+        "selected_day_jst": "2026-11-20",
+        "shards": {
+          "shard-1": {
+            "approx_max_95pct_monte_carlo_half_width": 0.004382693235899588,
+            "elapsed_seconds": 3.5272477209999984,
+            "law_sha256": "92e6f3e549a73b53a2f182740685506e08e40e2d16f6aa653e237682f3e39371",
+            "seed": "266505652223919510327791454604019415731",
+            "trial_ids": [
+              50000,
+              100000
+            ],
+            "trials": 50000
+          }
+        },
+        "timing_scope": "IN_PROCESS_WALL_TIME_NO_RUNNER_SETUP_OR_DOWNLOAD",
+        "total_elapsed_seconds": 4.871162243000001,
+        "total_trials": 50000,
+        "training_sha256": "929593ba6973c0bea23c8f236a523b12126749f13bac4e52ebe6848605bfb1c1",
+        "trial_ids_policy": "ZERO_BASED_HALF_OPEN_DISJOINT_SHARD_RANGES",
+        "video_calibration_used": false
+      },
+      "started_at": "2026-12-01T18:38:26Z"
+    }
+  },
+  "matching_shard_distributions": true,
+  "retrospective_parameter_screen": {
+    "completed_at": "2026-12-01T18:43:23Z",
+    "job_id": 142891935405,
+    "report": {
+      "candidate_screening": {
+        "decisions": {
+          "lower_draft_strength": {
+            "parameter_sha256": "a4c40993edb450d7322fce41f7411597fe349f220e4ed202c472f36dab9d314b",
+            "reasons": [
+              "TRIFECTA_LOG_LOSS_GAIN_UNCERTAIN",
+              "TOP4_REGRESSION",
+              "BRIER_REGRESSION",
+              "BACK_LEADER_REGRESSION"
+            ],
+            "state": "RETROSPECTIVE_REJECTED"
+          },
+          "shorter_form_memory": {
+            "parameter_sha256": "c7454cb67e1c27eadb0151497961d327d2842cd44f868fc2c49125e82efdd4e2",
+            "reasons": [
+              "TOP4_REGRESSION",
+              "BRIER_REGRESSION"
+            ],
+            "state": "RETROSPECTIVE_REJECTED"
+          },
+          "stronger_shrinkage": {
+            "parameter_sha256": "98e55a0e27ede066e37d643a194d53dc40f59dab4d6168b0d2950d9d74d5d863",
+            "reasons": [
+              "TRIFECTA_LOG_LOSS_GAIN_UNCERTAIN",
+              "TOP4_REGRESSION",
+              "BRIER_REGRESSION",
+              "BACK_LEADER_REGRESSION"
+            ],
+            "state": "RETROSPECTIVE_REJECTED"
+          }
+        },
+        "independent_future_races": 0,
+        "minimum_paired_races": 100,
+        "minimum_scored_days": 4,
+        "operational_model_changed": false,
+        "policy": "GORICAL_RETROSPECTIVE_SCREEN_V1",
+        "research_candidate": null
+      },
+      "coverage": {
+        "authentic_pre_cutoff_predictions": 0,
+        "entrant_starts": 2570,
+        "entrant_starts_with_prior_history": 2545,
+        "held": {
+          "DEAD_HEAT": 4,
+          "PARTIAL_VALID_TOP3": 22
+        },
+        "official_registration_ids": 0,
+        "registered": 385,
+        "strict_finishes": 359,
+        "unique_evaluation_archive_identities": 1205,
+        "unique_historical_races": 2784,
+        "unverified_result_marker": "FINAL_BACK",
+        "video_observations": 0
+      },
+      "period": {
+        "first": "2026-11-11",
+        "fresh_prior_dates_per_test_day": true,
+        "last": "2026-11-15",
+        "minimum_calendar_lag_days": 2,
+        "scored_days": 5
+      }
+    },
+    "started_at": "2026-12-01T18:38:25Z"
+  },
+  "run_id": 46717009198,
+  "schema": "GORICAL_RUNNER_COMPARISON_AND_PARAMETER_SCREEN_V1",
+  "source_commit": "bb56cb7e592a9298b435cf1b7b9ccbbd7238462e",
+  "timing": {
+    "concurrent_full_step_span_seconds": 10.0,
+    "overlapping_step_seconds": 2.0,
+    "separate_runner_compute_critical_path_seconds": 3.9883892299999957,
+    "serial_full_step_seconds": 11.0,
+    "serial_seconds": 8.491728130999999
+  }
+}

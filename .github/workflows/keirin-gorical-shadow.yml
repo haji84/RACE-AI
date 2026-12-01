@@ -1,0 +1,156 @@
+name: GORICAL protected P1 shadow
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['KEIRIN nationwide automated A and B research']
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gorical-p1-first-originals
+  cancel-in-progress: false
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+
+jobs:
+  freeze:
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.id == 1416489937 &&
+        (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      has_archived: ${{ steps.freeze.outputs.has_archived }}
+      archive_revision: ${{ steps.freeze.outputs.archive_revision }}
+    steps:
+      - name: Confirm the triggering official capture job completed successfully
+        id: source
+        env:
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$UPSTREAM_RUN_ID" =~ ^[1-9][0-9]{0,16}$ ]]
+          ready="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name=="official-sp-capture" and .status=="completed" and .conclusion=="success") | .id')"
+          if [ -n "$ready" ]; then printf 'ready=true\n' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.source.outputs.ready == 'true'
+        with:
+          persist-credentials: true
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: steps.source.outputs.ready == 'true'
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+        if: steps.source.outputs.ready == 'true'
+      - name: Freeze the earliest eligible GORICAL shadow cases
+        id: freeze
+        if: steps.source.outputs.ready == 'true'
+        env:
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-p1"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_shadow freeze --repo "$GITHUB_WORKSPACE" --output "$folder" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.freeze.outputs.has_archived == 'true'
+        with:
+          name: gorical-shadow-frozen-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-p1/gorical-freeze.json
+          if-no-files-found: error
+          retention-days: 3
+
+  independent-readback:
+    needs: freeze
+    if: needs.freeze.outputs.has_archived == 'true'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      has_readback: ${{ steps.read.outputs.has_readback }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: gorical-shadow-frozen-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-producer-manifest
+      - name: Independently restore and decrypt exact first ciphertexts
+        id: read
+        env:
+          ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-p1"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_shadow readback --repo "$GITHUB_WORKSPACE" \
+            --output "$folder" --archive-revision "$ARCHIVE_REVISION" \
+            --producer-report "$RUNNER_TEMP/gorical-producer-manifest/gorical-freeze.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.read.outputs.has_readback == 'true'
+        with:
+          name: gorical-shadow-readback-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-p1/gorical-readback.json
+          if-no-files-found: error
+          retention-days: 3
+
+  attest:
+    needs: [freeze, independent-readback]
+    if: needs.independent-readback.outputs.has_readback == 'true'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
+      - name: Preserve independently timed GitHub proof against the same ciphertext
+        env:
+          ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_shadow attest --repo "$GITHUB_WORKSPACE" \
+            --archive-revision "$ARCHIVE_REVISION" | tee -a "$GITHUB_STEP_SUMMARY"

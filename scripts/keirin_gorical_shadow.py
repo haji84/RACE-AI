@@ -1,0 +1,187 @@
+"""Run the protected GORICAL P1 shadow writer and its independent readback."""
+
+import argparse
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+
+from research.chatgpt_dt_r1.policy import digest
+
+from race_ai import keirin_official_nationwide_records as official
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from race_ai.keirin_nationwide_cipher_history import _cmd
+from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
+from race_ai.gorical.freeze import freeze_official_day, validate_shadow_cipher
+from race_ai.gorical.model import SimulationConfig, predict
+from race_ai.gorical.origin import POLICY, WORKFLOW, evidence_report, retain_server_evidence, verify_shadow_origin
+from race_ai.gorical.replay import JST
+from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
+
+OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
+JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest'}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _trusted(repo, operation):
+    env = os.environ
+    run, commit = env.get('GITHUB_RUN_ID', ''), env.get('GITHUB_SHA', '')
+    if not (env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == POLICY.repository_full_name
+            and env.get('GITHUB_REPOSITORY_ID') == str(POLICY.repository_id)
+            and env.get('GITHUB_REF') == POLICY.allowed_ref and env.get('GITHUB_REF_PROTECTED') == 'true'
+            and env.get('GITHUB_WORKFLOW_REF') == f'{POLICY.repository_full_name}/{WORKFLOW}@{POLICY.allowed_ref}'
+            and env.get('GITHUB_EVENT_NAME') in POLICY.allowed_events and env.get('GITHUB_JOB') == JOBS[operation]
+            and re.fullmatch(r'[1-9][0-9]{0,16}', run) and re.fullmatch(r'[a-f0-9]{40}', commit)
+            and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
+        raise ValueError('GORICAL_UNTRUSTED_RUNTIME')
+    return run, commit
+
+
+def _file(path, data):
+    with path.open('x') as stream:
+        json.dump(data, stream, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        stream.write('\n')
+
+
+def _read_manifest(path, pin, role='producer'):
+    with path.open('rb') as reader:
+        raw = reader.read(16_385)
+    if len(raw) > 16_384:
+        raise ValueError('GORICAL_SAFE_MANIFEST_TOO_LARGE')
+    report = json.loads(raw)
+    if evidence_report(role, report.get('rows'), pin) != report:
+        raise ValueError('GORICAL_SAFE_MANIFEST_INVALID')
+    return report['rows']
+
+
+def _row(check):
+    return {key: check[key] for key in ('slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit')}
+
+
+def _bounded_cipher(path):
+    with path.open('rb') as stream:
+        raw = stream.read(MAX_CIPHER_BYTES + 1)
+    if len(raw) > MAX_CIPHER_BYTES:
+        raise ValueError('GORICAL_CIPHER_TOO_LARGE')
+    return raw
+
+
+def _freeze(repo, folder, run, commit, private):
+    index = official.fetch_partial_head(repo, with_ancestry=True)
+    day = _now().astimezone(JST).date().isoformat()
+    recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
+    if recovered:
+        _file(folder / POLICY.producer_report_member, evidence_report('producer', recovered, index))
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('has_archived=true', file=output)
+            print(f'archive_revision={index}', file=output)
+        return dict(scope='GORICAL_SHADOW_RESUMED_FIRST_CIPHERTEXT', archived_count=len(recovered),
+                    archive_revision=index, genuine_gorical_pre_cutoff_originals=0)
+    with TemporaryDirectory(dir=folder, prefix='encrypted-') as staging:
+        staging = Path(staging)
+        report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,
+            owner_public_pem=(repo / OWNER_PUBLIC_KEY).read_bytes(), output_dir=staging, count=2,
+            predict=predict, config=SimulationConfig(), existing_slots=frozen_slots(repo, index, day))
+        objects = []
+        for path in sorted(staging.glob('*.sealed.json')):
+            raw = _bounded_cipher(path)
+            check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                                           expected_slot=path.name.removesuffix('.sealed.json'),
+                                           expected_archive_commit=index)
+            if check['code_commit'] != commit:
+                raise ValueError('GORICAL_PRODUCER_CODE_PIN_MISMATCH')
+            objects.append((_row(check), raw))
+        saved = (append_first(repo, objects, run_id=run, code_commit=commit)
+                 if objects else dict(archived=[], write_commit=None, preserved_or_late=0))
+    if saved['archived']:
+        _file(folder / POLICY.producer_report_member, evidence_report('producer', saved['archived'], saved['write_commit']))
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        print(f"has_archived={'true' if saved['archived'] else 'false'}", file=output)
+        print(f"archive_revision={saved['write_commit'] or ''}", file=output)
+    return dict(report, archived_count=len(saved['archived']), archive_revision=saved['write_commit'],
+                preserved_or_late=saved['preserved_or_late'])
+
+
+def _readback(repo, folder, pin, producer_path, run, commit, private):
+    rows = _read_manifest(producer_path, pin)
+    checked, held = [], 0
+    for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
+        try:
+            check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
+                expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'], independent_at=_now())
+        except ValueError:
+            held += 1
+            continue
+        if check['code_commit'] != commit or _row(check) != row:
+            raise ValueError('GORICAL_READER_SOURCE_BINDING')
+        checked.append(row)
+    if checked:
+        _file(folder / POLICY.readback_report_member, evidence_report('readback', checked, pin))
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        print(f"has_readback={'true' if checked else 'false'}", file=output)
+    return dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
+                held=held, archive_revision=pin)
+
+
+def _attest(repo, pin, run, commit):
+    from race_ai.gorical.origin import _verified_rows, _bundle
+
+    bundle = GitHubEvidenceClient().read_run_bundle(run, policy=POLICY)
+    rows = list(_verified_rows(_bundle(bundle['readback'], role='readback', policy=POLICY), 'readback').values())
+    evidence = retain_server_evidence(bundle)
+    server_evidence_sha = digest(evidence)
+    verified, held = [], 0
+    for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
+        try:
+            proof = verify_shadow_origin(row, raw_cipher=raw, expected_run_id=run, expected_code_sha=commit,
+                                         archive_revision=pin, producer=bundle['producer'], readback=bundle['readback'])
+            proof.pop('evidence_sha256')
+            proof['server_evidence_sha256'] = server_evidence_sha
+            verified.append(dict(proof, evidence_sha256=digest(proof)))
+        except ValueError:
+            held += 1
+    receipt_pin = (append_verified_origins(repo, pin, verified, run_id=run, code_commit=commit,
+                                          server_evidence=evidence) if verified else None)
+    return dict(scope='GORICAL_T15_SHADOW_ORIGIN_VERIFICATION', genuine_gorical_pre_cutoff_originals=len(verified),
+                origin_evidence_hashes=[proof['evidence_sha256'] for proof in verified], held=held,
+                archive_revision=pin, verified_origin_revision=receipt_pin)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=tuple(JOBS))
+    parser.add_argument('--repo', required=True, type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--archive-revision')
+    parser.add_argument('--producer-report', type=Path)
+    args = parser.parse_args(argv)
+    try:
+        args.repo = args.repo.resolve()
+        run, commit = _trusted(args.repo, args.operation)
+        if args.operation == 'attest':
+            report = _attest(args.repo, args.archive_revision, run, commit)
+        else:
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            if not private or args.output is None:
+                raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
+            if args.operation == 'freeze':
+                report = _freeze(args.repo, args.output, run, commit, private)
+            else:
+                report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
+                                   run, commit, private)
+    except (AttributeError, OSError, TypeError, KeyError, ValueError) as error:
+        print(json.dumps(dict(state='GORICAL_SHADOW_HELD', error_type=type(error).__name__)), file=sys.stderr)
+        return 2
+    print(json.dumps(report, sort_keys=True, allow_nan=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
