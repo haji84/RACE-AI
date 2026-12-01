@@ -1,4 +1,4 @@
-"""Measure fixed-one reliability from the three existing owner-only audits."""
+"""Measure fixed-one reliability from the pinned owner-only audits."""
 import argparse
 from dataclasses import dataclass
 from datetime import timedelta
@@ -26,19 +26,24 @@ ARCHIVE_DIRECTORY = 'research/chatgpt_dt_r1/evidence/20261130-fixed-one-probabil
 
 @dataclass(frozen=True)
 class AuditPin:
-    stem: str
+    path: str
     run_id: str
     scored: int
     cipher_sha256: str
+    archive_commit: str = ARCHIVE_COMMIT
 
 
 AUDITS = {
-    '2026-11-28': AuditPin('2026-11-28', '46329809066', 31,
+    '2026-11-28': AuditPin(f'{ARCHIVE_DIRECTORY}/2026-11-28-audit.sealed.json', '46329809066', 31,
                           '289a9219d233cdbd4e4a9d73367ab49ed8efb0b9ad62ecb45e45fbb58b1b7366'),
-    '2026-11-29': AuditPin('2026-11-29-primary-only', '46334981590', 51,
+    '2026-11-29': AuditPin(f'{ARCHIVE_DIRECTORY}/2026-11-29-primary-only-audit.sealed.json', '46334981590', 51,
                           '2d5c4ec5a21c007615a9ff7002a576135afa1da8a7cbbfe1b5efe731db7cb99b'),
-    '2026-11-30': AuditPin('2026-11-30-profile-replay', '46432093731', 29,
+    '2026-11-30': AuditPin(f'{ARCHIVE_DIRECTORY}/2026-11-30-profile-replay-audit.sealed.json', '46432093731', 29,
                           'c5aa33cd22bfa6dfd7adb00966c96f27ac4340511e6a0a6fa88598241cd8d1fa'),
+    '2026-12-01': AuditPin(
+        'research/chatgpt_dt_r1/evidence/20261201-blind-day/dt-r1-fixed-one-probability-1955.sealed.json',
+        '46628820764', 16, '1e41eba7362c4af1821f7445a59d48995dfd109b0ef89523cb0dabb1ae34ec3b',
+        'd549764bef9568e5b46c8f3d88d2a1ea9c7da24c'),
 }
 AUDIT_FIELDS = {'official_result_observed_at', 'result_at', 'forecast_cipher_sha256', 'result_cipher_sha256',
                 'hit', 'selection_sha256'}
@@ -116,22 +121,23 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem):
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=None,
         clock=continuation.now_utc, mode='study')
     read_evidence = codec.verified_evidence_reader(owner_private_pem)
+    source_commits = {day: pin.archive_commit for day, pin in AUDITS.items()}
     packets = {}
     with TemporaryDirectory(prefix='fixed-one-rollup-', dir=private_root) as directory:
         archive._cmd(directory, 'init', '--quiet', '--template=')
         archive._cmd(directory, 'remote', 'add', 'origin', f'https://github.com/{archive.REPO}.git')
         archive._cmd(directory, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(directory, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
-        archive._cmd(directory, 'fetch', '--quiet', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', ARCHIVE_COMMIT)
-        require(archive._cmd(directory, 'rev-parse', 'FETCH_HEAD')[1] == ARCHIVE_COMMIT, 'ROLLUP_ARCHIVE_COMMIT')
+        for commit in dict.fromkeys(source_commits.values()):
+            archive._cmd(directory, 'fetch', '--quiet', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', commit)
+            require(archive._cmd(directory, 'rev-parse', 'FETCH_HEAD')[1] == commit, 'ROLLUP_ARCHIVE_COMMIT')
         for day, pin in AUDITS.items():
-            blob = f'{ARCHIVE_COMMIT}:{ARCHIVE_DIRECTORY}/{pin.stem}-audit.sealed.json'
-            raw = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=directory,
-                                          stderr=subprocess.DEVNULL, timeout=35)
-            require(sha256(raw).hexdigest() == pin.cipher_sha256, 'ROLLUP_CIPHER_SHA')
+            raw = archive.read_blob_bytes(directory, pin.archive_commit, pin.path, max_bytes=codec.MAX_CIPHER_BYTES)
+            require(raw is not None and sha256(raw).hexdigest() == pin.cipher_sha256, 'ROLLUP_CIPHER_SHA')
             packets[day] = read_evidence(raw)
-    report = combine(packets)
-    return dict(report, source_archive_commit=ARCHIVE_COMMIT, reader_code_commit=revision,
+    report = combine(packets, pins=AUDITS)
+    return dict(report, source_archive_commit=ARCHIVE_COMMIT, source_archive_commits=source_commits,
+        reader_code_commit=revision,
         reader_run_id=os.environ['GITHUB_RUN_ID'], provider_source_requests=0, state_writes=0,
         new_forecasts=0, training_runs=0, production_promoted=False)
 

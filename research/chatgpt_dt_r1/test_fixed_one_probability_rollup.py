@@ -1,7 +1,11 @@
 """Check population binding and the public boundary using invented outcomes."""
 from copy import deepcopy
+from hashlib import sha256
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
 from research.chatgpt_dt_r1 import fixed_one_probability_audit as stored
 from research.chatgpt_dt_r1.test_fixed_one_probability_audit import forecast, outcome
@@ -74,3 +78,88 @@ class FixedOneRollupTests(unittest.TestCase):
         self.packets[self.last]['markets']['exacta']['observations'][0]['prediction_at'] = f'{self.last}T10:55:00+09:00'
         with self.assertRaisesRegex(ValueError, 'ROLLUP_RESULT_CLOCK'):
             rollup.combine(self.packets, pins=self.pins)
+
+
+class FixedOneRollupSourceTests(unittest.TestCase):
+    DECEMBER_CODE = 'd549764bef9568e5b46c8f3d88d2a1ea9c7da24c'
+    DECEMBER_PATH = 'research/chatgpt_dt_r1/evidence/20261201-blind-day/dt-r1-fixed-one-probability-1955.sealed.json'
+    DECEMBER_SHA = '1e41eba7362c4af1821f7445a59d48995dfd109b0ef89523cb0dabb1ae34ec3b'
+
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.pins = rollup.AUDITS
+        self.ciphers = {day: f'synthetic ciphertext {day}'.encode() for day in self.pins}
+        self.inputs = {day: packet(day, pin.run_id, [
+            sample(day, number, .6 if day == '2026-12-01' else .2, hit=number == 1)
+            for number in range(1, pin.scored + 1)
+        ]) for day, pin in self.pins.items()}
+
+    def _run(self, *, bad_commit=False, bad_digest=False):
+        commits = []
+        paths = {(pin.archive_commit, pin.path): day for day, pin in self.pins.items()}
+
+        def cmd(_, command, *args):
+            if command == 'fetch':
+                commits.append(args[-1])
+            if command == 'rev-parse':
+                commit = commits[-1]
+                return 0, '0' * 40 if bad_commit and commit == self.DECEMBER_CODE else commit
+            return 0, ''
+
+        def read(_, commit, path, **kwargs):
+            day = paths[commit, path]
+            return b'substitute' if bad_digest and day == '2026-12-01' else self.ciphers[day]
+
+        decode = Mock(side_effect=lambda raw: self.inputs[next(day for day, value in self.ciphers.items() if value == raw)])
+        with (patch.object(rollup.continuation, '_runtime', return_value=(None, self.root, None, None, 'c' * 40)),
+              patch.object(rollup.codec, 'verified_evidence_reader', return_value=decode),
+              patch.object(rollup.archive, '_cmd', side_effect=cmd),
+              patch.object(rollup.archive, 'read_blob_bytes', side_effect=read) as blobs,
+              patch.object(rollup, 'AUDITS', {day: type(pin)(pin.path, pin.run_id, pin.scored, sha256(
+                  self.ciphers[day]).hexdigest(), pin.archive_commit) for day, pin in self.pins.items()}),
+              patch.dict(rollup.os.environ, GITHUB_RUN_ID='123')):
+            if bad_commit or bad_digest:
+                error = 'ROLLUP_ARCHIVE_COMMIT' if bad_commit else 'ROLLUP_CIPHER_SHA'
+                with self.assertRaisesRegex(ValueError, error):
+                    rollup.run(repo=self.root, private_root=self.root, owner_public_pem=None, owner_private_pem=b'')
+                self.assertNotIn(self.ciphers['2026-12-01'], [call.args[0] for call in decode.call_args_list])
+                if bad_commit:
+                    self.assertNotIn(self.DECEMBER_CODE, [call.args[1] for call in blobs.call_args_list])
+                return None
+            result = rollup.run(repo=self.root, private_root=self.root, owner_public_pem=None, owner_private_pem=b'')
+        self.assertEqual(commits, [rollup.ARCHIVE_COMMIT, self.DECEMBER_CODE])
+        self.assertEqual([(call.args[1], call.args[2]) for call in blobs.call_args_list], list(paths))
+        return result
+
+    def test_four_days_keep_fixed_population_and_report_each_verified_commit(self):
+        pin = self.pins['2026-12-01']
+        self.assertEqual((pin.archive_commit, pin.path, pin.cipher_sha256, pin.run_id, pin.scored),
+                         (self.DECEMBER_CODE, self.DECEMBER_PATH, self.DECEMBER_SHA, '46628820764', 16))
+        self.assertEqual(self.pins['2026-11-28'].cipher_sha256,
+                         '289a9219d233cdbd4e4a9d73367ab49ed8efb0b9ad62ecb45e45fbb58b1b7366')
+        self.assertEqual(self.pins['2026-11-29'].cipher_sha256,
+                         '2d5c4ec5a21c007615a9ff7002a576135afa1da8a7cbbfe1b5efe731db7cb99b')
+        self.assertEqual(self.pins['2026-11-30'].cipher_sha256,
+                         'c5aa33cd22bfa6dfd7adb00966c96f27ac4340511e6a0a6fa88598241cd8d1fa')
+        report = self._run()
+        self.assertEqual(report['scored_races'], 127)
+        self.assertEqual(report['source_archive_commit'], rollup.ARCHIVE_COMMIT)
+        self.assertEqual(report['source_archive_commits'], {
+            '2026-11-28': rollup.ARCHIVE_COMMIT, '2026-11-29': rollup.ARCHIVE_COMMIT,
+            '2026-11-30': rollup.ARCHIVE_COMMIT, '2026-12-01': self.DECEMBER_CODE})
+        self.assertEqual(report['state'], 'FIXED_ONE_RAW_RELIABILITY_MEASURED')
+        self.assertEqual(report['calibration_status'], 'RAW_MEASUREMENT_ONLY')
+        for market in report['markets'].values():
+            self.assertEqual(market['raw_thresholds'], [{'at_least': .9, 'n': 0, 'hits': 0},
+                                                        {'at_least': .8, 'n': 0, 'hits': 0},
+                                                        {'at_least': .6, 'n': 16, 'hits': 1}])
+        for field in ('observations', 'selected_tickets', 'forecast_cipher_sha256', '202612012401'):
+            self.assertNotIn(field, json.dumps(report))
+
+    def test_wrong_december_commit_holds_before_read(self):
+        self._run(bad_commit=True)
+
+    def test_wrong_december_digest_holds_before_decoding(self):
+        self._run(bad_digest=True)
