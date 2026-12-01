@@ -271,3 +271,5 @@ Codexの確率再現はPR #590で、時刻・資料・特徴を検証した後�
 14:07、追加5枠のDT-R1原本を独立サーバー時刻で認証して長期保全した。暗号アーカイブの初回枠はDT-R1が40件、Codexが35件で、共通35件。先行する夜間6枠は固定106特徴版の既存3枠と重複がないことを確認し、同じ公式事前資料と締切で固定106特徴版の上がり対照46580391819を開始した。 [追加保全](dt-r1-late-retention-1407.json) · [暗号アーカイブ](https://github.com/haji84/RACE-AI/commit/1cb905d76e8861a5a64d53eadfc043d78d1cee2d) · [夜間6枠の比較予想](https://github.com/haji84/RACE-AI/actions/runs/46580391819)
 
 14:13、新しいmainでGitHub Actionsの保護採点が完了した。Codexの締切前原本は35件全て通常の演算で完全再現。実測はAVX512_SKX／SkylakeX 4スレッドで、代替演算の試行は0件。DT-R1を完全再現した19件は同じ事前資料と締切のCodex原本があり、うち公式結果が揃った7件を共通で採点した。DT-R1の三連単1点・二車単1点は各2/7、Codexは各0/7。標本と原本再現の保留を記録し、3モデルの比較には既存A/B各50%の真正な分布と先行原本を確認する。 [GitHub Actionsの実採点](https://github.com/haji84/RACE-AI/actions/runs/46579661311) · [固定集計](dt-r1-codex-official-primary-score-1413.json)
+
+14:27 JST に、固定106特徴の夜間6件を、結果参照0の [予想保存](https://github.com/haji84/RACE-AI/actions/runs/46580391819)、[独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46582125500)、[長期保全](https://github.com/haji84/RACE-AI/actions/runs/46582592494) で確認した。公式上がり入力がそろった3件は追加版を封印し、3件は履歴不足を記録した。6件とも締切15分前までのサーバー時刻を確認し、保全コミットは `721520122c42f52b9fdc38f8be5ce86fa04b4891`。予想の比較採点は公式結果を確認後に実施する。
