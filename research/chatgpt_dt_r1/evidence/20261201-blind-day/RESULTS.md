@@ -247,3 +247,11 @@ DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠�
 13:37にCodexの架空の木出力を同一に固定し、NumPyの指数関数をAVX512_SKX・AVX2で比較した。OpenBLASの実測設定は両方ともSkylakeX、1スレッド。確率分布のハッシュが異なり、分類は買い目の並び順の変化だった。実原本29件の原因特定には、元の木出力と演算設定の照合が残る。次の検証は、公式資料・時刻・特徴の認証後に候補の演算を明示して再計算し、保存原本の全体ハッシュが完全一致した枠だけを採点する。 [実行](https://github.com/haji84/RACE-AI/actions/runs/46576857089) · [測定値](codex-probability-kernel-fixture-1337.json)
 
 13:38、夜間6枠の独立サーバー時刻を認証し、6枠すべての初回暗号原本を長期保全した。固定索引を読み戻し、DT-R1は計35枠、Codexと共通の先行原本は29枠。夜間6枠のCodex予想を実行中。さらに公式事前資料が揃った5枠のDT-R1生成46577225833を、その後へ予約した。 [夜間保全](dt-r1-future-retention-1338.json) · [暗号保全のコミット](https://github.com/haji84/RACE-AI/commit/ba06a1685ecb2ef01461d76b3bd66e0435b8b5d1) · [Codex生成](https://github.com/haji84/RACE-AI/actions/runs/46576810601) · [追加5枠の予想](https://github.com/haji84/RACE-AI/actions/runs/46577225833)
+
+13:44、DT-R1夜間6枠と同じ事前資料・マニフェストに結び付くCodex独自予想6枠を、全件締切15分前までに暗号保存した。対象レースの着順読取りは0件。別ランナーの読戻し46577965619を予約した。 [Codexの生成](https://github.com/haji84/RACE-AI/actions/runs/46576810601) · [保存集計](codex-night-forecast-1344.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46577965619)
+
+13:46の増分公式採点では、公式通常結果7件のうち、締切前原本が完全一致した6件を凍結DT-R1で採点した。三連単1点・二車単1点は各2/6。7日履歴の比較は共通4件で、あり・なしとも両券種1点が各1/4。最終バック混合の共通4件と、8〜30日前の履歴追加の共通2件でも、各対照との1点的中差は0件だった。 [公式採点](https://github.com/haji84/RACE-AI/actions/runs/46576742213) · [固定集計](dt-r1-official-increment-score-1346.json)
+
+13:49、同じ朝の83原本を読み戻し、公開結果の一致26件を採点した。三連単1点4/26、4点10/26、二車単1点6/26。可変の三連単は9/26（採点済み26枠の買い目106点）。照合待ちは57件で、うち1件は払戻待ち。 [公開採点](https://github.com/haji84/RACE-AI/actions/runs/46577945143) · [固定集計](dt-r1-note-score-1349.json)
+
+Codexの確率再現はPR #590で、時刻・資料・特徴を検証した後に元の木出力から別の演算設定で再試行する。保存原本の全体ハッシュが一致した枠だけを採点する。ローカル対象80試験中79件成功。対象CPUの実試験と、保護ランナーの公式原本での再現を続ける。 [PR #590](https://github.com/haji84/RACE-AI/pull/590) · [実装コミット](https://github.com/haji84/RACE-AI/commit/be96f1ef306faa504f896cc4d5bab5543c123179)

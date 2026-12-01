@@ -1,0 +1,320 @@
+{
+  "schema": "DT_R1_ARCHIVED_DAY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_ORIGINALS",
+  "state": "DT_OFFICIAL_RESULTS_SCORED",
+  "day_jst": "2026-12-01",
+  "reader_code_commit": "60bd867394aab3e332e97327ee67bc16f96816ae",
+  "reader_run_id": "46576742213",
+  "result_archive_commit": "7cbf128807451222cbdde46260b97cf211fc7e2e",
+  "registered_races": 59,
+  "independently_timed_candidates": 29,
+  "owner_originals_replayed": 10,
+  "forecast_holds": {
+    "FEATURE_OR_SOURCE_REPLAY_CHANGED": 10,
+    "FROZEN_FORECAST_REPLAY_CHANGED": 9,
+    "NO_RETAINED_FIRST_T15_ORIGINAL": 12,
+    "SAVED_ORIGINAL_MISSING": 18
+  },
+  "forecast_replay_diagnostics": {
+    "NO_HISTORY_CONTROL_MARKET_HASH_ONLY_CHANGED": 10,
+    "SMALL_NUMERIC_DIFFERENCE": 9
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 34,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 18,
+    "VERIFIED_NORMAL": 7
+  },
+  "metrics": {
+    "registered": 59,
+    "evaluable": 7,
+    "predicted_evaluable": 6,
+    "trifecta": {
+      "1": {
+        "all_target_rate": 0.2857142857142857,
+        "hits": 2,
+        "predicted_rate": 0.3333333333333333
+      },
+      "12": {
+        "all_target_rate": 0.42857142857142855,
+        "hits": 3,
+        "predicted_rate": 0.5
+      },
+      "2": {
+        "all_target_rate": 0.42857142857142855,
+        "hits": 3,
+        "predicted_rate": 0.5
+      },
+      "4": {
+        "all_target_rate": 0.42857142857142855,
+        "hits": 3,
+        "predicted_rate": 0.5
+      },
+      "9": {
+        "all_target_rate": 0.42857142857142855,
+        "hits": 3,
+        "predicted_rate": 0.5
+      }
+    },
+    "exacta": {
+      "1": {
+        "all_target_rate": 0.2857142857142857,
+        "hits": 2,
+        "predicted_rate": 0.3333333333333333
+      },
+      "2": {
+        "all_target_rate": 0.2857142857142857,
+        "hits": 2,
+        "predicted_rate": 0.3333333333333333
+      }
+    },
+    "paired_history": {
+      "no_history": {
+        "evaluable": 4,
+        "exacta": {
+          "1": {
+            "all_target_rate": 0.25,
+            "hits": 1,
+            "predicted_rate": 0.25
+          },
+          "2": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          }
+        },
+        "holds": {},
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 1
+        },
+        "predicted_evaluable": 4,
+        "prediction_coverage": 1.0,
+        "registered": 5,
+        "trifecta": {
+          "1": {
+            "all_target_rate": 0.25,
+            "hits": 1,
+            "predicted_rate": 0.25
+          },
+          "12": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "2": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "4": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "9": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          }
+        }
+      },
+      "official_history": {
+        "evaluable": 4,
+        "exacta": {
+          "1": {
+            "all_target_rate": 0.25,
+            "hits": 1,
+            "predicted_rate": 0.25
+          },
+          "2": {
+            "all_target_rate": 0.25,
+            "hits": 1,
+            "predicted_rate": 0.25
+          }
+        },
+        "holds": {},
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 1
+        },
+        "predicted_evaluable": 4,
+        "prediction_coverage": 1.0,
+        "registered": 5,
+        "trifecta": {
+          "1": {
+            "all_target_rate": 0.25,
+            "hits": 1,
+            "predicted_rate": 0.25
+          },
+          "12": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "2": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "4": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          },
+          "9": {
+            "all_target_rate": 0.5,
+            "hits": 2,
+            "predicted_rate": 0.5
+          }
+        }
+      },
+      "paired_one_point": {
+        "baseline": "no_history",
+        "comparison": "official_history",
+        "exacta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.5567319980583418,
+            0.5567319980583418
+          ],
+          "paired_races": 4
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.5567319980583418,
+            0.5567319980583418
+          ],
+          "paired_races": 4
+        }
+      },
+      "policy": "DT_R1_FROZEN_SAME_SOURCE_NO_PRIOR_HISTORY_V1",
+      "registered_day": 59,
+      "retained_pairs": 5
+    },
+    "paired_back": {
+      "back_leader_observations": 4,
+      "back_leader_top1": {
+        "evaluable": 4,
+        "hits": null
+      },
+      "back_mixture": {
+        "exacta": {
+          "1": 2,
+          "2": 2
+        },
+        "trifecta": {
+          "1": 2,
+          "12": 2,
+          "2": 2,
+          "4": 2,
+          "9": 2
+        }
+      },
+      "direct": {
+        "exacta": {
+          "1": 2,
+          "2": 2
+        },
+        "trifecta": {
+          "1": 2,
+          "12": 2,
+          "2": 2,
+          "4": 2,
+          "9": 2
+        }
+      },
+      "official_scorable_pairs": 4,
+      "paired_one_point": {
+        "baseline": "direct",
+        "comparison": "back_mixture",
+        "exacta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.5567319980583418,
+            0.5567319980583418
+          ],
+          "paired_races": 4
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.5567319980583418,
+            0.5567319980583418
+          ],
+          "paired_races": 4
+        }
+      },
+      "registered_day": 59,
+      "replay_holds": {
+        "BACK_STUDY_MATERIAL_CHANGED": 3
+      },
+      "retained_pairs": 7
+    },
+    "paired_personal_history": {
+      "archive_seven": {
+        "exacta": {
+          "1": 1,
+          "2": 1
+        },
+        "trifecta": {
+          "1": 1,
+          "12": 1,
+          "2": 1,
+          "4": 1,
+          "9": 1
+        }
+      },
+      "official_prior_personal_finish_exposures": 65,
+      "official_scorable_pairs": 2,
+      "pair_result_states": {
+        "VERIFIED_NORMAL": 2
+      },
+      "paired_one_point": {
+        "baseline": "archive_seven",
+        "comparison": "seven_and_personal_days_8_to_30",
+        "exacta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.7152573451984471,
+            0.7152573451984471
+          ],
+          "paired_races": 2
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.0,
+          "difference_ci95": [
+            -0.7152573451984471,
+            0.7152573451984471
+          ],
+          "paired_races": 2
+        }
+      },
+      "policy": "DT_R1_OFFICIAL_PROFILE_FINISHES_PRIOR_8_TO_30_JST_DAYS_V1",
+      "prospectively_sealed": true,
+      "registered_day": 59,
+      "replay_holds": {
+        "PERSONAL_STUDY_MATERIAL_CHANGED": 3
+      },
+      "retained_pairs": 2,
+      "sealed_trials": 5,
+      "seven_and_personal_days_8_to_30": {
+        "exacta": {
+          "1": 1,
+          "2": 1
+        },
+        "trifecta": {
+          "1": 1,
+          "12": 1,
+          "2": 1,
+          "4": 1,
+          "9": 1
+        }
+      }
+    }
+  },
+  "formal_three_way_races": 0,
+  "production_promoted": false,
+  "state_writes": 0
+}
