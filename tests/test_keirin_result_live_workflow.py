@@ -186,6 +186,7 @@ class LiveWorkflowTests(unittest.TestCase):
         cases += [('workflow_dispatch', mode, '') for mode in writers]
         cases += [('workflow_dispatch', mode, '-gorione') for mode in versions]
         cases += [('schedule', '', ''), ('schedule', 'dt-r1-exact-settle', ''), ('push', '', ''),
+                  ('workflow_run', '', '-settlement'), ('workflow_dispatch', 'dt-r1-note-score-auto', '-settlement'),
                   ('workflow_dispatch', 'measure-confidence', '-confidence')]
         for event, mode, suffix in cases:
             with self.subTest(event=event, mode=mode):
@@ -294,6 +295,32 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('"$RESULT_MODE" = dt-r1-note-publish', branch)
         self.assertIn('note_args+=(--publish-public)', branch)
         self.assertIn('python -m scripts.keirin_dt_r1_note_settle', branch)
+
+    def test_public_result_completion_can_only_run_the_enrolled_snapshot_replay(self):
+        text = self.text()
+        self.assertIn("workflow_run:\n    workflows: ['KEIRIN public Site result updates']", text)
+        self.assertIn("github.event_name != 'schedule' && github.event_name != 'workflow_run'", text)
+        self.assertNotIn("github.event_name == 'workflow_run'", text.split('  publish-rider-dossiers:', 1)[1])
+        job = self.job()
+        gate = job.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        gate = ' '.join(gate.split()).replace('&&', ' and ').replace('||', ' or ').replace('!cancelled()', 'not cancelled()')
+        repo = NS(full_name='haji84/RACE-AI', id=1416489937)
+        defaults = dict(path='.github/workflows/keirin-public-site-results.yml', conclusion='success',
+                        head_branch='main', head_repository=repo, event='schedule', actor=NS(id=41898282))
+        for changes, expected in (({}, True), ({'head_repository': NS(id=0, full_name='fork/RACE-AI')}, False),
+                                  ({'head_branch': 'other'}, False), ({'conclusion': 'failure'}, False),
+                                  ({'event': 'pull_request'}, False),
+                                  ({'event': 'repository_dispatch', 'actor': NS(id=123)}, False)):
+            source = NS(**(defaults | changes))
+            github = NS(event_name='workflow_run', ref='refs/heads/main', ref_protected=True,
+                        repository=repo.full_name, repository_id=str(repo.id), event=NS(workflow_run=source))
+            ctx = dict(github=github, vars=NS(RACE_AI_AB_SOURCE_S3_PREFIX=''),
+                       always=lambda: True, cancelled=lambda: False)
+            self.assertEqual(bool(eval(gate, {'__builtins__': {}}, ctx)), expected)
+        branch = job.split('if [[ "$RESULT_MODE" = dt-r1-note-score-auto ]]; then', 1)[1].split('exit 0', 1)[0]
+        self.assertIn('env -u RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', branch)
+        self.assertIn('scripts.keirin_dt_r1_note_auto_score', branch)
+        self.assertNotIn('scripts.keirin_result_watch', branch)
 
     def test_primary_codex_settlement_is_a_separate_saved_only_route(self):
         self.assertIn('codex-settle, codex-primary-settle, codex-primary-profile-settle]', self.text())

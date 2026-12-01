@@ -47,6 +47,8 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'scripts/keirin_dt_r1_note_settle.py'
+      - 'scripts/keirin_dt_r1_note_auto_score.py'
+      - 'config/keirin-dt-r1-note-score.json'
       - 'scripts/keirin_reviewed_numeric_replay.py'
       - 'tests/test_keirin_reviewed_numeric_replay.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
@@ -60,6 +62,7 @@ on:
       - 'tests/test_keirin_dt_r1_site_official_history.py'
       - 'race_ai/keirin_dt_r1_note_archive.py'
       - 'tests/test_keirin_dt_r1_note_settle.py'
+      - 'tests/test_keirin_dt_r1_note_auto_score.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
       - 'research/chatgpt_dt_r1/fixed_one_probability_audit.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
@@ -153,6 +156,8 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'scripts/keirin_dt_r1_note_settle.py'
+      - 'scripts/keirin_dt_r1_note_auto_score.py'
+      - 'config/keirin-dt-r1-note-score.json'
       - 'scripts/keirin_reviewed_numeric_replay.py'
       - 'tests/test_keirin_reviewed_numeric_replay.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
@@ -166,6 +171,7 @@ on:
       - 'tests/test_keirin_dt_r1_site_official_history.py'
       - 'race_ai/keirin_dt_r1_note_archive.py'
       - 'tests/test_keirin_dt_r1_note_settle.py'
+      - 'tests/test_keirin_dt_r1_note_auto_score.py'
       - 'research/chatgpt_dt_r1/line_hold_public_score.py'
       - 'research/chatgpt_dt_r1/fixed_one_probability_audit.py'
       - 'tests/test_keirin_dt_r1_future_*.py'
@@ -243,7 +249,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-reviewed-numeric-replay, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-reviewed-numeric-replay, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-score-auto, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -324,6 +330,10 @@ on:
         type: boolean
         description: Audit the same-card prices for the fixed December 1 DT-R1 Site originals
         default: false
+  workflow_run:
+    workflows: ['KEIRIN public Site result updates']
+    branches: [main]
+    types: [completed]
   schedule:
     # Start/recover the bounded observer during 08:00-23:59 JST.
     # GitHub may delay starts; this is not a push or wall-clock latency SLA.
@@ -339,18 +349,18 @@ concurrency:
     (github.event_name == 'workflow_dispatch' &&
     (startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day' ||
      inputs.mode == 'dt-r1-official-prospective-base') && '-gorione') ||
-    (github.event_name == 'workflow_dispatch' &&
+    ((github.event_name == 'workflow_dispatch' &&
     contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle","dt-r1-order-numerics","dt-r1-order-half-lap-prospective-settle",
-    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-reviewed-numeric-replay","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
+    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-reviewed-numeric-replay","dt-r1-note-score","dt-r1-note-score-auto","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore",
-    "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode) && '-settlement') ||
+    "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode)) || github.event_name == 'workflow_run') && '-settlement' ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
   queue: max
 
 jobs:
   tests:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -421,7 +431,8 @@ jobs:
             tests.test_keirin_note_feed_cycle
           python -m pip install --disable-pip-version-check --only-binary=:all: 'numpy==2.3.5' 'scipy==1.17.0'
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m unittest -v \
-            tests.test_keirin_dt_r1_note_settle tests.test_keirin_github_evidence_client \
+            tests.test_keirin_dt_r1_note_settle tests.test_keirin_dt_r1_note_auto_score \
+            tests.test_keirin_github_evidence_client \
             research.chatgpt_dt_r1.test_fixed_one_official_payout \
             tests.test_keirin_dt_r1_note_quote_audit \
             tests.test_keirin_dt_r1_site_official_history tests.test_keirin_dt_r1_note_contest \
@@ -461,6 +472,16 @@ jobs:
       github.ref == 'refs/heads/main' &&
       vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
       (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_run' && github.ref_protected &&
+        github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.id == 1416489937 &&
+        github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
+        (github.event.workflow_run.event == 'schedule' ||
+         github.event.workflow_run.event == 'workflow_dispatch' ||
+         (github.event.workflow_run.event == 'repository_dispatch' &&
+          github.event.workflow_run.actor.id == 41898282))) ||
        (github.event_name == 'workflow_dispatch' && needs.tests.result == 'success' &&
         (inputs.mode == 'saved-only' || inputs.mode == 'observe' || inputs.mode == 'dossier-context' ||
          inputs.mode == 'combined-study' || inputs.mode == 'learned-replay' || inputs.mode == 'dt-r1-restore' ||
@@ -472,7 +493,7 @@ jobs:
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-blind-supplement' ||
          inputs.mode == 'dt-r1-official-blind-supplement-rescore' || inputs.mode == 'dt-r1-official-blind-publish' ||
          inputs.mode == 'dt-r1-note-readback' || inputs.mode == 'dt-r1-reviewed-numeric-replay' ||
-         inputs.mode == 'dt-r1-note-score' || inputs.mode == 'dt-r1-note-publish' ||
+         inputs.mode == 'dt-r1-note-score' || inputs.mode == 'dt-r1-note-score-auto' || inputs.mode == 'dt-r1-note-publish' ||
          inputs.mode == 'dt-r1-note-contest-readback' || inputs.mode == 'dt-r1-note-contest-score' ||
          inputs.mode == 'dt-r1-note-history-audit' || inputs.mode == 'dt-r1-note-history-freeze' ||
          inputs.mode == 'dt-r1-note-history-rescore' ||
@@ -519,7 +540,8 @@ jobs:
             (inputs.mode == 'dt-r1-exact-settle' && inputs.dt_r1_history_avx2_archive != '') ||
             inputs.mode == 'dt-r1-order-profile-settle' || (inputs.mode == 'dt-r1-exact-settle' &&
             inputs.dossier_day == '2026-11-30' && inputs.dt_r1_probability_primary_only)) && '3.12.16' ||
-            (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' ||
+            (github.event_name == 'workflow_run' || inputs.mode == 'dt-r1-restore' ||
+            inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' ||
             inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' ||
             inputs.mode == 'dt-r1-probability-rollup' || inputs.mode == 'dt-r1-retain' ||
             startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') ||
@@ -530,7 +552,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
-          RESULT_MODE: ${{ inputs.mode || 'observe' }}
+          RESULT_MODE: ${{ (github.event_name == 'workflow_run' && 'dt-r1-note-score-auto') || inputs.mode || 'observe' }}
           DOSSIER_DAY: ${{ inputs.dossier_day }}
           DT_R1_COMPARE_BACK: ${{ inputs.dt_r1_compare_back || false }}
           DT_R1_COMPARE_PERSONAL: ${{ inputs.dt_r1_compare_personal || false }}
@@ -564,6 +586,19 @@ jobs:
           fi
           if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then
             [[ "$RESULT_MODE" = dt-r1-exact-settle && -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]]
+          fi
+          if [[ "$RESULT_MODE" = dt-r1-note-score-auto ]]; then
+            umask 077
+            [[ "$GITHUB_REF_PROTECTED" = true ]]
+            env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+            env -u RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+              python -m scripts.keirin_dt_r1_note_auto_score --repo "$GITHUB_WORKSPACE" \
+                --private-root "$root/private" \
+                --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           if [[ "$RESULT_MODE" = dt-r1-reviewed-numeric-replay ]]; then
             umask 077
