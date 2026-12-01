@@ -39,14 +39,18 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
                 patch.object(score, 'verify_day_records', return_value=iter(())),
                 patch.object(score, 'run_settlement',
-                             return_value=dict(counts=dict(verified_originals=0, result_revisions_in_index=0))) as settle,
+                             return_value=dict(counts=dict(verified_originals=0, result_revisions_in_index=0,
+                                                           records_read=0, verified_unmatched_skipped=0),
+                                               comparison=dict(eligible_matches=0), coverage={},
+                                               evaluation_sha256='c' * 64)) as settle,
+                patch.object(score, 'append_score_revision') as append,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
             ):
                 result = score.main()
                 intact = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM') == 'fixture-private'
             return SimpleNamespace(result=result, checkout=checkout, fetch=fetch, settle=settle, intact=intact,
-                                   output=out.getvalue(), error=err.getvalue())
+                                   append=append, output=out.getvalue(), error=err.getvalue())
 
     def test_notification_payload_cannot_override_scan_day_key_code_or_index(self):
         forged = dict(day='2000-01-01', sha='f' * 40, index='f' * 40, private_pem='fake-private')
@@ -81,3 +85,39 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         upstream = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
+
+    def test_manual_period_reads_one_archive_without_appending_daily_scores(self):
+        run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch',
+            GITHUB_JOB='comparison-period', GORICAL_COMPARISON_FROM='2026-12-01', GORICAL_COMPARISON_TO='2026-12-02')
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual([call.args[1:3] for call in run.settle.call_args_list],
+                         [('2026-12-01', 'a' * 40), ('2026-12-02', 'a' * 40)])
+        self.assertEqual([call.kwargs['now']() for call in run.settle.call_args_list], [NOW, NOW])
+        run.append.assert_not_called()
+        report = json.loads(run.output)['report']
+        self.assertEqual(report['schema'], 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
+        self.assertEqual(report['eligible_matches'], 0)
+        self.assertEqual([row['day_jst'] for row in report['days']], ['2026-12-01', '2026-12-02'])
+
+    def test_incomplete_future_or_nonmanual_period_holds_before_checkout_or_key(self):
+        first, last = '2026-12-01', '2026-12-02'
+        variants = [
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_COMPARISON_FROM=first),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_COMPARISON_FROM=last, GORICAL_COMPARISON_TO=first),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_COMPARISON_FROM=first, GORICAL_COMPARISON_TO='2026-12-03'),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_COMPARISON_FROM='2026-11-01', GORICAL_COMPARISON_TO=last),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY=last,
+                 GORICAL_COMPARISON_FROM=first, GORICAL_COMPARISON_TO=last),
+            dict(GORICAL_COMPARISON_FROM=first, GORICAL_COMPARISON_TO=last),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='official-score',
+                 GORICAL_COMPARISON_FROM=first, GORICAL_COMPARISON_TO=last),
+            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY=last),
+        ]
+        for environment in variants:
+            with self.subTest(environment=environment):
+                run = self.run_entrypoint(notice(), **dict({'GITHUB_JOB': 'comparison-period'}, **environment))
+                self.assertEqual(run.result, 2)
+                self.assertTrue(run.intact)
+                run.checkout.assert_not_called()
+                run.fetch.assert_not_called()
+                run.settle.assert_not_called()

@@ -68,11 +68,32 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 self.assertFalse(allowed(**changes))
         self.assertIn('KEIRIN nationwide automated A and B research', text.split('permissions:', 1)[0])
         read_only, score = text.split('  official-score:\n', 1)
+        score, period = score.split('  comparison-period:\n', 1)
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
-        self.assertIn("needs: signal\n    if: needs.signal.outputs.ready == 'true'", score)
+        self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", score)
+        self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn('    concurrency:\n      group: gorical-official-score', score)
+        self.assertIn('    concurrency:\n      group: gorical-official-comparison-period', period)
+        self.assertIn('    permissions:\n      contents: read\n      actions: read', period)
+        self.assertIn('persist-credentials: false', period)
+        self.assertNotIn('contents: write', period)
+        self.assertNotIn('GORICAL_COMPARISON_', score)
+        for event, first, last, expected in (
+                ('workflow_dispatch', '2026-12-01', '2026-12-02', (False, True)),
+                ('workflow_dispatch', '', '', (True, False)),
+                ('repository_dispatch', '2026-12-01', '2026-12-02', (True, False)),
+                ('workflow_run', '', '', (True, False))):
+            values = dict(github=SimpleNamespace(event_name=event),
+                          inputs=SimpleNamespace(comparison_from=first, comparison_to=last),
+                          needs=SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(ready='true'))))
+            active = []
+            for job in (score, period):
+                rule = job.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
+                rule = ' '.join(rule.split()).replace('&&', ' and ').replace('||', ' or ')
+                active.append(eval(rule, {'__builtins__': {}}, values))
+            self.assertEqual(tuple(active), expected)
         self.assertIn("GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}", score)
         self.assertIn('repository_dispatch:\n    types: [keirin-official-sp-settled]', read_only)
         self.assertNotIn('client_payload', text)

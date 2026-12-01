@@ -13,12 +13,13 @@ from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import run_settlement
 from race_ai.gorical.shadow_archive import append_score_revision, verify_day_records
-from research.chatgpt_dt_r1.policy import checked_day
+from research.chatgpt_dt_r1.policy import checked_day, digest
 
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
+MAX_PERIOD_DAYS = 14
 GENUINE_RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'haji84/RACE-AI', 'GITHUB_REPOSITORY_ID': '1416489937',
     'GITHUB_REF': 'refs/heads/main', 'GITHUB_REF_PROTECTED': 'true', 'GITHUB_JOB': 'official-score',
@@ -61,16 +62,68 @@ def _read_days():
     return ((today - timedelta(days=1)).isoformat(), today.isoformat())
 
 
+def _comparison_days(at):
+    first = os.environ.get('GORICAL_COMPARISON_FROM', '')
+    last = os.environ.get('GORICAL_COMPARISON_TO', '')
+    if not first and not last:
+        return ()
+    if (os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' or not first or not last
+            or os.environ.get('GORICAL_SCORE_DAY')):
+        raise ValueError('GORICAL_COMPARISON_PERIOD_NOT_AUTHORIZED')
+    start, end = checked_day(first), checked_day(last)
+    span = (end - start).days + 1
+    if not 1 <= span <= MAX_PERIOD_DAYS or end > at.astimezone(JST).date():
+        raise ValueError('GORICAL_COMPARISON_PERIOD_OUT_OF_RANGE')
+    return tuple((start + timedelta(days=offset)).isoformat() for offset in range(span))
+
+
+def _evaluate_period(repo, index, code_sha, private, days, at):
+    from race_ai.gorical.prospective_rollup import summarize_matched_days
+
+    matched, daily = {}, []
+    for day in days:
+        origin_holds = Counter()
+        retained = verify_day_records(repo, index, day, holds=origin_holds)
+        result = run_settlement(repo, day, index, private, retained, now=lambda: at, matched_days=matched)
+        comparison = result['comparison']
+        daily.append(dict(day_jst=day, records_read=result['counts']['records_read'],
+                          verified_unmatched_skipped=result['counts']['verified_unmatched_skipped'],
+                          prepared_races=comparison.get('prepared_races', 0),
+                          eligible_matches=comparison['eligible_matches'],
+                          prepared_by_arm=comparison.get('prepared_by_arm', {}),
+                          status=comparison.get('status'),
+                          origin_holds=dict(origin_holds), settlement_holds=result['coverage'],
+                          comparison_holds=comparison.get('coverage', {}),
+                          input_evaluation_sha256=result['evaluation_sha256']))
+    groups = summarize_matched_days(matched)
+    report = dict(schema='GORICAL_MATCHED_OFFICIAL_PERIOD_V1',
+                  scope='REPLAY_OF_OFFICIAL_RESULTS_FOR_INDEPENDENT_PRE_CUTOFF_MATCHED_INPUTS',
+                  first_day=days[0], last_day=days[-1], days=daily,
+                  prepared_races=sum(row['prepared_races'] for row in daily),
+                  eligible_matches=sum(row['eligible_matches'] for row in daily),
+                  paired_jst_days=sum(row['eligible_matches'] > 0 for row in daily),
+                  status='MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS',
+                  confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups)
+    proof = dict(report=report, code_sha=code_sha, official_index_commit=index)
+    return dict(proof, observed_at=at.isoformat(), evaluation_sha256=digest(proof))
+
+
 def _has_official_revision(counts):
     return counts['verified_originals'] > 0 and counts['result_revisions_in_index'] > 0
 
 
 def main():
     try:
-        if any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items()):
+        job = os.getenv('GITHUB_JOB')
+        if (job not in ('official-score', 'comparison-period')
+                or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         _verify_event()
-        days = _read_days()
+        at = datetime.now(timezone.utc)
+        comparison_days = _comparison_days(at)
+        if bool(comparison_days) != (job == 'comparison-period'):
+            raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
+        days = comparison_days or _read_days()
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
@@ -79,6 +132,10 @@ def main():
         if not private:
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if comparison_days:
+            result = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
+            print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+            return 0
         for day in days:
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
