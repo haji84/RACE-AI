@@ -17,7 +17,7 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
-from race_ai.gorical.freeze import freeze_official_day, validate_shadow_cipher
+from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.origin import (POLICY, WORKFLOW, evidence_report, require_source_ready_dispatch,
                                     retain_server_evidence, verify_shadow_origin)
@@ -77,7 +77,7 @@ def _bounded_cipher(path):
     return raw
 
 
-def _freeze(repo, folder, run, commit, private, *, compare_existing=False):
+def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
     recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
@@ -88,11 +88,12 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False):
             print(f'archive_revision={index}', file=output)
         return dict(scope='GORICAL_SHADOW_RESUMED_FIRST_CIPHERTEXT', archived_count=len(recovered),
                     archive_revision=index, genuine_gorical_pre_cutoff_originals=0)
+    config = ADAPTIVE_P1_CONFIG if adaptive_monte_carlo else SimulationConfig()
     with TemporaryDirectory(dir=folder, prefix='encrypted-') as staging:
         staging = Path(staging)
         report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,
             owner_public_pem=(repo / OWNER_PUBLIC_KEY).read_bytes(), output_dir=staging, count=2,
-            predict=predict, config=SimulationConfig(), existing_slots=frozen_slots(repo, index, day),
+            predict=predict, config=config, existing_slots=frozen_slots(repo, index, day),
             compare_existing=compare_existing)
         objects = []
         for path in sorted(staging.glob('*.sealed.json')):
@@ -118,6 +119,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     rows = _read_manifest(producer_path, pin)
     checked, held = [], 0
     matched_models = Counter()
+    adaptive = []
     for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
         try:
             check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
@@ -129,12 +131,24 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
             raise ValueError('GORICAL_READER_SOURCE_BINDING')
         checked.append(row)
         matched_models.update(check['matched_models'])
+        if 'adaptive_monte_carlo' in check:
+            adaptive.append(dict(check['adaptive_monte_carlo'], cipher_bytes=len(raw)))
     if checked:
         _file(folder / POLICY.readback_report_member, evidence_report('readback', checked, pin))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
-    return dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
-                held=held, archive_revision=pin, matched_models_read=dict(matched_models))
+    report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
+                  held=held, archive_revision=pin, matched_models_read=dict(matched_models))
+    if adaptive:
+        met = sum(row['precision_target_met'] for row in adaptive)
+        report['adaptive_monte_carlo'] = dict(
+            initial_trials=ADAPTIVE_P1_CONFIG.trials, max_trials=ADAPTIVE_P1_CONFIG.max_trials,
+            tolerance=ADAPTIVE_P1_CONFIG.tolerance, realized_trials=sorted(row['trials'] for row in adaptive),
+            precision_targets_met=met, precision_targets_unmet=len(adaptive) - met,
+            max_simulation_seconds=round(max(row['simulation_seconds'] for row in adaptive), 3),
+            max_cipher_bytes=max(row['cipher_bytes'] for row in adaptive),
+        )
+    return report
 
 
 def _attest(repo, pin, run, commit):
@@ -169,6 +183,7 @@ def main(argv=None):
     parser.add_argument('--archive-revision')
     parser.add_argument('--producer-report', type=Path)
     parser.add_argument('--compare-existing-models', action='store_true')
+    parser.add_argument('--adaptive-monte-carlo', action='store_true')
     args = parser.parse_args(argv)
     try:
         args.repo = args.repo.resolve()
@@ -176,6 +191,9 @@ def main(argv=None):
         if args.compare_existing_models and (args.operation != 'freeze'
                                              or os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
             raise ValueError('GORICAL_MATCHED_STUDY_REQUIRES_PROTECTED_MANUAL_FREEZE')
+        if args.adaptive_monte_carlo and (args.operation != 'freeze'
+                                         or os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
+            raise ValueError('GORICAL_ADAPTIVE_TRIALS_REQUIRE_PROTECTED_MANUAL_FREEZE')
         if args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
             revision = report['verified_origin_revision']
@@ -190,7 +208,8 @@ def main(argv=None):
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
                 report = _freeze(args.repo, args.output, run, commit, private,
-                                 compare_existing=args.compare_existing_models)
+                                 compare_existing=args.compare_existing_models,
+                                 adaptive_monte_carlo=args.adaptive_monte_carlo)
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)

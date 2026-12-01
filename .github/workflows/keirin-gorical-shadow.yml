@@ -7,6 +7,10 @@ on:
         description: Seal matched frozen DT-R1, Codex and GORIONE predictions with new GORICAL originals
         type: boolean
         default: false
+      adaptive_monte_carlo:
+        description: Pilot bounded adaptive trials for newly sealed GORICAL originals
+        type: boolean
+        default: false
   repository_dispatch:
     types: [keirin-official-sp-source-ready]
   workflow_run:
@@ -130,6 +134,7 @@ jobs:
         if: steps.source.outputs.ready == 'true'
         env:
           COMPARE_EXISTING_MODELS: ${{ inputs.compare_existing_models && 'true' || 'false' }}
+          ADAPTIVE_MONTE_CARLO: ${{ inputs.adaptive_monte_carlo && 'true' || 'false' }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -139,6 +144,7 @@ jobs:
           mkdir -m 700 "$folder"
           options=()
           if [[ "$COMPARE_EXISTING_MODELS" == true ]]; then options+=(--compare-existing-models); fi
+          if [[ "$ADAPTIVE_MONTE_CARLO" == true ]]; then options+=(--adaptive-monte-carlo); fi
           python -m scripts.keirin_gorical_shadow freeze --repo "$GITHUB_WORKSPACE" --output "$folder" \
             "${options[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
