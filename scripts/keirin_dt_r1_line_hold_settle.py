@@ -87,6 +87,10 @@ def _published_results(repo, day):
     """Read both existing public projections at one immutable state commit."""
     archive._cmd(repo, 'fetch', '--no-tags', '--depth=1', 'origin', RESULT_REF)
     pin = archive._cmd(repo, '--no-replace-objects', 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')[1]
+    return _published_results_at(repo, day, pin)
+
+
+def _published_results_at(repo, day, pin):
     _need(archive.COMMIT.fullmatch(pin), 'PUBLIC_RESULT_ARCHIVE_PIN')
     snapshots = {}
     for kind in ('results', 'rosters'):

@@ -26,7 +26,7 @@ from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sh
 from scripts import keirin_official_nationwide_continuation as continuation
 from scripts import keirin_public_site_results as public_site_results
 from scripts import keirin_publish_dt_r1_shortlists as public_writer
-from scripts.keirin_dt_r1_line_hold_settle import MAX_RESULT_BYTES, RESULT_REF, _published_results
+from scripts.keirin_dt_r1_line_hold_settle import MAX_RESULT_BYTES, RESULT_REF, _published_results, _published_results_at
 
 
 SCHEMA = 'DT_R1_NOTE_SETTLEMENT_V1'
@@ -328,10 +328,12 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, producer_run, score_public=False,
-        publish_public=False, audit_original_odds=False, now=continuation.now_utc):
+        publish_public=False, audit_original_odds=False, pinned_results=None, now=continuation.now_utc):
     _need(sum((bool(score_public), bool(publish_public), bool(audit_original_odds))) <= 1, 'PUBLIC_MODE_CONFLICT')
+    _need(pinned_results is None or score_public, 'RESULT_PIN_REQUIRES_SCORE')
+    mode = 'study' if pinned_results is None else 'note-auto-score'
     repo, root, day, _, revision = continuation._runtime(repo=repo, private_root=private_root,
-        owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
+        owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode=mode)
     recipient = feed.checked_recipient(public._json((repo/'config/keirin-note-recipient.json').read_bytes()))
     with TemporaryDirectory(prefix='dt-r1-note-result-study-', dir=root) as folder:
         work = Path(folder)
@@ -339,8 +341,14 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, produce
         _cmd(work, 'remote', 'add', 'origin', 'https://github.com/'+git.REPO+'.git')
         _cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         _cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
+        load_results = None
+        if pinned_results is not None:
+            result_repo, pin = pinned_results
+            load_results = lambda: _published_results_at(result_repo, day, pin)
+        elif score_public:
+            load_results = lambda: _published_results(work, day)
         report = evaluate(work, GitHubEvidenceClient(), producer_run, day, owner_private_pem, recipient, now=now,
-                          load_results=(lambda: _published_results(work, day)) if score_public else None,
+                          load_results=load_results,
                           publish_public=publish_public, audit_original_odds=audit_original_odds,
                           public_store=public.PublicForecastGit(repo) if publish_public else None)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
