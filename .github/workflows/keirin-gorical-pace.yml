@@ -1,15 +1,23 @@
 name: GORICAL protected pace calibration
 
 on:
+  schedule:
+    # 01:20 JST, after the evaluation window closes at local midnight.
+    - cron: '20 16 * * *'
   workflow_dispatch:
     inputs:
+      rolling:
+        description: 'Use the same latest closed JST window as the schedule'
+        required: false
+        type: boolean
+        default: false
       first_day:
         description: 'JST training date preceding the four evaluation dates (YYYY-MM-DD)'
-        required: true
+        required: false
         type: string
       index_commit:
         description: 'Full Git SHA of the existing encrypted official archive'
-        required: true
+        required: false
         type: string
       last_day:
         description: 'Optional last JST date for a shorter diagnostic study'
@@ -32,7 +40,8 @@ env:
 jobs:
   fit:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 22
@@ -55,6 +64,7 @@ jobs:
           FIT_DAY: ${{ inputs.first_day }}
           LAST_DAY: ${{ inputs.last_day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
+          ROLLING: ${{ inputs.rolling }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -62,8 +72,26 @@ jobs:
           umask 077
           profile="$(mktemp "$RUNNER_TEMP/gorical-pace-fit.XXXXXXXX")"
           trap 'rm -f -- "$profile"' EXIT
-          python -m scripts.keirin_gorical pace-fit --repo "$GITHUB_WORKSPACE" \
-            --day "$FIT_DAY" --last-day "$LAST_DAY" --index-commit "$INDEX_COMMIT" > "$profile"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$ROLLING" = true ]; then
+            if [ -n "$FIT_DAY" ] || [ -n "$LAST_DAY" ]; then exit 2; fi
+            rolling="$(mktemp "$RUNNER_TEMP/gorical-pace-rolling.XXXXXXXX")"
+            trap 'rm -f -- "$profile" "$rolling"' EXIT
+            args=(--repo "$GITHUB_WORKSPACE")
+            if [ -n "$INDEX_COMMIT" ]; then args+=(--index-commit "$INDEX_COMMIT"); fi
+            python -m scripts.keirin_gorical pace-fit-rolling "${args[@]}" > "$rolling"
+            preflight="$(jq -ce '.preflight' "$rolling")"
+            printf 'GORICAL_PACE_ROLLING %s\n' "$preflight"
+            printf '## GORICAL rolling sample coverage\n\n~~~json\n%s\n~~~\n' "$preflight" >> "$GITHUB_STEP_SUMMARY"
+            if jq -e '.profile == null' "$rolling" >/dev/null; then
+              printf 'ready=no\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            jq -ce '.profile' "$rolling" > "$profile"
+          else
+            if [ -z "$FIT_DAY" ] || [ -z "$INDEX_COMMIT" ]; then exit 2; fi
+            python -m scripts.keirin_gorical pace-fit --repo "$GITHUB_WORKSPACE" \
+              --day "$FIT_DAY" --last-day "$LAST_DAY" --index-commit "$INDEX_COMMIT" > "$profile"
+          fi
           {
             printf 'profile=%s\n' "$(jq -ce '.' "$profile")"
             printf 'days=%s\n' "$(jq -ce '.plan.evaluation_days' "$profile")"
@@ -113,7 +141,7 @@ jobs:
 
   aggregate:
     needs: [fit, evaluate]
-    if: ${{ !cancelled() && needs.fit.result == 'success' }}
+    if: ${{ !cancelled() && needs.fit.result == 'success' && needs.fit.outputs.profile != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
