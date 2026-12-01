@@ -65,6 +65,11 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn("scripts.keirin_reviewed_numeric_replay verify", body)
         self.assertIn("60fa772f788bee3c51e7c86269a494961c9b2515", body)
         self.assertIn("state/keirin/research/dt-r1-video/v1", body)
+        self.assertIn("archive_pin=5f40bc59ea314d0e0019f8e4b14d0b803630d2cd", body)
+        self.assertIn("cipher_sha=af0973e91705eb1eec802366f72f726b374078ed758f9770ac8d22033ee01775", body)
+        self.assertIn("""[[ "$DOSSIER_DAY" = '2026-12-01' ]]""", body)
+        scheduling = self.text().split("\nconcurrency:", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn(f'"{mode}"', scheduling.split("'-settlement'", 1)[0])
         self.assertIn('> "$root/private/reviewed-replay.sealed.json"', body)
         self.assertIn('"$root/safe/summary.json"', body)
         self.assertNotIn('git push', body)

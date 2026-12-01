@@ -320,10 +320,6 @@ on:
         type: boolean
         description: Audit official trifecta payouts on the same sealed fixed-one cohort
         default: false
-      dt_r1_reviewed_numeric_archive:
-        type: string
-        description: Existing encrypted reviewed numeric replay as archive commit@ciphertext SHA256
-        required: false
       dt_r1_note_odds_audit:
         type: boolean
         description: Audit the same-card prices for the fixed December 1 DT-R1 Site originals
@@ -345,7 +341,7 @@ concurrency:
      inputs.mode == 'dt-r1-official-prospective-base') && '-gorione') ||
     (github.event_name == 'workflow_dispatch' &&
     contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle","dt-r1-order-numerics","dt-r1-order-half-lap-prospective-settle",
-    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
+    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-reviewed-numeric-replay","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore",
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
@@ -539,7 +535,6 @@ jobs:
           DT_R1_COMPARE_BACK: ${{ inputs.dt_r1_compare_back || false }}
           DT_R1_COMPARE_PERSONAL: ${{ inputs.dt_r1_compare_personal || false }}
           DT_R1_PROBABILITY_PAYOUTS: ${{ inputs.dt_r1_probability_payouts || false }}
-          DT_R1_REVIEWED_NUMERIC_ARCHIVE: ${{ inputs.dt_r1_reviewed_numeric_archive }}
           DT_R1_NOTE_ODDS_AUDIT: ${{ inputs.dt_r1_note_odds_audit || false }}
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
@@ -553,7 +548,6 @@ jobs:
           set -euo pipefail
           [[ "$DT_R1_PROBABILITY_PAYOUTS" = false || "$RESULT_MODE" = dt-r1-probability-rollup ]]
           [[ "$DT_R1_NOTE_ODDS_AUDIT" = false || "$RESULT_MODE" = dt-r1-note-readback ]]
-          [[ -z "$DT_R1_REVIEWED_NUMERIC_ARCHIVE" || "$RESULT_MODE" = dt-r1-reviewed-numeric-replay ]]
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
           if [[ -n "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" ]]; then
             [[ "$RESULT_MODE" = codex-primary-settle && -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" &&
@@ -575,10 +569,9 @@ jobs:
             umask 077
             [[ "$GITHUB_REF_PROTECTED" = true && "$GITHUB_RUN_ATTEMPT" = 1 ]]
             [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
-            [[ "$DOSSIER_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
-            [[ "$DT_R1_REVIEWED_NUMERIC_ARCHIVE" =~ ^([0-9a-f]{40})@([0-9a-f]{64})$ ]]
-            archive_pin="${BASH_REMATCH[1]}"
-            cipher_sha="${BASH_REMATCH[2]}"
+            [[ "$DOSSIER_DAY" = '2026-12-01' ]]
+            archive_pin=5f40bc59ea314d0e0019f8e4b14d0b803630d2cd
+            cipher_sha=af0973e91705eb1eec802366f72f726b374078ed758f9770ac8d22033ee01775
             engine_pin=60fa772f788bee3c51e7c86269a494961c9b2515
             git_root="$root/private/reviewed-git"
             engine_root="$root/private/reviewed-engine"
