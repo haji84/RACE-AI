@@ -157,6 +157,7 @@ class LiveWorkflowTests(unittest.TestCase):
                  'codex-primary-profile-settle',
                  'dt-r1-order-profile-diagnose',
                  'dt-r1-order-profile-settle',
+                 'dt-r1-order-numerics', 'dt-r1-order-half-lap-prospective-settle',
                  'dt-r1-official-prior-back-head-replay',
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore',
                  'dt-r1-official-back-third-audit', *PROSPECTIVE_FREEZES, *PROSPECTIVE_READERS)
@@ -315,6 +316,37 @@ class LiveWorkflowTests(unittest.TestCase):
             context = dict(github=NS(event_name=event),
                            inputs=NS(mode=mode, dt_r1_codex_primary_avx2_archive=archive))
             self.assertEqual(eval(expression, {'__builtins__': {}}, context), expected)
+
+    def test_prospective_half_lap_avx2_is_an_opt_in_pinned_protected_replay(self):
+        input_name = 'dt_r1_order_half_lap_avx2_archive'
+        env_name = 'DT_R1_ORDER_HALF_LAP_AVX2_ARCHIVE'
+        mode = 'dt-r1-order-half-lap-prospective-settle'
+        definition = self.text().split(f'      {input_name}:\n', 1)[1]
+        self.assertIn('type: string', definition.split('      dt_r1_', 1)[0])
+        self.assertIn('required: false', definition.split('      dt_r1_', 1)[0])
+        block = self.job()
+        interpreter = ' '.join(block.split('python-version: >-', 1)[1].split('- name:', 1)[0].split())
+        self.assertNotIn(input_name, interpreter)
+        self.assertIn(f'{env_name}: ${{{{ inputs.{input_name} }}}}', block)
+        early = block.split('      - name: Observe admitted results', 1)[1].split('          root=', 1)[0]
+        self.assertIn(f'if [[ -n "${env_name}" ]]; then', early)
+        self.assertIn(f'[[ "$RESULT_MODE" = {mode} && "${env_name}" =~ ^[0-9a-f]{{40}}$ ]] || exit 2', early)
+        order_routes = block.split('if [[ "$RESULT_MODE" = dt-r1-order-settle', 1)[1]
+        route = order_routes.split(f'elif [ "$RESULT_MODE" = {mode} ]; then', 1)[1].split('elif [', 1)[0]
+        self.assertIn('day_arg+=(--settle-prospective-order-half-lap)', route)
+        self.assertIn(f'if [[ -n "${env_name}" ]]; then', route)
+        self.assertIn('env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN -u GH_TOKEN', route)
+        self.assertIn("-u NPY_DISABLE_CPU_FEATURES", route)
+        self.assertIn("_profiles().get('numpy_without_avx512'", route)
+        self.assertIn('[[ -z "$order_avx2_mask" || "$order_avx2_mask" =~ ^AVX512[A-Z0-9_]*(,AVX512[A-Z0-9_]*)*$ ]] || exit 2',
+                      route)
+        self.assertIn('export NPY_DISABLE_CPU_FEATURES="$order_avx2_mask"', route)
+        self.assertIn('export OPENBLAS_CORETYPE=HASWELL OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4', route)
+        self.assertIn('export OPENBLAS_DEFAULT_NUM_THREADS=4', route)
+        self.assertIn(f'day_arg+=(--order-half-lap-avx2-archive "${env_name}")', route)
+        self.assertLess(block.index('python -m pip install', block.index('if [[ "$RESULT_MODE" = dt-r1-settle')),
+                        block.index('order_avx2_mask='))
+        self.assertEqual(block.count('export NPY_DISABLE_CPU_FEATURES="$order_avx2_mask"'), 1)
 
     def test_history_avx2_replay_pins_the_strict_exact_settlement(self):
         block = self.job()

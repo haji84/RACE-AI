@@ -1007,6 +1007,62 @@ class FutureSettlementTests(unittest.TestCase):
                 'state': 'HOLD_NO_VERIFIED_PROSPECTIVE_HALF_LAP_PAIR'}), redirect_stdout(StringIO()):
             self.assertEqual(settle.main(args), 2)
 
+    def test_order_half_lap_avx2_cli_requires_the_prospective_batch_and_full_archive_pin(self):
+        root = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        archived = ['--day', '2026-12-01', '--order-only-producer', '123']
+        pin = 'a' * 40
+        for extra in (archived + ['--order-half-lap-avx2-archive', pin],
+                      archived + ['--settle-prospective-order-half-lap', '--order-half-lap-avx2-archive', 'a']):
+            with (self.subTest(extra=extra), patch.object(settle, 'run_settlement') as run,
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                settle.main(root + extra)
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={
+                'state': 'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED'}) as run, redirect_stdout(StringIO())):
+            self.assertEqual(settle.main(root + archived + ['--settle-prospective-order-half-lap',
+                                                            '--order-half-lap-avx2-archive', pin]), 0)
+            self.assertEqual(run.call_args.kwargs['order_half_lap_avx2_archive'], pin)
+
+    def test_prospective_order_avx2_requires_the_measured_runtime_before_loading_the_pinned_archive(self):
+        from research.chatgpt_dt_r1.replay_numerics import HASWELL_AVX2_RUNTIME
+
+        day, pin = '2026-12-01', 'a' * 40
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            args = dict(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                        day=day, archived_day=True, order_only_producer='123',
+                        prospective_order_half_lap=True, order_half_lap_avx2_archive=pin)
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '456'}),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
+                  patch('research.chatgpt_dt_r1.replay_numerics.reported_runtime',
+                        return_value=dict(HASWELL_AVX2_RUNTIME, blas_threads=1)) as native,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)) as model,
+                  patch.object(settle, 'GitHubEvidenceClient') as client,
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b' * 40) as fetch,
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore') as store,
+                  patch.object(settle, '_score_order_only_day', return_value={
+                      'order_half_lap_study': {'common_official_scorable': 1}}) as score):
+                held = settle.run_settlement(**args)
+                self.assertEqual(held['state'], 'HOLD_ORDER_HALF_LAP_AVX2_RUNTIME_UNVERIFIED')
+                self.assertEqual(held['requested_archive_commit'], pin)
+                self.assertEqual(held['target_result_reads'], 0)
+                for unused in (model, client, fetch, lineage, store, score):
+                    unused.assert_not_called()
+
+                native.return_value = HASWELL_AVX2_RUNTIME
+                out = settle.run_settlement(**args)
+                lineage.assert_called_once_with(store.call_args.args[0], pin)
+                self.assertEqual(store.call_args.kwargs['index_commit'], pin)
+                self.assertIs(score.call_args.args[1], store.return_value)
+                self.assertEqual(score.call_args.kwargs['producer_run'], '123')
+                self.assertIs(score.call_args.kwargs['prospective_order_half_lap'], True)
+                self.assertEqual(out['state'], 'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED')
+                self.assertEqual(out['forecast_archive_commit'], out['result_archive_commit'])
+                self.assertEqual(out['result_archive_commit'], pin)
+                self.assertEqual(out['native_runtime'], HASWELL_AVX2_RUNTIME)
+
     def test_order_half_lap_report_scores_a_matched_subset_without_private_rows(self):
         one, two, three = RACES
         baseline = {rid: forecast(rid) for rid in RACES}

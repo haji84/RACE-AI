@@ -1506,7 +1506,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    probability_audit_archive=None, probability_audit_output=None,
                    probability_audit_primary_only=False, compare_codex_primary_only=False,
                    codex_primary_avx2_archive=None, history_avx2_archive=None,
-                   diagnose_primary_numerics=False, confirm_primary_profile=False,
+                   order_half_lap_avx2_archive=None, diagnose_primary_numerics=False, confirm_primary_profile=False,
                    settle_codex_primary_profile=False,
                    diagnose_order_profile=False, settle_order_profile=False,
                    now=continuation.now_utc, progress=None):
@@ -1541,6 +1541,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
          and probability_audit_archive is None and probability_audit_output is None),
          'HISTORY_AVX2_REQUIRES_PINNED_EXACT_SETTLEMENT')
     profile_archive = codex_primary_avx2_archive or history_avx2_archive
+    need(order_half_lap_avx2_archive is None or (prospective_order_half_lap and profile_archive is None
+         and type(order_half_lap_avx2_archive) is str and archive.COMMIT.fullmatch(order_half_lap_avx2_archive)),
+         'ORDER_HALF_LAP_AVX2_REQUIRES_PINNED_PROSPECTIVE_SETTLEMENT')
     need(not (compare_order_half_lap or prospective_order_half_lap) or
          (archived_day and day is not None and order_only_producer is not None),
          'ORDER_HALF_LAP_REQUIRES_EXPLICIT_DAY_AND_ORDER_ONLY_PRODUCER')
@@ -1567,6 +1570,19 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
         repo, root, day, owner_public, commit = continuation._runtime(repo=repo, private_root=private_root,
             owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day,
             clock=now, mode='study')
+    order_native_runtime = None
+    if order_half_lap_avx2_archive is not None:
+        # Measure the process that will run both comparison arms before opening the archive.
+        from research.chatgpt_dt_r1.replay_numerics import HASWELL_AVX2_RUNTIME, reported_runtime
+
+        order_native_runtime = reported_runtime()
+        if order_native_runtime != HASWELL_AVX2_RUNTIME:
+            return dict(schema=ORDER_ONLY_SCHEMA, scope=ORDER_ONLY_SCOPE, day_jst=day,
+                state='HOLD_ORDER_HALF_LAP_AVX2_RUNTIME_UNVERIFIED', native_runtime=order_native_runtime,
+                required_native_runtime=dict(HASWELL_AVX2_RUNTIME), requested_archive_commit=order_half_lap_avx2_archive,
+                trial_producer_run_id=order_only_producer, reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                target_result_reads=0, scoring_runs=0, provider_source_requests=0, state_writes=0,
+                training_runs=0, new_forecasts=0, formal_three_way_races=0, production_promoted=False)
     profile_recovery = None
     if settle_codex_primary_profile or order_profile or profile_archive is not None:
         options = {'require_pinned_python': True} if profile_archive is not None else {}
@@ -1597,9 +1613,10 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
             archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
             result_tip = tip = records.fetch_partial_head(work, with_ancestry=True)
-            if profile_archive is not None:
-                records._check_archive_commit(work, profile_archive)
-                result_tip = tip = profile_archive
+            fixed_archive = profile_archive or order_half_lap_avx2_archive
+            if fixed_archive is not None:
+                records._check_archive_commit(work, fixed_archive)
+                result_tip = tip = fixed_archive
             elif probability_audit_archive is not None:
                 records._check_archive_commit(work, probability_audit_archive)
                 tip = probability_audit_archive
@@ -1789,6 +1806,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             # The preflight measured this native runtime before loading the archive.
             result.update(forecast_archive_commit=tip, native_runtime=dict(CODEX_PROFILE_NATIVE_RUNTIME),
                           python_version='.'.join(map(str, sys.version_info[:3])))
+        if order_native_runtime is not None:
+            result.update(forecast_archive_commit=tip, native_runtime=order_native_runtime,
+                          python_version='.'.join(map(str, sys.version_info[:3])))
         return dict(**scope_fields, day_jst=day, state=state,
             **result, result_archive_commit=tip,
             reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
@@ -1818,6 +1838,8 @@ def main(argv=None):
                         help='In-memory after-the-fact comparison on retained order-only originals')
     half_lap.add_argument('--settle-prospective-order-half-lap', action='store_true',
                         help='Compare only half-lap alternatives sealed in their first originals')
+    parser.add_argument('--order-half-lap-avx2-archive',
+                        help='Pin the archive for prospective half-lap comparison on measured Haswell/AVX2')
     parser.add_argument('--diagnose-order-numerics', action='store_true',
                         help='Probe archived control markets without opening target race results')
     parser.add_argument('--diagnose-order-profile', action='store_true',
@@ -1866,6 +1888,9 @@ def main(argv=None):
             not archive.COMMIT.fullmatch(args.history_avx2_archive) or
             args.probability_audit_archive is not None or args.probability_audit_output is not None):
         parser.error('--history-avx2-archive requires a full archive SHA, --recover-exact-numerics and --day')
+    if args.order_half_lap_avx2_archive is not None and (
+            not args.settle_prospective_order_half_lap or not archive.COMMIT.fullmatch(args.order_half_lap_avx2_archive)):
+        parser.error('--order-half-lap-avx2-archive requires a full archive SHA and --settle-prospective-order-half-lap')
     if args.compare_order_half_lap and (not args.day or not args.order_only_producer):
         parser.error('--compare-order-half-lap requires --day and --order-only-producer')
     if args.settle_prospective_order_half_lap and (not args.day or not args.order_only_producer or
@@ -1895,6 +1920,7 @@ def main(argv=None):
             compare_codex_primary_only=args.compare_codex_primary_only,
             codex_primary_avx2_archive=args.codex_primary_avx2_archive,
             history_avx2_archive=args.history_avx2_archive,
+            order_half_lap_avx2_archive=args.order_half_lap_avx2_archive,
             diagnose_primary_numerics=args.diagnose_primary_numerics,
             confirm_primary_profile=args.confirm_primary_profile,
             settle_codex_primary_profile=args.settle_codex_primary_profile,
