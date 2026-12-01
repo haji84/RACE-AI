@@ -32,7 +32,7 @@ COLUMNS = ('same_line_third_behind_both', 'different_lines_third_behind_matching
            'different_lines_third_behind_first_minus_behind_second')
 TOLERANCE = 1e-12
 EXTRA_HITS = ('tri9', 'tri12')
-COUNTS = ('registered', 'input_held', 'result_held', 'common', 'ready_with_known_line',
+COUNTS = ('registered', 'input_held', 'result_held', 'result_missing', 'common', 'ready_with_known_line',
           'ready_without_known_line', 'common_with_known_line', 'common_without_known_line')
 DIAGNOSTICS = ('native_swap_pairs', 'native_swap_failures', 'symmetric_swap_failures',
                'ordered_distribution_reversals', 'ordered_top_third_reversals',
@@ -180,6 +180,7 @@ def training_examples(batches, ranker):
             truth = _result_key(original)
             if truth is None:
                 counts['result_held'] += 1
+                counts['result_missing'] += int(original.get('result_status') == 'MISSING')
                 continue
             counts['common'] += 1
             counts['common_with_known_line' if lines else 'common_without_known_line'] += 1
@@ -199,7 +200,8 @@ def check_coverage(counts):
     check(counts['registered'] == counts['input_held'] + counts['result_held'] + counts['common']
           and counts['registered'] == counts['input_held'] + counts['ready_with_known_line'] +
           counts['ready_without_known_line']
-          and counts['common'] == counts['common_with_known_line'] + counts['common_without_known_line'],
+          and counts['common'] == counts['common_with_known_line'] + counts['common_without_known_line']
+          and counts['result_missing'] <= counts['result_held'],
           'ORDERED_THIRD_COHORT')
 
 
@@ -227,6 +229,7 @@ def evaluate(batches, ranker, coefficients):
             truth = _result_key(original)
             if truth is None:
                 counts['result_held'] += 1
+                counts['result_missing'] += int(original.get('result_status') == 'MISSING')
                 continue
             counts['common'] += 1
             counts['common_with_known_line' if known else 'common_without_known_line'] += 1

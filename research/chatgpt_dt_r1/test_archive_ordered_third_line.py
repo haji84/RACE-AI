@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import archive_ordered_third_line as study
-from .data import input_digest
-from .history_mix_study import _score
-from .model import RankModel
+from research.chatgpt_dt_r1 import archive_ordered_third_line as study
+from research.chatgpt_dt_r1.data import input_digest
+from research.chatgpt_dt_r1.history_mix_study import _score
+from research.chatgpt_dt_r1.model import RankModel
 
 
 def card(groups, *, known=True, applicable=True):
@@ -124,7 +124,7 @@ class OrderedThirdLineTest(unittest.TestCase):
         self.assertEqual(report['fit']['training_races'], 3)
         self.assertEqual(report['fit']['arms']['ordered']['input_columns'], list(study.COLUMNS))
         self.assertEqual(report['evaluation']['may']['coverage'], dict(
-            registered=4, input_held=1, result_held=1, common=2, ready_with_known_line=2,
+            registered=4, input_held=1, result_held=1, result_missing=1, common=2, ready_with_known_line=2,
             ready_without_known_line=1, common_with_known_line=1, common_without_known_line=1))
         self.assertEqual(report['evaluation']['june']['coverage']['common'], 1)
         self.assertEqual(report['evaluation']['may']['diagnostics']['native_swap_failures'], 0)
