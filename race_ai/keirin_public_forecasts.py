@@ -20,7 +20,7 @@ RESEARCH_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_RESULT_UNREAD_AB_V1'
 REF = 'state/keirin-public-forecasts'
 RIDER_ARCHIVE_PATH = 'rider-history/archive.json'
 RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
-PATH = re.compile(r'(?:(?:forecasts|references|research|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
+PATH = re.compile(r'(?:(?:forecasts|references|research|racecard-forecasts|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
                   r'reference-starters/identity-directory\.json|measurements/(?:confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
                   r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json|'
@@ -429,19 +429,24 @@ def _append_candidates(repo, body, lane, check, state, store):
     for attempt in range(2):
         prior = {row['race_id']:row for row in previous['races']} if previous else {}
         additions = {row['race_id']:row for row in body['races'] if row['race_id'] not in prior}
-        if lane == 'research':
+        if lane in ('research', 'racecard-forecasts'):
             registry_bytes = store.read_previous(parent, f'forecasts/{day}.json') if parent else None
             need(registry_bytes is not None, 'RESEARCH_REGISTRY_REQUIRED')
             registry = checked(_json(registry_bytes))
             registered = {row['race_id']:row for row in registry['races']}
             need(registry['day'] == day and (prior.keys() | additions.keys()) <= registered.keys(),
                  'RESEARCH_UNREGISTERED_RACE')
-            reference_bytes = store.read_previous(parent, f'references/{day}.json')
-            reference = checked_reference(_json(reference_bytes)) if reference_bytes else None
-            need(reference is None or reference['day'] == day, 'PREVIOUS_DAY')
-            backed = {row['race_id'] for row in reference['races']} if reference else set()
-            additions = {rid:row for rid,row in additions.items() if rid not in backed and
-                         registered[rid]['status'] == 'pending'}
+            if lane == 'research':
+                reference_bytes = store.read_previous(parent, f'references/{day}.json')
+                reference = checked_reference(_json(reference_bytes)) if reference_bytes else None
+                need(reference is None or reference['day'] == day, 'PREVIOUS_DAY')
+                backed = {row['race_id'] for row in reference['races']} if reference else set()
+                additions = {rid:row for rid,row in additions.items() if rid not in backed and
+                             registered[rid]['status'] == 'pending'}
+            else:
+                need(all(registered[rid]['cutoff_at'] is None or
+                         when(row['cutoff_at']) <= when(registered[rid]['cutoff_at'])
+                         for rid,row in additions.items()), 'RACECARD_FORECAST_CUTOFF')
         else:
             need(all(posted < when(row['cutoff_at']) for row in additions.values()), 'REFERENCE_READBACK_AFTER_CUTOFF')
         if not additions:

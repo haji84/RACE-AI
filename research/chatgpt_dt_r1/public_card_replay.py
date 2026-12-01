@@ -82,14 +82,15 @@ def _source_url(url):
     return url
 
 
-def _project(card, calculated_at):
+def _project(card, calculated_at, *, allow_late_entry=False):
     _require(type(card) is dict and _CARD <= card.keys() <= (_CARD | {'line_groups', 'line_status'}), 'CARD_FIELDS')
     rid = card['race_id']
     _require(type(rid) is str and re.fullmatch(r'20[0-9]{8}(?:0[1-9]|1[0-2])', rid), 'RACE_ID')
     day = date.fromisoformat(rid[:8]).isoformat()
     cutoff, observed = card['published_cutoff_at'], card['observed_at']
     check_race_day(day, cutoff)
-    _require(clock(observed) < clock(cutoff) and clock(observed) <= clock(calculated_at), 'SOURCE_CLOCK')
+    _require(clock(observed) <= clock(calculated_at) and
+             (allow_late_entry or clock(observed) < clock(cutoff)), 'SOURCE_CLOCK')
     _source_url(card['source_url'])
     checked_sha(card['source_sha256'])
     grade, stage = card['competition'], card['round_stage']
@@ -129,14 +130,14 @@ def starter_name_sha256(name):
     return sha256(compact.encode('utf-8')).hexdigest()
 
 
-def _kdreams_card(race_id, raw, receipt, *, cutoff_hint):
+def _kdreams_card(race_id, raw, receipt, *, cutoff_hint, allow_late_entry=False):
     _require(type(receipt) is dict and set(receipt) == {'url', 'bytes_sha256', 'bytes', 'status', 'captured_at'}
              and type(receipt['status']) is int and receipt['status'] == 200
              and type(receipt['bytes']) is int and type(raw) is bytes and 0 < len(raw) == receipt['bytes'] <= 6_000_000
              and sha256(raw).hexdigest() == receipt['bytes_sha256'], 'SOURCE_RECEIPT')
     snapshot = kdreams_starter_facts(race_id=race_id, raw=raw, url=receipt['url'])
     cutoff = snapshot['published_cutoff_at']
-    _require(clock(receipt['captured_at']) < clock(cutoff), 'SOURCE_CLOCK')
+    _require(allow_late_entry or clock(receipt['captured_at']) < clock(cutoff), 'SOURCE_CLOCK')
     _require(cutoff_hint is None or clock(cutoff) == clock(cutoff_hint), 'PUBLISHED_CUTOFF_CONFLICT')
     riders = []
     for starter in snapshot['riders']:
@@ -171,6 +172,25 @@ class PublicCardReplay:
     def __init__(self, repo):
         self._model, self._venues = load_frozen(repo)
 
+    def _features(self, row, *, context_at):
+        features = FeatureBuilder().transform(row)
+        return augment_abilities(augment_agari(augment_features([features], venue_store=self._venues,
+            as_of=context_at, allow_current_geometry_assumption=False)))[0]
+
+    def replay_entry(self, card, candidate, *, calculated_at):
+        """Run both frozen models on entry data, with observed time separate from cutoff."""
+        row = _project(card, calculated_at, allow_late_entry=True)
+        cutoff = card['published_cutoff_at']
+        features = self._features(row, context_at=min(cutoff, calculated_at, key=clock))
+        arms = []
+        for model in (self._model, candidate):
+            meta = model.fit_meta
+            end = max(meta['training_last_day'], meta['temperature_calibration']['end_day'],
+                      meta.get('parameter_information_end_day', ''))
+            _require(end < row['day'] and clock(meta['created_at']) <= clock(calculated_at), 'MODEL_FROM_FUTURE')
+            arms.append(validate_forecast(forecast_row(model, features)))
+        return arms
+
     def predict(self, card, *, calculated_at):
         """Return private `{forecast, selection, evidence}` without any race outcome."""
         row = _project(card, calculated_at)
@@ -181,9 +201,7 @@ class PublicCardReplay:
         _require(information_end < row['day'] and clock(meta['created_at']) <= min(clock(cutoff), clock(calculated_at)),
                  'MODEL_FROM_FUTURE')
         context_at = min(cutoff, calculated_at, key=clock)
-        features = FeatureBuilder().transform(row)
-        features = augment_abilities(augment_agari(augment_features([features], venue_store=self._venues,
-            as_of=context_at, allow_current_geometry_assumption=False)))[0]
+        features = self._features(row, context_at=context_at)
         forecast = validate_forecast(forecast_row(self._model, features))
         forecast['scope'] = SCOPE
         selection = public_shortlists.select(forecast, cutoff_at=cutoff, source_at=observed, selected_at=calculated_at)
