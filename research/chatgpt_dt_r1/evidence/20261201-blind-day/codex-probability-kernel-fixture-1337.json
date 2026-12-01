@@ -1,0 +1,46 @@
+{
+  "job": {
+    "completed_at": "2026-12-01T04:37:30Z",
+    "conclusion": "success",
+    "id": 142401394343,
+    "labels": [
+      "ubuntu-24.04"
+    ],
+    "name": "contracts",
+    "runner_id": 1000063348,
+    "runner_name": "GitHub Actions 1000063348",
+    "started_at": "2026-12-01T04:35:49Z"
+  },
+  "probability_kernel_test": {
+    "basis_sha256": "04ddb8e76399958eb413a37eac77b0da057773d327b2807302fe6464f72f0fdf",
+    "difference": "MARKET_ORDER_CHANGED",
+    "market_sha256": [
+      "eecc1bbc4f7f372df2c90773ba1f4704b8950fb54e26b719e6656808b4ce01e0",
+      "bc5109c0db960dae1d5d48f6dbbc6421934f5568853c40aa06903daaa51a45a8"
+    ],
+    "numpy": "2.3.5",
+    "python": "3.12.16",
+    "runtimes": [
+      {
+        "blas_kernel": "SkylakeX",
+        "blas_threads": 1,
+        "exp_kernel": "AVX512_SKX"
+      },
+      {
+        "blas_kernel": "SkylakeX",
+        "blas_threads": 1,
+        "exp_kernel": "AVX2"
+      }
+    ]
+  },
+  "real_originals_replayed": 0,
+  "run": {
+    "conclusion": "success",
+    "databaseId": 46576857089,
+    "event": "workflow_dispatch",
+    "headSha": "b3d9fea2b0727bd088e2c3eb18207353db3fd60e",
+    "status": "completed"
+  },
+  "scope": "SYNTHETIC_FIXED_CODEX_BASIS_PROBABILITY_KERNEL",
+  "tree_model_executed": false
+}
