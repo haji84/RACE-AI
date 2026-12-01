@@ -140,7 +140,7 @@ def _matched_summary(paired):
     return groups
 
 
-def _official_score(payload, lookup, at, baseline_lookup):
+def _official_finish(payload, lookup, at):
     race_id = payload['race_id']
     try:
         original, result, revisions = lookup(race_id)
@@ -171,6 +171,14 @@ def _official_score(payload, lookup, at, baseline_lookup):
         return 'official_result_archive_or_admission_held', indexed, None, None
     if truth is None:
         return 'normal_official_result_unavailable', indexed, revision, None
+    return 'scored', indexed, revision, (truth, result, original)
+
+
+def _official_score(payload, lookup, at, baseline_lookup):
+    reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
+    if admitted is None:
+        return reason, indexed, revision, None
+    truth, result, original = admitted
     try:
         scores = _scores(payload['forecast'], truth['finish'], truth['back_leader'])
     except (KeyError, TypeError, ValueError):

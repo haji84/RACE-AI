@@ -1,0 +1,169 @@
+.gp-body {
+  --gp-paper: #fff;
+  --gp-muted: #496178;
+  --gp-line: #cfe0ea;
+  min-width: 0;
+}
+
+.gp-wrap {
+  width: min(1088px, calc(100% - 3rem));
+  margin-inline: auto;
+}
+
+.gp-hero {
+  padding: 1.75rem 0 2.3rem;
+  color: #fff;
+  background: #102c4c;
+  border-top: .3rem solid #2bd0bc;
+}
+
+.gp-back {
+  display: inline-block;
+  min-height: 2.75rem;
+  margin-bottom: .85rem;
+  color: #baebe6;
+  line-height: 2.75rem;
+}
+
+.gp-mode {
+  color: #8ce5d8;
+  font-size: .85rem;
+  font-weight: 700;
+  margin-bottom: .25rem;
+}
+
+.gp-hero h1 {
+  font-size: clamp(1.9rem, 6vw, 2.85rem);
+  margin-bottom: .65rem;
+  letter-spacing: -.035em;
+}
+
+.gp-hero p:last-child {
+  margin-bottom: 0;
+  color: #e3edf5;
+}
+
+.gp-main { padding-block: 1.8rem 2.5rem; }
+.gp-summary-head, .gp-race-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+}
+
+.gp-summary-head h2, .gp-race-head h3 { margin-bottom: 0; }
+.gp-summary-head p { margin: 0; color: var(--gp-muted); font-size: .875rem; }
+.gp-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+  margin: 1rem 0 1.5rem;
+}
+.gp-counts > div {
+  padding: .78rem 1rem;
+  border: 1px solid var(--gp-line);
+  background: var(--gp-paper);
+  border-radius: .75rem;
+}
+.gp-counts dt { color: var(--gp-muted); font-size: .875rem; }
+.gp-counts dd { margin: .16rem 0 0; font-size: 1.7rem; font-weight: 750; }
+
+.gp-venues { display: flex; flex-wrap: wrap; gap: .5rem; }
+.gp-venues a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: .85rem;
+  border: 1px solid var(--gp-line);
+  border-radius: .6rem;
+  color: #075482;
+  background: var(--gp-paper);
+}
+.gp-venue { padding-top: 1.65rem; }
+.gp-venue h2 { scroll-margin-top: 1rem; margin-bottom: .7rem; }
+
+.gp-races {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.gp-race {
+  min-width: 0;
+  padding: 1.05rem 1.15rem;
+  border: 1px solid var(--gp-line);
+  background: var(--gp-paper);
+  border-radius: .8rem;
+}
+.gp-race-head > span {
+  color: #25506a;
+  background: #e5f2f9;
+  border-radius: .4rem;
+  padding: .2rem .45rem;
+  font-size: .8rem;
+}
+.gp-clocks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: .8rem 0 1rem;
+  gap: .5rem;
+  border-top: 1px solid var(--gp-line);
+  padding-top: .65rem;
+}
+.gp-clocks dt { color: var(--gp-muted); font-size: .8rem; }
+.gp-clocks dd { margin: 0; font-weight: 700; }
+
+.gp-tickets { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .7rem; }
+.gp-market h4 { margin: 0 0 .35rem; font-size: .9rem; }
+.gp-market ol { list-style: none; padding: 0; margin: 0; }
+.gp-market-time { margin: 0 0 .35rem; font-size: .77rem; color: var(--gp-muted); }
+.gp-market li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .15rem .45rem;
+  padding: .34rem .45rem;
+  background: #f2f7fa;
+  border: 1px solid #e1edf3;
+  border-radius: .3rem;
+  margin-bottom: .28rem;
+}
+.gp-market li strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gp-price { font-size: .82rem; color: #07556a; font-weight: 700; }
+.gp-odds-missing { font-size: .75rem; color: var(--gp-muted); }
+.gp-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .15rem .65rem;
+  margin-top: .8rem;
+  padding: .45rem .6rem;
+  border-radius: .4rem;
+  color: #5c4920;
+  background: #fff4d7;
+  font-size: .85rem;
+}
+.gp-result[data-result-state="VERIFIED"] { background: #e3f1ea; color: #16553e; }
+.gp-result > strong { font-size: 1rem; }
+.gp-version { margin: .65rem 0 0; color: var(--gp-muted); font-size: .73rem; overflow-wrap: anywhere; }
+.gp-empty { padding: 1.5rem; background: var(--gp-paper); border: 1px solid var(--gp-line); border-radius: .75rem; }
+.gp-footer { margin-top: 1.45rem; padding-top: 1rem; color: var(--gp-muted); border-top: 1px solid var(--gp-line); }
+.gp-footer a { color: #075482; text-underline-offset: .18em; }
+.gp-footer p { margin-bottom: .4rem; font-size: .875rem; }
+
+@media (max-width: 800px) {
+  .gp-races { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 480px) {
+  .gp-wrap { width: calc(100% - 1.5rem); }
+  .gp-hero { padding: .9rem 0 1.35rem; }
+  .gp-main { padding-top: 1rem; }
+  .gp-counts { gap: .35rem; }
+  .gp-counts > div { padding: .55rem .4rem; }
+  .gp-counts dt { font-size: .72rem; }
+  .gp-counts dd { font-size: 1.35rem; }
+  .gp-race { padding: .8rem; }
+  .gp-tickets { gap: .45rem; }
+}

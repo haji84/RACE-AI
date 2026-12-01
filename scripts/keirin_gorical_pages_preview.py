@@ -1,0 +1,294 @@
+"""Render a read-only GORICAL proof on the existing Pages stylesheet."""
+
+import argparse
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from html import escape
+import json
+import os
+from pathlib import Path
+import re
+from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
+
+from race_ai import keirin_public_live_odds as live
+from race_ai.gorical.publication import checked_packet
+from research.chatgpt_dt_r1.policy import checked_day, clock, digest
+from scripts.keirin_public_site_results import JST, VENUE_NAMES
+
+WORKFLOW = '.github/workflows/keirin-gorical-pages-preview.yml'
+MAX_ODDS_AGE = timedelta(minutes=10)
+REPOSITORY = 'haji84/RACE-AI'
+RUNTIME = {
+    'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': REPOSITORY, 'GITHUB_REPOSITORY_ID': '1416489937',
+    'GITHUB_REF': 'refs/heads/main', 'GITHUB_REF_PROTECTED': 'true', 'GITHUB_JOB': 'preview',
+    'GITHUB_WORKFLOW_REF': f'{REPOSITORY}/{WORKFLOW}@refs/heads/main',
+}
+
+
+def _local_time(value):
+    return clock(value).astimezone(JST)
+
+
+def _time_tag(value, *, with_day=False):
+    stamp = _local_time(value)
+    fmt = '%Y/%m/%d %H:%M:%S' if with_day else '%H:%M'
+    return f'<time datetime="{escape(value, quote=True)}">{stamp.strftime(fmt)}</time>'
+
+
+def _odds_markets(row, quote_row, at):
+    if (quote_row is None or row['starter_cars'] != quote_row['starter_cars']
+            or clock(row['cutoff_at']) != clock(quote_row['cutoff_at'])):
+        return {}
+    cutoff = clock(row['cutoff_at'])
+    usable = {}
+    for key, market in quote_row['markets'].items():
+        observed = clock(market['observed_at'])
+        stamp = market['source_at'] or market['observed_at']
+        if observed > at:
+            continue
+        if market['state'] == 'final' and cutoff <= at:
+            usable[key] = market['quotes'], stamp, '確定'
+        elif (market['state'] == 'open' and at < cutoff
+                and clock(stamp) >= at - MAX_ODDS_AGE):
+            usable[key] = market['quotes'], stamp, '現在' if market['source_at'] else '取得'
+    return usable
+
+
+def _tickets(title, selected, market):
+    items, shown = [], 0
+    quotes, stamp, label = market if market is not None else ({}, None, None)
+    for ticket in selected:
+        price = quotes.get(ticket)
+        shown += price is not None
+        details = (f'<span class="gp-price">{price:g}倍</span>' if price is not None
+                   else '<span class="gp-odds-missing">オッズ未取得</span>')
+        items.append(f'<li><strong>{escape(ticket.replace("-", "–"))}</strong>{details}</li>')
+    quote_time = (f'<p class="gp-market-time">オッズ {_time_tag(stamp)} {label}</p>'
+                  if shown else '')
+    return f'<section class="gp-market"><h4>{title}</h4>{quote_time}<ol>{"".join(items)}</ol></section>', shown
+
+
+def _render_race(row, quotes, at):
+    race_id = row['race_id']
+    open_race = at < clock(row['cutoff_at'])
+    status = {'PENDING': '結果待ち', 'HELD': '公式結果の確認中', 'VERIFIED': '公式結果'}
+    title = status[row['result_status']]
+    if row['result_top3'] is not None:
+        order = '–'.join(str(car) for car in row['result_top3'])
+        outcome_text = f'<strong>{order}</strong>'
+        trifecta = order.replace('–', '-') in row['trifecta']
+        exacta = '-'.join(map(str, row['result_top3'][:2])) in row['exacta']
+        outcome_text += f'<span>三連単 {"的中" if trifecta else "不的中"} · 二車単 {"的中" if exacta else "不的中"}</span>'
+    else:
+        outcome_text = ''
+    t3, n3 = _tickets('三連単 上位4点', row['trifecta'], quotes.get('3t'))
+    t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'))
+    html = f"""<article class="gp-race" data-race-id="{escape(race_id)}">
+  <header class="gp-race-head"><h3>第{int(race_id[-2:])}レース</h3><span>{'締切前' if open_race else '締切済み'}</span></header>
+  <dl class="gp-clocks">
+    <div><dt>投票締切</dt><dd>{_time_tag(row['cutoff_at'])}</dd></div>
+    <div><dt>独立読戻し</dt><dd>{_time_tag(row['verified_at'])}</dd></div>
+  </dl>
+  <div class="gp-tickets">{t3}{t2}</div>
+  <div class="gp-result" data-result-state="{row['result_status']}">{title}{outcome_text}</div>
+  <p class="gp-version">モデル <code>{escape(row['model_version'])}</code></p>
+</article>"""
+    return html, n3 + n2
+
+
+def render_preview(packet, book=None):
+    packet = checked_packet(packet)
+    at = clock(packet['observed_at'])
+    odds_by_race = {}
+    if book is not None:
+        book = live.checked(book)
+        if book['day'] == packet['day'] and clock(book['published_at']) <= at:
+            odds_by_race = {row['race_id']: row for row in book['races']}
+    groups = defaultdict(list)
+    quoted = results = 0
+    for row in packet['races']:
+        rid = row['race_id']
+        card, count = _render_race(row, _odds_markets(row, odds_by_race.get(rid), at), at)
+        groups[rid[8:10]].append(card)
+        quoted += count
+        results += row['result_status'] == 'VERIFIED'
+    nav, sections = [], []
+    for venue, cards in groups.items():
+        name = escape(VENUE_NAMES.get(venue, f'場コード {venue}'))
+        heading = f'venue-{venue}'
+        nav.append(f'<a href="#{heading}">{name}</a>')
+        sections.append(f'<section class="gp-venue" aria-labelledby="{heading}">'
+                        f'<h2 id="{heading}">{name}</h2><div class="gp-races">{"".join(cards)}</div></section>')
+    venue_nav = f'<nav class="gp-venues" aria-label="開催場">{"".join(nav)}</nav>' if nav else ''
+    cards = ''.join(sections) if sections else '<p class="gp-empty">確認済みの予想はありません。</p>'
+    html = f"""<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>GORICAL 競輪予想 | RACE AI</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="./gorical.css">
+</head>
+<body class="gp-body">
+  <a class="skip-link" href="#gorical-main">本文に移動</a>
+  <header class="gp-hero">
+    <div class="gp-wrap">
+      <a class="gp-back" href="https://haji84.github.io/RACE-AI/#keirin-public">← 競輪の公開予想</a>
+      <p class="gp-mode">公開前プレビュー</p>
+      <h1>GORICAL 競輪予想</h1>
+      <p>締切15分前までに、別ランナーで原本の読戻しを確認した予想です。</p>
+    </div>
+  </header>
+  <main class="gp-wrap gp-main" id="gorical-main">
+    <div class="gp-summary-head">
+      <h2><time datetime="{packet['day']}">{packet['day']}</time> の開催</h2>
+      <p>確認時刻 {_time_tag(packet['observed_at'], with_day=True)} JST</p>
+    </div>
+    <dl class="gp-counts" aria-label="掲載データ">
+      <div><dt>公式出走原本</dt><dd>{packet['official_originals']}</dd></div>
+      <div><dt>確認済み予想</dt><dd>{len(packet['races'])}</dd></div>
+      <div><dt>公式結果確認</dt><dd>{results}</dd></div>
+    </dl>
+    {venue_nav}
+    {cards}
+    <footer class="gp-footer">
+      <p>オッズは取得できた時点の表示です。予想と結果の照合は研究用に集計します。</p>
+      <a href="https://github.com/haji84/RACE-AI/issues/611">GORICALの検証記録</a>
+    </footer>
+  </main>
+</body>
+</html>
+"""
+    return html, dict(rendered_races=len(packet['races']), rendered_quotes=quoted, rendered_results=results)
+
+
+def stage_preview(repo, out, packet, book):
+    """Build the Pages subtree without deploying it or retaining forecast JSON."""
+    from bs4 import BeautifulSoup
+
+    if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
+        raise ValueError('GORICAL_PAGES_EMPTY_TARGET_REQUIRED')
+    html, counts = render_preview(packet, book)
+    source = BeautifulSoup(html, 'html.parser')
+    site = BeautifulSoup((repo / 'web' / 'index.html').read_bytes(), 'html.parser')
+    if site.find(id='page-keirin-public') is None:
+        raise ValueError('GORICAL_PAGES_EXISTING_VIEW_REQUIRED')
+    if (sorted(node['data-race-id'] for node in source.select('article[data-race-id]'))
+            != sorted(row['race_id'] for row in packet['races'])
+            or len(source.select('.gp-price')) != counts['rendered_quotes']
+            or len(source.select('.gp-result[data-result-state="VERIFIED"]')) != counts['rendered_results']
+            or source.find('script') is not None):
+        raise ValueError('GORICAL_PAGES_RENDER_MISMATCH')
+    files = {
+        'style.css': (repo / 'web' / 'style.css').read_bytes(),
+        'gorical/gorical.css': (repo / 'web' / 'gorical-preview.css').read_bytes(),
+        'gorical/index.html': html.encode('utf-8'),
+    }
+    (out / 'gorical').mkdir()
+    for relative, body in files.items():
+        (out / relative).write_bytes(body)
+    return dict(counts, rendered_files=len(files), pages_path='gorical/index.html',
+                html_sha256=sha256(files['gorical/index.html']).hexdigest(),
+                packet_sha256=digest(packet), published=False)
+
+
+def _odds_snapshot(repo, day):
+    from race_ai.keirin_public_forecasts import PublicForecastGit
+
+    try:
+        store = PublicForecastGit(repo)
+        pin = store.head()
+        if pin is not None:
+            store.fetch(pin)
+            raw = store.read_previous(pin, f'live-odds/{day}.json')
+            if raw is not None:
+                return pin, live.checked(json.loads(raw))
+            return pin, None
+    except (OSError, SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return None, None
+
+
+def _notification_day(repo, pin, run_id, code_sha):
+    from race_ai.keirin_nationwide_cipher_history import read_blob_bytes
+    from race_ai.gorical.shadow_archive import PREFIX, _run_manifest_path
+
+    if not re.fullmatch(r'[a-f0-9]{40}', code_sha):
+        raise ValueError('GORICAL_PAGES_UPSTREAM_CODE_REQUIRED')
+    manifest = read_blob_bytes(repo, pin, _run_manifest_path(run_id), max_bytes=16_384)
+    proof = read_blob_bytes(repo, pin, f'{PREFIX}/runs/{run_id}.github-origin.json', max_bytes=131_072)
+    if manifest is None or proof is None:
+        raise ValueError('GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')
+    from race_ai.gorical.origin import restore_server_evidence
+
+    packet = json.loads(manifest)
+    witnesses = restore_server_evidence(json.loads(proof))
+    if (packet['run_id'] != run_id or packet['code_commit'] != code_sha
+            or any(item['run']['id'] != int(run_id) or item['run']['head_sha'] != code_sha
+                   for item in witnesses.values())):
+        raise ValueError('GORICAL_PAGES_UPSTREAM_RUN_MISMATCH')
+    return checked_day(packet['day_jst']).isoformat()
+
+
+def main(argv=None):
+    from race_ai.keirin_nationwide_cipher_history import _cmd
+    from race_ai.keirin_official_nationwide_records import fetch_partial_head
+    from race_ai.gorical.publication import build_preview_packet
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--day')
+    parser.add_argument('--index-commit')
+    parser.add_argument('--upstream-run')
+    parser.add_argument('--upstream-sha')
+    args = parser.parse_args(argv)
+    try:
+        if any(os.getenv(key) != value for key, value in RUNTIME.items()):
+            raise ValueError('GORICAL_PAGES_PROTECTED_RUNTIME_REQUIRED')
+        event = os.getenv('GITHUB_EVENT_NAME')
+        if event not in ('workflow_run', 'workflow_dispatch'):
+            raise ValueError('GORICAL_PAGES_EVENT_INVALID')
+        repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+        code_sha = os.environ['GITHUB_SHA']
+        if not re.fullmatch('[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', 'HEAD')[1] != code_sha:
+            raise ValueError('GORICAL_PAGES_CODE_PIN_MISMATCH')
+        secret = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+        if not secret:
+            raise ValueError('GORICAL_PAGES_OFFICIAL_KEY_REQUIRED')
+        current = fetch_partial_head(repo, with_ancestry=True)
+        pin = args.index_commit or current
+        if not re.fullmatch(r'[a-f0-9]{40}', pin) or _cmd(repo, 'merge-base', '--is-ancestor', pin, current, okay=True)[0]:
+            raise ValueError('GORICAL_PAGES_OFFICIAL_PIN_INVALID')
+        if event == 'workflow_run':
+            if args.day or args.index_commit or not args.upstream_run or not args.upstream_sha:
+                raise ValueError('GORICAL_PAGES_NOTIFICATION_INPUT_MISMATCH')
+            day = _notification_day(repo, pin, args.upstream_run, args.upstream_sha)
+        else:
+            if args.upstream_run or args.upstream_sha:
+                raise ValueError('GORICAL_PAGES_MANUAL_INPUT_MISMATCH')
+            day = args.day or datetime.now(JST).date().isoformat()
+        day = checked_day(day).isoformat()
+        odds_pin, book = _odds_snapshot(repo, day)
+        at = datetime.now(timezone.utc)
+        packet = build_preview_packet(repo, day, pin, secret, at=at)
+        runner_temp = Path(os.environ['RUNNER_TEMP']).resolve()
+        if runner_temp.is_relative_to(repo):
+            raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
+        with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
+            report = stage_preview(repo, Path(folder), packet, book)
+        report.update(schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
+                      archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
+                      official_originals=packet['official_originals'], holds=packet['holds'])
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
+    except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
+        print(json.dumps(dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)))
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
