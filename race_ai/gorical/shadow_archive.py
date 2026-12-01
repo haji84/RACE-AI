@@ -190,3 +190,74 @@ def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_ev
         if status == 0:
             return revision
     raise archive.GitCipherArchiveError('GORICAL_ARCHIVE_CONCURRENT_WRITE_EXHAUSTED')
+
+
+def _origin_paths(repo, pin, day):
+    day = checked_day(day).isoformat()
+    _, paths = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', pin, '--', f'{PREFIX}/{day}/')
+    return [path for path in paths.splitlines() if path.endswith('.origin.json')]
+
+
+def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False):
+    """Replay each durable server-origin proof before admitting its frozen ciphertext."""
+    from .origin import verify_shadow_origin
+
+    repo = archive._remote(repo, synthetic_local=synthetic_local)
+    saved_packets, ancestors = {}, {}
+    for path in _origin_paths(repo, pin, day):
+        try:
+            raw_proof = archive.read_blob_bytes(repo, pin, path, max_bytes=16_384)
+            proof = json.loads(raw_proof)
+            claimed = {key: value for key, value in proof.items() if key != 'evidence_sha256'}
+            archive.need(digest(claimed) == proof['evidence_sha256'], 'GORICAL_ARCHIVED_ORIGIN_DIGEST')
+            row = checked_row({key: proof[key] for key in ('slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit')})
+            slot, run, revision, code = row['slot_sha256'], proof['run_id'], proof['archive_revision'], proof['code_sha']
+            archive.need(_day(row) == day and path == f'{PREFIX}/{day}/{slot}.origin.json' and
+                         type(revision) is str and archive.COMMIT.fullmatch(revision), 'GORICAL_ARCHIVED_ORIGIN_PATH')
+            if revision not in ancestors:
+                status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', revision, pin, okay=True)
+                ancestors[revision] = status == 0
+            archive.need(ancestors[revision], 'GORICAL_ARCHIVED_ORIGIN_WRITE_ANCESTRY')
+            first = _read_at(repo, revision, slot, day)
+            archive.need(first is not None and first[1]['object'] == row and first[1]['producer_run_id'] == run and
+                         first[1]['code_commit'] == code, 'GORICAL_ARCHIVED_ORIGIN_BINDING')
+            if run not in saved_packets:
+                _run_manifest_path(run)  # Validate the run component before using it as a path.
+                data = archive.read_blob_bytes(repo, pin, f'{PREFIX}/runs/{run}.github-origin.json', max_bytes=131_072)
+                retained = json.loads(data)
+                saved_packets[run] = digest(retained), restore_server_evidence(retained)
+            wire_sha, packets = saved_packets[run]
+            replayed = verify_shadow_origin(row, raw_cipher=first[0], expected_run_id=run, expected_code_sha=code,
+                archive_revision=revision, producer=packets['producer'], readback=packets['readback'])
+            replayed.pop('evidence_sha256')
+            archive.need(dict(replayed, server_evidence_sha256=wire_sha) == claimed,
+                         'GORICAL_ARCHIVED_ORIGIN_PROOF_CHANGED')
+        except (KeyError, TypeError, ValueError) as error:
+            if holds is None:
+                raise
+            holds[type(error).__name__] += 1
+        else:
+            yield row, first[0], proof
+
+
+def append_score_revision(repo, day, report, *, synthetic_local=False):
+    """Append an aggregate official result revision once under its evidence digest."""
+    repo = archive._remote(repo, synthetic_local=synthetic_local)
+    day = checked_day(day).isoformat()
+    archive.need(report['day_jst'] == day and report['schema'] == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1',
+                 'GORICAL_SCORE_REPORT_REQUIRED')
+    revision = report['evaluation_sha256']
+    archive.need(type(revision) is str and archive.SHA.fullmatch(revision), 'GORICAL_SCORE_EVIDENCE_REQUIRED')
+    content = (json.dumps(report, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    archive.need(len(content) <= 32_768, 'GORICAL_SCORE_REPORT_TOO_LARGE')
+    path = f'{PREFIX}/scores/{day}/{revision}.json'
+    for _ in range(3):
+        head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+        before = archive.read_blob_bytes(repo, head, path, max_bytes=32_768)
+        if before is not None:
+            archive.need(before == content, 'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
+            return dict(written=False, revision=head)
+        status, after = archive._push_archive_files(repo, head, {path: content}, 'archive(keirin): GORICAL official score revision')
+        if status == 0:
+            return dict(written=True, revision=after)
+    raise archive.GitCipherArchiveError('GORICAL_SCORE_CONCURRENT_WRITE_EXHAUSTED')

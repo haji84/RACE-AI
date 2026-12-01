@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from collections import Counter
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
@@ -11,9 +12,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_run_history as codec
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
+from race_ai.gorical.shadow_archive import append_first, append_score_revision, append_verified_origins, frozen_slots, read_first, resume_same_run, verify_day_records
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
+from tests.test_gorical_origin import packets, HEAD, RUN_ID
+from race_ai.gorical.origin import retain_server_evidence, verify_shadow_origin
 
 
 class GoricalShadowArchiveTests(unittest.TestCase):
@@ -90,3 +93,36 @@ class GoricalShadowArchiveTests(unittest.TestCase):
                                     run_id='124', code_commit=self.identity['code_commit'],
                                     now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
         self.assertEqual(other_run, [])
+
+    def test_durable_server_receipts_are_replayed_before_a_cipher_is_admitted(self):
+        identity = dict(run_id=str(RUN_ID), code_commit=HEAD, synthetic_local=True)
+        row = dict(self.row, cutoff_at='2026-12-02T01:30:00+00:00')
+        written = append_first(self.writer, [(row, self.raw)], **identity,
+                               now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
+        original, readback = packets(row=row, archive_revision=written['write_commit'])
+        for packet in (original, readback):
+            for section in ('run', 'job', 'artifact'):
+                for name, value in packet[section].items():
+                    if isinstance(value, str) and value.startswith('2026-11-18T'):
+                        packet[section][name] = value.replace('2026-11-18T', '2026-12-02T')
+        retained = retain_server_evidence(dict(producer=original, readback=readback))
+        proof = verify_shadow_origin(row, raw_cipher=self.raw, expected_run_id=str(RUN_ID), expected_code_sha=HEAD,
+                                     archive_revision=written['write_commit'], producer=original, readback=readback)
+        proof.pop('evidence_sha256')
+        proof['server_evidence_sha256'] = digest(retained)
+        proof['evidence_sha256'] = digest(proof)
+        final = append_verified_origins(self.writer, written['write_commit'], [proof],
+                                        server_evidence=retained, **identity)
+        reader_pin = official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True)
+        self.assertEqual(final, reader_pin)
+        holds = Counter()
+        eligible = list(verify_day_records(self.reader, reader_pin, '2026-12-02', holds=holds, synthetic_local=True))
+        self.assertEqual(eligible, [(row, self.raw, proof)])
+        self.assertFalse(holds)
+
+    def test_score_revision_is_idempotent(self):
+        report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f'*64)
+        result = append_score_revision(self.writer, '2026-12-02', report, synthetic_local=True)
+        self.assertTrue(result['written'])
+        same = append_score_revision(self.reader, '2026-12-02', report, synthetic_local=True)
+        self.assertEqual(same, dict(written=False, revision=result['revision']))
