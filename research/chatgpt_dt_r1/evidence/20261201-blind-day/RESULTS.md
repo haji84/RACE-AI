@@ -345,3 +345,9 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 19:06 JST、[固定83原本の公開採点](https://github.com/haji84/RACE-AI/actions/runs/46622804744) は公開2媒体で一致54件、未保存28件、確定待ち1件。三連単1・2・4・9・12点は8・16・19・27・29/54、二車単1・2点は14・19/54、可変1〜12点は219点で19/54。結果コミット `da4693c0fd24789d5d49afcb7e665353c8be9187`。原本読戻し前の当日結果読取りは0件。 [固定集計](dt-r1-note-score-1906.json)
 
 19:06 JST、[実測Haswell・AVX2の固定原本再現 #599](https://github.com/haji84/RACE-AI/pull/599) を開いた。前向き半周採点の固定アーカイブ指定時だけ演算設定を切り替え、実効条件を原本取得前に検査する。試験134件と独立109件が成功。統合後に前回と同じアーカイブ `37bcc8153ab095e885029e86af4c9b65b26137bc` を指定して実レースの原本一致件数を検証する。既存の [着順を開かない原因診断](https://github.com/haji84/RACE-AI/actions/runs/46621472793) は公式限定観測の完了後に開始した。
+
+19:09 JST、[固定原本の実測プロファイル再現 #599](https://github.com/haji84/RACE-AI/pull/599) を保護main `becb1fc440977b445cbe2a774993ae164f23cdd9` に統合し、必須チェックと検証対象PRの全ファイル一致を確認した。前回と同じ13組の事前原本・結果索引 `37bcc8153ab095e885029e86af4c9b65b26137bc` を使う [Haswell・AVX2の採点実行](https://github.com/haji84/RACE-AI/actions/runs/46623652748) を開始。19:11:54以降、この採点と従来の数値診断ジョブが別の実行で同時稼働することをGitHub上で確認した。
+
+19:15 JST、[結果非参照の数値診断](https://github.com/haji84/RACE-AI/actions/runs/46621472793) が完了。通常のSkylakeX・AVX512_SKX・4スレッドで、凍結側の予想数値差7、履歴なし対照の市場ハッシュ差6。13組とも106候補の照合に進まず、対象着順読取り0。履歴なし対照の診断3件は、既存の通常・単一スレッド・AVX2単独・Haswell単独・Nehalem単独の各設定で保存ハッシュへの一致0。HaswellとAVX2の併用は同一索引を明示指定した別実行で調べる。 [固定診断集計](dt-r1-order-night-native-numerics-1915.json)
+
+既存A/Bの [最新定期実行46622022210](https://github.com/haji84/RACE-AI/actions/runs/46622022210) は所有者確認済みの部分資料を取得し、PR71入力不足で `HOLD_OWNER_SOURCE_PARTIAL_NO_COMPLETE_PR71_INPUT`。復元確認用の新規原本はなく、既存A/B各50%の統合分布を含む3者の正式照合は引き続きその原本の確認を待つ。
