@@ -1,0 +1,29 @@
+{
+  "schema": "RACE_AI_KEIRIN_RESULT_WATCH_V1",
+  "state": "RESULT_OBSERVER_WINDOW_ENDED",
+  "day_jst": "2026-12-01",
+  "requested_slot_count": 3,
+  "ticks": 4,
+  "published_races": 2,
+  "published_snapshots": 1,
+  "publication_acks": 2,
+  "provider_requests": 54,
+  "provider_denied": false,
+  "source_unavailable": false,
+  "safe_holds": [
+    {
+      "code": "OFFICIAL_FORM_FINAL_DIGEST_URL_MISSING",
+      "stage": "OFFICIAL_FINAL_RESULT"
+    }
+  ],
+  "reader_run_id": "46589695198",
+  "reader_code_commit": "318eddb5400c8fdb2c6ff910eef61a76102437ce",
+  "receipt_sha256": "af265b2de999d590038a46847861bb5b56659acab8fb1bc57c57b0409e0809d9",
+  "index_commit_before": "70f2721af57b2dd8df8deff0a2a976e08748458f",
+  "index_commit_after": "54952173bf66eb7caa125e11cce809789a97bdd6",
+  "official_originals_after": 41,
+  "official_result_slots_before": 8,
+  "official_result_slots_after": 10,
+  "early_106_holdout_originals": 3,
+  "early_106_result_slots_after": 1
+}
