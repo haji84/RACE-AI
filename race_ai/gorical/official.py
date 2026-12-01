@@ -1,15 +1,34 @@
 """An independent model's read-only adapter to RACE-AI's official archives."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
 
-from research.chatgpt_dt_r1.policy import clock
+from research.chatgpt_dt_r1.policy import clock, digest
 
 from .replay import _scores, _summarize, seed_for
 
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
 T15 = timedelta(minutes=15)
+
+
+@dataclass(frozen=True)
+class OfficialInputs:
+    card: dict
+    history: list
+    comparison_args: dict | None = None
+    comparison_proof: dict | None = None
+
+
+@dataclass(frozen=True)
+class _VerifiedHistoryReceipt:
+    receipt: dict
+
+    def __call__(self, packet):
+        if digest(packet) != self.receipt['payload_sha256']:
+            raise ValueError('GORICAL_COMPARATOR_HISTORY_REQUEST_CHANGED')
+        return self.receipt
 
 
 def _entrants(row):
@@ -81,10 +100,27 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
     target = official_inputs.project(payload, original, prediction_at=at,
         source_verifier=_source_verifier(store, payload, private_pem, client, cache, {}))
     support = reader._arguments_for_target(target, at)
-    history, _ = official_inputs._history(support['history_records'], target, at, support['history_verifier'])
-    return official_race(target, at, venues=venues), [
+    history_receipt = None
+
+    def verify_history(packet):
+        nonlocal history_receipt
+        receipt = support['history_verifier'](packet)
+        history_receipt = _VerifiedHistoryReceipt(receipt)
+        return receipt
+
+    history, verified_history = official_inputs._history(support['history_records'], target, at, verify_history)
+    card, projected_history = official_race(target, at, venues=venues), [
         projected for row in history if (projected := official_history_record(row, at)) is not None
     ]
+    return OfficialInputs(card, projected_history,
+        dict(payload=payload, original=original, original_meta=meta, target=target,
+             history_args=dict(history_records=history, history_verifier=history_receipt)),
+        dict(normalized_card_sha256=target['input_sha256'],
+             source_attestation_sha256=target['source_attestation_sha256'],
+             official_origin_sha256=target['source_proof']['origin_receipt_sha256'],
+             history_snapshot_sha256=verified_history['history_snapshot_sha256'],
+             history_receipt_sha256=verified_history['verification_receipt_sha256'],
+             history_races=verified_history['history_races']))
 
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config):
@@ -110,17 +146,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         meta = store.index['originals'][race_id]
         at = (clock(meta['cutoff_at']) - T15).isoformat()
         try:
-            card, history = _source_bundle(store, race_id, private_pem=private_pem, client=client, cache=cache,
-                                           reader=reader, venues=venues, at=at)
+            inputs = _source_bundle(store, race_id, private_pem=private_pem, client=client, cache=cache,
+                                    reader=reader, venues=venues, at=at)
         except (KeyError, ValueError, OSError):
             coverage['official_source_or_history_held'] += 1
             continue
         seed = seed_for(race_id)
-        prediction = predict(card, history, seed=seed, config=config)
+        prediction = predict(inputs.card, inputs.history, seed=seed, config=config)
         cases[race_id] = prediction
         model_version = prediction['model_version']
-        coverage['input_races_with_prior_history'] += bool(history)
-        coverage['training_race_references'] += len(history)
+        coverage['input_races_with_prior_history'] += bool(inputs.history)
+        coverage['training_race_references'] += len(inputs.history)
     measured = defaultdict(list)
     scored_at = datetime.now(timezone.utc)
     for race_id, prediction in cases.items():

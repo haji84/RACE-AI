@@ -1,6 +1,7 @@
 """Run the protected GORICAL P1 shadow writer and its independent readback."""
 
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -73,7 +74,7 @@ def _bounded_cipher(path):
     return raw
 
 
-def _freeze(repo, folder, run, commit, private):
+def _freeze(repo, folder, run, commit, private, *, compare_existing=False):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
     recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
@@ -88,7 +89,8 @@ def _freeze(repo, folder, run, commit, private):
         staging = Path(staging)
         report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,
             owner_public_pem=(repo / OWNER_PUBLIC_KEY).read_bytes(), output_dir=staging, count=2,
-            predict=predict, config=SimulationConfig(), existing_slots=frozen_slots(repo, index, day))
+            predict=predict, config=SimulationConfig(), existing_slots=frozen_slots(repo, index, day),
+            compare_existing=compare_existing)
         objects = []
         for path in sorted(staging.glob('*.sealed.json')):
             raw = _bounded_cipher(path)
@@ -112,6 +114,7 @@ def _freeze(repo, folder, run, commit, private):
 def _readback(repo, folder, pin, producer_path, run, commit, private):
     rows = _read_manifest(producer_path, pin)
     checked, held = [], 0
+    matched_models = Counter()
     for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
         try:
             check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
@@ -122,12 +125,13 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         if check['code_commit'] != commit or _row(check) != row:
             raise ValueError('GORICAL_READER_SOURCE_BINDING')
         checked.append(row)
+        matched_models.update(check['matched_models'])
     if checked:
         _file(folder / POLICY.readback_report_member, evidence_report('readback', checked, pin))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     return dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
-                held=held, archive_revision=pin)
+                held=held, archive_revision=pin, matched_models_read=dict(matched_models))
 
 
 def _attest(repo, pin, run, commit):
@@ -161,10 +165,14 @@ def main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--archive-revision')
     parser.add_argument('--producer-report', type=Path)
+    parser.add_argument('--compare-existing-models', action='store_true')
     args = parser.parse_args(argv)
     try:
         args.repo = args.repo.resolve()
         run, commit = _trusted(args.repo, args.operation)
+        if args.compare_existing_models and (args.operation != 'freeze'
+                                             or os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
+            raise ValueError('GORICAL_MATCHED_STUDY_REQUIRES_PROTECTED_MANUAL_FREEZE')
         if args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
         else:
@@ -172,7 +180,8 @@ def main(argv=None):
             if not private or args.output is None:
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
-                report = _freeze(args.repo, args.output, run, commit, private)
+                report = _freeze(args.repo, args.output, run, commit, private,
+                                 compare_existing=args.compare_existing_models)
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)

@@ -2,6 +2,11 @@ name: GORICAL protected P1 shadow
 
 on:
   workflow_dispatch:
+    inputs:
+      compare_existing_models:
+        description: Seal matched frozen DT-R1 and Codex research predictions with new GORICAL originals
+        type: boolean
+        default: false
   workflow_run:
     workflows: ['KEIRIN nationwide automated A and B research']
     types: [completed]
@@ -61,12 +66,21 @@ jobs:
         if: steps.source.outputs.ready == 'true'
         with:
           python-version: '3.12'
-      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Install pinned research requirements
         if: steps.source.outputs.ready == 'true'
+        env:
+          COMPARE_EXISTING_MODELS: ${{ inputs.compare_existing_models && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+          if [[ "$COMPARE_EXISTING_MODELS" == true ]] && ! timeout 30s python -m pip install --timeout 10 --retries 0 'lightgbm==4.6.0'; then
+            echo '::notice::The frozen Codex runtime could not be installed.'
+          fi
       - name: Freeze the earliest eligible GORICAL shadow cases
         id: freeze
         if: steps.source.outputs.ready == 'true'
         env:
+          COMPARE_EXISTING_MODELS: ${{ inputs.compare_existing_models && 'true' || 'false' }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -74,7 +88,10 @@ jobs:
           umask 077
           folder="$RUNNER_TEMP/gorical-p1"
           mkdir -m 700 "$folder"
+          options=()
+          if [[ "$COMPARE_EXISTING_MODELS" == true ]]; then options+=(--compare-existing-models); fi
           python -m scripts.keirin_gorical_shadow freeze --repo "$GITHUB_WORKSPACE" --output "$folder" \
+            "${options[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.freeze.outputs.has_archived == 'true'

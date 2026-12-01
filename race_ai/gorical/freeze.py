@@ -1,7 +1,7 @@
 """Create and independently inspect owner-encrypted P1 shadow records."""
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -12,7 +12,8 @@ from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_sha, clock, digest
 from scripts.keirin_capture_official_form_history import _private_directory
 
-from .official import T15, _source_bundle
+from .official import OfficialInputs, T15, _source_bundle
+from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
 
 
@@ -20,6 +21,7 @@ SCHEMA = 'GORICAL_P1_SHADOW_V1'
 SHADOW = 'P1_SHADOW_PENDING_INDEPENDENT_PRE_CUTOFF_PROOF'
 STAGE = 'P1'
 _SHA40 = re.compile(r'[0-9a-f]{40}')
+_COMPARISON_RESERVE = timedelta(seconds=60)
 
 
 def _need(ok, code):
@@ -91,7 +93,7 @@ def _commit_cipher(path, raw, *, before_commit):
 
 
 def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
-                count, predict, config, now, existing_slots=()):
+                count, predict, config, now, existing_slots=(), compare=None):
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
     day = store.day
@@ -125,8 +127,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             break
         attempted += 1
         try:
-            card, history = load_source(race_id, at.isoformat())
-            _check_card(card, history, race_id, day, at, cutoff)
+            source: OfficialInputs = load_source(race_id, at.isoformat())
+            _check_card(source.card, source.history, race_id, day, at, cutoff)
         except (KeyError, OSError, ValueError):
             coverage['official_source_held'] += 1
             continue
@@ -134,12 +136,27 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         if not timely:
             coverage['outside_margin_after_source'] += 1
             continue
-        forecast = predict(card, history, seed=seed_for(race_id), config=config)
+        forecast = predict(source.card, source.history, seed=seed_for(race_id), config=config)
         seal_at, timely = observe(cutoff)
         if not timely:
             coverage['outside_margin_after_prediction'] += 1
             continue
         _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+        models, comparison_started_at = {}, seal_at
+        if compare is not None:
+            if cutoff - T15 - seal_at < _COMPARISON_RESERVE:
+                coverage['matched_models_outside_compute_reserve'] += 1
+            else:
+                try:
+                    models = compare(source, forecast, at.isoformat(), comparison_started_at.isoformat())
+                except TimeoutError:
+                    coverage['matched_model_compute_budget_held'] += 1
+                except (KeyError, OSError, TypeError, ValueError):
+                    coverage['matched_model_inference_held'] += 1
+                seal_at, timely = observe(cutoff)
+                if not timely:
+                    coverage['outside_margin_after_matched_prediction'] += 1
+                    continue
         payload = dict(
             schema=SCHEMA, scope=SHADOW, stage=STAGE, day_jst=day, race_id=race_id,
             slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
@@ -147,6 +164,12 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             source_read_at=source_read_at.isoformat(), seal_started_at=seal_at.isoformat(),
             forecast_sha256=digest(forecast), forecast=forecast, safe_report=_safe_report(day),
         )
+        if models:
+            try:
+                payload['matched_inputs'] = make_matched_inputs(
+                    payload, source.comparison_proof, models, comparison_started_at.isoformat())
+            except (KeyError, TypeError, ValueError):
+                coverage['matched_input_binding_held'] += 1
         raw = codec.seal_evidence(payload, owner_public_pem, day, seal_at.isoformat())
         _, timely = observe(cutoff)
         if not timely:
@@ -161,6 +184,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage[reason] += 1
             continue
         coverage['new_ciphertexts'] += 1
+        for arm in payload.get('matched_inputs', {}).get('models', ()):
+            coverage[f'matched_{arm}_saved'] += 1
         if path.read_bytes() != raw:
             raise ValueError('GORICAL_SHADOW_LOCAL_CIPHER_READBACK')
         if observe(cutoff)[1]:
@@ -178,7 +203,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
 
 
 def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pem,
-                        output_dir, count, predict, config, now=_utc_now, existing_slots=()):
+                        output_dir, count, predict, config, now=_utc_now, existing_slots=(),
+                        compare_existing=False):
     """Read prior-day official history and seal new, still-timely P1 candidates.
 
     Same-day official results are never requested. Files created here require
@@ -202,9 +228,22 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
         return _source_bundle(store, race_id, private_pem=private_pem, client=client,
                               cache=cache, reader=reader, venues=venues, at=at)
 
-    return _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
-                       private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
-                       predict=predict, config=config, now=now, existing_slots=existing_slots)
+    available, compare = set(), None
+    if compare_existing:
+        from .comparators import compare_with_budget
+
+        def compare(source, _forecast, input_at, prediction_at):
+            loaded, predictions = compare_with_budget(repo, private_pem, day, source.comparison_args,
+                                                       input_at, prediction_at)
+            available.update(loaded)
+            return predictions
+
+    report = _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
+                         private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
+                         predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare)
+    if compare_existing:
+        report['matched_models_available'] = sorted(available)
+    return report
 
 
 def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected_slot=None,
@@ -237,6 +276,7 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     forecast = payload['forecast']
     _need(digest(forecast) == payload['forecast_sha256'], 'FORECAST_BINDING')
     _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+    matched = checked_matched_models(payload)
     if independent_at is not None:
         _need(_timely(_utc(independent_at), seal_at, cutoff, day), 'INDEPENDENT_CLOCK')
     return dict(
@@ -244,4 +284,5 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
         slot_sha256=slot, cipher_sha256=expected_cipher_sha256, cutoff_at=cutoff.isoformat(),
         archive_commit=archive_commit, code_commit=code_commit,
         model_version=forecast['model_version'], clock_check_supplied=independent_at is not None,
+        matched_models=sorted(matched),
     )
