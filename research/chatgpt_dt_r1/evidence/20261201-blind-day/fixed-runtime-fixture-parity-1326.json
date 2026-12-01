@@ -1,0 +1,46 @@
+{
+  "scope": "SYNTHETIC_FIXED_PROFILE",
+  "evidence_code_commit": "857c517948aa55529e4648c4ed3502f6e3357004",
+  "runner_count": 2,
+  "processes_per_arm_per_runner": 2,
+  "marker_sha256": "d1d36478868ce6882be8c3b6317d0655b951d3e527857383548ef0ee7fdb91ca",
+  "fixture": {
+    "cold_input_sha256": "fefc7470d2fbe978f959ce0e33ecf3f7289a0ffb96a44289097288c23c5e8ccd",
+    "cold_markets_sha256": "0b4fec352b3ee444be915e5975cc06161ae5349e6181aa6bee9f45a626eaed69",
+    "model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "numpy": "2.3.5",
+    "python": "3.12.16",
+    "runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "warm_forecast_sha256": "b873273b81be36b8d988a81136dad07a91dc418ee539dd9b58904285e754768e",
+    "warm_input_sha256": "7784ef36ce59deed8906fc9af267336bfa80dffefcde57464d0660cfb4b11545"
+  },
+  "runs": [
+    {
+      "run_id": 46575112079,
+      "job_id": 142395538342,
+      "runner_id": 1000063332,
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "started_at": "2026-12-01T04:21:12Z",
+      "completed_at": "2026-12-01T04:23:09Z"
+    },
+    {
+      "run_id": 46575461301,
+      "job_id": 142396716918,
+      "runner_id": 1000063334,
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "started_at": "2026-12-01T04:24:10Z",
+      "completed_at": "2026-12-01T04:26:08Z"
+    }
+  ],
+  "actual_result_reads": 0,
+  "official_originals_replayed": 0,
+  "production_promoted": false
+}
