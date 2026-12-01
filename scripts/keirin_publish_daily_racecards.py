@@ -222,7 +222,10 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--probe', action='store_true')
     mode.add_argument('--day')
+    parser.add_argument('--also-live-odds', action='store_true')
     args = parser.parse_args()
+    if args.probe and args.also_live_odds:
+        parser.error('--also-live-odds requires --day')
     private = os.environ.pop(OWNER_SECRET, '').encode()
     repo = args.repo.resolve()
     try:
@@ -251,8 +254,20 @@ def main():
             with TemporaryDirectory(prefix='keirin-daily-racecards-', dir=runner_temp) as path:
                 root = Path(path)
                 weight_path = restore_weights(repo, root, private)
+                del private
+                result_store = ResultsGit(repo)
+                if args.also_live_odds:
+                    with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                        print('source_started=true', file=stream)
                 report = capture_and_publish(repo, day, registry_raw, registry, prior_raw, root, forecast,
-                                             ResultsGit(repo), producer, weight_path)
+                                             result_store, producer, weight_path)
+                stop = report.get('capture_stop', report['state'])
+                if args.also_live_odds and stop not in ('PROVIDER_PAUSED', 'PROVIDER_SOURCE_FAILED'):
+                    from scripts import keirin_publish_live_odds as odds
+
+                    odds_scratch = root / 'odds-scratch'
+                    odds_scratch.mkdir(mode=0o700)
+                    report['live_odds'] = odds.run(day, forecast, result_store, odds_scratch, captured_from=root)
         print(json.dumps(report, sort_keys=True))
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as stream:
             fence = chr(96) * 3

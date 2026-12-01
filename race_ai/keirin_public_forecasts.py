@@ -20,7 +20,7 @@ RESEARCH_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_RESULT_UNREAD_AB_V1'
 REF = 'state/keirin-public-forecasts'
 RIDER_ARCHIVE_PATH = 'rider-history/archive.json'
 RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
-PATH = re.compile(r'(?:(?:forecasts|references|research|racecard-forecasts|updates|details|odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
+PATH = re.compile(r'(?:(?:forecasts|references|research|racecard-forecasts|updates|details|odds|live-odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
                   r'reference-starters/identity-directory\.json|measurements/(?:confidence|model-confidence|replay-confidence)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
                   r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json|'
