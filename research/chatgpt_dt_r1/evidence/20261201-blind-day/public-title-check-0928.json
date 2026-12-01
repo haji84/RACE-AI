@@ -1,0 +1,45 @@
+{
+  "schema": "DT_R1_BLIND_DAY_PUBLIC_CHECK_FOLLOW_UP_V1",
+  "day_jst": "2026-12-01",
+  "public_diagnostic_release": "1522944abc838a3f184f02aed71cbd8e8bef6c8f",
+  "public_result_workflow_run": "46545493882",
+  "public_result_workflow_job": "142295015789",
+  "public_result_checked_at_jst": "2026-12-01T09:28:46.862163+09:00",
+  "public_result_ref": "0c5994e6342e51f5590fe95fdcc9914ecf3c28ff",
+  "public_result_blob": "ce52091d6fe4da3c9e1c33f9918ace0b1bbf383b",
+  "public_roster_blob": "e76530cbf9c47db220c54def39aadc3d373da46c",
+  "public_forecast_registry_ref": "dc152562acc61cc6032374e08c2c943a59365aed",
+  "public_forecast_registry_sha256": "7f5686770be9366bcc4c933ef5fe5b5f6a1b52cbddc3da7e093b8da78004dab7",
+  "public_roster_registry_sha256_matches": true,
+  "public_forecast_registry_races": 83,
+  "public_result_roster_races": 82,
+  "public_roster_missing": [
+    {
+      "race_id": "202612014301",
+      "public_cutoff_available": false,
+      "verified_public_starter_input_available": false
+    }
+  ],
+  "checked_races": 5,
+  "matched_races": 0,
+  "held_races": 5,
+  "check_failures": {
+    "RACE_TITLE_NOT_CONFIRMED": 5
+  },
+  "provider_failure": null,
+  "title_format_confirmation": {
+    "provider": "Kdreams",
+    "requests": 1,
+    "http_status": 200,
+    "source_bytes_sha256": "18177aa2c95c788c37de909afe9e101107d0fd0fae2819bca6f2949e2b08ff38",
+    "dated_title_token": "2026年12月01日",
+    "venue_matches": true,
+    "race_number_matches": true,
+    "previous_date_check_matches": false,
+    "raw_page_preserved_in_public_repo": false
+  },
+  "dt_r1_original_producer": "46515175482@1",
+  "dt_r1_originals": 83,
+  "dt_r1_frozen_cipher_set_sha256": "b640417e892947e31d7f18d7fcc6442f5c0ffd05f2c0381dfbc8fff512e0fe93",
+  "dt_r1_score_started_for_this_snapshot": false
+}
