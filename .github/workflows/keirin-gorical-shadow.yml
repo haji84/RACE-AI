@@ -7,6 +7,8 @@ on:
         description: Seal matched frozen DT-R1, Codex and GORIONE predictions with new GORICAL originals
         type: boolean
         default: false
+  repository_dispatch:
+    types: [keirin-official-sp-source-ready]
   workflow_run:
     workflows: ['KEIRIN nationwide automated A and B research']
     types: [completed]
@@ -15,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: gorical-p1-first-originals
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'repository_dispatch' && github.actor_id != '41898282' && format('gorical-rejected-{0}', github.run_id) || 'gorical-p1-first-originals' }}
+  queue: max
 
 env:
   OPENBLAS_NUM_THREADS: '1'
@@ -28,6 +30,8 @@ jobs:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
+        github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
         github.event.workflow_run.head_branch == 'main' &&
@@ -53,6 +57,51 @@ jobs:
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            [ "$GITHUB_REPOSITORY" = haji84/RACE-AI ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+              [ "$GITHUB_REF_PROTECTED" = true ] && [ "$GITHUB_ACTOR_ID" = 41898282 ] &&
+              [ "$GITHUB_ACTOR" = 'github-actions[bot]' ] || exit 0
+            notice="$(jq -er --arg day "$(TZ=Asia/Tokyo date +%F)" '
+              select(.action == "keirin-official-sp-source-ready" and .repository.id == 1416489937
+                and .repository.full_name == "haji84/RACE-AI" and .sender.id == 41898282
+                and .sender.login == "github-actions[bot]" and .sender.type == "Bot")
+              | .client_payload
+              | select(type == "object" and keys == ["day","head_sha","run_attempt","run_id"]
+                and .day == $day and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+                and (.run_id | type == "number" and (tostring | test("^[1-9][0-9]{0,14}$")))
+                and (.run_attempt | type == "number" and (tostring | test("^[1-9][0-9]{0,8}$"))))
+              | [.run_id, .run_attempt, .head_sha, .day] | @tsv' "$GITHUB_EVENT_PATH")" || exit 0
+            read -r run attempt head day <<< "$notice"
+            url="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
+            if ! timeout 15s gh api "$url" | jq -e --argjson run "$run" --argjson attempt "$attempt" --arg head "$head" '
+              .id == $run and .run_attempt == $attempt and .head_sha == $head and .head_branch == "main"
+                and .repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
+                and .head_repository.id == 1416489937 and .head_repository.full_name == "haji84/RACE-AI"
+                and .path == ".github/workflows/keirin-nationwide-ab-auto.yml"
+                and (.event == "schedule" or .event == "workflow_dispatch")' >/dev/null; then
+              exit 0
+            fi
+            # The source workflow can still be publishing or settling.
+            # Bind to the two completed jobs in this API-verified attempt.
+            if timeout 15s gh api --paginate "$url/jobs?per_page=100" |
+              jq -es --argjson run "$run" --argjson attempt "$attempt" --arg head "$head" --arg day "$day" '
+              def successful: .run_id == $run and .run_attempt == $attempt and .head_sha == $head
+                and .status == "completed" and .conclusion == "success";
+              . as $pages | [.[].jobs[]] as $jobs
+              | length > 0 and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
+                and ($jobs | length) == $pages[0].total_count
+                and ([$jobs[].id] | unique | length) == ($jobs | length)
+                and ([$jobs[] | select(.name == "official-sp-capture")] as $capture
+                  | [$jobs[] | select(.name == "official-sp-independent-readback")] as $readback
+                  | ($capture | length) == 1 and ($readback | length) == 1
+                    and ($capture[0] | successful) and ($readback[0] | successful)
+                    and ($readback[0].completed_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")) == $day)' >/dev/null; then
+              printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+              printf 'GORICAL source notice verified run=%s attempt=%s day=%s\n' "$run" "$attempt" "$day"
+            fi
+            exit 0
+          fi
+          [ "$GITHUB_EVENT_NAME" = workflow_run ] || exit 0
           [[ "$UPSTREAM_RUN_ID" =~ ^[1-9][0-9]{0,16}$ ]]
           ready="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/jobs?per_page=100" \
             --jq '.jobs[] | select(.name=="official-sp-capture" and .status=="completed" and .conclusion=="success") | .id')"

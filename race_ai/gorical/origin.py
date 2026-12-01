@@ -9,13 +9,16 @@ from research.chatgpt_dt_r1.policy import digest
 
 
 WORKFLOW = '.github/workflows/keirin-gorical-shadow.yml'
+SOURCE_READY_NOTICE = 'keirin-official-sp-source-ready'
+DISPATCH_ACTOR = 'github-actions[bot]'
+DISPATCH_ACTOR_ID = 41898282
 POLICY = OriginPolicy(
     producer_workflow_path=WORKFLOW, readback_workflow_path=WORKFLOW,
     producer_job_name='freeze', readback_job_name='independent-readback',
     producer_artifact_name='gorical-shadow-frozen-{run_id}',
     readback_artifact_name='gorical-shadow-readback-{run_id}',
     producer_report_member='gorical-freeze.json', readback_report_member='gorical-readback.json',
-    allowed_events=('workflow_dispatch', 'schedule', 'workflow_run'),
+    allowed_events=('workflow_dispatch', 'schedule', 'workflow_run', 'repository_dispatch'),
     minimum_margin_seconds=15 * 60,
 )
 SCHEMA = 'GORICAL_SHADOW_GITHUB_JOB_REPORT_V1'
@@ -55,6 +58,16 @@ def _verified_rows(bundle, role):
     return {row['slot_sha256']: row for row in report['rows']}
 
 
+def _shadow_bundle(packet, role):
+    bundle = _bundle(packet, role=role, policy=POLICY)
+    if packet['run']['event'] == 'repository_dispatch':
+        actor = packet['run'].get('actor')
+        _need(isinstance(actor, dict) and actor.get('id') == DISPATCH_ACTOR_ID and
+              actor.get('login') == DISPATCH_ACTOR and actor.get('type') == 'Bot',
+              'GORICAL_ORIGIN_DISPATCH_ACTOR')
+    return bundle
+
+
 def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code_sha, archive_revision,
                          producer, readback):
     """Verify same-run independent clocks. The separate payload reader verifies AES and source binding."""
@@ -63,10 +76,11 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
           isinstance(expected_run_id, str) and re.fullmatch('[1-9][0-9]{0,16}', expected_run_id) and
           isinstance(expected_code_sha, str) and COMMIT.fullmatch(expected_code_sha),
           'GORICAL_ARCHIVED_CIPHER_OR_RUN_INVALID')
-    first = _bundle(producer, role='producer', policy=POLICY)
-    second = _bundle(readback, role='readback', policy=POLICY)
+    first = _shadow_bundle(producer, 'producer')
+    second = _shadow_bundle(readback, 'readback')
     _need(str(first['run_id']) == str(second['run_id']) == expected_run_id and
           first['commit'] == second['commit'] == expected_code_sha and
+          producer['run']['event'] == readback['run']['event'] and
           first['job_id'] != second['job_id'] and first['artifact_id'] != second['artifact_id'] and
           (not first['runner_id'] or not second['runner_id'] or first['runner_id'] != second['runner_id']) and
           first['completed_at'] <= second['started_at'], 'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED')
@@ -99,11 +113,13 @@ def retain_server_evidence(packets):
     }
     for role in ('producer', 'readback'):
         packet = packets[role]
-        bundle = _bundle(packet, role=role, policy=POLICY)
+        bundle = _shadow_bundle(packet, role)
         _verified_rows(bundle, role)
         _need(len(packet['archive_bytes']) <= 24_576, 'GORICAL_SERVER_PROOF_ARCHIVE_LIMIT')
         copied = {key: {name: packet[key][name] for name in names if name in packet[key]}
                   for key, names in fields.items()}
+        if packet['run']['event'] == 'repository_dispatch':
+            copied['run']['actor'] = {key: packet['run']['actor'][key] for key in ('id', 'login', 'type')}
         for name in ('repository', 'head_repository'):
             copied['run'][name] = {key: packet['run'][name][key] for key in ('id', 'full_name')}
         copied['artifact']['workflow_run'] = {
@@ -127,6 +143,6 @@ def restore_server_evidence(document):
         wire = retained.pop('archive_base64')
         _need(isinstance(wire, str) and len(wire) <= 32_768, 'GORICAL_SERVER_PROOF_ARCHIVE_LIMIT')
         retained['archive_bytes'] = b64decode(wire, validate=True)
-        _verified_rows(_bundle(retained, role=role, policy=POLICY), role)
+        _verified_rows(_shadow_bundle(retained, role), role)
         packets[role] = retained
     return packets

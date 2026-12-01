@@ -1,12 +1,18 @@
 from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from race_ai.gorical.origin import POLICY, evidence_report, retain_server_evidence, restore_server_evidence, verify_shadow_origin
+from scripts import keirin_gorical_shadow as cli
 from tests.test_keirin_github_origin_evidence import (
     CIPHER, HEAD, RUN_ID, archive_bytes, evidence_fixture, report_bytes,
 )
 
 WRITER = 'd' * 40
+BOT = dict(login='github-actions[bot]', id=41898282, type='Bot')
 ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
            cutoff_at='2026-11-18T01:30:00+00:00', archive_commit='b'*40)
 
@@ -54,3 +60,39 @@ class GoricalOriginTests(unittest.TestCase):
         self.assertNotIn('secret_fixture_field', repr(wire))
         restored = restore_server_evidence(wire)
         self.assertEqual(self.verify(first, second), self.verify(restored['producer'], restored['readback']))
+
+    def test_only_github_actions_bot_dispatch_receipts_can_be_retained_and_replayed(self):
+        first, second = packets()
+        for packet in (first, second):
+            packet['run'].update(event='repository_dispatch', actor=BOT.copy())
+        proof = self.verify(first, second)
+        saved = retain_server_evidence({'producer': first, 'readback': second})
+        restored = restore_server_evidence(saved)
+        self.assertEqual(self.verify(restored['producer'], restored['readback']), proof)
+        restored['readback']['run']['actor']['id'] = 1234
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_DISPATCH_ACTOR'):
+            self.verify(restored['producer'], restored['readback'])
+
+    def test_protected_dispatch_jobs_require_the_exact_bot_and_source_notice(self):
+        with TemporaryDirectory() as subdir:
+            event = Path(subdir) / 'event.json'
+            env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': POLICY.repository_full_name,
+                   'GITHUB_REPOSITORY_ID': str(POLICY.repository_id), 'GITHUB_REF': POLICY.allowed_ref,
+                   'GITHUB_REF_PROTECTED': 'true', 'GITHUB_WORKFLOW_REF':
+                       f'{POLICY.repository_full_name}/{cli.WORKFLOW}@{POLICY.allowed_ref}',
+                   'GITHUB_EVENT_NAME': 'repository_dispatch', 'GITHUB_JOB': 'freeze',
+                   'GITHUB_RUN_ID': str(RUN_ID), 'GITHUB_SHA': HEAD,
+                   'GITHUB_ACTOR': BOT['login'], 'GITHUB_ACTOR_ID': str(BOT['id']), 'GITHUB_EVENT_PATH': str(event)}
+            notice = dict(action='keirin-official-sp-source-ready', sender=BOT.copy())
+            for action, actor, wanted in ((notice['action'], BOT['login'], True),
+                                          ('keirin-official-sp-settled', BOT['login'], False),
+                                          (notice['action'], 'untrusted', False)):
+                with self.subTest(action=action, actor=actor):
+                    event.write_text(json.dumps(dict(notice, action=action)))
+                    with (patch.dict('os.environ', dict(env, GITHUB_ACTOR=actor), clear=True),
+                          patch.object(cli, '_cmd', return_value=(0, HEAD))):
+                        if wanted:
+                            self.assertEqual(cli._trusted(Path('.'), 'freeze'), (str(RUN_ID), HEAD))
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'GORICAL_UNTRUSTED_DISPATCH'):
+                                cli._trusted(Path('.'), 'freeze')

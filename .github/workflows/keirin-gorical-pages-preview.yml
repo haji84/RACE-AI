@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: gorical-protected-pages-preview
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   signal:
@@ -30,7 +30,8 @@ jobs:
         github.event.workflow_run.path == '.github/workflows/keirin-gorical-shadow.yml' &&
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.id == 1416489937 &&
-        (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run')))
+        (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run' ||
+         (github.event.workflow_run.event == 'repository_dispatch' && github.event.workflow_run.actor.id == 41898282))))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:

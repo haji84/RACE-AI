@@ -1,0 +1,192 @@
+"""Source-free checks for protected GORICAL source notices."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+from textwrap import dedent
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1] / '.github/workflows'
+SOURCE = '.github/workflows/keirin-nationwide-ab-auto.yml'
+NOTICE = 'keirin-official-sp-source-ready'
+REPO = 'haji84/RACE-AI'
+REPO_ID = 1416489937
+BOT = 'github-actions[bot]'
+BOT_ID = 41898282
+RUN = 46757068161
+ATTEMPT = 2
+HEAD = 'a' * 40
+DAY = '2026-12-02'
+BASE = f'repos/{REPO}/actions/runs/{RUN}'
+PAYLOAD = dict(run_id=RUN, run_attempt=ATTEMPT, head_sha=HEAD, day=DAY)
+
+
+def event(**changes):
+    return dict(dict(action=NOTICE, repository={'id': REPO_ID, 'full_name': REPO},
+                     sender=dict(id=BOT_ID, login=BOT, type='Bot'), client_payload=PAYLOAD), **changes)
+
+
+def attempt(**changes):
+    repo = dict(id=REPO_ID, full_name=REPO)
+    return dict(dict(id=RUN, run_attempt=ATTEMPT, head_sha=HEAD, head_branch='main', event='workflow_dispatch',
+                     repository=repo, head_repository=repo, path=SOURCE, status='in_progress'), **changes)
+
+
+def job(name, **changes):
+    base = dict(id=1 if name == 'official-sp-capture' else 2, run_id=RUN, run_attempt=ATTEMPT,
+                head_sha=HEAD, name=name, status='completed', conclusion='success',
+                completed_at='2026-12-01T22:20:23Z')
+    return dict(base, **changes)
+
+
+def jobs(**changes):
+    return [job('official-sp-capture'), job('official-sp-independent-readback', **changes)]
+
+
+def step(workflow, name):
+    text = (ROOT / workflow).read_text().split('- name: ' + name + '\n', 1)[1]
+    return dedent(re.search(r'^        run: \|\n((?:          .*\n)+)', text, re.M).group(1))
+
+
+class GoricalSourceNoticeTests(unittest.TestCase):
+    def test_new_notices_share_a_queue_and_preserve_queued_manual_runs(self):
+        for name in ('keirin-gorical-shadow.yml', 'keirin-gorical-pages-preview.yml'):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / name).read_text()
+                rule = re.search(r'^concurrency:\n((?:  [^\n]+\n)+)', workflow, re.M)[1]
+                self.assertIn('queue: max', rule)
+                self.assertNotIn('cancel-in-progress: true', rule)
+        self.assertIn('gorical-p1-first-originals', (ROOT / 'keirin-gorical-shadow.yml').read_text())
+
+    def execute(self, script, *, notice=None, meta=None, inventory=None, **changes):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            event_file, output, calls = (folder / name for name in ('event', 'output', 'calls'))
+            event_file.write_text(json.dumps(event() if notice is None else notice))
+            output.touch()
+            calls.touch()
+            fake_gh = folder / 'gh'
+            fake_gh.write_text(dedent("""\
+                #!/usr/bin/env python3
+                import json, os, sys
+                with open(os.environ['CALLS'], 'a') as out:
+                    print(json.dumps([sys.argv[1:], json.load(sys.stdin) if '--input' in sys.argv else None]), file=out)
+                if os.environ.get('API_FAIL'):
+                    sys.exit(1)
+                if '--method' in sys.argv:
+                    sys.exit(0)
+                if '--jq' in sys.argv:
+                    print('1')
+                elif '/jobs?' in sys.argv[-1]:
+                    print(os.environ['INVENTORY'])
+                else:
+                    print(os.environ['META'])
+                """))
+            fake_gh.chmod(0o700)
+            fake_date = folder / 'date'
+            fake_date.write_text(f"#!/bin/sh\necho '{DAY}'\n")
+            fake_date.chmod(0o700)
+            job_inventory = jobs() if inventory is None else inventory
+            if isinstance(job_inventory, list):
+                job_inventory = {'jobs': job_inventory, 'total_count': len(job_inventory)}
+            env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
+                       GITHUB_REPOSITORY=REPO, GITHUB_REF='refs/heads/main', GITHUB_REF_PROTECTED='true',
+                       GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID), GITHUB_EVENT_NAME='repository_dispatch',
+                       GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output), CALLS=str(calls),
+                       GITHUB_RUN_ID=str(RUN), GITHUB_RUN_ATTEMPT=str(ATTEMPT), GITHUB_SHA=HEAD,
+                       CAPTURED_DAY=DAY, UPSTREAM_RUN_ID=str(RUN),
+                       META=json.dumps(attempt() if meta is None else meta),
+                       INVENTORY=json.dumps(job_inventory))
+            env.update(changes)
+            completed = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, timeout=10)
+            return completed, output.read_text(), [json.loads(line) for line in calls.read_text().splitlines()]
+
+    def receiver(self, **changes):
+        return self.execute(step('keirin-gorical-shadow.yml',
+                                 'Confirm the triggering official capture job completed successfully'), **changes)
+
+    def test_exact_attempt_accepts_live_upstream_successful_readback(self):
+        completed, out, calls = self.receiver()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, 'ready=true\n')
+        self.assertEqual(completed.stdout, f'GORICAL source notice verified run={RUN} attempt={ATTEMPT} day={DAY}\n')
+        self.assertEqual([call[0][-1] for call in calls],
+                         [f'{BASE}/attempts/{ATTEMPT}', f'{BASE}/attempts/{ATTEMPT}/jobs?per_page=100'])
+
+    def test_forged_signal_never_queries_github(self):
+        for notice in (event(action='other'), event(sender={'id': BOT_ID, 'login': BOT, 'type': 'User'}),
+                       event(repository={'id': REPO_ID, 'full_name': 'other/repo'}),
+                       event(client_payload=dict(PAYLOAD, run_id=str(RUN))),
+                       event(client_payload=dict(PAYLOAD, day='2026-12-01')),
+                       event(client_payload=dict(PAYLOAD, extra=True))):
+            with self.subTest(notice=notice):
+                completed, out, calls = self.receiver(notice=notice)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertFalse(calls)
+
+    def test_wrong_repository_head_attempt_or_readback_is_held(self):
+        for meta in (attempt(path='.github/workflows/other.yml'), attempt(run_attempt=1),
+                     attempt(head_branch='topic'), attempt(repository={'id': 0}),
+                     attempt(head_repository={'id': 0}), attempt(event='pull_request'), attempt(head_sha='b' * 40)):
+            with self.subTest(meta=meta):
+                completed, out, calls = self.receiver(meta=meta)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertEqual(len(calls), 1)
+        for inventory in (jobs(run_attempt=1), jobs(head_sha='b' * 40), jobs(status='in_progress'),
+                          jobs(conclusion='failure'), jobs(conclusion='skipped'),
+                          jobs(completed_at='2026-11-30T22:20:23Z'), jobs(id=1),
+                          dict(total_count=3, jobs=jobs()), [job('official-sp-capture')]):
+            with self.subTest(inventory=inventory):
+                completed, out, calls = self.receiver(inventory=inventory)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertEqual(len(calls), 2)
+
+    def test_workflow_gates_dispatch_and_send_is_bounded_nonblocking(self):
+        downstream = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        self.assertIn('types: [' + NOTICE + ']', downstream)
+        for guard in ("github.ref_protected", "github.actor_id == '41898282'", "github.actor == 'github-actions[bot]'"):
+            self.assertIn(guard, downstream.split('    permissions:', 1)[0])
+        upstream = (ROOT / 'keirin-nationwide-ab-auto.yml').read_text()
+        publisher = upstream.split('  official-sp-publish:\n', 1)[1].split('  official-sp-settle:', 1)[0]
+        start = publisher.split('    steps:\n', 1)[1].split('      - uses:', 1)[0]
+        for guard in ("github.ref_protected", "needs.official-sp-capture.outputs.archived == 'true'",
+                      "needs.official-sp-independent-readback.result == 'success'", 'continue-on-error: true',
+                      'timeout 15s', 'GH_TOKEN: ${{ github.token }}'):
+            self.assertIn(guard, start)
+        self.assertNotIn('secrets.', start)
+        self.assertEqual(publisher.count('contents: write'), 1)
+
+    def test_sender_sends_only_bound_run_attempt_sha_and_day(self):
+        code = step('keirin-nationwide-ab-auto.yml', 'Notify GORICAL of independently verified sources')
+        completed, out, calls = self.execute(code)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(out)
+        self.assertEqual(completed.stdout, f'GORICAL source notice sent run={RUN} attempt={ATTEMPT} day={DAY}\n')
+        self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
+                                  '--input', '-'], {'event_type': NOTICE, 'client_payload': PAYLOAD}]])
+
+    def test_failed_signal_api_does_not_enable_freeze(self):
+        completed, out, calls = self.receiver(API_FAIL='1')
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(out)
+        self.assertEqual(len(calls), 1)
+        code = step('keirin-nationwide-ab-auto.yml', 'Notify GORICAL of independently verified sources')
+        completed, out, calls = self.execute(code, API_FAIL='1')
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertFalse(completed.stdout)
+        self.assertFalse(out)
+        self.assertEqual(len(calls), 1)
+
+    def test_legacy_manual_and_workflow_run_still_open(self):
+        for name, count in (('workflow_dispatch', 0), ('workflow_run', 1)):
+            with self.subTest(name=name):
+                completed, out, calls = self.receiver(GITHUB_EVENT_NAME=name)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(out, 'ready=true\n')
+                self.assertEqual(len(calls), count)
