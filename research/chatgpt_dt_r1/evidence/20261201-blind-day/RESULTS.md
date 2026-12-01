@@ -137,3 +137,7 @@ main `c84ff43e` の公式取得 `46558458660` は、公式台帳59件のうち�
 公式事前資料の追加3枠をDT-R1で計算し、当日着順を読まずにすべて公式締切15分前までに暗号保存した。予想入力の過去走は延べ1レース分。既存の公式締切前原本7件も維持した。追加の3枠は、別ランナーの時刻確認を待っている。最早の公式締切12:41 JST、時刻確認の期限12:26 JST。 [生成](https://github.com/haji84/RACE-AI/actions/runs/46560721763) · [生成集計](dt-r1-future-shadow-1136.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46562399685)
 
 DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠と締切まで一致した。生成時の公式A/Bコード、main、Draft #327で保存仕様は同じ。公式A/Bの原本が保存する三連単順位とBの未校正展開重みだけでは、同条件で比較する完全な三連単・二車単のA/B各50%分布は再現できず、正式3モデルの共通枠は0件。先に両モデルの公式着順を照合できる実行を進める。 [索引との照合](official-ab-native-parity-1139.json) · [公式生成器](https://github.com/haji84/RACE-AI/blob/60bd867394aab3e332e97327ee67bc16f96816ae/race_ai/keirin_nationwide_auto_generator.py#L332-L356)
+
+### 最初の公式確定結果と2モデル採点
+
+11:38 JST、#589を統合した版の公式観測 46561643704 が、公式締切11:02の両モデル共通枠で初めて公式確定結果を保存した。保存索引で暗号文と証拠のSHA、取得日時、改訂1件、100円あたり払戻確認済みを読み戻した。同じ公式締切前のDT-R1とCodex原本を対象とする保護採点 46562908015 を始めた。 [結果保存](https://github.com/haji84/RACE-AI/commit/4b3d3610d11acce9b6a41b16aaf0bddd6342aef7) · [確認記録](first-common-official-result-1138.json) · [2モデルの採点](https://github.com/haji84/RACE-AI/actions/runs/46562908015)
