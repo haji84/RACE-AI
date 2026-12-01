@@ -1,6 +1,7 @@
 """Run GORICAL research and emit only aggregate evidence."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,9 @@ def _parser():
     fit.add_argument('--day', required=True)
     fit.add_argument('--last-day', help='Last evaluation day for a shorter diagnostic study.')
     fit.add_argument('--index-commit', required=True)
+    rolling = commands.add_parser('pace-fit-rolling', help='Fit the latest closed rolling official study window.')
+    rolling.add_argument('--repo', type=Path, required=True)
+    rolling.add_argument('--index-commit', help='Use the selected dates with this existing official archive snapshot.')
     evaluate = commands.add_parser('pace-evaluate', help='Evaluate the frozen candidate on an enrolled day.')
     evaluate.add_argument('--repo', type=Path, required=True)
     evaluate.add_argument('--day', required=True)
@@ -73,6 +77,13 @@ def _pace_report(args):
         plan = study.study_plan(args.day, args.index_commit, head, last_day=args.last_day)
         fetch_partial_head(args.repo, with_ancestry=True)
         return study.run_fit(args.repo, plan, private)
+    if args.command == 'pace-fit-rolling':
+        now = datetime.now(timezone.utc)
+        current = fetch_partial_head(args.repo, with_ancestry=True)
+        preflight = study.rolling_study_plan(args.repo, args.index_commit or current, head, now=now)
+        profile = (study.run_fit(args.repo, preflight['plan'], private)
+                   if preflight['state'] == 'READY_FOR_AUTHENTICATED_FIT' else None)
+        return dict(preflight=preflight, profile=profile)
     profile = json.loads(args.profile.read_bytes())
     fetch_partial_head(args.repo, with_ancestry=True)
     return study.run_evaluation(args.repo, profile, args.day, private, code_sha=head)

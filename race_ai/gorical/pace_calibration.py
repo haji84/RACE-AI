@@ -49,6 +49,43 @@ def _seal(record):
     return dict(payload, evidence_sha256=digest(payload))
 
 
+def _selected_ids(store, limit):
+    return sorted(store.index['originals'], key=lambda race_id: (seed_for(race_id), race_id))[:limit]
+
+
+def rolling_study_plan(repo, index_commit, code_sha, *, now):
+    """Select the already elapsed JST window and bound possible matched coverage."""
+    from race_ai import keirin_official_nationwide_records as records
+
+    today = clock(now.isoformat()).astimezone(JST).date()
+    first = (today - timedelta(days=_EVALUATION_DAY_COUNT + 1)).isoformat()
+    plan = study_plan(first, index_commit, code_sha, now=now)
+    by_day = {}
+    for day in (first, *plan['evaluation_days']):
+        fit = day == first
+        limit = plan['fit_limit'] if fit else plan['evaluation_limit']
+        boundary = clock(plan['fit_results_before'] if fit else plan['evaluation_results_before'])
+        store = records.RecordStore(repo, day, index_commit=index_commit)
+        if store.head != index_commit:
+            raise ValueError('GORICAL_PACE_INDEX_BINDING_CHANGED')
+        by_day[day] = 0
+        for race_id in _selected_ids(store, limit):
+            cutoff = clock(store.index['originals'][race_id]['cutoff_at'])
+            by_day[day] += any(cutoff < clock(version['observed_at']) < boundary
+                              for version in store.index['results'].get(race_id, ()))
+    possible = [by_day[day] for day in plan['evaluation_days']]
+    possible_days = sum(value > 0 for value in possible)
+    if by_day[first] < FIT_MIN_RACES:
+        state = 'HELD_INDEXED_TRAINING_COVERAGE'
+    elif possible_days < _EVALUATION_DAY_COUNT or sum(possible) < EVALUATION_MIN_RACES:
+        state = 'HELD_INDEXED_EVALUATION_COVERAGE'
+    else:
+        state = 'READY_FOR_AUTHENTICATED_FIT'
+    return _seal(dict(schema='GORICAL_OFFICIAL_PACE_ROLLING_PREFLIGHT_V1', plan=plan, state=state,
+                      training_races_upper_bound=by_day[first], evaluation_races_upper_bound=sum(possible),
+                      indexed_evaluation_days=possible_days, indexed_races_upper_bound_by_day=by_day))
+
+
 def _check_record(record, schema):
     if record['schema'] != schema or _seal(record) != record:
         raise ValueError('GORICAL_PACE_EVIDENCE_CHANGED')
@@ -252,7 +289,7 @@ def _day_samples(repo, plan, day, private_pem, *, profile=None):
     store = records.RecordStore(repo, day, index_commit=plan['archive_commit'], reuse_owner_key=True)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
-    selected = sorted(store.index['originals'], key=lambda race_id: (seed_for(race_id), race_id))[:limit]
+    selected = _selected_ids(store, limit)
     records.prefetch_original_sources(store, selected)
     coverage = Counter(attempted=len(selected))
     config = SimulationConfig(trials=plan['trials'], max_trials=plan['trials'])

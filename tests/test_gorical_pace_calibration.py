@@ -19,6 +19,44 @@ class PaceStudyTests(unittest.TestCase):
             pace.study_plan('2026-11-26', 'a' * 40, 'b' * 40,
                             now=datetime(2026, 11, 30, tzinfo=timezone.utc))
 
+    def test_rolling_plan_selects_latest_closed_jst_dates(self):
+        from race_ai import keirin_official_nationwide_records as records
+
+        def source(day, count, *, late=False):
+            rid = day.replace('-', '')
+            return SimpleNamespace(head='a' * 40, index={
+                'originals': {f'{rid}{i:04}': {'cutoff_at': f'{day}T12:00:00+09:00'} for i in range(count)},
+                'results': {f'{rid}{i:04}': [{'observed_at': '2026-12-05T23:59:59+09:00' if late
+                                            else f'{day}T13:00:00+09:00'}] for i in range(count)},
+            })
+
+        at = datetime.fromisoformat('2026-12-01T15:00:00+00:00')
+        calls = []
+
+        def load(_, day, *, index_commit):
+            self.assertEqual(index_commit, 'a' * 40)
+            calls.append(day)
+            return source(day, 40)
+
+        with patch.object(records, 'RecordStore', side_effect=load):
+            outcome = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
+        self.assertEqual(calls, ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'])
+        self.assertEqual(outcome['state'], 'READY_FOR_AUTHENTICATED_FIT')
+        self.assertEqual(outcome['plan']['evaluation_results_before'], '2026-12-02T00:00:00+09:00')
+        self.assertEqual(outcome['training_races_upper_bound'], 24)
+        self.assertEqual(outcome['evaluation_races_upper_bound'], 144)
+        with patch.object(records, 'RecordStore', side_effect=lambda _, day, **_kw:
+                          source(day, 40, late=day == '2026-12-01')):
+            held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
+        self.assertEqual(held['state'], 'HELD_INDEXED_EVALUATION_COVERAGE')
+        self.assertEqual(held['evaluation_races_upper_bound'], 108)
+        self.assertEqual(held['indexed_evaluation_days'], 3)
+
+        with patch.object(records, 'RecordStore', side_effect=lambda _, day, **_kw:
+                          source(day, 7 if day == '2026-11-27' else 40)):
+            held = pace.rolling_study_plan('.', 'a' * 40, 'b' * 40, now=at)
+        self.assertEqual(held['state'], 'HELD_INDEXED_TRAINING_COVERAGE')
+
     def test_scale_is_fit_from_earlier_data_with_hold_and_bounds(self):
         enough = dict(paired_races=10, measured_starts=70, simulated_seconds=840,
                       official_seconds=868)
