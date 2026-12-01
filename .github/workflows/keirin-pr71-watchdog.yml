@@ -9,24 +9,33 @@ on:
     # Single writer + recent/active producer guard prevent repeated source work.
     - cron: '1-56/5 * * * *'
   workflow_run:
-    workflows: ['KEIRIN hourly personal research canary']
+    workflows: ['KEIRIN hourly personal research canary', 'KEIRIN result updates']
+    branches: [main]
     types: [completed]
   push:
     branches: [main]
     paths:
       - '.github/workflows/keirin-pr71-watchdog.yml'
+      - 'scripts/keirin_dt_r1_actions_followup.py'
   pull_request:
     paths:
       - '.github/workflows/keirin-pr71-watchdog.yml'
+      - '.github/workflows/keirin-result-live.yml'
       - 'scripts/keirin_pr71_watchdog.py'
+      - 'scripts/keirin_dt_r1_actions_followup.py'
       - 'tests/test_keirin_pr71_watchdog.py'
+      - 'tests/test_keirin_dt_r1_actions_followup.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: keirin-pr71-monitored-watchdog-main
+  group: >-
+    ${{ github.event_name == 'pull_request' &&
+        format('keirin-pr71-monitored-watchdog-pr-{0}', github.event.pull_request.number) ||
+        'keirin-pr71-monitored-watchdog-main' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   watchdog-tests:
@@ -40,27 +49,40 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify narrow fallback metadata logic and security boundary
-        run: python -m unittest discover -s tests -p 'test_keirin_pr71_watchdog.py' -v
+        run: >-
+          python -m unittest -v tests.test_keirin_pr71_watchdog
+          tests.test_keirin_dt_r1_actions_followup
 
   trusted-fallback:
     if: >-
-      !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
-        vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
-        vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
-        vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
-      github.repository == 'haji84/RACE-AI' &&
+      github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' &&
       (
-        (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+        github.event_name == 'schedule' ||
         (github.event_name == 'workflow_run' &&
-         github.ref == 'refs/heads/main' &&
-         github.event.workflow_run.event == 'schedule' &&
          github.event.workflow_run.conclusion == 'success' &&
          github.event.workflow_run.head_branch == 'main' &&
-         github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI') ||
-        (github.event_name == 'push' &&
-         github.ref == 'refs/heads/main' &&
-         startsWith(github.event.head_commit.message,
-           'feat(keirin): continuous PR71 monitored fallback'))
+         github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
+         github.event.workflow_run.name == 'KEIRIN result updates' &&
+         github.event.workflow_run.event == 'workflow_dispatch' &&
+         startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')) ||
+        (
+          !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
+            vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
+            vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
+            vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
+          (
+            (github.event_name == 'workflow_run' &&
+             github.event.workflow_run.name == 'KEIRIN hourly personal research canary' &&
+             github.event.workflow_run.event == 'schedule' &&
+             github.event.workflow_run.conclusion == 'success' &&
+             github.event.workflow_run.head_branch == 'main' &&
+             github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI') ||
+            (github.event_name == 'push' &&
+             startsWith(github.event.head_commit.message,
+               'feat(keirin): continuous PR71 monitored fallback'))
+          )
+        )
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -73,6 +95,13 @@ jobs:
           persist-credentials: false
       - name: Verify current protected main and original PR71 producer active
         id: main-preflight
+        if: >-
+          !(vars.RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED == 'true' &&
+            vars.RACE_AI_AB_PUBLIC_CAPTURE_ENABLED == 'true' &&
+            vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
+            vars.RACE_AI_AB_SOURCE_S3_PREFIX == '') &&
+          (github.event_name != 'workflow_run' ||
+           github.event.workflow_run.name == 'KEIRIN hourly personal research canary')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,3 +179,13 @@ jobs:
             exit 2
           fi
           echo 'A dispatch acknowledgement is not a live forecast or schedule-success proof.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Advance verified DT-R1 forecast stages
+        if: >-
+          (github.event_name == 'schedule' ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.name == 'KEIRIN result updates')) && !cancelled()
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.keirin_dt_r1_actions_followup

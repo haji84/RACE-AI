@@ -161,7 +161,7 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         text = self.workflow
         self.assertIn("1-56/5 * * * *", text)
         self.assertNotIn("25,55 * * * *", text)
-        self.assertIn("group: keirin-pr71-monitored-watchdog-main", text)
+        self.assertIn("keirin-pr71-monitored-watchdog-main", text)
         self.assertIn("workflow_run:", text)
         self.assertIn("KEIRIN hourly personal research canary", text)
         for check in (
@@ -178,7 +178,7 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         text = self.workflow
         self.assertIn("1-56/5 * * * *", text)
         self.assertIn("cancel-in-progress: false", text)
-        self.assertIn("group: keirin-pr71-monitored-watchdog-main", text)
+        self.assertIn("keirin-pr71-monitored-watchdog-main", text)
         self.assertIn("HOLD_ACTIVE_TRUSTED_PRODUCER", text)
         self.assertIn("SKIP_RECENT_TRUSTED_PRODUCER", text)
         self.assertIn("DISPATCH_MISSING_TRUSTED_PRODUCER", text)
@@ -195,12 +195,29 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertEqual(
             self.privileged.count("actions/workflows/keirin-pr71-owner-autonomous.yml/dispatches"),
             1)
-        self.assertIn("group: keirin-pr71-monitored-watchdog-main", self.workflow)
+        self.assertIn("keirin-pr71-monitored-watchdog-main", self.workflow)
         self.assertIn("cancel-in-progress: false", self.workflow)
         self.assertIn("DISPATCH_MISSING_TRUSTED_PRODUCER", self.privileged)
         self.assertIn("HOLD_PR71_WORKFLOW_NOT_ACTIVE", self.privileged)
         self.assertIn("HOLD_MAIN_MOVED_NO_PRODUCER_DISPATCH", self.privileged)
         self.assertEqual(self.privileged.count("if: steps.main-preflight.outputs.eligible == 'true'"), 2)
+
+    def test_dt_r1_handoff_reuses_the_main_only_watchdog_dispatch_role(self):
+        self.assertIn("'KEIRIN result updates'", self.workflow.split('permissions:', 1)[0])
+        self.assertIn('branches: [main]', self.workflow.split('  push:', 1)[0])
+        self.assertIn("github.event.workflow_run.name == 'KEIRIN result updates'", self.privileged)
+        self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", self.privileged)
+        self.assertIn("startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')", self.privileged)
+        self.assertEqual(self.workflow.count('actions: write'), 1)
+        self.assertNotIn('python -m scripts.keirin_dt_r1_actions_followup', self.public_job)
+        self.assertIn('python -m scripts.keirin_dt_r1_actions_followup', self.privileged)
+
+    def test_pending_trusted_work_is_preserved_and_pr71_runs_first(self):
+        concurrency = self.workflow.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn("queue: max", concurrency)
+        self.assertIn("keirin-pr71-monitored-watchdog-pr-{0}", concurrency)
+        self.assertLess(self.privileged.index("Dispatch pre-existing production workflow"),
+                        self.privileged.index("Advance verified DT-R1 forecast stages"))
 
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)

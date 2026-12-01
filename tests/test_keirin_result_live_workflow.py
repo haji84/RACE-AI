@@ -14,6 +14,26 @@ class LiveWorkflowTests(unittest.TestCase):
 
     def job(self): return self.text().split('  observe-results:\n',1)[1].split('  publish-rider-dossiers:\n',1)[0]
 
+    def test_sealed_stage_titles_identify_only_existing_producer_reader_and_retention_modes(self):
+        title = ' '.join(self.text().split('run-name: >-', 1)[1].split('\non:', 1)[0].split())
+        expression = title[3:-2].strip().replace('&&', ' and ').replace('||', ' or ')
+        modes = ('dt-r1-shadow', 'codex-shadow', 'dt-r1-order-shadow', 'dt-r1-order-half-lap-shadow',
+                 'dt-r1-readback', 'codex-readback', 'dt-r1-order-readback',
+                 'dt-r1-retain', 'codex-retain', 'dt-r1-order-retain')
+        cases = [('workflow_dispatch', mode, f'KEIRIN sealed {mode} 123 456') for mode in modes]
+        cases += [('workflow_dispatch', 'codex-primary-settle', 'KEIRIN result updates'),
+                  ('workflow_dispatch', 'gorione-readback', 'KEIRIN GORIONE gorione-readback 2026-12-01'),
+                  ('schedule', 'dt-r1-readback', 'KEIRIN result updates')]
+        for event, mode, expected in cases:
+            with self.subTest(event=event, mode=mode):
+                values = dict(github=NS(event_name=event, workflow='KEIRIN result updates'),
+                              inputs=NS(mode=mode, dt_r1_producer_run='123', dt_r1_readback_run='456',
+                                        dossier_day='2026-12-01'),
+                              startsWith=lambda value, key: value.startswith(key), fromJSON=json.loads,
+                              contains=lambda items, value: value in items,
+                              format=lambda template, *args: template.format(*args))
+                self.assertEqual(eval(expression, {'__builtins__': {}}, values), expected)
+
     def test_long_running_dt_r1_tools_have_bounded_manual_time(self):
         expression = self.job().split('    timeout-minutes: ', 1)[1].splitlines()[0]
         self.assertTrue(expression.startswith('${{ ') and expression.endswith(' }}'))
@@ -52,6 +72,10 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('--interval-seconds 60', block)
         self.assertIn('--duration-seconds 540', block)
         self.assertIn('--max-ticks 10', block)
+
+    def test_existing_result_lanes_preserve_pending_runs(self):
+        block = self.text().split('\nconcurrency:\n', 1)[1].split('\njobs:', 1)[0]
+        self.assertIn('queue: max', block)
 
     def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
         group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
