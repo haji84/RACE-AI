@@ -24,6 +24,7 @@ NUMERIC_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OPENBLAS_DEFAULT_NUM_
 MAX_DIAGNOSTIC_CASES = 3
 MAX_RECOVERY_CASES = 6
 FIXED_HASWELL_AVX2_MAX_CASES = 23
+FIXED_HASWELL_AVX2_CONTROL_MAX_CASES = 13
 RECOVERY_SECONDS = 40
 RECOVERY_ATTEMPT_SECONDS = 5
 RECOVERY_ROLES = ('forecast', 'no_history_control')
@@ -183,7 +184,10 @@ def _recovery_worker():
 class ExactReplayRecovery:
     """Try alternate inference settings while retaining the caller's exact admission check."""
 
-    def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False, case_limit=None):
+    def __init__(self, repo, *, report_profiles=False, confirm_haswell_avx2=False, case_limit=None,
+                 confirmed_role='forecast'):
+        if confirmed_role not in RECOVERY_ROLES or (not confirm_haswell_avx2 and confirmed_role != 'forecast'):
+            raise ValueError('INVALID_CONFIRMED_RECOVERY_ROLE')
         if case_limit is not None and (confirm_haswell_avx2 or type(case_limit) is not int
                                         or not 1 <= case_limit <= FIXED_HASWELL_AVX2_MAX_CASES):
             raise ValueError('INVALID_RECOVERY_CASE_LIMIT')
@@ -197,10 +201,12 @@ class ExactReplayRecovery:
             profiles[HASWELL_AVX2_PROFILE] = dict(profiles['openblas_haswell'], **profiles['numpy_without_avx512'])
         self.profiles = {}
         self.required_runtime = None
+        self.confirmed_role = confirmed_role if confirm_haswell_avx2 else None
         self.case_limit = MAX_RECOVERY_CASES if case_limit is None else case_limit
         if confirm_haswell_avx2:
             self.required_runtime = _runtime_key(HASWELL_AVX2_RUNTIME)
-            self.case_limit = FIXED_HASWELL_AVX2_MAX_CASES
+            self.case_limit = (FIXED_HASWELL_AVX2_CONTROL_MAX_CASES if confirmed_role == 'no_history_control'
+                               else FIXED_HASWELL_AVX2_MAX_CASES)
             overrides = profiles.get(HASWELL_AVX2_PROFILE)
             if overrides is not None:
                 self.profiles[HASWELL_AVX2_PROFILE] = dict(overrides, OMP_NUM_THREADS='4',
@@ -230,7 +236,8 @@ class ExactReplayRecovery:
         self.skip_reasons = Counter()
 
     def recover(self, model, row, *, role, prediction_started_at, prediction_at, matches):
-        if role not in RECOVERY_ROLES or not callable(matches) or (self.required_runtime and role != 'forecast'):
+        if (role not in RECOVERY_ROLES or not callable(matches)
+                or (self.confirmed_role is not None and role != self.confirmed_role)):
             raise ValueError('INVALID_RECOVERY_REQUEST')
         if self.cases >= self.case_limit or self.remaining_seconds <= 0 or not self.profiles:
             self.counts['skipped'] += 1
