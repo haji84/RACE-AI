@@ -255,3 +255,15 @@ DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠�
 13:49、同じ朝の83原本を読み戻し、公開結果の一致26件を採点した。三連単1点4/26、4点10/26、二車単1点6/26。可変の三連単は9/26（採点済み26枠の買い目106点）。照合待ちは57件で、うち1件は払戻待ち。 [公開採点](https://github.com/haji84/RACE-AI/actions/runs/46577945143) · [固定集計](dt-r1-note-score-1349.json)
 
 Codexの確率再現はPR #590で、時刻・資料・特徴を検証した後に元の木出力から別の演算設定で再試行する。保存原本の全体ハッシュが一致した枠だけを採点する。ローカル対象80試験中79件成功。対象CPUの実試験と、保護ランナーの公式原本での再現を続ける。 [PR #590](https://github.com/haji84/RACE-AI/pull/590) · [実装コミット](https://github.com/haji84/RACE-AI/commit/be96f1ef306faa504f896cc4d5bab5543c123179)
+
+13:52、新しく公式資料が揃った夜間5枠の凍結DT-R1予想を、全件締切15分前までに暗号保存した。当日着順の読取りは0件。時刻・マニフェストを別ランナー46579119668で確認する。 [追加5件の生成](https://github.com/haji84/RACE-AI/actions/runs/46577225833) · [保存集計](dt-r1-late-forecast-1352.json) · [追加5件の読戻し](https://github.com/haji84/RACE-AI/actions/runs/46579119668)
+
+13:55、先行する夜間6枠のCodex独自予想を別ランナーで全件読戻した。6件の暗号文・モデルSHA・時刻・元の資料索引を照合し、独立サーバー時刻を検証する長期保全に進めた。 [読戻し実行](https://github.com/haji84/RACE-AI/actions/runs/46577965619) · [固定集計](codex-night-readback-1355.json)
+
+13:58、追加5件のDT-R1原本すべてを別ランナーで読戻した。長期保全46579942769を、mainの統合検査に続けて予約した。 [独立読戻し](dt-r1-late-readback-1358.json) · [追加5件の長期保全](https://github.com/haji84/RACE-AI/actions/runs/46579942769)
+
+13:58、Codexの厳密な再現処理を、独立レビューと既存の保護チェックを経てmain `5daef813f8785bbe27347f581fea658bfe656275` に統合した。認証済み締切と枠から再試行順を固定し、保存された結果の有無に依存しない。修正版のLinux試験では、実測したAVX512からAVX2への切替で、架空原本との全体ハッシュの完全一致を確認した。レビュー済みコードのツリーをmainと照合し、その版を使う公式原本の採点46579661311を開始した。 [PR #590](https://github.com/haji84/RACE-AI/pull/590) · [Linux試験](https://github.com/haji84/RACE-AI/actions/runs/46579176768/job/142409121350) · [実原本採点](https://github.com/haji84/RACE-AI/actions/runs/46579661311)
+
+14:00、朝の83原本は公開一致28件を採点。三連単1点4/28、4点11/28、二車単1点7/28。可変の三連単は10/28（採点済み28枠の買い目116点）。未照合55件で、公開の出走表未確認は0件。 [公開採点](https://github.com/haji84/RACE-AI/actions/runs/46579512429) · [固定集計](dt-r1-note-score-1400.json)
+
+14:01、先行するCodex夜間6枠を長期保全し、暗号アーカイブの初回枠を読み戻した。DT-R1とCodexの初回枠が同じ35件であることを確認した。 [長期保全](https://github.com/haji84/RACE-AI/actions/runs/46579368129) · [固定集計](codex-night-retention-1401.json) · [暗号アーカイブ](https://github.com/haji84/RACE-AI/commit/ab42e4ff22b70f5c58b00f5cf21df4decfb32cbd)
