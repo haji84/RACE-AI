@@ -16,13 +16,15 @@ on:
     branches: [main]
     types: [completed]
   repository_dispatch:
-    types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished]
+    types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished,
+            keirin-official-sp-settled, keirin-dt-r1-registered-result-finished]
   push:
     branches: [main]
     paths:
       - '.github/workflows/keirin-pr71-watchdog.yml'
       - 'scripts/keirin_dt_r1_actions_followup.py'
       - 'scripts/keirin_dt_r1_actions_enrollment.py'
+      - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorione_watch.py'
   pull_request:
@@ -32,12 +34,14 @@ on:
       - 'scripts/keirin_pr71_watchdog.py'
       - 'scripts/keirin_dt_r1_actions_followup.py'
       - 'scripts/keirin_dt_r1_actions_enrollment.py'
+      - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorione_watch.py'
       - 'tests/test_keirin_pr71_watchdog.py'
       - 'tests/test_keirin_dt_r1_actions_followup.py'
       - 'tests/test_keirin_dt_r1_actions_enrollment.py'
       - 'tests/test_keirin_official_sp_watchdog.py'
+      - 'tests/test_keirin_dt_r1_registered_results.py'
 
 permissions:
   contents: read
@@ -66,6 +70,7 @@ jobs:
           python -m unittest -v tests.test_keirin_pr71_watchdog
           tests.test_keirin_dt_r1_actions_followup
           tests.test_keirin_dt_r1_actions_enrollment
+          tests.test_keirin_dt_r1_registered_results
           tests.test_keirin_official_sp_watchdog
 
   official-sp-hosted-shadow:
@@ -103,12 +108,17 @@ jobs:
       (
         github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
         (github.event_name == 'workflow_run' &&
-         github.event.workflow_run.conclusion == 'success' &&
+         (github.event.workflow_run.conclusion == 'success' ||
+          (github.event.workflow_run.conclusion == 'failure' &&
+           startsWith(github.event.workflow_run.display_title, 'KEIRIN registered result '))) &&
          github.event.workflow_run.head_branch == 'main' &&
          github.event.workflow_run.head_repository.full_name == 'haji84/RACE-AI' &&
          github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
-         github.event.workflow_run.event == 'workflow_dispatch' &&
-         startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')) ||
+         (github.event.workflow_run.event == 'schedule' ||
+          (github.event.workflow_run.event == 'workflow_dispatch' &&
+           (startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ') ||
+            startsWith(github.event.workflow_run.display_title, 'KEIRIN registered result ') ||
+            github.event.workflow_run.display_title == 'KEIRIN official result observation')))) ||
         (github.event_name == 'workflow_run' &&
          github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
          github.event.workflow_run.conclusion == 'success' &&
@@ -235,9 +245,12 @@ jobs:
 
       - name: Advance verified DT-R1 forecast stages
         if: >-
-          (github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
+          (github.event_name == 'schedule' ||
+           (github.event_name == 'repository_dispatch' &&
+            contains(fromJSON('["keirin-sealed-readback-finished","keirin-dt-r1-prospective-finished"]'), github.event.action)) ||
            (github.event_name == 'workflow_run' &&
-            github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml')) && !cancelled()
+            github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
+            startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed '))) && !cancelled()
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
@@ -267,3 +280,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DT_R1_ENROLLMENT_CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
         run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json" --dispatch
+
+      - name: Check registered prospective studies for a new official result
+        id: registered-result
+        if: >-
+          github.ref_protected && github.run_attempt == '1' && !cancelled() &&
+          (github.event_name == 'schedule' ||
+           (github.event_name == 'repository_dispatch' && github.actor == 'github-actions[bot]' &&
+            contains(fromJSON('["keirin-official-sp-settled","keirin-dt-r1-registered-result-finished"]'), github.event.action)) ||
+           (github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml') ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
+            !startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.keirin_dt_r1_registered_results --plan "$RUNNER_TEMP/dt-r1-registered-result.json"
+      - name: Claim this independent readback and official result revision
+        id: registered-result-claim
+        if: steps.registered-result.outputs.claim != '' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.registered-result.outputs.claim }}
+          path: ${{ runner.temp }}/dt-r1-registered-result.json
+          retention-days: 21
+          if-no-files-found: error
+      - name: Dispatch the existing protected official rescore
+        if: steps.registered-result-claim.outputs.artifact-id != '' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DT_R1_RESULT_CLAIM_ID: ${{ steps.registered-result-claim.outputs.artifact-id }}
+        run: python -m scripts.keirin_dt_r1_registered_results --plan "$RUNNER_TEMP/dt-r1-registered-result.json" --dispatch

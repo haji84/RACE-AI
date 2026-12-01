@@ -1,0 +1,26 @@
+{
+  "actual_source_fetches": 0,
+  "checked_at": "2026-12-01T16:58:22.409246+00:00",
+  "day_jst": "2026-12-01",
+  "new_revision_distinct": true,
+  "protected_rescore_started": false,
+  "same_revision_idempotent": true,
+  "schema": "KEIRIN_ACTIONS_MIGRATION_OFFICIAL_INDEX_REHEARSAL_V1",
+  "upstream_git_readbacks": 2,
+  "versions": [
+    {
+      "commit": "ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7",
+      "official_originals": 41,
+      "result_races": 14,
+      "result_revisions": 15,
+      "result_snapshot_sha256": "b3a783b856e6e54fe3b3a4ab92336249125f981d10451db44038212c0571a062"
+    },
+    {
+      "commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+      "official_originals": 41,
+      "result_races": 23,
+      "result_revisions": 24,
+      "result_snapshot_sha256": "672210ddac9d0d68faaf46f890eaf97b1d73e257987f988454732c2dfbb46e7f"
+    }
+  ]
+}

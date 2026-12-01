@@ -67,8 +67,12 @@ def verify_official_wake(gh, payload, now):
     return run['id']
 
 
-def _runs_for_study(gh, workflow_id, now, start):
+def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_runs=False):
     since = datetime.combine(start, time.min, JST).astimezone(timezone.utc)
+    time_filter = '>=' + since.strftime('%Y-%m-%dT%H:%M:%SZ')
+    if before is not None:
+        latest = datetime.combine(before, time.min, JST).astimezone(timezone.utc) - timedelta(seconds=1)
+        time_filter = since.strftime('%Y-%m-%dT%H:%M:%SZ') + '..' + latest.strftime('%Y-%m-%dT%H:%M:%SZ')
     reason = 'HOLD_PROSPECTIVE_STUDY_HISTORY_UNVERIFIED'
     runs = {}
     seen = set()
@@ -86,10 +90,12 @@ def _runs_for_study(gh, workflow_id, now, start):
         for run in rows:
             require(_run_identity(run, workflow_id) and run.get('event') == 'workflow_dispatch', reason)
             run_id = str(run['id'])
-            require(run_id not in seen and utc(run.get('created_at'), now, reason) >= since, reason)
+            created = utc(run.get('created_at'), now, reason)
+            require(run_id not in seen and created >= since and (before is None or created <= latest), reason)
             seen.add(run_id)
             label = _label(run)
-            if label is not None and label[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE}:
+            if ((label is not None and label[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE})
+                    or (include_result_runs and str(run.get('display_title', '')).startswith('KEIRIN registered result '))):
                 runs[run_id] = (run, label)
         if len(seen) == total:
             return runs

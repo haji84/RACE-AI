@@ -1,0 +1,560 @@
+{
+  "schema_version": 1,
+  "kind": "keirin_actions_trigger_baseline",
+  "repository": "haji84/RACE-AI",
+  "base_main_sha": "573b070493e86e5ca08484d9bc7386ac7dcd8497",
+  "evaluation": {
+    "created_at_utc_window": {
+      "start_inclusive": "2026-11-30T15:29:39Z",
+      "end_exclusive": "2026-12-01T15:29:39Z"
+    },
+    "earlier_audit_counts": {
+      "unique_runs": 1014,
+      "by_event": {
+        "pull_request": 560,
+        "push": 55,
+        "schedule": 14,
+        "workflow_dispatch": 200,
+        "workflow_run": 174,
+        "repository_dispatch": 11
+      },
+      "conclusions": {
+        "success": 843,
+        "failure": 44,
+        "cancelled": 2,
+        "skipped": 125
+      },
+      "runs_with_list_elapsed": 1009,
+      "total_list_elapsed_seconds": 125802
+    },
+    "targeted_read": "KEIRIN workflow-specific GitHub Actions run endpoints, schedule and workflow_dispatch only. The 14 and 200 counts match the previously audited all-event totals; the other event totals were reused.",
+    "sample_collection_utc_date": "2026-12-01"
+  },
+  "schedule": {
+    "main_first_parent_at_window_start": "40f4c9d064e3ec53c6c3dd247ba00b06e6ece135",
+    "cron_or_timezone_changes_in_first_parent_range": 0,
+    "nominal_slots": 1027,
+    "stored_runs": 14,
+    "count_gap_in_same_window": 1013,
+    "conclusion_counts": {
+      "success": 9,
+      "failure": 5
+    },
+    "workflows": [
+      {
+        "workflow": "keirin-daily-discovery.yml",
+        "cron": [
+          {
+            "expression": "8 5,7 * * *",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "nominal_slots": 2,
+        "runs": [
+          {
+            "id": 46615637297,
+            "created_at": "2026-12-01T09:21:27Z",
+            "run_started_at": "2026-12-01T09:21:27Z",
+            "conclusion": "failure",
+            "head_sha12": "184920806866",
+            "latest_nominal_slot_before_creation": "2026-11-30T22:08:00Z",
+            "creation_seconds_after_latest_nominal_slot": 40407
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-github-autonomous.yml",
+        "cron": [
+          {
+            "expression": "21 0-19 * * *",
+            "timezone": "UTC"
+          },
+          {
+            "expression": "50 19 * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 21,
+        "runs": [
+          {
+            "id": 46613373624,
+            "created_at": "2026-12-01T09:07:30Z",
+            "run_started_at": "2026-12-01T09:07:30Z",
+            "conclusion": "failure",
+            "head_sha12": "184920806866",
+            "latest_nominal_slot_before_creation": "2026-12-01T08:21:00Z",
+            "creation_seconds_after_latest_nominal_slot": 2790
+          },
+          {
+            "id": 46529602045,
+            "created_at": "2026-11-30T22:41:39Z",
+            "run_started_at": "2026-11-30T22:41:39Z",
+            "conclusion": "failure",
+            "head_sha12": "28481b7d95f7",
+            "latest_nominal_slot_before_creation": "2026-11-30T19:50:00Z",
+            "creation_seconds_after_latest_nominal_slot": 10299
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-nationwide-ab-auto.yml",
+        "cron": [
+          {
+            "expression": "*/10 * * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 144,
+        "runs": [
+          {
+            "id": 46563768535,
+            "created_at": "2026-12-01T02:47:51Z",
+            "run_started_at": "2026-12-01T02:47:51Z",
+            "conclusion": "success",
+            "head_sha12": "60bd867394aa",
+            "latest_nominal_slot_before_creation": "2026-12-01T02:40:00Z",
+            "creation_seconds_after_latest_nominal_slot": 471
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-personal-hourly-canary.yml",
+        "cron": [
+          {
+            "expression": "17 * * * *",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "nominal_slots": 24,
+        "runs": [
+          {
+            "id": 46630658911,
+            "created_at": "2026-12-01T10:50:57Z",
+            "run_started_at": "2026-12-01T10:50:57Z",
+            "conclusion": "failure",
+            "head_sha12": "b8385321025f",
+            "latest_nominal_slot_before_creation": "2026-12-01T10:17:00Z",
+            "creation_seconds_after_latest_nominal_slot": 2037
+          },
+          {
+            "id": 46516228700,
+            "created_at": "2026-11-30T21:23:29Z",
+            "run_started_at": "2026-11-30T21:23:29Z",
+            "conclusion": "failure",
+            "head_sha12": "af4ac2146b5c",
+            "latest_nominal_slot_before_creation": "2026-11-30T21:17:00Z",
+            "creation_seconds_after_latest_nominal_slot": 389
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-pr71-owner-autonomous.yml",
+        "cron": [
+          {
+            "expression": "3,33 * * * *",
+            "timezone": "UTC"
+          },
+          {
+            "expression": "8,13,18,23,28,38,43,48,53,58 * * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 288,
+        "runs": [
+          {
+            "id": 46622022210,
+            "created_at": "2026-12-01T09:59:18Z",
+            "run_started_at": "2026-12-01T09:59:18Z",
+            "conclusion": "success",
+            "head_sha12": "ebb3477c06f8",
+            "latest_nominal_slot_before_creation": "2026-12-01T09:58:00Z",
+            "creation_seconds_after_latest_nominal_slot": 78
+          },
+          {
+            "id": 46586979496,
+            "created_at": "2026-12-01T05:59:16Z",
+            "run_started_at": "2026-12-01T05:59:16Z",
+            "conclusion": "success",
+            "head_sha12": "318eddb5400c",
+            "latest_nominal_slot_before_creation": "2026-12-01T05:58:00Z",
+            "creation_seconds_after_latest_nominal_slot": 76
+          },
+          {
+            "id": 46515175482,
+            "created_at": "2026-11-30T21:17:33Z",
+            "run_started_at": "2026-11-30T21:17:33Z",
+            "conclusion": "success",
+            "head_sha12": "719cd3f4689f",
+            "latest_nominal_slot_before_creation": "2026-11-30T21:13:00Z",
+            "creation_seconds_after_latest_nominal_slot": 273
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-pr71-watchdog.yml",
+        "cron": [
+          {
+            "expression": "1-56/5 * * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 288,
+        "runs": [
+          {
+            "id": 46641424514,
+            "created_at": "2026-12-01T11:57:31Z",
+            "run_started_at": "2026-12-01T11:57:31Z",
+            "conclusion": "success",
+            "head_sha12": "a67a73e3c428",
+            "latest_nominal_slot_before_creation": "2026-12-01T11:56:00Z",
+            "creation_seconds_after_latest_nominal_slot": 91
+          },
+          {
+            "id": 46535640020,
+            "created_at": "2026-11-30T23:19:57Z",
+            "run_started_at": "2026-11-30T23:19:57Z",
+            "conclusion": "success",
+            "head_sha12": "9b343d3b8e09",
+            "latest_nominal_slot_before_creation": "2026-11-30T23:16:00Z",
+            "creation_seconds_after_latest_nominal_slot": 237
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-public-site-results.yml",
+        "cron": [
+          {
+            "expression": "10,25,40,55 0-15,23 * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 68,
+        "runs": [
+          {
+            "id": 46591560177,
+            "created_at": "2026-12-01T06:34:57Z",
+            "run_started_at": "2026-12-01T06:34:57Z",
+            "conclusion": "success",
+            "head_sha12": "dc739e819810",
+            "latest_nominal_slot_before_creation": "2026-12-01T06:25:00Z",
+            "creation_seconds_after_latest_nominal_slot": 597
+          },
+          {
+            "id": 46455730655,
+            "created_at": "2026-11-30T15:54:41Z",
+            "run_started_at": "2026-11-30T15:54:41Z",
+            "conclusion": "success",
+            "head_sha12": "1e617fcf7bbf",
+            "latest_nominal_slot_before_creation": "2026-11-30T15:40:00Z",
+            "creation_seconds_after_latest_nominal_slot": 881
+          }
+        ]
+      },
+      {
+        "workflow": "keirin-result-live.yml",
+        "cron": [
+          {
+            "expression": "2-57/5 23,0-14 * * *",
+            "timezone": "UTC"
+          }
+        ],
+        "nominal_slots": 192,
+        "runs": [
+          {
+            "id": 46638769559,
+            "created_at": "2026-12-01T11:40:50Z",
+            "run_started_at": "2026-12-01T11:40:50Z",
+            "conclusion": "success",
+            "head_sha12": "a67a73e3c428",
+            "latest_nominal_slot_before_creation": "2026-12-01T11:37:00Z",
+            "creation_seconds_after_latest_nominal_slot": 230
+          }
+        ]
+      }
+    ],
+    "interpretation": [
+      "The scheduled-slot denominator and stored-run-creation numerator have identical workflow and time scopes. They measure different events; across-boundary delivery is possible.",
+      "The most recent compatible nominal slot bounds workflow creation delay from below if the run came from the configured schedule. The run API does not expose the original intended tick, the internal scheduler reason, or job queue time.",
+      "All eight workflows produced stored main-branch schedule runs during the window; cron/timezone changes did not explain the gap. Exact counts of delayed-across-boundary, dropped or otherwise unrecorded triggers, and the causes of individual non-deliveries, are unavailable.",
+      "The provider documents schedule delay and possible drops. This evidence does not attribute the shortfall to provider load, local runners, or job concurrency.",
+      "Preserve the timing guards and Mac fallback. Scheduled eligibility checks cannot justify retrospectively labelling any late or unread forecast as valid at T-15."
+    ]
+  },
+  "workflow_dispatch": {
+    "runs": 200,
+    "conclusions": {
+      "success": 189,
+      "failure": 10,
+      "cancelled": 1
+    },
+    "accounts": {
+      "github_actions_bot": 8,
+      "owner_account": 192
+    },
+    "actual_human_run_count": null,
+    "owner_account_program_vs_human_split": null,
+    "runs_with_latest_attempt_above_1": 3,
+    "workflows": [
+      {
+        "workflow": "keirin-result-live.yml",
+        "runs": 140,
+        "conclusions": {
+          "success": 133,
+          "failure": 7
+        },
+        "accounts": {
+          "owner_account": 134,
+          "github_actions_bot": 6
+        },
+        "branch_counts": {
+          "main": 140,
+          "other": 0
+        },
+        "runs_with_latest_attempt_above_1": 3,
+        "public_run_title_mode_counts": {
+          "unknown": 130,
+          "dt-r1-order-retain": 2,
+          "dt-r1-order-readback": 2,
+          "dt-r1-order-half-lap-shadow": 2,
+          "dt-r1-official-prospective-base": 1,
+          "codex-retain": 1,
+          "codex-readback": 1,
+          "codex-shadow": 1
+        },
+        "evidence_run_ids": {
+          "unknown": 46672439050,
+          "dt-r1-order-retain": 46600863904,
+          "dt-r1-order-readback": 46600440757,
+          "dt-r1-order-half-lap-shadow": 46598372653,
+          "dt-r1-official-prospective-base": 46607018204,
+          "codex-retain": 46585730546,
+          "codex-readback": 46584264554,
+          "codex-shadow": 46583292688
+        }
+      },
+      {
+        "workflow": "keirin-public-site-results.yml",
+        "runs": 37,
+        "conclusions": {
+          "success": 37
+        },
+        "accounts": {
+          "owner_account": 37
+        },
+        "branch_counts": {
+          "main": 37,
+          "other": 0
+        },
+        "runs_with_latest_attempt_above_1": 0,
+        "public_run_title_mode_counts": {
+          "unknown": 37
+        },
+        "evidence_run_ids": {
+          "unknown": 46665065642
+        }
+      },
+      {
+        "workflow": "keirin-nationwide-ab-auto.yml",
+        "runs": 14,
+        "conclusions": {
+          "success": 12,
+          "cancelled": 1,
+          "failure": 1
+        },
+        "accounts": {
+          "owner_account": 14
+        },
+        "branch_counts": {
+          "main": 14,
+          "other": 0
+        },
+        "runs_with_latest_attempt_above_1": 0,
+        "public_run_title_mode_counts": {
+          "unknown": 14
+        },
+        "evidence_run_ids": {
+          "unknown": 46578504215
+        }
+      },
+      {
+        "workflow": "keirin-chatgpt-dt-r1.yml",
+        "runs": 7,
+        "conclusions": {
+          "success": 5,
+          "failure": 2
+        },
+        "accounts": {
+          "owner_account": 7
+        },
+        "branch_counts": {
+          "main": 0,
+          "other": 7
+        },
+        "runs_with_latest_attempt_above_1": 0,
+        "public_run_title_mode_counts": {
+          "unknown": 7
+        },
+        "evidence_run_ids": {
+          "unknown": 46659123966
+        }
+      },
+      {
+        "workflow": "keirin-pr71-owner-autonomous.yml",
+        "runs": 2,
+        "conclusions": {
+          "success": 2
+        },
+        "accounts": {
+          "github_actions_bot": 2
+        },
+        "branch_counts": {
+          "main": 2,
+          "other": 0
+        },
+        "runs_with_latest_attempt_above_1": 0,
+        "public_run_title_mode_counts": {
+          "unknown": 2
+        },
+        "evidence_run_ids": {
+          "unknown": 46641468534
+        }
+      }
+    ],
+    "other_current_dispatch_definitions_with_zero_runs": [
+      "keirin-d1-oidc-bridge.yml",
+      "keirin-daily-discovery.yml",
+      "keirin-github-autonomous.yml",
+      "keirin-github-state-proof.yml",
+      "keirin-joint-original-readback.yml",
+      "keirin-owner-review-archive-readback.yml",
+      "keirin-personal-hourly-canary.yml",
+      "keirin-rider-dossier-readback.yml"
+    ],
+    "interpretation": [
+      "workflow_dispatch is a GitHub event type. Eight are positively identified automation; the owner account can be used by a person, CLI automation on the Mac, or a development session.",
+      "Count distinct run IDs; a rerun keeps the ID. Latest attempt metadata alone does not establish when another attempt began.",
+      "Result modes are only publicly observable when the run title names the mode. Generic run titles remain unknown and must not be used to guess the numeric manual replacement opportunity."
+    ]
+  },
+  "reuse_existing_signals": [
+    {
+      "work": "Trusted saved-original readback and retention",
+      "signal": "keirin-pr71-watchdog listens for `keirin-sealed-readback-finished` and protected successful result-live completions; `keirin_dt_r1_actions_followup` validates terminal receipts and argument linkage.",
+      "proof_run_ids": [
+        46584264554,
+        46585730546,
+        46600440757,
+        46600863904
+      ]
+    },
+    {
+      "work": "PR71 missing producer fallback",
+      "signal": "The watchdog reads main-branch schedule and dispatch metadata and requests a bounded fallback; do not infer nationwide official cutover from PR71-only success.",
+      "proof_run_ids": [
+        46641424514,
+        46641468534
+      ]
+    },
+    {
+      "work": "Official settlement, public updates, and fixed-original scoring",
+      "signal": "Reuse `keirin-official-sp-settled` to update the public site and trusted Site completion to score saved DT-R1 originals or independently check existing joint originals. Result-version changes remain eligible.",
+      "proof_run_ids": [
+        46574755584,
+        46665331952
+      ]
+    },
+    {
+      "work": "Enrollment of a registered prospective trial",
+      "signal": "Reuse trusted nationwide completion and protected readback signals. Runner chronology must still show source, seal and independent readback before T-15. The hosted metadata shadow itself did not dispatch a live capture.",
+      "proof_run_ids": [
+        46652657523
+      ]
+    }
+  ],
+  "storage_and_cost": {
+    "observation_scope": "Point-in-time Git and sampled KEIRIN runner metadata. Project cost/storage history and account billing cannot be inferred from elapsed times or these samples.",
+    "sampled_artifacts": [
+      {
+        "run_id": 46563768535,
+        "count": 3,
+        "bytes": 5671,
+        "retention_days": 21
+      },
+      {
+        "run_id": 46652657523,
+        "count": 0,
+        "bytes": 0,
+        "retention_days": null
+      },
+      {
+        "run_id": 46655190592,
+        "count": 1,
+        "bytes": 734,
+        "retention_days": 21
+      },
+      {
+        "run_id": 46665331952,
+        "count": 1,
+        "bytes": 895,
+        "retention_days": 21
+      },
+      {
+        "run_id": 46672439050,
+        "count": 1,
+        "bytes": 1354,
+        "retention_days": 21
+      }
+    ],
+    "sample_total_archive_zip_bytes": 8654,
+    "retention_depends_on_job_days": {
+      "synthetic_state_proof": 3,
+      "legacy_private_nightly": 14,
+      "official_forecast_and_result_receipts_sample": 21
+    },
+    "keirin_encrypted_git_tip": {
+      "ref": "refs/heads/state/keirin-encrypted-history",
+      "commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+      "blob_count": 4088,
+      "logical_blob_bytes": 2941540880,
+      "tree_truncated": false
+    },
+    "git_tip_scope": "Sum of tracked blob lengths in the encrypted branch tip tree. Pack size, historical Git storage and chargeable storage are unknown.",
+    "explicit_actions_cache_in_current_keirin_workflow_definitions": false,
+    "project_cache_bytes": null,
+    "project_total_artifact_bytes": null,
+    "billing_query": {
+      "scope": "RACE-AI repository-filtered December 2026 Actions user billing summary",
+      "http_status": 404,
+      "net_charges": null,
+      "permission_scope_reported_unavailable": true
+    },
+    "provider_standard_public_runner_compute_free": true
+  },
+  "post_change_comparison": {
+    "periods_hours": [
+      24,
+      168
+    ],
+    "match_scope": [
+      "Pin each deployment to a main SHA and rollout timestamp. Take equal stable windows with comparable race and eligible-outcome opportunity counts; publish denominators, missing coverage and breaks in comparability.",
+      "Run IDs are deduplicated by workflow and ID. Record each distinct run attempt separately only where timestamps are available. `workflow_dispatch` actor provenance and evidence-tagged automation are reported separately.",
+      "Track T-15 independently read-back eligible official originals over official eligible entries, settlement per official result revision, public-site completion, failure rate by workflow/event, and unique completed registered studies per input/model/protocol digest.",
+      "Use the same local KEIRIN rollout-log scope for starts, active sessions, task turns, model, uncached input, cached input, output and reasoning. Positive cumulative increments per session count once; cached input is within input and reasoning is within output.",
+      "Record available native account usage as account-wide with window/reset time. Do not interpret account percentage changes as KEIRIN-specific spend or include Mac-only migrations in measured direct Codex token savings.",
+      "Reuse small counts and immutable run IDs for evidence. Compare artifact bytes with identical retention scope and Git tip logical bytes separately from chargeable storage."
+    ],
+    "pre_change_other_metrics": {
+      "full_day_t15_capture_rate": null,
+      "completed_registered_no_codex_studies": null,
+      "keirin_specific_billed_amount": null,
+      "conclusion": "Comparable capture, research, and charge attribution baselines are not established in existing aggregate coverage."
+    }
+  },
+  "sources": {
+    "actions_runs_endpoint": "https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow",
+    "schedule_contract": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule",
+    "published_run_history": "https://github.com/haji84/RACE-AI/actions",
+    "review_record": "https://github.com/haji84/RACE-AI/issues/67#issuecomment-7304280879",
+    "billing": "https://docs.github.com/en/billing/concepts/product-billing/github-actions"
+  }
+}

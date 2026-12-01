@@ -159,7 +159,8 @@ class OfficialLineRelationshipRunTests(TestCase):
               patch.object(runner.trial, 'score', return_value=metrics),
               patch.object(runner.codec, 'seal_evidence', return_value=b'opaque-fixture-cipher') as seal,
               patch.object(runner.settlement, '_prefetch_result_ciphers') as fetch,
-              patch.object(runner.settlement, '_result_row', return_value={}) as result,
+              patch.object(runner.settlement, '_result_row',
+                           return_value={'race_id': self.race, 'result_status': 'VERIFIED_NORMAL'}) as result,
               TemporaryDirectory() as folder):
             ready = runner.evaluate(self.current, now=early, **args)
             self.assertEqual(ready['state'], runner.READY)

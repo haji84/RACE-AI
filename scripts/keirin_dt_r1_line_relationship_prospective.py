@@ -21,6 +21,7 @@ from scripts import keirin_dt_r1_back_auxiliary_prospective as auxiliary
 from scripts import keirin_dt_r1_blind_day as blind
 from scripts import keirin_dt_r1_future_settle as settlement
 from scripts import keirin_dt_r1_future_shadow as shadow
+from scripts.keirin_dt_r1_registered_results import result_snapshot as official_result_snapshot
 from scripts import keirin_official_nationwide_continuation as continuation
 
 
@@ -264,7 +265,9 @@ def evaluate(current, *, repo, private, producer_run, client, now, base_producer
     settlement._prefetch_result_ciphers(current, races)
     outcomes = [settlement._result_row(current, rid, private, source.index['originals'].get(rid), now()) for rid in races]
     metrics = study.models.score(arms, outcomes)
-    provenance = dict(safe, **readback, result_archive_commit=current.head)
+    pending = sum(row['race_id'] in baseline and row['result_status'] not in settlement.FINAL_RESULT_STATES
+                  for row in outcomes)
+    provenance = dict(safe, **readback, result_archive_commit=current.head, forecast_results_pending=pending)
     protected = _protect_probability_scores(metrics, provenance, public=public, destination=score_output,
                                             now=now, study=study)
     return dict(provenance | protected, state=f'{study.prefix}_PROSPECTIVE_SCORED' if metrics['common_scorable'] else ready,
@@ -274,7 +277,7 @@ def evaluate(current, *, repo, private, producer_run, client, now, base_producer
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_producer,
         cipher_output=None, rescore_producer=None, readback_run=None, score_output=None,
-        audit=False, comparison=LINE_STUDY, now=continuation.now_utc):
+        audit=False, comparison=LINE_STUDY, result_commit=None, result_snapshot=None, now=continuation.now_utc):
     study = _study(comparison)
     trial_day = checked_day(day)
     ids = [run_id for run_id in (base_producer, rescore_producer, readback_run) if run_id is not None]
@@ -282,7 +285,9 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
           all(type(run_id) is str and archive.RUN.fullmatch(run_id) for run_id in ids) and len(ids) == len(set(ids)) and
           sum((audit, cipher_output is not None, rescore_producer is not None)) == 1 and
           (readback_run is None) == (score_output is None) and
-          (readback_run is None or rescore_producer is not None), 'FIXED_TRIAL_ARGUMENTS', study)
+          (readback_run is None or rescore_producer is not None) and
+          (result_commit is None) == (result_snapshot is None) and
+          (result_commit is None or readback_run is not None), 'FIXED_TRIAL_ARGUMENTS', study)
     initial_day = checked_day(auxiliary.DAY)
     _need((audit and trial_day == initial_day or trial_day > initial_day) and
           trial_day <= now().astimezone(RACE_TIMEZONE).date(), 'DAY_SCOPE', study)
@@ -295,7 +300,9 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
         archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         head = records.fetch_partial_head(work, with_ancestry=True)
-        current = records.RecordStore(work, day, index_commit=head, reuse_owner_key=True)
+        current = records.RecordStore(work, day, index_commit=result_commit or head, reuse_owner_key=True)
+        if result_snapshot is not None:
+            _need(official_result_snapshot(current.index, day) == result_snapshot, 'RESULT_SNAPSHOT_CHANGED', study)
         client = GitHubEvidenceClient()
         if rescore_producer is None:
             report = generate(current, repo=work, model_repo=repo, private=owner_private_pem,
@@ -305,6 +312,8 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, base_pr
             report = evaluate(current, repo=work, private=owner_private_pem, producer_run=rescore_producer,
                 client=client, now=now, readback_run=readback_run, base_producer=base_producer,
                 score_output=score_output, public=public, study=study)
+    if result_snapshot is not None:
+        report['result_snapshot_sha256'] = result_snapshot
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
 
@@ -319,6 +328,8 @@ def main(argv=None):
     parser.add_argument('--rescore-producer')
     parser.add_argument('--readback-run')
     parser.add_argument('--score-output', type=Path)
+    parser.add_argument('--result-commit')
+    parser.add_argument('--result-snapshot')
     parser.add_argument('--audit', action='store_true')
     parser.add_argument('--comparison', choices=(LINE_STUDY, BACK_THIRD_STUDY), default=LINE_STUDY)
     args = parser.parse_args(argv)
