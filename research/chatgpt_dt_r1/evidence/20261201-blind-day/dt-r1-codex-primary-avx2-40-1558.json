@@ -1,0 +1,224 @@
+{
+  "schema": "DT_R1_CODEX_PRIMARY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR",
+  "state": "DT_CODEX_PRIMARY_PAIR_SCORED",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46592636572",
+  "reader_code_commit": "dc739e8198101c412849e47aa1786cd307d85f1b",
+  "forecast_archive_commit": "54952173bf66eb7caa125e11cce809789a97bdd6",
+  "result_archive_commit": "54952173bf66eb7caa125e11cce809789a97bdd6",
+  "python_version": "3.12.16",
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "registered_races": 59,
+  "independently_timed_candidates": 40,
+  "owner_originals_replayed": 40,
+  "forecast_holds": {
+    "NO_RETAINED_FIRST_T15_ORIGINAL": 1,
+    "SAVED_ORIGINAL_MISSING": 18
+  },
+  "forecast_replay_diagnostics": {},
+  "exact_numerical_replay": {
+    "attempted": 22,
+    "cases": 22,
+    "errors": 0,
+    "matched": 22,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 22,
+        "errors": 0,
+        "evaluated": 22,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 22,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "exact_primary_comparison": {
+    "no_history_control": {
+      "absent_among_replayed_primary": 20,
+      "exact_among_replayed_primary": 7,
+      "market_hash_held_among_replayed_primary": 13,
+      "market_hash_mismatch_encountered": 13,
+      "market_hash_mismatch_primary_held": 0,
+      "scored_pairs": 0
+    },
+    "primary": {
+      "independently_timed": 40,
+      "replayed": 40
+    },
+    "replay_policy": "EXACT_PRIMARY_COLD_MARKET_HELD_V1"
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 31,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 18,
+    "VERIFIED_NORMAL": 10
+  },
+  "metrics": {
+    "paired_codex": {
+      "codex_all_targets": {
+        "evaluable": 10,
+        "exacta": {
+          "1": {
+            "all_target_rate": 0.0,
+            "hits": 0,
+            "predicted_rate": 0.0
+          },
+          "2": {
+            "all_target_rate": 0.2,
+            "hits": 2,
+            "predicted_rate": 0.2222222222222222
+          }
+        },
+        "holds": {
+          "MISSING_PREDICTION": 1
+        },
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 31,
+          "NO_SAVED_OFFICIAL_ORIGINAL": 18
+        },
+        "predicted_evaluable": 9,
+        "prediction_coverage": 0.9,
+        "registered": 59,
+        "trifecta": {
+          "1": {
+            "all_target_rate": 0.0,
+            "hits": 0,
+            "predicted_rate": 0.0
+          },
+          "12": {
+            "all_target_rate": 0.3,
+            "hits": 3,
+            "predicted_rate": 0.3333333333333333
+          },
+          "2": {
+            "all_target_rate": 0.2,
+            "hits": 2,
+            "predicted_rate": 0.2222222222222222
+          },
+          "4": {
+            "all_target_rate": 0.2,
+            "hits": 2,
+            "predicted_rate": 0.2222222222222222
+          },
+          "9": {
+            "all_target_rate": 0.2,
+            "hits": 2,
+            "predicted_rate": 0.2222222222222222
+          }
+        }
+      },
+      "codex_independently_timed": 40,
+      "codex_replayed": 40,
+      "common": {
+        "codex": {
+          "exacta": {
+            "1": 0,
+            "2": 2
+          },
+          "trifecta": {
+            "1": 0,
+            "12": 3,
+            "2": 2,
+            "4": 2,
+            "9": 2
+          }
+        },
+        "dt_r1": {
+          "exacta": {
+            "1": 2,
+            "2": 2
+          },
+          "trifecta": {
+            "1": 2,
+            "12": 3,
+            "2": 3,
+            "4": 3,
+            "9": 3
+          }
+        }
+      },
+      "common_result_states": {
+        "MISSING_SAVED_RESULT": 31,
+        "VERIFIED_NORMAL": 9
+      },
+      "dt_r1_replayed": 40,
+      "exact_probability_replay": {
+        "attempted": 0,
+        "cases": 0,
+        "errors": 0,
+        "matched": 0,
+        "max_cases": 6,
+        "max_seconds": 40,
+        "native_runtime": {
+          "blas_kernel": "SkylakeX",
+          "blas_threads": 4,
+          "exp_kernel": "AVX512_SKX"
+        },
+        "profile_available": true,
+        "runtime_unconfirmed": 0,
+        "skipped": 0
+      },
+      "formal_three_way_races": 0,
+      "official_scorable_pairs": 9,
+      "paired_one_point": {
+        "baseline": "codex",
+        "comparison": "dt_r1",
+        "exacta": {
+          "difference": 0.2222222222222222,
+          "difference_ci95": [
+            -0.30449758950379247,
+            0.5897252322964259
+          ],
+          "paired_races": 9
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.2222222222222222,
+          "difference_ci95": [
+            -0.30449758950379247,
+            0.5897252322964259
+          ],
+          "paired_races": 9
+        }
+      },
+      "registered_day": 59,
+      "replay_diagnostics": {},
+      "replay_holds": {},
+      "same_source_originals": 40
+    }
+  },
+  "formal_three_way_races": 0,
+  "provider_source_requests": 0,
+  "state_writes": 0,
+  "production_promoted": false,
+  "original_receipt_sha256": "858a7bd90cfed912262dd9b80c026a73b959bef2fa711cfb626fc63ca10d5d1d"
+}
