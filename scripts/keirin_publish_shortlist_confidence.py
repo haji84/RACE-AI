@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import json
 import os
@@ -196,7 +197,7 @@ def _publish(store, path, report):
         raw = store.read_previous(parent, path)
         prior = public._json(raw) if raw else None
         if prior is not None:
-            public.need(prior['schema'] == confidence.SCHEMA and prior['day'] == report['day'], 'CONFIDENCE_SCHEMA')
+            public.need(prior['schema'] == report['schema'] and prior['day'] == report['day'], 'CONFIDENCE_SCHEMA')
             if all(prior[key] == report[key] for key in ('training_window', 'validation_window', 'rows')):
                 return dict(state='CONFIDENCE_CURRENT', commit=parent)
             public.need(model.when(prior['assessed_at']) < model.when(report['assessed_at']), 'CONFIDENCE_STALE')
@@ -208,6 +209,158 @@ def _publish(store, path, report):
                 raise
         else:
             return dict(state='CONFIDENCE_PUBLISHED', commit=commit)
+
+
+@dataclass(frozen=True)
+class PublicSelection:
+    series: tuple
+    race_id: str
+    cutoff: str
+    available: str
+    starters: tuple
+    tickets: list
+
+
+def _selections(store, head, day, coverage):
+    from research.chatgpt_dt_r1 import gorione, public_shortlists
+    from scripts import keirin_publish_racecard_forecasts as racecards
+
+    def read(folder, check):
+        raw = store.read_previous(head, f'{folder}/{day}.json')
+        if not raw:
+            return None
+        try:
+            packet = check(public._json(raw))
+            public.need(packet['day'] == day, 'CONFIDENCE_PREDICTION_DAY')
+            return packet
+        except (ValueError, KeyError, TypeError):
+            coverage['forecast_packet_held'] += 1
+            return None
+
+    def selections(lane, arm, row, packet, created, markets, *, revision=''):
+        available = max(created, row.get('published_at', packet['published_at']), key=model.when)
+        for market, choices in markets:
+            if choices:
+                yield PublicSelection((lane, arm, market, len(choices), revision), row['race_id'],
+                                      row['cutoff_at'], available, tuple(row.get('starter_cars', ())), choices)
+
+    for folder, lane, check in (('forecasts', 'official', public.checked),
+                                ('references', 'reference', public.checked_reference),
+                                ('research', 'racecard', public.checked_research)):
+        packet = read(folder, check)
+        for row in packet['races'] if packet else ():
+            if row.get('status') == 'pending':
+                continue
+            for arm in public.AB_ARMS:
+                source = 'official-market' if row.get('market', {}).get(arm) else lane
+                yield from selections(source, arm, row, packet, row.get('saved_at') or row['generated_at'],
+                                      [('3t', row[arm])])
+
+    packet = read(racecards.LANE, racecards.checked)
+    for row in packet['races'] if packet else ():
+        for arm, choices in row['models'].items():
+            revision = packet['model_sha256'].get(arm, row.get('ab_revision', ''))
+            yield from selections(racecards.LANE, arm, row, packet, row['generated_at'],
+                                  [('3t', choices['trifecta']), ('2t', choices['exacta'])], revision=revision)
+
+    for name, check in (('dt-r1', public_shortlists.checked), ('gorione', gorione.checked)):
+        packet = read(name, check)
+        for row in packet['races'] if packet else ():
+            yield from selections(packet['policy'], name, row, packet, row['selected_at'],
+                                  [('3t', row['tickets']), ('2t', row.get('exacta_top2'))],
+                                  revision=packet['model_sha256'])
+            if name == 'gorione':
+                pair = row['dt_r1']
+                yield from selections(packet['policy'], 'dt-r1', row, packet, pair['selected_at'],
+                                      [('3t', pair['tickets']), ('2t', pair['exacta_top2'])],
+                                      revision=pair['model_sha256'])
+
+
+def _settled_orders(day, results, roster, coverage):
+    if results is None or roster is None:
+        return {}
+    validate_roster(roster, consensus)
+    public.need(roster['date'] == results['date'] == day and
+                results['schema'] == 'KEIRIN_PUBLISHED_RESULTS_V1', 'CONFIDENCE_RESULT_DAY')
+    result_rows = results['races']
+    public.need(len(result_rows) <= 300 and len({row['race_id'] for row in result_rows}) == len(result_rows),
+                'CONFIDENCE_RESULT_UNIQUE')
+    starters = {row['race_id']: row for row in roster['races']}
+    checked = model.when(results['checked_at'])
+    admitted = {}
+    for row in result_rows:
+        rid = row['race_id']
+        if row['state'] != 'matched' or rid not in starters:
+            continue
+        try:
+            race = starters[rid]
+            cutoff = race['published_cutoff_at']
+            cars = {rider['number'] for rider in race['observed_riders']}
+            state, winners = consensus.checked_published_result(row, dict(race_id=rid, cutoff_at=cutoff, starters=cars), checked)
+            compared, sources = row['comparison']['observed_at'], row['comparison']['sources']
+            if state != 'matched' or len(sources) != 2 or {source['source_id'] for source in sources} != {'kdreams', 'netkeirin'}:
+                continue
+            for source in sources:
+                provider = 'Kdreams' if source['source_id'] == 'kdreams' else 'netkeirin'
+                consensus.check_race_url(provider=provider, url=source['url'], race_id=rid)
+            if all(model.when(cutoff) <= model.when(source['checked_at']) <= model.when(compared)
+                   for source in sources):
+                admitted[rid] = (model.when(cutoff), cars, compared, winners)
+        except (ValueError, KeyError, TypeError):
+            coverage['result_row_held'] += 1
+    return admitted
+
+
+def _model_observations(selections, settled):
+    for offer in selections:
+        result = settled.get(offer.race_id)
+        if result is None:
+            continue
+        cutoff, cars, compared, winners = result
+        if (model.when(offer.cutoff) != cutoff or model.when(offer.available) >= cutoff or
+                (offer.starters and set(offer.starters) != cars) or
+                any(not set(ticket) <= cars for ticket in offer.tickets)):
+            continue
+        lane, arm, market, points, _ = offer.series
+        yield offer.series, confidence.ShortlistObservation(lane, arm, offer.race_id, points,
+                    offer.available, offer.cutoff, compared, winners[market] in offer.tickets)
+
+
+def run_models(repo, day, clock):
+    at = clock()
+    target = date.fromisoformat(day)
+    public.need(target <= at.astimezone(JST).date(), 'CONFIDENCE_FUTURE_DAY')
+    store, results = public.PublicForecastGit(repo), ResultGit(repo)
+    head = store.head()
+    coverage = Counter()
+    held = dict(state='CONFIDENCE_WAITING_FOR_PUBLIC_FORECASTS', commit=head)
+    if head:
+        store.fetch(head)
+    groups = {offer.series for offer in _selections(store, head, day, coverage)} if head else set()
+    if not groups:
+        return dict(schema=confidence.MODEL_SCHEMA, day=day, publication=held, coverage=dict(coverage))
+    result_head = results.head()
+    observations = []
+    if result_head:
+        results.fetch(result_head)
+        for offset in range(10, 0, -1):
+            previous = (target - timedelta(days=offset)).isoformat()
+            offers = [offer for offer in _selections(store, head, previous, coverage) if offer.series in groups]
+            if not offers:
+                continue
+            try:
+                documents = []
+                for folder in ('results', 'rosters'):
+                    raw = archive.read_blob_bytes(repo, result_head, f'{folder}/{previous}.json', max_bytes=public.MAX_BYTES)
+                    documents.append(public._json(raw) if raw else None)
+                settled = _settled_orders(previous, *documents, coverage)
+            except (ValueError, KeyError, TypeError):
+                coverage['result_packet_held'] += 1
+                continue
+            observations.extend(_model_observations(offers, settled))
+    report = confidence.build_models(observations, day=day, assessed_at=at.isoformat(), target_groups=groups)
+    report.update(public_forecast_commit=head, public_result_commit=result_head, coverage=dict(coverage))
+    return dict(report, publication=_publish(store, f'measurements/model-confidence-{day}.json', report))
 
 
 def run(repo, root, private, day, clock, *, skip_current):
@@ -281,19 +434,27 @@ def run(repo, root, private, day, clock, *, skip_current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', required=True)
-    parser.add_argument('--private-root', required=True)
-    parser.add_argument('--owner-public-pem', required=True)
+    parser.add_argument('--private-root')
+    parser.add_argument('--owner-public-pem')
     parser.add_argument('--day')
     parser.add_argument('--skip-current', action='store_true')
+    parser.add_argument('--all-models', action='store_true', help='Assess four public model versions from public results')
     args = parser.parse_args()
-    private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+    if not args.all_models and not (args.private_root and args.owner_public_pem):
+        parser.error('--private-root and --owner-public-pem are required for the archive replay')
     try:
-        repo, root, day, _, _ = continuation._runtime(repo=args.repo, private_root=args.private_root,
-            owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
-            clock=continuation.now_utc, mode='measure')
-        outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current)
+        if args.all_models:
+            day = args.day or continuation.now_utc().astimezone(JST).date().isoformat()
+            outcome = run_models(Path(args.repo).resolve(strict=True), day, continuation.now_utc)
+        else:
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            repo, root, day, _, _ = continuation._runtime(repo=args.repo, private_root=args.private_root,
+                owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
+                clock=continuation.now_utc, mode='measure')
+            outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current)
     except (ValueError, KeyError, TypeError, OSError, TimeoutExpired):
-        print(json.dumps(dict(schema=confidence.SCHEMA, state='HOLD_SHORTLIST_CONFIDENCE_RUNTIME')))
+        schema = confidence.MODEL_SCHEMA if args.all_models else confidence.SCHEMA
+        print(json.dumps(dict(schema=schema, state='HOLD_SHORTLIST_CONFIDENCE_RUNTIME')))
         return 2
     print(json.dumps(outcome, ensure_ascii=False, sort_keys=True, allow_nan=False))
     return 0

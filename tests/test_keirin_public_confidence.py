@@ -1,7 +1,9 @@
 from datetime import date, datetime, time, timedelta, timezone
+from dataclasses import replace
 import unittest
 
 from race_ai import keirin_public_confidence as confidence
+from scripts import keirin_publish_shortlist_confidence as publisher
 
 
 JST = timezone(timedelta(hours=9))
@@ -97,3 +99,46 @@ class PublicConfidenceTests(unittest.TestCase):
         self.assertEqual(row['validation'], {'n': 0, 'hits': 0, 'days': 0})
         self.assertIsNone(row['probability'])
         self.assertIsNone(row['grade'])
+
+    def test_four_model_grade_is_specific_to_version_market_and_points(self):
+        key = ('racecard-forecasts', 'gorione', '2t', 2, 'a' * 64)
+        other_version = (*key[:4], 'b' * 64)
+        other_market = (*key[:2], '3t', *key[3:])
+        unpinned = ('racecard-forecasts', 'b', '3t', 8, '')
+        fit = list(_cohort(('2026-11-18', '2026-11-20', '2026-11-24'), (7, 7, 6), 12))
+        validation = list(_cohort(('2026-11-25', '2026-11-26', '2026-11-27'), (10, 10, 10), 18))
+        report = confidence.build_models([(profile, replace(row, lane=profile[0], arm=profile[1], points=profile[3]))
+                                          for profile in (key, unpinned)
+                                          for row in fit + validation],
+                                         day=DAY, assessed_at=ASSESSMENT,
+                                         target_groups={key, other_version, other_market, unpinned})
+        by_key = {tuple(row['series']): row for row in report['rows']}
+        self.assertEqual((by_key[key]['grade'], by_key[key]['probability']), ('MEDIUM', .60))
+        self.assertEqual(by_key[key]['validation'], {'n': 30, 'days': 3, 'hits': 18})
+        self.assertEqual(by_key[other_version]['state'], 'HOLD_CALIBRATION_FIT_INSUFFICIENT')
+        self.assertEqual(by_key[other_market]['fit']['n'], 0)
+        self.assertEqual(by_key[unpinned]['state'], 'HOLD_CALIBRATION_MODEL_PROVENANCE')
+        self.assertIsNone(by_key[unpinned]['probability'])
+
+    def test_public_exacta_uses_unambiguous_settled_order_and_excludes_late_or_mismatched_offers(self):
+        row = _row('2026-11-26', 0, True)
+        rid, cutoff, observed = row.race_id, row.cutoff_at, row.result_at
+        source = 'https://keirin.kdreams.jp/hakodate/racedetail/1120261126010001/'
+        roster = dict(schema='KEIRIN_PUBLIC_RESULT_ROSTER_V1', date='2026-11-26', generated_at=row.forecast_at,
+                      forecast_asset_sha256='c' * 64, races=[
+                          dict(race_id=rid, date='2026-11-26', venue='函館', race_no=1, published_cutoff_at=cutoff,
+                               source_url=source, observed_riders=[dict(number=car) for car in (1, 2, 3, 4)])])
+        comparison = dict(race_id=rid, authority='cross_source_reference', comparison_scope='POST_CUTOFF_REFERENCE',
+                          observed_at=observed, winning_3t=[2, 1, 3], winning_2t=[2, 1], sources=[
+                              dict(source_id='kdreams', url=source+'?pageType=result', checked_at=observed),
+                              dict(source_id='netkeirin', url=f'https://keirin.netkeiba.com/race/result/?race_id={rid}',
+                                   checked_at=observed)])
+        results = dict(schema='KEIRIN_PUBLISHED_RESULTS_V1', date='2026-11-26', checked_at=observed,
+                       races=[dict(race_id=rid, state='matched', comparison=comparison)])
+        settled = publisher._settled_orders('2026-11-26', results, roster, {})
+        key = ('racecard-forecasts', 'gorione', '2t', 1, 'a' * 64)
+        offer = publisher.PublicSelection(key, rid, cutoff, row.forecast_at, (1, 2, 3, 4), [[2, 1]])
+        item, = publisher._model_observations([
+            offer, replace(offer, available=cutoff), replace(offer, starters=(1, 2, 3, 5))], settled)
+        self.assertEqual(item[0], key)
+        self.assertTrue(item[1].hit)
