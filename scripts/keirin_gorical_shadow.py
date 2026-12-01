@@ -19,7 +19,8 @@ from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
 from race_ai.gorical.freeze import freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
-from race_ai.gorical.origin import POLICY, WORKFLOW, evidence_report, retain_server_evidence, verify_shadow_origin
+from race_ai.gorical.origin import (DISPATCH_ACTOR, DISPATCH_ACTOR_ID, POLICY, SOURCE_READY_NOTICE, WORKFLOW,
+                                    evidence_report, retain_server_evidence, verify_shadow_origin)
 from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
@@ -42,6 +43,19 @@ def _trusted(repo, operation):
             and re.fullmatch(r'[1-9][0-9]{0,16}', run) and re.fullmatch(r'[a-f0-9]{40}', commit)
             and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
         raise ValueError('GORICAL_UNTRUSTED_RUNTIME')
+    if env['GITHUB_EVENT_NAME'] == 'repository_dispatch':
+        if env.get('GITHUB_ACTOR') != DISPATCH_ACTOR or env.get('GITHUB_ACTOR_ID') != str(DISPATCH_ACTOR_ID):
+            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
+        with Path(env['GITHUB_EVENT_PATH']).open('rb') as event:
+            raw = event.read(262_145)
+        if len(raw) > 262_144:
+            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
+        notice = json.loads(raw)
+        if (not isinstance(notice, dict) or notice.get('action') != SOURCE_READY_NOTICE or
+                not isinstance(notice.get('sender'), dict) or
+                notice['sender'].get('login') != DISPATCH_ACTOR or
+                notice['sender'].get('id') != DISPATCH_ACTOR_ID or notice['sender'].get('type') != 'Bot'):
+            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
     return run, commit
 
 
@@ -135,10 +149,10 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
 
 
 def _attest(repo, pin, run, commit):
-    from race_ai.gorical.origin import _verified_rows, _bundle
+    from race_ai.gorical.origin import _shadow_bundle, _verified_rows
 
     bundle = GitHubEvidenceClient().read_run_bundle(run, policy=POLICY)
-    rows = list(_verified_rows(_bundle(bundle['readback'], role='readback', policy=POLICY), 'readback').values())
+    rows = list(_verified_rows(_shadow_bundle(bundle['readback'], 'readback'), 'readback').values())
     evidence = retain_server_evidence(bundle)
     server_evidence_sha = digest(evidence)
     verified, held = [], 0
