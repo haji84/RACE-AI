@@ -27,6 +27,8 @@ on:
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'scripts/keirin_dt_r1_note_quote_audit.py'
+      - 'tests/test_keirin_dt_r1_note_quote_audit.py'
       - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
       - 'scripts/keirin_dt_r1_coverage_audit.py'
       - 'race_ai/keirin_day_inventory_coverage.py'
@@ -129,6 +131,8 @@ on:
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'scripts/keirin_dt_r1_note_quote_audit.py'
+      - 'tests/test_keirin_dt_r1_note_quote_audit.py'
       - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
       - 'scripts/keirin_dt_r1_coverage_audit.py'
       - 'race_ai/keirin_day_inventory_coverage.py'
@@ -312,6 +316,10 @@ on:
         type: boolean
         description: Audit official trifecta payouts on the same sealed fixed-one cohort
         default: false
+      dt_r1_note_odds_audit:
+        type: boolean
+        description: Audit the same-card prices for the fixed December 1 DT-R1 Site originals
+        default: false
   schedule:
     # Start/recover the bounded observer during 08:00-23:59 JST.
     # GitHub may delay starts; this is not a push or wall-clock latency SLA.
@@ -410,6 +418,7 @@ jobs:
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m unittest -v \
             tests.test_keirin_dt_r1_note_settle tests.test_keirin_github_evidence_client \
             research.chatgpt_dt_r1.test_fixed_one_official_payout \
+            tests.test_keirin_dt_r1_note_quote_audit \
             tests.test_keirin_dt_r1_site_official_history tests.test_keirin_dt_r1_note_contest \
             tests.test_keirin_dt_r1_contest_site_shadow
           node --test tests/keirin_note_*.test.cjs
@@ -520,6 +529,7 @@ jobs:
           DT_R1_COMPARE_BACK: ${{ inputs.dt_r1_compare_back || false }}
           DT_R1_COMPARE_PERSONAL: ${{ inputs.dt_r1_compare_personal || false }}
           DT_R1_PROBABILITY_PAYOUTS: ${{ inputs.dt_r1_probability_payouts || false }}
+          DT_R1_NOTE_ODDS_AUDIT: ${{ inputs.dt_r1_note_odds_audit || false }}
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}
@@ -531,6 +541,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DT_R1_PROBABILITY_PAYOUTS" = false || "$RESULT_MODE" = dt-r1-probability-rollup ]]
+          [[ "$DT_R1_NOTE_ODDS_AUDIT" = false || "$RESULT_MODE" = dt-r1-note-readback ]]
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
           if [[ -n "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" ]]; then
             [[ "$RESULT_MODE" = codex-primary-settle && -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" &&
@@ -790,6 +801,8 @@ jobs:
               note_args+=(--score-public)
             elif [[ "$RESULT_MODE" = dt-r1-note-publish ]]; then
               note_args+=(--publish-public)
+            elif [[ "$DT_R1_NOTE_ODDS_AUDIT" == true ]]; then
+              note_args+=(--audit-original-odds)
             fi
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
               python -m pip install --disable-pip-version-check --only-binary=:all: \

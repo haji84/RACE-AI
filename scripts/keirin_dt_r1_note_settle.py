@@ -272,8 +272,13 @@ def _publish(repo, day, receipt, selections, *, forecasts, store, now, load_offi
 
 
 def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_results=None, publish_public=False,
-             public_store=None, load_official=None):
-    _need(not publish_public or load_results is None, 'PUBLIC_MODE_CONFLICT')
+             public_store=None, load_official=None, audit_original_odds=False):
+    _need(sum((bool(publish_public), load_results is not None, bool(audit_original_odds))) <= 1, 'PUBLIC_MODE_CONFLICT')
+    if audit_original_odds:
+        from scripts import keirin_dt_r1_note_quote_audit as quote_audit
+
+        _need(day == quote_audit.DAY and producer_run in (quote_audit.RUN_ID, quote_audit.RUN_ID + '@1'),
+              'QUOTE_AUDIT_SCOPE')
 
     proof = inspect_producer(client, producer_run, day, now=now())
     originals, binding = read_originals(repo, proof, private, recipient)
@@ -299,6 +304,11 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
                   selected_ticket_count_histogram=dict(ticket_counts),
                   result_snapshot_read=False, target_result_reads_before_readback=0,
                   provider_source_requests=0, state_writes=0, formal_three_way_races=0, production_promoted=False, **binding)
+    if audit_original_odds:
+        quote_commit = quote_audit.QUOTE_ARCHIVE_COMMIT
+        _ancestor(repo, r['archive_commit'], quote_commit)
+        _ancestor(repo, quote_commit, _pin(repo, public.PublicForecastGit.ref))
+        return dict(report, forecast_time_odds=quote_audit.audit(repo, proof, originals, private, now=now))
     if publish_public:
         store = public_store or public.PublicForecastGit(repo)
         official = load_official or (lambda: _official_inventory(repo, private, day))
@@ -318,8 +328,8 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
 
 
 def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, producer_run, score_public=False,
-        publish_public=False, now=continuation.now_utc):
-    _need(not (score_public and publish_public), 'PUBLIC_MODE_CONFLICT')
+        publish_public=False, audit_original_odds=False, now=continuation.now_utc):
+    _need(sum((bool(score_public), bool(publish_public), bool(audit_original_odds))) <= 1, 'PUBLIC_MODE_CONFLICT')
     repo, root, day, _, revision = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=day, clock=now, mode='study')
     recipient = feed.checked_recipient(public._json((repo/'config/keirin-note-recipient.json').read_bytes()))
@@ -331,7 +341,7 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, day, produce
         _cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         report = evaluate(work, GitHubEvidenceClient(), producer_run, day, owner_private_pem, recipient, now=now,
                           load_results=(lambda: _published_results(work, day)) if score_public else None,
-                          publish_public=publish_public,
+                          publish_public=publish_public, audit_original_odds=audit_original_odds,
                           public_store=public.PublicForecastGit(repo) if publish_public else None)
     return dict(report, reader_code_commit=revision, reader_run_id=os.environ['GITHUB_RUN_ID'])
 
@@ -346,13 +356,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--score-public', action='store_true')
     mode.add_argument('--publish-public', action='store_true')
+    mode.add_argument('--audit-original-odds', action='store_true')
     args = parser.parse_args()
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:
         report = run(**vars(args), owner_private_pem=private)
     except (ValueError, OSError, TypeError, KeyError) as error:
         reason = str(error)
-        if not re.fullmatch(r'(?:DT_R1_NOTE_SETTLE_|GITHUB_EVIDENCE_)[A-Z0-9_]{1,110}', reason):
+        if not re.fullmatch(r'(?:DT_R1_NOTE_SETTLE_|DT_R1_NOTE_QUOTE_AUDIT_|GITHUB_EVIDENCE_)[A-Z0-9_]{1,110}', reason):
             reason = 'DT_R1_NOTE_SETTLE_UNVERIFIED'
         print(json.dumps(dict(schema=SCHEMA, state='HOLD_DT_R1_NOTE_SETTLEMENT', reason=reason)))
         return 2
