@@ -10,7 +10,7 @@ from .official import T15
 
 
 SCHEMA = 'GORICAL_MATCHED_OFFICIAL_INPUTS_V1'
-ARMS = ('dt_r1', 'codex')
+ARMS = ('dt_r1', 'codex', 'gorione')
 _INPUT_KEYS = ('race_id', 'cutoff_at', 'input_at', 'archive_commit', 'source_record_sha256')
 _SOURCE_KEYS = frozenset(('normalized_card_sha256', 'source_attestation_sha256', 'official_origin_sha256',
                          'history_snapshot_sha256', 'history_receipt_sha256', 'history_races'))
@@ -81,4 +81,16 @@ def _checked_comparison(payload, comparison):
         for key in ('model_sha256', 'model_file_sha256', 'feature_input_sha256'):
             checked_sha(model[key])
         _need(all(_complete_market(model[name], expected) for name, expected in markets.items()), 'MODEL_LAW')
+    if 'gorione' in models:
+        from research.chatgpt_dt_r1 import gorione, public_shortlists
+
+        model = models['gorione']
+        _need('dt_r1' in models and payload['day_jst'] >= gorione.FIRST_DAY
+              and models['dt_r1']['model_id'] == public_shortlists.MODEL
+              and models['dt_r1']['model_sha256'] == public_shortlists.MODEL_SHA
+              and model['model_id'] == public_shortlists.MODEL
+              and model['model_sha256'] == gorione.MODEL_SHA
+              and model['model_file_sha256'] == gorione.MODEL_FILE_SHA
+              and model['feature_input_sha256'] == models['dt_r1']['feature_input_sha256'],
+              'GORIONE_BINDING')
     return models

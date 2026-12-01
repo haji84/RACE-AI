@@ -54,7 +54,7 @@ def summarize_matched_days(matched_days):
             gorical_model_version=version, arm=arm, model_id=model_id,
             model_sha256=model_sha, model_file_sha256=model_file_sha,
             paired_races=cohort['gorical']['races'], paired_days=cohort['paired_days'],
-            information_clock_shared=True, previous_results_replayed_for_existing=arm == 'dt_r1',
+            information_clock_shared=True, previous_results_replayed_for_existing=arm in ('dt_r1', 'gorione'),
             scores=scores,
         ))
     return reports

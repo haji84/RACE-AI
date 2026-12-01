@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       compare_existing_models:
-        description: Seal matched frozen DT-R1 and Codex research predictions with new GORICAL originals
+        description: Seal matched frozen DT-R1, Codex and GORIONE predictions with new GORICAL originals
         type: boolean
         default: false
   workflow_run:
