@@ -2,6 +2,7 @@ name: KEIRIN result updates
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' &&
       (
+        (inputs.mode == 'observe' && 'KEIRIN official result observation') ||
         (inputs.mode == 'dt-r1-official-prospective-base' && inputs.dt_r1_prospective_followup &&
          'KEIRIN sealed dt-r1-official-prospective-base - -') ||
         (inputs.mode == 'dt-r1-official-prospective-base' &&
@@ -11,6 +12,9 @@ run-name: >-
         (contains(fromJSON('["dt-r1-official-line-relationship-rescore","dt-r1-official-back-third-rescore"]'), inputs.mode) &&
          inputs.dt_r1_readback_run == '' &&
          format('KEIRIN sealed {0} {1} {2}', inputs.mode, inputs.dt_r1_producer_run || '-', inputs.dt_r1_blind_base_run || '-')) ||
+        (contains(fromJSON('["dt-r1-official-line-relationship-rescore","dt-r1-official-back-third-rescore"]'), inputs.mode) &&
+         inputs.dt_r1_readback_run != '' && inputs.dt_r1_prospective_result_sha != '' &&
+         format('KEIRIN registered result {0} {1} {2}', inputs.mode, inputs.dt_r1_readback_run, inputs.dt_r1_prospective_result_sha)) ||
         ((startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') &&
          format('KEIRIN GORIONE {0} {1}', inputs.mode, inputs.dossier_day)) ||
         (contains(fromJSON('["dt-r1-shadow","codex-shadow","dt-r1-order-shadow","dt-r1-order-half-lap-shadow","dt-r1-readback","codex-readback","dt-r1-order-readback","dt-r1-retain","codex-retain","dt-r1-order-retain"]'), inputs.mode) &&
@@ -25,6 +29,7 @@ on:
       - 'scripts/keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
+      - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
       - 'race_ai/keirin_official_exacta_evidence.py'
@@ -136,6 +141,7 @@ on:
       - 'scripts/keirin_dt_r1_owner_restore.py'
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
+      - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
       - 'race_ai/keirin_official_exacta_evidence.py'
@@ -320,7 +326,11 @@ on:
         required: false
       dt_r1_probability_archive:
         type: string
-        description: Optional fixed result archive SHA for an owner-only probability audit in dt-r1-exact-settle
+        description: Optional fixed result archive SHA for the probability audit or a registered prospective result
+        required: false
+      dt_r1_prospective_result_sha:
+        type: string
+        description: Official day result revision SHA for a registered prospective rescore
         required: false
       dt_r1_probability_primary_only:
         type: boolean
@@ -711,6 +721,12 @@ jobs:
                 if [ -n "$readback_run" ]; then
                   [[ "$readback_run" =~ ^[1-9][0-9]{0,17}$ ]]
                   relationship_args+=(--readback-run "$readback_run" --score-output "$root/safe/dt-r1-blind-day.sealed.json")
+                fi
+                result_snapshot=$(jq -r '.inputs.dt_r1_prospective_result_sha // empty' "$GITHUB_EVENT_PATH")
+                if [ -n "$result_snapshot" ]; then
+                  result_archive=$(jq -r '.inputs.dt_r1_probability_archive // empty' "$GITHUB_EVENT_PATH")
+                  [[ "$result_snapshot" =~ ^[0-9a-f]{64}$ && "$result_archive" =~ ^[0-9a-f]{40}$ && -n "$readback_run" ]]
+                  relationship_args+=(--result-commit "$result_archive" --result-snapshot "$result_snapshot")
                 fi ;;
               *) exit 2 ;;
             esac
@@ -1294,15 +1310,20 @@ jobs:
           steps.observer-receipt.outputs.artifact-id != '' &&
           (contains(fromJSON('["dt-r1-official-line-relationship-freeze","dt-r1-official-back-third-freeze"]'), inputs.mode) ||
            (contains(fromJSON('["dt-r1-official-line-relationship-rescore","dt-r1-official-back-third-rescore"]'), inputs.mode) &&
-            inputs.dt_r1_readback_run == ''))
+            (inputs.dt_r1_readback_run == '' || inputs.dt_r1_prospective_result_sha != '')))
         continue-on-error: true
         timeout-minutes: 1
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REGISTERED_RESULT: ${{ inputs.dt_r1_prospective_result_sha }}
         run: |
+          event=keirin-dt-r1-prospective-finished
+          if [[ "$REGISTERED_RESULT" =~ ^[0-9a-f]{64}$ ]]; then
+            event=keirin-dt-r1-registered-result-finished
+          fi
           gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
-            -f event_type=keirin-dt-r1-prospective-finished -f "client_payload[run_id]=$GITHUB_RUN_ID"
+            -f "event_type=$event" -f "client_payload[run_id]=$GITHUB_RUN_ID"
 
   publish-rider-dossiers:
     # A stopped observer may still have verified saved results available.
