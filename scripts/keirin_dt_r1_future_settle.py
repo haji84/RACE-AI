@@ -1538,7 +1538,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
          'CODEX_PRIMARY_AVX2_REQUIRES_PINNED_PAIR_SETTLEMENT')
     need(history_avx2_archive is None or (recover_exact_numerics and archived_day and day is not None
          and type(history_avx2_archive) is str and archive.COMMIT.fullmatch(history_avx2_archive)
-         and probability_audit_archive is None and probability_audit_output is None),
+         and ((probability_audit_archive is None and probability_audit_output is None)
+              or (probability_audit_primary_only and probability_audit_archive == history_avx2_archive))),
          'HISTORY_AVX2_REQUIRES_PINNED_EXACT_SETTLEMENT')
     profile_archive = codex_primary_avx2_archive or history_avx2_archive
     need(order_half_lap_avx2_archive is None or (prospective_order_half_lap and profile_archive is None
@@ -1711,7 +1712,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                 exact_replay = (ExactReplayRecovery(repo, confirm_haswell_avx2=True)
                                 if fixed_probability_profile else ExactReplayRecovery(repo))
             history_options = {}
-            if history_avx2_archive is not None:
+            if history_avx2_archive is not None and probability_audit_archive is None:
                 from research.chatgpt_dt_r1.replay_numerics import ExactReplayRecovery
 
                 history_options['control_exact_replay'] = ExactReplayRecovery(repo, report_profiles=True,
@@ -1884,10 +1885,12 @@ def main(argv=None):
             not archive.COMMIT.fullmatch(args.codex_primary_avx2_archive)):
         parser.error('--codex-primary-avx2-archive requires a full archive SHA, --compare-codex-primary-only and --day')
     if args.history_avx2_archive is not None and (
-            not args.recover_exact_numerics or not args.day or
-            not archive.COMMIT.fullmatch(args.history_avx2_archive) or
-            args.probability_audit_archive is not None or args.probability_audit_output is not None):
-        parser.error('--history-avx2-archive requires a full archive SHA, --recover-exact-numerics and --day')
+            not args.recover_exact_numerics or not args.day or not archive.COMMIT.fullmatch(args.history_avx2_archive)
+            or not ((args.probability_audit_archive is None and args.probability_audit_output is None)
+                    or (args.probability_audit_primary_only
+                        and args.probability_audit_archive == args.history_avx2_archive))):
+        parser.error('--history-avx2-archive requires a full archive SHA, --recover-exact-numerics and --day; '
+                     'a combined probability audit requires --probability-audit-primary-only and the same archive SHA')
     if args.order_half_lap_avx2_archive is not None and (
             not args.settle_prospective_order_half_lap or not archive.COMMIT.fullmatch(args.order_half_lap_avx2_archive)):
         parser.error('--order-half-lap-avx2-archive requires a full archive SHA and --settle-prospective-order-half-lap')

@@ -900,6 +900,66 @@ class FutureSettlementTests(unittest.TestCase):
             self.assertEqual(settle.main([*base, *day, '--recover-exact-numerics', *pin]), 0)
         self.assertEqual(run.call_args.kwargs['history_avx2_archive'], 'a' * 40)
 
+    def test_probability_audit_with_fixed_recovery_requires_matching_archives_and_primary_only(self):
+        base = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public',
+                '--day', '2026-12-01', '--recover-exact-numerics', '--history-avx2-archive', 'a' * 40,
+                '--probability-audit-output', '/private/audit.sealed.json']
+        for pin, flags in (('a' * 40, []), ('b' * 40, ['--probability-audit-primary-only'])):
+            with (self.subTest(pin=pin, flags=flags), patch.object(settle, 'run_settlement') as run,
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                settle.main([*base, '--probability-audit-archive', pin, *flags])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={
+                'state': 'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED'}) as run, redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*base, '--probability-audit-archive', 'a' * 40,
+                                          '--probability-audit-primary-only']), 0)
+            self.assertEqual(run.call_args.kwargs['probability_audit_archive'],
+                             run.call_args.kwargs['history_avx2_archive'])
+
+    def test_probability_audit_reuses_exact_primary_recovery_on_the_same_archive(self):
+        day, pin = '2026-12-01', 'a' * 40
+        native = dict(exp_kernel='AVX512_SKX', blas_kernel='SkylakeX', blas_threads=4)
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            primary = object()
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
+                  patch.object(settle, '_preflight_fixed_profile_runtime', return_value=(primary, None)) as preflight,
+                  patch('research.chatgpt_dt_r1.replay_numerics.numerical_runtime', return_value=native),
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery') as unused_substitute,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b' * 40),
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore') as store,
+                  patch.object(settle, '_lazy_back_trial'),
+                  patch.object(settle, 'OfficialFeatureAudit'),
+                  patch.object(settle, '_score_archived_day', return_value=dict(
+                      registered_races=59, independently_timed_candidates=40, result_states={'VERIFIED_NORMAL': 17},
+                      forecast_holds={}, forecast_replay_diagnostics={}, exact_numerical_replay={'matched': 22},
+                      fixed_one_probability_audit={'state': 'SEALED', 'scored_races': 16, 'cipher_sha256': 'e'*64},
+                      metrics={'private_test_marker': 'never published'})) as score):
+                args = dict(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                            day=day, archived_day=True, recover_exact_numerics=True, history_avx2_archive=pin,
+                            probability_audit_archive=pin, probability_audit_primary_only=True,
+                            probability_audit_output=repo/'audit.sealed.json')
+                result = settle.run_settlement(**args)
+                preflight.assert_called_once_with(repo, day, 'c' * 40,
+                                                  order_profile=False, require_pinned_python=True)
+                lineage.assert_called_once_with(store.call_args.args[0], pin)
+                self.assertEqual(store.call_args.kwargs['index_commit'], pin)
+                self.assertIs(score.call_args.kwargs['exact_replay'], primary)
+                self.assertEqual(score.call_args.kwargs['probability_audit'].keywords['context'],
+                                 dict(day_jst=day, model_sha256=shadow.MODEL_SHA, result_archive_commit=pin,
+                                      reader_code_commit='c' * 40, reader_run_id='123',
+                                      replay_policy=settle.EXACT_PRIMARY_POLICY))
+                self.assertIsNotNone(score.call_args.kwargs['probability_cold_controls'])
+                unused_substitute.assert_not_called()
+                self.assertEqual(result['forecast_archive_commit'], result['result_archive_commit'])
+                self.assertEqual(result['result_archive_commit'], pin)
+                self.assertEqual(result['fixed_one_probability_audit']['scored_races'], 16)
+                self.assertNotIn('metrics', result)
+
     def test_history_avx2_checks_the_fixed_archive_and_uses_separate_recovery_workers(self):
         day, pin = '2026-12-01', 'a' * 40
         with TemporaryDirectory() as folder:

@@ -359,6 +359,8 @@ class LiveWorkflowTests(unittest.TestCase):
         route = block.split('elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then', 1)[1].split('            fi', 1)[0]
         self.assertIn('[[ "$DT_R1_HISTORY_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ &&', route)
         self.assertIn('-z "$DT_R1_PROBABILITY_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" != true', route)
+        self.assertIn('"$DT_R1_PROBABILITY_ARCHIVE" = "$DT_R1_HISTORY_AVX2_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" == true', route)
+        self.assertIn(']] || exit 2', route)
         self.assertIn('day_arg+=(--history-avx2-archive "$DT_R1_HISTORY_AVX2_ARCHIVE")', route)
 
     def test_primary_numerics_route_uses_only_fixed_day_and_saved_readback(self):
