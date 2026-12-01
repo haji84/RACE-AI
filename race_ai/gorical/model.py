@@ -1,0 +1,717 @@
+"""Independent KEIRIN race simulation, conditioned on a strict finish.
+
+Motion and effort are latent model quantities until calibrated against reviewed
+observations. Outcome rows must carry their result availability clock.
+"""
+
+from collections import Counter
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timezone
+from hashlib import sha256
+from itertools import permutations
+import json
+from math import cos, exp, isfinite, log, radians, sqrt
+from time import perf_counter
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+
+MODEL_VERSION = 'gorical-motion-v2'
+JST = ZoneInfo('Asia/Tokyo')
+PHASES = ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK', 'FOURTH_CORNER', 'GOAL')
+_ACTIONS = ('hold', 'lead', 'surge', 'follow', 'contest', 'sprint')
+_PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
+_MOTION_SCHEMAS = {'speed_mps': (0, 40), 'acceleration_mps2': (-6, 6)}
+_CONTEXT_NUMERIC = {
+    'lap_m': (200, 600), 'bank_angle_deg': (0, 60), 'straight_m': (10, 300),
+    'temperature_c': (-45, 55), 'humidity_pct': (0, 100), 'rain_mm': (0, 100),
+    'wind_mps': (0, 45), 'wind_direction_deg': (0, 360), 'home_direction_deg': (0, 360),
+    'travel_km': (0, 5000), 'meeting_day': (1, 10),
+}
+_CONTEXT_LABELS = ('venue', 'time_band', 'round_type', 'season', 'grade')
+
+
+@dataclass(frozen=True)
+class SimulationConfig:
+    trials: int = 1000
+    max_trials: int = 1000
+    tolerance: float | None = None
+    recency_days: float = 21.0
+    baseline_days: float = 365.0
+    shrinkage: float = 8.0
+    draft_strength: float = 0.19
+    travel_weight: float = 1.0
+    form_weight: float = 1.0
+
+    def __post_init__(self):
+        if (type(self.trials) is not int or type(self.max_trials) is not int
+                or not 1 <= self.trials <= self.max_trials <= 100_000):
+            raise ValueError('GORICAL trial budget must satisfy 1 <= trials <= max_trials <= 100000')
+        if self.tolerance is not None and _bounded(self.tolerance, 0.0001, 1) is None:
+            raise ValueError('GORICAL tolerance must be finite and positive')
+        for value, limits in (
+            (self.recency_days, (1, 365)), (self.baseline_days, (1, 3650)),
+            (self.shrinkage, (0.1, 1000)), (self.draft_strength, (0, 0.5)),
+            (self.travel_weight, (0, 4)), (self.form_weight, (0, 2)),
+        ):
+            if _bounded(value, *limits) is None:
+                raise ValueError('GORICAL parameter lies outside its supported range')
+        if self.recency_days > self.baseline_days:
+            raise ValueError('GORICAL recency window exceeds baseline window')
+
+
+def _clock(value):
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    raise ValueError('GORICAL requires an explicit timezone on timestamps')
+
+
+def _bounded(value, lower, upper):
+    if type(value) in (int, float) and lower <= value <= upper and isfinite(value):
+        return float(value)
+    return None
+
+
+def _context(raw):
+    if not isinstance(raw, dict):
+        raise ValueError('GORICAL context must be an object')
+    context = {key: _bounded(raw.get(key), *bounds) for key, bounds in _CONTEXT_NUMERIC.items()}
+    context.update({key: raw[key] for key in _CONTEXT_LABELS
+                    if isinstance(raw.get(key), str) and raw[key]})
+    return {key: value for key, value in context.items() if value is not None}
+
+
+def _entrants(rows):
+    cars = {}
+    rider_ids = set()
+    if not isinstance(rows, (tuple, list)):
+        raise ValueError('GORICAL entrants must be a list')
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('GORICAL entrant must be an object')
+        number, rider_id = row.get('number'), row.get('rider_id')
+        if (type(number) is not int or not 1 <= number <= 9 or number in cars
+                or not isinstance(rider_id, str) or not rider_id.strip() or rider_id in rider_ids):
+            raise ValueError('GORICAL entrant requires unique car and rider identities')
+        rider_ids.add(rider_id)
+        style = row.get('style')
+        cars[number] = {
+            'rider_id': rider_id,
+            'pre_rating': _bounded(row.get('pre_rating'), 0, 200),
+            'age': _bounded(row.get('age'), 15, 90),
+            'style': style if isinstance(style, str) else None,
+        }
+    return dict(sorted(cars.items()))
+
+
+def _line_groups(groups, cars, scratches):
+    if not isinstance(groups, (list, tuple)) or not groups:
+        raise ValueError('GORICAL line hypothesis must contain groups')
+    lines = []
+    seen = set()
+    for group in groups:
+        if not isinstance(group, (list, tuple)) or not group:
+            raise ValueError('GORICAL line group must contain car numbers')
+        if any(type(car) is not int for car in group):
+            raise ValueError('GORICAL line car must be an integer')
+        for car in group:
+            if car in seen or car not in cars and car not in scratches:
+                raise ValueError('GORICAL line hypothesis has duplicate or unknown cars')
+            seen.add(car)
+        line = [car for car in group if car not in scratches]
+        if line:
+            lines.append(line)
+    if not set(cars) <= seen:
+        raise ValueError('GORICAL line hypothesis must cover the active field')
+    return lines
+
+
+def _card(race):
+    race_id = race.get('race_id')
+    if not isinstance(race_id, str) or not race_id:
+        raise ValueError('GORICAL race_id is required')
+    cutoff = _clock(race.get('cutoff_at'))
+    as_of = _clock(race.get('inputs_as_of', race.get('cutoff_at')))
+    if as_of > cutoff:
+        raise ValueError('GORICAL input availability exceeds cutoff')
+    cars = _entrants(race.get('entrants'))
+    scratches = race.get('scratches', [])
+    if (not isinstance(scratches, (list, tuple)) or any(type(car) is not int for car in scratches)
+            or len(set(scratches)) != len(scratches) or not set(scratches) <= cars.keys()):
+        raise ValueError('GORICAL scratches must refer to unique registered cars')
+    cars = {car: rider for car, rider in cars.items() if car not in scratches}
+    if not 3 <= len(cars) <= 9:
+        raise ValueError('GORICAL requires 3–9 active riders')
+    hypotheses = race.get('line_hypotheses')
+    if hypotheses is not None:
+        if not isinstance(hypotheses, (list, tuple)) or not hypotheses or len(hypotheses) > 32:
+            raise ValueError('GORICAL requires 1–32 line hypotheses')
+        lines = []
+        for hypothesis in hypotheses:
+            if not isinstance(hypothesis, dict):
+                raise ValueError('GORICAL line hypothesis must be an object')
+            weight = _bounded(hypothesis.get('weight'), 1e-12, 1e12)
+            if weight is None:
+                raise ValueError('GORICAL line weights must be finite and positive')
+            lines.append((_line_groups(hypothesis.get('lines'), cars, scratches), weight))
+        line_source = 'supplied_hypotheses'
+    elif race.get('lines'):
+        lines = [(_line_groups(race['lines'], cars, scratches), 1.0)]
+        line_source = 'supplied_lines'
+    else:
+        lines = [([[car] for car in cars], 1.0)]
+        line_source = 'unknown_no_assumed_team'
+    return {
+        'race_id': race_id, 'cutoff_at': cutoff.isoformat(), 'inputs_as_of': as_of.isoformat(),
+        'cars': cars, 'scratches': sorted(scratches), 'line_hypotheses': lines,
+        'line_source': line_source, 'context': _context(race.get('context') or {}),
+    }, as_of
+
+
+def _observations(raw, cars, as_of, race_at, activity_day):
+    """Use observations with source, clock and uncertainty; do not fill gaps."""
+    front, motion = {}, {}
+    if not isinstance(raw, dict):
+        return front, motion
+    for phase in PHASES:
+        row = raw.get(phase)
+        if not isinstance(row, dict) or row.get('source') not in ('official', 'reviewed_video'):
+            continue
+        try:
+            observed_available = _clock(row.get('available_at'))
+        except ValueError:
+            continue
+        if (observed_available >= as_of or (race_at and observed_available < race_at)
+                or (activity_day and observed_available.astimezone(JST).date() < activity_day)):
+            continue
+        leader = row.get('leader')
+        if leader is None and isinstance(row.get('order'), (list, tuple)) and row['order']:
+            leader = row['order'][0]
+        quality = _bounded(row.get('confidence'), 0, 1)
+        if not quality:
+            continue
+        published = observed_available.isoformat()
+        if phase != 'GOAL' and type(leader) is int and leader in cars:
+            front[phase] = (leader, quality, row['source'], published)
+        if row['source'] != 'reviewed_video' or not isinstance(row.get('measurements'), dict):
+            continue
+        for car in cars:
+            readings = row['measurements'].get(str(car), {})
+            if not isinstance(readings, dict):
+                continue
+            for name, limits in _MOTION_SCHEMAS.items():
+                item = readings.get(name)
+                if not isinstance(item, dict):
+                    continue
+                value = _bounded(item.get('value'), *limits)
+                error = _bounded(item.get('error'), 0.0001, 30)
+                if value is not None and error is not None:
+                    motion.setdefault(car, []).append((phase, name, value, error, quality, published))
+    return front, motion
+
+
+def _admit_history(history, target, as_of):
+    accepted = {}
+    superseded = set()
+    excluded = Counter()
+    for row in history:
+        if not isinstance(row, dict) or not isinstance(row.get('race_id'), str) or not row['race_id']:
+            excluded['invalid_result'] += 1
+            continue
+        race_id = row['race_id']
+        if race_id == target:
+            excluded['target_race'] += 1
+            continue
+        try:
+            available = _clock(row.get('available_at'))
+        except ValueError:
+            excluded['unavailable'] += 1
+            continue
+        if available >= as_of:
+            excluded['unavailable'] += 1
+            continue
+        try:
+            cars = _entrants(row.get('entrants'))
+            finish = row.get('finish')
+            if (not isinstance(finish, (tuple, list)) or len(cars) < 3 or len(finish) != len(cars)
+                    or any(type(car) is not int for car in finish) or set(finish) != set(cars)):
+                raise ValueError('non-strict finish')
+            race_at = _clock(row['race_at']) if row.get('race_at') is not None else None
+            day = date.fromisoformat(row['activity_day']) if isinstance(row.get('activity_day'), str) else None
+            if ((race_at and race_at > available) or (day and day > available.astimezone(JST).date())
+                    or (race_at and day and race_at.astimezone(JST).date() != day)):
+                raise ValueError('result availability precedes the race')
+            context = _context(row.get('context') or {})
+        except ValueError:
+            excluded['invalid_result'] += 1
+            item = None
+        else:
+            observations, motion = _observations(row.get('phase_observations'), cars, as_of, race_at, day)
+            back = row.get('back_leader')
+            source = row.get('back_leader_source', 'official')
+            source_quality = {'official': 1.0, 'secondary_archive': 0.65}
+            if type(back) is int and back in cars and isinstance(source, str) and source in source_quality:
+                if source == 'official' or 'FINAL_BACK' not in observations:
+                    observations['FINAL_BACK'] = (back, source_quality[source], source, available.isoformat())
+            item = (available, race_id, race_at, cars, tuple(finish), observations, context, motion, day)
+        # A non-strict latest result withholds the race; it never revives an
+        # older strict result. Same-clock conflicts cannot be resolved by order.
+        previous = accepted.get(race_id)
+        if previous:
+            excluded['duplicate'] += 1
+            if available == previous[0] and item != previous[1]:
+                superseded.add(race_id)
+            if available <= previous[0]:
+                continue
+            superseded.discard(race_id)
+        accepted[race_id] = (available, item)
+    excluded['conflicting_result'] += len(superseded)
+    admitted = sorted(item for key, (_, item) in accepted.items() if item is not None and key not in superseded)
+    return admitted, dict(sorted((key, value) for key, value in excluded.items() if value))
+
+
+def _context_match(current, past):
+    support = []
+    for key in _CONTEXT_LABELS:
+        if key in current and key in past:
+            support.append(float(current[key] == past[key]))
+    for key, scale in (
+        ('lap_m', 80), ('bank_angle_deg', 10), ('straight_m', 20),
+        ('temperature_c', 8), ('humidity_pct', 25), ('rain_mm', 3),
+        ('wind_mps', 4), ('travel_km', 250), ('meeting_day', 1),
+    ):
+        if key in current and key in past:
+            support.append(exp(-abs(current[key] - past[key]) / scale))
+    if 'wind_direction_deg' in current and 'wind_direction_deg' in past:
+        support.append((1 + cos(radians(current['wind_direction_deg'] - past['wind_direction_deg']))) / 2)
+    return sum(support) / len(support) if support else None
+
+
+def _rider_state(card, history, as_of, config):
+    samples = {rider['rider_id']: [] for rider in card['cars'].values()}
+    context = card['context']
+    for available, _, race_at, entrants, finish, observations, past_context, motion, activity_day in history:
+        days = (as_of - (race_at or available)).total_seconds() / 86400
+        if race_at is None and activity_day is not None:
+            days = (as_of.astimezone(JST).date() - activity_day).days
+        ratings = [rider['pre_rating'] for rider in entrants.values() if rider['pre_rating'] is not None]
+        average_rating = sum(ratings) / len(ratings) if len(ratings) >= 3 else None
+        match = _context_match(context, past_context)
+        for position, car in enumerate(finish):
+            rider = entrants[car]
+            if rider['rider_id'] not in samples:
+                continue
+            relative_finish = 1 - 2 * position / (len(finish) - 1)
+            if average_rating is not None and rider['pre_rating'] is not None:
+                relative_finish += max(-0.30, min(0.30, (average_rating - rider['pre_rating']) / 50))
+            fronts = {
+                stage: (int(car == leader), quality, 1 / len(finish))
+                for stage, (leader, quality, _, _) in observations.items()
+            }
+            samples[rider['rider_id']].append(
+                (days, relative_finish, bool(race_at or activity_day), fronts, match, motion.get(car, ()))
+            )
+    ratings = [rider['pre_rating'] for rider in card['cars'].values() if rider['pre_rating'] is not None]
+    center = sum(ratings) / len(ratings) if len(ratings) >= 3 else None
+    states = {}
+    for car, rider in card['cars'].items():
+        rows = samples[rider['rider_id']]
+        long_sum = long_weight = recent_sum = recent_weight = context_sum = context_weight = 0.0
+        tactic_sum = tactic_weight = early_sum = early_weight = 0.0
+        dated = []
+        movement = {name: [] for name in _MOTION_SCHEMAS}
+        for days, score, has_date, fronts, match, measurements in rows:
+            long_factor = exp(-days * log(2) / config.baseline_days)
+            recent_factor = exp(-days * log(2) / config.recency_days)
+            long_sum += long_factor * score
+            long_weight += long_factor
+            recent_sum += recent_factor * score
+            recent_weight += recent_factor
+            if match is not None:
+                context_weight += long_factor * match
+                context_sum += long_factor * match * score
+            if has_date:
+                dated.append(days)
+            if 'FINAL_BACK' in fronts:
+                indicator, quality, chance = fronts['FINAL_BACK']
+                tactic_sum += (indicator - chance) * quality * long_factor
+                tactic_weight += quality * long_factor
+            if 'INITIAL' in fronts:
+                indicator, quality, chance = fronts['INITIAL']
+                early_sum += (indicator - chance) * quality * long_factor
+                early_weight += quality * long_factor
+            for phase, name, measured, error, quality, _ in measurements:
+                reference = _PHASE_PACE[PHASES.index(phase)] if name == 'speed_mps' else 0.0
+                weight = quality * long_factor / (1 + error ** 2)
+                movement[name].append((measured - reference, weight, error))
+        support = {}
+        for name, readings in movement.items():
+            weight = sum(weight for _, weight, _ in readings)
+            residual = sum(value * weight for value, weight, _ in readings)
+            support[name] = {'observations': len(readings),
+                             'mean_reported_error': (sum(error for _, _, error in readings) / len(readings)
+                                                     if readings else None),
+                             'shrunk_adjustment': residual / (weight + config.shrinkage)}
+        anchor = 0.0
+        if center is not None and rider['pre_rating'] is not None:
+            anchor = min(0.85, max(-0.85, (rider['pre_rating'] - center) / 12))
+        base = (long_sum + config.shrinkage * anchor) / (long_weight + config.shrinkage)
+        form = (recent_sum - recent_weight * base) / (recent_weight + config.shrinkage)
+        affinity = (context_sum - context_weight * base) / (context_weight + config.shrinkage * 2)
+        recent_load = sum(exp(-days / 2.5) for days in dated if days < 7)
+        states[car] = {
+            'observations': len(rows), 'effective_history': long_weight,
+            'baseline': base, 'form': form, 'context_affinity': affinity,
+            'uncertainty': 0.58 / sqrt(1 + long_weight / config.shrinkage),
+            'early_tendency': early_sum / (early_weight + config.shrinkage / 2),
+            'attack_tendency': tactic_sum / (tactic_weight + config.shrinkage / 2),
+            'last_race_days': min(dated, default=None), 'recent_load': recent_load,
+            'motion_support': support,
+        }
+    return states
+
+
+def _line_state(card, riders, rng, count):
+    hypotheses = card['line_hypotheses']
+    weights = np.array([weight for _, weight in hypotheses])
+    choice = rng.choice(len(hypotheses), size=count, p=weights / weights.sum())
+    indices = {car: index for index, car in enumerate(card['cars'])}
+    teammate = np.full((count, len(indices)), -1, dtype=np.int8)
+    start = np.empty(teammate.shape, dtype=float)
+    for index, (lines, _) in enumerate(hypotheses):
+        mask = choice == index
+        candidates = int(mask.sum())
+        if not candidates:
+            continue
+        line_indices = [np.array([indices[car] for car in line]) for line in lines]
+        heads = np.array([line[0] for line in line_indices])
+        early = riders['early_tendency'][heads]
+        line_order = np.argsort(-(early * 2 + rng.gumbel(size=(candidates, len(lines)))), axis=1)
+        line_order = np.argsort(line_order, axis=1)
+        lengths = np.array([len(line) for line in line_indices])
+        gaps = (line_order[:, :, None] > line_order[:, None, :]) @ lengths
+        for line_number, selectors in enumerate(line_indices):
+            offsets = gaps[:, line_number, None] + np.arange(len(selectors))
+            rows = np.flatnonzero(mask)[:, None]
+            start[rows, selectors] = -2.4 * offsets - rng.uniform(0, 0.35, offsets.shape)
+            teammate[rows, selectors[1:]] = selectors[:-1]
+    return start, teammate, np.bincount(choice, minlength=len(hypotheses))
+
+
+def _motion_batch(card, states, config, rng, count):
+    cars = np.array(list(card['cars']), dtype=np.int8)
+    riders = {key: np.array([state[key] for state in states.values()])
+              for key in ('baseline', 'form', 'context_affinity', 'uncertainty',
+                          'early_tendency', 'attack_tendency', 'recent_load')}
+    distance, teammate, line_trials = _line_state(card, riders, rng, count)
+    context = card['context']
+    size = len(cars)
+    rows = np.arange(count)[:, None]
+    shape = (count, size)
+    base = riders['baseline'] + rng.normal(size=shape) * riders['uncertainty']
+    form = config.form_weight * riders['form'] + 0.34 * riders['context_affinity']
+    speed = np.full(shape, 12.8)
+    lane = np.zeros(shape, dtype=np.int8)
+    # Fatigue and readiness are proxies from authenticated dated activity, with
+    # an unresolved race-day component. They do not assert injuries or physiology.
+    age = np.array([rider['age'] or 28 for rider in card['cars'].values()])
+    age_curve = (np.maximum(age - 31, 0) + np.maximum(23 - age, 0)) / 40
+    load = riders['recent_load']
+    travel = min(context.get('travel_km', 0), 1200) / 1200
+    readiness_uncertainty = np.array([
+        0.08 if state['last_race_days'] is None else
+        0.06 + 0.10 * min(1, max(0, state['last_race_days'] - 8) / 150)
+        for state in states.values()
+    ])
+    condition = rng.normal(size=shape) * readiness_uncertainty
+    energy = np.clip(0.93 + 0.08 * form - 0.035 * np.minimum(load, 4)
+                     - 0.04 * travel * config.travel_weight - 0.06 * age_curve + condition, 0.52, 1.10)
+    endurance = np.clip(0.90 + 0.08 * base + 0.08 * form, 0.64, 1.22)
+    speed_adjustment, acceleration_adjustment = (
+        np.array([state['motion_support'][name]['shrunk_adjustment'] for state in states.values()])
+        for name in _MOTION_SCHEMAS
+    )
+    acceleration = np.clip(0.65 + 0.19 * base + 0.17 * form + 0.22 * acceleration_adjustment,
+                           0.30, 1.10)
+    chase = np.clip(0.6 + 0.10 * base + 0.13 * form, 0.35, 0.85)
+    sprint = np.clip(0.55 + 0.18 * base + 0.20 * condition, 0.17, 0.90)
+    style = np.array([rider['style'] or '' for rider in card['cars'].values()])
+    front_style = np.isin(style, ('NIGE', '逃', '逃げ', '先行', 'leader', 'front', 'aggressive'))
+    attack_style = np.isin(style, ('MAKURI', '捲', '捲り'))
+    follow_style = np.isin(style, ('OI', 'MARK', '追', 'マーク'))
+    late_style = np.isin(style, ('SASHI', '差', '差し'))
+    attack = riders['attack_tendency'] * 1.8 + rng.normal(0, 0.24, shape)
+    indices = np.arange(size)
+    teammate_index = np.maximum(teammate, 0)
+    course = context.get('lap_m', 400)
+    straight = min(context.get('straight_m', 55), course * 0.3)
+    banking = context.get('bank_angle_deg', 30)
+    wind_speed = context.get('wind_mps', 0)
+    wind_direction = context.get('wind_direction_deg')
+    home_direction = context.get('home_direction_deg')
+    if wind_direction is None or home_direction is None:
+        # If the speed is known but the projection is not, let each sampled
+        # world use one coherent unknown orientation around the course.
+        wind_offset = rng.uniform(0, 2 * np.pi, (count, 1)) if wind_speed else 0.0
+    else:
+        wind_offset = radians(wind_direction - home_direction)
+    rain = min(context.get('rain_mm', 0), 20)
+    temperature = context.get('temperature_c', 18)
+    humidity = context.get('humidity_pct', 60)
+    weather_cost = 1 + 0.014 * rain + 0.004 * max(temperature - 23, 0) + 0.0009 * max(humidity - 60, 0)
+    targets = (0.50 * course, 1.00 * course, 1.50 * course,
+               2.0 * course - straight, 2.0 * course)
+    pace = _PHASE_PACE[1:]
+    pressure = (-0.38, -0.12, 0.11, 0.30, 0.62)
+    headings = (0.0, 0.0, np.pi, np.pi * 1.65, 2 * np.pi)
+    initial = cars[np.argsort(-distance, axis=1)]
+    orders = [initial]
+    phase_actions = [{action: 0 for action in _ACTIONS}]
+    phase_motion = [np.stack((speed, distance, energy), axis=2).sum(axis=0)]
+    for stage, target in enumerate(targets):
+        accumulated = np.zeros(len(_ACTIONS), dtype=int)
+        final = stage == len(targets) - 1
+        checkpoint_reached = np.zeros((count, 1), dtype=bool)
+        elapsed = np.zeros((count, 1))
+        finish_time = np.full(shape, np.inf)
+        finish_motion = np.zeros((*shape, 3))
+        for step in range(32):
+            active = ~checkpoint_reached
+            if not active.any():
+                break
+            ahead_gap = distance[:, None, :] - distance[:, :, None]
+            nearest = np.min(np.where(ahead_gap > 0, ahead_gap, np.inf), axis=2)
+            front_gap = distance.max(axis=1, keepdims=True) - distance
+            same_lane = lane[:, :, None] == lane[:, None, :]
+            wheel_gap = np.min(np.where(same_lane & (ahead_gap > 0), ahead_gap, np.inf), axis=2)
+            drafting = np.exp(-np.maximum(wheel_gap - 1.8, 0) / 5.4)
+            own_gap = distance[rows, teammate_index] - distance
+            can_follow = (teammate >= 0) & (own_gap > 0) & (own_gap < 11)
+            own_pace = speed[rows, teammate_index]
+            style_effect = (0.24 * front_style * (stage <= 2) + 0.27 * attack_style * (1 <= stage <= 3)
+                            - 0.18 * follow_style * can_follow + 0.23 * late_style * final)
+            willingness = (attack + style_effect + 0.14 * base + 0.75 * (energy - 0.52)
+                           + pressure[stage] - 0.31 * can_follow + rng.normal(0, 0.19, shape))
+            close = (nearest < 7) & (front_gap > 1.5)
+            action = np.zeros(shape, dtype=np.int8)
+            action[(front_gap < 2) & (willingness > -0.02)] = 1
+            action[(front_gap > 2) & (willingness > 0.31)] = 2
+            action[can_follow & (willingness <= 0.31)] = 3
+            action[close & (willingness > 0.22) & (energy > 0.18)] = 4
+            if stage == 4:
+                action[(energy > 0.11) & (willingness > 0.22)] = 5
+            desired_lane = np.isin(action, (2, 4, 5)) & close & (wheel_gap < 7)
+            if stage >= 3:
+                desired_lane |= (lane == 1) & (wheel_gap < 3.5)
+            lane_clearance = np.where(desired_lane, 1, 0)
+            obstruction = np.any((lane_clearance[:, :, None] == lane[:, None, :])
+                                 & (np.abs(ahead_gap) < 2.05)
+                                 & (indices[:, None] != indices[None, :]), axis=2)
+            lane = np.where(active & ~obstruction, lane_clearance, lane)
+            headwind = wind_speed * np.cos(wind_offset - headings[stage])
+            drag = (np.maximum(speed + headwind, 2) / 16) ** 2 * (1 - config.draft_strength * drafting)
+            impulse = np.take(np.array((0.0, 0.42, 1.15, 0.15, 0.78, 1.54)), action)
+            desired_speed = (pace[stage] + 0.75 * base + 0.40 * form + impulse
+                             + 0.23 * speed_adjustment + 0.47 * drafting - 0.43 * (drag - 1) + sprint * (action == 5)
+                             - 2.4 * np.maximum(0.37 - energy, 0) - 0.04 * rain)
+            follow_speed = own_pace + (own_gap - 2.4) * chase / 5
+            desired_speed = np.where(action == 3, np.maximum(desired_speed - 0.45, follow_speed), desired_speed)
+            # Update motion simultaneously, using the front's distance to
+            # define the clock of a track-side checkpoint.
+            dt = np.clip((target - distance.max(axis=1, keepdims=True)) /
+                         (max(1, 3 - step) * np.maximum(speed.max(axis=1, keepdims=True), 8)), 1.5, 20)
+            next_speed = np.clip(speed + np.clip(desired_speed - speed, -1.15 * dt, acceleration * dt),
+                                 8, 22.5)
+            effective_speed = (speed + next_speed) / 2
+            if stage in (2, 3):
+                effective_speed -= lane * (0.52 + max(0, 30 - banking) * 0.012)
+            advanced = distance + effective_speed * dt
+            # Riders cannot overtake through another body in the same lane.
+            # Cars move to a clear neighboring lane before overtaking.
+            previous_order = np.argsort(-distance, axis=1)
+            front_per_lane = np.full((count, 2), np.inf)
+            each_row = rows[:, 0]
+            for rank in range(size):
+                car_index = previous_order[:, rank]
+                own_lane = lane[each_row, car_index]
+                bound = front_per_lane[each_row, own_lane] - 2.0
+                progress = np.minimum(advanced[each_row, car_index], bound)
+                advanced[each_row, car_index] = progress
+                front_per_lane[each_row, own_lane] = progress
+            actual_speed = np.maximum((advanced - distance) / dt, 0)
+            effort = (0.00035 * actual_speed + 0.0026 * (impulse + np.maximum(next_speed - speed, 0))
+                      + 0.0018 * drag + 0.0008 * lane) * weather_cost / endurance
+            recovery = 0.003 * drafting * np.isin(action, (0, 3))
+            next_energy = np.clip(energy - (effort - recovery) * dt, 0.02, 1.15)
+            stepped_speed = np.clip(actual_speed, 5.0, 22.5)
+            crossings = (distance < target) & (advanced >= target) & active
+            crossing_fraction = np.divide(target - distance, advanced - distance,
+                                          out=np.ones_like(distance), where=crossings)
+            if final:
+                # Use the first integrated segment on which each rider reaches
+                # the line. Continue to move earlier finishers out of the way.
+                pending = np.isinf(finish_time)
+                accumulated += np.bincount(action[pending & active], minlength=len(_ACTIONS))
+                newly_finished = crossings & pending
+                finish_time[newly_finished] = (elapsed + dt * crossing_fraction)[newly_finished]
+                finish_motion[newly_finished] = np.stack((
+                    speed + (stepped_speed - speed) * crossing_fraction,
+                    np.full(shape, target),
+                    energy + (next_energy - energy) * crossing_fraction,
+                ), axis=2)[newly_finished]
+                checkpoint_reached |= np.all(np.isfinite(finish_time), axis=1, keepdims=True)
+                fraction = active
+            else:
+                accumulated += np.bincount(action[np.broadcast_to(active, shape)], minlength=len(_ACTIONS))
+                fraction = crossing_fraction.min(axis=1, keepdims=True) * active
+                checkpoint_reached |= crossings.any(axis=1, keepdims=True)
+            elapsed += dt * fraction
+            speed += (stepped_speed - speed) * fraction
+            energy += (next_energy - energy) * fraction
+            distance += (advanced - distance) * fraction
+        if not checkpoint_reached.all():
+            raise ValueError('GORICAL_MOTION_CHECKPOINT_UNREACHABLE_WITHIN_STEP_BUDGET')
+        order = np.argsort(finish_time if final else -distance, axis=1)
+        orders.append(cars[order])
+        phase_actions.append(dict(zip(_ACTIONS, map(int, accumulated))))
+        summary = finish_motion if final else np.stack((speed, distance, energy), axis=2)
+        phase_motion.append(summary.sum(axis=0))
+    return orders, phase_actions, phase_motion, line_trials
+
+
+def _probability_table(rows, cars):
+    n, size = rows.shape
+    powers = 10 ** np.arange(size - 1, -1, -1)
+    keys, counts = np.unique(rows @ powers, return_counts=True)
+    order = {'-'.join(str(int(key))): int(count) / n for key, count in zip(keys, counts)}
+    ranks = np.stack([np.bincount(rows[:, rank], minlength=10) / n for rank in range(size)])
+    positions = {str(car): ranks[:, car].tolist() for car in cars}
+    return {
+        'order': order,
+        'leader': {car: probabilities[0] for car, probabilities in positions.items()},
+        'positions': positions,
+    }
+
+
+def _distribution(rows, cars, depth):
+    n = len(rows)
+    combinations = {'-'.join(map(str, order)): 0.0 for order in permutations(cars, depth)}
+    weights = 10 ** np.arange(depth - 1, -1, -1)
+    keys, counts = np.unique(rows[:, :depth] @ weights, return_counts=True)
+    combinations.update({'-'.join(str(int(key))): int(count) / n for key, count in zip(keys, counts)})
+    return combinations
+
+
+def _sha(document):
+    raw = json.dumps(document, separators=(',', ':'), sort_keys=True, allow_nan=False)
+    return sha256(raw.encode()).hexdigest()
+
+
+def _history_digest(history):
+    return _sha([(available.isoformat(), race_id, race_at.isoformat() if race_at else None,
+                  cars, finish, observed, context, movement, day.isoformat() if day else None)
+                 for available, race_id, race_at, cars, finish, observed, context, movement, day in history])
+
+
+def _target_trials(config):
+    if config.tolerance is None:
+        return config.trials
+    target_for_precision = (0.98 / config.tolerance) ** 2
+    limit = config.trials
+    while limit < min(target_for_precision, config.max_trials):
+        limit = min(2 * limit, config.max_trials)
+    return limit
+
+
+def predict(race, history, *, seed, config=None):
+    """Fit eligible past outcomes and simulate a card without market inputs."""
+    started = perf_counter()
+    if type(seed) is not int or seed < 0:
+        raise ValueError('GORICAL seed must be a nonnegative integer')
+    config = SimulationConfig() if config is None else config
+    if not isinstance(config, SimulationConfig):
+        raise ValueError('GORICAL config must be a SimulationConfig')
+    card, as_of = _card(race)
+    admitted, excluded = _admit_history(history, card['race_id'], as_of)
+    states = _rider_state(card, admitted, as_of, config)
+    rng = np.random.default_rng(seed)
+    wanted = _target_trials(config)
+    cars = list(card['cars'])
+    # Bounded matrices retain each phase's final ranking cheaply, while
+    # O(batch_size * cars**2) pairwise motion has a separate memory cap.
+    batch_size = min(4096, config.trials)
+    phase_order = []
+    actions = [Counter() for _ in PHASES]
+    motion = np.zeros((len(PHASES), len(cars), 3))
+    line_counts = np.zeros(len(card['line_hypotheses']), dtype=int)
+    convergence = []
+    finish_counts = np.zeros(10)
+    previous = None
+    for offset in range(0, wanted, batch_size):
+        count = min(batch_size, wanted - offset)
+        orders, action_counts, sums, trials = _motion_batch(card, states, config, rng, count)
+        phase_order.append(orders)
+        for tally, batch in zip(actions, action_counts):
+            tally.update(batch)
+        motion += sums
+        line_counts += trials
+        finish_counts += np.bincount(orders[-1][:, 0], minlength=10)
+        if offset + count >= config.trials:
+            current = finish_counts / (offset + count)
+            convergence.append({'trials': offset + count,
+                                'winner_max_delta': None if previous is None else
+                                float(np.abs(current - previous).max())})
+            previous = current
+    phases = {}
+    for index, (name, batches) in enumerate(zip(PHASES, zip(*phase_order))):
+        ranks = np.concatenate(batches)
+        phase = _probability_table(ranks, cars)
+        phase['action_share'] = {action: value / sum(actions[index].values())
+                                 for action, value in actions[index].items()} if index else {}
+        phase['simulated_means'] = {
+            str(car): dict(zip(('speed_mps', 'progress_m', 'reserve'), map(float, summary / wanted)))
+            for car, summary in zip(cars, motion[index])
+        }
+        phases[name] = phase
+    finish = phases['GOAL']
+    marginals = {car: {'win': probs[0], 'top2': sum(probs[:2]), 'top3': sum(probs[:3]),
+                       'ranks': probs}
+                 for car, probs in finish['positions'].items()}
+    history_sha = _history_digest(admitted)
+    final_ranks = np.concatenate([batch[-1] for batch in phase_order])
+    return {
+        'model_version': MODEL_VERSION, 'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
+        'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
+        'inputs_as_of': card['inputs_as_of'], 'config': asdict(config),
+        'input_sha256': _sha({'card': card, 'history_sha256': history_sha}),
+        'training_sha256': history_sha, 'scratch_cars': card['scratches'],
+        'distribution_condition': 'active_field_strict_finish_no_tie_or_nonfinish',
+        'coverage': {
+            'training_races': len(admitted),
+            'training_races_with_calendar_activity': sum(bool(row[2] or row[8]) for row in admitted),
+            'riders_with_history': sum(bool(state['observations']) for state in states.values()),
+            'training_back_leader_races': sum('FINAL_BACK' in row[5] for row in admitted),
+            'training_back_leader_races_by_source': dict(Counter(
+                row[5]['FINAL_BACK'][2] for row in admitted if 'FINAL_BACK' in row[5]
+            )),
+            'training_phase_races': {phase: sum(phase in row[5] for row in admitted)
+                                     for phase in PHASES[:-1]},
+            'excluded_history': excluded,
+            'context_present': sorted(card['context']), 'line_source': card['line_source'],
+            'riders_with_pre_rating': sum(row['pre_rating'] is not None for row in card['cars'].values()),
+        },
+        'rider_state': {str(car): value for car, value in states.items()},
+        'phases': phases, 'order': finish['order'], 'marginals': marginals,
+        'trifecta': _distribution(final_ranks, cars, 3),
+        'exacta': _distribution(final_ranks, cars, 2),
+        'simulation': {
+            'trials': wanted, 'integrated_goal_crossings': wanted * len(cars), 'line_hypothesis_trials': line_counts.tolist(), 'convergence': convergence,
+            'approx_max_95pct_monte_carlo_half_width': 0.98 / sqrt(wanted),
+            'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
+        },
+    }

@@ -1,0 +1,273 @@
+{
+  "existing_approved_video_inputs_revalidated_locally": {
+    "action_families": {
+      "attack": 1,
+      "follow": 5
+    },
+    "action_observations": 6,
+    "gorical_full_trajectory_evaluations": 0,
+    "new_source_requests": 0,
+    "races": 1,
+    "trusted_projection_sha256": "8f36e9aa657330fb4e60f21a42f688604ff0752d664b3629a18c5e5a231a24d7",
+    "velocity_measurements": 0
+  },
+  "independent_review": {
+    "reviewed_model_file_sha256": "0ec0c36b75cfe7809dca8adc7ac267c6b2bca8a0065609761cc42bc4de36d230",
+    "synthetic_field_sizes": [
+      3,
+      5,
+      7,
+      9
+    ],
+    "synthetic_goal_crossings": 21600,
+    "synthetic_trials": 3600
+  },
+  "independent_workflow": {
+    "event": "push",
+    "producer_job_id": 142884315230,
+    "reader_job_id": 142885107113,
+    "reproduced_digest": "bca0809fb3aa9cdd8919963182c54ab005ef9de35ed339878fa9468f6c0f735c",
+    "run_id": 46714937166,
+    "subset": {
+      "first": "2026-11-20",
+      "last": "2026-11-22"
+    },
+    "success": true
+  },
+  "local_execution": {
+    "gorical_tests": 21,
+    "numpy": "2.3.5",
+    "omp_threads": 1,
+    "openblas_threads": 1,
+    "python": "3.12"
+  },
+  "local_replay": {
+    "coverage": {
+      "authentic_pre_cutoff_predictions": 0,
+      "entrant_starts": 3147,
+      "entrant_starts_with_prior_history": 3125,
+      "held": {
+        "DEAD_HEAT": 6,
+        "INCOMPLETE": 2,
+        "PARTIAL_VALID_TOP3": 31
+      },
+      "official_registration_ids": 0,
+      "registered": 479,
+      "strict_finishes": 440,
+      "unique_evaluation_archive_identities": 1391,
+      "unique_historical_races": 3246,
+      "unverified_result_marker": "FINAL_BACK",
+      "video_observations": 0
+    },
+    "dataset": {
+      "ambiguous_identity_riders": 0,
+      "dataset_sha256": "8555eb3fa9c5abccdd460a8de773c218c19a9bb6013d2e75918b8ddfc0f0a86f",
+      "fields": {
+        "5": 28,
+        "6": 122,
+        "7": 3161,
+        "8": 19,
+        "9": 302
+      },
+      "first_day": "2026-09-23",
+      "last_day": "2026-11-22",
+      "line_statuses": {
+        "CONTESTED": 53,
+        "KNOWN": 3573,
+        "PARTIAL": 6
+      },
+      "observed_days": 50,
+      "result_statuses": {
+        "COMPLETE": 3361,
+        "DEAD_HEAT": 41,
+        "INCOMPLETE": 2,
+        "PARTIAL_VALID_TOP3": 225,
+        "SPECIAL_OR_INCOMPLETE": 3
+      },
+      "sources": [
+        {
+          "bytes": 45436928,
+          "file": "keirin_2026q4.db",
+          "orphan_rows": {
+            "entries": 0,
+            "line_predictions": 0,
+            "results": 0
+          },
+          "quick_check": "ok",
+          "rows": {
+            "entries": 25869,
+            "line_predictions": 25863,
+            "races": 3632,
+            "results": 25869
+          },
+          "sha256": "d915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d"
+        }
+      ],
+      "unique_races": 3632
+    },
+    "dynamic_minus_without_history_log_loss_ci95": {
+      "back_leader": [
+        -0.645414757090262,
+        -0.5636994294933341
+      ],
+      "exacta": [
+        -0.3929629930181123,
+        -0.2846477748469176
+      ],
+      "trifecta": [
+        -0.7989854535923572,
+        -0.16808964793873554
+      ],
+      "winner": [
+        -0.29719795292382034,
+        -0.19773602102106844
+      ]
+    },
+    "elapsed_seconds": 82.392,
+    "model_version": "gorical-motion-v2",
+    "period": {
+      "first": "2026-11-16",
+      "fresh_prior_dates_per_test_day": true,
+      "last": "2026-11-22",
+      "minimum_calendar_lag_days": 2,
+      "scored_days": 7
+    },
+    "probability_floor_uniform_mix": 1e-06,
+    "replay_output_only": true,
+    "schema": "GORICAL_REPLAY_REPORT_V1",
+    "scope": "SECONDARY_ARCHIVE_REPLAY",
+    "scores": {
+      "dynamic": {
+        "back_leader": {
+          "brier": 0.6400618391130348,
+          "ece_10_equal_width": 0.20898658681991344,
+          "hit1": 252,
+          "hit4": 408,
+          "log_loss": 1.3647498964039346,
+          "races": 440
+        },
+        "exacta": {
+          "brier": 0.9588278263898143,
+          "ece_10_equal_width": 0.023743101651839814,
+          "hit1": 35,
+          "hit2": 73,
+          "log_loss": 3.4520300023517483,
+          "races": 440
+        },
+        "trifecta": {
+          "brier": 0.9922909332817699,
+          "ece_10_equal_width": 0.018352247594696967,
+          "hit1": 5,
+          "hit4": 35,
+          "log_loss": 5.463834466196438,
+          "races": 440
+        },
+        "winner": {
+          "brier": 0.7718981984809618,
+          "ece_10_equal_width": 0.04670898215995667,
+          "hit1": 153,
+          "hit4": 344,
+          "log_loss": 1.7183249251337696,
+          "races": 440
+        }
+      },
+      "without_history": {
+        "back_leader": {
+          "brier": 0.8603627027155009,
+          "ece_10_equal_width": 0.039397710250541125,
+          "hit1": 52,
+          "hit4": 257,
+          "log_loss": 1.9678443784241921,
+          "races": 440
+        },
+        "exacta": {
+          "brier": 0.9772101986886919,
+          "ece_10_equal_width": 0.004743170651839825,
+          "hit1": 13,
+          "hit2": 26,
+          "log_loss": 3.789625274237425,
+          "races": 440
+        },
+        "trifecta": {
+          "brier": 0.996619806892201,
+          "ece_10_equal_width": 0.006954538537878786,
+          "hit1": 2,
+          "hit4": 11,
+          "log_loss": 5.915389610638728,
+          "races": 440
+        },
+        "winner": {
+          "brier": 0.8602171892338009,
+          "ece_10_equal_width": 0.009924982905086598,
+          "hit1": 65,
+          "hit4": 253,
+          "log_loss": 1.9677636832967744,
+          "races": 440
+        }
+      }
+    },
+    "simulation": {
+      "config": {
+        "baseline_days": 365.0,
+        "draft_strength": 0.19,
+        "form_weight": 1.0,
+        "max_trials": 1000,
+        "recency_days": 21.0,
+        "shrinkage": 8.0,
+        "tolerance": null,
+        "travel_weight": 1.0,
+        "trials": 1000
+      },
+      "numpy_version": "2.3.5",
+      "realized_trials": [
+        1000
+      ],
+      "seed_rule": "FIRST_U64_OF_RACE_ID_SHA256"
+    },
+    "trifecta_by_field": {
+      "6": {
+        "brier": 0.9820434310560071,
+        "ece_10_equal_width": 0.03499997333333334,
+        "hit1": 0,
+        "hit4": 2,
+        "log_loss": 4.291403076064623,
+        "races": 7
+      },
+      "7": {
+        "brier": 0.9919232372775761,
+        "ece_10_equal_width": 0.020908834485955395,
+        "hit1": 4,
+        "hit4": 31,
+        "log_loss": 5.254187381560759,
+        "races": 395
+      },
+      "8": {
+        "brier": 0.9861830066340043,
+        "ece_10_equal_width": 0.021499981476190474,
+        "hit1": 0,
+        "hit4": 0,
+        "log_loss": 5.409888579706299,
+        "races": 2
+      },
+      "9": {
+        "brier": 0.9986572746854468,
+        "ece_10_equal_width": 0.013111123793650795,
+        "hit1": 1,
+        "hit4": 2,
+        "log_loss": 7.995098631057453,
+        "races": 36
+      }
+    }
+  },
+  "local_summary_digest_without_elapsed": "00eb7d9ead65f7d7322c3c9725915367df6678ea4358e9525eab427966be777c",
+  "official_index_inventory_only": {
+    "existing_originals": 41,
+    "gorical_replays": 0,
+    "index_commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+    "jst_day": "2026-12-01",
+    "result_revisions": 24,
+    "results": 23
+  },
+  "schema": "GORICAL_INITIAL_DELIVERY_EVIDENCE_V1",
+  "source_commit": "aa32a3a397745afc63b9752adc24a13b02666de6"
+}
