@@ -14,6 +14,22 @@ from scripts import keirin_daily_rider_update as dossier
 from scripts import keirin_publish_dossier_conditions as publication
 
 
+class OfficialResultWakeTests(unittest.TestCase):
+    def test_only_protected_bot_notice_can_wake_dossiers(self):
+        env = dict(GITHUB_ACTOR='github-actions[bot]', GITHUB_ACTOR_ID='41898282',
+                   GITHUB_RUN_ATTEMPT='1', GITHUB_REF_PROTECTED='true')
+        repo = dict(id=int(dossier.archive.REPO_ID), full_name=dossier.archive.REPO)
+        event = dict(action='keirin-official-sp-settled', repository=repo,
+                     sender={'id': 41898282, 'login': 'github-actions[bot]'})
+        self.assertTrue(dossier.official_result_wake(env, event))
+        for change in ({'action': 'keirin-dt-r1-retained'}, {'repository': {'id': 1}},
+                       {'sender': {'id': 1, 'login': 'operator'}}):
+            self.assertFalse(dossier.official_result_wake(env, dict(event, **change)))
+        for change in ({'GITHUB_ACTOR': 'operator'}, {'GITHUB_RUN_ATTEMPT': '2'},
+                       {'GITHUB_REF_PROTECTED': 'false'}):
+            self.assertFalse(dossier.official_result_wake(dict(env, **change), event))
+
+
 FIRST = '2026-11-23'
 NEXT = '2026-11-24'
 NOW = datetime(2026, 11, 24, 15, tzinfo=timezone.utc)

@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
 from scripts import keirin_dt_r1_actions_enrollment as enroll
@@ -14,7 +15,8 @@ CHECKOUT = 'b' * 40
 
 def index(**overrides):
     data = dict(schema=enroll.INDEX_SCHEMA, day_jst=DAY, registry={'kind': 'registry'},
-                originals={'202612020101': {'cutoff_at': '2026-12-02T10:17:00+09:00'}}, results={})
+                originals={'202612020101': {'cutoff_at': '2026-12-02T10:17:00+09:00',
+                                            'baseline_cipher_sha256': 'a' * 64}}, results={})
     return dict(data, **overrides)
 
 
@@ -32,6 +34,30 @@ class EligibilityTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid), self.assertRaises(enroll.Hold):
                 enroll.eligible_deadline(invalid, DAY, NOW)
+
+
+class StudyHistoryTests(unittest.TestCase):
+    def test_bounded_jst_history_uses_both_ends_in_the_github_query(self):
+        api = Mock(return_value={'workflow_runs': [], 'total_count': 0})
+        with patch.object(enroll, 'metadata', api):
+            result = enroll._runs_for_study(Mock(), 8, NOW, enroll.STUDY_START,
+                                           before=NOW.astimezone(enroll.JST).date())
+        self.assertEqual(result, {})
+        endpoint = api.call_args.args[1]
+        self.assertEqual(parse_qs(urlsplit(endpoint).query)['created'],
+                         ['2026-11-30T15:00:00Z..2026-12-01T14:59:59Z'])
+
+
+    def test_schedule_recovers_only_a_canonically_verified_official_readback(self):
+        fake_push = dict(id=18, event='push', run_attempt=1)
+        eligible = dict(id=19, event='workflow_dispatch', run_attempt=1)
+        with patch.object(enroll, 'metadata', return_value=dict(workflow_runs=[fake_push, eligible], total_count=2)), \
+             patch.object(enroll, 'verify_official_wake', return_value=19) as verify:
+            self.assertEqual(enroll.verify_scheduled_primary_wake(None, NOW), 19)
+            self.assertEqual(verify.call_args.args[1]['workflow_run'], eligible)
+            with patch.object(enroll, 'metadata', return_value=fake_push):
+                with self.assertRaises(enroll.Hold):
+                    enroll.verify_scheduled_primary_wake(None, NOW, 19)
 
 
 class StartTests(unittest.TestCase):
@@ -67,6 +93,37 @@ class StartTests(unittest.TestCase):
         self.assertEqual(self.attempt(write=False)['state'], 'READY_PROSPECTIVE_BASELINE')
         self.gh.assert_not_called()
         self._queue_clear.assert_called_once()
+
+    def test_regular_daily_forecast_uses_a_separate_claim_and_pinned_source(self):
+        plan = enroll.start_once(self.gh, self.client, checkout_sha=CHECKOUT, now=self.clock, primary=True,
+                                 primary_evidence=dict(day_jst=DAY, run_id=19, originals={'202612020101': 'a'*64}))
+        self.assertEqual(plan['state'], 'READY_PRIMARY_DT_SHADOW')
+        self.assertEqual(plan['source_index_commit'], PIN)
+        self.assertEqual(self._runs_for_study.call_args.kwargs, {'include_primary_shadow': True})
+        self._verified_days.assert_not_called()
+        self.gh.assert_not_called()
+        result = enroll.start_once(self.gh, self.client, checkout_sha=CHECKOUT, now=self.clock,
+                                   primary=True, claim=(123, 456, PIN),
+                                   primary_evidence=dict(day_jst=DAY, run_id=19, originals={'202612020101': 'a'*64}))
+        self.assertEqual(result['state'], 'DISPATCHED_PRIMARY_DT_SHADOW')
+        request, = self.gh.call_args.args
+        self.assertIn('inputs[mode]=dt-r1-shadow', request)
+        self.assertIn('inputs[dt_r1_probability_archive]=' + PIN, request)
+        self.assertNotIn('inputs[dt_r1_prospective_followup]=true', request)
+
+    def test_primary_readback_must_exist_at_the_official_source_pin(self):
+        evidence = dict(day_jst=DAY, run_id=19, originals={'202612020101': 'c'*64})
+        result = enroll.start_once(self.gh, self.client, checkout_sha=CHECKOUT, now=self.clock,
+                                   primary=True, primary_evidence=evidence)
+        self.assertEqual(result['state'], 'HOLD_PRIMARY_DT_READBACK_INDEX_MISMATCH')
+        self.gh.assert_not_called()
+
+    def test_existing_daily_shadow_attempt_is_not_repeated(self):
+        self._runs_for_study.return_value = {'45': (
+            dict(created_at='2026-12-01T23:58:00Z', conclusion='failure'), ('dt-r1-shadow', '-', '-'))}
+        result = enroll.start_once(self.gh, self.client, checkout_sha=CHECKOUT, now=self.clock, primary=True)
+        self.assertEqual(result['state'], 'HOLD_PRIMARY_DT_SHADOW_ALREADY_ATTEMPTED')
+        self.gh.assert_not_called()
 
     def test_failed_baseline_still_counts_as_todays_attempt(self):
         self._runs_for_study.return_value = {
@@ -154,6 +211,24 @@ class OfficialWakeTests(unittest.TestCase):
         with patch.object(enroll, 'active_official_workflow', return_value=80):
             with patch.object(enroll, 'metadata', side_effect=[run, dict(jobs=jobs, total_count=2)]):
                 self.assertEqual(enroll.verify_official_wake(Mock(), payload, NOW), 11)
+
+    def test_primary_wake_authenticates_nonempty_readback_for_exact_day(self):
+        payload, run, jobs = self.wake()
+        jobs[1].update(started_at='2026-12-01T23:52:00Z', completed_at='2026-12-01T23:58:00Z')
+        proof = dict(schema=enroll.READBACK_SCHEMA, day_jst=DAY, independently_verified=1, new_archived=1,
+                     records=[dict(race_id='202612020101', cipher_sha256='a'*64,
+                                   state='SECOND_RUNNER_GITHUB_SHA_CONFIRMED')])
+        for changed, eligible in (({}, True), ({'day_jst': '2026-12-01'}, False),
+                                  ({'independently_verified': 0}, False)):
+            with patch.object(enroll, 'active_official_workflow', return_value=80), \
+                 patch.object(enroll, 'metadata', side_effect=[run, dict(jobs=jobs, total_count=2)]), \
+                 patch.object(enroll, 'safe_job_report', return_value=dict(proof, **changed)):
+                if eligible:
+                    evidence = enroll.verify_official_wake(Mock(), payload, NOW, primary=True)
+                    self.assertEqual(evidence['originals'], {'202612020101': 'a'*64})
+                else:
+                    with self.assertRaises(enroll.Hold):
+                        enroll.verify_official_wake(Mock(), payload, NOW, primary=True)
 
     def test_skipped_readback_and_cancelled_workflow_do_not_wake_enrollment(self):
         for conclusion, readback in (('success', 'skipped'), ('cancelled', 'success')):

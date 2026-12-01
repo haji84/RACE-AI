@@ -227,7 +227,7 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         triggers = self.workflow.split('permissions:', 1)[0]
         events = triggers.split('  repository_dispatch:', 1)[1].split('  push:', 1)[0]
         accepted = events.split('[')[1].split(']')[0]
-        sealed = ('keirin-sealed-readback-finished', 'keirin-dt-r1-prospective-finished')
+        sealed = ('keirin-sealed-readback-finished', 'keirin-dt-r1-prospective-finished', 'keirin-dt-r1-retained')
         results = ('keirin-official-sp-settled', 'keirin-dt-r1-registered-result-finished')
         self.assertCountEqual((part.strip() for part in accepted.split(',')), (*sealed, *results))
         followup = self.privileged.split('Advance verified DT-R1 forecast stages', 1)[1].split('      - name:', 1)[0]

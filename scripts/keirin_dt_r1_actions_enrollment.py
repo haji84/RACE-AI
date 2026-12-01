@@ -1,4 +1,4 @@
-"""Start the registered DT-R1 prospective study from official Git metadata."""
+"""Start the existing DT-R1 forecasts from official Git metadata."""
 
 import argparse
 from datetime import date, datetime, time, timedelta, timezone
@@ -16,10 +16,11 @@ from scripts.keirin_dt_r1_actions_followup import (
     _queue_clear, _ready, _run_identity,
 )
 from scripts.keirin_official_sp_watchdog import (
-    CAPTURE_JOB, READBACK_JOB, TRUSTED_EVENTS as OFFICIAL_EVENTS,
-    WORKFLOW_PATH as OFFICIAL_WORKFLOW_PATH, Hold, REPO, REPO_API, REPO_ID,
-    active_workflow as active_official_workflow, call_gh, decode, listing, main_head,
-    metadata, positive_id, require, sha, utc, validate_run as validate_official_run,
+    CAPTURE_JOB, READBACK_JOB, READBACK_SCHEMA, TRUSTED_EVENTS as OFFICIAL_EVENTS,
+    WORKFLOW_API as OFFICIAL_WORKFLOW_API, WORKFLOW_PATH as OFFICIAL_WORKFLOW_PATH,
+    Hold, REPO, REPO_API, REPO_ID,
+    active_workflow as active_official_workflow, baseline_receipt_ids, call_gh, decode, listing, main_head,
+    metadata, positive_id, require, safe_job_report, sha, utc, validate_run as validate_official_run,
 )
 
 
@@ -30,6 +31,8 @@ INDEX_ROOT = 'state/keirin/ab/official-sp/v1'
 STUDY_START = date(2026, 12, 1)
 REQUIRED_DAYS = 3
 CLAIM_NAME = 'keirin-dt-r1-prospective-enrollment-'
+PRIMARY_CLAIM = 'keirin-dt-r1-primary-shadow-'
+PRIMARY_MODE = 'dt-r1-shadow'
 MAX_PAGES = 10  # GitHub returns at most 1,000 filtered runs.
 
 
@@ -41,7 +44,7 @@ def _workflow_id(gh):
     return workflow['id']
 
 
-def verify_official_wake(gh, payload, now):
+def verify_official_wake(gh, payload, now, *, primary=False):
     """Accept only a completed first-attempt official capture and readback."""
     reason = 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED'
     trigger = payload.get('workflow_run')
@@ -64,10 +67,45 @@ def verify_official_wake(gh, payload, now):
             and all(job.get('status') == 'completed' and job.get('conclusion') == 'success'
                     and job.get('run_id') == run['id'] and job.get('run_attempt') == 1
                     and job.get('head_sha') == run['head_sha'] for job in selected), reason)
-    return run['id']
+    if not primary:
+        return run['id']
+    reader = next(job for job in selected if job['name'] == READBACK_JOB)
+    started = utc(reader.get('started_at'), now, reason)
+    finished = utc(reader.get('completed_at'), now, reason)
+    require(started <= finished, reason)
+    proof = safe_job_report(gh, run, now, 'readback', 'keirin-git-independent.json', started, finished)
+    today = now.astimezone(JST).date().isoformat()
+    count = proof.get('independently_verified')
+    require(proof.get('schema') == READBACK_SCHEMA and proof.get('day_jst') == today
+            and type(count) is int and 0 < count <= MAX_RACES and proof.get('new_archived') == count, reason)
+    return dict(run_id=run['id'], day_jst=today,
+                originals=baseline_receipt_ids(proof.get('records'), count, today, readback=True))
 
 
-def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_runs=False):
+def verify_scheduled_primary_wake(gh, now, previous_run_id=None):
+    """Cron recovery must find the same completed official readback as an event wake."""
+    reason = 'HOLD_PRIMARY_DT_WAIT_OFFICIAL_READBACK'
+    if previous_run_id is not None:
+        require(positive_id(previous_run_id), reason)
+        rows = [metadata(gh, f'{REPO_API}/actions/runs/{previous_run_id}')]
+        require(rows[0].get('id') == previous_run_id, reason)
+    else:
+        start = datetime.combine(now.astimezone(JST).date(), time.min, JST).astimezone(timezone.utc)
+        query = urlencode(dict(branch='main', status='success', per_page=5,
+                               created='>=' + start.strftime('%Y-%m-%dT%H:%M:%SZ')))
+        packet = metadata(gh, OFFICIAL_WORKFLOW_API + '/runs?' + query)
+        rows, _ = listing(packet, 'workflow_runs', 5, reason)
+    for row in rows:
+        if row.get('event') in OFFICIAL_EVENTS and row.get('run_attempt') == 1:
+            try:
+                return verify_official_wake(gh, {'action': 'completed', 'workflow_run': row}, now, primary=True)
+            except Hold as error:
+                if previous_run_id is not None or str(error) != 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED':
+                    raise
+    raise Hold(reason)
+
+
+def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_runs=False, include_primary_shadow=False):
     since = datetime.combine(start, time.min, JST).astimezone(timezone.utc)
     time_filter = '>=' + since.strftime('%Y-%m-%dT%H:%M:%SZ')
     if before is not None:
@@ -79,7 +117,7 @@ def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_
     total = None
     for page in range(1, MAX_PAGES + 1):
         query = urlencode(dict(branch='main', event='workflow_dispatch',
-                               created='>=' + since.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                               created=time_filter,
                                page=page, per_page=MAX_RUNS))
         response = metadata(gh, WORKFLOW_API + '/runs?' + query)
         rows, count = response.get('workflow_runs'), response.get('total_count')
@@ -94,7 +132,8 @@ def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_
             require(run_id not in seen and created >= since and (before is None or created <= latest), reason)
             seen.add(run_id)
             label = _label(run)
-            if ((label is not None and label[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE})
+            if ((label is not None and (label[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE}
+                                       or include_primary_shadow and label[0] == PRIMARY_MODE))
                     or (include_result_runs and str(run.get('display_title', '')).startswith('KEIRIN registered result '))):
                 runs[run_id] = (run, label)
         if len(seen) == total:
@@ -102,8 +141,8 @@ def _runs_for_study(gh, workflow_id, now, start, *, before=None, include_result_
     raise Hold(reason)
 
 
-def _today_attempted(runs, day, now):
-    return any(label[0] == PROSPECTIVE_BASE and utc(run['created_at'], now).astimezone(JST).date() == day
+def _today_attempted(runs, day, now, mode):
+    return any(label[0] == mode and utc(run['created_at'], now).astimezone(JST).date() == day
                for run, label in runs.values())
 
 
@@ -185,51 +224,66 @@ def eligible_deadline(index, day, now):
     return deadline
 
 
-def _claims(gh, day):
+def _claims(gh, day, *, prefix=CLAIM_NAME):
     reason = 'HOLD_PROSPECTIVE_ENROLLMENT_CLAIM_HISTORY'
-    query = urlencode(dict(name=CLAIM_NAME + day, per_page=2))
+    query = urlencode(dict(name=prefix + day, per_page=2))
     claims, count = listing(metadata(gh, f'{REPO_API}/actions/artifacts?{query}'), 'artifacts', 2, reason)
-    require(len(claims) == count and all(item.get('name') == CLAIM_NAME + day
+    require(len(claims) == count and all(item.get('name') == prefix + day
             and item.get('expired') is False and positive_id(item.get('id')) for item in claims), reason)
     return claims
 
 
-def _require_claim(gh, day, *, checkout_sha, run_id, artifact_id):
-    claims = _claims(gh, day)
+def _require_claim(gh, day, *, checkout_sha, run_id, artifact_id, prefix=CLAIM_NAME):
+    claims = _claims(gh, day, prefix=prefix) if prefix != CLAIM_NAME else _claims(gh, day)
     require(len(claims) == 1 and claims[0]['id'] == artifact_id
             and claims[0].get('workflow_run') == dict(id=run_id, repository_id=REPO_ID,
                 head_repository_id=REPO_ID, head_branch='main', head_sha=checkout_sha),
             'HOLD_PROSPECTIVE_ENROLLMENT_CLAIM_UNVERIFIED')
 
 
-def start_once(gh, client, *, checkout_sha, now, claim=None):
+def start_once(gh, client, *, checkout_sha, now, claim=None, primary=False, primary_evidence=None):
     current = now()
     day = current.astimezone(JST).date()
     report = dict(schema=SCHEMA, day_jst=day.isoformat(), dispatch_attempted=False)
+    mode = PRIMARY_MODE if primary else PROSPECTIVE_BASE
+    lane = 'PRIMARY_DT_SHADOW' if primary else 'PROSPECTIVE_BASELINE'
+    claim_scope = {'prefix': PRIMARY_CLAIM} if primary else {}
+    history_scope = {'include_primary_shadow': True} if primary else {}
+    already_attempted = f'HOLD_{lane}_ALREADY_ATTEMPTED'
     try:
-        require(day >= STUDY_START and main_head(gh) == checkout_sha, 'HOLD_PROSPECTIVE_ENROLLMENT_MAIN')
+        require((primary or day >= STUDY_START) and main_head(gh) == checkout_sha, 'HOLD_PROSPECTIVE_ENROLLMENT_MAIN')
         workflow_id = _workflow_id(gh)
-        daily = _runs_for_study(gh, workflow_id, current, day)
-        require(not _today_attempted(daily, day, current), 'HOLD_PROSPECTIVE_BASELINE_ALREADY_ATTEMPTED')
+        daily = _runs_for_study(gh, workflow_id, current, day, **history_scope)
+        require(not _today_attempted(daily, day, current, mode), already_attempted)
         pin = _archive_tip(gh)
-        deadline = eligible_deadline(_index_at_tip(gh, pin, day), day.isoformat(), current)
-        earlier = _runs_for_study(gh, workflow_id, current, STUDY_START) if day > STUDY_START else daily
-        verified = _verified_days(client, earlier, current)
-        report.update(source_index_commit=pin, deadline_at=deadline.isoformat(), verified_days=len(verified))
-        if len(verified) >= REQUIRED_DAYS:
-            return dict(report, state='STOP_PROSPECTIVE_THREE_VERIFIED_DAYS')
+        index = _index_at_tip(gh, pin, day)
+        deadline = eligible_deadline(index, day.isoformat(), current)
+        if primary:
+            proof = primary_evidence or {}
+            require(proof.get('day_jst') == day.isoformat() and positive_id(proof.get('run_id'))
+                    and proof.get('originals') and all(
+                        index['originals'].get(race, {}).get('baseline_cipher_sha256') == digest
+                        for race, digest in proof['originals'].items()), 'HOLD_PRIMARY_DT_READBACK_INDEX_MISMATCH')
+        report.update(source_index_commit=pin, deadline_at=deadline.isoformat())
+        if not primary:
+            earlier = _runs_for_study(gh, workflow_id, current, STUDY_START) if day > STUDY_START else daily
+            verified = _verified_days(client, earlier, current)
+            report['verified_days'] = len(verified)
+            if len(verified) >= REQUIRED_DAYS:
+                return dict(report, state='STOP_PROSPECTIVE_THREE_VERIFIED_DAYS')
         if claim is None:
-            require(not _claims(gh, day.isoformat()), 'HOLD_PROSPECTIVE_ENROLLMENT_ALREADY_CLAIMED')
+            require(not _claims(gh, day.isoformat(), **claim_scope), 'HOLD_PROSPECTIVE_ENROLLMENT_ALREADY_CLAIMED')
             _queue_clear(gh, workflow_id)
-            return dict(report, state='READY_PROSPECTIVE_BASELINE')
+            return dict(report, state=f'READY_{lane}')
         run_id, artifact_id, planned_pin = claim
         require(planned_pin == pin, 'HOLD_PROSPECTIVE_ARCHIVE_CHANGED')
-        _require_claim(gh, day.isoformat(), checkout_sha=checkout_sha, run_id=run_id, artifact_id=artifact_id)
+        _require_claim(gh, day.isoformat(), checkout_sha=checkout_sha, run_id=run_id, artifact_id=artifact_id,
+                       **claim_scope)
         latest = now()
         require(latest.astimezone(JST).date() == day and current <= latest < deadline,
                 'HOLD_PROSPECTIVE_ENROLLMENT_TIME_CHANGED')
-        daily = _runs_for_study(gh, workflow_id, latest, day)
-        require(not _today_attempted(daily, day, latest), 'HOLD_PROSPECTIVE_BASELINE_ALREADY_ATTEMPTED')
+        daily = _runs_for_study(gh, workflow_id, latest, day, **history_scope)
+        require(not _today_attempted(daily, day, latest, mode), already_attempted)
         _queue_clear(gh, workflow_id)
         require(_archive_tip(gh) == pin, 'HOLD_PROSPECTIVE_ARCHIVE_CHANGED')
         require(main_head(gh) == checkout_sha, 'HOLD_PROSPECTIVE_ENROLLMENT_MAIN')
@@ -238,11 +292,12 @@ def start_once(gh, client, *, checkout_sha, now, claim=None):
         reason = 'HOLD_PROSPECTIVE_ENROLLMENT_DISPATCH_UNCONFIRMED'
         response = gh(('api', '--hostname', 'github.com', '-H', 'X-GitHub-Api-Version: 2022-11-28',
                        '--method', 'POST', WORKFLOW_API + '/dispatches',
-                       '-f', 'ref=main', '-F', 'return_run_details=true', '-f', f'inputs[mode]={PROSPECTIVE_BASE}',
-                       '-f', f'inputs[dossier_day]={day.isoformat()}', '-f', 'inputs[dt_r1_prospective_followup]=true'))
+                       '-f', 'ref=main', '-F', 'return_run_details=true', '-f', f'inputs[mode]={mode}',
+                       '-f', f'inputs[dossier_day]={day.isoformat()}', '-f',
+                       f'inputs[dt_r1_probability_archive]={pin}' if primary else 'inputs[dt_r1_prospective_followup]=true'))
         run_id = decode(response, 4096, reason).get('workflow_run_id')
         require(positive_id(run_id), reason)
-        return dict(report, state='DISPATCHED_PROSPECTIVE_BASELINE', baseline_run_id=run_id)
+        return dict(report, state=f'DISPATCHED_{lane}', baseline_run_id=run_id)
     except (Hold, OSError, ValueError, subprocess.SubprocessError) as error:
         if report['dispatch_attempted']:
             state = 'HOLD_PROSPECTIVE_ENROLLMENT_DISPATCH_UNCONFIRMED'
@@ -255,6 +310,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', required=True, type=Path)
     parser.add_argument('--dispatch', action='store_true')
+    parser.add_argument('--primary-shadow', action='store_true')
     args = parser.parse_args(argv)
     try:
         event = os.environ['GITHUB_EVENT_NAME']
@@ -268,11 +324,11 @@ def main(argv=None):
                 and os.environ.get('GITHUB_SHA') == checkout and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
                 and event in ('schedule', 'push', 'workflow_run') and os.environ.get('GH_TOKEN'),
                 'HOLD_UNTRUSTED_PROSPECTIVE_ENROLLMENT_RUNTIME')
-        wake_id = None
-        if event == 'workflow_run':
-            with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
-                wake = decode(stream.read(2_000_001), 2_000_000, 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED')
-            wake_id = verify_official_wake(call_gh, wake, datetime.now(timezone.utc))
+        ready_state = 'READY_PRIMARY_DT_SHADOW' if args.primary_shadow else 'READY_PROSPECTIVE_BASELINE'
+        if args.primary_shadow:
+            require(event in ('workflow_run', 'schedule') and os.environ.get('GITHUB_REF_PROTECTED') == 'true'
+                    and os.environ.get('GITHUB_JOB') == 'trusted-fallback', 'HOLD_UNTRUSTED_PRIMARY_DT_WAKE')
+        wake_id, primary_evidence, previous = None, None, None
         claim = None
         if args.dispatch:
             require(event != 'push', 'HOLD_UNTRUSTED_PROSPECTIVE_ENROLLMENT_RUNTIME')
@@ -281,15 +337,32 @@ def main(argv=None):
             plan = decode(args.plan.read_bytes(), 4096, 'HOLD_PROSPECTIVE_ENROLLMENT_PLAN_UNVERIFIED')
             planned_pin = plan.get('source_index_commit')
             require(positive_id(run_id) and positive_id(artifact_id) and sha(planned_pin)
-                    and plan.get('schema') == SCHEMA and plan.get('state') == 'READY_PROSPECTIVE_BASELINE'
+                    and plan.get('schema') == SCHEMA and plan.get('state') == ready_state
                     and plan.get('day_jst') == datetime.now(JST).date().isoformat(),
                     'HOLD_PROSPECTIVE_ENROLLMENT_PLAN_UNVERIFIED')
             claim = run_id, artifact_id, planned_pin
+            if args.primary_shadow:
+                previous = plan.get('official_wake_run_id')
+                require(positive_id(previous), 'HOLD_PRIMARY_DT_WAIT_OFFICIAL_READBACK')
+        if event == 'workflow_run':
+            with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
+                wake = decode(stream.read(2_000_001), 2_000_000, 'HOLD_PROSPECTIVE_OFFICIAL_WAKE_UNVERIFIED')
+            evidence = verify_official_wake(call_gh, wake, datetime.now(timezone.utc), primary=args.primary_shadow)
+            if args.primary_shadow:
+                primary_evidence = evidence
+            else:
+                wake_id = evidence
+        elif args.primary_shadow:
+            primary_evidence = verify_scheduled_primary_wake(call_gh, datetime.now(timezone.utc), previous)
+        if primary_evidence is not None:
+            wake_id = primary_evidence['run_id']
+            require(previous is None or previous == wake_id, 'HOLD_PRIMARY_DT_WAIT_OFFICIAL_READBACK')
         result = start_once(call_gh, GitHubEvidenceClient(token=os.environ['GH_TOKEN']), checkout_sha=checkout,
-                            now=lambda: datetime.now(timezone.utc), claim=claim)
+                            now=lambda: datetime.now(timezone.utc), claim=claim, primary=args.primary_shadow,
+                            primary_evidence=primary_evidence)
         if wake_id is not None:
             result['official_wake_run_id'] = wake_id
-        if not args.dispatch and event != 'push' and result['state'] == 'READY_PROSPECTIVE_BASELINE':
+        if not args.dispatch and event != 'push' and result['state'] == ready_state:
             with args.plan.open('x') as stream:
                 json.dump(result, stream, sort_keys=True, allow_nan=False)
             with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:

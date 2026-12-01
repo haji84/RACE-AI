@@ -21,7 +21,7 @@ from scripts.keirin_dt_r1_actions_followup import (
 )
 from scripts.keirin_dt_r1_future_readback import fetch_report
 from scripts.keirin_official_sp_watchdog import (
-    Hold, REPO_API, REPO_ID, call_gh, decode, listing, main_head, metadata, positive_id, require, sha, utc,
+    Hold, REPO, REPO_API, REPO_ID, call_gh, decode, listing, main_head, metadata, positive_id, require, sha, utc,
 )
 
 SCHEMA = 'DT_R1_REGISTERED_PROSPECTIVE_RESULT_V1'
@@ -29,7 +29,13 @@ CLAIM = 'keirin-dt-r1-prospective-result'
 RETENTION_DAYS = 21  # Matches the referenced producer and readback artifacts.
 RESULT_PROOF = 'HOLD_PROSPECTIVE_RESULT_SNAPSHOT_UNVERIFIED'
 RESULT_CLAIM = 'HOLD_PROSPECTIVE_RESULT_CLAIM_UNVERIFIED'
-SCORING_LABEL = re.compile(rf'KEIRIN registered result ([a-z-]+) ({RUN_ID}) ([0-9a-f]{{64}})')
+RECOVERY_SUFFIX = '-recovery'
+WATCHDOG_FILE = 'keirin-pr71-watchdog.yml'
+WATCHDOG_PATH = f'.github/workflows/{WATCHDOG_FILE}'
+WATCHDOG_JOB = 'trusted-fallback'
+CLAIM_STEP = 'Claim this independent readback and official result revision'
+DISPATCH_STEP = 'Dispatch the existing protected official rescore'
+SCORING_LABEL = re.compile(rf'KEIRIN registered result ([a-z0-9-]+) ({RUN_ID}) ([0-9a-f]{{64}})')
 PRIMARY_COMPARATORS = {
     'dt-r1-official-line-relationship-rescore': ('line_113_minus_line_113_zero',),
     'dt-r1-official-back-third-rescore': ('third_back_predicted_minus_order_106',
@@ -65,6 +71,53 @@ def _result_claims(gh, name):
     require(count == len(rows) <= 1 and all(row.get('name') == name and positive_id(row.get('id'))
             and row.get('expired') is False for row in rows), RESULT_CLAIM)
     return rows
+
+
+def _verify_original_dispatch_skipped(gh, claim, *, current_run=None):
+    """Accept only GitHub evidence that the original POST step never ran."""
+    reason = 'HOLD_REGISTERED_RESULT_DISPATCH_SKIP_UNVERIFIED'
+    witness = claim.get('workflow_run')
+    require(type(witness) is dict and positive_id(witness.get('id')) and witness['id'] != current_run
+            and witness == dict(id=witness['id'], repository_id=REPO_ID, head_repository_id=REPO_ID,
+                                head_branch='main', head_sha=witness.get('head_sha'))
+            and sha(witness.get('head_sha')), reason)
+    workflow = metadata(gh, f'{REPO_API}/actions/workflows/{WATCHDOG_FILE}')
+    require(positive_id(workflow.get('id')) and workflow.get('path') == WATCHDOG_PATH
+            and workflow.get('state') == 'active', reason)
+    path = f"{REPO_API}/actions/runs/{witness['id']}"
+    run = metadata(gh, path)
+    require(run.get('id') == witness['id'] and run.get('workflow_id') == workflow['id']
+            and run.get('path') == WATCHDOG_PATH and run.get('head_branch') == 'main'
+            and run.get('head_sha') == witness['head_sha']
+            and run.get('event') in ('schedule', 'workflow_run', 'repository_dispatch')
+            and all(type(run.get(key)) is dict and run[key].get('id') == REPO_ID
+                    and run[key].get('full_name') == REPO for key in ('repository', 'head_repository'))
+            and run.get('status') == 'completed' and _ready(run, allow_failure=True), reason)
+    jobs, count = listing(metadata(gh, path + '/attempts/1/jobs?per_page=100'), 'jobs', 100, reason)
+    selected = [job for job in jobs if job.get('name') == WATCHDOG_JOB]
+    require(len(jobs) == count and len(selected) == 1, reason)
+    job = selected[0]
+    require(positive_id(job.get('id')) and job.get('run_id') == run['id']
+            and job.get('head_sha') == witness['head_sha']
+            and job.get('status') == 'completed' and _ready(job, allow_failure=True), reason)
+    steps = job.get('steps')
+    require(type(steps) is list and len(steps) <= 100 and all(type(step) is dict for step in steps), reason)
+    upload, dispatch = ([step for step in steps if step.get('name') == name]
+                        for name in (CLAIM_STEP, DISPATCH_STEP))
+    require(len(upload) == len(dispatch) == 1 and
+            all(positive_id(step.get('number')) and step.get('status') == 'completed'
+                for step in (upload[0], dispatch[0])) and
+            upload[0]['number'] < dispatch[0]['number'] and upload[0].get('conclusion') == 'success'
+            and dispatch[0].get('conclusion') == 'skipped', reason)
+
+
+def _matching_scores(runs, address):
+    matches = []
+    for row, _ in runs.values():
+        title = SCORING_LABEL.fullmatch(str(row.get('display_title', '')))
+        if title and title.groups() == address:
+            matches.append(row)
+    return matches
 
 
 def _recent_study_runs(gh, workflow_id, now):
@@ -103,18 +156,27 @@ def pick_result(gh, client, runs, *, now, pin):
         digest = snapshots[day]
         row, (_, producer, baseline) = signal
         reader = str(row['id'])
-        if digest is None or _result_claims(gh, _name(reader, digest)):
+        if digest is None or _matching_scores(runs, (mode, reader, digest)):
             continue
         end = datetime.combine(day + timedelta(days=1), time.min, JST) - timedelta(microseconds=1)
+        name = _name(reader, digest)
         try:
+            if _result_claims(gh, name + RECOVERY_SUFFIX):
+                continue
+            first_claim = _result_claims(gh, name)
+            if first_claim:
+                _verify_original_dispatch_skipped(gh, first_claim[0])
             proof = _prospective_verified_reader(client, runs, signal, end)
             require(proof.get('verified_readback_run_id') == reader, 'HOLD_PROSPECTIVE_RESULT_READBACK_UNVERIFIED')
         except Hold as error:
             hold = error
             continue
-        return dict(schema=SCHEMA, state='READY_REGISTERED_RESULT', claim_name=_name(reader, digest),
+        plan = dict(schema=SCHEMA, state='READY_REGISTERED_RESULT', claim_name=name,
                     day_jst=day.isoformat(), mode=mode, base_run=baseline, producer_run=producer,
                     readback_run=reader, result_snapshot_sha256=digest, source_index_commit=pin)
+        if first_claim:
+            plan.update(claim_name=name + RECOVERY_SUFFIX, original_claim_id=first_claim[0]['id'])
+        return plan
     if hold:
         raise hold
     return None
@@ -151,11 +213,7 @@ def review_results(gh, client, runs, *, now, pin):
         for day in days:
             reader, (_, producer, baseline) = readbacks[(day, mode)]
             address = (mode, str(reader['id']), current[day])
-            matches = []
-            for row, _ in runs.values():
-                title = SCORING_LABEL.fullmatch(str(row.get('display_title', '')))
-                if title and title.groups() == address:
-                    matches.append(row)
+            matches = _matching_scores(runs, address)
             require(len(matches) <= 1, 'HOLD_AMBIGUOUS_PROSPECTIVE_RESULT')
             if not matches or not _ready(matches[0]):
                 break
@@ -205,10 +263,22 @@ def dispatch_result(gh, *, plan, checkout, now, run_id, artifact_id):
             and sha(plan.get('source_index_commit')) and STUDY_START <= day < now.astimezone(JST).date()
             and day.isoformat() == plan['day_jst'], reason)
     name = _name(runs[2], digest)
-    claims = _result_claims(gh, name)
-    require(plan.get('claim_name') == name and len(claims) == 1 and claims[0]['id'] == artifact_id
+    recovering = 'original_claim_id' in plan
+    claim_name = name + RECOVERY_SUFFIX if recovering else name
+    claims = _result_claims(gh, claim_name)
+    require(plan.get('claim_name') == claim_name and len(claims) == 1 and claims[0]['id'] == artifact_id
             and claims[0].get('workflow_run') == dict(id=run_id, repository_id=REPO_ID,
                 head_repository_id=REPO_ID, head_branch='main', head_sha=checkout), RESULT_CLAIM)
+    if recovering:
+        first_claim = _result_claims(gh, name)
+        require(len(first_claim) == 1 and positive_id(plan.get('original_claim_id'))
+                and first_claim[0]['id'] == plan['original_claim_id'] != artifact_id, RESULT_CLAIM)
+        _verify_original_dispatch_skipped(gh, first_claim[0], current_run=run_id)
+        # The watchdog serializes its own claims. Recheck result runs in case an operator
+        # requested an exact rescore between planning and having the recovery claim.
+        recent = _runs_for_study(gh, _workflow_id(gh), now, now.astimezone(JST).date(), include_result_runs=True)
+        require(not _matching_scores(recent, (plan['mode'], runs[2], digest)),
+                'HOLD_REGISTERED_RESULT_ALREADY_REQUESTED')
     tip = _archive_tip(gh)
     require(result_snapshot(_index_at_tip(gh, tip, plan['day_jst']), plan['day_jst']) == digest,
             'HOLD_REGISTERED_RESULT_SUPERSEDED')

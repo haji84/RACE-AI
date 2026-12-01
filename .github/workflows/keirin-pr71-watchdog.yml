@@ -16,7 +16,7 @@ on:
     branches: [main]
     types: [completed]
   repository_dispatch:
-    types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished,
+    types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished, keirin-dt-r1-retained,
             keirin-official-sp-settled, keirin-dt-r1-registered-result-finished]
   push:
     branches: [main]
@@ -244,17 +244,37 @@ jobs:
           echo 'A dispatch acknowledgement is not a live forecast or schedule-success proof.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Advance verified DT-R1 forecast stages
+        id: sealed-followup
         if: >-
           (github.event_name == 'schedule' ||
            (github.event_name == 'repository_dispatch' &&
-            contains(fromJSON('["keirin-sealed-readback-finished","keirin-dt-r1-prospective-finished"]'), github.event.action)) ||
+            contains(fromJSON('["keirin-sealed-readback-finished","keirin-dt-r1-prospective-finished","keirin-dt-r1-retained"]'), github.event.action)) ||
            (github.event_name == 'workflow_run' &&
             github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
             startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed '))) && !cancelled()
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -m scripts.keirin_dt_r1_actions_followup
+        shell: bash
+        run: python -m scripts.keirin_dt_r1_actions_followup --codex-plan "$RUNNER_TEMP/keirin-codex-start.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Claim the initial Codex forecast for this retained DT-R1 batch
+        id: codex-claim
+        if: steps.sealed-followup.outputs.codex_claim != '' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sealed-followup.outputs.codex_claim }}
+          path: ${{ runner.temp }}/keirin-codex-start.json
+          retention-days: 21
+          if-no-files-found: error
+      - name: Dispatch the existing Codex independent forecast once
+        if: steps.codex-claim.outputs.artifact-id != '' && !cancelled()
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEIRIN_CODEX_CLAIM_ID: ${{ steps.codex-claim.outputs.artifact-id }}
+        shell: bash
+        run: python -m scripts.keirin_dt_r1_actions_followup --codex-plan "$RUNNER_TEMP/keirin-codex-start.json" --dispatch-codex | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check official originals, daily history and the registered study limit
         id: eligibility
@@ -280,6 +300,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DT_R1_ENROLLMENT_CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
         run: python -m scripts.keirin_dt_r1_actions_enrollment --plan "$RUNNER_TEMP/dt-r1-prospective-enrollment.json" --dispatch
+
+      - name: Check the first daily DT-R1 forecast after official independent readback
+        id: primary-dt
+        if: >-
+          github.ref_protected && github.run_attempt == '1' && !cancelled() &&
+          (github.event_name == 'schedule' ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.keirin_dt_r1_actions_enrollment --primary-shadow --plan "$RUNNER_TEMP/keirin-primary-dt.json"
+      - name: Claim one primary DT-R1 forecast per official day
+        id: primary-dt-claim
+        if: steps.primary-dt.outputs.day != '' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-dt-r1-primary-shadow-${{ steps.primary-dt.outputs.day }}
+          path: ${{ runner.temp }}/keirin-primary-dt.json
+          retention-days: 21
+          if-no-files-found: error
+      - name: Start the existing protected DT-R1 inference
+        if: steps.primary-dt-claim.outputs.artifact-id != '' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DT_R1_ENROLLMENT_CLAIM_ID: ${{ steps.primary-dt-claim.outputs.artifact-id }}
+        run: python -m scripts.keirin_dt_r1_actions_enrollment --primary-shadow --plan "$RUNNER_TEMP/keirin-primary-dt.json" --dispatch
 
       - name: Check registered prospective studies for a new official result
         id: registered-result
