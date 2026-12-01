@@ -24,14 +24,19 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertFalse(check(dict(verified_originals=1, result_revisions_in_index=0, scored=0)))
         self.assertFalse(check(dict(verified_originals=0, result_revisions_in_index=0, scored=0)))
 
-    def run_entrypoint(self, payload, **changes):
+    def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
+            job_output = Path(temp) / 'output'
             env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='repository_dispatch',
                        GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID), GITHUB_EVENT_PATH=str(event_path),
-                       GITHUB_SHA='b' * 40, GITHUB_WORKSPACE=temp, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-private')
+                       GITHUB_SHA='b' * 40, GITHUB_WORKSPACE=temp, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-private',
+                       GITHUB_RUN_ID='123456', GITHUB_OUTPUT=str(job_output))
             env.update(changes)
+            counts = dict(verified_originals=0, result_revisions_in_index=0,
+                          records_read=0, verified_unmatched_skipped=0)
+            counts.update(score_counts or {})
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(score, 'datetime', SimpleNamespace(now=lambda _: NOW)),
@@ -39,18 +44,18 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
                 patch.object(score, 'verify_day_records', return_value=iter(())),
                 patch.object(score, 'run_settlement',
-                             return_value=dict(counts=dict(verified_originals=0, result_revisions_in_index=0,
-                                                           records_read=0, verified_unmatched_skipped=0),
-                                               comparison=dict(eligible_matches=0), coverage={},
+                             return_value=dict(counts=counts,
+                                               comparison=dict(eligible_matches=0), coverage=score_coverage or {},
                                                evaluation_sha256='c' * 64)) as settle,
-                patch.object(score, 'append_score_revision') as append,
+                patch.object(score, 'append_score_revision', side_effect=lambda *a, **k: dict(saved or {})) as append,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
             ):
                 result = score.main()
                 intact = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM') == 'fixture-private'
             return SimpleNamespace(result=result, checkout=checkout, fetch=fetch, settle=settle, intact=intact,
-                                   append=append, output=out.getvalue(), error=err.getvalue())
+                                   append=append, output=out.getvalue(), error=err.getvalue(),
+                                   outputs=job_output.read_text() if job_output.exists() else '')
 
     def test_notification_payload_cannot_override_scan_day_key_code_or_index(self):
         forged = dict(day='2000-01-01', sha='f' * 40, index='f' * 40, private_pem='fake-private')
@@ -85,6 +90,42 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         upstream = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
+
+    def test_only_automatic_new_or_same_run_verified_scores_signal_pages(self):
+        counts = dict(verified_originals=1, result_revisions_in_index=1, scored=1)
+        review = dict(written=False, preview=True, revision='d' * 40)
+        automatic = self.run_entrypoint(notice(), score_counts=counts, saved=review)
+        label, _, wire = automatic.outputs.strip().partition('=')
+        self.assertEqual(automatic.result, 0)
+        self.assertEqual(label, 'pages_refresh')
+        self.assertEqual(json.loads(wire), [dict(day=day, evaluation_sha256='c' * 64, score_commit='d' * 40)
+                                           for day in ('2026-12-01', '2026-12-02')])
+        self.assertEqual(automatic.append.call_args.kwargs['refresh'],
+                         dict(run_id='123456', observed_at=NOW.isoformat()))
+        self.assertNotIn('preview', automatic.output)
+        for result in (
+            self.run_entrypoint(notice(), score_counts=counts, saved=dict(review, preview=False)),
+            self.run_entrypoint(notice(), score_counts=dict(counts, scored=0), saved=dict(review, preview=False)),
+            self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                                score_counts=counts, saved=dict(written=True, revision='d' * 40)),
+        ):
+            self.assertEqual(result.result, 0)
+            self.assertFalse(result.outputs)
+
+    def test_zero_strict_results_refresh_only_for_authenticated_selected_correction(self):
+        counts = dict(verified_originals=1, result_revisions_in_index=2, scored=0)
+        written = dict(written=True, preview=True, revision='d' * 40)
+        corrected = self.run_entrypoint(notice(), score_counts=counts, saved=written,
+                                        score_coverage={'normal_official_result_unavailable': 1})
+        self.assertEqual(corrected.result, 0)
+        self.assertTrue(corrected.outputs.startswith('pages_refresh='))
+        self.assertIn('refresh', corrected.append.call_args.kwargs)
+        for coverage in ({}, {'official_result_archive_or_admission_held': 1}, {'official_revision_mismatch': 1}):
+            held = self.run_entrypoint(notice(), score_counts=counts, saved=dict(written, preview=False),
+                                       score_coverage=coverage)
+            self.assertEqual(held.result, 0)
+            self.assertFalse(held.outputs)
+            self.assertNotIn('refresh', held.append.call_args.kwargs)
 
     def test_manual_period_reads_one_archive_without_appending_daily_scores(self):
         run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch',
