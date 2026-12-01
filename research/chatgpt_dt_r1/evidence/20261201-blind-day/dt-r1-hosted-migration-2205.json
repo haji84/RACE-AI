@@ -1,0 +1,38 @@
+{
+  "head_sha": "8523b7f73c998900dcdc5b320a31bef0a37154f6",
+  "job_id": 142660682722,
+  "records": {
+    "DT_R1_ACTIONS_PROSPECTIVE_ENROLLMENT_V1": {
+      "day_jst": "2026-12-01",
+      "dispatch_attempted": false,
+      "schema": "DT_R1_ACTIONS_PROSPECTIVE_ENROLLMENT_V1",
+      "state": "HOLD_PROSPECTIVE_OUTCOMES_ALREADY_REGISTERED"
+    },
+    "RACE_AI_KEIRIN_OFFICIAL_SP_HOSTED_SHADOW_V1": {
+      "dispatch_attempted": false,
+      "github_reads": {
+        "artifact_zips": 0,
+        "json": 7,
+        "raw_contents": 0
+      },
+      "gorione": {
+        "current": {
+          "action": "HOLD",
+          "day_jst": "2026-12-01",
+          "reason": "HOLD_GORIONE_UNVERIFIED_EVIDENCE"
+        }
+      },
+      "main_sha": "8523b7f73c998900dcdc5b320a31bef0a37154f6",
+      "official_sp": {
+        "decision": "HOLD_ACTIVE_OFFICIAL_SP_WORKFLOW",
+        "dispatch_attempted": false,
+        "main_sha": "8523b7f73c998900dcdc5b320a31bef0a37154f6",
+        "schema": "RACE_AI_KEIRIN_OFFICIAL_SP_WATCHDOG_V1"
+      },
+      "schema": "RACE_AI_KEIRIN_OFFICIAL_SP_HOSTED_SHADOW_V1",
+      "state": "OBSERVED"
+    }
+  },
+  "server_job_log_sha256": "f3f25c810941dadc1b4881ba83398ff974e276d95cd14f38a4dd5da966cc7dae",
+  "workflow_run_id": 46652657523
+}
