@@ -1,0 +1,64 @@
+{
+  "code_sha": "3426130d6848a39b45b8a1bf51ae031c0ea8f0d6",
+  "day_jst": "2026-12-02",
+  "official_replay": {
+    "attempted": 12,
+    "baseline_code": "531405e393fa76a671e5743c41455cfb0a922e63",
+    "baseline_elapsed_seconds": 613.064,
+    "baseline_run": 46717956831,
+    "fixed_draws_per_race": 1000,
+    "identical_coverage_and_scores": true,
+    "official_index_commit": "5f40bc59ea314d0e0019f8e4b14d0b803630d2cd",
+    "optimized_code": "3426130d6848a39b45b8a1bf51ae031c0ea8f0d6",
+    "optimized_elapsed_seconds": 228.378,
+    "optimized_report_sha256": "318c47b00b507a154513b3d6bc6f590ca40ab2d5a001375420a540c3f2b9cc9a",
+    "optimized_run": 46726777516
+  },
+  "official_sources": {
+    "archived_originals": 6,
+    "capture_job": 142919888553,
+    "independent_job": 142925045743,
+    "independently_checked_originals": 6,
+    "index_commit": "7a3a6bb164fa3279377e492bdd939c79c3a80c34",
+    "registered_races": 70,
+    "run_id": 46724459100
+  },
+  "readiness_score": {
+    "counts": {
+      "back_leader_scored": 0,
+      "duplicate_records_ignored": 0,
+      "held_verified_originals": 2,
+      "records_read": 2,
+      "result_revisions_in_index": 0,
+      "revised_result_slots": 0,
+      "scored": 0,
+      "verified_originals": 2
+    },
+    "hold_reasons": {
+      "official_result_unavailable": 2
+    },
+    "job_id": 142929396890,
+    "run_id": 46727487891,
+    "saved": false,
+    "settlement_sha256": "a82196276e6e214deeff83313f0baaebca2f35d76a199e121b425c79ff567961"
+  },
+  "schema": "GORICAL_PROSPECTIVE_SHADOW_EVIDENCE_V1",
+  "scope": "PROTECTED_SHADOW_WITHOUT_POST_RACE_OUTCOMES",
+  "shadow": {
+    "archived_originals": 2,
+    "attest_job": 142928401666,
+    "event": "workflow_run",
+    "first_cipher_commit": "7d8f97b994b2e9ac9911d863db4866d7ba504a5c",
+    "holds": {},
+    "independent_job": 142928191082,
+    "independently_attested_originals": 2,
+    "maximum_margin_seconds": 17153,
+    "minimum_margin_seconds": 15953,
+    "origin_commit": "27996eb51f42c3744875d3a92577b3e1d6619a9e",
+    "origin_proof_set_sha256": "56c2fc89b6e8828121afe2610dcb884038a509a167c278c07c0f7522af07c05c",
+    "producer_job": 142926639738,
+    "run_id": 46726720483,
+    "server_readback_at": "2026-12-01T19:31:07+00:00",
+    "upstream_completion_to_independent_readback_seconds": 160
+  }
+}
