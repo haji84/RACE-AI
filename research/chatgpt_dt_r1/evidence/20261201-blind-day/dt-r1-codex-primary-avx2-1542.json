@@ -1,0 +1,232 @@
+{
+  "schema": "DT_R1_CODEX_PRIMARY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR",
+  "state": "DT_CODEX_PRIMARY_PAIR_SCORED",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46590815573",
+  "reader_code_commit": "dc739e8198101c412849e47aa1786cd307d85f1b",
+  "forecast_archive_commit": "ab42e4ff22b70f5c58b00f5cf21df4decfb32cbd",
+  "result_archive_commit": "ab42e4ff22b70f5c58b00f5cf21df4decfb32cbd",
+  "python_version": "3.12.16",
+  "native_runtime": {
+    "blas_kernel": "SkylakeX",
+    "blas_threads": 4,
+    "exp_kernel": "AVX512_SKX"
+  },
+  "registered_races": 59,
+  "independently_timed_candidates": 35,
+  "owner_originals_replayed": 35,
+  "forecast_holds": {
+    "NO_RETAINED_FIRST_T15_ORIGINAL": 6,
+    "SAVED_ORIGINAL_MISSING": 18
+  },
+  "forecast_replay_diagnostics": {},
+  "exact_numerical_replay": {
+    "attempted": 22,
+    "cases": 22,
+    "errors": 0,
+    "matched": 22,
+    "max_cases": 23,
+    "max_seconds": 40,
+    "profile_attempts_skipped_for_time": 0,
+    "profiles": {
+      "openblas_haswell_avx2": {
+        "attempted": 22,
+        "errors": 0,
+        "evaluated": 22,
+        "exact_match_runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ],
+        "exact_matches": 22,
+        "runtimes": [
+          {
+            "blas_kernel": "Haswell",
+            "blas_threads": 4,
+            "cases": 22,
+            "exp_kernel": "AVX2"
+          }
+        ]
+      }
+    },
+    "required_runtime": {
+      "blas_kernel": "Haswell",
+      "blas_threads": 4,
+      "exp_kernel": "AVX2"
+    },
+    "runtime_unconfirmed": 0,
+    "skip_reasons": {},
+    "skipped": 0
+  },
+  "exact_primary_comparison": {
+    "no_history_control": {
+      "absent_among_replayed_primary": 17,
+      "exact_among_replayed_primary": 5,
+      "market_hash_held_among_replayed_primary": 13,
+      "market_hash_mismatch_encountered": 13,
+      "market_hash_mismatch_primary_held": 0,
+      "scored_pairs": 0
+    },
+    "primary": {
+      "independently_timed": 35,
+      "replayed": 35
+    },
+    "replay_policy": "EXACT_PRIMARY_COLD_MARKET_HELD_V1"
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 33,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 18,
+    "VERIFIED_NORMAL": 8
+  },
+  "metrics": {
+    "paired_codex": {
+      "codex_all_targets": {
+        "evaluable": 8,
+        "exacta": {
+          "1": {
+            "all_target_rate": 0.0,
+            "hits": 0,
+            "predicted_rate": 0.0
+          },
+          "2": {
+            "all_target_rate": 0.25,
+            "hits": 2,
+            "predicted_rate": 0.2857142857142857
+          }
+        },
+        "holds": {
+          "MISSING_PREDICTION": 1
+        },
+        "not_evaluable": {
+          "MISSING_SAVED_RESULT": 33,
+          "NO_SAVED_OFFICIAL_ORIGINAL": 18
+        },
+        "predicted_evaluable": 7,
+        "prediction_coverage": 0.875,
+        "registered": 59,
+        "trifecta": {
+          "1": {
+            "all_target_rate": 0.0,
+            "hits": 0,
+            "predicted_rate": 0.0
+          },
+          "12": {
+            "all_target_rate": 0.375,
+            "hits": 3,
+            "predicted_rate": 0.42857142857142855
+          },
+          "2": {
+            "all_target_rate": 0.25,
+            "hits": 2,
+            "predicted_rate": 0.2857142857142857
+          },
+          "4": {
+            "all_target_rate": 0.25,
+            "hits": 2,
+            "predicted_rate": 0.2857142857142857
+          },
+          "9": {
+            "all_target_rate": 0.25,
+            "hits": 2,
+            "predicted_rate": 0.2857142857142857
+          }
+        }
+      },
+      "codex_independently_timed": 35,
+      "codex_replayed": 35,
+      "common": {
+        "codex": {
+          "exacta": {
+            "1": 0,
+            "2": 2
+          },
+          "trifecta": {
+            "1": 0,
+            "12": 3,
+            "2": 2,
+            "4": 2,
+            "9": 2
+          }
+        },
+        "dt_r1": {
+          "exacta": {
+            "1": 2,
+            "2": 2
+          },
+          "trifecta": {
+            "1": 2,
+            "12": 3,
+            "2": 3,
+            "4": 3,
+            "9": 3
+          }
+        }
+      },
+      "common_result_states": {
+        "MISSING_SAVED_RESULT": 28,
+        "VERIFIED_NORMAL": 7
+      },
+      "dt_r1_replayed": 35,
+      "exact_probability_replay": {
+        "attempted": 0,
+        "cases": 0,
+        "errors": 0,
+        "matched": 0,
+        "max_cases": 6,
+        "max_seconds": 40,
+        "native_runtime": {
+          "blas_kernel": "SkylakeX",
+          "blas_threads": 4,
+          "exp_kernel": "AVX512_SKX"
+        },
+        "profile_available": true,
+        "runtime_unconfirmed": 0,
+        "skipped": 0
+      },
+      "formal_three_way_races": 0,
+      "official_scorable_pairs": 7,
+      "paired_one_point": {
+        "baseline": "codex",
+        "comparison": "dt_r1",
+        "exacta": {
+          "difference": 0.2857142857142857,
+          "difference_ci95": [
+            -0.3480061383951689,
+            0.6806772846190885
+          ],
+          "paired_races": 7
+        },
+        "interval_scope": "EXPLORATORY_NOMINAL_WILSON_RACES_UNCLUSTERED",
+        "trifecta": {
+          "difference": 0.2857142857142857,
+          "difference_ci95": [
+            -0.3480061383951689,
+            0.6806772846190885
+          ],
+          "paired_races": 7
+        }
+      },
+      "registered_day": 59,
+      "replay_diagnostics": {},
+      "replay_holds": {},
+      "same_source_originals": 35
+    }
+  },
+  "formal_three_way_races": 0,
+  "provider_source_requests": 0,
+  "state_writes": 0,
+  "production_promoted": false,
+  "original_receipt_sha256": "d2aa8f97883fef763ba2a910fdadd813120504109a3214a584b12b7c17955c45",
+  "baseline": {
+    "run_id": "46579661311",
+    "primary_replayed": 19,
+    "native_exact": 13,
+    "alternate_exact": 6,
+    "skipped_for_case_limit": 16
+  },
+  "measured_observer_wall_seconds": 616
+}
