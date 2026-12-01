@@ -537,8 +537,12 @@ def _result_page(body, race):
     soup = BeautifulSoup(body, 'html.parser')
     date = datetime.fromisoformat(race['date'])
     title = text(soup.title) if soup.title else ''
+    date_pattern = (
+        rf'(?<!\d){date.year}年(?:{date.month}|{date.month:02d})月'
+        rf'(?:{date.day}|{date.day:02d})日'
+    )
     checked(race['venue']+'競輪' in title
-            and date.strftime('%Y年')+str(date.month)+'月'+str(date.day)+'日' in title
+            and re.search(date_pattern, title)
             and re.search(r'(?<!\d)'+str(race['race_no'])+r'\s*R(?!\d)', title), 'RACE_TITLE_NOT_CONFIRMED')
     return soup
 
