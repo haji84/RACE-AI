@@ -472,7 +472,7 @@ def collect_final(*,session,inventory,original,clock):
         token=ref['opaque_reference'],official_cutoff_at=original['baseline']['published_cutoff_at'],
         starters=[dict(car=r['car'],registration_id=r['athlete_id']) for r in original['snapshot']['riders']])
     order=form.parse_final_result(result['raw_bytes'],expected_race_id=rid,
-        observed_at=result['observed_at'],expected_reference=reference)
+        observed_at=result['observed_at'],expected_reference=reference,calendar_receipt=cal)
     unit=None;unit_at=None;unit_state='UNAVAILABLE';raws={result['expected_sha256']:result['raw_bytes']}
     try:
         guide=session.fetch('https://www.hofukeirin.jp/ticket/')
@@ -498,9 +498,10 @@ def collect_final(*,session,inventory,original,clock):
 def reparse_final(original,final):
     """Rebind the exact final token to its retained calendar/list and roster."""
     rid=original['race_id'];day=original['day_jst'];listed=final['list_source'];cal=final['calendar_receipt']
+    cal=dict(cal,observed_at=form._aware(cal['observed_at']))
     parsed=cards.receipt.parse_race_list(listed['raw_bytes'],expected_day=day,
         expected_venue_code=int(rid[8:10]),observed_at=form._aware(listed['observed_at']),
-        expected_sha256=listed['expected_sha256'],calendar_receipt=dict(cal,observed_at=form._aware(cal['observed_at'])))
+        expected_sha256=listed['expected_sha256'],calendar_receipt=cal)
     ref=next((r for r in parsed['race_references'] if r['race_no']==int(rid[10:])),None)
     reference=final['expected_reference']
     need(ref is not None and ref['link_kind']=='2' and ref['path']=='/sp/race' and
@@ -516,6 +517,6 @@ def reparse_final(original,final):
         compact=re.sub(r'\s+','',final['list_scripts'][path].decode('utf-8','strict'))
         need(all(part in compact for part in parts),'RESULT_SCRIPT_CHANGED')
     parsed=form.parse_final_result(final['raw_result'],expected_race_id=rid,observed_at=final['observed_at'],
-        expected_reference=reference,verified_unit_evidence=final.get('unit_evidence'),
+        expected_reference=reference,calendar_receipt=cal,verified_unit_evidence=final.get('unit_evidence'),
         source_bytes_by_sha=final['source_bytes_by_sha'],unit_verified_at=final.get('unit_verified_at'))
     return parsed

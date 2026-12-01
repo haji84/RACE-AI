@@ -279,8 +279,34 @@ def parse_history_result(raw, *, expected_registration_id, observed_at, expected
                 profile_sha256=ref["profile_sha256"], reference_token_sha256=ref["token_sha256"])
 
 
+def _bind_final_identity(result, head, race_id, cutoff, observed, calendar_receipt):
+    _need("digestUrl" in result, "FINAL_DIGEST_URL_MISSING")
+    digest_url = result["digestUrl"]
+    _need(type(digest_url) is str, "FINAL_DIGEST_URL_INVALID_TYPE")
+    if digest_url:
+        video = _VIDEO.fullmatch(digest_url)
+        _need(video is not None, "FINAL_DIGEST_URL_MALFORMED")
+        _need(video[1] == video[3] == race_id[8:10] and video[2] == race_id[:8] and
+              int(video[4]) == int(race_id[10:]), "FINAL_PUBLISHED_IDENTIFIERS_DISAGREE")
+        return
+
+    race_number = head.get("selRaceNo")
+    _need(type(race_number) is int and 1 <= race_number <= 12, "FINAL_RACE_OR_CUTOFF_MISMATCH")
+    _need(calendar_receipt is not None, "FINAL_EMPTY_DIGEST_CALENDAR_REQUIRED")
+    try:
+        calendar_venue, _ = receipt._calendar_binding(
+            calendar_receipt, cutoff.astimezone(JST).date().isoformat(), int(race_id[8:10]), observed)
+    except receipt.OfficialSPReceiptError:
+        raise OfficialFormHistoryError("OFFICIAL_FORM_FINAL_EMPTY_DIGEST_CALENDAR_INVALID") from None
+    name = head.get("joName")
+    _need(type(name) is str, "FINAL_EMPTY_DIGEST_VENUE_MISSING")
+    normalized = receipt._norm(name)
+    _need(bool(normalized), "FINAL_EMPTY_DIGEST_VENUE_MISSING")
+    _need(normalized == calendar_venue, "FINAL_EMPTY_DIGEST_VENUE_MISMATCH")
+
+
 def parse_final_result(raw, *, expected_race_id, observed_at, expected_reference,
-                       verified_unit_evidence=None, source_bytes_by_sha=None,
+                       calendar_receipt=None, verified_unit_evidence=None, source_bytes_by_sha=None,
                        unit_verified_at=None):
     """Verify actual order, and independently verify any external payout unit.
 
@@ -288,6 +314,7 @@ def parse_final_result(raw, *, expected_race_id, observed_at, expected_reference
     as per 100 yen. An existing allowed official guide, its receipt, and exact
     bytes must establish that unit before ``payouts_100yen`` is returned. Exact
     ticket-hit comparison does not depend on optional monetary evidence.
+    An explicitly empty digest URL requires a verified official calendar receipt.
     """
     observed, ref = _aware(observed_at), expected_reference
     _need(type(expected_race_id) is str and re.fullmatch(r"20[0-9]{10}", expected_race_id),
@@ -323,10 +350,7 @@ def parse_final_result(raw, *, expected_race_id, observed_at, expected_reference
           expected_race_id[6:8] and head.get("selRaceNo") == int(expected_race_id[10:]) and
           head.get("aftBetDate") == cutoff.astimezone(JST).strftime("%Y%m%d%H%M"),
           "FINAL_RACE_OR_CUTOFF_MISMATCH")
-    video = _VIDEO.fullmatch(result.get("digestUrl", ""))
-    _need(video is not None and video[1] == video[3] == expected_race_id[8:10] and
-          video[2] == expected_race_id[:8] and int(video[4]) == int(expected_race_id[10:]),
-          "FINAL_PUBLISHED_IDENTIFIERS_DISAGREE")
+    _bind_final_identity(result, head, expected_race_id, cutoff, observed, calendar_receipt)
     payment = result.get("haraiGakuSubData")
     _need(head.get("flgKekkaRefund") is False and type(payment) is dict and
           payment.get("APartReturnDispFlg") is False, "REFUND_STATUS_UNVERIFIED")

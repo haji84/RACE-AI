@@ -160,6 +160,86 @@ class OfficialFormHistoryTests(unittest.TestCase):
         self.assertNotIn("payouts_100yen", parsed)
         self.assertEqual(parsed["published_payout_amounts"], [{"triple": [2, 3, 4], "amount_yen": 1230}])
 
+    def test_final_empty_digest_needs_exact_calendar_venue_and_keeps_result_checks(self):
+        from tests.test_keirin_official_schedule import meeting, page, venue
+        from tests.test_keirin_official_sp_receipt import html
+
+        raw_calendar = page([venue(81, [meeting('2026-11-09', '2026-11-11')])],
+                            year='2026', month='11')
+        calendar = dict(raw_bytes=raw_calendar, expected_sha256=sha256(raw_calendar).hexdigest(),
+                        observed_at=datetime.fromisoformat('2026-11-10T21:10:00+09:00'))
+        document = form.receipt._embedded(form._document(final_result()))
+        document['SJ0326']['digestUrl'] = ''
+        document['SC0201']['C0201data']['joName'] = '架空　会場'
+
+        def parse(source, data=document):
+            return form.parse_final_result(html(data), expected_race_id='202611108101',
+                                           observed_at=NOW, expected_reference=self.final_reference(),
+                                           calendar_receipt=source)
+
+        self.assertEqual(parse(calendar)['winning_triples'], [[2, 3, 4]])
+        wrong_calendar = page([venue(82, [meeting('2026-11-09', '2026-11-11')])],
+                              year='2026', month='11')
+        for source, code in (
+            (None, 'FINAL_EMPTY_DIGEST_CALENDAR_REQUIRED'),
+            (dict(calendar, expected_sha256='0' * 64), 'FINAL_EMPTY_DIGEST_CALENDAR_INVALID'),
+            (dict(calendar, observed_at=datetime(2026, 11, 21, tzinfo=timezone.utc)),
+             'FINAL_EMPTY_DIGEST_CALENDAR_INVALID'),
+            (dict(calendar, raw_bytes=wrong_calendar, expected_sha256=sha256(wrong_calendar).hexdigest()),
+             'FINAL_EMPTY_DIGEST_CALENDAR_INVALID'),
+        ):
+            with self.subTest(code=code), self.assertRaisesRegex(form.OfficialFormHistoryError, code):
+                parse(source)
+        for name, code in (
+            (None, 'FINAL_EMPTY_DIGEST_VENUE_MISSING'),
+            ('　 ', 'FINAL_EMPTY_DIGEST_VENUE_MISSING'),
+            ('架空会場別館', 'FINAL_EMPTY_DIGEST_VENUE_MISMATCH'),
+            ('別会場', 'FINAL_EMPTY_DIGEST_VENUE_MISMATCH'),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(form.OfficialFormHistoryError, code):
+                document['SC0201']['C0201data']['joName'] = name
+                parse(calendar)
+        header = document['SC0201']['C0201data']
+        header['joName'] = '架空会場'
+        header['selRaceNo'] = True
+        with self.assertRaisesRegex(form.OfficialFormHistoryError, 'FINAL_RACE_OR_CUTOFF_MISMATCH'):
+            parse(calendar)
+        header['selRaceNo'] = 1
+        document['SJ0326']['tyakujyunItemSubData'][0]['sensyuRegistNo'] = '999999'
+        with self.assertRaisesRegex(form.OfficialFormHistoryError, 'FINAL_REGISTRATION_OR_CAR_MISMATCH'):
+            parse(calendar)
+
+    def test_final_never_uses_calendar_for_missing_or_nonempty_invalid_digest(self):
+        from tests.test_keirin_official_sp_receipt import html
+
+        data = form.receipt._embedded(form._document(final_result()))
+        result = data['SJ0326']
+        expected_link = result.pop('digestUrl')
+        absent = object()
+        for digest, code in (
+            (absent, 'FINAL_DIGEST_URL_MISSING'),
+            (None, 'FINAL_DIGEST_URL_INVALID_TYPE'),
+            ([], 'FINAL_DIGEST_URL_INVALID_TYPE'),
+            (' ', 'FINAL_DIGEST_URL_MALFORMED'),
+            (expected_link + ' ', 'FINAL_DIGEST_URL_MALFORMED'),
+            (expected_link.replace('20261110', '20261111'), 'FINAL_PUBLISHED_IDENTIFIERS_DISAGREE'),
+            (expected_link.replace('keirin81', 'keirin82'), 'FINAL_PUBLISHED_IDENTIFIERS_DISAGREE'),
+            (expected_link.replace('-02-01-01-', '-02-02-01-'), 'FINAL_PUBLISHED_IDENTIFIERS_DISAGREE'),
+        ):
+            if digest is not absent:
+                result['digestUrl'] = digest
+            with self.subTest(code=code), self.assertRaisesRegex(form.OfficialFormHistoryError, code):
+                form.parse_final_result(html(data), expected_race_id='202611108101',
+                                        observed_at=NOW, expected_reference=self.final_reference(),
+                                        calendar_receipt={})
+        result['digestUrl'] = expected_link
+        before = form.parse_final_result(html(data), expected_race_id='202611108101',
+                                         observed_at=NOW, expected_reference=self.final_reference())
+        after = form.parse_final_result(html(data), expected_race_id='202611108101',
+                                        observed_at=NOW, expected_reference=self.final_reference(),
+                                        calendar_receipt={})
+        self.assertEqual(before, after)
+
     def test_final_payout_orders_must_equal_actual_finish_order(self):
         with self.assertRaises(form.OfficialFormHistoryError):
             form.parse_final_result(final_result().replace(b'"2-3-4"', b'"3-2-4"'),

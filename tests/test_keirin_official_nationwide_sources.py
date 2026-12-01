@@ -138,10 +138,18 @@ class NationwideSourceTests(unittest.TestCase):
                 session.fetch('https://keirin.jp/sp/raceschedule')
             self.assertEqual(lease.calls,[])
 
-    def final_fixture(self, folder, *, unit_status=200, result_kind='2'):
+    def final_fixture(self, folder, *, unit_status=200, result_kind='2', empty_digest=False):
         from tests.test_keirin_result_collection import fixture as final_fixture
         from race_ai import keirin_official_nationwide_extension as extension
         pages, frozen=final_fixture()
+        if empty_digest:
+            from tests.test_keirin_official_sp_receipt import html
+            receipt = self.api().cards.receipt
+            raw = pages['/sp/race']
+            data = receipt._embedded(receipt._body(raw, sha256(raw).hexdigest()))
+            data['SJ0326']['digestUrl'] = ''
+            data['SC0201']['C0201data']['joName'] = '架空会場'
+            pages['/sp/race'] = html(data)
         pages['/sp/static/js/SJ0301_c.js']+=b'if(dispDI==1){dispDI="SJ0315";}'
         if result_kind!='2':
             pages['/sp/racelist']=pages['/sp/racelist'].replace(b'"strRaceLnkKbn": "2"',
@@ -172,6 +180,17 @@ class NationwideSourceTests(unittest.TestCase):
         self.assertNotEqual(final['observed_at'],final['unit_evidence']['observed_at'])
         self.assertTrue(final['safe_diagnostics'])
         self.assertTrue(all(row.get('schema') for row in final['safe_diagnostics']))
+
+    def test_empty_digest_capture_and_reparse_share_the_verified_calendar(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, original, final, calls = self.final_fixture(folder, empty_digest=True)
+            calendar = final['calendar_receipt']
+            retained = dict(final, calendar_receipt=dict(calendar, observed_at=calendar['observed_at'].isoformat()))
+            reparsed = self.api().reparse_final(original, retained)
+        self.assertEqual(calls[-2:], ['/sp/race', '/ticket/'])
+        self.assertEqual(final['official_order']['winning_triples'], [[1, 2, 3]])
+        self.assertEqual(reparsed['winning_triples'], final['official_order']['winning_triples'])
+        self.assertTrue(reparsed['monetary_comparison_eligible'])
 
     def test_unit_failure_retains_order_and_denial_prevents_every_subsequent_call(self):
         for status in (403,503):
