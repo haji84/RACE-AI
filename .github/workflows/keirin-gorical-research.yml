@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      audit_weather:
+        description: 'Audit weather field availability in official originals retained by T-15'
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
@@ -229,12 +234,13 @@ jobs:
 
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
-      - name: Score retrospective forecasts from independently admitted official inputs
+      - name: Inspect or score independently admitted official inputs
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
+          AUDIT_WEATHER: ${{ inputs.audit_weather }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -243,14 +249,23 @@ jobs:
           private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
           trap 'rm -rf -- "$private"' EXIT
           status=0
-          replay_args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12)
-          if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
-            replay_args+=(--compare-cutoff-time-band)
+          args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
+          if [ "$AUDIT_WEATHER" = true ]; then
+            if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ]; then
+              exit 2
+            fi
+            command=weather-audit
+          else
+            command=official-replay
+            args+=(--count 12)
+            if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
+              args+=(--compare-cutoff-time-band)
+            fi
+            if [ "$VERIFY_HALF_LAP_TIME" = true ]; then
+              args+=(--verify-half-lap-time)
+            fi
           fi
-          if [ "$VERIFY_HALF_LAP_TIME" = true ]; then
-            replay_args+=(--verify-half-lap-time)
-          fi
-          python -m scripts.keirin_gorical official-replay "${replay_args[@]}" > "$private/report.json" || status=$?
+          python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?
           unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
           if [ ! -s "$private/report.json" ]; then exit "$status"; fi
           python - "$private/report.json" <<'PYBLOCK'
@@ -259,10 +274,12 @@ jobs:
 
           report = json.loads(Path(sys.argv[1]).read_bytes())
           report.update(code_sha=os.environ['GITHUB_SHA'], run_id=os.environ['GITHUB_RUN_ID'])
-          # The CLI emits aggregate metrics only. No saved original is written here.
-          print('GORICAL_OFFICIAL_REPLAY ' + json.dumps(report, sort_keys=True))
+          audit = report['schema'] == 'GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1'
+          prefix, title = (('GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit') if audit
+                           else ('GORICAL_OFFICIAL_REPLAY ', 'GORICAL official retrospective results'))
+          print(prefix + json.dumps(report, sort_keys=True))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              print('## GORICAL official retrospective results', '~~~json',
+              print('## ' + title, '~~~json',
                     json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
           PYBLOCK
           exit "$status"
