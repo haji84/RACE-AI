@@ -283,7 +283,7 @@ def main():
     repo = args.repo.resolve()
     try:
         store = public.PublicForecastGit(repo)
-        daily.gh_runtime(os.environ, repo, store)
+        daily.gh_runtime(os.environ, repo, store, operation='odds')
         day = public.official._day(args.day)
         today = daily.utcnow().astimezone(results.JST).date()
         public.need((today - date.fromisoformat(day)).days in (0, 1), 'LIVE_ODDS_CAPTURE_DAY')
