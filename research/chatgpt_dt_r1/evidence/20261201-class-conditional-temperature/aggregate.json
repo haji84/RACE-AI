@@ -1,0 +1,630 @@
+{
+  "class_categories": [
+    "S",
+    "A12",
+    "A3",
+    "L1"
+  ],
+  "class_pool_objective": "sum_conditional_nll + (200/2) * (t - t_global)^2",
+  "class_pool_weight": 200,
+  "class_source_field": "race_class",
+  "code_sha256": "eb46e2f327482bae3dba7de7456318efb251f3f57733c6673d60a7f35cf6dc03",
+  "common_objective": "sum_conditional_nll",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 39.885,
+  "evaluation": {
+    "2026-05": {
+      "class_scores": {
+        "A12": {
+          "class_pooled": {
+            "ex1": 222,
+            "ex2": 369,
+            "ex_brier": 0.8897599719512932,
+            "ex_log_loss": 2.8148229852284383,
+            "tri1": 108,
+            "tri2": 178,
+            "tri4": 262,
+            "tri_brier": 0.9640550988760328,
+            "tri_log_loss": 4.189401157982399
+          },
+          "common": {
+            "ex1": 222,
+            "ex2": 369,
+            "ex_brier": 0.8900058497522868,
+            "ex_log_loss": 2.8156021478015907,
+            "tri1": 108,
+            "tri2": 179,
+            "tri4": 263,
+            "tri_brier": 0.964051078876285,
+            "tri_log_loss": 4.1902300060534925
+          },
+          "fixed_106": {
+            "ex1": 221,
+            "ex2": 369,
+            "ex_brier": 0.8897733378044455,
+            "ex_log_loss": 2.813313224474438,
+            "tri1": 108,
+            "tri2": 177,
+            "tri4": 265,
+            "tri_brier": 0.964067042529612,
+            "tri_log_loss": 4.187930898978702
+          }
+        },
+        "A3": {
+          "class_pooled": {
+            "ex1": 142,
+            "ex2": 203,
+            "ex_brier": 0.8302673086210627,
+            "ex_log_loss": 2.571351320254355,
+            "tri1": 75,
+            "tri2": 117,
+            "tri4": 159,
+            "tri_brier": 0.9365755933477184,
+            "tri_log_loss": 3.908888356192014
+          },
+          "common": {
+            "ex1": 142,
+            "ex2": 203,
+            "ex_brier": 0.8299147209667094,
+            "ex_log_loss": 2.5704615806680895,
+            "tri1": 74,
+            "tri2": 116,
+            "tri4": 162,
+            "tri_brier": 0.9367307501492029,
+            "tri_log_loss": 3.9082789034075063
+          },
+          "fixed_106": {
+            "ex1": 143,
+            "ex2": 204,
+            "ex_brier": 0.8302045329594202,
+            "ex_log_loss": 2.5707575119746107,
+            "tri1": 74,
+            "tri2": 116,
+            "tri4": 162,
+            "tri_brier": 0.9372902173004674,
+            "tri_log_loss": 3.9092058417849818
+          }
+        },
+        "L1": {
+          "class_pooled": {
+            "ex1": 53,
+            "ex2": 98,
+            "ex_brier": 0.8356135120621929,
+            "ex_log_loss": 2.2646366351427543,
+            "tri1": 28,
+            "tri2": 51,
+            "tri4": 81,
+            "tri_brier": 0.9429080043469398,
+            "tri_log_loss": 3.5930070546996964
+          },
+          "common": {
+            "ex1": 52,
+            "ex2": 98,
+            "ex_brier": 0.8361720488002591,
+            "ex_log_loss": 2.2865405589856214,
+            "tri1": 28,
+            "tri2": 51,
+            "tri4": 81,
+            "tri_brier": 0.9459178549978623,
+            "tri_log_loss": 3.6228679293811163
+          },
+          "fixed_106": {
+            "ex1": 52,
+            "ex2": 98,
+            "ex_brier": 0.8361172625860929,
+            "ex_log_loss": 2.2867233469769026,
+            "tri1": 28,
+            "tri2": 51,
+            "tri4": 81,
+            "tri_brier": 0.9462916042901958,
+            "tri_log_loss": 3.6253537616289755
+          }
+        },
+        "S": {
+          "class_pooled": {
+            "ex1": 107,
+            "ex2": 170,
+            "ex_brier": 0.9281492725771515,
+            "ex_log_loss": 3.1384950383208317,
+            "tri1": 59,
+            "tri2": 88,
+            "tri4": 128,
+            "tri_brier": 0.9770659645962684,
+            "tri_log_loss": 4.642588318185346
+          },
+          "common": {
+            "ex1": 107,
+            "ex2": 170,
+            "ex_brier": 0.9286611435338974,
+            "ex_log_loss": 3.1409209439199084,
+            "tri1": 60,
+            "tri2": 88,
+            "tri4": 128,
+            "tri_brier": 0.9769647998993377,
+            "tri_log_loss": 4.646494502961223
+          },
+          "fixed_106": {
+            "ex1": 106,
+            "ex2": 172,
+            "ex_brier": 0.9283725584663896,
+            "ex_log_loss": 3.1414224076180837,
+            "tri1": 58,
+            "tri2": 89,
+            "tri4": 129,
+            "tri_brier": 0.976989114695084,
+            "tri_log_loss": 4.64613619066366
+          }
+        }
+      },
+      "common_fallback_races": 0,
+      "coverage": {
+        "common": 2292,
+        "input_held": 0,
+        "registered": 2312,
+        "result_held": 20
+      },
+      "paired_vs_controls": {
+        "common": {
+          "ex1": {
+            "ci95": [
+              0.0,
+              0.0013375093411835731
+            ],
+            "delta": 0.0004363001745200698
+          },
+          "tri1": {
+            "ci95": [
+              -0.00129649842716077,
+              0.0012959103289022962
+            ],
+            "delta": 0.0
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.0006149350516897179,
+              0.00006291037325782678
+            ],
+            "delta": -0.0002711261031938833
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.006276975904753731,
+              -0.0016263079061495866
+            ],
+            "delta": -0.003920024160874683
+          }
+        },
+        "fixed_106": {
+          "ex1": {
+            "ci95": [
+              -0.0008595034567640073,
+              0.002632820410394902
+            ],
+            "delta": 0.0008726003490401396
+          },
+          "tri1": {
+            "ci95": [
+              0.0,
+              0.0021834299602618177
+            ],
+            "delta": 0.0008726003490401396
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.0008166145202220804,
+              -0.00009929635847329574
+            ],
+            "delta": -0.0004386506539258935
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.005858576176368901,
+              -0.0007397756415060255
+            ],
+            "delta": -0.003266996141026879
+          }
+        }
+      },
+      "race_classes": {
+        "A12": 974,
+        "A3": 496,
+        "L1": 203,
+        "S": 619
+      },
+      "scores": {
+        "class_pooled": {
+          "ex1": 524,
+          "ex2": 840,
+          "ex_brier": 0.8824575656328485,
+          "ex_log_loss": 2.8008191571174668,
+          "tri1": 270,
+          "tri2": 434,
+          "tri4": 630,
+          "tri_brier": 0.9597492659569126,
+          "tri_log_loss": 4.198266995465473
+        },
+        "common": {
+          "ex1": 523,
+          "ex2": 840,
+          "ex_brier": 0.8826734611745857,
+          "ex_log_loss": 2.803552894297828,
+          "tri1": 270,
+          "tri2": 434,
+          "tri4": 634,
+          "tri_brier": 0.9600203920601059,
+          "tri_log_loss": 4.202187019626348
+        },
+        "fixed_106": {
+          "ex1": 522,
+          "ex2": 843,
+          "ex_brier": 0.8825545800022139,
+          "ex_log_loss": 2.8027958622728706,
+          "tri1": 268,
+          "tri2": 433,
+          "tri4": 637,
+          "tri_brier": 0.960187916610838,
+          "tri_log_loss": 4.201533991606499
+        }
+      },
+      "window": [
+        "2026-05-01",
+        "2026-05-31"
+      ]
+    },
+    "2026-06": {
+      "class_scores": {
+        "A12": {
+          "class_pooled": {
+            "ex1": 209,
+            "ex2": 327,
+            "ex_brier": 0.892181425287535,
+            "ex_log_loss": 2.8553462334457524,
+            "tri1": 83,
+            "tri2": 152,
+            "tri4": 246,
+            "tri_brier": 0.9659620722863169,
+            "tri_log_loss": 4.245779326257935
+          },
+          "common": {
+            "ex1": 210,
+            "ex2": 327,
+            "ex_brier": 0.8925192448375224,
+            "ex_log_loss": 2.8563814895086908,
+            "tri1": 83,
+            "tri2": 152,
+            "tri4": 246,
+            "tri_brier": 0.9660493130283501,
+            "tri_log_loss": 4.24710954402562
+          },
+          "fixed_106": {
+            "ex1": 210,
+            "ex2": 327,
+            "ex_brier": 0.8925027905933638,
+            "ex_log_loss": 2.8572578144067045,
+            "tri1": 84,
+            "tri2": 152,
+            "tri4": 248,
+            "tri_brier": 0.9660569685452547,
+            "tri_log_loss": 4.2474078710514975
+          }
+        },
+        "A3": {
+          "class_pooled": {
+            "ex1": 127,
+            "ex2": 199,
+            "ex_brier": 0.8411702574859358,
+            "ex_log_loss": 2.499707717246712,
+            "tri1": 66,
+            "tri2": 119,
+            "tri4": 163,
+            "tri_brier": 0.9361819874144234,
+            "tri_log_loss": 3.7782600905024855
+          },
+          "common": {
+            "ex1": 127,
+            "ex2": 197,
+            "ex_brier": 0.8411648612700096,
+            "ex_log_loss": 2.4993447248938496,
+            "tri1": 66,
+            "tri2": 120,
+            "tri4": 163,
+            "tri_brier": 0.9364475123435727,
+            "tri_log_loss": 3.7787518016088395
+          },
+          "fixed_106": {
+            "ex1": 127,
+            "ex2": 195,
+            "ex_brier": 0.8412834409238459,
+            "ex_log_loss": 2.498818047732275,
+            "tri1": 66,
+            "tri2": 119,
+            "tri4": 162,
+            "tri_brier": 0.9369866357544698,
+            "tri_log_loss": 3.7793677735870417
+          }
+        },
+        "L1": {
+          "class_pooled": {
+            "ex1": 62,
+            "ex2": 93,
+            "ex_brier": 0.835547108578713,
+            "ex_log_loss": 2.391092967732024,
+            "tri1": 27,
+            "tri2": 40,
+            "tri4": 64,
+            "tri_brier": 0.951677230891767,
+            "tri_log_loss": 3.7505079641376944
+          },
+          "common": {
+            "ex1": 62,
+            "ex2": 93,
+            "ex_brier": 0.8441669074513536,
+            "ex_log_loss": 2.4354842428968566,
+            "tri1": 26,
+            "tri2": 39,
+            "tri4": 64,
+            "tri_brier": 0.9551414600822193,
+            "tri_log_loss": 3.800521836651632
+          },
+          "fixed_106": {
+            "ex1": 62,
+            "ex2": 93,
+            "ex_brier": 0.845067645589589,
+            "ex_log_loss": 2.438407212858105,
+            "tri1": 26,
+            "tri2": 40,
+            "tri4": 63,
+            "tri_brier": 0.9555451028470312,
+            "tri_log_loss": 3.8052166551073925
+          }
+        },
+        "S": {
+          "class_pooled": {
+            "ex1": 112,
+            "ex2": 212,
+            "ex_brier": 0.924499728501693,
+            "ex_log_loss": 3.1325836933321005,
+            "tri1": 40,
+            "tri2": 77,
+            "tri4": 132,
+            "tri_brier": 0.9806559136397405,
+            "tri_log_loss": 4.68745717878724
+          },
+          "common": {
+            "ex1": 113,
+            "ex2": 214,
+            "ex_brier": 0.9249587412985196,
+            "ex_log_loss": 3.1349403360533072,
+            "tri1": 40,
+            "tri2": 78,
+            "tri4": 132,
+            "tri_brier": 0.9811457383331466,
+            "tri_log_loss": 4.694971080087638
+          },
+          "fixed_106": {
+            "ex1": 112,
+            "ex2": 214,
+            "ex_brier": 0.924771998370278,
+            "ex_log_loss": 3.135720868198761,
+            "tri1": 40,
+            "tri2": 78,
+            "tri4": 132,
+            "tri_brier": 0.9809397153347957,
+            "tri_log_loss": 4.693576260873424
+          }
+        }
+      },
+      "common_fallback_races": 0,
+      "coverage": {
+        "common": 2244,
+        "input_held": 0,
+        "registered": 2274,
+        "result_held": 30
+      },
+      "paired_vs_controls": {
+        "common": {
+          "ex1": {
+            "ci95": [
+              -0.0022471910112359553,
+              0.0
+            ],
+            "delta": -0.00089126559714795
+          },
+          "tri1": {
+            "ci95": [
+              -0.0008944643879090578,
+              0.0022584837097805103
+            ],
+            "delta": 0.000445632798573975
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.0007965889490234941,
+              -0.0002636213296600009
+            ],
+            "delta": -0.0005309522474971249
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.009950433670913713,
+              -0.0043382361212137115
+            ],
+            "delta": -0.007179382913572707
+          }
+        },
+        "fixed_106": {
+          "ex1": {
+            "ci95": [
+              -0.002308429241329896,
+              0.001371789219011441
+            ],
+            "delta": -0.000445632798573975
+          },
+          "tri1": {
+            "ci95": [
+              -0.0017668039704635487,
+              0.0018290104003905636
+            ],
+            "delta": 0.0
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.0009280004455513694,
+              -0.0003062805323952599
+            ],
+            "delta": -0.0006110139733092389
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.010334399140382079,
+              -0.0044998364466625205
+            ],
+            "delta": -0.0074020726451249404
+          }
+        }
+      },
+      "race_classes": {
+        "A12": 939,
+        "A3": 436,
+        "L1": 191,
+        "S": 678
+      },
+      "scores": {
+        "class_pooled": {
+          "ex1": 510,
+          "ex2": 831,
+          "ex_brier": 0.8872143067163751,
+          "ex_log_loss": 2.830496069002277,
+          "tri1": 216,
+          "tri2": 388,
+          "tri4": 605,
+          "tri_brier": 0.9633996403465291,
+          "tri_log_loss": 4.246234926552289
+        },
+        "common": {
+          "ex1": 512,
+          "ex2": 831,
+          "ex_brier": 0.8882269858911594,
+          "ex_log_loss": 2.835349178671937,
+          "tri1": 215,
+          "tri2": 389,
+          "tri4": 605,
+          "tri_brier": 0.9639305925940265,
+          "tri_log_loss": 4.2534143094658585
+        },
+        "fixed_106": {
+          "ex1": 511,
+          "ex2": 829,
+          "ex_brier": 0.8882633849432382,
+          "ex_log_loss": 2.836098165255716,
+          "tri1": 216,
+          "tri2": 389,
+          "tri4": 605,
+          "tri_brier": 0.9640106543198383,
+          "tri_log_loss": 4.253636999197414
+        }
+      },
+      "window": [
+        "2026-06-01",
+        "2026-06-30"
+      ]
+    }
+  },
+  "evaluation_scope": "DEVELOPMENT_REUSED_NOT_FINAL_HOLDOUT",
+  "fit": {
+    "coverage": {
+      "common": 6682,
+      "input_held": 0,
+      "registered": 6773,
+      "result_held": 91
+    },
+    "inverse_temperatures_by_class": {
+      "A12": {
+        "first": 0.9683093093458899,
+        "second_given_first": 1.0040070876312508,
+        "third_given_first_second": 1.0176072093208701
+      },
+      "A3": {
+        "first": 0.9761499584279174,
+        "second_given_first": 1.0219527326526627,
+        "third_given_first_second": 1.0666247956795327
+      },
+      "L1": {
+        "first": 1.1359003169685509,
+        "second_given_first": 1.1943281820835028,
+        "third_given_first_second": 1.2397456902835196
+      },
+      "S": {
+        "first": 0.9593067306248261,
+        "second_given_first": 1.0229434931229218,
+        "third_given_first_second": 0.944973990418617
+      }
+    },
+    "inverse_temperatures_common": {
+      "first": 0.9874762332896366,
+      "second_given_first": 1.0290849090131575,
+      "third_given_first_second": 1.0309539480925856
+    },
+    "race_classes": {
+      "A12": 2872,
+      "A3": 1329,
+      "L1": 539,
+      "S": 1942
+    }
+  },
+  "fit_bounds": [
+    0.5,
+    1.5
+  ],
+  "fixed_model_sha256": "293e3a99dc6a870cc38ec22b57aec3853c77fca3064df81e5bcddcee79d13ac0",
+  "gate": {
+    "by_month": {
+      "2026-05": {
+        "common": {
+          "ex1": true,
+          "tri1": false,
+          "tri_brier": true,
+          "tri_log_loss": true
+        },
+        "fixed_106": {
+          "ex1": true,
+          "tri1": true,
+          "tri_brier": true,
+          "tri_log_loss": true
+        }
+      },
+      "2026-06": {
+        "common": {
+          "ex1": false,
+          "tri1": true,
+          "tri_brier": true,
+          "tri_log_loss": true
+        },
+        "fixed_106": {
+          "ex1": false,
+          "tri1": false,
+          "tri_brier": true,
+          "tri_log_loss": true
+        }
+      }
+    },
+    "next_step": "STOP_HYPOTHESIS",
+    "passed": false
+  },
+  "history_days": 7,
+  "production_promoted": false,
+  "proper_score_gate_tolerance": 1E-12,
+  "schema": "DT_R1_FIXED_106_CLASS_CONDITIONAL_TEMPERATURE_V1",
+  "source_archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "stages": [
+    "first",
+    "second_given_first",
+    "third_given_first_second"
+  ],
+  "training_window": [
+    "2026-02-01",
+    "2026-04-30"
+  ],
+  "reader_code_commit": "ff097e24117799cd63329d1008454cc7aa227f53",
+  "reader_run_id": "46643166431"
+}
