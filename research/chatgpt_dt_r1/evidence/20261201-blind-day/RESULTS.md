@@ -367,3 +367,7 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 19:39 JST、[固定1点の確率監査 #600](https://github.com/haji84/RACE-AI/pull/600) を保護main `b8385321025f13fa818bcd4be78804fca9ae0d16` に統合。必須チェック成功後、PRとmainの全ファイル一致を確認した。既存の実測固定復元と主予想だけの監査を同一暗号索引で使い、90・80・60%の基準を適用する [公式12月1日監査46628820764](https://github.com/haji84/RACE-AI/actions/runs/46628820764) を起動。閾値別成績と個票は所有者向け暗号成果物に格納される。
 
 19:40 JST、[公開固定83原本の結果照合](https://github.com/haji84/RACE-AI/actions/runs/46628030602) は2媒体一致57件、未保存26件、確定待ち0件。三連単1・2・4・9・12点は9・17・20・29・31/57、二車単1・2点は15・21/57、可変1〜12点は226点で20/57。結果コミット `1170beebfb4fdc8a4a995e9f61e837af8aac9468`。原本復号と照合の完了まで当日の結果読取り0件。 [固定集計](dt-r1-note-score-1940.json)
+
+19:40 JST、[同じ予想・結果の2モデル比較の試行2](https://github.com/haji84/RACE-AI/actions/runs/46626678086/attempts/2) も実効Haswell・AVX2・4スレッドで必要プロファイル未達。試行1と同じ受領バイト列で、公式着順読取り、照会、採点各0。試行2の受領ZIP `15478151270` のSHAを確認。次の再現は前回完了証拠の再利用を検討する。19:43 JSTに [40組完全再現・公式13組採点を終えた旧実行](https://github.com/haji84/RACE-AI/actions/runs/46602568620) の固定索引と今回の公式17件索引で、DT-R1とCodexの暗号バッチ・最初のスロットの全Gitツリー、公式事前原本41件と台帳参照、旧公式着順14件の参照が一致することを確認した。 [GitHubの暗号原本比較](dt-r1-codex-pair-original-tree-1943.json)
+
+19:43 JST、最新公式暗号索引 `86e76fde7cd885bab0737324a8e3f2efb03a99ac` で着順18件、夜間候補13件の対応結果4件を確認。固定106および公式上がり追加の [公式追加採点46629548046](https://github.com/haji84/RACE-AI/actions/runs/46629548046) を同じ予想原本と実測Haswell・AVX2で起動した。
