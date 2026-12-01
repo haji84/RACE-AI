@@ -140,6 +140,49 @@ class NoteSettlementTests(unittest.TestCase):
         self.assertTrue(response['result_snapshot_read'])
         self.assertEqual(response['metrics']['common_scorable'],0)
 
+    def test_quote_audit_cannot_enter_the_result_or_publication_stage(self):
+        score_loader = Mock()
+        with patch.object(settle, 'inspect_producer') as producer:
+            for opts in ({'load_results': score_loader}, {'publish_public': True}):
+                with self.subTest(opts=opts), self.assertRaisesRegex(ValueError, 'PUBLIC_MODE_CONFLICT'):
+                    settle.evaluate(None, github(), RUN_ID, DAY, None, None, now=lambda: NOW,
+                                    audit_original_odds=True, **opts)
+        producer.assert_not_called()
+        score_loader.assert_not_called()
+
+    def test_quote_audit_verifies_the_archive_chain_after_all_originals_are_read(self):
+        from scripts import keirin_dt_r1_note_quote_audit as quote_audit
+
+        originals = {RACE_ID: self.original}
+        response = dict(timed_quote_races=1)
+        events = []
+
+        def read(*_):
+            events.append('read')
+            return originals, {'origin_cipher_set_sha256': 'f' * 64}
+
+        def ancestry(repo, first, last):
+            events.append((first, last))
+
+        def audit(repo, proof, rows, private, *, now):
+            self.assertEqual(proof.receipt['producer_run_id'], RUN_ID)
+            self.assertIs(rows, originals)
+            self.assertEqual(now(), NOW)
+            events.append('audit')
+            return response
+
+        with (patch.object(settle, 'read_originals', side_effect=read),
+              patch.object(settle, '_ancestor', side_effect=ancestry),
+              patch.object(settle, '_pin', return_value='7' * 40),
+              patch.object(quote_audit, 'audit', side_effect=audit)):
+            report = settle.evaluate(None, github(), RUN_ID, DAY, None, None, now=lambda: NOW,
+                                     audit_original_odds=True)
+        self.assertEqual(events, ['read', ('c' * 40, quote_audit.QUOTE_ARCHIVE_COMMIT),
+                                  (quote_audit.QUOTE_ARCHIVE_COMMIT, '7' * 40), 'audit'])
+        self.assertEqual(report['forecast_time_odds'], response)
+        self.assertFalse(report['result_snapshot_read'])
+        self.assertEqual(report['state_writes'], 0)
+
 
 class NotePublicationTests(unittest.TestCase):
     @classmethod
