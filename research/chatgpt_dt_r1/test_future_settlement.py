@@ -987,11 +987,15 @@ class FutureSettlementTests(unittest.TestCase):
         dt_manifest = dict(summary={'reader_run_id': '10', 'source_archive_commit': source.head})
         manifest = dict(summary=dict(source_archive_commit=source.head, reader_run_id='11',
             dt_producer_run_id='10', dt_manifest_sha256=sha256(settle.codec._canonical(dt_manifest)).hexdigest()))
-        retained = {slot[rid]: dict(manifest=manifest, entry=entry, cipher_path=slot[rid]) for rid in RACES}
+        cutoffs = {first: DAY + 'T02:00:00Z', codex_only: DAY + 'T02:15:00Z', held: DAY + 'T01:45:00Z'}
+        retained = {slot[rid]: dict(manifest=manifest, entry=dict(entry, clocks={'cutoff_at': cutoffs[rid]}),
+                                   cipher_path=slot[rid]) for rid in RACES}
         dt = {slot[first]: dict(manifest=dt_manifest, entry=entry)}
         seen = []
-        recovery = Mock()
+        recovery = Mock(profile_available=True)
         recovery.report.return_value = dict(attempted=1, matched=0)
+        unavailable = Mock(profile_available=False)
+        unavailable.report.return_value = dict(attempted=0, matched=0)
 
         def load(_, raw, saved_manifest, saved_source, rid, *args, read_forecast_evidence, probability_recovery=None):
             seen.append((rid, probability_recovery))
@@ -1010,18 +1014,25 @@ class FutureSettlementTests(unittest.TestCase):
             score = settle._prepare_codex_pair(work=object(), current=source, private=b'', repo=object(), client=object(),
                 slots={value: rid for rid, value in slot.items()}, dt_selected=dt, loaded={source.head: source},
                 packet_cache={})
-            retry_score = settle._prepare_codex_pair(
+            for available_result in (held, codex_only):
+                source.index['results'] = {available_result: ['opaque result reference']}
+                retry_score = settle._prepare_codex_pair(
+                    work=object(), current=source, private=b'', repo=object(), client=object(),
+                    slots={value: rid for rid, value in slot.items()}, dt_selected=dt,
+                    loaded={source.head: source}, packet_cache={}, probability_recovery=recovery)
+            settle._prepare_codex_pair(
                 work=object(), current=source, private=b'', repo=object(), client=object(),
                 slots={value: rid for rid, value in slot.items()}, dt_selected=dt,
-                loaded={source.head: source}, packet_cache={}, probability_recovery=recovery)
+                loaded={source.head: source}, packet_cache={}, probability_recovery=unavailable)
             with self.assertRaisesRegex(settle.SettlementError, 'CODEX_PROFILE_COHORT_CHANGED'):
                 settle._prepare_codex_pair(work=object(), current=source, private=b'', repo=object(), client=object(),
                     slots={value: rid for rid, value in slot.items()}, dt_selected=dt, loaded={source.head: source},
                     packet_cache={}, require_fixed_cohort=True)
-        self.assertEqual(seen[:3], [(rid, None) for rid in (first, codex_only, held)])
-        ready_first = [codex_only, *sorted((first, held), key=slot.__getitem__)]
-        self.assertEqual(seen[3:], [(rid, recovery) for rid in ready_first])
-        recovery.report.assert_called_once_with()
+        original_order = (first, codex_only, held)
+        self.assertEqual(seen[:3], [(rid, None) for rid in original_order])
+        self.assertEqual(seen[3:9], [(rid, recovery) for rid in (held, first, codex_only)] * 2)
+        self.assertEqual(seen[9:], [(rid, unavailable) for rid in original_order])
+        self.assertEqual(recovery.report.call_count, 2)
         outcomes = [dict(race_id=rid, day=DAY, result_status='VERIFIED_NORMAL', top3=[1, 2, 3],
                          input_sha256='a' * 64) for rid in RACES]
         metrics = score({rid: forecast(rid) for rid in (first, codex_only)}, outcomes)

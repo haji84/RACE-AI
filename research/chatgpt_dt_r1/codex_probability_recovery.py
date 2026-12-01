@@ -52,8 +52,12 @@ class CodexProbabilityRecovery:
         self.remaining_seconds = replay_numerics.RECOVERY_SECONDS
         self.counts = Counter()
 
+    @property
+    def profile_available(self):
+        return self.environment is not None
+
     def recover(self, candidate, row, reproduced, *, matches):
-        if (self.environment is None or self.cases >= replay_numerics.MAX_RECOVERY_CASES
+        if (not self.profile_available or self.cases >= replay_numerics.MAX_RECOVERY_CASES
                 or self.remaining_seconds <= 0):
             self.counts['skipped'] += 1
             return None
@@ -71,12 +75,14 @@ class CodexProbabilityRecovery:
                                    input=request, timeout=min(replay_numerics.RECOVERY_ATTEMPT_SECONDS, remaining),
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
             receipt = json.loads(child.stdout)
+            if not isinstance(receipt, dict) or set(receipt) != {'markets', 'runtime'}:
+                raise ValueError('INVALID_CODEX_PROBABILITY_RESPONSE')
             measured = replay_numerics._runtime_key(receipt['runtime'])
             if measured != ('AVX2', *self.native_runtime[1:]):
                 self.counts['runtime_unconfirmed'] += 1
                 return None
             markets = receipt['markets']
-            if set(markets) != set(replay_numerics.MARKETS):
+            if not isinstance(markets, dict) or set(markets) != set(replay_numerics.MARKETS):
                 raise ValueError('INVALID_CODEX_PROBABILITY_MARKETS')
             compared = validate_forecast(dict(reproduced, **markets))
             if matches(compared) is True and monotonic() - started < self.remaining_seconds:
@@ -92,7 +98,7 @@ class CodexProbabilityRecovery:
     def report(self):
         exp_kernel, blas_kernel, blas_threads = self.native_runtime
         return dict(cases=self.cases, max_cases=replay_numerics.MAX_RECOVERY_CASES,
-                    max_seconds=replay_numerics.RECOVERY_SECONDS, profile_available=self.environment is not None,
+                    max_seconds=replay_numerics.RECOVERY_SECONDS, profile_available=self.profile_available,
                     native_runtime=dict(exp_kernel=exp_kernel, blas_kernel=blas_kernel, blas_threads=blas_threads),
                     **{name: self.counts[name] for name in
                        ('attempted', 'matched', 'errors', 'skipped', 'runtime_unconfirmed')})

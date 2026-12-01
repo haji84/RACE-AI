@@ -672,10 +672,10 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
     ordered_slots = retained
     replay_options = dict(read_forecast_evidence=read_forecast_evidence)
     if probability_recovery is not None:
-        # Only the existence of a saved result affects the order of bounded attempts.
-        saved_results = current.index['results']
-        ordered_slots = sorted(retained, key=lambda slot: (slots[slot] not in saved_results, slot))
         replay_options['probability_recovery'] = probability_recovery
+        if probability_recovery.profile_available:
+            ordered_slots = sorted(retained, key=lambda slot: (
+                clock(retained[slot]['entry']['clocks']['cutoff_at']), slot))
     for slot in ordered_slots:
         record = retained[slot]
         rid, manifest = slots[slot], record['manifest']

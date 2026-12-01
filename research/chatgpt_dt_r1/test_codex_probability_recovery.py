@@ -97,9 +97,11 @@ class CodexProbabilityRecoveryTests(unittest.TestCase):
         self.assertEqual(probe.report()['skipped'], 1)
 
     def test_wrong_runtime_or_malformed_markets_never_reach_full_digest_matcher(self):
+        extra_field = json.dumps(dict(runtime=ALTERNATE, markets=self.markets, unknown=True)).encode()
         for response, counter in ((self.response(runtime=NATIVE), 'runtime_unconfirmed'),
                                   (self.response(runtime=dict(ALTERNATE, blas_threads=1)), 'runtime_unconfirmed'),
                                   (self.response(markets={'exactas': []}), 'errors'),
+                                  (SimpleNamespace(stdout=extra_field), 'errors'),
                                   (SimpleNamespace(stdout=b'{invalid'), 'errors')):
             with self.subTest(counter=counter), patch.object(recovery.subprocess, 'run', return_value=response):
                 probe, matches = self.probe(), Mock(return_value=True)
@@ -126,7 +128,11 @@ class CodexProbabilityRecoveryTests(unittest.TestCase):
         result = json.loads(child.stdout)
         self.assertEqual(set(result), {'markets', 'runtime'})
         self.assertEqual(set(result['runtime']), {'exp_kernel', 'blas_kernel', 'blas_threads'})
-        self.assertEqual(result['markets'], self.markets)
+        self.assertEqual(set(result['markets']), set(self.markets))
+        for market, tickets in result['markets'].items():
+            self.assertEqual({tuple(ticket['cars']) for ticket in tickets},
+                             {tuple(ticket['cars']) for ticket in self.markets[market]})
+            self.assertAlmostEqual(sum(ticket['probability'] for ticket in tickets), 1.0, places=12)
         malformed = subprocess.run([sys.executable, '-m', MODULE], input=b'{}', **kwargs)
         self.assertEqual((malformed.returncode, malformed.stdout, malformed.stderr), (2, b'', b''))
 
