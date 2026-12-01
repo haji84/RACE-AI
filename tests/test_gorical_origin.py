@@ -11,14 +11,14 @@ ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
            cutoff_at='2026-11-18T01:30:00+00:00', archive_commit='b'*40)
 
 
-def packets(*, row=ROW, readback_row=None):
+def packets(*, row=ROW, readback_row=None, archive_revision=WRITER):
     producer, reader = evidence_fixture()
     for role, packet, values in (('producer', producer, row), ('readback', reader, readback_row or row)):
         packet['run']['path'] = getattr(POLICY, role + '_workflow_path')
         packet['job']['name'] = getattr(POLICY, role + '_job_name')
         packet['artifact']['name'] = getattr(POLICY, role + '_artifact_name').format(run_id=RUN_ID)
         packet['archive_bytes'] = archive_bytes(getattr(POLICY, role + '_report_member'),
-                                                report_bytes(evidence_report(role, [values], WRITER)))
+                                                report_bytes(evidence_report(role, [values], archive_revision)))
         packet['artifact']['digest'] = 'sha256:' + sha256(packet['archive_bytes']).hexdigest()
     return producer, reader
 
