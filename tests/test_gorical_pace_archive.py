@@ -1,0 +1,221 @@
+"""Source-free transport and archive regression coverage for GORICAL pace evidence."""
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
+from hashlib import sha256
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from race_ai.gorical import pace_archive, pace_calibration as pace
+from race_ai.keirin_github_evidence_client import API
+from scripts import keirin_gorical_retain_pace as cli
+
+
+RUN = '46759978747'
+ATTEMPT = '2'
+HEAD = 'a' * 40
+PIN = 'b' * 40
+NOW = datetime.fromisoformat('2026-12-02T02:04:00+09:00')
+PLAN = pace.study_plan('2026-11-27', PIN, HEAD, now=NOW)
+PATH = '.github/workflows/keirin-gorical-pace.yml'
+REPO = dict(id=1416489937, full_name='haji84/RACE-AI')
+RUN_URL = API + '/actions/runs/' + RUN
+CREATED = '2026-12-01T17:02:00Z'
+COMPLETE = '2026-12-01T17:04:00Z'
+
+
+def preflight():
+    by_day = dict.fromkeys(PLAN['evaluation_days'], 30) | {PLAN['fit_day']: 23}
+    geometry = by_day | {PLAN['fit_day']: 0}
+    return pace._seal(dict(
+        schema='GORICAL_OFFICIAL_PACE_ROLLING_PREFLIGHT_V1', plan=PLAN, state='HELD_TRAINING_GEOMETRY',
+        training_races_upper_bound=23, evaluation_races_upper_bound=120, indexed_evaluation_days=4,
+        indexed_races_upper_bound_by_day=by_day, training_geometry_races_upper_bound=0,
+        evaluation_geometry_races_upper_bound=120, geometry_evaluation_days=4,
+        geometry_races_upper_bound_by_day=geometry,
+    ))
+
+
+def verdict():
+    fit = pace.fit_profile(PLAN, dict(paired_races=8, measured_starts=56, simulated_seconds=840,
+                                      official_seconds=868))
+    return pace.combine_reports(fit, [])
+
+
+def event():
+    upstream = dict(id=int(RUN), run_attempt=int(ATTEMPT), path=PATH, status='completed',
+                    head_branch='main', head_sha=HEAD, repository=REPO, head_repository=REPO,
+                    event='workflow_dispatch')
+    return dict(repository=REPO, action='completed', workflow_run=upstream)
+
+
+class PaceArchiveTests(TestCase):
+    def setUp(self):
+        self.run = dict(event()['workflow_run'], url=RUN_URL, created_at='2026-12-01T17:00:00Z',
+                        conclusion='failure')
+        self.artifacts, self.jobs, self.zips = [], [], {}
+        self.client = Mock()
+        self.client.json.side_effect = self.read_api
+        self.client._read.side_effect = lambda path, archive: self.zips[path]
+
+    def read_api(self, path):
+        if path.endswith('/attempts/' + ATTEMPT):
+            return self.run
+        if path.endswith('/jobs?per_page=100&filter=all'):
+            return dict(jobs=self.jobs, total_count=len(self.jobs))
+        if path.endswith('/artifacts?per_page=100'):
+            return dict(artifacts=self.artifacts, total_count=len(self.artifacts))
+        self.fail(path)
+
+    def add(self, kind, report, *, job_attempt=ATTEMPT, extra=False):
+        identifier = 10 + len(self.artifacts)
+        name = f'gorical-pace-{kind}-{ATTEMPT}'
+        member = f'gorical-pace-{kind}.json'
+        with BytesIO() as stream:
+            with ZipFile(stream, 'w') as handle:
+                handle.writestr(member, json.dumps(report))
+                if extra:
+                    handle.writestr('extra.json', '{}')
+            raw = stream.getvalue()
+        self.zips[f'/actions/artifacts/{identifier}/zip'] = raw
+        url = API + '/actions/artifacts/' + str(identifier)
+        self.artifacts.append(dict(id=identifier, name=name, url=url, archive_download_url=url+'/zip',
+                                   digest='sha256:' + sha256(raw).hexdigest(), expired=False,
+                                   size_in_bytes=len(raw), created_at=CREATED, workflow_run={
+                                       'id': int(RUN), 'repository_id': REPO['id'], 'head_repository_id': REPO['id'],
+                                       'head_sha': HEAD, 'head_branch': 'main',
+                                   }))
+        self.jobs.append(dict(name='fit' if kind == 'preflight' else 'aggregate', run_id=int(RUN), run_url=RUN_URL,
+                              head_sha=HEAD, run_attempt=int(job_attempt), id=identifier + 100,
+                              url=API + '/actions/jobs/' + str(identifier + 100),
+                              status='completed', conclusion='success',
+                              started_at='2026-12-01T17:01:00Z', completed_at=COMPLETE))
+
+    def read(self):
+        return pace_archive.read_pace_evidence(self.client, RUN, ATTEMPT, HEAD)
+
+    def test_prefers_successful_exact_verdict_and_retains_only_safe_projection(self):
+        self.add('preflight', preflight())
+        self.add('verdict', verdict())
+        retained = self.read()
+        self.assertEqual(retained['report']['kind'], 'verdict')
+        self.assertEqual(retained['report']['state'], 'HELD_EVALUATION_DAYS')
+        self.assertEqual(retained['source']['upstream_run_attempt'], int(ATTEMPT))
+        self.assertEqual(retained['source']['job_id'], 111)
+        self.assertEqual(retained['report']['arms']['current']['timing']['starts'], 0)
+        self.assertNotIn('profile', retained['report'])
+
+    def test_skips_old_attempt_job_and_missing_or_expired_artifact(self):
+        self.assertIsNone(self.read())
+        self.add('preflight', preflight())
+        self.add('verdict', verdict(), job_attempt='1')
+        self.assertEqual(self.read()['report']['state'], 'HELD_TRAINING_GEOMETRY')
+        self.artifacts[0]['expired'] = True
+        self.assertIsNone(self.read())
+
+    def test_digest_clock_and_extra_zip_member_are_rejected(self):
+        self.add('preflight', preflight(), extra=True)
+        with self.assertRaises(ValueError):
+            self.read()
+        self.artifacts.clear()
+        self.jobs.clear()
+        self.add('preflight', dict(preflight(), evaluation_races_upper_bound=5))
+        with self.assertRaises(ValueError):
+            self.read()
+        self.artifacts.clear()
+        self.jobs.clear()
+        self.add('preflight', preflight())
+        self.jobs[0]['started_at'] = '2026-12-01T17:03:00Z'
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_preserves_qualified_status_and_distinguishes_regression(self):
+        qualified = verdict()
+        market = dict(log_loss=4.0, brier=.9, ece_10_equal_width=.1, races=100, hit1=12)
+        scores = dict(trifecta=dict(market, hit4=30), exacta=dict(market, hit2=20),
+                      winner=dict(market, hit4=30), back_leader=dict(market, log_loss=1.0, hit4=30))
+        arm = dict(timing=dict(starts=700, mae_seconds=.25, rmse_seconds=.3,
+                               bias_seconds=-.01, interval_80_coverage=.8), scores=scores)
+        qualified.update(state='FUTURE_VALIDATION_REQUIRED', missing_days=[], paired_jst_days=4, paired_races=100,
+                         paired_rider_starts=700, candidate_minus_current_mae_ci95_seconds=[-.5, -.1],
+                         arms=dict(current=arm, candidate=arm),
+                         by_day=[dict(day=day, paired_races=25, evidence_sha256='1' * 64)
+                                 for day in PLAN['evaluation_days']])
+        self.add('verdict', pace._seal(qualified))
+        retained = self.read()['report']
+        self.assertEqual(retained['state'], 'FUTURE_VALIDATION_REQUIRED')
+        self.assertEqual(retained['arms']['candidate']['scores']['trifecta'], scores['trifecta'])
+        self.assertEqual(retained['arms']['current']['timing'], arm['timing'])
+        self.artifacts.clear()
+        self.jobs.clear()
+        qualified.update(state='RETROSPECTIVE_REJECTED', candidate_minus_current_mae_ci95_seconds=[-.5, .1],
+                         reasons=['HALF_LAP_MAE_GAIN_UNCERTAIN'])
+        self.add('verdict', pace._seal(qualified))
+        self.assertEqual(self.read()['report']['reasons'], ['HALF_LAP_MAE_GAIN_UNCERTAIN'])
+
+    def test_wrong_source_pin_and_ambiguous_named_artifact_are_rejected(self):
+        self.add('preflight', preflight())
+        self.run['head_sha'] = 'd' * 40
+        with self.assertRaises(ValueError):
+            self.read()
+        self.run['head_sha'] = HEAD
+        self.artifacts.append(self.artifacts[0])
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_append_uses_existing_archive_and_keeps_first_proof(self):
+        self.add('preflight', preflight())
+        retained = self.read()
+        storage = {}
+        archive = pace_archive.archive
+
+        def push(repo, head, files, message):
+            self.assertTrue(all(path.startswith('state/keirin/gorical/v1/pace-evidence/2026-11-27/')
+                                for path in files))
+            storage.update(files)
+            return 0, 'e' * 40
+
+        with (patch.object(archive, '_remote', return_value=Path('.')),
+              patch.object(pace_archive.official, 'fetch_partial_head', side_effect=['c' * 40, 'f' * 40, 'f' * 40]),
+              patch.object(archive, '_cmd', return_value=(0, '')) as ancestry,
+              patch.object(archive, 'read_blob_bytes', side_effect=lambda repo, head, path, **kw: storage.get(path)) as read,
+              patch.object(archive, '_push_archive_files', side_effect=push) as write):
+            saved = pace_archive.append_pace_evidence('.', retained)
+            self.assertTrue(saved['written'])
+            self.assertEqual(saved['archive_commit'], 'e' * 40)
+            self.assertEqual(saved['readback_commit'], 'f' * 40)
+            self.assertEqual(read.call_args.args[1], 'f' * 40)
+            ancestry.assert_called_with(Path('.'), '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                        'e' * 40, 'f' * 40, okay=True)
+            retry = pace._seal(dict(retained, source=dict(retained['source'], upstream_run_attempt=3)))
+            again = pace_archive.append_pace_evidence('.', retry)
+            self.assertFalse(again['written'])
+            self.assertEqual(again['retained_evidence_sha256'], saved['retained_evidence_sha256'])
+            inj = pace._seal(dict(retained, report=dict(retained['report'], private_data='synthetic')))
+            with self.assertRaises(ValueError):
+                pace_archive.append_pace_evidence('.', inj)
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(json.loads(next(iter(storage.values()))), retained)
+
+    def test_runtime_matches_full_upstream_event_before_api_access(self):
+        with TemporaryDirectory() as folder:
+            payload = Path(folder) / 'event.json'
+            payload.write_text(json.dumps(event()))
+            env = dict(cli.RUNTIME, GITHUB_EVENT_PATH=str(payload), GITHUB_WORKSPACE=folder, GITHUB_SHA=HEAD)
+            args = ['--repo', folder, '--upstream-run', RUN, '--upstream-attempt', ATTEMPT, '--upstream-sha', HEAD]
+            with (patch.dict(cli.os.environ, env, clear=True),
+                  patch.object(cli.archive, '_cmd', return_value=(0, HEAD)),
+                  patch.object(cli, 'read_pace_evidence', return_value=None) as read,
+                  patch.object(cli, 'append_pace_evidence') as write,
+                  redirect_stdout(StringIO()) as out, redirect_stderr(StringIO())):
+                self.assertEqual(cli.main(args), 0)
+                self.assertEqual(json.loads(out.getvalue())['state'], 'HELD_PACE_EVIDENCE_UNAVAILABLE')
+                read.assert_called_once()
+                write.assert_not_called()
+                args[5] = '1'
+                self.assertEqual(cli.main(args), 1)
+                self.assertEqual(read.call_count, 1)

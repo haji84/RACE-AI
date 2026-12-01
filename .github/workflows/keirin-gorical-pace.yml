@@ -80,6 +80,8 @@ jobs:
             if [ -n "$INDEX_COMMIT" ]; then args+=(--index-commit "$INDEX_COMMIT"); fi
             python -m scripts.keirin_gorical pace-fit-rolling "${args[@]}" > "$rolling"
             preflight="$(jq -ce '.preflight' "$rolling")"
+            printf '%s\n' "$preflight" > "$RUNNER_TEMP/gorical-pace-preflight.json"
+            printf 'preflight=true\n' >> "$GITHUB_OUTPUT"
             printf 'GORICAL_PACE_ROLLING %s\n' "$preflight"
             printf '## GORICAL rolling sample coverage\n\n~~~json\n%s\n~~~\n' "$preflight" >> "$GITHUB_STEP_SUMMARY"
             if jq -e '.profile == null' "$rolling" >/dev/null; then
@@ -98,6 +100,13 @@ jobs:
             printf 'ready=%s\n' "$(jq -ce 'if .state == "READY" then "yes" else "no" end' -r "$profile")"
           } >> "$GITHUB_OUTPUT"
           printf 'GORICAL_PACE_FIT %s\n' "$(cat "$profile")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.fit.outputs.preflight == 'true'
+        with:
+          name: gorical-pace-preflight-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-pace-preflight.json
+          if-no-files-found: error
+          retention-days: 3
 
   evaluate:
     needs: fit
@@ -177,3 +186,9 @@ jobs:
             jq '.' "$RUNNER_TEMP/gorical-pace-verdict.json"
             printf '~~~\n'
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-pace-verdict-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-pace-verdict.json
+          if-no-files-found: error
+          retention-days: 3
