@@ -141,3 +141,9 @@ DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠�
 ### 最初の公式確定結果と2モデル採点
 
 11:38 JST、#589を統合した版の公式観測 46561643704 が、公式締切11:02の両モデル共通枠で初めて公式確定結果を保存した。保存索引で暗号文と証拠のSHA、取得日時、改訂1件、100円あたり払戻確認済みを読み戻した。同じ公式締切前のDT-R1とCodex原本を対象とする保護採点 46562908015 を始めた。 [結果保存](https://github.com/haji84/RACE-AI/commit/4b3d3610d11acce9b6a41b16aaf0bddd6342aef7) · [確認記録](first-common-official-result-1138.json) · [2モデルの採点](https://github.com/haji84/RACE-AI/actions/runs/46562908015)
+
+### 11:45の公式資料と公開用原本
+
+初回2モデル共通枠のうち、公式締切11:02と11:26の両結果を暗号保全した。観測時刻11:38と11:42、両方の払戻確認を同じ公式索引で確認した。保護採点 46562908015 はこの2件が保存された後に結果照合ジョブを開始した。別の公式取得 46562192964 は5枠を追加し、独立読戻しと保存索引の事前原本・証拠のSHAが5件とも一致。先行公式出走資料は計16枠。追加分の最早締切13:07、独立時刻の期限12:52 JST。 [観測と採点](https://github.com/haji84/RACE-AI/actions/runs/46562908015) · [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46562192964) · [照合記録](official-coverage-progress-1145.json)
+
+公開2媒体の11:43版で一致17件、公表待ち1件。朝6:21固定版の再採点 46563342845 を予約した。公開用83件の暗号原本のGit blobを初回版と照合し、すべて一致。公開用の履歴あり・なし比較には、出走資料の照合情報を封入した新しいSite原本と同一レースの公式原本が必要。次に現行の生成処理でその条件を満たせるのは12月2日の新規収集。今日の公式資料経路の検証は進行する。 [公開更新](https://github.com/haji84/RACE-AI/actions/runs/46563143922) · [原本再採点](https://github.com/haji84/RACE-AI/actions/runs/46563342845) · [履歴比較の実行条件](https://github.com/haji84/RACE-AI/blob/60bd867394aab3e332e97327ee67bc16f96816ae/.github/workflows/keirin-result-live.yml#L678)

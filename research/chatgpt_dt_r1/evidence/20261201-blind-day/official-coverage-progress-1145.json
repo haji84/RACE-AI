@@ -1,0 +1,47 @@
+{
+  "schema": "DT_R1_OFFICIAL_COVERAGE_PROGRESS_V1",
+  "day_jst": "2026-12-01",
+  "official_archive_commit": "cbc2a393c377641cab5f0113a151f753fb5bf28b",
+  "official_index_sha256": "a61bad524fbd6743db2390b9608dbd247a0629852d1c26627d4c01052d9fc5ea",
+  "official_registered": 59,
+  "official_originals": 16,
+  "added_official_originals": 5,
+  "started_before_cutoff": 5,
+  "added_official_conditioned": 3,
+  "capture_run_id": "46562192964",
+  "capture_summary_sha256": "be1fd19f7f912f743cccb4ba9d84f221315d42df27d3aeafe7fc96717c4d8d70",
+  "independent_readback_sha256": "2ae409703fb17752cb37d5f299643a00f0ea5f5b48f7e88cd6812edb95d5a0e4",
+  "official_provider_requests": 247,
+  "official_provider_denied": false,
+  "added_cutoffs": [
+    "2026-12-01T13:07:00+09:00",
+    "2026-12-01T13:33:00+09:00",
+    "2026-12-01T22:42:00+09:00",
+    "2026-12-01T22:51:00+09:00",
+    "2026-12-01T23:09:00+09:00"
+  ],
+  "earliest_new_t15": "2026-12-01T12:52:00+09:00",
+  "official_result_run": "46561643704",
+  "paired_score_run": "46562908015",
+  "verified_official_shared_result_metadata": [
+    {
+      "slot_sha256": "cf3ed7c832967d195b8bc9ec879ebd33315ffe3304ed93396b3bf9f227baab04",
+      "cutoff_at": "2026-12-01T11:02:00+09:00",
+      "observed_at": "2026-12-01T02:38:53.442655+00:00",
+      "cipher_sha256": "1a356ef3a182f8c9a76c39ec25f8e033ecae2aac1c86cdf5333a2bd40c01b183",
+      "evidence_sha256": "350ed6db642e3dbb4a63b8f31bb3c530c4375e657495fb90fe35cc2fa73ffb27"
+    },
+    {
+      "slot_sha256": "2c07f39db980c92ddcccc69739d0bba31ca5c3895da752861ac2c24c4434f0af",
+      "cutoff_at": "2026-12-01T11:26:00+09:00",
+      "observed_at": "2026-12-01T02:42:58.129399+00:00",
+      "cipher_sha256": "88022b3c38ec2f2afc22c6788cc7250c639f870da8b8b14011458d3a61164dd8",
+      "evidence_sha256": "60e4abfab44d5de12d2ae8d37edf759e7f7d20b82c7faa41f1554a3bbd2df8b6"
+    }
+  ],
+  "site_original_commit": "662251b728b78191ea084f96c688fd7d04399f8e",
+  "site_branch_commit": "7144124d75779d09f7b4a2f7713af75b1a1c5756",
+  "site_originals_identical": 83,
+  "site_added_originals": 0,
+  "plaintext_opened_during_metadata_audit": false
+}
