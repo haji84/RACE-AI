@@ -56,6 +56,24 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('required: false', own)
         self.assertIn('default: false', own)
 
+    def test_reviewed_numeric_replay_uses_existing_protected_receipt_job(self):
+        mode = "dt-r1-reviewed-numeric-replay"
+        self.assertIn(mode, self.text().split("options:", 1)[1].split("\n", 1)[0])
+        self.assertIn(f"inputs.mode == '{mode}'", self.job().split("    steps:", 1)[0])
+        section = self.job().split(f'if [[ "$RESULT_MODE" = {mode} ]]; then', 1)[1]
+        body = section.split("\n            exit 0", 1)[0]
+        self.assertIn("scripts.keirin_reviewed_numeric_replay verify", body)
+        self.assertIn("60fa772f788bee3c51e7c86269a494961c9b2515", body)
+        self.assertIn("state/keirin/research/dt-r1-video/v1", body)
+        self.assertIn("archive_pin=5f40bc59ea314d0e0019f8e4b14d0b803630d2cd", body)
+        self.assertIn("cipher_sha=af0973e91705eb1eec802366f72f726b374078ed758f9770ac8d22033ee01775", body)
+        self.assertIn("""[[ "$DOSSIER_DAY" = '2026-12-01' ]]""", body)
+        scheduling = self.text().split("\nconcurrency:", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn(f'"{mode}"', scheduling.split("'-settlement'", 1)[0])
+        self.assertIn('> "$root/private/reviewed-replay.sealed.json"', body)
+        self.assertIn('"$root/safe/summary.json"', body)
+        self.assertNotIn('git push', body)
+
     def test_long_running_dt_r1_tools_have_bounded_manual_time(self):
         expression = self.job().split('    timeout-minutes: ', 1)[1].splitlines()[0]
         self.assertTrue(expression.startswith('${{ ') and expression.endswith(' }}'))

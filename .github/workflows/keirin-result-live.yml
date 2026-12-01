@@ -47,6 +47,8 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'scripts/keirin_dt_r1_note_settle.py'
+      - 'scripts/keirin_reviewed_numeric_replay.py'
+      - 'tests/test_keirin_reviewed_numeric_replay.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
       - 'research/chatgpt_dt_r1/contest_site_shadow.py'
       - 'tests/test_keirin_dt_r1_contest_site_shadow.py'
@@ -151,6 +153,8 @@ on:
       - 'scripts/keirin_dt_r1_blind_day.py'
       - 'scripts/keirin_dt_r1_line_hold_settle.py'
       - 'scripts/keirin_dt_r1_note_settle.py'
+      - 'scripts/keirin_reviewed_numeric_replay.py'
+      - 'tests/test_keirin_reviewed_numeric_replay.py'
       - 'scripts/keirin_dt_r1_note_contest.py'
       - 'research/chatgpt_dt_r1/contest_site_shadow.py'
       - 'tests/test_keirin_dt_r1_contest_site_shadow.py'
@@ -239,7 +243,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-reviewed-numeric-replay, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -337,7 +341,7 @@ concurrency:
      inputs.mode == 'dt-r1-official-prospective-base') && '-gorione') ||
     (github.event_name == 'workflow_dispatch' &&
     contains(fromJSON('["dt-r1-settle","dt-r1-exact-settle","dt-r1-probability-rollup","dt-r1-official-coverage-audit","codex-settle","codex-primary-settle","codex-primary-profile-settle","dt-r1-primary-numerics","dt-r1-primary-profile-confirm","dt-r1-order-profile-diagnose","dt-r1-order-profile-settle","dt-r1-order-numerics","dt-r1-order-half-lap-prospective-settle",
-    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
+    "dt-r1-official-blind-rescore","dt-r1-official-blind-supplement-rescore","dt-r1-note-readback","dt-r1-reviewed-numeric-replay","dt-r1-note-score","dt-r1-note-contest-readback","dt-r1-note-contest-score","dt-r1-note-history-audit","dt-r1-note-history-freeze","dt-r1-note-history-rescore","dt-r1-official-prior-back-head-replay",
     "dt-r1-official-line-relationship-audit","dt-r1-official-line-relationship-freeze","dt-r1-official-line-relationship-rescore",
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
@@ -405,6 +409,7 @@ jobs:
             tests.test_keirin_official_rider_history \
             tests.test_keirin_official_continuation_workflow \
             tests.test_keirin_nationwide_forecast_view \
+            tests.test_keirin_reviewed_numeric_replay \
             tests.test_keirin_result_live_workflow \
             tests.test_keirin_official_form_canary \
             tests.test_keirin_official_form_history \
@@ -466,7 +471,8 @@ jobs:
          inputs.mode == 'dt-r1-official-prospective-base' ||
          inputs.mode == 'dt-r1-official-blind-rescore' || inputs.mode == 'dt-r1-official-blind-supplement' ||
          inputs.mode == 'dt-r1-official-blind-supplement-rescore' || inputs.mode == 'dt-r1-official-blind-publish' ||
-         inputs.mode == 'dt-r1-note-readback' || inputs.mode == 'dt-r1-note-score' || inputs.mode == 'dt-r1-note-publish' ||
+         inputs.mode == 'dt-r1-note-readback' || inputs.mode == 'dt-r1-reviewed-numeric-replay' ||
+         inputs.mode == 'dt-r1-note-score' || inputs.mode == 'dt-r1-note-publish' ||
          inputs.mode == 'dt-r1-note-contest-readback' || inputs.mode == 'dt-r1-note-contest-score' ||
          inputs.mode == 'dt-r1-note-history-audit' || inputs.mode == 'dt-r1-note-history-freeze' ||
          inputs.mode == 'dt-r1-note-history-rescore' ||
@@ -517,7 +523,7 @@ jobs:
             inputs.mode == 'dt-r1-settle' || inputs.mode == 'dt-r1-exact-settle' ||
             inputs.mode == 'dt-r1-probability-rollup' || inputs.mode == 'dt-r1-retain' ||
             startsWith(inputs.mode, 'dt-r1-official-') || startsWith(inputs.mode, 'dt-r1-order-') ||
-            startsWith(inputs.mode, 'dt-r1-note-') ||
+            startsWith(inputs.mode, 'dt-r1-note-') || inputs.mode == 'dt-r1-reviewed-numeric-replay' ||
             startsWith(inputs.mode, 'codex-') || startsWith(inputs.mode, 'gorione-')) && '3.12' || '3.11' }}
       - name: Observe admitted results and publish each encrypted update
         shell: bash
@@ -558,6 +564,55 @@ jobs:
           fi
           if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then
             [[ "$RESULT_MODE" = dt-r1-exact-settle && -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]]
+          fi
+          if [[ "$RESULT_MODE" = dt-r1-reviewed-numeric-replay ]]; then
+            umask 077
+            [[ "$GITHUB_REF_PROTECTED" = true && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+            [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+            [[ "$DOSSIER_DAY" = '2026-12-01' ]]
+            archive_pin=5f40bc59ea314d0e0019f8e4b14d0b803630d2cd
+            cipher_sha=af0973e91705eb1eec802366f72f726b374078ed758f9770ac8d22033ee01775
+            engine_pin=60fa772f788bee3c51e7c86269a494961c9b2515
+            git_root="$root/private/reviewed-git"
+            engine_root="$root/private/reviewed-engine"
+            mkdir -m 700 -p "$git_root" "$engine_root/scripts"
+            (
+              unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
+              export GIT_TERMINAL_PROMPT=0
+              python -m pip install --disable-pip-version-check --only-binary=:all: \
+                'cryptography==50.0.0' 'numpy==2.3.5'
+              git -C "$git_root" init --quiet
+              git -C "$git_root" remote add origin https://github.com/haji84/RACE-AI.git
+              git -C "$git_root" config remote.origin.promisor true
+              git -C "$git_root" config remote.origin.partialclonefilter blob:none
+              git -C "$git_root" fetch --no-tags --filter=blob:none origin \
+                refs/heads/state/keirin-encrypted-history:refs/remotes/origin/state/keirin-encrypted-history
+              git -C "$git_root" --no-replace-objects merge-base --is-ancestor "$archive_pin" \
+                refs/remotes/origin/state/keirin-encrypted-history
+              git -C "$git_root" --no-replace-objects show --no-textconv \
+                "$archive_pin:state/keirin/research/dt-r1-video/v1/$DOSSIER_DAY/$cipher_sha.sealed.json" \
+                > "$root/private/reviewed-replay.sealed.json"
+              git -C "$git_root" fetch --no-tags --depth=1 --filter=blob:none origin "$engine_pin"
+              for module in keirin_video_rider_learning keirin_rider_profile_history; do
+                git -C "$git_root" --no-replace-objects show --no-textconv "$engine_pin:scripts/$module.py" \
+                  > "$engine_root/scripts/$module.py"
+              done
+              sha256sum -c --status <<EOF
+          451323f9ba94c3e57d091ffda5b7e0474046257207538b42a2547c06984d9677  $engine_root/scripts/keirin_video_rider_learning.py
+          91140b3835cfa67760839774316a3a849580b9bf5a62a9da2183646c44edd4b8  $engine_root/scripts/keirin_rider_profile_history.py
+          EOF
+            )
+            env -u GITHUB_TOKEN python -m scripts.keirin_reviewed_numeric_replay verify \
+              --ciphertext "$root/private/reviewed-replay.sealed.json" --cipher-sha256 "$cipher_sha" \
+              --engine-root "$engine_root" > "$root/private/reviewed-replay-report.json"
+            jq -ce --arg day "$DOSSIER_DAY" --arg archive "$archive_pin" --arg cipher "$cipher_sha" \
+              'select(.state == "REVIEWED_NUMERIC_REPLAY_REPRODUCED" and .day_jst == $day and .cipher_sha256 == $cipher
+                      and .provider_source_requests == 0 and .production_promoted == false)
+               | {schema, state, day_jst, archive_commit: $archive, cipher_sha256, source_dataset_sha256,
+                  profile_sha256, scores_sha256, reviewed_observations, reviewed_races, projected_input_sha256,
+                  source_approval_sha256, independent_review_sha256, engine_commit, provider_source_requests, production_promoted}' \
+              "$root/private/reviewed-replay-report.json" | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           if [ "$RESULT_MODE" = dt-r1-restore ]; then
             umask 077
