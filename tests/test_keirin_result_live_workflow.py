@@ -7,6 +7,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT/'.github/workflows/keirin-result-live.yml'
+PROSPECTIVE_BASE = 'dt-r1-official-prospective-base'
+PROSPECTIVE_FREEZES = ('dt-r1-official-line-relationship-freeze', 'dt-r1-official-back-third-freeze')
+PROSPECTIVE_READERS = ('dt-r1-official-line-relationship-rescore', 'dt-r1-official-back-third-rescore')
 
 
 class LiveWorkflowTests(unittest.TestCase):
@@ -14,25 +17,44 @@ class LiveWorkflowTests(unittest.TestCase):
 
     def job(self): return self.text().split('  observe-results:\n',1)[1].split('  publish-rider-dossiers:\n',1)[0]
 
-    def test_sealed_stage_titles_identify_only_existing_producer_reader_and_retention_modes(self):
+    def test_sealed_stage_titles_identify_only_eligible_handoff_modes(self):
         title = ' '.join(self.text().split('run-name: >-', 1)[1].split('\non:', 1)[0].split())
         expression = title[3:-2].strip().replace('&&', ' and ').replace('||', ' or ')
         modes = ('dt-r1-shadow', 'codex-shadow', 'dt-r1-order-shadow', 'dt-r1-order-half-lap-shadow',
                  'dt-r1-readback', 'codex-readback', 'dt-r1-order-readback',
                  'dt-r1-retain', 'codex-retain', 'dt-r1-order-retain')
-        cases = [('workflow_dispatch', mode, f'KEIRIN sealed {mode} 123 456') for mode in modes]
-        cases += [('workflow_dispatch', 'codex-primary-settle', 'KEIRIN result updates'),
-                  ('workflow_dispatch', 'gorione-readback', 'KEIRIN GORIONE gorione-readback 2026-12-01'),
-                  ('schedule', 'dt-r1-readback', 'KEIRIN result updates')]
-        for event, mode, expected in cases:
-            with self.subTest(event=event, mode=mode):
+        cases = [('workflow_dispatch', mode, False, '456', f'KEIRIN sealed {mode} 123 456') for mode in modes]
+        cases += [('workflow_dispatch', 'codex-primary-settle', False, '456', 'KEIRIN result updates'),
+                  ('workflow_dispatch', 'gorione-readback', False, '',
+                   'KEIRIN GORIONE gorione-readback 2026-12-01'),
+                  ('workflow_dispatch', PROSPECTIVE_BASE, False, '',
+                   'KEIRIN DT-R1 prospective baseline 2026-12-01'),
+                  ('workflow_dispatch', PROSPECTIVE_BASE, True, '', f'KEIRIN sealed {PROSPECTIVE_BASE} - -'),
+                  ('schedule', PROSPECTIVE_BASE, True, '', 'KEIRIN result updates'),
+                  ('schedule', 'dt-r1-readback', False, '', 'KEIRIN result updates')]
+        cases += [('workflow_dispatch', mode, False, '', f'KEIRIN sealed {mode} 123 -')
+                  for mode in PROSPECTIVE_FREEZES]
+        cases += [('workflow_dispatch', mode, False, '', f'KEIRIN sealed {mode} 123 789')
+                  for mode in PROSPECTIVE_READERS]
+        cases += [('workflow_dispatch', mode, True, '456', 'KEIRIN result updates')
+                  for mode in PROSPECTIVE_READERS]
+        for event, mode, enroll, reader, expected in cases:
+            with self.subTest(event=event, mode=mode, enroll=enroll, reader=reader):
                 values = dict(github=NS(event_name=event, workflow='KEIRIN result updates'),
-                              inputs=NS(mode=mode, dt_r1_producer_run='123', dt_r1_readback_run='456',
+                              inputs=NS(mode=mode, dt_r1_producer_run='123', dt_r1_readback_run=reader,
+                                        dt_r1_blind_base_run='789', dt_r1_prospective_followup=enroll,
                                         dossier_day='2026-12-01'),
                               startsWith=lambda value, key: value.startswith(key), fromJSON=json.loads,
                               contains=lambda items, value: value in items,
                               format=lambda template, *args: template.format(*args))
                 self.assertEqual(eval(expression, {'__builtins__': {}}, values), expected)
+
+    def test_prospective_followup_requires_explicit_opt_in(self):
+        block = self.text().split('      dt_r1_prospective_followup:\n', 1)[1].split('\n  schedule:', 1)[0]
+        own = re.split(r'\n      [a-z_]+:', block, maxsplit=1)[0]
+        self.assertIn('type: boolean', own)
+        self.assertIn('required: false', own)
+        self.assertIn('default: false', own)
 
     def test_long_running_dt_r1_tools_have_bounded_manual_time(self):
         expression = self.job().split('    timeout-minutes: ', 1)[1].splitlines()[0]
@@ -84,7 +106,7 @@ class LiveWorkflowTests(unittest.TestCase):
         signal = block.index('Notify the sealed readback handoff')
         self.assertLess(receipt, cleanup)
         self.assertLess(cleanup, signal)
-        step = block[signal:]
+        step = block[signal:].split('      - name:', 1)[0]
         self.assertIn("github.actor == 'github-actions[bot]'", step)
         self.assertIn("steps.observer-receipt.outputs.artifact-id != ''", step)
         self.assertIn('event_type=keirin-sealed-readback-finished', step)
@@ -93,6 +115,39 @@ class LiveWorkflowTests(unittest.TestCase):
             self.assertIn(f"inputs.mode == '{mode}'", step)
         self.assertNotIn("inputs.mode == 'dt-r1-shadow'", step)
         self.assertNotIn('secrets.', step)
+
+    def test_bot_prospective_completion_signals_a_non_cancelled_freeze_or_independent_readback(self):
+        block = self.job()
+        signal = block.index('Notify the prospective DT-R1 handoff')
+        self.assertLess(block.index('id: observer-receipt'), block.index('Destroy ephemeral plaintext'))
+        self.assertLess(block.index('Destroy ephemeral plaintext'), signal)
+        step = block[signal:].split('      - name:', 1)[0]
+        self.assertIn('GH_TOKEN: ${{ github.token }}', step)
+        self.assertIn('event_type=keirin-dt-r1-prospective-finished', step)
+        self.assertEqual(re.findall(r'client_payload\[([^]]+)\]', step), ['run_id'])
+        self.assertIn('\"client_payload[run_id]=$GITHUB_RUN_ID\"', step)
+        self.assertNotIn('secrets.', step)
+        expression = ' '.join(step.split('if: >-', 1)[1].split('continue-on-error:', 1)[0].split())
+        expression = expression.replace('&&', ' and ').replace('||', ' or ').replace('!cancelled()', 'not cancelled()')
+        expression = expression.replace('steps.observer-receipt.outputs.artifact-id', 'artifact_id')
+        candidates = [({}, True, mode) for mode in (*PROSPECTIVE_FREEZES, *PROSPECTIVE_READERS)]
+        candidates += [({'reader': '456'}, False, mode) for mode in PROSPECTIVE_READERS]
+        candidates += [({}, False, mode) for mode in (PROSPECTIVE_BASE, 'dt-r1-readback',
+                        'dt-r1-official-line-relationship-audit', 'dt-r1-official-back-third-audit', 'observe')]
+        candidates += [({key: value}, False, PROSPECTIVE_FREEZES[0]) for key, value in (
+            ('actor', 'haji84'), ('event', 'schedule'), ('ref', 'refs/heads/feature'),
+            ('cancelled', True), ('artifact', ''))]
+        for changes, wanted, mode in candidates:
+            with self.subTest(changes=changes, mode=mode):
+                data = dict(actor='github-actions[bot]', event='workflow_dispatch', ref='refs/heads/main',
+                            cancelled=False, artifact='123', reader='')
+                data.update(changes)
+                context = dict(github=NS(actor=data['actor'], event_name=data['event'], ref=data['ref']),
+                               inputs=NS(mode=mode, dt_r1_readback_run=data['reader']),
+                               artifact_id=data['artifact'],
+                               always=lambda: True, cancelled=lambda: data['cancelled'], fromJSON=json.loads,
+                               contains=lambda items, value: value in items)
+                self.assertEqual(eval(expression, {'__builtins__': {}}, context), wanted)
 
     def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
         group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
@@ -104,10 +159,10 @@ class LiveWorkflowTests(unittest.TestCase):
                  'dt-r1-order-profile-settle',
                  'dt-r1-official-prior-back-head-replay',
                  'dt-r1-official-blind-rescore', 'dt-r1-official-blind-supplement-rescore',
-                 'dt-r1-official-back-third-audit', 'dt-r1-official-back-third-freeze',
-                 'dt-r1-official-back-third-rescore')
+                 'dt-r1-official-back-third-audit', *PROSPECTIVE_FREEZES, *PROSPECTIVE_READERS)
         writers = ('observe', 'dt-r1-retain', 'codex-retain', 'dt-r1-shadow', 'dt-r1-official-blind-publish', 'dt-r1-note-publish')
-        versions = ('dt-r1-official-blind-day', 'gorione-freeze', 'gorione-readback', 'gorione-publish', 'gorione-score')
+        versions = ('dt-r1-official-blind-day', PROSPECTIVE_BASE, 'gorione-freeze', 'gorione-readback',
+                    'gorione-publish', 'gorione-score')
         cases = [('workflow_dispatch', mode, '-settlement') for mode in saved]
         cases += [('workflow_dispatch', mode, '') for mode in writers]
         cases += [('workflow_dispatch', mode, '-gorione') for mode in versions]

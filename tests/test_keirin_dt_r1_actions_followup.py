@@ -383,3 +383,196 @@ class ActionContinuationTests(unittest.TestCase):
         api.runs.append(run(43, 'dt-r1-retain 41 42', conclusion='failure'))
         self.assertEqual(self.repo_tick(api)['state'], 'NO_ELIGIBLE_SEALED_FOLLOWUP')
         self.assertEqual((api.posts, api.downloads), ([], []))
+
+
+class ProspectiveAPI(FakeAPI):
+    def cipher_artifact(self, row):
+        original = super().cipher_artifact(row)
+        if self.reports[row['id']]['schema'].startswith(('DT_R1_BLIND_DAY_OFFICIAL_', 'DT_R1_OFFICIAL_')):
+            return dict(original, name=f"keirin-dt-r1-blind-day-cipher-{row['id']}")
+        return original
+
+
+class ProspectiveContinuationTests(unittest.TestCase):
+    mode_base = 'dt-r1-official-prospective-base'
+    mode_line = 'dt-r1-official-line-relationship-freeze'
+    mode_line_reader = 'dt-r1-official-line-relationship-rescore'
+    mode_third = 'dt-r1-official-back-third-freeze'
+    mode_third_reader = 'dt-r1-official-back-third-rescore'
+    event_type = 'keirin-dt-r1-prospective-finished'
+
+    def setup(self):
+        self.base = run(51, f'{self.mode_base} - -')
+        self.receipt = dict(schema='DT_R1_BLIND_DAY_OFFICIAL_REPLAY_V1',
+            scope='PROSPECTIVE_RESULTS_UNREAD_DAILY_BASELINE', state='PROSPECTIVE_BASELINE_CIPHER_SAVED',
+            day_jst='2026-12-01', reader_run_id='51', reader_code_commit=CODE,
+            model_id='chatgpt-dt-r1', model_sha256='f'*64, source_archive_commit='c'*40,
+            result_archive_commit=None, registered_races=12, forecast_races=8,
+            target_result_reads=0, target_result_reads_before_freeze=0, common_scorable=0,
+            official_scorable=0, provider_source_requests=0, state_writes=0, production_promoted=False,
+            forecast_cipher_sha256='1'*64, projection_sha256='2'*64,
+            forecasts_frozen_at='2026-12-01T01:01:50Z', earliest_forecast_cutoff_at=OPEN_CUTOFF)
+        return ProspectiveAPI([self.base], {51: self.receipt})
+
+    def add_freeze(self, api, number, *, line=True):
+        mode, prefix, scope, created = (
+            (self.mode_line, 'LINE_RELATIONSHIP', 'ARCHIVED_TWO_YEAR_FITS_OFFICIAL_SEVEN_JST_DAY_RESEARCH',
+             '2026-12-01T01:10:00Z') if line else
+            (self.mode_third, 'BACK_THIRD', 'ARCHIVED_BACK_THIRD_FIT_OFFICIAL_SEVEN_JST_DAY_RESEARCH',
+             '2026-12-01T01:30:00Z'))
+        row = run(number, f'{mode} 51 -', created_at=created)
+        api.runs.append(row)
+        keys = ('day_jst','source_archive_commit','registered_races','forecast_races')
+        api.reports[number] = dict({key:self.receipt[key] for key in keys},
+            schema=f'DT_R1_OFFICIAL_{prefix}_PROSPECTIVE_V1', scope=scope,
+            state=f'{prefix}_PROSPECTIVE_CIPHER_SAVED', reader_run_id=str(number), reader_code_commit=CODE,
+            base_producer_run_id='51', base_model_sha256=self.receipt['model_sha256'],
+            model_archive_commit='d'*40, model_sha256={'trial_arm': 'a'*64}, official_history_policy='ARCHIVED_BEFORE_AS_OF',
+            forecast_cipher_sha256='3'*64, packet_sha256='4'*64,
+            base_forecast_cipher_sha256=self.receipt['forecast_cipher_sha256'],
+            base_projection_sha256=self.receipt['projection_sha256'], provider_source_requests=0,
+            target_result_reads=0, state_writes=0, production_promoted=False, new_forecasts=8,
+            forecasts_frozen_at=api.stamp(row,50))
+        return row
+
+    def add_reader(self, api, frozen, number, *, line=True, created=None):
+        mode, prefix = (self.mode_line_reader, 'LINE_RELATIONSHIP') if line else (self.mode_third_reader, 'BACK_THIRD')
+        created = created or ('2026-12-01T01:20:00Z' if line else '2026-12-01T01:40:00Z')
+        row = run(number, f'{mode} {frozen["id"]} 51', created_at=created)
+        api.runs.append(row)
+        api.reports[number] = dict(api.reports[frozen['id']], reader_run_id=str(number),
+            state=f'{prefix}_PROSPECTIVE_READY_FOR_OFFICIAL_RESULTS', producer_run_id=str(frozen['id']),
+            readback_verified_at=api.stamp(row,50), server_witness_at=api.stamp(frozen,90),
+            target_result_lookups=0, common_scorable=0, new_forecasts=0)
+        return row
+
+    def tick(self, api, *, event='schedule', payload=None, wait=lambda _:None, **kwargs):
+        return followup.continue_once(api.gh, api, environ=dict(ENV,GITHUB_EVENT_NAME=event),
+            checkout_sha=CODE, trigger_payload=payload, now=NOW, wait=wait, **kwargs)
+
+    def wake(self, api, row, **kwargs):
+        return self.tick(api, event='repository_dispatch',
+                         payload=dict(action=self.event_type, client_payload={'run_id':str(row['id'])}), **kwargs)
+
+    def assert_stage(self, api, mode, origin, base=None):
+        self.assertEqual(len(api.posts), 1)
+        args = api.posts.pop()
+        fields = [args[i+1] for i,v in enumerate(args) if v=='-f']
+        expected = ['ref=main',f'inputs[mode]={mode}',f'inputs[dt_r1_producer_run]={origin}',
+                    'inputs[dossier_day]=2026-12-01']
+        if base is not None:
+            expected.append(f'inputs[dt_r1_blind_base_run]={base}')
+        self.assertCountEqual(fields, expected)
+
+    def test_enrolled_day_runs_each_freeze_and_independent_readback_once(self):
+        api = self.setup()
+        self.tick(api,event='workflow_run',payload={'workflow_run':self.base})
+        self.assert_stage(api,self.mode_line,51)
+        line = self.add_freeze(api,52)
+        self.wake(api,line)
+        self.assert_stage(api,self.mode_line_reader,52,51)
+        reader = self.add_reader(api,line,53)
+        verified = self.wake(api,reader)
+        self.assertEqual(verified['verified_readback_run_id'], '53')
+        self.assert_stage(api,self.mode_third,51)
+        third = self.add_freeze(api,54,line=False)
+        self.wake(api,third)
+        self.assert_stage(api,self.mode_third_reader,54,51)
+        reader = self.add_reader(api,third,55,line=False)
+        verified = self.wake(api,reader)
+        self.assertEqual(verified['state'], 'VERIFIED_PROSPECTIVE_READBACK')
+        self.assertEqual(verified['verified_readback_run_id'], '55')
+        self.tick(api)
+        self.assertFalse(api.posts)
+        self.assertTrue(all(int(path.split('/')[-2])<2000 for path in api.downloads))
+
+    def test_failed_stage_leaves_the_independent_candidate_eligible(self):
+        for failed_mode in ('freeze', 'reader'):
+            with self.subTest(stage=failed_mode):
+                api = self.setup()
+                stage = self.add_freeze(api,52)
+                if failed_mode == 'reader':
+                    stage = run(53,f'{self.mode_line_reader} 52 51',created_at='2026-12-01T01:20:00Z')
+                    api.runs.append(stage)
+                stage['conclusion'] = 'failure'
+                self.wake(api,stage)
+                self.assert_stage(api,self.mode_third,51)
+
+    def test_cancelled_prospective_stage_does_not_restart_the_day(self):
+        api = self.setup()
+        stage = self.add_freeze(api,52)
+        stage['conclusion'] = 'cancelled'
+        self.assertEqual(self.wake(api,stage)['state'], 'HOLD_SIGNALED_READER_FAILED')
+        self.tick(api)
+        self.assertFalse(api.posts)
+
+    def test_bot_notification_can_arrive_before_github_records_completion(self):
+        api = self.setup()
+        line = self.add_freeze(api,52)
+        line['created_at'] = '2026-12-01T01:48:33Z'
+        api.reports[52]['forecasts_frozen_at'] = api.stamp(line,50)
+        api.canonical[52] = [dict(line,status='in_progress'), line]
+        elapsed = []
+        self.wake(api,line,wait=elapsed.append,clock=lambda:sum(elapsed))
+        self.assertEqual(elapsed, [3])
+        self.assert_stage(api,self.mode_line_reader,52,51)
+
+    def test_readback_requires_candidate_binding_and_github_completion_before_deadline(self):
+        for invalid in ('missing_receipt', 'cipher', 'server_deadline'):
+            with self.subTest(invalid=invalid):
+                api = self.setup()
+                line = self.add_freeze(api,52)
+                reader = self.add_reader(api,line,53)
+                if invalid == 'missing_receipt':
+                    del api.reports[53]
+                elif invalid == 'cipher':
+                    api.reports[53]['forecast_cipher_sha256'] = 'e'*64
+                else:
+                    self.receipt['earliest_forecast_cutoff_at'] = '2026-12-01T01:36:00Z'
+                result = self.wake(api,reader)
+                self.assertNotIn('verified_readback_run_id', result)
+                self.assertFalse(api.posts)
+        api = self.setup()
+        line = self.add_freeze(api,52)
+        reader = self.add_reader(api,line,53)
+        self.receipt['earliest_forecast_cutoff_at'] = '2026-12-01T01:37:00Z'
+        result = self.wake(api,reader)
+        self.assertEqual(result['verified_readback_run_id'], '53')
+        self.assertEqual(result['next_stage_hold'], 'HOLD_PROSPECTIVE_T15_CLOSED')
+        self.assertFalse(api.posts)
+
+    def test_scheduled_catchup_verifies_a_recent_reader_without_a_notification(self):
+        api = self.setup()
+        line = self.add_freeze(api,52)
+        reader = self.add_reader(api,line,53,created='2026-12-01T01:45:00Z')
+        reader['updated_at'] = api.stamp(reader,91)
+        result = self.tick(api)
+        self.assert_stage(api,self.mode_third,51)
+        self.assertEqual(result['verified_readback_run_id'], '53')
+
+    def test_missing_prospective_receipt_allows_existing_scheduled_sealed_work(self):
+        api = self.setup()
+        del api.reports[51]
+        api.runs.append(run(41,'dt-r1-shadow - -'))
+        api.reports[41] = producer(41)
+        result = self.tick(api)
+        self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+        self.assertEqual(result['mode'], 'dt-r1-readback')
+
+    def test_prospective_rejects_closed_deadline_mixed_revision_or_wrong_cohort(self):
+        for mutation in ('deadline','revision','cohort','unenrolled','duplicate_baseline'):
+            with self.subTest(mutation=mutation):
+                api = self.setup()
+                if mutation=='deadline':
+                    self.receipt['earliest_forecast_cutoff_at']=CLOSED_CUTOFF
+                elif mutation=='revision':
+                    api.runs[0]['head_sha']='b'*40
+                elif mutation=='cohort':
+                    row=self.add_freeze(api,52)
+                    api.reports[row['id']]['registered_races']+=1
+                elif mutation=='unenrolled':
+                    api.runs[0]['display_title']='KEIRIN DT-R1 prospective baseline 2026-12-01'
+                else:
+                    api.runs.append(run(60,f'{self.mode_base} - -'))
+                self.tick(api)
+                self.assertFalse(api.posts)
