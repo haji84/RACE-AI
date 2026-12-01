@@ -38,11 +38,16 @@ class LiveWorkflowTests(unittest.TestCase):
                   for mode in PROSPECTIVE_READERS]
         cases += [('workflow_dispatch', mode, True, '456', 'KEIRIN result updates')
                   for mode in PROSPECTIVE_READERS]
-        for event, mode, enroll, reader, expected in cases:
+        cases = [(*case, '') for case in cases]
+        cases += [('workflow_dispatch', mode, True, '456', f'KEIRIN registered result {mode} 456 ' + 'b'*64, 'b'*64)
+                  for mode in PROSPECTIVE_READERS]
+        cases.append(('workflow_dispatch', 'observe', False, '', 'KEIRIN official result observation', ''))
+        for event, mode, enroll, reader, expected, digest in cases:
             with self.subTest(event=event, mode=mode, enroll=enroll, reader=reader):
                 values = dict(github=NS(event_name=event, workflow='KEIRIN result updates'),
                               inputs=NS(mode=mode, dt_r1_producer_run='123', dt_r1_readback_run=reader,
                                         dt_r1_blind_base_run='789', dt_r1_prospective_followup=enroll,
+                                        dt_r1_prospective_result_sha=digest,
                                         dossier_day='2026-12-01'),
                               startsWith=lambda value, key: value.startswith(key), fromJSON=json.loads,
                               contains=lambda items, value: value in items,
@@ -141,7 +146,9 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertLess(block.index('Destroy ephemeral plaintext'), signal)
         step = block[signal:].split('      - name:', 1)[0]
         self.assertIn('GH_TOKEN: ${{ github.token }}', step)
-        self.assertIn('event_type=keirin-dt-r1-prospective-finished', step)
+        self.assertIn('event=keirin-dt-r1-prospective-finished', step)
+        self.assertIn('event=keirin-dt-r1-registered-result-finished', step)
+        self.assertIn('REGISTERED_RESULT: ${{ inputs.dt_r1_prospective_result_sha }}', step)
         self.assertEqual(re.findall(r'client_payload\[([^]]+)\]', step), ['run_id'])
         self.assertIn('\"client_payload[run_id]=$GITHUB_RUN_ID\"', step)
         self.assertNotIn('secrets.', step)
@@ -150,6 +157,7 @@ class LiveWorkflowTests(unittest.TestCase):
         expression = expression.replace('steps.observer-receipt.outputs.artifact-id', 'artifact_id')
         candidates = [({}, True, mode) for mode in (*PROSPECTIVE_FREEZES, *PROSPECTIVE_READERS)]
         candidates += [({'reader': '456'}, False, mode) for mode in PROSPECTIVE_READERS]
+        candidates += [({'reader': '456', 'digest': 'b'*64}, True, mode) for mode in PROSPECTIVE_READERS]
         candidates += [({}, False, mode) for mode in (PROSPECTIVE_BASE, 'dt-r1-readback',
                         'dt-r1-official-line-relationship-audit', 'dt-r1-official-back-third-audit', 'observe')]
         candidates += [({key: value}, False, PROSPECTIVE_FREEZES[0]) for key, value in (
@@ -158,10 +166,11 @@ class LiveWorkflowTests(unittest.TestCase):
         for changes, wanted, mode in candidates:
             with self.subTest(changes=changes, mode=mode):
                 data = dict(actor='github-actions[bot]', event='workflow_dispatch', ref='refs/heads/main',
-                            cancelled=False, artifact='123', reader='')
+                            cancelled=False, artifact='123', reader='', digest='')
                 data.update(changes)
                 context = dict(github=NS(actor=data['actor'], event_name=data['event'], ref=data['ref']),
-                               inputs=NS(mode=mode, dt_r1_readback_run=data['reader']),
+                               inputs=NS(mode=mode, dt_r1_readback_run=data['reader'],
+                                         dt_r1_prospective_result_sha=data['digest']),
                                artifact_id=data['artifact'],
                                always=lambda: True, cancelled=lambda: data['cancelled'], fromJSON=json.loads,
                                contains=lambda items, value: value in items)
