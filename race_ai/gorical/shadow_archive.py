@@ -155,6 +155,7 @@ def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_ev
     rows = [checked_row({key: proof[key] for key in ('slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit')})
             for proof in proofs]
     files = {}
+    archive.need(synthetic_local or server_evidence is not None, 'GORICAL_ARCHIVE_SERVER_EVIDENCE_REQUIRED')
     if server_evidence is not None:
         restored = restore_server_evidence(server_evidence)
         archive.need(all(packet['run']['id'] == int(run_id) and packet['run']['head_sha'] == code_commit
