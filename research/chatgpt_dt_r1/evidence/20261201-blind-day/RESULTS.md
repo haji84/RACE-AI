@@ -217,3 +217,5 @@ DT-R1と独立Codexの保全済み共通7枠は、公式A/B保存索引の7枠�
 12:57の公式索引では、予想に使用した公式原本30件に加え夜間6枠の資料が追記されていた。追加6枠の締切は21:02〜21:42 JST。短期の公式結果照合と再現を先に進め、追加6枠の独立期限20:47までに先行原本を準備する。 [公式索引の固定版](https://github.com/haji84/RACE-AI/blob/963e850010916f3fc0ed79a969fd20f209a95227/state/keirin/ab/official-sp/v1/2026-12-01/index.json)
 
 12:48公開版の22件を、朝6:21に固定した同じ83原本で採点した。三連単1点4/22、4点9/22、二車単1点6/22、可変の三連単8/22（83点）。未照合61件のうち1件は払戻公表待ち。公開結果と出走者表のSHAを照合した。 [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46571305073) · [採点集計](dt-r1-note-score-1248.json)
+
+13:00の確認で夜間6枠の公式事前原本を、別ランナーと保存索引の事前原本・証拠SHAで照合した。計36件。次のDT-R1生成 46572550629 を、実行中の対象限定公式観測の後へ予約。対象の最早公式締切は21:02 JST。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46571054340) · [事前資料照合](official-source-continuation-1300.json) · [増分DT-R1予想](https://github.com/haji84/RACE-AI/actions/runs/46572550629)
