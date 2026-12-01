@@ -93,3 +93,15 @@
 追加の公式取得 `46551384945` は新規A/B原本3件を保全した。独立読戻しの出典側暗号SHAまで一致したのは2件。対象の公式締切は11:50、16:29 JST。残る1件は既存の出典条件で確認する。次のDT-R1予想は、初回原本の4件を保全したまま、新着の公式出走資料を対象とする。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46551384945) · [抽出集計](official-future-source-second-batch.json)
 
 `46554318980` がCodexの4件のサーバー時刻を確認し、暗号保全コミット `594bc9701089b2fc1d46014e4d829dad1af6e7ba` に追記した。DT-R1とCodexで出走枠4件、公式資料の固定版、各締切を照合した。最早公式締切は11:02 JST。追加出走資料を対象とするDT-R1実行 `46554782563` を開始した。最早の別ランナー読戻し期限は11:35 JST。 [両モデルの資料照合](dt-r1-codex-common-future-1037.json) · [Codex保全集計](codex-future-retention-1036.json) · [追加分の実行](https://github.com/haji84/RACE-AI/actions/runs/46554782563)
+
+### 10:46の追加DT-R1予想
+
+`46554782563` は公式事前資料を新たに3件認証し、各公式締切15分前までに暗号予想を保存した。既存4原本を維持。新規3件で利用可能だった公式過去走の参照は0件。当日着順の読取りと提供元通信は各0件。`46556042003` で独立読戻しを進める。 [追加生成](https://github.com/haji84/RACE-AI/actions/runs/46554782563) · [固定集計](dt-r1-future-shadow-1046.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46556042003)
+
+10:44の公開結果版 `c896694100bf32c5468949663b1378f0f7c494b8` を06:21の83暗号原本で採点した。三連単1点0/11、4点4/11、二車単1点1/11、可変の三連単3/11（39点）。未照合72件。 [公開取得](https://github.com/haji84/RACE-AI/actions/runs/46555628469) · [原本採点](https://github.com/haji84/RACE-AI/actions/runs/46555849332) · [固定集計](dt-r1-note-score-1044.json)
+
+追加3件の独立読戻しは10:49に完了し、同じマニフェストと全暗号文のSHAを検査した。対象の公式締切は11:50、12:15、16:29 JST。 [独立読戻し集計](dt-r1-future-readback-1049.json) · [独立実行](https://github.com/haji84/RACE-AI/actions/runs/46556042003)
+
+長期保全 `46556470010` は3件の初回原本と独立ジョブの時刻を検証し、`c7312eb4c254b443b559205dfd7919a7e1a76b57` に追記した。この日の公式DT-R1の保全済みは計7件。新しい3件で同じ事前資料を使うCodex独自予想 `46557016856` を起動した。 [DT-R1保全](https://github.com/haji84/RACE-AI/commit/c7312eb4c254b443b559205dfd7919a7e1a76b57) · [受領集計](dt-r1-future-retention-1053.json) · [Codex生成](https://github.com/haji84/RACE-AI/actions/runs/46557016856)
+
+10:43に起動した通常公式取得 `46555595829` は、取得前のテスト `test_official_settlement_signals_the_public_publisher_without_private_data` で失敗した。#586が公開結果ジョブに、GORIONE係数を開く既存の所有者鍵を参照するステップを追加していた。通常公式取得は提供元通信の前に停止し、同時に進めていた保存済み原本の予想・採点は完了した。公開結果、鍵を必要とする予想、信頼度集計をジョブ単位で分離する修正を進める。 [失敗した公式取得](https://github.com/haji84/RACE-AI/actions/runs/46555595829/job/142329725784)
