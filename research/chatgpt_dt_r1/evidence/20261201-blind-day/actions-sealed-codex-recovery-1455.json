@@ -1,0 +1,58 @@
+{
+  "schema": "DT_R1_ACTIONS_SEALED_CODEX_RECOVERY_EVIDENCE_V1",
+  "main_commit": "318eddb5400c8fdb2c6ff910eef61a76102437ce",
+  "prs": [
+    591,
+    592,
+    593
+  ],
+  "producer": {
+    "reader_run_id": "46583292688",
+    "reader_code_commit": "2133fcd4624e45b27275b6833e0711cefef4d5ee",
+    "dt_producer_run_id": "46577225833",
+    "source_archive_commit": "ba06a1685ecb2ef01461d76b3bd66e0435b8b5d1",
+    "registered_races": 59,
+    "new_encrypted_forecasts": 5,
+    "locally_saved_before_t15": 5,
+    "result_reads": 0
+  },
+  "producer_receipt_sha256": "0404d9d95ded60a1e51dff7dbf735e5c55410d43f024058d8ae08dfdc1be099b",
+  "readback_trigger": {
+    "run_id": "46584224351",
+    "event": "workflow_run",
+    "next_actor": "github-actions[bot]"
+  },
+  "readback": {
+    "producer_run_id": "46583292688",
+    "reader_run_id": "46584264554",
+    "reader_code_commit": "fc6f75efa9d4e28b561fab4f8f4df518993f37e0",
+    "verified_cipher_files": 5,
+    "locally_read_back_before_t15": 5
+  },
+  "readback_receipt_sha256": "43e872c2faeea85fb52b9e4acb6136ab7fc397e7491f1d4d41b9fd1327ab1153",
+  "retention_trigger": {
+    "run_id": "46585679936",
+    "job_id": 142430950461,
+    "event": "repository_dispatch",
+    "notification_sent_by_owner": true,
+    "next_actor": "github-actions[bot]"
+  },
+  "retention": {
+    "producer_run_id": "46583292688",
+    "retention_run_id": "46585730546",
+    "retention_code_commit": "318eddb5400c8fdb2c6ff910eef61a76102437ce",
+    "archive_commit": "a729dcdc53a75e29ca6a95bc50cf4ef1de748d4b",
+    "independently_timed_candidates": 5,
+    "new_first_slots": 5,
+    "owner_plaintext_opened": false,
+    "production_promoted": false
+  },
+  "retention_receipt_sha256": "abadb1063102e00ef0115db570d7850ad6e344a58df9b92971289dff7a7e01c8",
+  "paired_first_originals_after_retention": 40,
+  "independent_duplicate_signal": {
+    "run_id": "46586507412",
+    "job_id": 142433608942,
+    "receipt_state": "NO_ELIGIBLE_SEALED_FOLLOWUP",
+    "exact_retention_dispatch_count": 1
+  }
+}
