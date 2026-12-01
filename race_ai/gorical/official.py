@@ -3,6 +3,8 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from math import isfinite, sqrt
+from statistics import mean
 from time import perf_counter
 
 from research.chatgpt_dt_r1.policy import check_race_day, clock, digest
@@ -207,8 +209,36 @@ def _cutoff_time_band_report(coverage, target_bands, matched):
     )
 
 
+def _match_half_lap_times(predicted, row, timed):
+    revision = row['result_revision_evidence_sha256']
+    if timed is None or timed['result_revision_evidence_sha256'] != revision:
+        return None
+    observed = {str(rider['car']): rider.get('half_lap_seconds') for rider in timed['result_rows']}
+    pairs = []
+    for car, summary in predicted.items():
+        seconds = observed.get(car)
+        if type(seconds) in (int, float) and isfinite(seconds) and seconds > 0:
+            pairs.append((summary['mean_seconds'] - seconds,
+                          summary['p10_seconds'] <= seconds <= summary['p90_seconds']))
+    return pairs
+
+
+def _half_lap_report(coverage, pairs):
+    errors = [error for error, _ in pairs]
+    return dict(
+        state='OFFICIAL_HALF_LAP_TIMES_MATCHED' if errors else 'HOLD_NO_MATCHED_OFFICIAL_HALF_LAP_TIMES',
+        measurement_source='KEIRIN_JP_OFFICIAL_AGARI',
+        interval='INDIVIDUAL_FINAL_BACK_CROSSING_TO_FINISH_CROSSING',
+        coverage=dict(coverage, matched_rider_starts=len(errors)),
+        mean_absolute_error_seconds=mean(map(abs, errors)) if errors else None,
+        root_mean_square_error_seconds=sqrt(mean(error ** 2 for error in errors)) if errors else None,
+        mean_error_seconds=mean(errors) if errors else None,
+        empirical_80pct_interval_coverage=mean(covered for _, covered in pairs) if pairs else None,
+    )
+
+
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
-                        compare_cutoff_time_band=False):
+                        compare_cutoff_time_band=False, verify_half_lap_time=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -227,7 +257,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     cases, banded = {}, {}
     coverage = Counter()
     band_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
-    target_bands = Counter()
+    target_bands, timing_coverage = Counter(), Counter()
     model_version = None
     for race_id in ids[:count]:
         meta = store.index['originals'][race_id]
@@ -239,7 +269,14 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             coverage['official_source_or_history_held'] += 1
             continue
         seed = seed_for(race_id)
-        prediction = predict(inputs.card, inputs.history, seed=seed, config=config)
+        include_times = verify_half_lap_time and 'lap_m' in inputs.card['context']
+        if verify_half_lap_time and not include_times:
+            timing_coverage['geometry_missing'] += 1
+        options = {'include_half_lap_times': True} if include_times else {}
+        prediction = predict(inputs.card, inputs.history, seed=seed, config=config, **options)
+        if include_times:
+            timing_coverage['simulated_races'] += 1
+            timing_coverage['simulated_rider_starts'] += len(prediction['half_lap_times'])
         cases[race_id] = prediction
         model_version = prediction['model_version']
         coverage['input_races_with_prior_history'] += bool(inputs.history)
@@ -263,22 +300,39 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             banded[race_id] = candidate
             band_coverage['candidate_forecasts'] += 1
     measured, matched = defaultdict(list), defaultdict(list)
+    time_pairs = []
+    timing = reader.with_half_lap(store) if timing_coverage['simulated_races'] else None
     scored_at = datetime.now(timezone.utc)
     for race_id, prediction in cases.items():
         meta = store.index['originals'][race_id]
+        versions = store.index['results'].get(race_id, [])
+        simulated_times = prediction.get('half_lap_times') if timing is not None else None
         try:
-            row = reader._latest(store, meta, store.index['results'].get(race_id, []), scored_at)
+            row = reader._latest(store, meta, versions, scored_at)
             truth = official_history_record(row, scored_at.isoformat()) if row else None
         except (_HistoryHold, KeyError, ValueError):
             truth = None
         if truth is None:
             coverage['normal_official_result_unavailable'] += 1
+            if simulated_times:
+                timing_coverage['official_result_unavailable'] += 1
             if race_id in banded:
                 band_coverage['candidate_official_result_held'] += 1
             continue
         current = _scores(prediction, truth['finish'], truth['back_leader'])
         for outcome, score in current.items():
             measured[outcome].append(score)
+        if simulated_times:
+            try:
+                pairs = _match_half_lap_times(simulated_times, row, timing._latest(store, meta, versions, scored_at))
+            except (_HistoryHold, KeyError, ValueError):
+                pairs = None
+            if pairs is None:
+                timing_coverage['timing_revision_held'] += 1
+            else:
+                timing_coverage['matched_races'] += bool(pairs)
+                timing_coverage['missing_official_rider_times'] += len(simulated_times) - len(pairs)
+                time_pairs.extend(pairs)
         if race_id in banded:
             try:
                 candidate_scores = _scores(banded[race_id], truth['finish'], truth['back_leader'])
@@ -299,4 +353,6 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     )
     if compare_cutoff_time_band:
         report['cutoff_time_band_comparison'] = _cutoff_time_band_report(band_coverage, target_bands, matched)
+    if verify_half_lap_time:
+        report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
     return report

@@ -83,7 +83,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
-    def _run(self, *, compare=True, inputs=None, result=True):
+    def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
@@ -92,10 +92,11 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             'originals': {self.row['race_id']: self.meta}, 'results': {self.row['race_id']: [object()]},
         })
         reader = Mock()
+        timed_reader = Mock()
         config, observed = object(), []
         result_opened = False
 
-        def predict(card, history, *, seed, config):
+        def predict(card, history, *, seed, config, include_half_lap_times=False):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = 'time_band' in card['context']
@@ -103,18 +104,41 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
                         for order in orders}
-            return {'model_version': 'fixture-version', 'trifecta': trifecta,
+            prediction = {'model_version': 'fixture-version', 'trifecta': trifecta,
                     'exacta': {ticket[:3]: mass for ticket, mass in trifecta.items()},
                     'phases': {'GOAL': {'leader': {'1': 0.4, '2': 0.35, '3': 0.25}},
                                'FINAL_BACK': {'leader': {'1': 0.2, '2': 0.5, '3': 0.3}}}}
+            if include_half_lap_times:
+                self.assertEqual(card['context']['lap_m'], 400)
+                prediction['half_lap_times'] = {
+                    str(car): dict(mean_seconds=12, p10_seconds=11, p90_seconds=13) for car in (1, 2, 3)
+                }
+            return prediction
+
+        baseline_row = dict(self.row, result_revision_evidence_sha256='b' * 64)
 
         def official_result(*_):
             nonlocal result_opened
             self.assertTrue(observed)
             result_opened = True
-            return self.row if result else None
+            return baseline_row if result else None
+
+        def admit_timing(_):
+            self.assertTrue(observed)
+            return timed_reader
+
+        def official_timing(*args):
+            self.assertTrue(result_opened)
+            self.assertEqual(args, reader._latest.call_args.args)
+            return dict(
+                baseline_row, result_revision_evidence_sha256=('d' if corrected else 'b') * 64,
+                result_rows=[dict(row, half_lap_seconds=seconds)
+                             for row, seconds in zip(self.row['result_rows'], (11, 14, None), strict=True)],
+            )
 
         reader._latest.side_effect = official_result
+        reader.with_half_lap.side_effect = admit_timing
+        timed_reader._latest.side_effect = official_timing
         with (
             patch.object(records, 'RecordStore', return_value=store),
             patch.object(records, 'prefetch_original_sources'),
@@ -127,8 +151,11 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             output = official.run_official_replay(
                 repo='.', day='2026-12-01', index_commit=store.head, private_pem=b'fixture',
                 count=1, predict=predict, config=config, compare_cutoff_time_band=compare,
+                verify_half_lap_time=verify_half_lap,
             )
         self.assertEqual(source.call_count, 1)
+        if not verify_half_lap:
+            reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
 
@@ -177,3 +204,29 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         self.assertEqual(compared['state'], 'HOLD_NO_PAIRED_OFFICIAL_RESULTS')
         self.assertEqual(compared['coverage']['candidate_forecasts'], 1)
         self.assertEqual(compared['coverage']['candidate_official_result_held'], 1)
+
+
+    def test_half_lap_uses_only_same_official_revision_and_aggregates(self):
+        self.inputs.card['context']['lap_m'] = 400
+        default, _, _, _ = self._run(compare=False)
+        self.assertNotIn('official_half_lap_verification', default)
+        report, _, _, _ = self._run(compare=True, verify_half_lap=True)
+        self.assertEqual(report['scores'], default['scores'])
+        self.assertEqual(report['cutoff_time_band_comparison']['coverage']['paired_official_results'], 1)
+        half_lap = report['official_half_lap_verification']
+        self.assertEqual(half_lap['coverage']['matched_rider_starts'], 2)
+        self.assertEqual(half_lap['coverage']['missing_official_rider_times'], 1)
+        self.assertAlmostEqual(half_lap['mean_absolute_error_seconds'], 1.5)
+        self.assertAlmostEqual(half_lap['mean_error_seconds'], -0.5)
+        self.assertAlmostEqual(half_lap['empirical_80pct_interval_coverage'], 0.5)
+        self.assertNotIn(self.row['race_id'], str(half_lap))
+        corrected, _, _, _ = self._run(compare=False, verify_half_lap=True, corrected=True)
+        self.assertEqual(corrected['official_half_lap_verification']['coverage']['timing_revision_held'], 1)
+        self.assertEqual(corrected['official_half_lap_verification']['coverage']['matched_rider_starts'], 0)
+
+    def test_missing_geometry_keeps_the_order_score_and_holds_timing(self):
+        report, _, _, _ = self._run(compare=False, verify_half_lap=True)
+        self.assertTrue(report['scores'])
+        half_lap = report['official_half_lap_verification']
+        self.assertEqual(half_lap['coverage']['geometry_missing'], 1)
+        self.assertEqual(half_lap['coverage']['matched_rider_starts'], 0)

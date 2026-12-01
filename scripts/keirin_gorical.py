@@ -33,6 +33,8 @@ def _parser():
     official.add_argument('--count', default=12, type=int)
     official.add_argument('--compare-cutoff-time-band', action='store_true',
                           help='Compare one fixed official JST cutoff feature during replay.')
+    official.add_argument('--verify-half-lap-time', action='store_true',
+                          help='Compare integrated last half-lap times with official results.')
     return parser
 
 
@@ -55,7 +57,8 @@ def main(argv=None):
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             report = run_official_replay(repo=args.repo, day=args.day, index_commit=args.index_commit,
                 private_pem=private, count=args.count, predict=predict, config=config,
-                compare_cutoff_time_band=args.compare_cutoff_time_band)
+                compare_cutoff_time_band=args.compare_cutoff_time_band,
+                verify_half_lap_time=args.verify_half_lap_time)
         else:
             from race_ai.gorical.replay import run_replay
 
