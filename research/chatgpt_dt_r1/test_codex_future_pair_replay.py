@@ -3,21 +3,80 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
+import json
 from math import nextafter
 import os
 from pathlib import Path
+from platform import python_version
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+import numpy as np
+
+from race_ai import keirin_learned_order as learned
 from race_ai import keirin_official_run_history as codec
-from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs
+from research.chatgpt_dt_r1 import codex_future_candidate, official_inputs, replay_numerics
 from research.chatgpt_dt_r1 import test_codex_future_candidate as codex_fixture
 from research.chatgpt_dt_r1.policy import clock, digest
 from scripts import keirin_codex_future_pair_replay as replay
 from scripts import keirin_dt_r1_future_shadow as shadow
 from tests import test_keirin_dt_r1_future_shadow as shadow_fixture
+
+
+def _probability_probe(request):
+    """Run only the market transform on an invented, already fixed Basis."""
+    values = request['basis']
+    basis = learned.Basis(tuple(values['cars']), np.asarray(values['logits'], dtype=np.float64),
+                          tuple((tuple(prefix), tuple(options)) for prefix, options in values['groups']),
+                          np.asarray(values['offsets'], dtype=np.int64))
+    joint = basis.joint(request['temperature'])
+    markets = dict(trifectas=codex_future_candidate._tickets(joint.trifectas()),
+                   exactas=codex_future_candidate._tickets(joint.exactas()))
+    return dict(basis_sha256=digest(values), runtime=replay_numerics.reported_runtime(), markets=markets)
+
+
+class CodexProbabilityKernelFixtureTests(TestCase):
+    def test_same_synthetic_basis_across_measured_numpy_exp_kernels(self):
+        mask = replay_numerics._profiles().get('numpy_without_avx512')
+        if mask is None:
+            self.skipTest('AVX512 feature mask unavailable on this CPU')
+        fixture = codex_fixture.CodexFutureCandidateTests()
+        fixture.setUp()
+        context = learned.context(fixture.project()['codex_features'])
+        basis, = learned.bases(codex_fixture.SyntheticBooster(), [context])
+        values = dict(cars=basis.cars, logits=basis.logits.tolist(), groups=basis.groups,
+                      offsets=basis.offsets.tolist())
+        request = json.dumps(dict(basis=values, temperature=1.1), allow_nan=False)
+        command = [sys.executable, '-c',
+                   'import json, sys; from research.chatgpt_dt_r1.test_codex_future_pair_replay '
+                   'import _probability_probe; json.dump(_probability_probe(json.load(sys.stdin)), '
+                   'sys.stdout, allow_nan=False)']
+        environment = dict(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
+                           OPENBLAS_DEFAULT_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1')
+
+        def run(env):
+            child = subprocess.run(command, cwd=codex_fixture.ROOT, env=env, input=request,
+                                   text=True, capture_output=True, check=True, timeout=15)
+            return json.loads(child.stdout)
+
+        native, masked = run(environment), run(dict(environment, **mask))
+        runtimes = [receipt['runtime'] for receipt in (native, masked)]
+        if [runtime['exp_kernel'] for runtime in runtimes] != ['AVX512_SKX', 'AVX2']:
+            self.skipTest(f'Required NumPy exp kernel pair unconfirmed: {runtimes}')
+        blas_runtimes = [(runtime['blas_kernel'], runtime['blas_threads']) for runtime in runtimes]
+        self.assertEqual(blas_runtimes[0], blas_runtimes[1])
+        basis_sha256 = digest(values)
+        self.assertEqual([receipt['basis_sha256'] for receipt in (native, masked)], [basis_sha256] * 2)
+        hashes = [digest(receipt['markets']) for receipt in (native, masked)]
+        difference = ('EXACT_MARKETS' if hashes[0] == hashes[1]
+                      else replay.classify_difference(native['markets'], masked['markets']))
+        evidence = dict(basis_sha256=basis_sha256, market_sha256=hashes, runtimes=runtimes,
+                        difference=difference, python=python_version(), numpy=np.__version__)
+        print('CODEX_SYNTHETIC_PROBABILITY_KERNEL ' + json.dumps(evidence, sort_keys=True))
 
 
 class CodexFuturePairReplayTests(TestCase):
