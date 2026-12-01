@@ -274,6 +274,11 @@ def _publish(repo, day, receipt, selections, *, forecasts, store, now, load_offi
 def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_results=None, publish_public=False,
              public_store=None, load_official=None, audit_original_odds=False):
     _need(sum((bool(publish_public), load_results is not None, bool(audit_original_odds))) <= 1, 'PUBLIC_MODE_CONFLICT')
+    if audit_original_odds:
+        from scripts import keirin_dt_r1_note_quote_audit as quote_audit
+
+        _need(day == quote_audit.DAY and producer_run in (quote_audit.RUN_ID, quote_audit.RUN_ID + '@1'),
+              'QUOTE_AUDIT_SCOPE')
 
     proof = inspect_producer(client, producer_run, day, now=now())
     originals, binding = read_originals(repo, proof, private, recipient)
@@ -300,8 +305,6 @@ def evaluate(repo, client, producer_run, day, private, recipient, *, now, load_r
                   result_snapshot_read=False, target_result_reads_before_readback=0,
                   provider_source_requests=0, state_writes=0, formal_three_way_races=0, production_promoted=False, **binding)
     if audit_original_odds:
-        from scripts import keirin_dt_r1_note_quote_audit as quote_audit
-
         quote_commit = quote_audit.QUOTE_ARCHIVE_COMMIT
         _ancestor(repo, r['archive_commit'], quote_commit)
         _ancestor(repo, quote_commit, _pin(repo, public.PublicForecastGit.ref))

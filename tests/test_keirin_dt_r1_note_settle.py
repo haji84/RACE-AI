@@ -150,6 +150,13 @@ class NoteSettlementTests(unittest.TestCase):
         producer.assert_not_called()
         score_loader.assert_not_called()
 
+    def test_quote_scope_rejects_another_day_or_producer_before_loading_origins(self):
+        with patch.object(settle, 'inspect_producer') as producer:
+            with self.assertRaisesRegex(ValueError, 'QUOTE_AUDIT_SCOPE'):
+                settle.evaluate(None, github(), RUN_ID, DAY, None, None, now=lambda: NOW,
+                                audit_original_odds=True)
+        producer.assert_not_called()
+
     def test_quote_audit_verifies_the_archive_chain_after_all_originals_are_read(self):
         from scripts import keirin_dt_r1_note_quote_audit as quote_audit
 
@@ -174,6 +181,7 @@ class NoteSettlementTests(unittest.TestCase):
         with (patch.object(settle, 'read_originals', side_effect=read),
               patch.object(settle, '_ancestor', side_effect=ancestry),
               patch.object(settle, '_pin', return_value='7' * 40),
+              patch.multiple(quote_audit, DAY=DAY, RUN_ID=RUN_ID),
               patch.object(quote_audit, 'audit', side_effect=audit)):
             report = settle.evaluate(None, github(), RUN_ID, DAY, None, None, now=lambda: NOW,
                                      audit_original_odds=True)
