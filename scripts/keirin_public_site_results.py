@@ -27,6 +27,18 @@ SOURCE_STOP_CODES = {
     'PUBLIC_PROVIDER_UNAVAILABLE_STOP', 'PROVIDER_NON_HTML_OR_REDIRECT',
     'PROVIDER_EMPTY_OR_OVERSIZED_HTML',
 }
+RESULT_CHECK_CODES = SOURCE_STOP_CODES | DEAD_HEAT_FALLBACK_CODES | {
+    'RACE_TITLE_NOT_CONFIRMED', 'SOURCE_HTML_WRONG_OR_UNKNOWN_DAY',
+    'SOURCE_HTML_RACE_NUMBER_MISSING', 'SOURCE_HTML_NOT_FINAL_RESULT_PAGE', 'RESULT_HTTP_NOT_FOUND',
+    'PAYOUT_INVALID', 'PAYOUT_TABLE_LAYOUT_CHANGED', 'PAYOUT_TABLE_HEADER_CHANGED',
+    'PAYOUT_TABLE_DISAGREES', 'PAYOUT_MARKETS_DISAGREE', 'PAYOUT_ROSTER_CHANGED', 'PAYOUT_SOURCES_DISAGREE',
+    'DEAD_HEAT_INVALID_BODY', 'DEAD_HEAT_OBSERVED_BEFORE_CUTOFF', 'DEAD_HEAT_PAYOUT_TABLE',
+    'DEAD_HEAT_FINISH_TABLE', 'DEAD_HEAT_REFUND_OR_CANCEL', 'DEAD_HEAT_FINISH_FIELD',
+    'DEAD_HEAT_NOT_THIRD_PLACE_PAIR', 'DEAD_HEAT_PAYOUT_FINISH_MISMATCH',
+    'DEAD_HEAT_MARKET_LAYOUT', 'DEAD_HEAT_SECOND_SOURCE_LAYOUT', 'DEAD_HEAT_SOURCES_DISAGREE',
+    'RESULT_FINISH_TABLE', 'RESULT_FINISH_TABLE_LAYOUT', 'RESULT_FINISH_NUMBER',
+    'RESULT_FINISH_REGISTRATION', 'RESULT_RIDER_NAME', 'RESULT_FINISH_STATUS',
+}
 JST = timezone(timedelta(hours=9))
 # The published race view uses these labels to bind a result to its forecast.
 VENUE_NAMES = {
@@ -708,6 +720,14 @@ def collect(published, fetch, consensus, *, previous=None, now=None, resume_afte
             'races':sorted(entries, key=lambda entry: order[entry['race_id']])}, evidence
 
 
+def result_check_counts(evidence):
+    """Expose known failure codes without publishing source evidence or race identifiers."""
+    failures = Counter(code if code in RESULT_CHECK_CODES else 'OTHER_RESULT_CHECK'
+                       for row in evidence if (code := row.get('code')) is not None)
+    return {'checked_races': sum(row.get('attempted') is True for row in evidence),
+            'check_failures': dict(sorted(failures.items()))}
+
+
 def pause_is_active(path, now):
     if not path.exists():
         return False
@@ -936,7 +956,8 @@ def main():
         print(json.dumps({'date':packet['date'],'checked_at':packet['checked_at'],
                           'race_count':len(published['races']),'updated':packet!=previous,
                           'states':dict(Counter(entry['state'] for entry in packet['races'])),
-                          'provider_failure':failure['code'] if failure else None}))
+                          'provider_failure':failure['code'] if failure else None,
+                          **result_check_counts(evidence)}))
         if failure:
             if 'provider_pause' in failure:
                 pause_file.write_text(json.dumps(failure['provider_pause'])+'\n')

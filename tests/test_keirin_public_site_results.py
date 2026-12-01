@@ -36,6 +36,24 @@ def snapshot(entries):
     return {'schema':'KEIRIN_PUBLISHED_RESULTS_V1','date':DATE,'checked_at':'2026-11-23T01:04:00Z','races':entries}
 
 
+class PublicResultDiagnosticsTests(unittest.TestCase):
+    def test_rollup_distinguishes_payout_disagreement_from_provider_checks(self):
+        rows = [
+            {'race_id': IDS[0], 'attempted': True},
+            {'race_id': IDS[0], 'provider': 'Kdreams', 'finishers': {'name': 'private-body'}},
+            {'race_id': IDS[0], 'code': 'PAYOUT_SOURCES_DISAGREE'},
+            {'race_id': IDS[1], 'attempted': True},
+            {'race_id': IDS[1], 'code': 'RACE_TITLE_NOT_CONFIRMED'},
+            {'race_id': IDS[2], 'attempted': True},
+            {'race_id': IDS[2], 'code': 'PRIVATE_EXCEPTION_TEXT_9678'},
+        ]
+        self.assertEqual(publisher.result_check_counts(rows), {
+            'checked_races': 3,
+            'check_failures': {'PAYOUT_SOURCES_DISAGREE': 1, 'RACE_TITLE_NOT_CONFIRMED': 1,
+                               'OTHER_RESULT_CHECK': 1},
+        })
+
+
 class PublicDailyRosterTests(unittest.TestCase):
     def forecasts(self, *, published='2026-11-23T00:33:00+00:00', cutoff='2026-11-23T09:00:00+09:00'):
         return json.dumps(dict(schema='RACE_AI_KEIRIN_PUBLIC_FORECASTS_V1', day=DATE,
@@ -609,6 +627,8 @@ class PublicResultRefreshTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             polls = [json.loads(line) for line in summary.read_text().splitlines()]
             self.assertEqual([poll['updated'] for poll in polls], [True, False])
+            self.assertEqual([poll['checked_races'] for poll in polls], [0, 0])
+            self.assertEqual([poll['check_failures'] for poll in polls], [{}, {}])
             stored = git('--git-dir', str(remote), 'show', f'{state_ref}:results/{DATE}.json')
             self.assertEqual(json.loads(stored)['races'], [])
 
