@@ -361,3 +361,9 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 19:30 JST、[18:56枠の限定公式観測](https://github.com/haji84/RACE-AI/actions/runs/46625305993) は1件を保全し完了。公式暗号索引 `6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2` で全17件、夜間固定106候補13件に対応する着順は3件。 [公式観測の固定集計](dt-r1-official-observation-1930.json)
 
 19:33 JST、[夜間13組の追加公式採点](https://github.com/haji84/RACE-AI/actions/runs/46625973432) が保護main `becb1fc440977b445cbe2a774993ae164f23cdd9` と同一の予想・結果索引 `6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2` で完了。実測Haswell・AVX2・4スレッドで13組完全再現、凍結側代替試行0。公式上がり追加版は事前に履歴が揃った6組を全件再現し、7組は履歴不足。通常の公式共通3組。三連単1点は凍結462が1/3、固定106が0/3、上がり追加が1/3。二車単1点は順に3/3・1/3・1/3。固定106と上がり追加の三連単1点差は+33.33ポイント、探索的95%区間は−57.58〜+82.50ポイント。三連単9点は固定106が2/3、上がり追加が3/3。上がり追加比較の残り3組は公式着順未保存。安全な受領ZIP `15477396277` はSHA-256 `162f642fc8a0055268074beeeacde8153d7e997f4612581df9452fe6a13edb3e` と一致。 [固定集計](dt-r1-order-night-avx2-3-official-1933.json)
+
+19:36 JST、[公式着順17件の2モデル比較・試行1](https://github.com/haji84/RACE-AI/actions/runs/46626678086/attempts/1) は、実測Haswell・AVX2・4スレッドで所定のSkylakeX・AVX512_SKX・4スレッドを満たさず、公式着順読取り、公式照会、採点すべて0で保留した。保護main `becb1fc440977b445cbe2a774993ae164f23cdd9` と暗号索引 `6bd3df49ad48a04a6a0cd0360931f4b3c51c6fa2` を固定し、19:39 JSTに [失敗したジョブだけを再試行](https://github.com/haji84/RACE-AI/actions/runs/46626678086/attempts/2) した。 [試行1の固定受領](dt-r1-codex-primary-profile-hold-1936.json)
+
+19:39 JST、[固定1点の確率監査 #600](https://github.com/haji84/RACE-AI/pull/600) を保護main `b8385321025f13fa818bcd4be78804fca9ae0d16` に統合。必須チェック成功後、PRとmainの全ファイル一致を確認した。既存の実測固定復元と主予想だけの監査を同一暗号索引で使い、90・80・60%の基準を適用する [公式12月1日監査46628820764](https://github.com/haji84/RACE-AI/actions/runs/46628820764) を起動。閾値別成績と個票は所有者向け暗号成果物に格納される。
+
+19:40 JST、[公開固定83原本の結果照合](https://github.com/haji84/RACE-AI/actions/runs/46628030602) は2媒体一致57件、未保存26件、確定待ち0件。三連単1・2・4・9・12点は9・17・20・29・31/57、二車単1・2点は15・21/57、可変1〜12点は226点で20/57。結果コミット `1170beebfb4fdc8a4a995e9f61e837af8aac9468`。原本復号と照合の完了まで当日の結果読取り0件。 [固定集計](dt-r1-note-score-1940.json)
