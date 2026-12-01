@@ -883,6 +883,70 @@ class FutureSettlementTests(unittest.TestCase):
                 for unused in (model, client, fetch, score):
                     unused.assert_not_called()
 
+    def test_history_avx2_cli_requires_the_strict_explicit_day_settlement(self):
+        base = ['--repo', '/repo', '--private-root', '/private', '--owner-public-pem', '/public']
+        day = ['--day', '2026-12-01']
+        pin = ['--history-avx2-archive', 'a' * 40]
+        for args in (day + pin, ['--recover-exact-numerics'] + pin,
+                     day + pin + ['--compare-codex-primary-only'],
+                     day + pin + ['--recover-exact-numerics', '--probability-audit-archive', 'b' * 40],
+                     day + ['--recover-exact-numerics', '--history-avx2-archive', 'main']):
+            with self.subTest(args=args), patch.object(settle, 'run_settlement') as run, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    settle.main([*base, *args])
+                run.assert_not_called()
+        with (patch.object(settle, 'run_settlement', return_value={'state': 'DT_OFFICIAL_RESULTS_SCORED'}) as run,
+              redirect_stdout(StringIO())):
+            self.assertEqual(settle.main([*base, *day, '--recover-exact-numerics', *pin]), 0)
+        self.assertEqual(run.call_args.kwargs['history_avx2_archive'], 'a' * 40)
+
+    def test_history_avx2_checks_the_fixed_archive_and_uses_separate_recovery_workers(self):
+        day, pin = '2026-12-01', 'a' * 40
+        with TemporaryDirectory() as folder:
+            repo = Path(folder)
+            current = object()
+            primary, cold = object(), object()
+            paired_metrics = dict(predicted_evaluable=7)
+            with (patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}),
+                  patch.object(settle.continuation, '_runtime', return_value=(repo, repo, day, b'', 'c' * 40)),
+                  patch.object(settle, '_preflight_fixed_profile_runtime', return_value=(primary, None)) as preflight,
+                  patch('research.chatgpt_dt_r1.replay_numerics.ExactReplayRecovery', return_value=cold) as recovery,
+                  patch.object(shadow, 'load_frozen', return_value=(None, None)),
+                  patch.object(settle.archive, '_cmd'),
+                  patch.object(settle.records, 'fetch_partial_head', return_value='b' * 40),
+                  patch.object(settle.records, '_check_archive_commit') as lineage,
+                  patch.object(settle.records, 'RecordStore', return_value=current) as store,
+                  patch.object(settle, '_lazy_back_trial'),
+                  patch.object(settle, 'OfficialFeatureAudit'),
+                  patch.object(settle, '_score_archived_day', return_value={'metrics': paired_metrics}) as score):
+                args = dict(repo=repo, private_root=repo, owner_public_pem=None, owner_private_pem=b'',
+                            day=day, archived_day=True, recover_exact_numerics=True, history_avx2_archive=pin)
+                output = settle.run_settlement(**args)
+                preflight.assert_called_once_with(repo, day, 'c' * 40,
+                                                  order_profile=False, require_pinned_python=True)
+                lineage.assert_called_once_with(store.call_args.args[0], pin)
+                self.assertEqual(store.call_args.kwargs['index_commit'], pin)
+                self.assertEqual(output['forecast_archive_commit'], pin)
+                self.assertEqual(output['result_archive_commit'], pin)
+                self.assertIs(score.call_args.kwargs['exact_replay'], primary)
+                self.assertIs(score.call_args.kwargs['control_exact_replay'], cold)
+                recovery.assert_called_once_with(repo, report_profiles=True, confirm_haswell_avx2=True,
+                                                 confirmed_role='no_history_control')
+                self.assertIsNone(score.call_args.kwargs['probability_cold_controls'])
+                self.assertEqual(output['provider_source_requests'], 0)
+                self.assertEqual(output['state_writes'], 0)
+
+                store.reset_mock()
+                score.reset_mock()
+                preflight.return_value = None, dict(reason='CODEX_PROFILE_NATIVE_RUNTIME_CHANGED',
+                                                   target_result_reads=0, scoring_runs=0)
+                held = settle.run_settlement(**args)
+                self.assertEqual(held['requested_archive_commit'], pin)
+                self.assertEqual(held['target_result_reads'], 0)
+                self.assertEqual(held['scoring_runs'], 0)
+                store.assert_not_called()
+                score.assert_not_called()
+
     def test_primary_pair_reports_replay_partitions_and_requires_a_common_official_result(self):
         day = '2026-11-30'
         for common in (0, 1):
@@ -1522,6 +1586,20 @@ class FutureSettlementTests(unittest.TestCase):
                              ['no_history_control', 'forecast'])
             self.assertEqual(set(pairs), {fixture.rid})
             self.assertEqual(set(controls), {fixture.rid})
+
+            primary = SimpleNamespace(recover=Mock(side_effect=exact_candidate))
+            cold = SimpleNamespace(recover=Mock(side_effect=exact_candidate))
+            controls.clear()
+            self.assertEqual(replay(primary, control_exact_replay=cold, history_controls=controls), saved)
+            self.assertEqual([call.kwargs['role'] for call in primary.recover.call_args_list], ['forecast'])
+            self.assertEqual([call.kwargs['role'] for call in cold.recover.call_args_list], ['no_history_control'])
+            self.assertEqual(set(controls), {fixture.rid})
+            primary.recover.reset_mock()
+            cold.recover.side_effect = None
+            cold.recover.return_value = dict(saved, status='HOLD')
+            with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):
+                replay(primary, control_exact_replay=cold)
+            primary.recover.assert_not_called()
 
             false_match = SimpleNamespace(recover=Mock(return_value=dict(saved, status='HOLD')))
             with self.assertRaisesRegex(settle.SettlementError, 'FEATURE_OR_SOURCE_REPLAY_CHANGED'):

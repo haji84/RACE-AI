@@ -155,6 +155,51 @@ class ExactReplayRecoveryTests(unittest.TestCase):
         self.assertEqual(set(report['profiles']), {'openblas_haswell_avx2'})
         self.assertEqual(report['profiles']['openblas_haswell_avx2']['exact_match_runtimes'], [dict(runtime, cases=1)])
 
+    def test_fixed_no_history_confirmation_has_an_independent_role_and_case_budget(self):
+        profiles = {'openblas_haswell': {'OPENBLAS_CORETYPE': 'HASWELL'},
+                    'numpy_without_avx512': {'NPY_DISABLE_CPU_FEATURES': 'AVX512F'}}
+        runtime = dict(exp_kernel='AVX2', blas_kernel='Haswell', blas_threads=4)
+        candidate = dict(status='READY', markets_sha256='f' * 64)
+        good = dict(forecast=candidate, runtime=runtime)
+        wrong_runtime = dict(good, runtime=dict(runtime, blas_threads=2))
+        wrong_hash = dict(good, forecast=dict(candidate, markets_sha256='e' * 64))
+        cases = [wrong_runtime, wrong_hash, *([good] * 12)]
+        responses = [SimpleNamespace(stdout=json.dumps(case).encode()) for case in cases]
+        expected = digest(candidate)
+
+        def attempt(recovery, role, matches=lambda forecast: digest(forecast) == expected):
+            return recovery.recover(self.model, self.row, role=role, prediction_started_at=self.start,
+                                    prediction_at=self.sealed, matches=matches)
+
+        with (patch.object(replay_numerics, '_profiles', return_value=profiles),
+              patch.object(replay_numerics.numpy_runtime, '__cpu_features__', {}),
+              patch.object(replay_numerics.subprocess, 'run', side_effect=responses) as run,
+              patch.object(replay_numerics, 'monotonic', return_value=0)):
+            cold = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True,
+                                                       confirmed_role='no_history_control')
+            warm = replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True,
+                                                       confirmed_role='forecast')
+            with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_REQUEST'):
+                attempt(cold, 'forecast')
+            with self.assertRaisesRegex(ValueError, 'INVALID_RECOVERY_REQUEST'):
+                attempt(cold, 'no_history_control', matches=None)
+            for index in range(14):
+                self.assertEqual(attempt(cold, 'no_history_control'), candidate if 2 <= index < 13 else None)
+            self.assertEqual(run.call_count, 13)
+            self.assertEqual(warm.cases, 0)
+            self.assertEqual(attempt(warm, 'forecast'), candidate)
+        report = cold.report()
+        self.assertEqual((report['max_cases'], report['max_seconds'], report['matched']), (13, 40, 11))
+        self.assertEqual(report['runtime_unconfirmed'], 1)
+        self.assertEqual(report['skip_reasons'], {'case_limit': 1})
+        self.assertEqual(warm.report()['max_cases'], 23)
+        self.assertEqual([json.loads(call.kwargs['input'])['role'] for call in run.call_args_list],
+                         ['no_history_control'] * 13 + ['forecast'])
+        with self.assertRaisesRegex(ValueError, 'INVALID_CONFIRMED_RECOVERY_ROLE'):
+            replay_numerics.ExactReplayRecovery(self.repo, confirmed_role='no_history_control')
+        with self.assertRaisesRegex(ValueError, 'INVALID_CONFIRMED_RECOVERY_ROLE'):
+            replay_numerics.ExactReplayRecovery(self.repo, confirm_haswell_avx2=True, confirmed_role='other')
+
     def test_configured_limit_covers_seven_no_history_controls(self):
         response = SimpleNamespace(stdout=json.dumps(dict(status='READY', value='exact')).encode())
         with (

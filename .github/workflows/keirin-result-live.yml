@@ -270,6 +270,10 @@ on:
         type: string
         description: Encrypted Git history SHA for an exact primary comparison with the measured DT-R1 AVX2 profile
         required: false
+      dt_r1_history_avx2_archive:
+        type: string
+        description: Encrypted Git history SHA for an exact DT-R1 history comparison with the measured AVX2 profile
+        required: false
       dt_r1_probability_archive:
         type: string
         description: Optional fixed result archive SHA for an owner-only probability audit in dt-r1-exact-settle
@@ -464,6 +468,7 @@ jobs:
             ${{ (inputs.mode == 'dt-r1-primary-numerics' || inputs.mode == 'dt-r1-primary-profile-confirm' ||
             inputs.mode == 'codex-primary-profile-settle' || inputs.mode == 'dt-r1-order-profile-diagnose' ||
             (inputs.mode == 'codex-primary-settle' && inputs.dt_r1_codex_primary_avx2_archive != '') ||
+            (inputs.mode == 'dt-r1-exact-settle' && inputs.dt_r1_history_avx2_archive != '') ||
             inputs.mode == 'dt-r1-order-profile-settle' || (inputs.mode == 'dt-r1-exact-settle' &&
             inputs.dossier_day == '2026-11-30' && inputs.dt_r1_probability_primary_only)) && '3.12.16' ||
             (inputs.mode == 'dt-r1-restore' || inputs.mode == 'dt-r1-shadow' || inputs.mode == 'dt-r1-readback' ||
@@ -484,11 +489,13 @@ jobs:
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}
+          DT_R1_HISTORY_AVX2_ARCHIVE: ${{ inputs.dt_r1_history_avx2_archive }}
           DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}
           DT_R1_PROBABILITY_PRIMARY_ONLY: ${{ inputs.dt_r1_probability_primary_only || false }}
         run: |
           set -euo pipefail
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
+          [[ -z "$DT_R1_HISTORY_AVX2_ARCHIVE" || "$RESULT_MODE" = dt-r1-exact-settle ]]
           root="$RUNNER_TEMP/keirin-result-live-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
@@ -801,6 +808,11 @@ jobs:
             elif [ "$RESULT_MODE" = dt-r1-exact-settle ]; then
               [[ -n "$DOSSIER_DAY" && "$DT_R1_COMPARE_PERSONAL" != true ]]
               day_arg+=(--recover-exact-numerics)
+              if [[ -n "$DT_R1_HISTORY_AVX2_ARCHIVE" ]]; then
+                [[ "$DT_R1_HISTORY_AVX2_ARCHIVE" =~ ^[0-9a-f]{40}$ &&
+                   -z "$DT_R1_PROBABILITY_ARCHIVE" && "$DT_R1_PROBABILITY_PRIMARY_ONLY" != true ]]
+                day_arg+=(--history-avx2-archive "$DT_R1_HISTORY_AVX2_ARCHIVE")
+              fi
               if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then
                 day_arg+=(--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"
                           --probability-audit-output "$root/safe/dt-r1-fixed-one-probability.sealed.json")
