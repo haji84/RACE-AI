@@ -1,8 +1,12 @@
 name: KEIRIN result updates
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' &&
-      (startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') &&
-      format('KEIRIN GORIONE {0} {1}', inputs.mode, inputs.dossier_day) || github.workflow }}
+      (
+        ((startsWith(inputs.mode, 'gorione-') || inputs.mode == 'dt-r1-official-blind-day') &&
+         format('KEIRIN GORIONE {0} {1}', inputs.mode, inputs.dossier_day)) ||
+        (contains(fromJSON('["dt-r1-shadow","codex-shadow","dt-r1-order-shadow","dt-r1-order-half-lap-shadow","dt-r1-readback","codex-readback","dt-r1-order-readback","dt-r1-retain","codex-retain","dt-r1-order-retain"]'), inputs.mode) &&
+         format('KEIRIN sealed {0} {1} {2}', inputs.mode, inputs.dt_r1_producer_run || '-', inputs.dt_r1_readback_run || '-'))
+      ) || github.workflow }}
 
 on:
   push:
@@ -291,6 +295,7 @@ concurrency:
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode) && '-settlement') ||
     (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   tests:

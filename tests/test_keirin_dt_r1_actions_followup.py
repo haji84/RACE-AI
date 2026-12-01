@@ -1,0 +1,323 @@
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from io import BytesIO
+import json
+import unittest
+from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
+
+from scripts import keirin_dt_r1_actions_followup as followup
+
+
+REPO = 'haji84/RACE-AI'
+ROOT = f'repos/{REPO}'
+URL = f'https://api.github.com/{ROOT}'
+ID = 1416489937
+CODE = 'a' * 40
+WORKFLOW = f'{ROOT}/actions/workflows/keirin-result-live.yml'
+PATH = '.github/workflows/keirin-result-live.yml'
+CREATED = '2026-12-01T01:01:00Z'
+DONE = '2026-12-01T01:02:30Z'
+OPEN_CUTOFF = '2026-12-01T02:30:00Z'
+CLOSED_CUTOFF = '2026-12-01T01:10:00Z'
+NOW = datetime(2026, 12, 1, 1, 50, tzinfo=timezone.utc)
+ENV = dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(ID),
+           GITHUB_REF='refs/heads/main', GITHUB_SHA=CODE, GITHUB_EVENT_NAME='schedule',
+           GITHUB_WORKFLOW_REF=f'{REPO}/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main')
+
+
+def run(run_id, title, **overrides):
+    repository = dict(id=ID, full_name=REPO)
+    return dict(dict(id=run_id, display_title=f'KEIRIN sealed {title}', head_sha=CODE,
+                    workflow_id=71, path=PATH, head_branch='main', event='workflow_dispatch',
+                    url=f'{URL}/actions/runs/{run_id}', repository=repository,
+                    head_repository=repository, status='completed', conclusion='success',
+                    created_at=CREATED, updated_at=DONE, run_attempt=1), **overrides)
+
+
+def manifest_bytes(cutoff=OPEN_CUTOFF):
+    saved = [dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cipher={},
+                  slot_sha256=number * 64, clocks={'cutoff_at': cutoff}) for number in ('1', '2')]
+    return json.dumps({'entries': saved + [{'state': 'HOLD', 'cipher': None}] * 10}).encode()
+
+
+def producer(run_id, *, codex=False, order=False, peer=None, cutoff=OPEN_CUTOFF):
+    stem = 'CODEX' if codex else ('DT_R1_ORDER_ONLY' if order else 'DT')
+    schema = 'KEIRIN_CODEX' if codex else ('DT_R1_ORDER_ONLY' if order else 'DT_R1')
+    report = dict(schema=schema + '_FUTURE_SHADOW_SUMMARY_V1', scope=stem + '_ONLY_FUTURE_SHADOW' if not order
+                  else stem + '_FUTURE_SHADOW',
+                  state=stem + '_SHADOW_SAVED_PENDING_INDEPENDENT_READBACK',
+                  day_jst='2026-12-01', reader_run_id=str(run_id), reader_code_commit=CODE,
+                  source_archive_commit='c' * 40, manifest_sha256=sha256(manifest_bytes(cutoff)).hexdigest(),
+                  registered_races=12, source_admitted_races=3, new_encrypted_forecasts=2,
+                  cipher_files=2, locally_saved_before_t15=2, frozen_model_verified=True,
+                  provider_source_requests=0, result_reads=0, state_writes=0,
+                  new_forecasts=0, training_runs=0, production_promoted=False)
+    return dict(report, dt_producer_run_id=str(peer)) if peer else report
+
+
+def reader(run_id, source):
+    return dict(schema='DT_R1_FUTURE_SHADOW_READBACK_V1', state='CIPHERTEXT_VERIFIED_PENDING_SERVER_PROOF',
+                day_jst=source['day_jst'], reader_run_id=str(run_id), reader_code_commit=CODE,
+                producer_run_id=source['reader_run_id'], producer_code_commit=CODE,
+                source_archive_commit=source['source_archive_commit'], manifest_sha256=source['manifest_sha256'],
+                registered_races=12, verified_cipher_files=2, locally_read_back_before_t15=1,
+                records=[dict(slot_sha256=number * 64, cutoff_at=OPEN_CUTOFF) for number in ('1', '2')],
+                model=dict(model_id='chatgpt-dt-r1', feature_count=462,
+                                            model_sha256='e' * 64),
+                independent_server_timing_verified=False, owner_decryption_verified=False,
+                source_authenticated=False, official_result_verified=False, production_promoted=False,
+                provider_source_requests=0, state_writes=0, new_forecasts=0, training_runs=0)
+
+
+class FakeAPI:
+    def __init__(self, runs, reports=(), cutoff=OPEN_CUTOFF):
+        self.runs, self.reports = list(runs), dict(reports)
+        self.cutoff = cutoff
+        self.queue = {}
+        self.calls, self.downloads, self.posts = [], [], []
+        self.head = CODE
+        self.limit = None
+
+    def gh(self, args):
+        self.calls.append(args)
+        if '--method' in args:
+            self.posts.append(args)
+            return b''
+        path = urlsplit(args[-1])
+        if path.path == f'{ROOT}/branches/main':
+            data = dict(name='main', protected=True, commit={'sha': self.head})
+        elif path.path == WORKFLOW:
+            data = dict(id=71, path=PATH, state='active', name='KEIRIN result updates')
+        elif path.path == WORKFLOW + '/runs':
+            filters = parse_qs(path.query)
+            if 'status' in filters:
+                rows = self.queue.get(filters['status'][0], [])
+                total = len(rows)
+            else:
+                rows, total = self.runs, self.limit or len(self.runs)
+            data = dict(workflow_runs=rows, total_count=total)
+        else:
+            raise AssertionError(f'Unexpected API endpoint: {args[-1]}')
+        return json.dumps(data).encode()
+
+    def archive(self, run_id, *, cipher=False):
+        stream = BytesIO()
+        with ZipFile(stream, 'w') as out:
+            if cipher:
+                cutoff = self.cutoff.get(run_id, OPEN_CUTOFF) if isinstance(self.cutoff, dict) else self.cutoff
+                out.writestr('manifest.json', manifest_bytes(cutoff))
+            else:
+                out.writestr('summary.json', json.dumps(self.reports[run_id]))
+        return stream.getvalue()
+
+    def stamp(self, row, seconds):
+        return (datetime.fromisoformat(row['created_at']) + timedelta(seconds=seconds)).isoformat().replace('+00:00', 'Z')
+
+    def artifact(self, row):
+        run_id = row['id']
+        url = f'{URL}/actions/artifacts/{run_id + 1000}'
+        return dict(id=run_id + 1000, url=url, archive_download_url=url + '/zip',
+                    name=f'keirin-result-live-receipt-{run_id}', expired=False, created_at=self.stamp(row, 60),
+                    digest='sha256:' + sha256(self.archive(run_id)).hexdigest(),
+                    workflow_run=dict(id=run_id, repository_id=ID, head_repository_id=ID,
+                                      head_branch='main', head_sha=row['head_sha']))
+
+    def cipher_artifact(self, row):
+        run_id = row['id']
+        stem = 'codex' if 'codex-shadow' in row['display_title'] else (
+            'dt-r1-order-only' if 'dt-r1-order' in row['display_title'] else 'dt-r1')
+        url = f'{URL}/actions/artifacts/{run_id + 2000}'
+        archive = self.archive(run_id, cipher=True)
+        return dict(self.artifact(row), id=run_id + 2000, url=url, archive_download_url=url + '/zip',
+                    name=f'keirin-{stem}-future-cipher-{run_id}', size_in_bytes=len(archive),
+                    digest='sha256:' + sha256(archive).hexdigest())
+
+    def json(self, path):
+        parts = urlsplit(path).path.split('/')
+        run_id = int(parts[3])
+        row, = [item for item in self.runs if item['id'] == run_id]
+        if parts[-1] == 'jobs':
+            job_id = run_id + 100
+            jobs = [dict(id=job_id, run_id=run_id, head_sha=row['head_sha'], name='observe-results',
+                         status='completed', conclusion='success', started_at=self.stamp(row, 30), completed_at=self.stamp(row, 90),
+                         url=f'{URL}/actions/jobs/{job_id}', run_url=row['url'], run_attempt=1)]
+            return dict(jobs=jobs, total_count=1)
+        if parts[-1] == 'artifacts':
+            artifacts = [self.artifact(row), self.cipher_artifact(row)] if run_id in self.reports else []
+            return dict(artifacts=artifacts, total_count=len(artifacts))
+        return deepcopy(row)
+
+    def _read(self, path, *, archive=False):
+        self.downloads.append(path)
+        assert archive and path.endswith('/zip')
+        artifact_id = int(path.split('/')[-2])
+        if artifact_id >= 2000:
+            return self.archive(artifact_id - 2000, cipher=True)
+        return self.archive(artifact_id - 1000)
+
+
+class ActionContinuationTests(unittest.TestCase):
+    def tick(self, api, *, environ=ENV, event=None, checkout=CODE):
+        return followup.continue_once(api.gh, api, environ=environ, checkout_sha=checkout,
+                                      trigger_payload=event, now=NOW)
+
+    def assert_dispatch(self, api, mode, source, reader_id=None):
+        fields = ['-f', 'ref=main', '-f', f'inputs[mode]={mode}',
+                  '-f', f'inputs[dt_r1_producer_run]={source}']
+        if reader_id:
+            fields.extend(('-f', f'inputs[dt_r1_readback_run]={reader_id}'))
+        self.assertEqual(api.posts, [('api', '--hostname', 'github.com', '--method', 'POST',
+                                      WORKFLOW + '/dispatches', *fields)])
+
+    def test_all_producer_families_select_only_the_corresponding_readback(self):
+        cases = [('dt-r1-shadow', '-', producer(41), 'dt-r1-readback'),
+                 ('codex-shadow', '40', producer(41, codex=True, peer=40), 'codex-readback'),
+                 ('dt-r1-order-shadow', '40', producer(41, order=True, peer=40), 'dt-r1-order-readback'),
+                 ('dt-r1-order-half-lap-shadow', '40', producer(41, order=True, peer=40), 'dt-r1-order-readback')]
+        for mode, peer, receipt, expected in cases:
+            with self.subTest(mode=mode):
+                api = FakeAPI([run(41, f'{mode} {peer} -')], {41: receipt})
+                result = self.tick(api)
+                self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+                self.assert_dispatch(api, expected, 41)
+
+    def test_independent_reader_selects_only_retention_and_binds_producer_receipt(self):
+        source = producer(41)
+        read = run(42, 'dt-r1-readback 41 -', created_at=DONE)
+        api = FakeAPI([read, run(41, 'dt-r1-shadow - -')], {41: source})
+        api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
+                               producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
+        self.assertEqual(self.tick(api)['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+        self.assert_dispatch(api, 'dt-r1-retain', 41, 42)
+
+    def test_never_starts_readback_after_every_saved_race_has_passed_t15(self):
+        api = FakeAPI([run(41, 'dt-r1-shadow - -')],
+                      {41: producer(41, cutoff=CLOSED_CUTOFF)}, cutoff=CLOSED_CUTOFF)
+        self.assertEqual(self.tick(api)['state'], 'HOLD_PRODUCER_T15_CLOSED')
+        self.assertFalse(api.posts)
+
+    def test_never_starts_retention_when_the_server_readback_finished_after_all_t15(self):
+        source = producer(41, cutoff=CLOSED_CUTOFF)
+        api = FakeAPI([run(42, 'dt-r1-readback 41 -', created_at=DONE),
+                       run(41, 'dt-r1-shadow - -')], {41: source}, cutoff=CLOSED_CUTOFF)
+        api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
+                               producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest(),
+                               records=[dict(slot_sha256=number * 64, cutoff_at=CLOSED_CUTOFF)
+                                        for number in ('1', '2')])
+        self.assertEqual(self.tick(api)['state'], 'HOLD_READER_T15_CLOSED')
+        self.assertFalse(api.posts)
+
+    def test_reader_followup_is_not_starved_by_three_closed_readbacks(self):
+        source = producer(41)
+        read = run(42, 'dt-r1-readback 41 -', created_at=DONE)
+        closed = (43, 44, 45)
+        for event, payload in (('schedule', None), ('workflow_run', {'workflow_run': read})):
+            with self.subTest(event=event):
+                runs = [run(number, 'dt-r1-shadow - -', created_at='2026-12-01T01:03:00Z')
+                        for number in closed] + [read, run(41, 'dt-r1-shadow - -')]
+                reports = {41: source} | {number: producer(number, cutoff=CLOSED_CUTOFF) for number in closed}
+                api = FakeAPI(runs, reports, cutoff=dict.fromkeys(closed, CLOSED_CUTOFF))
+                api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
+                                       producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
+                result = self.tick(api, environ=dict(ENV, GITHUB_EVENT_NAME=event), event=payload)
+                self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+                self.assert_dispatch(api, 'dt-r1-retain', 41, 42)
+
+    def test_active_or_failed_completed_same_stage_and_producer_disallow_duplicates(self):
+        for status in ('in_progress', 'completed'):
+            api = FakeAPI([run(42, 'dt-r1-readback 41 -', status=status, conclusion='failure'),
+                           run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+            self.assertEqual(self.tick(api)['state'], 'NO_ELIGIBLE_SEALED_FOLLOWUP')
+            self.assertEqual((api.posts, api.downloads), ([], []))
+
+    def test_unlabelled_pending_work_blocks_any_dispatch(self):
+        api = FakeAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+        api.queue['pending'] = [run(55, 'unrelated', status='pending')]
+        self.assertEqual(self.tick(api)['state'], 'HOLD_SHARED_RESULT_QUEUE')
+        self.assertFalse(api.posts)
+
+    def test_disallows_pr_fork_old_head_and_untrusted_workflow_run_trigger(self):
+        api = FakeAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+        for environ, event in ((dict(ENV, GITHUB_EVENT_NAME='pull_request'), None),
+                               (dict(ENV, GITHUB_REPOSITORY='elsewhere/RACE-AI'), None),
+                               (dict(ENV, GITHUB_EVENT_NAME='workflow_run'),
+                                {'workflow_run': run(41, 'dt-r1-shadow - -', head_branch='PR')})):
+            self.assertTrue(self.tick(api, environ=environ, event=event)['state'].startswith('HOLD_'))
+        api.head = 'b' * 40
+        self.assertEqual(self.tick(api)['state'], 'HOLD_MAIN_HEAD_CHANGED')
+        self.assertEqual((api.posts, api.downloads), ([], []))
+
+    def test_wrong_receipt_binding_missing_artifact_or_unrecognised_title_never_dispatch(self):
+        for rows, reports in [
+            ([run(41, 'dt-r1-shadow - -')], {41: dict(producer(41), reader_run_id='40')}),
+            ([run(41, 'dt-r1-shadow - -')], {}),
+            ([run(41, 'dt-r1-shadow - -')], {41: dict(producer(41), locally_saved_before_t15=0)}),
+            ([run(41, 'codex-shadow 40 -')], {41: producer(41)}),
+            ([run(41, 'dt-r1-settle 40 -')], {41: producer(41)}),
+            ([run(41, 'dt-r1-shadow - -', head_repository=dict(id=2, full_name='foreign/RACE-AI'))],
+             {41: producer(41)}),
+        ]:
+            with self.subTest(title=rows[0]['display_title']):
+                api = FakeAPI(rows, reports)
+                self.assertNotEqual(self.tick(api)['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+                self.assertFalse(api.posts)
+
+    def test_incomplete_history_or_prelabelled_historical_run_does_not_dispatch(self):
+        api = FakeAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+        api.limit = 101
+        self.assertTrue(self.tick(api)['state'].startswith('HOLD_'))
+        historical = FakeAPI([run(41, 'unlabelled old title', head_sha='b' * 40)], {41: producer(41)})
+        self.assertEqual(self.tick(historical)['state'], 'NO_ELIGIBLE_SEALED_FOLLOWUP')
+        self.assertFalse(historical.downloads)
+        self.assertFalse(api.posts or historical.posts)
+
+    def test_verified_previous_main_commit_remains_eligible_after_an_unrelated_merge(self):
+        old = 'b' * 40
+        history = [run(41, 'dt-r1-shadow - -', head_sha=old)]
+        receipt = dict(producer(41), reader_code_commit=old)
+        api = FakeAPI(history, {41: receipt})
+        self.assertEqual(self.tick(api)['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+        self.assert_dispatch(api, 'dt-r1-readback', 41)
+        mismatched = FakeAPI(history, {41: producer(41)})
+        self.assertEqual(self.tick(mismatched)['state'], 'HOLD_SEALED_RECEIPT_UNVERIFIED')
+        self.assertFalse(mismatched.posts)
+
+    def test_result_webhook_accepts_only_the_expected_successful_main_workflow(self):
+        api = FakeAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+        trigger = run(27, 'dt-r1-shadow - -', head_sha='b' * 40)
+        environ = dict(ENV, GITHUB_EVENT_NAME='workflow_run')
+        result = self.tick(api, environ=environ, event={'workflow_run': trigger})
+        self.assertEqual(result['state'], 'DISPATCHED_SEALED_FOLLOWUP')
+        self.assert_dispatch(api, 'dt-r1-readback', 41)
+
+    def test_late_concurrent_work_or_main_update_is_rechecked_before_dispatch(self):
+        for state in ('HOLD_SHARED_RESULT_QUEUE', 'HOLD_MAIN_HEAD_CHANGED', 'HOLD_FOLLOWUP_ALREADY_DISPATCHED'):
+            class RaceAPI(FakeAPI):
+                def _read(self, path, *, archive=False):
+                    raw = super()._read(path, archive=archive)
+                    if state == 'HOLD_SHARED_RESULT_QUEUE':
+                        self.queue['queued'] = [run(60, 'unrelated', status='queued')]
+                    elif state == 'HOLD_MAIN_HEAD_CHANGED':
+                        self.head = 'b' * 40
+                    elif len(self.downloads) == 1:
+                        self.runs.append(run(42, 'dt-r1-readback 41 -'))
+                    return raw
+
+            with self.subTest(state=state):
+                api = RaceAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+                self.assertEqual(self.tick(api)['state'], state)
+                self.assertFalse(api.posts)
+
+    def test_receipt_archive_with_unexpected_member_is_rejected_without_extraction(self):
+        class ExtraMemberAPI(FakeAPI):
+            def archive(self, run_id, *, cipher=False):
+                stream = BytesIO(super().archive(run_id, cipher=cipher))
+                with ZipFile(stream, 'a') as out:
+                    out.writestr('opaque-extra.txt', 'fixture-only')
+                return stream.getvalue()
+
+        api = ExtraMemberAPI([run(41, 'dt-r1-shadow - -')], {41: producer(41)})
+        self.assertEqual(self.tick(api)['state'], 'HOLD_SEALED_RECEIPT_UNVERIFIED')
+        self.assertFalse(api.posts)
