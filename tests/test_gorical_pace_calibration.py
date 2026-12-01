@@ -14,7 +14,7 @@ class PaceStudyTests(unittest.TestCase):
     def test_plan_freezes_temporally_ordered_disjoint_cohorts(self):
         self.assertEqual(self.plan['fit_results_before'], '2026-11-27T00:00:00+09:00')
         self.assertEqual(self.plan['evaluation_days'], ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30'])
-        self.assertEqual(self.plan['evaluation_results_before'], '2026-12-02T00:00:00+09:00')
+        self.assertEqual(self.plan['evaluation_results_before'], '2026-12-01T00:00:00+09:00')
         with self.assertRaises(ValueError):
             pace.study_plan('2026-11-26', 'a' * 40, 'b' * 40,
                             now=datetime(2026, 11, 30, tzinfo=timezone.utc))
@@ -72,6 +72,16 @@ class PaceStudyTests(unittest.TestCase):
         bad_arms = {'current': outcomes(1.0), 'candidate': outcomes(1.1)}
         worse = [pace._seal(dict(report, outcomes=bad_arms)) for report in reports]
         self.assertIn('TRIFECTA_LOG_LOSS_REGRESSION', pace.combine_reports(profile, worse)['reasons'])
+        diagnostic = pace.study_plan('2026-11-26', 'a' * 40, 'b' * 40, last_day='2026-11-29')
+        early_profile = pace.fit_profile(diagnostic, dict(
+            paired_races=10, measured_starts=70, simulated_seconds=840, official_seconds=868))
+        three = [pace._seal(dict(report, paired_races=35, profile_sha256=early_profile['evidence_sha256'],
+                                outcomes={arm: {key: dict(metrics, races=35) for key, metrics in markets.items()}
+                                          for arm, markets in report['outcomes'].items()}))
+                 for report in reports[:3]]
+        partial = pace.combine_reports(early_profile, three)
+        self.assertEqual(partial['paired_races'], 105)
+        self.assertEqual(partial['state'], 'HELD_PAIRED_EVALUATION_COVERAGE')
 
 
     def test_fit_does_not_read_target_results_until_after_forecast_or_after_freeze(self):

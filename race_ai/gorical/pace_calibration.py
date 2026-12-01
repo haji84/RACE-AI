@@ -22,13 +22,17 @@ _EVALUATION_DAY_COUNT = 4
 _ARMS = ('current', 'candidate')
 
 
-def study_plan(fit_day, index_commit, code_sha, *, now=None):
+def study_plan(fit_day, index_commit, code_sha, *, last_day=None, now=None):
     if not all(re.fullmatch(r'[0-9a-f]{40}', pin) for pin in (index_commit, code_sha)):
         raise ValueError('GORICAL_PACE_FULL_PINS_REQUIRED')
     first = checked_day(fit_day)
-    days = [first + timedelta(days=offset) for offset in range(1, _EVALUATION_DAY_COUNT + 1)]
+    last = checked_day(last_day) if last_day else first + timedelta(days=_EVALUATION_DAY_COUNT)
+    span = (last - first).days
+    if not 1 <= span <= _EVALUATION_DAY_COUNT:
+        raise ValueError('GORICAL_PACE_INVALID_EVALUATION_SPAN')
+    days = [first + timedelta(days=offset) for offset in range(1, span + 1)]
     fit_end = datetime.combine(days[0], time(), JST)
-    evaluation_end = datetime.combine(days[-1] + timedelta(days=2), time(), JST)
+    evaluation_end = datetime.combine(last + timedelta(days=1), time(), JST)
     if evaluation_end > (now if now is not None else datetime.now(timezone.utc)):
         raise ValueError('GORICAL_PACE_EVALUATION_WINDOW_NOT_ELAPSED')
     return dict(
@@ -84,7 +88,8 @@ def fit_profile(plan, support):
 def _validate_profile(profile, code_sha=None):
     _check_record(profile, PROFILE_SCHEMA)
     plan = profile['plan']
-    if (plan != study_plan(plan['fit_day'], plan['archive_commit'], plan['code_sha'])
+    if (plan != study_plan(plan['fit_day'], plan['archive_commit'], plan['code_sha'],
+                           last_day=plan['evaluation_days'][-1])
             or profile != _fit_from_summary(plan, profile['training'])
             or (code_sha is not None and code_sha != plan['code_sha'])):
         raise ValueError('GORICAL_PACE_PROFILE_SCOPE_CHANGED')

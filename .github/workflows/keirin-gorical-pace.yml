@@ -11,6 +11,10 @@ on:
         description: 'Full Git SHA of the existing encrypted official archive'
         required: true
         type: string
+      last_day:
+        description: 'Optional last JST date for a shorter diagnostic study'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -49,6 +53,7 @@ jobs:
         name: Fit a bounded pace coefficient on earlier official results
         env:
           FIT_DAY: ${{ inputs.first_day }}
+          LAST_DAY: ${{ inputs.last_day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -58,7 +63,7 @@ jobs:
           profile="$(mktemp "$RUNNER_TEMP/gorical-pace-fit.XXXXXXXX")"
           trap 'rm -f -- "$profile"' EXIT
           python -m scripts.keirin_gorical pace-fit --repo "$GITHUB_WORKSPACE" \
-            --day "$FIT_DAY" --index-commit "$INDEX_COMMIT" > "$profile"
+            --day "$FIT_DAY" --last-day "$LAST_DAY" --index-commit "$INDEX_COMMIT" > "$profile"
           {
             printf 'profile=%s\n' "$(jq -ce '.' "$profile")"
             printf 'days=%s\n' "$(jq -ce '.plan.evaluation_days' "$profile")"
