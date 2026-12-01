@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import archive_class_conditional_temperature as study
-from .history_mix_study import exacta_marginal
+from research.chatgpt_dt_r1 import archive_class_conditional_temperature as study
+from research.chatgpt_dt_r1.history_mix_study import exacta_marginal
 
 
 class ConditionalTemperatureTests(unittest.TestCase):
