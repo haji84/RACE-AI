@@ -1,0 +1,62 @@
+{
+  "existing_b_corner_research": {
+    "cohort_sha256": "37fb9125c4a7a0286680539f4c12265268532c223793291913835a2b2965a8d1",
+    "first_source_day": "20250115",
+    "full_race_reconstruction": false,
+    "historical_facts_only": true,
+    "last_source_day": "20261123",
+    "new_video_sources": 0,
+    "pre_cutoff_independent_forecast": false,
+    "previous_rider_observations_scored": 31,
+    "production_promoted": false,
+    "profile_sha256": "7f952473d5a17a140c328cfbf90513d9109bfd78c4c5901bf37ab3b7372e7d1d",
+    "requested": [
+      "2024-11-29",
+      "2026-11-28"
+    ],
+    "retained": 80,
+    "riders": 67,
+    "schema": "RACE_AI_KEIRIN_ROLLING_B_CORNER_STUDY_READBACK_V1",
+    "source_sha256s": {
+      "local-frame-recovery.json": "e3b97f8eb23b1cd500a457272cfe83c08b8bcec435776a1973247a463f40469b",
+      "public-race-observations.json": "5b94663ed835818baf26dd532f1ac92ecef74f1dbbd3e078e3634cc054863f07",
+      "recovered-public-player-evaluation.json": "b14d3837d216466b1a520668d8e9b31c4b78a6c6d3b9f0da42c966ac491e944c"
+    },
+    "trained": 98,
+    "trained_at": "2026-11-29T08:38:32.450502+00:00",
+    "training_days": 32,
+    "walk_forward_brier": {
+      "by_rider": 0.16005081518347666,
+      "pooled": 0.16079629675498106
+    }
+  },
+  "full_two_year_video_ingest_complete": false,
+  "mac": {
+    "after_observations": 6,
+    "before_observations": 3,
+    "dataset_after": "8472bc0d0f863ff29f362d2b83eaf34f707b88afbefe6904b38db2ac5fb40ab3",
+    "dataset_before": "17f18c63f10506242350d069b2c0cd4a62a0de6c1414c767bf55d597a01bf13a",
+    "duplicate_reimported_rows": 0,
+    "duration_ms": 17299,
+    "fitted_at": "2026-11-29T08:37:40.886940+00:00",
+    "independent_reading_evidence_sha256": "13076fa096caef762dc52cd889307d87c5fd8618fb89b45dd19e1fa27f829ac3",
+    "new_recordings": 0,
+    "profile_after": "25b45e5add912a01abc9a8df39282e6d80b92ebe1b9ff9bcb1e0dd30c3fe1503",
+    "profile_before": "85d2953f729f8f442fb9485a913b00b997127edab3f4b3ef553f7ef7c4352ff1",
+    "read_back_in_installed_runtime": true,
+    "review_input_sha256": "5d011826d04fc71977c7419e9bc8edf70f54272d96793163e36028ba97f6d692",
+    "runtime_revision": "e0c2f13bc0001ab3218224ce6304130ecb62632b",
+    "same_clip_races": 1,
+    "tick_sha256": "4fffcafc86bd873481847375fe6924e0259fc9793f4a8d13a6ed3c5c3c308242"
+  },
+  "production_promoted": false,
+  "prospective_independent_accuracy": false,
+  "public": {
+    "commit": "b97d6ef4e2863dd5405548feb1811708fc08e1df",
+    "file": "operations/2026-11-29.json",
+    "observed_at": "2026-11-29T08:37:40.886940+00:00",
+    "published_at": "2026-11-29T08:39:48.643063+00:00"
+  },
+  "schema": "RACE_AI_KEIRIN_VIDEO_LEARNING_20261129_V1",
+  "state": "TRIAL_PROFILES_FITTED"
+}

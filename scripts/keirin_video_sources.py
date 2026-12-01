@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 HOST = 'keirin.kdreams.jp'
 WINTICKET_HOST = 'www.winticket.jp'
 WINTICKET_VENUES = {'84': ('takeo', '武雄')}
+WINTICKET_HTTP_REFUSALS = (401, 403, 407, 429, 451)
 WINTICKET_PERMISSION_BASES = ('owner_attestation', 'provider_document')
 KOMATSUSHIMA_REPLAY_RACE = '20261126-73-01'
 KOMATSUSHIMA_REPLAY_KEY = KOMATSUSHIMA_REPLAY_RACE.replace('-', '')
@@ -86,7 +87,9 @@ SEEK = """async (video, target) => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return video.currentTime;
 }"""
-OBSERVE_RENDERED_REPLAY = """async (video, target) => {
+OBSERVE_RENDERED_REPLAY = """async (video, timing) => {
+    const target = typeof timing === 'number' ? timing : timing.target;
+    const hold = typeof timing === 'object' && timing.hold === true;
     if (!video.isConnected || video.mediaKeys || window.__raceEncrypted) return null;
     const actual = await new Promise(resolve => {
         let frame;
@@ -104,6 +107,7 @@ OBSERVE_RENDERED_REPLAY = """async (video, target) => {
             if (video.mediaKeys || window.__raceEncrypted || video.error || !video.isConnected) {
                 stop(null);
             } else if (sample.mediaTime >= target - .04) {
+                if (hold) video.pause();
                 stop(sample.mediaTime);
             } else {
                 frame = video.requestVideoFrameCallback(check);
@@ -112,7 +116,12 @@ OBSERVE_RENDERED_REPLAY = """async (video, target) => {
         frame = video.requestVideoFrameCallback(check);
     });
     if (actual === null || video.readyState < 2 || !video.videoWidth) return null;
-    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (hold) {
+        await Promise.race([new Promise(resolve => requestAnimationFrame(resolve)),
+            new Promise(resolve => setTimeout(resolve, 200))]);
+    } else {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+    }
     return actual;
 }"""
 
@@ -131,7 +140,7 @@ def _winticket_venue(key):
     return WINTICKET_VENUES.get(key[8:10])
 
 
-def target(row):
+def target(row, *, analysis_only=False):
     match = RACE.fullmatch(row['race_id'])
     if not match or date.fromisoformat(match[1]).isoformat() != row['race_date']:
         raise ValueError('invalid or mismatched race date')
@@ -141,8 +150,10 @@ def target(row):
     if parsed.netloc == WINTICKET_HOST:
         page = WINTICKET_DETAIL.fullmatch(parsed.path)
         venue = _winticket_venue(key)
-        if not (parsed.scheme == 'https' and page and venue and not parsed.query and not parsed.fragment
-                and (page[1], page[3], int(page[5])) == (venue[0], match[2], int(match[3]))
+        if not (parsed.scheme == 'https' and page and (venue or analysis_only)
+                and not parsed.query and not parsed.fragment
+                and (venue is None or page[1] == venue[0])
+                and (page[3], int(page[5])) == (match[2], int(match[3]))
                 and date.fromisoformat(page[2]) + timedelta(days=int(page[4]) - 1) == date.fromisoformat(match[1])):
             raise ValueError('invalid or mismatched WINTICKET race page')
         return key, url
@@ -155,7 +166,7 @@ def target(row):
     return key, result_url
 
 
-def check_title(key, title, *, url=''):
+def check_title(key, title, *, url='', analysis_only=False):
     day = date.fromisoformat(key[:8])
     pattern = (rf'(?<![0-9]){day.year}年0?{day.month}月0?{day.day}日'
                rf'(?![0-9])')
@@ -164,7 +175,9 @@ def check_title(key, title, *, url=''):
         raise PlayerUnavailable('race title did not match the requested date and number')
     if urlsplit(url).netloc == WINTICKET_HOST:
         venue = _winticket_venue(key)
-        if not venue or not title.startswith(venue[1] + '競輪 '):
+        valid_venue = (title.startswith(venue[1] + '競輪 ') if venue else
+                       analysis_only and re.match(r'^[^\s]+競輪\s', title))
+        if not valid_venue:
             raise PlayerUnavailable('race title did not match the requested venue')
 
 
@@ -216,7 +229,7 @@ def validate_receipt(folder, key, url):
     return proof
 
 
-def open_player(page, key, url):
+def open_player(page, key, url, *, analysis_only=False):
     expected = urlsplit(url)
     if expected.scheme != 'https' or expected.netloc not in (HOST, WINTICKET_HOST):
         raise ValueError('unsupported replay source')
@@ -224,19 +237,30 @@ def open_player(page, key, url):
     if not response:
         raise PlayerUnavailable('no source response')
     winticket = expected.netloc == WINTICKET_HOST
-    exact = winticket and key == KOMATSUSHIMA_REPLAY_KEY
+    exact = winticket and key == KOMATSUSHIMA_REPLAY_KEY and not analysis_only
     denials = (401, 403, 407, 429) if exact else (401, 403, 429)
+    if analysis_only:
+        denials = WINTICKET_HTTP_REFUSALS
     if response.status in denials:
         raise AccessDenied(f'source HTTP {response.status}')
     actual = urlsplit(page.url)
-    if exact and response.status == 404 and actual == expected:
+    if (exact or analysis_only) and response.status == 404 and actual == expected:
         raise PlayerUnavailable(RESULT_PAGE_UNPUBLISHED)
     if response.status != 200 or actual.scheme != 'https' or actual.netloc != expected.netloc:
         raise PlayerUnavailable(f'source status/redirect {response.status}')
     if actual.path != expected.path or (winticket and actual != expected):
         raise PlayerUnavailable('source redirected to a different race page')
     title = page.title()
-    check_title(key, title, url=url)
+    if analysis_only:
+        # This result page can show its button before the frontend attaches its handler.
+        page.wait_for_load_state('load', timeout=14000)
+        if urlsplit(page.url) != expected:
+            raise PlayerUnavailable('source redirected to a different race page')
+        check_title(key, page.title(), url=url, analysis_only=True)
+        if page.locator('video:visible').count():
+            raise PlayerUnavailable(AMBIGUOUS_PLAYER)
+    else:
+        check_title(key, title, url=url)
     if winticket:
         control = page.get_by_role('button', name='映像を観る', exact=True)
     else:
@@ -250,14 +274,33 @@ def open_player(page, key, url):
 
     def watch_media(result):
         resource = result.request.resource_type
-        if (resource == 'media' or exact and resource in ('fetch', 'xhr')) and result.status in denials:
+        if (resource == 'media' or (exact or analysis_only) and resource in ('fetch', 'xhr')) and result.status in denials:
             refused_media.append(result.status)
 
-    if not winticket or exact:
+    if not winticket or exact or analysis_only:
         page.on('response', watch_media)
     try:
         control.click(timeout=12000)
         selector = KOMATSUSHIMA_DIALOG + ' video' if exact else 'video'
+        if analysis_only:
+            player = page.locator('video:visible')
+            player.first.wait_for(state='visible', timeout=8000)
+            if player.count() != 1:
+                raise PlayerUnavailable(AMBIGUOUS_PLAYER)
+            playback = player.evaluate("""async v => {
+                if (v.mediaKeys || window.__raceEncrypted) return 'protected';
+                if (!v.paused || v.readyState >= 2) return 'started';
+                return Promise.race([
+                    v.play().then(() => 'started', () => v.error ? 'error:' + v.error.code : 'refused'),
+                    new Promise(resolve => setTimeout(() => resolve('buffering'), 2500))
+                ]);
+            }""")
+            if playback == 'protected':
+                raise AccessDenied('protected player')
+            if playback.startswith('error:'):
+                raise PlayerUnavailable(f'ordinary replay media {playback}')
+            if playback == 'refused':
+                raise PlayerUnavailable('ordinary replay player declined to play')
         page.wait_for_function("""selector => [...document.querySelectorAll(selector)].some(
             v => v.getClientRects().length && v.readyState >= 2 && v.videoWidth
                 && Number.isFinite(v.duration))""", arg=selector, timeout=18000)
@@ -522,18 +565,22 @@ class SourceApproval:
     source_host: str = HOST
     permission_basis: str | None = None
     settled_replay_url: str | None = None
+    analysis_only: bool = False
+
+    def covers_day(self, day):
+        return (self.first is None or self.first <= day) and (self.last is None or day <= self.last)
 
     def covers(self, row):
         if self.valid_until and datetime.now(timezone.utc) >= self.valid_until:
             raise ValueError('source approval expired')
         day = date.fromisoformat(row['race_date'])
-        if self.first is not None and not self.first <= day <= self.last:
+        if not self.covers_day(day):
             return False
         return (urlsplit(row['race_detail_url']).netloc == self.source_host
                 and (self.race_ids is None or row['race_id'] in self.race_ids))
 
 
-def load_source_approval(path, continuous):
+def load_source_approval(path, continuous, *, analysis_only=False):
     """Read the operator's scope assessment and verify its referenced permission bytes."""
     if path is None:
         raise ValueError('network capture requires an operator-reviewed source approval')
@@ -544,6 +591,10 @@ def load_source_approval(path, continuous):
         raise ValueError('source approval does not cover a supported replay host')
     host = doc['source_host']
     basis = doc.get('permission_basis')
+    if not analysis_only and doc.get('will_write_source_media') is False:
+        raise ValueError('recording-free approval cannot be used to capture source media')
+    if analysis_only and (host != WINTICKET_HOST or continuous or doc.get('will_write_source_media') is not False):
+        raise ValueError('recording-free approval must cover the WINTICKET analysis mode')
     if host == WINTICKET_HOST and basis not in WINTICKET_PERMISSION_BASES:
         raise ValueError('WINTICKET requires permission provenance for the requested capture mode')
     for field in ('reviewer', 'rights_ref', 'rights_sha256'):
@@ -551,8 +602,12 @@ def load_source_approval(path, continuous):
             raise ValueError('source approval missing reviewer or permission evidence')
     uses = doc.get('allowed_uses')
     mode = 'video_recording' if continuous else 'frame_capture'
+    required = ({'ordinary_playback_analysis', 'history_analysis', 'private_model_training'} if analysis_only
+                else {'automated_fetch', 'private_retention', 'history_analysis', mode})
     if (not isinstance(uses, list) or not all(isinstance(use, str) for use in uses)
-            or not {'automated_fetch', 'private_retention', 'history_analysis', mode}.issubset(uses)):
+            or not required.issubset(uses)):
+        raise ValueError('source approval does not cover the requested uses')
+    if analysis_only and set(uses) & {'video_recording', 'frame_capture', 'private_retention'}:
         raise ValueError('source approval does not cover the requested uses')
     evidence = path.parent / doc['rights_ref']
     if not evidence.is_file() or evidence.samefile(path) or evidence.stat().st_size == 0:
@@ -562,7 +617,13 @@ def load_source_approval(path, continuous):
     if actual != doc['rights_sha256']:
         raise ValueError('source permission evidence digest mismatch')
     first = last = None
-    if 'first_race_date' in doc or 'last_race_date' in doc:
+    if doc.get('rolling_calendar') is True:
+        if not analysis_only or 'first_race_date' not in doc or 'last_race_date' in doc:
+            raise ValueError('a rolling calendar requires an open-ended analysis-only date scope')
+        first = date.fromisoformat(doc['first_race_date'])
+    elif 'first_race_date' in doc or 'last_race_date' in doc:
+        if 'first_race_date' not in doc or 'last_race_date' not in doc:
+            raise ValueError('both dates are required for a fixed source approval')
         first = date.fromisoformat(doc['first_race_date'])
         last = date.fromisoformat(doc['last_race_date'])
         if first > last:
@@ -575,7 +636,7 @@ def load_source_approval(path, continuous):
         races = frozenset(races)
     if first is None and races is None:
         raise ValueError('source approval must identify permitted race dates or race IDs')
-    if host == WINTICKET_HOST and not continuous and races != {KOMATSUSHIMA_REPLAY_RACE}:
+    if host == WINTICKET_HOST and not continuous and not analysis_only and races != {KOMATSUSHIMA_REPLAY_RACE}:
         raise ValueError('WINTICKET stills require a separate approval for the exact settled replay')
     expiry = doc.get('valid_until')
     if expiry is not None:
@@ -583,11 +644,12 @@ def load_source_approval(path, continuous):
         if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
             raise ValueError('source approval expiry is invalid or past')
     return SourceApproval(actual, sha256(raw).hexdigest(), first, last, races, expiry, continuous,
-                          host, basis, doc.get('race_detail_url'))
+                          host, basis, doc.get('race_detail_url'), analysis_only)
 
 
 def require_capture_scope(approval, key, url, *, continuous):
-    if not isinstance(approval, SourceApproval) or continuous != approval.continuous:
+    if (not isinstance(approval, SourceApproval) or approval.analysis_only
+            or continuous != approval.continuous):
         raise ValueError('source approval for this capture mode is required')
     row = {'race_id': f'{key[:8]}-{key[8:10]}-{key[10:]}', 'race_date': date.fromisoformat(key[:8]).isoformat(),
            'race_detail_url': url}
@@ -603,8 +665,20 @@ def require_capture_scope(approval, key, url, *, continuous):
 
 def run(queue, output, *, interval, pause, limit, executable, retry_failed=False, continuous=False,
         source_approval=None, chromium_sandbox=None, headless=None, stop_after_refusal=False,
-        settled_replay_url=None, settled_replay_decision_sha256=None):
+        settled_replay_url=None, settled_replay_decision_sha256=None, calendar_result=None):
     approval = load_source_approval(source_approval, continuous)
+    if calendar_result is not None:
+        if (not continuous or limit != 1 or not stop_after_refusal or settled_replay_url is not None
+                or type(calendar_result) is not dict
+                or set(calendar_result) != {'race_id', 'commit', 'observed_at'}
+                or not RACE.fullmatch(calendar_result['race_id'])
+                or not re.fullmatch(r'[0-9a-f]{40}', calendar_result['commit'])):
+            raise ValueError('Invalid replay calendar result binding.')
+        seen = datetime.fromisoformat(calendar_result['observed_at'])
+        if (seen.utcoffset() is None or seen > datetime.now(timezone.utc)
+                or seen.astimezone(timezone(timedelta(hours=9))).date()
+                < date.fromisoformat(calendar_result['race_id'][:8])):
+            raise ValueError('Invalid replay calendar result time.')
     if settled_replay_url is not None and not (limit == 1 and stop_after_refusal):
         raise ValueError('settled replay requires a bounded single attempt and refusal stop')
     if settled_replay_url is not None and settled_replay_decision_sha256 != approval.decision_sha256:
@@ -622,6 +696,8 @@ def run(queue, output, *, interval, pause, limit, executable, retry_failed=False
                 tally['no_listed_url'] += 1
                 continue
             key, url = target(row)
+            if calendar_result is not None and row['race_id'] != calendar_result['race_id']:
+                raise ValueError('Replay calendar result belongs to a different race.')
             if key == KOMATSUSHIMA_REPLAY_KEY or settled_replay_url is not None:
                 if key != KOMATSUSHIMA_REPLAY_KEY or settled_replay_url != url:
                     tally['outside_settled_replay_scope'] += 1
@@ -701,6 +777,9 @@ def run(queue, output, *, interval, pause, limit, executable, retry_failed=False
                                      'race_id': row['race_id'], 'source_ref': url}
                             if approval.permission_basis:
                                 proof['permission_basis'] = approval.permission_basis
+                            if calendar_result is not None:
+                                proof['result_discovery'] = dict(commit=calendar_result['commit'],
+                                    observed_at=calendar_result['observed_at'], scope='two_source_confirmed_end')
                             if approval.source_host == WINTICKET_HOST and not continuous:
                                 proof['capture_mode'] = REPLAY_FRAME_MODE
                             with (tmp / 'source-approval.json').open('x') as receipt:

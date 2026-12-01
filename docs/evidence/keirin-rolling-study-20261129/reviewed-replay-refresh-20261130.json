@@ -1,0 +1,229 @@
+{
+  "backtest": {
+    "arms": {
+      "reference": {
+        "trifecta": {
+          "1": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 0,
+            "hit_percent": 12.04681701398801,
+            "hits": 422,
+            "net": -579500,
+            "paid_winners": 422,
+            "payout": 8178000,
+            "profitable_races": 422,
+            "races": 3503,
+            "refund": 12500,
+            "return_percent": 93.38281473023123,
+            "stake": 8757500
+          },
+          "2": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 34,
+            "hit_percent": 19.297744790179845,
+            "hits": 676,
+            "net": -1001120,
+            "paid_winners": 677,
+            "payout": 7756380,
+            "profitable_races": 642,
+            "races": 3503,
+            "refund": 11300,
+            "return_percent": 88.56842706251784,
+            "stake": 8757500
+          },
+          "4": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 152,
+            "hit_percent": 27.804738795318297,
+            "hits": 974,
+            "net": -1336640,
+            "paid_winners": 977,
+            "payout": 7420860,
+            "profitable_races": 822,
+            "races": 3503,
+            "refund": 10400,
+            "return_percent": 84.73719668855267,
+            "stake": 8757500
+          },
+          "8": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 390,
+            "hit_percent": 40.05138452754782,
+            "hits": 1403,
+            "net": -1570040,
+            "paid_winners": 1407,
+            "payout": 7187460,
+            "profitable_races": 1010,
+            "races": 3503,
+            "refund": 9400,
+            "return_percent": 82.07205252640594,
+            "stake": 8757500
+          }
+        },
+        "winner_brier": 0.6790880705669803,
+        "winner_hits": 1580,
+        "winner_races": 3497
+      },
+      "replay": {
+        "trifecta": {
+          "1": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 0,
+            "hit_percent": 12.04681701398801,
+            "hits": 422,
+            "net": -579500,
+            "paid_winners": 422,
+            "payout": 8178000,
+            "profitable_races": 422,
+            "races": 3503,
+            "refund": 12500,
+            "return_percent": 93.38281473023123,
+            "stake": 8757500
+          },
+          "2": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 34,
+            "hit_percent": 19.297744790179845,
+            "hits": 676,
+            "net": -1001120,
+            "paid_winners": 677,
+            "payout": 7756380,
+            "profitable_races": 642,
+            "races": 3503,
+            "refund": 11300,
+            "return_percent": 88.56842706251784,
+            "stake": 8757500
+          },
+          "4": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 152,
+            "hit_percent": 27.804738795318297,
+            "hits": 974,
+            "net": -1340390,
+            "paid_winners": 977,
+            "payout": 7417110,
+            "profitable_races": 822,
+            "races": 3503,
+            "refund": 10400,
+            "return_percent": 84.69437624892949,
+            "stake": 8757500
+          },
+          "8": {
+            "bets_with_valid_result": 3503,
+            "full_refund_races": 0,
+            "hit_but_loss": 390,
+            "hit_percent": 40.079931487296605,
+            "hits": 1404,
+            "net": -1555300,
+            "paid_winners": 1408,
+            "payout": 7202200,
+            "profitable_races": 1011,
+            "races": 3503,
+            "refund": 9400,
+            "return_percent": 82.24036540108479,
+            "stake": 8757500
+          }
+        },
+        "winner_brier": 0.6790625904970253,
+        "winner_hits": 1582,
+        "winner_races": 3497
+      }
+    },
+    "coverage": {
+      "paired_forecasts": 3508,
+      "schedules": 3508,
+      "trifecta_MISSING": 5,
+      "trifecta_VALID": 3503
+    },
+    "dates": [
+      "2026-10-01",
+      "2026-11-22"
+    ],
+    "independent_recount_matched": true,
+    "paired_day_bootstrap": {
+      "days": 48,
+      "draws": 8000,
+      "point_8_hit_rate_diff_pp_95_interval": [
+        0,
+        0.08708
+      ],
+      "point_8_return_diff_pp_95_interval": [
+        0,
+        0.51344
+      ],
+      "seed": 20261129
+    },
+    "point_8_hit_delta_day": "2026-10-31"
+  },
+  "delivery_cost": {
+    "corrective_refits": 1,
+    "first_attempt_hold": "missing registration in the pinned archive roster",
+    "first_ineffective_attempt_seconds": 415.183,
+    "initial_forecast_basis": "prior replay fit, retrospectively identified",
+    "prior_fit_seconds": 418.286,
+    "token_totals": "unavailable across lead and independent reviewer",
+    "verified_refit_and_score_seconds": 424.308
+  },
+  "finished_at": "2026-11-30T14:21:07.757955+09:00",
+  "fixed_outcomes_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+  "forecast_and_model_artifact_sha256s": {
+    "dt-r1-replay-model.private.json": "d7993954094ba39fb08cd206ea5c63c59cc64188e623c42ad9feeac0973fe0b2",
+    "forecast-freeze.json": "916c04d1b9332085fcd95b57e6193336e47d7468d0204c3b067652b8bee6246d",
+    "paired-previous-replay/forecast-freeze.json": "8dbecaebc09b05a4534541aa16ebecfa6c0e653b5584827b301a4e7153f030aa",
+    "paired-previous-replay/same-race-projections.private.jsonl": "4543335e2a95feeb34de97a7a3cd9342c469e3abecdbd84b9b2e1b082103c1bd",
+    "same-race-projections.private.jsonl": "231715251e661fb8c7e1662aa88cd8fc3bb8f70a4136f7ae3911b34bf18a9ab9"
+  },
+  "private_study_receipt_sha256": "9e4af8246f69aa0da2aa386f329caff2db0168dc64f9e26feb9fc975beaa9ee4",
+  "refresh_manifest_sha256": "41c9ad6ed5cbc02f9f99cdc9895c1f725cac06e9c3bc860a0136819763bb8be7",
+  "reviewed_at": "2026-11-30T14:22:56.711375+09:00",
+  "runtime": {
+    "catch_up_interval_seconds": 900,
+    "concurrent_launch_status": "REFRESH_ALREADY_RUNNING",
+    "directory_event_readback_status": "ALREADY_SCORED",
+    "label": "com.race-ai.keirin-reviewed-replay-study",
+    "plist_sha256": "88f041909bba4f556c8d6ef82e98e2e05945072aa8687d28d81346475a0f0e57",
+    "private_watch_paths": 1,
+    "production_promoted": false,
+    "prospective_pairs": 0,
+    "readback_at": "2026-11-30T14:21:54.002206+09:00",
+    "readback_exit": 0,
+    "related_tests": 71
+  },
+  "schema": "RACE_AI_KEIRIN_REVIEWED_REPLAY_REFRESH_V1",
+  "scope": "retrospective research",
+  "training": {
+    "added_review_statuses": {
+      "202401013503": "unverified_or_ambiguous_registration",
+      "202401013508": "accepted",
+      "202401013510": "accepted"
+    },
+    "candidate_model_sha256": "45dea1864805f60f34c2ea3c33314b69cb4b63310d9226d2deac4c69ea00d0d4",
+    "common_training_inputs_sha256": "849b22c8ec60e4f98cd5e5319545f58f8d936ea504bf4a2cb208fe0ad80f9ef6",
+    "converged": true,
+    "dates": [
+      "2024-01-01",
+      "2025-12-31"
+    ],
+    "direct_winticket_video_races": [
+      2,
+      3
+    ],
+    "eligible_video_races": [
+      32,
+      33
+    ],
+    "previous_model_sha256": "57a42838620a31e17f7e67cd6ab1b4440d41f5422b47ec7150d549d5c9b98923",
+    "race_count": 54709,
+    "review_sha256": "97206b9639f54db2bfe7939b3daa948724b787d180b05f397d66e03f21d11e3b",
+    "source_media_saved": false
+  },
+  "worker_commit": "4795f7988230fa65c51025f85bc2cc123ab18bad",
+  "worker_script_sha256": "d48eecdc2153277d03403c63104ddbcf6898474e505bc0ed5e4212da5f4775b6"
+}
