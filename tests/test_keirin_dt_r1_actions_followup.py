@@ -76,6 +76,7 @@ class FakeAPI:
         self.runs, self.reports = list(runs), dict(reports)
         self.cutoff = cutoff
         self.queue = {}
+        self.claims = []
         self.calls, self.downloads, self.posts = [], [], []
         self.head = CODE
         self.canonical = {}
@@ -85,7 +86,7 @@ class FakeAPI:
         self.calls.append(args)
         if '--method' in args:
             self.posts.append(args)
-            return b''
+            return b'{"workflow_run_id":44}' if 'return_run_details=true' in args else b''
         path = urlsplit(args[-1])
         if path.path == f'{ROOT}/branches/main':
             data = dict(name='main', protected=True, commit={'sha': self.head})
@@ -96,6 +97,8 @@ class FakeAPI:
             history, = [row for row in self.runs if row['id'] == run_id]
             answers = self.canonical.get(run_id, [])
             data = answers.pop(0) if answers else history
+        elif path.path == f'{ROOT}/actions/artifacts':
+            data = dict(artifacts=self.claims, total_count=len(self.claims))
         elif path.path == WORKFLOW + '/runs':
             filters = parse_qs(path.query)
             if 'status' in filters:
@@ -197,6 +200,77 @@ class ActionContinuationTests(unittest.TestCase):
                                producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
         self.assertEqual(self.tick(api)['state'], 'DISPATCHED_SEALED_FOLLOWUP')
         self.assert_dispatch(api, 'dt-r1-retain', 41, 42)
+
+    def test_retain_wake_initializes_existing_independent_codex_model_once(self):
+        api, event, environ = self.retained()
+        plan = self.tick(api, event=event, environ=environ)
+        self.assertEqual(plan['state'], 'READY_CODEX_INITIAL_FORECAST')
+        self.assertEqual(api.posts, [])
+        api.claims.append(dict(name=plan['claim_name'], id=900, expired=False,
+            workflow_run=dict(id=89, repository_id=ID, head_repository_id=ID, head_branch='main', head_sha=CODE)))
+        self.assertEqual(self.tick(api, event=event, environ=environ)['state'], 'HOLD_CODEX_ALREADY_ATTEMPTED')
+        result = self.tick(api, event=event, environ=environ, codex_claim=(89, 900, plan))
+        self.assertEqual(result['state'], 'DISPATCHED_CODEX_INITIAL_FORECAST')
+        request, = api.posts
+        self.assertIn('inputs[mode]=codex-shadow', request)
+        self.assertIn('inputs[dossier_day]=2026-12-01', request)
+        self.assertIn('inputs[dt_r1_producer_run]=41', request)
+        api.posts.clear()
+        api.runs.append(run(44, 'codex-shadow 41 -', conclusion='failure'))
+        self.assertEqual(self.tick(api, event=event, environ=environ, codex_claim=(89, 900, plan))['state'],
+                         'HOLD_CODEX_ALREADY_ATTEMPTED')
+        self.assertEqual(api.posts, [])
+
+    def test_retention_completion_event_recovers_an_early_notification_without_posting(self):
+        api, _, environ = self.retained()
+        event = {'workflow_run': api.runs[0]}
+        plan = self.tick(api, event=event, environ=dict(environ, GITHUB_EVENT_NAME='workflow_run'))
+        self.assertEqual(plan['state'], 'READY_CODEX_INITIAL_FORECAST')
+        self.assertEqual(api.posts, [])
+
+    def test_existing_schedule_can_recover_a_lost_retention_notice(self):
+        api, _, environ = self.retained()
+        result = self.tick(api, environ=dict(environ, GITHUB_EVENT_NAME='schedule'))
+        self.assertEqual(result['state'], 'READY_CODEX_INITIAL_FORECAST')
+        self.assertEqual(api.posts, [])
+
+    def retained(self):
+        source = producer(41)
+        later = '2026-12-01T01:04:00Z'
+        retain_at = '2026-12-01T01:06:00Z'
+        api = FakeAPI([run(43, 'dt-r1-retain 41 42', created_at=retain_at, updated_at='2026-12-01T01:08:00Z'),
+                       run(42, 'dt-r1-readback 41 -', created_at=later, updated_at='2026-12-01T01:06:00Z'),
+                       run(41, 'dt-r1-shadow - -')], {41: source})
+        api.runs[0]['actor'] = {'id': 41898282}
+        api.reports[42] = dict(reader(42, source), producer_job_id=141, producer_receipt_artifact_id=1041,
+                               producer_receipt_archive_sha256=sha256(api.archive(41)).hexdigest())
+        api.reports[43] = dict(state='DT_R1_FUTURE_BATCH_APPENDED', retention_run_id='43',
+                              retention_code_commit=CODE, producer_run_id='41', new_first_slots=1,
+                              archive_commit='c'*40, write_commit='d'*40, provider_source_requests=0,
+                              owner_plaintext_opened=False, production_promoted=False)
+        env = dict(ENV, GITHUB_EVENT_NAME='repository_dispatch', GITHUB_ACTOR='github-actions[bot]',
+                   GITHUB_REF_PROTECTED='true', GITHUB_RUN_ATTEMPT='1', GITHUB_JOB='trusted-fallback')
+        return api, {'action': 'keirin-dt-r1-retained', 'client_payload': {'run_id': '43'}}, env
+
+    def test_retain_seed_does_not_run_without_its_own_archive_receipt(self):
+        api, event, env = self.retained()
+        for changed in ({'state': 'DT_R1_FUTURE_BATCH_NO_NEW_FIRST_SLOTS'}, {'producer_run_id': '44'},
+                        {'new_first_slots': 0}, {'production_promoted': True}):
+            with self.subTest(changed=changed):
+                original = api.reports[43]
+                api.reports[43] = dict(original, **changed)
+                self.assertNotEqual(self.tick(api, event=event, environ=env)['state'], 'READY_CODEX_INITIAL_FORECAST')
+                self.assertEqual(api.posts, [])
+                api.reports[43] = original
+        self.assertNotEqual(self.tick(api, event=event, environ=dict(env, GITHUB_ACTOR='haji84'))['state'],
+                            'DISPATCHED_CODEX_INITIAL_FORECAST')
+        self.assertEqual(api.posts, [])
+
+    def test_retain_seed_still_requires_time_before_t15(self):
+        api, event, env = self.retained()
+        result = self.tick(api, event=event, environ=env, clock=iter((0, 60 * 26)).__next__)
+        self.assertEqual(result['state'], 'HOLD_CODEX_T15_CLOSED')
+        self.assertEqual(api.posts, [])
 
     def test_never_starts_readback_after_every_saved_race_has_passed_t15(self):
         api = FakeAPI([run(41, 'dt-r1-shadow - -')],

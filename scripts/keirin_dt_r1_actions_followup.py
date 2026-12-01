@@ -1,5 +1,6 @@
 """Continue one sealed forecasting or prospective research stage from GitHub evidence."""
 
+import argparse
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -29,6 +30,8 @@ WORKFLOW_API = f'{REPO_API}/actions/workflows/{WORKFLOW}'
 WORKFLOW_REF = f'{REPO}/.github/workflows/keirin-pr71-watchdog.yml@refs/heads/main'
 WORKFLOW_NAME = 'KEIRIN result updates'
 READER_EVENT = 'keirin-sealed-readback-finished'
+RETAINED_EVENT = 'keirin-dt-r1-retained'
+CODEX_CLAIM = 'keirin-codex-initial-'
 PROSPECTIVE_EVENT = 'keirin-dt-r1-prospective-finished'
 READER_POLLS = 5
 READER_POLL_SECONDS = 3
@@ -159,6 +162,8 @@ def _wait_for_reader(gh, workflow_id, trigger, now, wait, *, event=READER_EVENT)
             and re.fullmatch(RUN_ID, payload['run_id']) is not None, 'HOLD_UNTRUSTED_READER_WAKE')
     prospective = event == PROSPECTIVE_EVENT
     modes = PROSPECTIVE_FINISHES if prospective else READERS
+    if event == RETAINED_EVENT:
+        modes = {'dt-r1-retain'}
     for attempt in range(READER_POLLS):
         reader, label = _canonical_reader(gh, workflow_id, payload['run_id'], now, allowed_modes=modes)
         if reader.get('status') == 'completed':
@@ -290,8 +295,79 @@ def _check_receipts(client, producer_run, producer_label, reader, now):
                     'owner_decryption_verified', 'source_authenticated', 'official_result_verified')),
             'HOLD_READER_RECEIPT_UNVERIFIED')
     deadlines = _deadlines_from_cipher(client, first, family)
-    require(any(deadlines.get(row['slot_sha256']) == _time(row['cutoff_at']) - T15 >= second['completed_at']
-                for row in observed['records']), 'HOLD_READER_T15_CLOSED')
+    timely = [deadlines[row['slot_sha256']] for row in observed['records']
+              if deadlines.get(row['slot_sha256']) == _time(row['cutoff_at']) - T15 >= second['completed_at']]
+    require(timely, 'HOLD_READER_T15_CLOSED')
+    return produced['day_jst'], max(timely), second['completed_at']
+
+
+def _start_codex_after_retention(gh, client, workflow_id, signal, *, checkout_sha, now, current_time, claim=None):
+    """Start independent inference from an existing and timely DT-R1 retention."""
+    retained, label = signal
+    reason = 'HOLD_CODEX_RETENTION_UNVERIFIED'
+    _, producer_id, reader_id = label
+    require(retained.get('actor', {}).get('id') == 41898282, 'HOLD_UNTRUSTED_CODEX_RETENTION')
+    claim_name = CODEX_CLAIM + producer_id
+    claim_path = f'{REPO_API}/actions/artifacts?' + urlencode(dict(name=claim_name, per_page=2))
+    claim_reason = 'HOLD_CODEX_CLAIM_UNVERIFIED'
+    claims, count = listing(metadata(gh, claim_path), 'artifacts', 2, claim_reason)
+    require(count == len(claims) <= 1, claim_reason)
+    if claim is None:
+        require(not claims, 'HOLD_CODEX_ALREADY_ATTEMPTED')
+    else:
+        run_id, artifact_id, planned = claim
+        require(len(claims) == 1 and claims[0]['name'] == claim_name and claims[0]['id'] == artifact_id
+                and claims[0].get('expired') is False and claims[0].get('workflow_run') == dict(
+                    id=run_id, repository_id=REPO_ID, head_repository_id=REPO_ID,
+                    head_branch='main', head_sha=checkout_sha)
+                and planned.get('state') == 'READY_CODEX_INITIAL_FORECAST'
+                and planned.get('producer_run_id') == producer_id
+                and planned.get('retention_run_id') == str(retained['id']), claim_reason)
+    runs, dispatched = _history(gh, workflow_id, now)
+    require(('codex-shadow', producer_id) not in dispatched, 'HOLD_CODEX_ALREADY_ATTEMPTED')
+    producer, producer_label = runs.get(producer_id, ({}, None))
+    reader, reader_label = runs.get(reader_id, ({}, None))
+    require(producer_label == ('dt-r1-shadow', '-', '-') and reader_label == ('dt-r1-readback', producer_id, '-')
+            and _ready(producer) and _ready(reader), reason)
+    day, deadline, read_at = _check_receipts(client, producer, producer_label, reader, now)
+    proof = fetch_report(client, str(retained['id']))
+    report = proof['report']
+    require(proof['run_id'] == retained['id'] and proof['commit'] == retained['head_sha']
+            and proof['packet']['run']['display_title'] == retained['display_title']
+            and _ready(proof['packet']['run']) and read_at <= proof['started_at']
+            and report.get('retention_run_id') == str(retained['id'])
+            and report.get('retention_code_commit') == retained['head_sha']
+            and report.get('producer_run_id') == producer_id
+            and report.get('state') == 'DT_R1_FUTURE_BATCH_APPENDED'
+            and _counts(report, 'new_first_slots')
+            and sha(report.get('archive_commit')) and sha(report.get('write_commit'))
+            and type(report.get('provider_source_requests')) is int and report['provider_source_requests'] == 0
+            and report.get('owner_plaintext_opened') is False and report.get('production_promoted') is False,
+            reason)
+    latest_runs, latest = _history(gh, workflow_id, now)
+    require(('codex-shadow', producer_id) not in latest, 'HOLD_CODEX_ALREADY_ATTEMPTED')
+    for source in (producer, reader, retained):
+        row, observed_label = latest_runs.get(str(source['id']), ({}, None))
+        require(observed_label == _label(source) and row.get('head_sha') == source['head_sha']
+                and _ready(row), reason)
+    _queue_clear(gh, workflow_id)
+    require(main_head(gh) == checkout_sha, 'HOLD_MAIN_HEAD_CHANGED')
+    current = current_time()
+    require(day == current.astimezone(JST).date().isoformat() and current < deadline, 'HOLD_CODEX_T15_CLOSED')
+    if claim is None:
+        return dict(schema=SCHEMA, state='READY_CODEX_INITIAL_FORECAST', claim_name=claim_name, day_jst=day,
+                    producer_run_id=producer_id, retention_run_id=str(retained['id']))
+    unconfirmed = 'HOLD_CODEX_START_UNCONFIRMED'
+    try:
+        response = gh(('api', '--hostname', 'github.com', '--method', 'POST', WORKFLOW_API + '/dispatches',
+                       '-f', 'ref=main', '-F', 'return_run_details=true', '-f', 'inputs[mode]=codex-shadow',
+                       '-f', f'inputs[dossier_day]={day}', '-f', f'inputs[dt_r1_producer_run]={producer_id}'))
+        run_id = decode(response, 4096, unconfirmed).get('workflow_run_id')
+        require(positive_id(run_id), unconfirmed)
+    except (Hold, OSError, ValueError, subprocess.SubprocessError) as error:
+        raise Hold(unconfirmed) from error
+    return dict(schema=SCHEMA, state='DISPATCHED_CODEX_INITIAL_FORECAST', day_jst=day,
+                producer_run_id=producer_id, retention_run_id=str(retained['id']), codex_run_id=run_id)
 
 
 def _prospective_root(run, label):
@@ -532,7 +608,8 @@ def _dispatch_prospective_stage(gh, client, workflow_id, target, baseline, froze
                 baseline_run_id=str(baseline['id']), producer_run_id=str(producer['id']))
 
 
-def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wait=sleep, clock=monotonic):
+def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wait=sleep, clock=monotonic,
+                  codex_claim=None):
     """Dispatch one allowlisted continuation, or return a fixed receipt status."""
     started = clock()
 
@@ -547,11 +624,29 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
         require(positive_id(workflow_id) and workflow.get('path') == WORKFLOW_PATH
                 and workflow.get('name') == WORKFLOW_NAME and workflow.get('state') == 'active',
                 'HOLD_RESULT_WORKFLOW_UNVERIFIED')
+        trusted_claim_runtime = (environ.get('GITHUB_REF_PROTECTED') == 'true' and
+                                 environ.get('GITHUB_RUN_ATTEMPT') == '1' and
+                                 environ.get('GITHUB_JOB') == 'trusted-fallback')
+        if codex_claim is not None:
+            retained_id = codex_claim[2].get('retention_run_id')
+            require(trusted_claim_runtime and isinstance(retained_id, str) and re.fullmatch(RUN_ID, retained_id),
+                    'HOLD_UNTRUSTED_CODEX_WAKE')
+            retained = _canonical_reader(gh, workflow_id, retained_id, now, allowed_modes={'dt-r1-retain'})
+            require(_ready(retained[0]), 'HOLD_CODEX_RETENTION_UNVERIFIED')
+            return _start_codex_after_retention(gh, client, workflow_id, retained,
+                checkout_sha=checkout_sha, now=now, current_time=current_time, claim=codex_claim)
         triggered_run_id = None
         signaled = None
         prospective = False
         if environ['GITHUB_EVENT_NAME'] == 'repository_dispatch':
-            prospective = (isinstance(trigger_payload, dict) and trigger_payload.get('action') == PROSPECTIVE_EVENT)
+            action = trigger_payload.get('action') if isinstance(trigger_payload, dict) else None
+            if action == RETAINED_EVENT:
+                require(trusted_claim_runtime and environ.get('GITHUB_ACTOR') == 'github-actions[bot]',
+                        'HOLD_UNTRUSTED_CODEX_WAKE')
+                retained = _wait_for_reader(gh, workflow_id, trigger_payload, now, wait, event=RETAINED_EVENT)
+                return _start_codex_after_retention(gh, client, workflow_id, retained,
+                    checkout_sha=checkout_sha, now=now, current_time=current_time)
+            prospective = action == PROSPECTIVE_EVENT
             signaled = _wait_for_reader(gh, workflow_id, trigger_payload, now, wait,
                                        event=PROSPECTIVE_EVENT if prospective else READER_EVENT)
             triggered_run_id = str(signaled[0]['id'])
@@ -562,6 +657,12 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
                     and trigger.get('status') == 'completed'
                     and trigger.get('conclusion') == 'success', 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
             triggered_run_id = str(trigger['id'])
+            if _label(trigger)[0] == 'dt-r1-retain' and trusted_claim_runtime:
+                retained = _canonical_reader(gh, workflow_id, triggered_run_id, now, allowed_modes={'dt-r1-retain'})
+                require(_ready(retained[0]) and retained[1] == _label(trigger) and
+                        retained[0]['head_sha'] == trigger['head_sha'], 'HOLD_CODEX_RETENTION_UNVERIFIED')
+                return _start_codex_after_retention(gh, client, workflow_id, retained,
+                    checkout_sha=checkout_sha, now=now, current_time=current_time)
             prospective = _label(trigger)[0] in PROSPECTIVE_FINISHES | {PROSPECTIVE_BASE}
             if prospective:
                 signaled = _canonical_reader(gh, workflow_id, triggered_run_id, now,
@@ -621,6 +722,19 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
             gh(('api', '--hostname', 'github.com', '--method', 'POST', WORKFLOW_API + '/dispatches', *fields))
             return dict(schema=SCHEMA, state='DISPATCHED_SEALED_FOLLOWUP', mode=target,
                         producer_run_id=producer_id, readback_run_id=None if reader is None else str(reader['id']))
+        if scheduled and trusted_claim_runtime:
+            retentions = [(row, label) for row, label in runs.values()
+                          if label and label[0] == 'dt-r1-retain' and _ready(row)
+                          and row.get('actor', {}).get('id') == 41898282]
+            recent = sorted(retentions, key=lambda item: utc(item[0]['updated_at'], now), reverse=True)
+            for retained in islice(recent, MAX_CANDIDATES):
+                try:
+                    return _start_codex_after_retention(gh, client, workflow_id, retained,
+                        checkout_sha=checkout_sha, now=now, current_time=current_time)
+                except Hold as error:
+                    reason = str(error)
+                    if getattr(client, 'stopped_reason', None):
+                        raise
     except Hold as error:
         reason = str(error)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -628,7 +742,11 @@ def continue_once(gh, client, *, environ, checkout_sha, trigger_payload, now, wa
     return dict(schema=SCHEMA, state=reason)
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--codex-plan', type=Path)
+    parser.add_argument('--dispatch-codex', action='store_true')
+    args = parser.parse_args(argv)
     try:
         _trusted_runtime(os.environ, os.environ.get('GITHUB_SHA'))
         token = os.environ.get('GH_TOKEN')
@@ -640,8 +758,21 @@ def main():
         if os.environ['GITHUB_EVENT_NAME'] in ('workflow_run', 'repository_dispatch'):
             with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
                 trigger = decode(stream.read(2_000_001), 2_000_000, 'HOLD_UNTRUSTED_WORKFLOW_TRIGGER')
+        claim = None
+        if args.dispatch_codex:
+            require(args.codex_plan is not None, 'HOLD_CODEX_CLAIM_UNVERIFIED')
+            plan = decode(args.codex_plan.read_bytes(), 4096, 'HOLD_CODEX_CLAIM_UNVERIFIED')
+            run_id, artifact_id = int(os.environ['GITHUB_RUN_ID']), int(os.environ['KEIRIN_CODEX_CLAIM_ID'])
+            require(positive_id(run_id) and positive_id(artifact_id), 'HOLD_CODEX_CLAIM_UNVERIFIED')
+            claim = run_id, artifact_id, plan
         result = continue_once(call_gh, GitHubEvidenceClient(token=token), environ=os.environ,
-                               checkout_sha=checkout, trigger_payload=trigger, now=datetime.now(timezone.utc))
+                               checkout_sha=checkout, trigger_payload=trigger, now=datetime.now(timezone.utc),
+                               codex_claim=claim)
+        if args.codex_plan is not None and result.get('state') == 'READY_CODEX_INITIAL_FORECAST':
+            with args.codex_plan.open('x') as stream:
+                json.dump(result, stream, sort_keys=True)
+            with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                stream.write(f"codex_claim={result['claim_name']}\n")
     except Hold as error:
         result = dict(schema=SCHEMA, state=str(error))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError):

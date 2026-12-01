@@ -64,8 +64,13 @@ class FutureWorkflowTests(unittest.TestCase):
     def test_probability_audit_is_an_explicit_exact_settlement_pin_and_uploads_only_ciphertext(self):
         self.assertIn('dt_r1_probability_archive:', self.text.split('  schedule:', 1)[0])
         self.assertIn('DT_R1_PROBABILITY_ARCHIVE: ${{ inputs.dt_r1_probability_archive }}', self.job)
-        self.assertIn('[[ "$RESULT_MODE" = dt-r1-exact-settle && "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]',
-                      self.job)
+        archive_gate = self.job.split('if [ -n "${DT_R1_PROBABILITY_ARCHIVE:-}" ]; then', 1)[1].split(
+            'if [ "$DT_R1_PROBABILITY_PRIMARY_ONLY" = true ]; then', 1)[0]
+        self.assertIn('[[ "$DT_R1_PROBABILITY_ARCHIVE" =~ ^[0-9a-f]{40}$ ]]', archive_gate)
+        self.assertIn('dt-r1-exact-settle|dt-r1-shadow)', archive_gate)
+        self.assertIn('dt-r1-official-line-relationship-rescore|dt-r1-official-back-third-rescore)', archive_gate)
+        self.assertIn('.inputs.dt_r1_prospective_result_sha', archive_gate)
+        self.assertIn('.inputs.dt_r1_readback_run', archive_gate)
         self.assertIn('--probability-audit-archive "$DT_R1_PROBABILITY_ARCHIVE"', self.job)
         setup = ' '.join(self.job.split('python-version: >-', 1)[1].split('- name:', 1)[0].split())
         self.assertIn("(inputs.mode == 'dt-r1-exact-settle' && inputs.dossier_day == '2026-11-30' && "

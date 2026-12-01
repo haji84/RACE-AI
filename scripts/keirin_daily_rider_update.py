@@ -353,6 +353,16 @@ def refresh(repo, reader, owner_private_pem, *, clock=lambda: datetime.now(timez
                 provider_requests=0)
 
 
+def official_result_wake(env, event):
+    if (env.get('GITHUB_ACTOR') != 'github-actions[bot]' or env.get('GITHUB_ACTOR_ID') != '41898282'
+            or env.get('GITHUB_RUN_ATTEMPT') != '1' or env.get('GITHUB_REF_PROTECTED') != 'true'
+            or type(event) is not dict or event.get('action') != 'keirin-official-sp-settled'):
+        return False
+    repo, sender = event.get('repository'), event.get('sender')
+    return (type(repo) is dict and repo.get('id') == int(archive.REPO_ID) and repo.get('full_name') == archive.REPO
+            and type(sender) is dict and sender.get('id') == 41898282 and sender.get('login') == 'github-actions[bot]')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', required=True, type=Path)
@@ -362,11 +372,15 @@ def main():
         env = os.environ
         need(env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == archive.REPO and
              env.get('GITHUB_REPOSITORY_ID') == archive.REPO_ID and env.get('GITHUB_REF') == 'refs/heads/main' and
-             env.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch') and
+             env.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch', 'repository_dispatch') and
              env.get('RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED') == 'true' and
              env.get('GITHUB_WORKFLOW_REF') == 'haji84/RACE-AI/.github/workflows/keirin-result-live.yml@refs/heads/main' and
              env.get('GITHUB_JOB') == 'publish-rider-dossiers', 'TRUSTED_WORKFLOW')
         need(archive._cmd(repo, 'rev-parse', 'HEAD')[1] == env.get('GITHUB_SHA'), 'CHECKOUT')
+        if env['GITHUB_EVENT_NAME'] == 'repository_dispatch':
+            with Path(env['GITHUB_EVENT_PATH']).open('rb') as stream:
+                event = public._json(stream.read(public.MAX_BYTES + 1))
+            need(official_result_wake(env, event), 'UNTRUSTED_RESULT_WAKE')
         with TemporaryDirectory(prefix='keirin-rider-archive-') as folder:
             reader = Path(folder)
             archive._cmd(reader, 'init', '--quiet', '--template=')
