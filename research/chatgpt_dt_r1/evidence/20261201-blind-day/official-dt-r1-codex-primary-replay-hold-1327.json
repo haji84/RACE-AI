@@ -1,0 +1,65 @@
+{
+  "schema": "DT_R1_CODEX_PRIMARY_SETTLEMENT_V1",
+  "scope": "REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR",
+  "state": "HOLD_NO_VERIFIED_CODEX_PRIMARY_PAIR",
+  "day_jst": "2026-12-01",
+  "reader_run_id": "46572886786",
+  "reader_code_commit": "60bd867394aab3e332e97327ee67bc16f96816ae",
+  "result_archive_commit": "dcb6b5b5239615d3ad522b16ec847c260a860166",
+  "registered_races": 59,
+  "independently_timed_candidates": 29,
+  "owner_originals_replayed": 22,
+  "exact_primary_comparison": {
+    "no_history_control": {
+      "absent_among_replayed_primary": 9,
+      "exact_among_replayed_primary": 13,
+      "market_hash_held_among_replayed_primary": 0,
+      "market_hash_mismatch_encountered": 2,
+      "market_hash_mismatch_primary_held": 2,
+      "scored_pairs": 0
+    },
+    "primary": {
+      "independently_timed": 29,
+      "replayed": 22
+    },
+    "replay_policy": "EXACT_PRIMARY_COLD_MARKET_HELD_V1"
+  },
+  "exact_numerical_replay": {
+    "attempted": 12,
+    "cases": 6,
+    "errors": 0,
+    "matched": 0,
+    "max_cases": 6,
+    "max_seconds": 40,
+    "skipped": 1
+  },
+  "forecast_holds": {
+    "FROZEN_FORECAST_REPLAY_CHANGED": 7,
+    "NO_RETAINED_FIRST_T15_ORIGINAL": 7,
+    "SAVED_ORIGINAL_MISSING": 23
+  },
+  "forecast_replay_diagnostics": {
+    "SMALL_NUMERIC_DIFFERENCE": 7
+  },
+  "result_states": {
+    "MISSING_SAVED_RESULT": 30,
+    "NO_SAVED_OFFICIAL_ORIGINAL": 23,
+    "VERIFIED_NORMAL": 6
+  },
+  "result_replay_holds": {},
+  "codex": {
+    "codex_independently_timed": 29,
+    "codex_replayed": 0,
+    "same_source_originals": 0,
+    "official_scorable_pairs": 0,
+    "replay_holds": {
+      "CODEX_REPLAY_DISTRIBUTION": 29
+    },
+    "replay_diagnostics": {
+      "SMALL_NUMERIC_DIFFERENCE": 29
+    }
+  },
+  "formal_three_way_races": 0,
+  "production_promoted": false,
+  "state_writes": 0
+}
