@@ -56,9 +56,9 @@ def main():
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             report = run_settlement(repo, day, index, private, eligible)
-            saved = (append_score_revision(repo, day, report)
+            saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha)
                      if _has_official_revision(report['counts']) else dict(written=False, revision=None))
-            print(json.dumps(dict(report=report, origin_holds=dict(holds), saved=saved, code_sha=code_sha),
+            print(json.dumps(dict(report=report, origin_holds=dict(holds), saved=saved, code_sha=code_sha, official_index_commit=index),
                              sort_keys=True, allow_nan=False), flush=True)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)

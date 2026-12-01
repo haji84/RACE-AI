@@ -240,7 +240,7 @@ def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False):
             yield row, first[0], proof
 
 
-def append_score_revision(repo, day, report, *, synthetic_local=False):
+def append_score_revision(repo, day, report, *, official_index_commit, code_commit, synthetic_local=False):
     """Append an aggregate official result revision once under its evidence digest."""
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     day = checked_day(day).isoformat()
@@ -248,16 +248,29 @@ def append_score_revision(repo, day, report, *, synthetic_local=False):
                  'GORICAL_SCORE_REPORT_REQUIRED')
     revision = report['evaluation_sha256']
     archive.need(type(revision) is str and archive.SHA.fullmatch(revision), 'GORICAL_SCORE_EVIDENCE_REQUIRED')
+    archive.need(all(type(value) is str and archive.COMMIT.fullmatch(value)
+                     for value in (official_index_commit, code_commit)), 'GORICAL_SCORE_PROVENANCE_REQUIRED')
     content = (json.dumps(report, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
     archive.need(len(content) <= 32_768, 'GORICAL_SCORE_REPORT_TOO_LARGE')
-    path = f'{PREFIX}/scores/{day}/{revision}.json'
+    stem = f'{PREFIX}/scores/{day}/{revision}'
+    path, receipt_path = stem + '.json', stem + '.receipt.json'
+    receipt = dict(schema='GORICAL_SCORE_PROVENANCE_V1', official_index_commit=official_index_commit,
+                   scoring_code_commit=code_commit, evaluation_sha256=revision,
+                   report_sha256=sha256(content).hexdigest())
+    receipt_bytes = (json.dumps(receipt, sort_keys=True, separators=(',', ':')) + '\n').encode()
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
         before = archive.read_blob_bytes(repo, head, path, max_bytes=32_768)
+        provenance = archive.read_blob_bytes(repo, head, receipt_path, max_bytes=4096)
+        archive.need((before is None) == (provenance is None), 'GORICAL_SCORE_ARCHIVE_PAIR_INCOMPLETE')
         if before is not None:
-            archive.need(before == content, 'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
+            previous = json.loads(provenance)
+            archive.need(before == content and previous.get('evaluation_sha256') == revision and
+                         previous.get('report_sha256') == receipt['report_sha256'],
+                         'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
             return dict(written=False, revision=head)
-        status, after = archive._push_archive_files(repo, head, {path: content}, 'archive(keirin): GORICAL official score revision')
+        status, after = archive._push_archive_files(
+            repo, head, {path: content, receipt_path: receipt_bytes}, 'archive(keirin): GORICAL official score revision')
         if status == 0:
             return dict(written=True, revision=after)
     raise archive.GitCipherArchiveError('GORICAL_SCORE_CONCURRENT_WRITE_EXHAUSTED')

@@ -122,7 +122,9 @@ class GoricalShadowArchiveTests(unittest.TestCase):
 
     def test_score_revision_is_idempotent(self):
         report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f'*64)
-        result = append_score_revision(self.writer, '2026-12-02', report, synthetic_local=True)
+        result = append_score_revision(self.writer, '2026-12-02', report,
+                                       official_index_commit='a'*40, code_commit='b'*40, synthetic_local=True)
         self.assertTrue(result['written'])
-        same = append_score_revision(self.reader, '2026-12-02', report, synthetic_local=True)
+        same = append_score_revision(self.reader, '2026-12-02', report,
+                                     official_index_commit='c'*40, code_commit='d'*40, synthetic_local=True)
         self.assertEqual(same, dict(written=False, revision=result['revision']))
