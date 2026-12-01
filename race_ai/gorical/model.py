@@ -18,10 +18,13 @@ import numpy as np
 
 
 MODEL_VERSION = 'gorical-motion-v3'
+MIN_FINAL_PACE_SCALE = 0.94
+MAX_FINAL_PACE_SCALE = 1.06
 JST = ZoneInfo('Asia/Tokyo')
 PHASES = ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK', 'FOURTH_CORNER', 'GOAL')
 _ACTIONS = ('hold', 'lead', 'surge', 'follow', 'contest', 'sprint')
 _PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
+_MAX_MOTION_BATCH = 4096
 _MOTION_SCHEMAS = {'speed_mps': (0, 40), 'acceleration_mps2': (-6, 6)}
 _CONTEXT_NUMERIC = {
     'lap_m': (200, 600), 'bank_angle_deg': (0, 60), 'straight_m': (10, 300),
@@ -415,7 +418,7 @@ def _record_first_crossing(recorded, *, line, distance, advanced, step_fraction,
     recorded[crossed] = (elapsed + dt * crossing_fraction)[crossed]
 
 
-def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None):
+def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, final_pace_scale=1.0):
     cars = np.array(list(card['cars']), dtype=np.int8)
     riders = {key: np.array([state[key] for state in states.values()])
               for key in ('baseline', 'form', 'context_affinity', 'uncertainty',
@@ -485,6 +488,9 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None):
         back_times = np.full(shape, np.inf)
         phase_start = np.zeros((count, 1))
     pace = _PHASE_PACE[1:]
+    if final_pace_scale != 1.0:
+        # The next stages start after the first rider passes FINAL_BACK.
+        pace = pace[:3] + tuple(value * final_pace_scale for value in pace[3:])
     pressure = (-0.38, -0.12, 0.11, 0.30, 0.62)
     headings = (0.0, 0.0, np.pi, np.pi * 1.65, 2 * np.pi)
     initial = cars[np.argsort(-distance, axis=1)]
@@ -653,14 +659,25 @@ def _observed_half_width(trials, winner_counts, trifecta_counts):
         np.max(rates * (1 - rates)) / trials + z * z / (4 * trials * trials)))
 
 
-def predict(race, history, *, seed, config=None, include_half_lap_times=False):
-    """Simulate a card; private half-lap telemetry needs caller-verified geometry."""
+def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0):
+    """Simulate a card without market inputs.
+
+    Private half-lap telemetry requires caller-verified geometry.
+    Non-unit pace scaling is limited to one fixed paired research batch.
+    """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
         raise ValueError('GORICAL seed must be a nonnegative integer')
     config = SimulationConfig() if config is None else config
     if not isinstance(config, SimulationConfig):
         raise ValueError('GORICAL config must be a SimulationConfig')
+    final_pace_scale = _bounded(final_pace_scale, MIN_FINAL_PACE_SCALE, MAX_FINAL_PACE_SCALE)
+    if final_pace_scale is None:
+        raise ValueError('GORICAL_FINAL_PACE_SCALE_INVALID')
+    # A different late trajectory may consume a different number of random
+    # draws. One fixed batch preserves the same early draw stream for all trials.
+    if final_pace_scale != 1.0 and (config.tolerance is not None or config.trials > _MAX_MOTION_BATCH):
+        raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     card, as_of = _card(race)
     if include_half_lap_times and 'lap_m' not in card['context']:
         raise ValueError('GORICAL_HALF_LAP_GEOMETRY_REQUIRED')
@@ -672,7 +689,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False):
     cars = list(card['cars'])
     # Bounded matrices retain each phase's final ranking cheaply, while
     # O(batch_size * cars**2) pairwise motion has a separate memory cap.
-    batch_size = min(4096, config.trials)
+    batch_size = min(_MAX_MOTION_BATCH, config.trials)
     phase_order = []
     actions = [Counter() for _ in PHASES]
     motion = np.zeros((len(PHASES), len(cars), 3))
@@ -688,7 +705,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False):
         count = min(batch_size, next_probe - wanted)
         half_lap_seconds = np.empty((count, len(cars))) if half_lap_batches is not None else None
         orders, action_counts, sums, trials = _motion_batch(
-            card, states, config, rng, count, half_lap_seconds=half_lap_seconds
+            card, states, config, rng, count, half_lap_seconds=half_lap_seconds,
+            final_pace_scale=final_pace_scale,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -765,6 +783,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False):
             'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
         },
     }
+    if final_pace_scale != 1.0:
+        result['config']['final_pace_scale'] = final_pace_scale
     if half_lap_batches is not None:
         seconds = np.concatenate(half_lap_batches)
         p10, p90 = np.quantile(seconds, (0.1, 0.9), axis=0)

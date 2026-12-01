@@ -86,6 +86,52 @@ class GoricalModelTests(unittest.TestCase):
                 lengths.append(sum(row['mean_seconds'] for row in timed.values()) / field_size)
         self.assertGreater(lengths[1], lengths[0] + 3)
 
+    def test_final_pace_scale_changes_only_trajectories_after_the_back_checkpoint(self):
+        for size, lap_m in ((7, 333.33), (9, 500.0)):
+            with self.subTest(size=size, lap=lap_m):
+                race = card(size)
+                race['context']['lap_m'] = lap_m
+                options = dict(seed=441, config=self.config, include_half_lap_times=True)
+                normal = predict(race, [], **options)
+                neutral = predict(race, [], **options, final_pace_scale=1.0)
+                for result in (normal, neutral):
+                    result['simulation'].pop('elapsed_seconds')
+                self.assertTrue(neutral == normal)
+                half_lap_means = []
+                for scale in (model.MIN_FINAL_PACE_SCALE, model.MAX_FINAL_PACE_SCALE):
+                    candidate = predict(race, [], **options, final_pace_scale=scale)
+                    self.assertEqual(candidate['config']['final_pace_scale'], scale)
+                    self.assertEqual(candidate['input_sha256'], normal['input_sha256'])
+                    self.assertEqual(candidate['training_sha256'], normal['training_sha256'])
+                    self.assertEqual(candidate['model_version'], normal['model_version'])
+                    self.assertEqual(candidate['simulation']['line_hypothesis_trials'],
+                                     normal['simulation']['line_hypothesis_trials'])
+                    for phase in ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK'):
+                        self.assertTrue(candidate['phases'][phase] == normal['phases'][phase])
+                    self.assertFalse(candidate['phases']['GOAL'] == normal['phases']['GOAL'])
+                    half_lap_means.append(sum(row['mean_seconds'] for row in candidate['half_lap_times'].values()))
+                self.assertGreater(half_lap_means[0], sum(
+                    row['mean_seconds'] for row in normal['half_lap_times'].values()
+                ))
+                self.assertGreater(half_lap_means[0], half_lap_means[1])
+
+    def test_final_pace_scale_requires_finite_bounds_and_fixed_one_batch(self):
+        for scale in (float('nan'), float('inf'), .93999, 1.06001, True, '1'):
+            with self.subTest(scale=scale), self.assertRaisesRegex(
+                    ValueError, '^GORICAL_FINAL_PACE_SCALE_INVALID$'):
+                predict(card(), [], seed=44, config=self.config, final_pace_scale=scale)
+        adaptive = SimulationConfig(trials=16, max_trials=64, tolerance=.10)
+        multibatch = SimulationConfig(trials=4097, max_trials=4097)
+        for config in (adaptive, multibatch):
+            with self.subTest(config=config), self.assertRaisesRegex(
+                    ValueError, '^GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH$'):
+                predict(card(), [], seed=44, config=config, final_pace_scale=.98)
+        baseline = predict(card(), [], seed=44, config=adaptive)
+        explicit = predict(card(), [], seed=44, config=adaptive, final_pace_scale=1)
+        for result in (baseline, explicit):
+            result['simulation'].pop('elapsed_seconds')
+        self.assertTrue(explicit == baseline)
+
     def test_half_lap_telemetry_requires_an_explicit_valid_lap_length(self):
         race = card()
         del race['context']['lap_m']

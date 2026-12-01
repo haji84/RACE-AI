@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from subprocess import CalledProcessError, check_output
 import sys
 
 
@@ -35,7 +36,41 @@ def _parser():
                           help='Compare one fixed official JST cutoff feature during replay.')
     official.add_argument('--verify-half-lap-time', action='store_true',
                           help='Compare integrated last half-lap times with official results.')
+    fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
+    fit.add_argument('--repo', type=Path, required=True)
+    fit.add_argument('--day', required=True)
+    fit.add_argument('--index-commit', required=True)
+    evaluate = commands.add_parser('pace-evaluate', help='Evaluate the frozen candidate on an enrolled day.')
+    evaluate.add_argument('--repo', type=Path, required=True)
+    evaluate.add_argument('--day', required=True)
+    evaluate.add_argument('--profile', type=Path, required=True)
+    aggregate = commands.add_parser('pace-aggregate', help='Read only aggregate results for the frozen candidate.')
+    aggregate.add_argument('--profile', type=Path, required=True)
+    aggregate.add_argument('--reports', type=Path, nargs='*', default=[])
     return parser
+
+
+def _pace_report(args):
+    from race_ai.gorical import pace_calibration as study
+
+    if args.command == 'pace-aggregate':
+        profile = json.loads(args.profile.read_bytes())
+        return study.combine_reports(profile, [json.loads(path.read_bytes()) for path in args.reports])
+    from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+    private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+    if not private:
+        raise ValueError('GORICAL_PACE_OFFICIAL_KEY_REQUIRED')
+    head = check_output(['git', 'rev-parse', 'HEAD'], cwd=args.repo, text=True).strip()
+    if os.environ.get('GITHUB_SHA', head) != head:
+        raise ValueError('GORICAL_PACE_CHECKOUT_CHANGED')
+    if args.command == 'pace-fit':
+        plan = study.study_plan(args.day, args.index_commit, head)
+        fetch_partial_head(args.repo, with_ancestry=True)
+        return study.run_fit(args.repo, plan, private)
+    profile = json.loads(args.profile.read_bytes())
+    fetch_partial_head(args.repo, with_ancestry=True)
+    return study.run_evaluation(args.repo, profile, args.day, private, code_sha=head)
 
 
 def main(argv=None):
@@ -43,6 +78,10 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command.startswith('pace-'):
+            report = _pace_report(args)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command == 'benchmark':
             from race_ai.gorical.benchmark import run_benchmark
 
@@ -70,7 +109,7 @@ def main(argv=None):
                 report['candidate_screening'] = choose_research_candidate(report)
             else:
                 report = run_replay(args.archive, first=args.first, last=args.last, predict=predict, config=config)
-    except (ImportError, KeyError, OSError, ValueError, OverflowError) as error:
+    except (CalledProcessError, ImportError, KeyError, OSError, ValueError, OverflowError) as error:
         # Exceptions from the archive or model must not expose per-race material.
         print(json.dumps(dict(state='GORICAL_RUN_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2
