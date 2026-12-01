@@ -1,0 +1,27 @@
+{
+  "schema": "DT_R1_SCHEDULED_OFFICIAL_SOURCE_READBACK_V1",
+  "day_jst": "2026-12-01",
+  "run_id": "46563768535",
+  "code_sha": "60bd867394aab3e332e97327ee67bc16f96816ae",
+  "event": "schedule",
+  "source_index_commit": "b68f3b2065847806c0b12103a15485519952827d",
+  "source_index_sha256": "ab5410c079f6d48f4444da8a792c4fa43c409586048c2fd05e85abb5167511d9",
+  "official_registered": 59,
+  "official_originals_total": 22,
+  "added_official_originals": 6,
+  "independently_conditioned_originals": 3,
+  "independent_baseline_and_evidence_matches": 6,
+  "secure_summary_sha256": "cf728f0982f6dd5bce212e41aa70418b35408242faf641804f308fc0f857f766",
+  "independent_readback_sha256": "6b41dcd5967e70dce2b53102b85db5db285a1b167bbb101634c46d7290b3523a",
+  "cutoffs": [
+    "2026-12-01T13:59:00+09:00",
+    "2026-12-01T14:52:00+09:00",
+    "2026-12-01T18:05:00+09:00",
+    "2026-12-01T18:30:00+09:00",
+    "2026-12-01T18:56:00+09:00",
+    "2026-12-01T23:18:00+09:00"
+  ],
+  "earliest_independent_deadline": "2026-12-01T13:44:00+09:00",
+  "provider_requests": 237,
+  "provider_denied": false
+}
