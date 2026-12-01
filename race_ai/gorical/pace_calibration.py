@@ -53,6 +53,30 @@ def _selected_ids(store, limit):
     return sorted(store.index['originals'], key=lambda race_id: (seed_for(race_id), race_id))[:limit]
 
 
+def _rolling_coverage(indexed_by_day, geometry_by_day, first, dates):
+    indexed_evaluation = [indexed_by_day[day] for day in dates]
+    geometry_evaluation = [geometry_by_day[day] for day in dates]
+    counts = dict(training_races_upper_bound=indexed_by_day[first],
+                  evaluation_races_upper_bound=sum(indexed_evaluation),
+                  indexed_evaluation_days=sum(value > 0 for value in indexed_evaluation),
+                  training_geometry_races_upper_bound=geometry_by_day[first],
+                  evaluation_geometry_races_upper_bound=sum(geometry_evaluation),
+                  geometry_evaluation_days=sum(value > 0 for value in geometry_evaluation))
+    if counts['training_races_upper_bound'] < FIT_MIN_RACES:
+        state = 'HELD_INDEXED_TRAINING_COVERAGE'
+    elif (counts['indexed_evaluation_days'] < _EVALUATION_DAY_COUNT or
+          counts['evaluation_races_upper_bound'] < EVALUATION_MIN_RACES):
+        state = 'HELD_INDEXED_EVALUATION_COVERAGE'
+    elif counts['training_geometry_races_upper_bound'] < FIT_MIN_RACES:
+        state = 'HELD_TRAINING_GEOMETRY'
+    elif (counts['geometry_evaluation_days'] < _EVALUATION_DAY_COUNT or
+          counts['evaluation_geometry_races_upper_bound'] < EVALUATION_MIN_RACES):
+        state = 'HELD_EVALUATION_GEOMETRY'
+    else:
+        state = 'READY_FOR_AUTHENTICATED_FIT'
+    return state, counts
+
+
 def rolling_study_plan(repo, index_commit, code_sha, *, now):
     """Bound the closed window by indexed results and independently by timely venue geometry."""
     from race_ai import keirin_official_nationwide_records as records
@@ -80,28 +104,10 @@ def rolling_study_plan(repo, index_commit, code_sha, *, now):
             geometry = venues.features(race_id[8:10], day, (cutoff - T15).isoformat())
             geometry_by_day[day] += geometry['venue_circumference_m'] is not None
 
-    indexed_evaluation = [indexed_by_day[day] for day in plan['evaluation_days']]
-    geometry_evaluation = [geometry_by_day[day] for day in plan['evaluation_days']]
-    indexed_days = sum(value > 0 for value in indexed_evaluation)
-    geometry_days = sum(value > 0 for value in geometry_evaluation)
-    indexed_races = sum(indexed_evaluation)
-    geometry_races = sum(geometry_evaluation)
-    if indexed_by_day[first] < FIT_MIN_RACES:
-        state = 'HELD_INDEXED_TRAINING_COVERAGE'
-    elif indexed_days < _EVALUATION_DAY_COUNT or indexed_races < EVALUATION_MIN_RACES:
-        state = 'HELD_INDEXED_EVALUATION_COVERAGE'
-    elif geometry_by_day[first] < FIT_MIN_RACES:
-        state = 'HELD_TRAINING_GEOMETRY'
-    elif geometry_days < _EVALUATION_DAY_COUNT or geometry_races < EVALUATION_MIN_RACES:
-        state = 'HELD_EVALUATION_GEOMETRY'
-    else:
-        state = 'READY_FOR_AUTHENTICATED_FIT'
+    state, counts = _rolling_coverage(indexed_by_day, geometry_by_day, first, plan['evaluation_days'])
     return _seal(dict(schema='GORICAL_OFFICIAL_PACE_ROLLING_PREFLIGHT_V1', plan=plan, state=state,
-                      training_races_upper_bound=indexed_by_day[first], evaluation_races_upper_bound=indexed_races,
-                      indexed_evaluation_days=indexed_days, indexed_races_upper_bound_by_day=indexed_by_day,
-                      training_geometry_races_upper_bound=geometry_by_day[first],
-                      evaluation_geometry_races_upper_bound=geometry_races, geometry_evaluation_days=geometry_days,
-                      geometry_races_upper_bound_by_day=geometry_by_day))
+                      indexed_races_upper_bound_by_day=indexed_by_day,
+                      geometry_races_upper_bound_by_day=geometry_by_day, **counts))
 
 
 def _check_record(record, schema):

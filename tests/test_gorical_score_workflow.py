@@ -14,6 +14,7 @@ import unittest
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/keirin-gorical-score.yml'
 RESULT_PATH = '.github/workflows/keirin-result-live.yml'
 OFFICIAL_PATH = '.github/workflows/keirin-nationwide-ab-auto.yml'
+PACE_PATH = '.github/workflows/keirin-gorical-pace.yml'
 REPO_ID = 1416489937
 REPO = 'haji84/RACE-AI'
 BOT_ID = 41898282
@@ -60,10 +61,13 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(event='repository_dispatch', actor_id=999))
         self.assertFalse(allowed(event='repository_dispatch', actor='not-the-bot'))
         self.assertTrue(allowed(path=RESULT_PATH, upstream='schedule'))
+        self.assertTrue(allowed(path=PACE_PATH, upstream='schedule'))
+        self.assertTrue(allowed(path=PACE_PATH))
         for changes in ({'event': 'push'}, {'ref': 'refs/heads/topic'}, {'protected': False},
                         {'source_repo': 0}, {'head_repo': 0}, {'repo': 0}, {'branch': 'topic'},
                         {'status': 'in_progress'}, {'path': '.github/workflows/other.yml'},
-                        {'upstream': 'schedule'}, {'path': RESULT_PATH, 'upstream': 'pull_request'}):
+                        {'upstream': 'schedule'}, {'path': RESULT_PATH, 'upstream': 'pull_request'},
+                        {'path': PACE_PATH, 'upstream': 'pull_request'}):
             with self.subTest(changes=changes):
                 self.assertFalse(allowed(**changes))
         self.assertIn('KEIRIN nationwide automated A and B research', text.split('permissions:', 1)[0])
@@ -75,7 +79,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('secrets.', read_only)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
-        self.assertIn('    concurrency:\n      group: gorical-official-score', score)
+        self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
+        writer = score.split('- name: Retain official pace research evidence', 1)[1]
+        self.assertNotIn('secrets.', writer)
+        self.assertIn('python -m scripts.keirin_gorical_retain_pace', writer)
         self.assertIn('    concurrency:\n      group: gorical-official-comparison-period', period)
         self.assertIn('    permissions:\n      contents: read\n      actions: read', period)
         self.assertIn('persist-credentials: false', period)
@@ -160,6 +167,17 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             with self.subTest(jobs=jobs):
                 self.assertEqual(self.run_gate(jobs=jobs)[1], '')
         self.assertEqual(self.run_gate(jobs=[_unit()], attempt='')[1:], ('', ''))
+
+    def test_pace_retention_requires_an_exact_research_job_and_expected_event(self):
+        for upstream in ('schedule', 'workflow_dispatch'):
+            with self.subTest(upstream=upstream):
+                self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
+                                               jobs=[_unit(name='fit')])[:2], (0, 'ready=true\n'))
+                self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
+                                               jobs=[_unit(name='aggregate')])[:2], (0, 'ready=true\n'))
+                self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
+                                               jobs=[_unit(name='aggregate', run_attempt=1)])[1], '')
+        self.assertEqual(self.run_gate(path=PACE_PATH, upstream='pull_request', jobs=[_unit(name='fit')])[1], '')
 
     def test_requires_complete_well_formed_job_pages(self):
         settlement = dict(total_count=2, jobs=[_unit()])
