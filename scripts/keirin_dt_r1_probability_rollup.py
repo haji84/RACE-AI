@@ -140,9 +140,13 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem, official_pay
             from scripts import keirin_dt_r1_probability_payout as payout
 
             measured = payout.measure(packets, repo=directory, owner_private_pem=owner_private_pem,
-                                      now=continuation.now_utc)
+                                      now=continuation.now_utc, include_exacta=True)
+            exacta = measured.pop('official_exacta_payout')
             require(measured['forecast_result_pairs'] == report['scored_races'], 'ROLLUP_PAYOUT_DENOMINATOR')
+            require(exacta['forecast_result_pairs'] == report['scored_races'] and
+                    exacta['forecast_hits'] == report['markets']['exacta']['hits'], 'ROLLUP_EXACTA_PAYOUT_DENOMINATOR')
             report['official_trifecta_payout'] = measured
+            report['official_exacta_payout'] = exacta
     return dict(report, source_archive_commit=ARCHIVE_COMMIT, source_archive_commits=source_commits,
         reader_code_commit=revision,
         reader_run_id=os.environ['GITHUB_RUN_ID'], provider_source_requests=0, state_writes=0,

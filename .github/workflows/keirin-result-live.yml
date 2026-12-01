@@ -27,6 +27,8 @@ on:
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'race_ai/keirin_official_exacta_evidence.py'
+      - 'research/chatgpt_dt_r1/test_fixed_one_exacta_evidence.py'
       - 'scripts/keirin_dt_r1_note_quote_audit.py'
       - 'tests/test_keirin_dt_r1_note_quote_audit.py'
       - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
@@ -136,6 +138,8 @@ on:
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
       - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'race_ai/keirin_official_exacta_evidence.py'
+      - 'research/chatgpt_dt_r1/test_fixed_one_exacta_evidence.py'
       - 'scripts/keirin_dt_r1_note_quote_audit.py'
       - 'tests/test_keirin_dt_r1_note_quote_audit.py'
       - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
@@ -324,7 +328,7 @@ on:
         default: false
       dt_r1_probability_payouts:
         type: boolean
-        description: Audit official trifecta payouts on the same sealed fixed-one cohort
+        description: Audit official payouts on the same sealed fixed-one cohort
         default: false
       dt_r1_note_odds_audit:
         type: boolean
@@ -434,6 +438,7 @@ jobs:
             tests.test_keirin_dt_r1_note_settle tests.test_keirin_dt_r1_note_auto_score \
             tests.test_keirin_github_evidence_client \
             research.chatgpt_dt_r1.test_fixed_one_official_payout \
+            research.chatgpt_dt_r1.test_fixed_one_exacta_evidence \
             tests.test_keirin_dt_r1_note_quote_audit \
             tests.test_keirin_dt_r1_site_official_history tests.test_keirin_dt_r1_note_contest \
             tests.test_keirin_dt_r1_contest_site_shadow

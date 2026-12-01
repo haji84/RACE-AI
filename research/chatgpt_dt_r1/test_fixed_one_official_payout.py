@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from race_ai import keirin_official_exacta_evidence
 from scripts import keirin_dt_r1_probability_payout as payout
 
 
@@ -41,14 +42,73 @@ class FixedOneOfficialPayoutTests(unittest.TestCase):
             for rid, order, unit in zip(RACES, ((1, 2, 3), (2, 1, 3), (3, 2, 1)), (True, True, False))
         ]
 
-    def measure(self, packet, reader):
+    def measure(self, packet, reader, **options):
         with (patch.object(payout, 'RESULTS', {DAY: PIN}),
               patch.object(payout.records, 'fetch_partial_head'),
               patch.object(payout.records, 'RecordStore', return_value=self.archive),
               patch.object(payout.records, 'prefetch_original_sources'),
               patch.object(payout.settle, '_prefetch_result_ciphers'),
               patch.object(payout.settle, '_result_row', reader)):
-            return payout.measure({DAY: packet}, repo=None, owner_private_pem=b'', now=NOW)
+            return payout.measure({DAY: packet}, repo=None, owner_private_pem=b'', now=NOW, **options)
+
+    def exacta_packet(self):
+        packet = deepcopy(self.packet)
+        exactas = []
+        for row in packet['markets']['trifecta']['observations']:
+            row.update(forecast_cipher_sha256=HASH, input_sha256=HASH, prediction_at=DAY + 'T10:00:00+09:00')
+            exactas.append(dict(row, selected_tickets=[dict(cars=[1, 2])]))
+        packet['markets']['exacta'] = dict(observations=list(reversed(exactas)))
+        return packet
+
+    def test_exacta_uses_matched_pins_and_prices_only_verified_payouts(self):
+        outcomes = deepcopy(self.outcomes)
+        field = 'R2SHHaraiGakuDispItemSubData'
+        present = dict(present=1, valid_ordered_pair=1, matches_first_second=1, labelled_exacta=1)
+        for index, outcome in enumerate(outcomes):
+            outcome['exacta_evidence'] = dict(state='VERIFIED_EXACTA_PAYMENT', fields={field: present},
+                payouts_100yen={tuple(outcome['top3'][:2]): 500}) if index < 2 else dict(
+                state='HOLD_EXACTA_FIELD_MISSING', fields={})
+        reader = Mock(side_effect=outcomes)
+        combined = self.measure(self.exacta_packet(), reader, include_exacta=True)
+        exacta = combined.pop('official_exacta_payout')
+        self.assertEqual(combined, self.measure(self.packet, Mock(side_effect=self.outcomes)))
+        self.assertEqual(exacta['forecast_result_pairs'], 3)
+        self.assertEqual(exacta['forecast_hits'], 1)
+        self.assertEqual(exacta['monetary_scorable_races'], 2)
+        self.assertEqual(exacta['state'], 'OFFICIAL_EXACTA_PAYOUT_PARTIAL')
+        self.assertEqual(exacta['unverified_official_payout'], 1)
+        self.assertEqual(exacta['missing_official_payout_unit'], 0)
+        self.assertEqual(exacta['holds_by_state'], {'HOLD_EXACTA_FIELD_MISSING': 1})
+        self.assertEqual(exacta['field_structure'], {field: dict.fromkeys(present, 2)})
+        self.assertEqual((exacta['payout_yen'], exacta['stake_yen'], exacta['return_rate']), (500, 200, 2.5))
+        self.assertTrue(all(call.kwargs['include_exacta_payment'] for call in reader.call_args_list))
+        self.assertNotIn('selected_tickets', str(exacta))
+        self.assertNotIn(RACES[0], str(exacta))
+
+    def test_exacta_holds_all_unproven_prices_even_when_one_ticket_hit(self):
+        outcomes = [dict(outcome, exacta_evidence=dict(state=state, fields={}))
+                    for outcome, state in zip(self.outcomes, ['HOLD_EXACTA_FIELD_MISSING',
+                        'HOLD_EXACTA_MARKET_LABEL', 'HOLD_EXACTA_UNIT_UNVERIFIED'], strict=True)]
+        exacta = self.measure(self.exacta_packet(), Mock(side_effect=outcomes),
+                             include_exacta=True)['official_exacta_payout']
+        self.assertEqual((exacta['forecast_hits'], exacta['monetary_scorable_races']), (1, 0))
+        self.assertEqual(exacta['state'], 'HOLD_OFFICIAL_EXACTA_PAYOUT_EVIDENCE')
+        self.assertEqual(exacta['unverified_official_payout'], 3)
+        self.assertEqual(exacta['missing_official_payout_unit'], 1)
+        self.assertIsNone(exacta['return_rate'])
+        self.assertIsNone(exacta['virtual_roi'])
+
+    def test_exacta_rejects_divergent_sealed_origin_or_hit(self):
+        packet = self.exacta_packet()
+        packet['markets']['exacta']['observations'][0]['forecast_cipher_sha256'] = 'b' * 64
+        reader = Mock()
+        with self.assertRaisesRegex(ValueError, 'FIXED_ONE_EXACTA_PAYOUT_BINDING'):
+            self.measure(packet, reader, include_exacta=True)
+        reader.assert_not_called()
+        packet = self.exacta_packet()
+        packet['markets']['exacta']['observations'][-1]['hit'] = 0
+        with self.assertRaisesRegex(ValueError, 'FIXED_ONE_EXACTA_PAYOUT_HIT'):
+            self.measure(packet, Mock(return_value=self.outcomes[0]), include_exacta=True)
 
     def test_official_payout_preserves_a_loss_and_reports_missing_unit_separately(self):
         reader = Mock(side_effect=self.outcomes)
@@ -104,6 +164,26 @@ class FixedOneOfficialPayoutTests(unittest.TestCase):
         with patch.object(payout.records, '_replay_saved_result', side_effect=official):
             result = self.measure(self.packet, payout.settle._result_row)
         self.assertEqual((result['hits'], result['stake_yen'], result['payout_yen']), (1, 200, 650))
+
+    def test_exacta_adapter_observes_only_normal_replayed_capture_when_requested(self):
+        raw = b'fixture-result'
+        rid = RACES[0]
+        original = self.archive.index['originals'][rid]
+        final = dict(race_id=rid, observed_at=OBSERVED, official_cutoff_at=CUTOFF, status='FINAL_NORMAL',
+                     refund_status='NONE', winning_triples=[[1, 2, 3]], starters=[dict(car=i) for i in (1, 2, 3)])
+        expected = dict(state='HOLD_EXACTA_FIELD_MISSING', fields={})
+        with (patch.object(payout.records, '_replay_saved_result',
+                           return_value=(None, {'official_result': final}, {'raw_result': raw})),
+              patch.object(keirin_official_exacta_evidence, 'observe', return_value=expected) as observe):
+            default = payout.settle._result_row(self.archive, rid, b'', original, NOW())
+            self.assertNotIn('exacta_evidence', default)
+            observed = payout.settle._result_row(self.archive, rid, b'', original, NOW(), include_exacta_payment=True)
+            self.assertEqual(observed['exacta_evidence'], expected)
+            observe.assert_called_once_with(raw, final)
+            final['status'], final['refund_status'] = 'CANCELLED', 'FULL'
+            cancelled = payout.settle._result_row(self.archive, rid, b'', original, NOW(), include_exacta_payment=True)
+            self.assertEqual(cancelled['result_status'], 'OFFICIAL_CANCELLED')
+            self.assertEqual(observe.call_count, 1)
 
 
 if __name__ == '__main__':

@@ -395,7 +395,7 @@ def _prefetch_result_ciphers(store, race_ids):
 
 
 def _result_row(result_store, rid, private, original_meta, now, *, phase_fields=None,
-                include_probability_evidence=False, include_trifecta_payment=False):
+                include_probability_evidence=False, include_trifecta_payment=False, include_exacta_payment=False):
     row = dict(race_id=rid, day=result_store.day)
     current = result_store.index['originals'].get(rid)
     if current is None:
@@ -451,6 +451,11 @@ def _result_row(result_store, rid, private, original_meta, now, *, phase_fields=
                                                    cipher_sha256=meta['cipher_sha256'])
         if include_trifecta_payment and final.get('monetary_comparison_eligible') is True:
             outcome['trifecta_payouts_100yen'] = pdca._result(final, cars, rid)
+        if include_exacta_payment:
+            from race_ai.keirin_official_exacta_evidence import observe
+
+            raw_result = final_capture.get('raw_result') if isinstance(final_capture, dict) else None
+            outcome['exacta_evidence'] = observe(raw_result, final)
         if type(back_leader) is int and back_leader in cars:
             outcome['back_leader_car'] = back_leader
         return outcome
