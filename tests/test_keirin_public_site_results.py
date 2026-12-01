@@ -419,6 +419,21 @@ class PublicThirdPlaceDeadHeatTests(unittest.TestCase):
 
 
 class PublicResultRefreshTests(unittest.TestCase):
+    def test_result_title_accepts_padded_dates_and_requires_the_same_race(self):
+        registered = dict(race(0), date='2026-04-01')
+        for day in ('2026年4月1日', '2026年04月01日', '2026年04月1日', '2026年4月01日'):
+            with self.subTest(day=day):
+                html = f'<title>広島競輪 {day} 1R 結果</title>'.encode()
+                self.assertIsNotNone(publisher._result_page(html, registered).title)
+
+        for mismatched in ('広島競輪 2026年04月02日 1R', '広島競輪 2026年05月01日 1R',
+                           '広島競輪 12026年4月1日 1R', '立川競輪 2026年04月01日 1R',
+                           '広島競輪 2026年04月01日 11R'):
+            with self.subTest(mismatched=mismatched):
+                html = f'<title>{mismatched} 結果</title>'.encode()
+                with self.assertRaisesRegex(ValueError, 'RACE_TITLE_NOT_CONFIRMED'):
+                    publisher._result_page(html, registered)
+
     def test_publish_rider_finishes_from_the_existing_pair_of_result_pages(self):
         order = [1, 2, 4, 5, 3, 7, 6]
         kd = '''<title>広島競輪 2026年11月23日 1R 結果</title><div>払戻</div>
