@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from . import gorione_reviewed_movement as intake
+from research.chatgpt_dt_r1 import gorione_reviewed_movement as intake
 
 
 RACE = '20261130-35-01'
