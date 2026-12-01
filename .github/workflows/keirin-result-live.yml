@@ -26,6 +26,8 @@ on:
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
+      - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
       - 'scripts/keirin_dt_r1_coverage_audit.py'
       - 'race_ai/keirin_day_inventory_coverage.py'
       - 'tests/test_keirin_day_inventory_coverage.py'
@@ -126,6 +128,8 @@ on:
       - 'scripts/keirin_dt_r1_official_holdout.py'
       - 'scripts/keirin_dt_r1_line_relationship_prospective.py'
       - 'scripts/keirin_dt_r1_probability_rollup.py'
+      - 'scripts/keirin_dt_r1_probability_payout.py'
+      - 'research/chatgpt_dt_r1/test_fixed_one_official_payout.py'
       - 'scripts/keirin_dt_r1_coverage_audit.py'
       - 'race_ai/keirin_day_inventory_coverage.py'
       - 'tests/test_keirin_day_inventory_coverage.py'
@@ -304,6 +308,10 @@ on:
         type: boolean
         description: Audit exact primary replay separately from the cold comparison
         default: false
+      dt_r1_probability_payouts:
+        type: boolean
+        description: Audit official trifecta payouts on the same sealed fixed-one cohort
+        default: false
   schedule:
     # Start/recover the bounded observer during 08:00-23:59 JST.
     # GitHub may delay starts; this is not a push or wall-clock latency SLA.
@@ -401,6 +409,7 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary=:all: 'numpy==2.3.5' 'scipy==1.17.0'
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m unittest -v \
             tests.test_keirin_dt_r1_note_settle tests.test_keirin_github_evidence_client \
+            research.chatgpt_dt_r1.test_fixed_one_official_payout \
             tests.test_keirin_dt_r1_site_official_history tests.test_keirin_dt_r1_note_contest \
             tests.test_keirin_dt_r1_contest_site_shadow
           node --test tests/keirin_note_*.test.cjs
@@ -510,6 +519,7 @@ jobs:
           DOSSIER_DAY: ${{ inputs.dossier_day }}
           DT_R1_COMPARE_BACK: ${{ inputs.dt_r1_compare_back || false }}
           DT_R1_COMPARE_PERSONAL: ${{ inputs.dt_r1_compare_personal || false }}
+          DT_R1_PROBABILITY_PAYOUTS: ${{ inputs.dt_r1_probability_payouts || false }}
           DT_R1_EARLIER_HOLDOUT: ${{ inputs.dt_r1_earlier_holdout || false }}
           DT_R1_OBSERVE_SLOTS: ${{ inputs.dt_r1_observe_slots }}
           DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE: ${{ inputs.dt_r1_codex_primary_avx2_archive }}
@@ -520,6 +530,7 @@ jobs:
           DT_R1_PROBABILITY_PRIMARY_ONLY: ${{ inputs.dt_r1_probability_primary_only || false }}
         run: |
           set -euo pipefail
+          [[ "$DT_R1_PROBABILITY_PAYOUTS" = false || "$RESULT_MODE" = dt-r1-probability-rollup ]]
           [[ -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" || "$RESULT_MODE" = codex-primary-settle ]]
           if [[ -n "$DT_R1_CODEX_PRIOR_PAIR_ARCHIVE" ]]; then
             [[ "$RESULT_MODE" = codex-primary-settle && -z "$DT_R1_CODEX_PRIMARY_AVX2_ARCHIVE" &&
@@ -562,12 +573,17 @@ jobs:
           fi
           if [ "$RESULT_MODE" = dt-r1-probability-rollup ]; then
             umask 077
+            rollup_args=()
+            if [[ "$DT_R1_PROBABILITY_PAYOUTS" == true ]]; then
+              rollup_args+=(--official-payouts)
+            fi
             env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
               python -m pip install --disable-pip-version-check --only-binary=:all: \
                 -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
             python -m scripts.keirin_dt_r1_probability_rollup --repo "$GITHUB_WORKSPACE" \
               --private-root "$root/private" \
               --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
+              "${rollup_args[@]}" \
               | tee "$root/safe/summary.json" "$GITHUB_STEP_SUMMARY"
             exit 0
           fi

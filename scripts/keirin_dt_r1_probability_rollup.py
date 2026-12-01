@@ -116,7 +116,7 @@ def combine(packets, *, pins=AUDITS):
         calibration_status='RAW_MEASUREMENT_ONLY', days=days, **totals, markets=markets)
 
 
-def run(*, repo, private_root, owner_public_pem, owner_private_pem):
+def run(*, repo, private_root, owner_public_pem, owner_private_pem, official_payouts=False):
     _, private_root, _, _, revision = continuation._runtime(repo=repo, private_root=private_root,
         owner_public_pem=owner_public_pem, owner_private_pem=owner_private_pem, day=None,
         clock=continuation.now_utc, mode='study')
@@ -135,7 +135,14 @@ def run(*, repo, private_root, owner_public_pem, owner_private_pem):
             raw = archive.read_blob_bytes(directory, pin.archive_commit, pin.path, max_bytes=codec.MAX_CIPHER_BYTES)
             require(raw is not None and sha256(raw).hexdigest() == pin.cipher_sha256, 'ROLLUP_CIPHER_SHA')
             packets[day] = read_evidence(raw)
-    report = combine(packets, pins=AUDITS)
+        report = combine(packets, pins=AUDITS)
+        if official_payouts:
+            from scripts import keirin_dt_r1_probability_payout as payout
+
+            measured = payout.measure(packets, repo=directory, owner_private_pem=owner_private_pem,
+                                      now=continuation.now_utc)
+            require(measured['forecast_result_pairs'] == report['scored_races'], 'ROLLUP_PAYOUT_DENOMINATOR')
+            report['official_trifecta_payout'] = measured
     return dict(report, source_archive_commit=ARCHIVE_COMMIT, source_archive_commits=source_commits,
         reader_code_commit=revision,
         reader_run_id=os.environ['GITHUB_RUN_ID'], provider_source_requests=0, state_writes=0,
@@ -146,6 +153,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for path in ('repo', 'private-root', 'owner-public-pem'):
         parser.add_argument('--' + path, type=Path, required=True)
+    parser.add_argument('--official-payouts', action='store_true')
     args = parser.parse_args(argv)
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     try:
