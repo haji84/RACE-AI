@@ -43,10 +43,12 @@ SCHEMA = 'DT_R1_FIRST_FUTURE_SETTLEMENT_V1'
 DAY_SCHEMA = 'DT_R1_ARCHIVED_DAY_SETTLEMENT_V1'
 AUDIT_SCHEMA = 'DT_R1_ARCHIVED_DAY_FIXED_ONE_AUDIT_V1'
 CODEX_PRIMARY_SCHEMA = 'DT_R1_CODEX_PRIMARY_SETTLEMENT_V1'
+CODEX_PRIOR_SCHEMA = 'DT_R1_CODEX_PRIOR_PAIR_SETTLEMENT_V1'
 FIRST_SCOPE = 'FIRST_PINNED_DT_ONLY_COHORT'
 DAY_SCOPE = 'REGISTERED_DAY_FIRST_T15_ORIGINALS'
 AUDIT_SCOPE = 'REGISTERED_DAY_FIRST_T15_FIXED_ONE_PROBABILITY'
 CODEX_PRIMARY_SCOPE = 'REGISTERED_DAY_FIRST_T15_EXACT_PRIMARY_PAIR'
+CODEX_PRIOR_SCOPE = 'REGISTERED_DAY_AUTHENTICATED_PRIOR_EXACT_PAIR'
 EXACT_PRIMARY_POLICY = 'EXACT_PRIMARY_COLD_MARKET_HELD_V1'
 PRIMARY_NUMERICS_SCHEMA = 'DT_R1_PRIMARY_NUMERICS_REPLAY_V1'
 PRIMARY_NUMERICS_SCOPE = 'NOV30_AUTHENTICATED_FIRST_ORIGINALS'
@@ -146,6 +148,26 @@ def _verify_back_pair(shared, pair, material, *, requests, recovery, counts):
     raise SettlementError('BACK_STUDY_MATERIAL_CHANGED')
 
 
+def _restore_prior_distribution(saved, entry, original, manifest):
+    """Bind an unchanged, previously reproduced distribution to the admitted card."""
+    forecast = saved['forecast']
+    checked = validate_forecast(forecast)
+    bindings, clocks, model = entry['bindings'], entry['clocks'], manifest['model']
+    row = saved['feature_row']
+    need(forecast['race_id'] == original['race_id'] and forecast['day'] == original['day_jst'] and
+         forecast['cohort'] == 'prospective' and forecast['status'] == 'READY' and
+         all(forecast[key] == model[key] for key in ('model_id', 'model_sha256')) and
+         forecast['input_sha256'] == row['input_sha256'] == bindings['input_sha256'] and
+         row['feature_input_sha256'] == bindings['feature_input_sha256'] and
+         row['source_attestation_sha256'] == bindings['source_receipt_sha256'] and
+         digest(saved['shared_material']) == bindings['shared_material_sha256'] and
+         all(clock(forecast[key]) == clock(clocks[key]) for key in ('prediction_at', 'cutoff_at')) and
+         shadow._timely(clock(forecast['prediction_at']), clocks['cutoff_at']) and
+         checked['starters'] == sorted(rider['car'] for rider in original['snapshot']['riders']),
+         'PRIOR_PAIR_FORECAST_BINDING')
+    return forecast
+
+
 def _forecast_from_original(entry, raw, manifest, source, rid, private, trained, venues, client, cache,
                             *, history_sources=None, history_controls=None, history_replay_cache=None,
                             back_trial=None, back_pairs=None, back_holds=None, feature_rows=None,
@@ -153,7 +175,7 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                             read_forecast_evidence=None, exact_replay=None, control_exact_replay=None,
                             back_exact_replay=None, back_numeric_diagnostics=None,
                             primary_cold_controls=None, primary_numerical_counts=None,
-                            authenticated_primary_rows=None):
+                            authenticated_primary_rows=None, prior_distribution=None):
     meta = source.index['originals'][rid]
     need(sha256(raw).hexdigest() == entry['cipher']['sha256'], 'FORECAST_CIPHER_CHANGED')
     with _stage('FORECAST_DECRYPT_UNVERIFIED'):
@@ -175,6 +197,8 @@ def _forecast_from_original(entry, raw, manifest, source, rid, private, trained,
                                              packet_cache=cache)
     need(original['race_id'] == rid and original['day_jst'] == source.day and
          original['snapshot']['published_cutoff_at'] == clocks['cutoff_at'], 'SOURCE_REPLAY_CHANGED')
+    if prior_distribution is not None:
+        return prior_distribution(saved, entry, original, manifest)
     sealed = saved['shared_material']
     input_replay_hold = 'FEATURE_OR_SOURCE_REPLAY_CHANGED'
     need(type(sealed) is dict and digest(sealed) == entry['bindings']['shared_material_sha256'],
@@ -707,7 +731,8 @@ def _same_codex_peer(codex, dt):
 
 
 def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selected, loaded, packet_cache,
-                        read_forecast_evidence=None, require_fixed_cohort=False, probability_recovery=None):
+                        read_forecast_evidence=None, require_fixed_cohort=False, probability_recovery=None,
+                        prior_distribution=None):
     from research.chatgpt_dt_r1 import codex_future_candidate
     from scripts.keirin_codex_future_pair_replay import CodexReplayError, replay_codex_original
 
@@ -719,14 +744,18 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
     if require_fixed_cohort:
         sizes = Counter(record['manifest']['summary']['reader_run_id'] for record in retained.values())
         need(set(retained) == set(dt_selected) and sizes == CODEX_PROFILE_BATCHES, 'CODEX_PROFILE_COHORT_CHANGED')
+    if prior_distribution is not None:
+        need(set(retained) == set(dt_selected), 'PRIOR_PAIR_CODEX_COHORT_CHANGED')
     trained = None
-    if retained:
+    if retained and prior_distribution is None:
         with _stage('CODEX_FROZEN_MODEL_UNVERIFIED'):
             trained = codex_future_candidate.load_frozen(repo, private, current.day)
     forecasts, compatible, holds, checked = {}, set(), Counter(), set()
     diagnostics = Counter()
     ordered_slots = retained
     replay_options = dict(read_forecast_evidence=read_forecast_evidence)
+    if prior_distribution is not None:
+        replay_options['prior_distribution'] = prior_distribution
     if probability_recovery is not None:
         replay_options['probability_recovery'] = probability_recovery
         if probability_recovery.profile_available:
@@ -754,7 +783,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
             need(forecast['race_id'] == rid and forecast['day'] == current.day and forecast['status'] == 'READY' and
                  all(forecast[key] == model[key] for key in ('model_id', 'model_sha256')), 'CODEX_FORECAST_IDENTITY')
             if slot in dt_selected and _same_codex_peer(record, dt_selected[slot]):
-                if require_fixed_cohort:
+                if require_fixed_cohort or prior_distribution is not None:
                     need(commit == dt_selected[slot]['manifest']['summary']['source_archive_commit'],
                          'CODEX_PROFILE_SOURCE_ARCHIVE_CHANGED')
                 compatible.add(rid)
@@ -765,7 +794,7 @@ def _prepare_codex_pair(*, work, current, private, repo, client, slots, dt_selec
                 diagnostics[error.diagnostic] += 1
         except Exception:
             holds['CODEX_ORIGINAL_REPLAY_UNVERIFIED'] += 1
-    if require_fixed_cohort:
+    if require_fixed_cohort or prior_distribution is not None:
         need(len(compatible) == len(forecasts) == len(retained), 'CODEX_PROFILE_PEER_REPLAY_UNVERIFIED')
     return partial(_score_codex_pair, codex=forecasts, same_source=compatible, retained=len(retained),
                    holds=dict(holds), replay_diagnostics=dict(diagnostics),
@@ -777,8 +806,13 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
                         phase_fields=None, exact_replay=None, probability_audit=None, control_exact_replay=None,
                         back_exact_replay=None,
                         probability_cold_controls=None, codex_primary_controls=None, diagnose_primary_numerics=False,
-                        confirm_primary_profile=False, profile_result_store=None, profile_codex_store=None):
+                        confirm_primary_profile=False, profile_result_store=None, profile_codex_store=None,
+                        prior_pair_proof=None):
+    prior_distribution = _restore_prior_distribution if prior_pair_proof is not None else None
     profile_pair = profile_result_store is not None
+    need(prior_pair_proof is None or (codex_repo is not None and not any((legacy, profile_pair,
+         diagnose_primary_numerics, exact_replay, back_trial, feature_audit, phase_fields, personal_study,
+         probability_audit, codex_primary_controls))), 'PRIOR_PAIR_SETTLEMENT_SCOPE')
     need((profile_codex_store is not None) == profile_pair and
          (not profile_pair or (confirm_primary_profile and codex_repo is not None)), 'PRIMARY_PROFILE_PAIR_SCOPE')
     need(not confirm_primary_profile or diagnose_primary_numerics, 'PRIMARY_PROFILE_CONFIRMATION_REPLAY_ONLY')
@@ -819,6 +853,9 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         legacy_late = origin['held_slots']
     legacy_count = len(selected)
     selected.update(additional)
+    if prior_pair_proof is not None:
+        need(len(selected) == prior_pair_proof['independently_replayed_pairs'] == 40 and len(races) == 59,
+             'PRIOR_PAIR_COHORT_CHANGED')
     if diagnose_primary_numerics:
         batch_sizes = Counter(item['manifest']['summary']['reader_run_id'] for item in selected.values())
         need(day == PRIMARY_NUMERICS_DAY and current.head == PRIMARY_NUMERICS_ARCHIVE and not legacy and
@@ -856,6 +893,8 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
     personal_pairs, personal_holds = {}, {}
     read_forecast_evidence = codec.verified_evidence_reader(private)
     replay_options = {'exact_replay': exact_replay} if exact_replay is not None else {}
+    if prior_distribution is not None:
+        replay_options['prior_distribution'] = prior_distribution
     if control_exact_replay is not None:
         replay_options['control_exact_replay'] = control_exact_replay
     back_numeric_diagnostics = None
@@ -876,13 +915,17 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
             if codex_primary_controls is not None:
                 from research.chatgpt_dt_r1.codex_probability_recovery import CodexProbabilityRecovery
                 probability_recovery = CodexProbabilityRecovery(codex_repo)
+            pair_options = {} if prior_distribution is None else {'prior_distribution': prior_distribution}
             codex_report = _prepare_codex_pair(work=work, current=current, private=private, repo=codex_repo,
                 client=client, slots=slots, dt_selected=selected, loaded=loaded, packet_cache=cache,
-                read_forecast_evidence=read_forecast_evidence, probability_recovery=probability_recovery)
+                read_forecast_evidence=read_forecast_evidence, probability_recovery=probability_recovery, **pair_options)
         except SettlementError as error:
+            if prior_pair_proof is not None:
+                raise
             state = 'HOLD_' + error.reason
             codex_report = lambda *_: dict(state=state, formal_three_way_races=0)
         except Exception:
+            need(prior_pair_proof is None, 'PRIOR_PAIR_CODEX_ORIGINAL_AUTHENTICATION_FAILED')
             codex_report = lambda *_: dict(state='HOLD_CODEX_PAIR_REPLAY_UNVERIFIED', formal_three_way_races=0)
         if progress is not None:
             progress('CODEX_REPLAY_FINISHED')
@@ -940,6 +983,15 @@ def _score_archived_day(work, current, private, trained, venues, client, now, le
         _prefetch_result_ciphers(current, races)
 
     eligible = [slot for slot in slots if slot in selected]
+    if prior_pair_proof is not None:
+        replayed = _replay_registered(races, day, entries, eligible, {}, forecast_loader)
+        admitted = replayed[1]
+        need(len(admitted) == len(eligible) and all(current.index['originals'].get(rid) == pinned_originals[rid]
+             for rid in admitted), 'PRIOR_PAIR_DT_ORIGINAL_AUTHENTICATION_FAILED')
+        need(codex_report is not None, 'PRIOR_PAIR_CODEX_ORIGINAL_AUTHENTICATION_FAILED')
+        return _score_replayed_registered(races, day, eligible, replayed,
+            lambda rid: _result_row(current, rid, private, pinned_originals.get(rid), now()),
+            codex_report=codex_report, prefetch_results=prepare_result_reads, collect_placing=False)
     if diagnose_primary_numerics:
         from research.chatgpt_dt_r1.replay_numerics import reported_runtime
 
@@ -1506,7 +1558,8 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
                    probability_audit_archive=None, probability_audit_output=None,
                    probability_audit_primary_only=False, compare_codex_primary_only=False,
                    codex_primary_avx2_archive=None, history_avx2_archive=None,
-                   order_half_lap_avx2_archive=None, diagnose_primary_numerics=False, confirm_primary_profile=False,
+                   order_half_lap_avx2_archive=None, codex_prior_pair_archive=None,
+                   diagnose_primary_numerics=False, confirm_primary_profile=False,
                    settle_codex_primary_profile=False,
                    diagnose_order_profile=False, settle_order_profile=False,
                    now=continuation.now_utc, progress=None):
@@ -1542,6 +1595,9 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
               or (probability_audit_primary_only and probability_audit_archive == history_avx2_archive))),
          'HISTORY_AVX2_REQUIRES_PINNED_EXACT_SETTLEMENT')
     profile_archive = codex_primary_avx2_archive or history_avx2_archive
+    need(codex_prior_pair_archive is None or (compare_codex_primary_only and archived_day and profile_archive is None
+         and type(codex_prior_pair_archive) is str and archive.COMMIT.fullmatch(codex_prior_pair_archive)),
+         'PRIOR_PAIR_REQUIRES_PINNED_PRIMARY_SETTLEMENT')
     need(order_half_lap_avx2_archive is None or (prospective_order_half_lap and profile_archive is None
          and type(order_half_lap_avx2_archive) is str and archive.COMMIT.fullmatch(order_half_lap_avx2_archive)),
          'ORDER_HALF_LAP_AVX2_REQUIRES_PINNED_PROSPECTIVE_SETTLEMENT')
@@ -1603,9 +1659,17 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
     if order_only_producer is not None:
         need(archived_day and not compare_personal_history and not compare_codex and
              type(order_only_producer) is str and archive.RUN.fullmatch(order_only_producer), 'ORDER_ONLY_SETTLEMENT_SCOPE')
-    with _stage('FROZEN_MODEL_UNVERIFIED'):
-        trained, venues = shadow.load_frozen(repo)
+    prior_pair_proof = None
     client = GitHubEvidenceClient()
+    if codex_prior_pair_archive is not None:
+        from scripts import keirin_dt_r1_prior_pair_evidence as prior_pair
+
+        with _stage('PRIOR_PAIR_RECEIPT_UNVERIFIED'):
+            prior_pair_proof = prior_pair.authenticate_prior_pair(client, day)
+        trained, venues = None, None
+    else:
+        with _stage('FROZEN_MODEL_UNVERIFIED'):
+            trained, venues = shadow.load_frozen(repo)
     with TemporaryDirectory(prefix='dt-settle-', dir=root) as tmp, ExitStack() as contexts:
         work = Path(tmp)
         with _stage('ARCHIVE_FETCH_UNVERIFIED'):
@@ -1614,7 +1678,7 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
             archive._cmd(work, 'config', '--local', 'remote.origin.promisor', 'true')
             archive._cmd(work, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
             result_tip = tip = records.fetch_partial_head(work, with_ancestry=True)
-            fixed_archive = profile_archive or order_half_lap_avx2_archive
+            fixed_archive = profile_archive or order_half_lap_avx2_archive or codex_prior_pair_archive
             if fixed_archive is not None:
                 records._check_archive_commit(work, fixed_archive)
                 result_tip = tip = fixed_archive
@@ -1632,6 +1696,24 @@ def run_settlement(*, repo, private_root, owner_public_pem, owner_private_pem, d
         legacy = _legacy_batch(work, tip, client, contexts) if day == DAY and order_only_producer is None else None
         with _stage('REGISTRY_REPLAY_UNVERIFIED'):
             current = records.RecordStore(work, day, index_commit=tip, reuse_owner_key=archived_day)
+        if prior_pair_proof is not None:
+            base_pin = prior_pair_proof['prior_forecast_archive_commit']
+            with _stage('PRIOR_PAIR_ORIGINAL_TREES_UNVERIFIED'):
+                records._check_archive_commit(work, base_pin)
+                source = records.RecordStore(work, day, index_commit=base_pin, reuse_owner_key=True)
+                prior_pair.verify_unchanged_originals(work, source, current)
+            result = _score_archived_day(work, current, owner_private_pem, trained, venues, client, now, legacy,
+                codex_repo=repo, progress=progress, prior_pair_proof=prior_pair_proof)
+            paired = result['metrics']['paired_codex']
+            state = ('DT_CODEX_PRIOR_PAIR_RESCORED' if paired.get('official_scorable_pairs', 0)
+                     else 'HOLD_NO_VERIFIED_CODEX_PRIOR_RESULT')
+            result.pop('pdca', None)
+            result['owner_originals_restored'] = result.pop('owner_originals_replayed')
+            return dict(schema=CODEX_PRIOR_SCHEMA, scope=CODEX_PRIOR_SCOPE, day_jst=day, state=state,
+                **result, **prior_pair_proof, forecast_archive_commit=base_pin, result_archive_commit=tip,
+                reader_code_commit=commit, reader_run_id=os.environ['GITHUB_RUN_ID'],
+                primary_forecasts_recomputed=0, provider_source_requests=0, state_writes=0,
+                new_forecasts=0, training_runs=0, formal_three_way_races=0, production_promoted=False)
         if order_profile:
             settlement = {}
             if settle_order_profile:
@@ -1831,6 +1913,8 @@ def main(argv=None):
                         help='Compare exactly replayed first originals, holding auxiliary cold market differences')
     parser.add_argument('--codex-primary-avx2-archive',
                         help='Pin both archives for measured Haswell/AVX2 DT-R1 retries in a primary Codex comparison')
+    parser.add_argument('--codex-prior-pair-archive',
+                        help='Pin a new result archive for the previously certified DT-R1 and Codex original pair')
     parser.add_argument('--history-avx2-archive',
                         help='Pin both archives and replay the frozen DT-R1 history control with measured AVX2')
     parser.add_argument('--order-only-producer', help='Score this independently retained order-only comparison batch')
@@ -1884,6 +1968,10 @@ def main(argv=None):
             not args.compare_codex_primary_only or not args.day or
             not archive.COMMIT.fullmatch(args.codex_primary_avx2_archive)):
         parser.error('--codex-primary-avx2-archive requires a full archive SHA, --compare-codex-primary-only and --day')
+    if args.codex_prior_pair_archive is not None and (
+            not args.compare_codex_primary_only or not args.day or args.codex_primary_avx2_archive is not None
+            or not archive.COMMIT.fullmatch(args.codex_prior_pair_archive)):
+        parser.error('--codex-prior-pair-archive requires a full SHA and --compare-codex-primary-only with --day')
     if args.history_avx2_archive is not None and (
             not args.recover_exact_numerics or not args.day or not archive.COMMIT.fullmatch(args.history_avx2_archive)
             or not ((args.probability_audit_archive is None and args.probability_audit_output is None)
@@ -1922,6 +2010,7 @@ def main(argv=None):
             compare_personal_history=args.compare_personal_history, compare_codex=args.compare_codex,
             compare_codex_primary_only=args.compare_codex_primary_only,
             codex_primary_avx2_archive=args.codex_primary_avx2_archive,
+            codex_prior_pair_archive=args.codex_prior_pair_archive,
             history_avx2_archive=args.history_avx2_archive,
             order_half_lap_avx2_archive=args.order_half_lap_avx2_archive,
             diagnose_primary_numerics=args.diagnose_primary_numerics,
@@ -1949,6 +2038,8 @@ def main(argv=None):
             schema, scope = PRIMARY_PROFILE_SCHEMA, PRIMARY_NUMERICS_SCOPE
         elif args.diagnose_primary_numerics:
             schema, scope = PRIMARY_NUMERICS_SCHEMA, PRIMARY_NUMERICS_SCOPE
+        elif args.codex_prior_pair_archive is not None:
+            schema, scope = CODEX_PRIOR_SCHEMA, CODEX_PRIOR_SCOPE
         elif args.compare_codex_primary_only:
             schema, scope = CODEX_PRIMARY_SCHEMA, CODEX_PRIMARY_SCOPE
         elif args.probability_audit_archive is not None or args.probability_audit_output is not None:
@@ -1963,7 +2054,7 @@ def main(argv=None):
             state='HOLD_SETTLEMENT_RUNTIME_OR_ORIGIN_UNVERIFIED', registered_races=None,
             reason=reason, production_promoted=False,
             formal_three_way_races=0, provider_source_requests=0, state_writes=0)
-        requested_archive = args.codex_primary_avx2_archive or args.history_avx2_archive
+        requested_archive = args.codex_prior_pair_archive or args.codex_primary_avx2_archive or args.history_avx2_archive
         if requested_archive is not None:
             report['requested_archive_commit'] = requested_archive
         if args.diagnose_order_profile or (args.diagnose_primary_numerics and not args.settle_codex_primary_profile):
@@ -1974,6 +2065,7 @@ def main(argv=None):
     return 0 if report['state'] in ('DT_OFFICIAL_RESULTS_SCORED', 'DT_ORDER_NUMERICS_DIAGNOSED',
                                     'DT_FIXED_ONE_PROBABILITY_AUDIT_SEALED',
                                     'DT_ORDER_HALF_LAP_PROSPECTIVE_SCORED', 'DT_CODEX_PRIMARY_PAIR_SCORED',
+                                    'DT_CODEX_PRIOR_PAIR_RESCORED',
                                     'DT_PRIMARY_NUMERICS_DIAGNOSED', 'DT_PRIMARY_PROFILE_CONFIRMED',
                                     'DT_CODEX_PROFILE_PAIR_SCORED', 'DT_ORDER_PROFILE_DIAGNOSED',
                                     'DT_ORDER_PROFILE_RESULTS_SCORED') else 2

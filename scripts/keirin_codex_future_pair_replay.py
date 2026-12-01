@@ -35,7 +35,7 @@ def _need(ok):
 
 
 def replay_codex_original(entry, raw, manifest, source, rid, private, candidate, client, cache, *,
-                          read_forecast_evidence=None, probability_recovery=None):
+                          read_forecast_evidence=None, probability_recovery=None, prior_distribution=None):
     """Verify and reproduce one sealed original from the caller's admitted batch.
 
     The caller verifies the producer/readback GitHub witness and matches the
@@ -92,6 +92,9 @@ def replay_codex_original(entry, raw, manifest, source, rid, private, candidate,
         original, _ = records.admit_original(source, payload, private, origin_client=client, packet_cache=cache)
         _need(original['race_id'] == rid and original['day_jst'] == source.day and
               original['snapshot']['published_cutoff_at'] == clocks['cutoff_at'])
+    if prior_distribution is not None:
+        with _stage('CODEX_REPLAY_PRIOR_DISTRIBUTION'):
+            return prior_distribution(saved, entry, original, manifest)
     with _stage('CODEX_REPLAY_FEATURES'):
         common = official_inputs.verification_payload(
             payload, original, prediction_at=clocks['input_at'])['normalized_input']
