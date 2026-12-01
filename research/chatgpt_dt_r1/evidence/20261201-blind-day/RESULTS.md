@@ -397,3 +397,5 @@ GitHub Actions の工程引継ぎを [PR #591](https://github.com/haji84/RACE-AI
 20:22 JST、[確率監査の4日集計 #602](https://github.com/haji84/RACE-AI/pull/602) を必須チェック後に保護main `a67a73e3c428afa0efeca9062f8571a68cfaa318` に統合。レビューした全Gitツリーとの一致を確認し、[公式4日集計46635859854](https://github.com/haji84/RACE-AI/actions/runs/46635859854) を登録した。
 
 20:23 JST、[公開結果の更新46635490189](https://github.com/haji84/RACE-AI/actions/runs/46635490189) の結果版 `4507cd452bd97642b4c5192a7119fceef0595c83` で2媒体一致60件、結果待ち1件を確認し、[固定83原本の追加採点46635906848](https://github.com/haji84/RACE-AI/actions/runs/46635906848) を登録。採点済みの分母は同実行の受領で確認する。
+
+20:24 JST、[保護Actionsの2モデル比較46635017810](https://github.com/haji84/RACE-AI/actions/runs/46635017810) が完了。旧成功受領 `46602568620` と固定予想版 `ba55a0fa3b05b673050b0eaf5211fa78b7ee49d7` に結び付く締切前の40組を復元し、予想を再計算せず公式19件の固定版 `3d752ad8de4da55a597d3995515ab83affef9a20` を認証した。公式結果と両モデルの予想がある共通18件で、三連単1点はDT-R1 4/18、Codex 2/18、二車単1点は6/18、3/18。DT-R1の差は三連単+11.11ポイント（探索的95%区間−19.18〜+36.55）、二車単+16.67ポイント（−16.75〜+42.81）。どちらも区間は0を含む。残る共通22件は公式結果待ちで、公式19件のうち1件には比較対象の予想原本がない。正式な3者共通レースは0件。保護main `3ee3bcdd4526b3f3ec2b19863bc41c7b42f715f0` の受領ZIPと集計SHA-256を検索元から再照合した。 [固定集計](dt-r1-codex-prior-pair-2024.json)
