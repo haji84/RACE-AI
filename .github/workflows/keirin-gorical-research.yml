@@ -18,6 +18,11 @@ on:
         description: 'Full Git SHA from the existing official archive'
         required: true
         type: string
+      compare_cutoff_time_band:
+        description: 'Compare an official JST cutoff feature with the current replay model'
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
@@ -223,6 +228,7 @@ jobs:
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
+          COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -231,8 +237,11 @@ jobs:
           private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
           trap 'rm -rf -- "$private"' EXIT
           status=0
-          python -m scripts.keirin_gorical official-replay --repo "$GITHUB_WORKSPACE" \
-            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12 > "$private/report.json" || status=$?
+          replay_args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count 12)
+          if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
+            replay_args+=(--compare-cutoff-time-band)
+          fi
+          python -m scripts.keirin_gorical official-replay "${replay_args[@]}" > "$private/report.json" || status=$?
           unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
           if [ ! -s "$private/report.json" ]; then exit "$status"; fi
           python - "$private/report.json" <<'PYBLOCK'

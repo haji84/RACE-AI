@@ -1,4 +1,10 @@
+from copy import deepcopy
+from itertools import permutations
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
+
+from race_ai.gorical import official
 
 from race_ai.gorical.official import official_history_record, official_race
 
@@ -40,3 +46,134 @@ class GoricalOfficialTests(unittest.TestCase):
         self.assertIsNone(official_history_record(dict(self.row, official_result_authenticated=False), after))
         self.row['result_rows'][1]['rank'] = 1
         self.assertIsNone(official_history_record(self.row, after))
+
+
+class GoricalOfficialTimeBandTests(unittest.TestCase):
+    def setUp(self):
+        GoricalOfficialTests.setUp(self)
+        self.as_of = '2026-12-01T00:33:00+00:00'
+        self.history_row = dict(
+            self.row, race_id='202611302801', day='2026-11-30',
+            cutoff_at='2026-11-30T00:48:00+00:00', result_at='2026-11-30T09:45:00+00:00',
+            source_verified_at='2026-11-30T00:25:00+00:00',
+        )
+        self.row['published_cutoff_at'] = self.row['cutoff_at']
+        self.meta = dict(race_id=self.row['race_id'], cutoff_at=self.row['cutoff_at'])
+        self.inputs = official.OfficialInputs(
+            official_race(self.row, self.as_of),
+            [official_history_record(self.history_row, self.as_of)],
+            dict(target=self.row, history_args=dict(history_records=[self.history_row])),
+        )
+
+    def test_uses_jst_cutoff_hours_and_strict_source_day(self):
+        for cutoff, expected in (
+            ('2026-11-30T20:59:59Z', 'late'),
+            ('2026-11-30T21:00:00Z', 'morning'),
+            ('2026-12-01T02:59:59Z', 'morning'),
+            ('2026-12-01T03:00:00Z', 'afternoon'),
+            ('2026-12-01T08:59:59Z', 'afternoon'),
+            ('2026-12-01T09:00:00Z', 'evening'),
+            ('2026-12-01T11:59:59Z', 'evening'),
+            ('2026-12-01T12:00:00Z', 'late'),
+        ):
+            with self.subTest(cutoff=cutoff):
+                self.assertEqual(official._cutoff_band('2026-12-01', cutoff), expected)
+        with self.assertRaises(ValueError):
+            official._cutoff_band('2026-12-01', '2026-12-02T00:00:00Z')
+        with self.assertRaises(ValueError):
+            official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
+
+    def _run(self, *, compare=True, inputs=None, result=True):
+        from race_ai import keirin_official_nationwide_records as records
+        from race_ai import keirin_github_evidence_client as gh
+        from research.chatgpt_dt_r1 import official_history, venues
+
+        store = SimpleNamespace(head='a' * 40, index={
+            'originals': {self.row['race_id']: self.meta}, 'results': {self.row['race_id']: [object()]},
+        })
+        reader = Mock()
+        config, observed = object(), []
+        result_opened = False
+
+        def predict(card, history, *, seed, config):
+            self.assertFalse(result_opened)
+            observed.append((deepcopy(card), deepcopy(history), seed, config))
+            candidate = 'time_band' in card['context']
+            main = 0.4 if candidate else 0.2
+            orders = tuple(permutations((1, 2, 3)))
+            trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
+                        for order in orders}
+            return {'model_version': 'fixture-version', 'trifecta': trifecta,
+                    'exacta': {ticket[:3]: mass for ticket, mass in trifecta.items()},
+                    'phases': {'GOAL': {'leader': {'1': 0.4, '2': 0.35, '3': 0.25}},
+                               'FINAL_BACK': {'leader': {'1': 0.2, '2': 0.5, '3': 0.3}}}}
+
+        def official_result(*_):
+            nonlocal result_opened
+            self.assertTrue(observed)
+            result_opened = True
+            return self.row if result else None
+
+        reader._latest.side_effect = official_result
+        with (
+            patch.object(records, 'RecordStore', return_value=store),
+            patch.object(records, 'prefetch_original_sources'),
+            patch.object(gh, 'GitHubEvidenceClient'),
+            patch.object(official_history, 'OfficialHistory', return_value=reader),
+            patch.object(venues.VenueStore, 'load'),
+            patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs) as source,
+            patch.object(official, '_scores', wraps=official._scores) as scores,
+        ):
+            output = official.run_official_replay(
+                repo='.', day='2026-12-01', index_commit=store.head, private_pem=b'fixture',
+                count=1, predict=predict, config=config, compare_cutoff_time_band=compare,
+            )
+        self.assertEqual(source.call_count, 1)
+        self.assertEqual(reader._latest.call_count, 1)
+        return output, observed, [call.args[1:] for call in scores.call_args_list], config
+
+    def test_pairs_exact_source_inputs_seeds_actual_outcomes_and_config(self):
+        original = deepcopy(self.inputs)
+        report, calls, outcomes, config = self._run()
+        self.assertEqual(self.inputs, original)
+        self.assertEqual(len(calls), 2)
+        current, candidate = calls
+        self.assertTrue(all(call[3] is config for call in calls))
+        self.assertEqual(current[2], candidate[2])
+        self.assertEqual(outcomes, [([1, 2, 3], 2), ([1, 2, 3], 2)])
+        self.assertEqual(candidate[0]['context'].pop('time_band'), 'morning')
+        self.assertEqual(candidate[1][0]['context'].pop('time_band'), 'morning')
+        self.assertEqual(candidate, current)
+        paired = report['cutoff_time_band_comparison']
+        self.assertEqual(paired['state'], 'PAIRED_RETROSPECTIVE_RESULTS')
+        self.assertEqual(paired['coverage']['rider_starts_with_same_band_history'], 3)
+        self.assertEqual(paired['scores']['current'], report['scores'])
+        self.assertEqual(paired['scores']['candidate']['trifecta']['races'], 1)
+        self.assertLess(paired['candidate_minus_current_log_loss']['trifecta'], 0)
+        self.assertIsNone(paired['paired_jst_day_log_loss_ci95']['trifecta'])
+        self.assertNotIn(self.row['race_id'], str(paired))
+        self.assertNotIn(self.history_row['race_id'], str(paired))
+
+    def test_default_or_missing_historical_link_preserves_current_replay(self):
+        default, calls, _, _ = self._run(compare=False)
+        self.assertNotIn('cutoff_time_band_comparison', default)
+        self.assertEqual(len(calls), 1)
+        broken = deepcopy(self.inputs)
+        broken.comparison_args['history_args']['history_records'][0]['published_cutoff_at'] = (
+            '2026-11-30T00:49:00+00:00'
+        )
+        compared, calls, _, _ = self._run(inputs=broken)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(default['scores'], compared['scores'])
+        diagnostic = compared['cutoff_time_band_comparison']
+        self.assertEqual(diagnostic['state'], 'HOLD_NO_VALIDATED_CANDIDATE_INPUTS')
+        self.assertEqual(diagnostic['coverage']['official_cutoff_linkage_held'], 1)
+
+    def test_ready_inputs_without_official_result_are_reported_separately(self):
+        report, calls, outcomes, _ = self._run(result=False)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(outcomes, [])
+        compared = report['cutoff_time_band_comparison']
+        self.assertEqual(compared['state'], 'HOLD_NO_PAIRED_OFFICIAL_RESULTS')
+        self.assertEqual(compared['coverage']['candidate_forecasts'], 1)
+        self.assertEqual(compared['coverage']['candidate_official_result_held'], 1)
