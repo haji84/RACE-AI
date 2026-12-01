@@ -1,0 +1,631 @@
+{
+  "archive_sha256": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+  "code_sha256": "1a5f73a6f520ab869912ac036740ee48fe0fa5ff3d4477aa243ebd324ff60fec",
+  "dataset_sha256": "7332d3b0b616fa9270a8577125c266a657e2e5fd1e039a91eaa7e71bf413e03d",
+  "elapsed_seconds": 74.387,
+  "evaluation": {
+    "june": {
+      "arms": {
+        "fixed_462": {
+          "hits": {
+            "ex1": 516,
+            "ex2": 826,
+            "tri1": 223,
+            "tri12": 1003,
+            "tri2": 375,
+            "tri4": 589,
+            "tri9": 872
+          },
+          "n": 2244,
+          "proper": {
+            "ex_brier": 0.8907338225043493,
+            "ex_log_loss": 2.8535368204351292,
+            "tri_brier": 0.9651640374360859,
+            "tri_log_loss": 4.285006331398086
+          },
+          "rates": {
+            "ex1": 0.22994652406417113,
+            "ex2": 0.3680926916221034,
+            "tri1": 0.09937611408199644,
+            "tri12": 0.44696969696969696,
+            "tri2": 0.16711229946524064,
+            "tri4": 0.2624777183600713,
+            "tri9": 0.38859180035650626
+          }
+        },
+        "ordered": {
+          "hits": {
+            "ex1": 516,
+            "ex2": 826,
+            "tri1": 223,
+            "tri12": 1007,
+            "tri2": 370,
+            "tri4": 597,
+            "tri9": 875
+          },
+          "n": 2244,
+          "proper": {
+            "ex_brier": 0.8907338225043493,
+            "ex_log_loss": 2.8535368204351292,
+            "tri_brier": 0.9650427748557059,
+            "tri_log_loss": 4.284356035606264
+          },
+          "rates": {
+            "ex1": 0.22994652406417113,
+            "ex2": 0.3680926916221034,
+            "tri1": 0.09937611408199644,
+            "tri12": 0.44875222816399285,
+            "tri2": 0.16488413547237077,
+            "tri4": 0.2660427807486631,
+            "tri9": 0.3899286987522282
+          }
+        },
+        "symmetric": {
+          "hits": {
+            "ex1": 516,
+            "ex2": 826,
+            "tri1": 224,
+            "tri12": 1002,
+            "tri2": 374,
+            "tri4": 598,
+            "tri9": 870
+          },
+          "n": 2244,
+          "proper": {
+            "ex_brier": 0.8907338225043493,
+            "ex_log_loss": 2.8535368204351292,
+            "tri_brier": 0.9650884898455273,
+            "tri_log_loss": 4.2843420986389225
+          },
+          "rates": {
+            "ex1": 0.22994652406417113,
+            "ex2": 0.3680926916221034,
+            "tri1": 0.09982174688057041,
+            "tri12": 0.446524064171123,
+            "tri2": 0.16666666666666666,
+            "tri4": 0.26648841354723707,
+            "tri9": 0.3877005347593583
+          }
+        }
+      },
+      "coverage": {
+        "common": 2244,
+        "common_with_known_line": 2021,
+        "common_without_known_line": 223,
+        "input_held": 0,
+        "ready_with_known_line": 2045,
+        "ready_without_known_line": 229,
+        "registered": 2274,
+        "result_held": 30,
+        "result_missing": 7
+      },
+      "diagnostics": {
+        "different_lines_third_behind_first_minus_behind_second": 93184,
+        "different_lines_third_behind_matching_prefix_rider": 93184,
+        "native_swap_failures": 0,
+        "native_swap_pairs": 50091,
+        "ordered_conditionals_changed_from_frozen": 58296,
+        "ordered_distribution_reversals": 29148,
+        "ordered_top_third_reversals": 1154,
+        "ordered_tri1_changed_from_frozen": 53,
+        "ordered_tri1_changed_from_symmetric": 39,
+        "same_line_third_behind_both": 6202,
+        "same_line_third_behind_both_times_prefix_order_sign": 6202,
+        "symmetric_swap_failures": 0
+      },
+      "maximum_exacta_mass_difference": 2.220446049250313E-16,
+      "paired_differences": {
+        "fixed_462": {
+          "ex1": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex2": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_brier": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_log_loss": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "tri1": {
+            "ci95": [
+              -0.0026584550455002274,
+              0.0022311717106521323
+            ],
+            "delta": 0.0
+          },
+          "tri12": {
+            "ci95": [
+              -0.0013298019766948153,
+              0.005067562411286175
+            ],
+            "delta": 0.0017825311942959
+          },
+          "tri2": {
+            "ci95": [
+              -0.005417729627616006,
+              0.0009346215719336777
+            ],
+            "delta": -0.0022281639928698753
+          },
+          "tri4": {
+            "ci95": [
+              0.0,
+              0.007218913839421117
+            ],
+            "delta": 0.0035650623885918
+          },
+          "tri9": {
+            "ci95": [
+              -0.003509430890527246,
+              0.005328833840066243
+            ],
+            "delta": 0.001336898395721925
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.00027159172087473437,
+              0.000042503491610082886
+            ],
+            "delta": -0.00012126258037991968
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.0020932974449018025,
+              0.0009522229280156672
+            ],
+            "delta": -0.0006502957918216849
+          }
+        },
+        "symmetric": {
+          "ex1": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex2": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_brier": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_log_loss": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "tri1": {
+            "ci95": [
+              -0.003160306565443382,
+              0.0018240062108700209
+            ],
+            "delta": -0.000445632798573975
+          },
+          "tri12": {
+            "ci95": [
+              0.0,
+              0.004959815440381499
+            ],
+            "delta": 0.0022281639928698753
+          },
+          "tri2": {
+            "ci95": [
+              -0.0038693867719989403,
+              0.000436705111176937
+            ],
+            "delta": -0.0017825311942959
+          },
+          "tri4": {
+            "ci95": [
+              -0.002277982267263023,
+              0.0017281623994656312
+            ],
+            "delta": -0.000445632798573975
+          },
+          "tri9": {
+            "ci95": [
+              -0.0008948646001694376,
+              0.005326231691078562
+            ],
+            "delta": 0.0022281639928698753
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.00010569975432243636,
+              0.000024287752743212783
+            ],
+            "delta": -0.00004571498982149871
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.0004740685356028384,
+              0.0005278385782056339
+            ],
+            "delta": 0.000013936967342521093
+          }
+        }
+      },
+      "passed": false
+    },
+    "may": {
+      "arms": {
+        "fixed_462": {
+          "hits": {
+            "ex1": 523,
+            "ex2": 840,
+            "tri1": 265,
+            "tri12": 1074,
+            "tri2": 408,
+            "tri4": 617,
+            "tri9": 941
+          },
+          "n": 2292,
+          "proper": {
+            "ex_brier": 0.8837518398954272,
+            "ex_log_loss": 2.800692525673521,
+            "tri_brier": 0.9623007283262087,
+            "tri_log_loss": 4.2274213070093465
+          },
+          "rates": {
+            "ex1": 0.2281849912739965,
+            "ex2": 0.36649214659685864,
+            "tri1": 0.1156195462478185,
+            "tri12": 0.468586387434555,
+            "tri2": 0.17801047120418848,
+            "tri4": 0.26919720767888305,
+            "tri9": 0.4105584642233857
+          }
+        },
+        "ordered": {
+          "hits": {
+            "ex1": 523,
+            "ex2": 840,
+            "tri1": 266,
+            "tri12": 1079,
+            "tri2": 408,
+            "tri4": 614,
+            "tri9": 944
+          },
+          "n": 2292,
+          "proper": {
+            "ex_brier": 0.8837518398954272,
+            "ex_log_loss": 2.800692525673521,
+            "tri_brier": 0.9621721432068531,
+            "tri_log_loss": 4.226512771504233
+          },
+          "rates": {
+            "ex1": 0.2281849912739965,
+            "ex2": 0.36649214659685864,
+            "tri1": 0.11605584642233857,
+            "tri12": 0.4707678883071553,
+            "tri2": 0.17801047120418848,
+            "tri4": 0.26788830715532286,
+            "tri9": 0.4118673647469459
+          }
+        },
+        "symmetric": {
+          "hits": {
+            "ex1": 523,
+            "ex2": 840,
+            "tri1": 266,
+            "tri12": 1084,
+            "tri2": 409,
+            "tri4": 612,
+            "tri9": 944
+          },
+          "n": 2292,
+          "proper": {
+            "ex_brier": 0.8837518398954272,
+            "ex_log_loss": 2.800692525673521,
+            "tri_brier": 0.9621511797939908,
+            "tri_log_loss": 4.22687711774846
+          },
+          "rates": {
+            "ex1": 0.2281849912739965,
+            "ex2": 0.36649214659685864,
+            "tri1": 0.11605584642233857,
+            "tri12": 0.47294938917975565,
+            "tri2": 0.17844677137870854,
+            "tri4": 0.2670157068062827,
+            "tri9": 0.4118673647469459
+          }
+        }
+      },
+      "coverage": {
+        "common": 2292,
+        "common_with_known_line": 2051,
+        "common_without_known_line": 241,
+        "input_held": 0,
+        "ready_with_known_line": 2069,
+        "ready_without_known_line": 243,
+        "registered": 2312,
+        "result_held": 20,
+        "result_missing": 0
+      },
+      "diagnostics": {
+        "different_lines_third_behind_first_minus_behind_second": 89762,
+        "different_lines_third_behind_matching_prefix_rider": 89762,
+        "native_swap_failures": 0,
+        "native_swap_pairs": 50690,
+        "ordered_conditionals_changed_from_frozen": 56842,
+        "ordered_distribution_reversals": 28421,
+        "ordered_top_third_reversals": 1084,
+        "ordered_tri1_changed_from_frozen": 52,
+        "ordered_tri1_changed_from_symmetric": 37,
+        "same_line_third_behind_both": 5862,
+        "same_line_third_behind_both_times_prefix_order_sign": 5862,
+        "symmetric_swap_failures": 0
+      },
+      "maximum_exacta_mass_difference": 2.220446049250313E-16,
+      "paired_differences": {
+        "fixed_462": {
+          "ex1": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex2": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_brier": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_log_loss": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "tri1": {
+            "ci95": [
+              -0.0017256441584372999,
+              0.0022461814914645105
+            ],
+            "delta": 0.0004363001745200698
+          },
+          "tri12": {
+            "ci95": [
+              -0.001677869951304965,
+              0.005861202251802105
+            ],
+            "delta": 0.002181500872600349
+          },
+          "tri2": {
+            "ci95": [
+              -0.003906761289267016,
+              0.0030608117852780428
+            ],
+            "delta": 0.0
+          },
+          "tri4": {
+            "ci95": [
+              -0.003881066932582783,
+              0.0012960368810408392
+            ],
+            "delta": -0.0013089005235602095
+          },
+          "tri9": {
+            "ci95": [
+              -0.0017233950883239983,
+              0.004558354488734616
+            ],
+            "delta": 0.0013089005235602095
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.00025934161948422597,
+              -8.669194252744475E-7
+            ],
+            "delta": -0.00012858511935545807
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.002287711765680567,
+              0.00043894128577379844
+            ],
+            "delta": -0.0009085355051138039
+          }
+        },
+        "symmetric": {
+          "ex1": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex2": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_brier": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "ex_log_loss": {
+            "ci95": [
+              0.0,
+              0.0
+            ],
+            "delta": 0.0
+          },
+          "tri1": {
+            "ci95": [
+              -0.0017482708590054459,
+              0.0017521960160365
+            ],
+            "delta": 0.0
+          },
+          "tri12": {
+            "ci95": [
+              -0.006114072923085166,
+              0.0017370923963258963
+            ],
+            "delta": -0.002181500872600349
+          },
+          "tri2": {
+            "ci95": [
+              -0.003444194867803478,
+              0.0021872265966754157
+            ],
+            "delta": -0.0004363001745200698
+          },
+          "tri4": {
+            "ci95": [
+              -0.0004494736628808219,
+              0.0026212892862443773
+            ],
+            "delta": 0.0008726003490401396
+          },
+          "tri9": {
+            "ci95": [
+              -0.0025511562741841517,
+              0.0025176074666925226
+            ],
+            "delta": 0.0
+          },
+          "tri_brier": {
+            "ci95": [
+              -0.00004715912811329412,
+              0.00008832854032177055
+            ],
+            "delta": 0.00002096341286240926
+          },
+          "tri_log_loss": {
+            "ci95": [
+              -0.0009314883218841834,
+              0.00020620681482116232
+            ],
+            "delta": -0.0003643462442265857
+          }
+        }
+      },
+      "passed": false
+    }
+  },
+  "evaluation_periods": {
+    "june": [
+      "2026-06-01",
+      "2026-06-30"
+    ],
+    "may": [
+      "2026-05-01",
+      "2026-05-31"
+    ]
+  },
+  "fit": {
+    "arms": {
+      "ordered": {
+        "baseline_conditional_loss": 1.4165978818039853,
+        "coefficients": [
+          0.09726280549764817,
+          -0.1003143663541392,
+          -0.04074392843252568,
+          -0.03182515085964141
+        ],
+        "fitted_conditional_loss": 1.4146469094122514,
+        "input_columns": [
+          "same_line_third_behind_both",
+          "different_lines_third_behind_matching_prefix_rider",
+          "same_line_third_behind_both_times_prefix_order_sign",
+          "different_lines_third_behind_first_minus_behind_second"
+        ]
+      },
+      "symmetric": {
+        "baseline_conditional_loss": 1.4165978818039853,
+        "coefficients": [
+          0.09303698376955015,
+          -0.10138218049301886
+        ],
+        "fitted_conditional_loss": 1.4149346676523,
+        "input_columns": [
+          "same_line_third_behind_both",
+          "different_lines_third_behind_matching_prefix_rider"
+        ]
+      }
+    },
+    "basis_nonzero_candidates": {
+      "different_lines_third_behind_first_minus_behind_second": 4786,
+      "different_lines_third_behind_matching_prefix_rider": 4786,
+      "same_line_third_behind_both": 2290,
+      "same_line_third_behind_both_times_prefix_order_sign": 2290
+    },
+    "coverage": {
+      "common": 6682,
+      "common_with_known_line": 6049,
+      "common_without_known_line": 633,
+      "input_held": 0,
+      "ready_with_known_line": 6130,
+      "ready_without_known_line": 643,
+      "registered": 6773,
+      "result_held": 91,
+      "result_missing": 20
+    },
+    "fixed_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+    "history_days": 7,
+    "period": [
+      "2026-02-01",
+      "2026-04-30"
+    ],
+    "ridge": 0.05,
+    "training_races": 6049
+  },
+  "fit_sha256": "4bac9746f565ead56610cf0fc8e2f3b92c0333e8db7d23d5a87e9c4ad9688739",
+  "fixed_model_file_sha256": "dab8c7f014c41ac18e4fed1ae28ac9b36e994611d1fcf5992f8b06e31a4c618b",
+  "official_identity_authenticated": false,
+  "pre_cutoff_authenticated": false,
+  "production_promoted": false,
+  "schema": "DT_R1_ARCHIVE_ORDERED_THIRD_LINE_V1",
+  "scope": "RETROSPECTIVE_REUSED_ARCHIVE_DEVELOPMENTAL",
+  "source_commit": "2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2",
+  "state": "STOP_HYPOTHESIS",
+  "venue_geometry_sha256": "a7d832a2661c6f05167e7a412a55e51183c21e746447f91dac44e14eeb4dfe19",
+  "reader_code_commit": "2b3923d486c8b4c63081fdeede3520c33dfb8a1c",
+  "reader_run_id": "46659123966"
+}
