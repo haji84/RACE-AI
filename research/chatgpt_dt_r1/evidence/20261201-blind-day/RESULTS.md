@@ -79,3 +79,17 @@
 保全実行 `46551835938` はGitHubの独立ジョブ時刻まで検証し、4件全ての最初の予想原本を暗号保全コミット `9f744e9ca0512dcd1d5ad59ca83061705b0738c1` に追記した。同じ事前資料で独立Codex予想を生成する実行 `46553110208` を起動した。正式3モデル対戦で使用する既存A/B各50%の完全分布原本と、これら4件の公式結果を待つ。 [保全実行](https://github.com/haji84/RACE-AI/actions/runs/46551835938) · [暗号保全コミット](https://github.com/haji84/RACE-AI/commit/9f744e9ca0512dcd1d5ad59ca83061705b0738c1) · [保全集計](dt-r1-future-retention-1018.json) · [独立Codex生成](https://github.com/haji84/RACE-AI/actions/runs/46553110208)
 
 10:15の公開結果版 `090e4c427b4249d7dafdcbf577dd272bf8995cf6` は一致9件、三連単の確定待ち1件。6:21固定版の採点 `46552157283` は三連単1点0/9、4点3/9、二車単1点1/9、可変の三連単2/9（31点）。未照合74件。 [公開取得](https://github.com/haji84/RACE-AI/actions/runs/46551838060) · [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46552157283) · [採点原本](dt-r1-note-score-1015.json)
+
+### 同じ公式資料でのCodex原本と信頼度の実行
+
+独立Codexの `46553110208` は同じ公式索引とDT-R1のマニフェストで資料を特定し、当日着順読取り0件で、4レースの独自予想を10:28に暗号保存した。4件とも締切15分前の条件を満たした。独立読戻し `46553766679` が同じ暗号文を検証する。 [Codex生成](https://github.com/haji84/RACE-AI/actions/runs/46553110208) · [固定集計](codex-future-shadow-1028.json) · [独立読戻し](https://github.com/haji84/RACE-AI/actions/runs/46553766679)
+
+#586の統合後に公開実行 `46553572293` が公開結果を更新し、公開済み83件を維持して信頼度を再集計した。DT-R1の11系列すべてが校正標本不足で保留、公開ランク付きは0件。既存のコードはモデル・券種・点数と評価時点を分け、今回の実行では同じ判定を保持した。 [変更](https://github.com/haji84/RACE-AI/pull/586) · [公開実行](https://github.com/haji84/RACE-AI/actions/runs/46553572293)
+
+独立Codexの暗号文4件は10:32の独立読戻しで一致した。サーバー時刻の確認と長期保全を `46554318980` で進める。 [独立読戻しの受領記録](codex-future-readback-1032.json) · [長期保全](https://github.com/haji84/RACE-AI/actions/runs/46554318980)
+
+公開結果の10:28版で、06:21固定予想の採点対象が10件になった。三連単1点0/10、4点3/10、二車単1点1/10、可変点数の三連単2/10（34点）。未照合73件。 [保護採点](https://github.com/haji84/RACE-AI/actions/runs/46553770282) · [採点集計](dt-r1-note-score-1028.json)
+
+追加の公式取得 `46551384945` は新規A/B原本3件を保全した。独立読戻しの出典側暗号SHAまで一致したのは2件。対象の公式締切は11:50、16:29 JST。残る1件は既存の出典条件で確認する。次のDT-R1予想は、初回原本の4件を保全したまま、新着の公式出走資料を対象とする。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/46551384945) · [抽出集計](official-future-source-second-batch.json)
+
+`46554318980` がCodexの4件のサーバー時刻を確認し、暗号保全コミット `594bc9701089b2fc1d46014e4d829dad1af6e7ba` に追記した。DT-R1とCodexで出走枠4件、公式資料の固定版、各締切を照合した。最早公式締切は11:02 JST。追加出走資料を対象とするDT-R1実行 `46554782563` を開始した。最早の別ランナー読戻し期限は11:35 JST。 [両モデルの資料照合](dt-r1-codex-common-future-1037.json) · [Codex保全集計](codex-future-retention-1036.json) · [追加分の実行](https://github.com/haji84/RACE-AI/actions/runs/46554782563)

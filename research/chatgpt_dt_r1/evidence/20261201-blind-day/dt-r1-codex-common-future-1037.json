@@ -1,0 +1,24 @@
+{
+  "schema": "DT_R1_CODEX_FUTURE_COMMON_SOURCE_V1",
+  "day_jst": "2026-12-01",
+  "source_archive_commit": "bc3739a354301af708dd45d35f97e05cf67f10d6",
+  "common_independently_timed_slots": 4,
+  "cutoffs_jst": [
+    "2026-12-01T11:02:00+09:00",
+    "2026-12-01T11:26:00+09:00",
+    "2026-12-01T15:42:00+09:00",
+    "2026-12-01T16:05:00+09:00"
+  ],
+  "earliest_proof_deadline_jst": "2026-12-01T10:47:00+09:00",
+  "dt_r1_model_sha256": "5e022092a35c0258954090c6f3d0f8fa14f03f22511b28d6aa9183f5a38c381c",
+  "codex_model_sha256": "17d8fddfbe4f6ba25871c9e869175e5ca2ca5e7475e96ab5f5b6a19e1bf0d7c6",
+  "dt_r1_producer_run_id": "46548932887",
+  "codex_producer_run_id": "46553110208",
+  "dt_r1_archive_commit": "9f744e9ca0512dcd1d5ad59ca83061705b0738c1",
+  "codex_archive_commit": "594bc9701089b2fc1d46014e4d829dad1af6e7ba",
+  "dt_r1_retention_run_id": "46551835938",
+  "codex_retention_run_id": "46554318980",
+  "formal_three_way_races": 0,
+  "target_results_read_for_common_source_check": 0,
+  "additional_dt_r1_shadow_run": "46554782563"
+}
