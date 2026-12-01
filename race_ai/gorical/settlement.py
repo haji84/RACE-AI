@@ -2,18 +2,23 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from itertools import permutations
 import re
 
+from race_ai import keirin_nationwide_auto_generator as baseline_model
+from race_ai.keirin_form_fall_blind_pdca import _tickets
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .freeze import _git_pin, _utc, codec, validate_shadow_cipher
-from .official import official_history_record
+from .official import T15, official_history_record
 from .origin import checked_row
 from .replay import _scores, _summarize
 
 
 SCHEMA = 'GORICAL_OFFICIAL_SHADOW_SCORE_V1'
 SCOPE = 'INDEPENDENT_PRE_CUTOFF_ORIGINALS_WITH_AUTHENTICATED_OFFICIAL_RESULTS'
+_TICKET_COUNTS = (1, 4)
+_OFFICIAL_ARMS = {'A': baseline_model.MODEL_A, 'B': baseline_model.MODEL_B}
 
 
 def _now():
@@ -39,7 +44,63 @@ def _verified_payload(row, raw, proof, day, private_pem):
     return row, codec.decrypt_evidence(raw, private_pem)
 
 
-def _official_score(payload, lookup, at):
+def _paired_tickets(payload, original, official_result, finish, baseline_lookup):
+    """Compare fixed-size ranking lists authenticated for the same official original."""
+    if baseline_lookup is None:
+        return None, {}, {'official_comparator_reader_unavailable': 1}
+    if (official_result.get('pre_cutoff_authenticated') is not True
+            or official_result.get('source_available_at_verified') is not True):
+        return None, {}, {'official_comparator_origin_held': 1}
+    try:
+        saved = baseline_lookup(original)
+        baseline, snapshot = saved['baseline'], saved['snapshot']
+        cutoff = clock(payload['cutoff_at'])
+        prediction_sha = checked_sha(baseline['prediction_sha256'])
+        origin_sha = checked_sha(official_result['source_attestation_sha256'])
+        origin_at = clock(official_result['source_verified_at'])
+        field = {row['car'] for row in snapshot['riders']}
+        if (saved['day_jst'] != payload['day_jst']
+                or not saved['race_id'] == baseline['race_id'] == snapshot['race_id'] == payload['race_id']
+                or not clock(baseline['published_cutoff_at']) == clock(snapshot['published_cutoff_at']) == cutoff
+                or saved['baseline_cipher_sha256'] != original['baseline_cipher_sha256']
+                or baseline['schema'] != baseline_model.PREDICTION
+                or baseline['source_facts_sha256'] != baseline_model.digest(snapshot)
+                or prediction_sha != baseline_model.digest(
+                    {key: value for key, value in baseline.items() if key != 'prediction_sha256'})
+                or len(field) != len(snapshot['riders']) or field != set(finish)):
+            return None, {}, {'official_comparator_source_mismatch': 1}
+        if not (clock(snapshot['as_of']) == clock(baseline['source_as_of'])
+                <= clock(baseline['generated_at']) <= clock(saved['baseline_sealed_at'])
+                <= origin_at <= cutoff - T15 and origin_at <= clock(payload['input_at'])):
+            return None, {}, {'official_comparator_timing_held': 1}
+    except (KeyError, OSError, TypeError, ValueError):
+        return None, {}, {'official_comparator_archive_or_admission_held': 1}
+
+    forecast = payload['forecast']['trifecta']
+    if set(forecast) != {'-'.join(map(str, order)) for order in permutations(field, 3)}:
+        return None, {}, {'gorical_comparator_forecast_field_mismatch': 1}
+    ranked = sorted(forecast, key=lambda ticket: (-forecast[ticket], ticket))
+    winner = '-'.join(map(str, finish[:3]))
+    pairs, holds = {}, {}
+    for arm, model in _OFFICIAL_ARMS.items():
+        try:
+            if baseline[arm]['model'] != model:
+                raise ValueError('GORICAL_UNRECOGNIZED_OFFICIAL_COMPARATOR_MODEL')
+            official = _tickets(baseline[arm], field)
+        except (KeyError, TypeError, ValueError):
+            holds[f'{arm}_official_ranked_tickets_held'] = 1
+            continue
+        official = ['-'.join(map(str, ticket)) for ticket in official]
+        for count in _TICKET_COUNTS:
+            if min(len(ranked), len(official)) < count:
+                holds[f'{arm}_top{count}_insufficient_ranked_tickets'] = 1
+                continue
+            pairs[arm, f'top{count}'] = int(winner in ranked[:count]), int(winner in official[:count])
+    proof = digest(dict(original=original['evidence_sha256'], baseline=prediction_sha, server_origin=origin_sha))
+    return proof, pairs, holds
+
+
+def _official_score(payload, lookup, at, baseline_lookup):
     race_id = payload['race_id']
     try:
         original, result, revisions = lookup(race_id)
@@ -74,10 +135,11 @@ def _official_score(payload, lookup, at):
         scores = _scores(payload['forecast'], truth['finish'], truth['back_leader'])
     except (KeyError, TypeError, ValueError):
         return 'forecast_distribution_held', indexed, revision, None
-    return 'scored', indexed, revision, scores
+    tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
+    return 'scored', indexed, revision, (scores, tickets)
 
 
-def score_verified(day, verified_records, official_lookup, *, private_pem, at):
+def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -110,7 +172,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at):
                 conflicts.add(slot)
             continue
         seen[slot] = identity
-        reason, revisions, selected, metrics = _official_score(payload, official_lookup, at)
+        reason, revisions, selected, metrics = _official_score(payload, official_lookup, at, official_baseline_lookup)
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics)
     for slot in conflicts:
         del decisions[slot]
@@ -118,6 +180,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at):
         coverage['conflicting_verified_slot'] = len(conflicts)
     all_scores = defaultdict(list)
     model_scores = defaultdict(lambda: defaultdict(list))
+    ticket_pairs = defaultdict(lambda: defaultdict(Counter))
+    ticket_holds = Counter()
+    ticket_matched_races = 0
     fingerprint = []
     for slot, (reason, revisions, selected, version, metrics) in sorted(decisions.items()):
         counts['verified_originals'] += 1
@@ -128,7 +193,15 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at):
             coverage[reason] += 1
             continue
         counts['scored'] += 1
-        for outcome, score in metrics.items():
+        scores, (comparator_proof, paired, holds) = metrics
+        fingerprint[-1].append(comparator_proof)
+        ticket_holds.update(holds)
+        ticket_matched_races += bool(paired)
+        for (arm, label), (gorical, official) in paired.items():
+            tally = ticket_pairs[arm][label]
+            tally.update(dict(paired_races=1, gorical_hits=gorical, official_hits=official,
+                              gorical_only=int(gorical > official), official_only=int(official > gorical)))
+        for outcome, score in scores.items():
             all_scores[outcome].append(score)
             model_scores[version][outcome].append(score)
     counts['back_leader_scored'] = len(all_scores.get('back_leader', ()))
@@ -138,7 +211,18 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at):
         scores={outcome: _summarize(rows) for outcome, rows in all_scores.items()},
         scores_by_model={version: {outcome: _summarize(rows) for outcome, rows in metrics.items()}
                          for version, metrics in model_scores.items()},
-        comparison=dict(eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED'),
+        comparison=dict(
+            eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED',
+            required_proof='INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT',
+        ),
+        paired_official_ab_tickets=dict(
+            scope='SHARED_AUTHENTICATED_OFFICIAL_ORIGINAL_AND_DEADLINE',
+            same_information_clock_verified=False, minimum_margin_minutes=15,
+            candidate_counts=list(_TICKET_COUNTS), matched_races=ticket_matched_races,
+            coverage=dict(ticket_holds),
+            metrics={arm: {label: dict(tally) for label, tally in labels.items()}
+                     for arm, labels in ticket_pairs.items()},
+        ),
     )
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
@@ -170,4 +254,11 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now):
 
         return original, verified_result if eligible else None, revisions
 
-    return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at)
+    # The result reader already replayed the same metadata-bound A/B
+    # original and its saved GitHub witnesses. Read only the exact indexed
+    # original envelope again to retrieve the authenticated ticket order.
+    def baseline_lookup(original):
+        return store.read(original, private_pem)
+
+    return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
+                          official_baseline_lookup=baseline_lookup)

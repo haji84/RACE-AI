@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.gorical import freeze, settlement
 from research.chatgpt_dt_r1.policy import digest
 from tests import test_gorical_freeze as fixture
@@ -20,8 +21,9 @@ class GoricalSettlementTests(unittest.TestCase):
         producer = fixture.GoricalFreezeTests()
         producer.setUp()
         self.addCleanup(producer.doCleanups)
-        producer.freeze_day()
         self.original = producer.store.index['originals'][fixture.RACE]
+        self.original['baseline_cipher_sha256'] = 'd' * 64
+        producer.freeze_day()
         self.private = producer.private
         path, = producer.folder.iterdir()
         self.raw = path.read_bytes()
@@ -40,6 +42,7 @@ class GoricalSettlementTests(unittest.TestCase):
         self.result = {
             'race_id': fixture.RACE, 'day': fixture.DAY, 'venue_code': '01',
             'source_admission_status': 'ADMITTED', 'result_admission_status': 'ADMITTED',
+            'pre_cutoff_authenticated': True, 'source_available_at_verified': True,
             'official_result_authenticated': True, 'cutoff_at': fixture.CUTOFF.isoformat(),
             'result_at': at, 'source_original_evidence_sha256': self.original['evidence_sha256'],
             'result_source_sha256': '9' * 64, 'result_revision_evidence_sha256': '2' * 64,
@@ -50,7 +53,7 @@ class GoricalSettlementTests(unittest.TestCase):
             'official_back_leader_car': None,
         }
 
-    def score(self, records=None, result=None, revisions=None, original=None):
+    def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None):
         if records is None:
             records = [(self.row, self.raw, self.proof)]
         if result is None:
@@ -60,8 +63,52 @@ class GoricalSettlementTests(unittest.TestCase):
         if revisions is None:
             revisions = [self.result['result_revision_evidence_sha256']]
         return settlement.score_verified(fixture.DAY, records, lambda race_id: (original, result, revisions),
-                                         private_pem=self.private,
-                                         at=fixture.CUTOFF + timedelta(minutes=10))
+                                         private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10),
+                                         official_baseline_lookup=baseline_lookup)
+
+    def matching_baseline(self):
+        captured = (fixture.START - timedelta(minutes=2)).isoformat()
+        generated = (fixture.START - timedelta(minutes=1)).isoformat()
+        snapshot = dict(race_id=fixture.RACE, published_cutoff_at=fixture.CUTOFF.isoformat(),
+                        as_of=captured, riders=[{'car': car} for car in range(1, 8)])
+        baseline = dict(
+            schema=baseline_model.PREDICTION, race_id=fixture.RACE,
+            published_cutoff_at=fixture.CUTOFF.isoformat(),
+            source_as_of=captured, generated_at=generated, source_facts_sha256=baseline_model.digest(snapshot),
+            A={'model': baseline_model.MODEL_A, 'ranked_tickets': [[1, 2, 3], [3, 1, 2], [2, 1, 3], [3, 2, 1]]},
+            B={'model': baseline_model.MODEL_B, 'ranked_tickets': [[2, 1, 3], [1, 2, 3]]},
+        )
+        baseline['prediction_sha256'] = baseline_model.digest(baseline)
+        return dict(day_jst=fixture.DAY, race_id=fixture.RACE, snapshot=snapshot, baseline=baseline,
+                    baseline_cipher_sha256=self.original['baseline_cipher_sha256'], baseline_sealed_at=generated)
+
+    def test_shared_source_ticket_pairs_use_equal_top_k_and_never_claim_probability_metrics(self):
+        result = dict(self.result, source_verified_at=fixture.START.isoformat(),
+                      source_attestation_sha256='c' * 64)
+        report = self.score(result=result, baseline_lookup=lambda original: self.matching_baseline())
+        benchmark = report['paired_official_ab_tickets']
+        self.assertFalse(benchmark['same_information_clock_verified'])
+        self.assertEqual(report['comparison']['eligible_matches'], 0)
+        self.assertEqual(benchmark['metrics']['A']['top1']['official_hits'], 1)
+        self.assertEqual(benchmark['metrics']['A']['top4']['paired_races'], 1)
+        self.assertEqual(benchmark['metrics']['B']['top1']['official_hits'], 0)
+        self.assertNotIn('top4', benchmark['metrics']['B'])
+        self.assertEqual(benchmark['coverage']['B_top4_insufficient_ranked_tickets'], 1)
+        self.assertNotIn('log_loss', str(benchmark))
+        self.assertNotIn('brier', str(benchmark))
+
+    def test_ticket_benchmark_holds_late_source_and_substituted_cutoff(self):
+        baseline = self.matching_baseline()
+        result = dict(self.result, source_verified_at=(fixture.START + timedelta(minutes=6)).isoformat(),
+                      source_attestation_sha256='c' * 64)
+        report = self.score(result=result, baseline_lookup=lambda _: baseline)
+        self.assertEqual(report['paired_official_ab_tickets']['coverage']['official_comparator_timing_held'], 1)
+        self.assertEqual(report['counts']['scored'], 1)
+        result['source_verified_at'] = fixture.START.isoformat()
+        baseline['baseline']['published_cutoff_at'] = (fixture.CUTOFF + timedelta(minutes=1)).isoformat()
+        report = self.score(result=result, baseline_lookup=lambda _: baseline)
+        self.assertEqual(report['paired_official_ab_tickets']['coverage']['official_comparator_source_mismatch'], 1)
+        self.assertFalse(report['paired_official_ab_tickets']['metrics'])
 
     def test_scores_only_the_encrypted_verified_pre_cutoff_original(self):
         report = self.score()
@@ -73,6 +120,32 @@ class GoricalSettlementTests(unittest.TestCase):
         for private in ('race_id', fixture.RACE, '1-2-3', 'riders', 'predictions'):
             self.assertNotIn(private, str(report))
         self.assertEqual(report['settlement_sha256'], self.score()['settlement_sha256'])
+
+    def test_ticket_pairs_require_the_verified_origin_and_exact_forecast_field(self):
+        result = dict(self.result, source_verified_at=fixture.START.isoformat(),
+                      source_attestation_sha256='c' * 64)
+        baseline = Mock(return_value=self.matching_baseline())
+        for key in ('pre_cutoff_authenticated', 'source_available_at_verified'):
+            for value in (False, None):
+                with self.subTest(flag=key, value=value):
+                    unverified = dict(result)
+                    unverified[key] = value
+                    if value is None:
+                        del unverified[key]
+                    report = self.score(result=unverified, baseline_lookup=baseline)
+                    self.assertEqual(report['counts']['scored'], 1)
+                    benchmark = report['paired_official_ab_tickets']
+                    self.assertEqual(benchmark['coverage']['official_comparator_origin_held'], 1)
+                    self.assertFalse(benchmark['metrics'])
+        baseline.assert_not_called()
+        row, payload = settlement._verified_payload(self.row, self.raw, self.proof, fixture.DAY, self.private)
+        payload['forecast']['trifecta'] = {'9-8-7': 0.8, '1-2-3': 0.2}
+        with patch.object(settlement, '_verified_payload', return_value=(row, payload)):
+            report = self.score(result=result, baseline_lookup=baseline)
+        self.assertEqual(report['counts']['scored'], 1)
+        benchmark = report['paired_official_ab_tickets']
+        self.assertEqual(benchmark['coverage']['gorical_comparator_forecast_field_mismatch'], 1)
+        self.assertFalse(benchmark['metrics'])
 
     def test_revised_authoritative_result_changes_fingerprint_without_double_scoring(self):
         changed = dict(self.result, result_revision_evidence_sha256='5' * 64,

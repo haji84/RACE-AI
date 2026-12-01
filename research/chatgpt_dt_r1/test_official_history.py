@@ -115,6 +115,56 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertEqual(self.history.arguments(self.payload, self.target, AT)['history_records'], rows)
         self.stub_replay.assert_called_once()
 
+    def test_authenticated_roster_preselection_preserves_history_and_falls_back_on_unknown(self):
+        included = prior_race(self.target)
+        disjoint = prior_race(self.target, number='02')
+        unknown = prior_race(self.target, number='03')
+        future = prior_race(self.target, number='04')
+        for race, new_digest in ((disjoint, '7'), (unknown, '8'), (future, '9')):
+            race[2]['evidence_sha256'] = new_digest * 64
+        for roster in (disjoint[1]['snapshot']['riders'], disjoint[3]['official_result']['starters'],
+                       disjoint[3]['official_result']['finishes']):
+            for index, rider in enumerate(roster, 1):
+                key = 'athlete_id' if 'athlete_id' in rider else 'registration_id'
+                rider[key] = f'{123450 + index:06d}'
+        future[-1]['observed_at'] = stamp(DAY, '02:02')
+        for race in (included, disjoint, unknown, future):
+            self.add(race)
+        target = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+        expected = self.history._arguments_for_target(target, AT)
+        self.assertEqual([row['race_id'] for row in expected['history_records']], [included[0], unknown[0]])
+        self.assertEqual(self.stub_replay.call_count, 3)
+        self.stub_replay.reset_mock()
+        selected = official_history.OfficialHistory(self.scope, b'fixture-only', preselect_by_verified_roster=True)
+        by_race = {race[0]: race[1] for race in (included, disjoint)}
+
+        def read_original(meta, key):
+            self.assertEqual(key, b'fixture-only')
+            if meta['race_id'] == unknown[0]:
+                raise KeyError('malformed fixture')
+            return by_race[meta['race_id']]
+
+        prior_store = selected._store(PRIOR)
+        with patch.object(prior_store, 'read', create=True, side_effect=read_original) as read, \
+                patch.object(official_history.archive, 'prefetch_pinned_blobs') as prefetch:
+            actual = selected._arguments_for_target(target, AT)
+            self.assertEqual(actual['history_records'], expected['history_records'])
+            requested = [call.args[0]['race_id'] for call in read.call_args_list]
+            self.assertEqual(requested, [included[0], disjoint[0], unknown[0]])
+            replayed = [call.args[1]['race_id'] for call in self.stub_replay.call_args_list]
+            self.assertEqual(replayed, [included[0], unknown[0]])
+            warmed = set().union(*(call.args[2] for call in prefetch.call_args_list))
+            self.assertNotIn(official_history.archive._refs(disjoint[0])[0], warmed)
+            self.assertIn(official_history.archive._refs(included[0])[0], warmed)
+            other = dict(target, riders=[{'official_registration_id': '123451'}])
+            result = selected._arguments_for_target(other, AT)
+            self.assertEqual([row['race_id'] for row in result['history_records']], [disjoint[0]])
+            self.assertEqual(read.call_count, 3)
+        packet = dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=AT,
+                      target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
+                      identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=actual['history_records'])
+        self.assertEqual(actual['history_verifier'](packet), expected['history_verifier'](packet))
+
     def native_capture(self, race, *, renderer=True, corrupt_registration=False, wrong_digest=False,
                        timing_values=None, back_marks=None):
         final = race[-2]['official_result']

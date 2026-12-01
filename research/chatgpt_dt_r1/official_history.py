@@ -183,16 +183,19 @@ class OfficialHistory:
     Half-lap and B checkpoint projections are separately pinned research opt-ins.
     """
 
-    def __init__(self, store, private_pem, *, shared_replays=None, include_half_lap=False, include_back=False):
-        _need(type(include_half_lap) is bool and type(include_back) is bool)
+    def __init__(self, store, private_pem, *, shared_replays=None, include_half_lap=False, include_back=False,
+                 preselect_by_verified_roster=False):
+        _need(all(type(option) is bool for option in (include_half_lap, include_back, preselect_by_verified_roster)))
         self._include_half_lap = include_half_lap
         self._include_back = include_back
+        self._preselect_by_verified_roster = preselect_by_verified_roster
         self._policy, self._verifier = _PROJECTIONS[include_half_lap, include_back]
         _need(isinstance(store.head, str) and re.fullmatch('[0-9a-f]{40}', store.head) is not None)
         self._repo, self._head, self._day = store.repo, store.head, date.fromisoformat(store.day)
         self._private_pem = private_pem
         self._days = {}
         self._verified = {}
+        self._rosters = {}
         self._prefetch_attempted = False
         self._shared_replays = shared_replays
         self._paired_half_lap = False
@@ -201,9 +204,11 @@ class OfficialHistory:
         """Share immutable archive replays across targets without sharing their clocks."""
         _need(store.repo == self._repo and store.head == self._head)
         selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays,
-                                   include_half_lap=self._include_half_lap, include_back=self._include_back)
+                                   include_half_lap=self._include_half_lap, include_back=self._include_back,
+                                   preselect_by_verified_roster=self._preselect_by_verified_roster)
         selected._days = self._days
         selected._verified = self._verified
+        selected._rosters = self._rosters
         selected._paired_half_lap = self._paired_half_lap
         return selected
 
@@ -212,9 +217,11 @@ class OfficialHistory:
         _need(not self._include_half_lap and store.repo == self._repo and store.head == self._head and
               store.day == self._day.isoformat())
         selected = OfficialHistory(store, self._private_pem, shared_replays=self._shared_replays,
-                                   include_half_lap=True, include_back=self._include_back)
+                                   include_half_lap=True, include_back=self._include_back,
+                                   preselect_by_verified_roster=self._preselect_by_verified_roster)
         selected._days = self._days
         selected._verified = self._verified
+        selected._rosters = self._rosters
         self._paired_half_lap = selected._paired_half_lap = True
         return selected
 
@@ -297,28 +304,63 @@ class OfficialHistory:
             previous = row, updated, observed
         return previous[0] if previous is not None else None
 
-    def _prefetch(self, stores, at):
-        self._prefetch_attempted = True
-        paths, folders = set(), []
-        for store in stores:
+    def _prefetch(self, priors, at):
+        paths, folders = set(), set()
+        for store, original, versions in priors:
+            available = [revision for revision in versions if clock(revision['observed_at']) <= at and
+                         self._cache_key(store, original, revision) not in self._verified]
+            if not available:
+                continue
+            rid = original['race_id']
             folder = f'{records.ROOT}/{store.day}'
-            folders.extend((folder, f'{archive.ROOT}/{store.day}'))
-            for rid, versions in store.index['results'].items():
-                original = store.index['originals'][rid]
-                available = [revision for revision in versions if clock(revision['observed_at']) <= at and
-                    self._cache_key(store, original, revision) not in self._verified]
-                if not available:
-                    continue
-                paths.update(archive._refs(rid))
-                paths.update(archive._form_refs(rid))
-                paths.update(f"{folder}/{meta['evidence_sha256']}.sealed.json"
-                             for meta in (original, *available))
+            folders.update((folder, f'{archive.ROOT}/{store.day}'))
+            paths.update(archive._refs(rid))
+            paths.update(archive._form_refs(rid))
+            paths.update(f"{folder}/{meta['evidence_sha256']}.sealed.json" for meta in (original, *available))
+        self._warm(paths, folders)
+
+    def _warm(self, paths, folders):
+        if not paths:
+            return
         try:
-            archive.prefetch_pinned_blobs(self._repo, self._head, paths, folders)
+            archive.prefetch_pinned_blobs(self._repo, self._head, paths, sorted(folders))
         except GitCipherArchiveError:
             # Warming the cache cannot change which authenticated records are required.
             # Verification below still fails closed on actual read errors.
             pass
+
+    def _roster(self, store, original):
+        key = store.day, original['evidence_sha256']
+        if key not in self._rosters:
+            try:
+                snapshot = store.read(original, self._private_pem)['snapshot']
+                _need(snapshot['race_id'] == original['race_id'] and
+                      clock(snapshot['published_cutoff_at']) == clock(original['cutoff_at']))
+                self._rosters[key] = frozenset(_identities(snapshot['riders'], 'athlete_id').values())
+            except GitCipherArchiveError:
+                return None
+            except (ValueError, KeyError, TypeError, OverflowError):
+                self._rosters[key] = None
+        return self._rosters[key]
+
+    def _select_priors(self, priors, at, identities):
+        eligible = [(store, original, versions) for store, original, versions in priors
+                    if any(clock(revision['observed_at']) <= at for revision in versions)]
+        paths, folders = set(), set()
+        for store, original, _ in eligible:
+            if (store.day, original['evidence_sha256']) not in self._rosters:
+                folder = f'{records.ROOT}/{store.day}'
+                folders.add(folder)
+                paths.add(f"{folder}/{original['evidence_sha256']}.sealed.json")
+        self._warm(paths, folders)
+        selected = []
+        for store, original, versions in eligible:
+            # A replay can only emit identities from this sealed original's roster.
+            # Unknown rosters still go through the complete authoritative replay.
+            roster = self._roster(store, original)
+            if roster is None or not identities.isdisjoint(roster):
+                selected.append((store, original, versions))
+        return selected
 
     def arguments(self, payload, original, prediction_at):
         """Return kwargs for official_inputs.prepare scoped to this exact target."""
@@ -333,16 +375,21 @@ class OfficialHistory:
         history = []
         stores = [self._store((self._day - timedelta(days=days)).isoformat())
                   for days in range(LOOKBACK_DAYS, 0, -1)]
-        if not self._prefetch_attempted:
-            self._prefetch(stores, at)
-        for store in stores:
-            for rid, versions in sorted(store.index['results'].items()):
-                try:
-                    row = self._latest(store, store.index['originals'][rid], versions, at)
-                except _HistoryHold:
-                    continue
-                if row and any(r['official_registration_id'] in identities for r in row['riders']):
-                    history.append(row)
+        priors = [(store, store.index['originals'][rid], versions) for store in stores
+                  for rid, versions in sorted(store.index['results'].items())]
+        if self._preselect_by_verified_roster:
+            priors = self._select_priors(priors, at, identities)
+            self._prefetch(priors, at)
+        elif not self._prefetch_attempted:
+            self._prefetch(priors, at)
+            self._prefetch_attempted = True
+        for store, original, versions in priors:
+            try:
+                row = self._latest(store, original, versions, at)
+            except _HistoryHold:
+                continue
+            if row and any(r['official_registration_id'] in identities for r in row['riders']):
+                history.append(row)
         expected = digest(dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=prediction_at,
             target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
             identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=history))

@@ -195,7 +195,7 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
     store = records.RecordStore(Path(repo), day, index_commit=_git_pin(index_commit), reuse_owner_key=True)
     _need(store.head == index_commit, 'ARCHIVE_COMMIT_MISMATCH')
     code_commit = _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1]
-    reader = OfficialHistory(store, private_pem, include_back=True)
+    reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
 
     def load_source(race_id, at):

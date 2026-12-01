@@ -80,7 +80,7 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
     original, _ = records.admit_original(store, payload, private_pem, origin_client=client, packet_cache=cache)
     target = official_inputs.project(payload, original, prediction_at=at,
         source_verifier=_source_verifier(store, payload, private_pem, client, cache, {}))
-    support = reader.arguments(payload, original, at)
+    support = reader._arguments_for_target(target, at)
     history, _ = official_inputs._history(support['history_records'], target, at, support['history_verifier'])
     return official_race(target, at, venues=venues), [
         projected for row in history if (projected := official_history_record(row, at)) is not None
@@ -98,10 +98,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
-    reader = OfficialHistory(store, private_pem, include_back=True)
+    reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     client, cache = GitHubEvidenceClient(), {}
     venues = VenueStore.load()
     ids = sorted(store.index['originals'])
+    records.prefetch_original_sources(store, ids[:count])
     cases = {}
     coverage = Counter()
     model_version = None
