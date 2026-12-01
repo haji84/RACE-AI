@@ -205,7 +205,11 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
     def test_dt_r1_handoff_reuses_the_main_only_watchdog_dispatch_role(self):
         self.assertIn("'KEIRIN result updates'", self.workflow.split('permissions:', 1)[0])
         self.assertIn('branches: [main]', self.workflow.split('  push:', 1)[0])
-        self.assertIn("github.event.workflow_run.name == 'KEIRIN result updates'", self.privileged)
+        self.assertIn("github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml'",
+                      self.privileged)
+        self.assertIn("github.event.workflow_run.path == '.github/workflows/keirin-personal-hourly-canary.yml'",
+                      self.privileged)
+        self.assertNotIn("github.event.workflow_run.name", self.privileged)
         self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", self.privileged)
         self.assertIn("startsWith(github.event.workflow_run.display_title, 'KEIRIN sealed ')", self.privileged)
         self.assertEqual(self.workflow.count('actions: write'), 1)
