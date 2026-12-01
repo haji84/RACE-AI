@@ -19,8 +19,8 @@ from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
 from race_ai.gorical.freeze import freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
-from race_ai.gorical.origin import (DISPATCH_ACTOR, DISPATCH_ACTOR_ID, POLICY, SOURCE_READY_NOTICE, WORKFLOW,
-                                    evidence_report, retain_server_evidence, verify_shadow_origin)
+from race_ai.gorical.origin import (POLICY, WORKFLOW, evidence_report, require_source_ready_dispatch,
+                                    retain_server_evidence, verify_shadow_origin)
 from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
@@ -44,18 +44,7 @@ def _trusted(repo, operation):
             and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
         raise ValueError('GORICAL_UNTRUSTED_RUNTIME')
     if env['GITHUB_EVENT_NAME'] == 'repository_dispatch':
-        if env.get('GITHUB_ACTOR') != DISPATCH_ACTOR or env.get('GITHUB_ACTOR_ID') != str(DISPATCH_ACTOR_ID):
-            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
-        with Path(env['GITHUB_EVENT_PATH']).open('rb') as event:
-            raw = event.read(262_145)
-        if len(raw) > 262_144:
-            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
-        notice = json.loads(raw)
-        if (not isinstance(notice, dict) or notice.get('action') != SOURCE_READY_NOTICE or
-                not isinstance(notice.get('sender'), dict) or
-                notice['sender'].get('login') != DISPATCH_ACTOR or
-                notice['sender'].get('id') != DISPATCH_ACTOR_ID or notice['sender'].get('type') != 'Bot'):
-            raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
+        require_source_ready_dispatch(env)
     return run, commit
 
 
@@ -189,6 +178,12 @@ def main(argv=None):
             raise ValueError('GORICAL_MATCHED_STUDY_REQUIRES_PROTECTED_MANUAL_FREEZE')
         if args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
+            revision = report['verified_origin_revision']
+            if os.environ['GITHUB_EVENT_NAME'] == 'repository_dispatch' and revision:
+                if not re.fullmatch(r'[a-f0-9]{40}', revision) or not report['genuine_gorical_pre_cutoff_originals']:
+                    raise ValueError('GORICAL_SHADOW_PREVIEW_ORIGIN_REQUIRED')
+                with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                    print('preview_revision=' + revision, file=output)
         else:
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             if not private or args.output is None:

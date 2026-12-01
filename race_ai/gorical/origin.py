@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 from hashlib import sha256
+import json
+from pathlib import Path
 import re
 
 from race_ai.keirin_github_origin_evidence import COMMIT, SHA, OriginPolicy, _bundle, _time
@@ -27,6 +29,20 @@ SCHEMA = 'GORICAL_SHADOW_GITHUB_JOB_REPORT_V1'
 def _need(valid, error):
     if not valid:
         raise ValueError(error)
+
+
+def require_source_ready_dispatch(env):
+    """Check the GitHub-supplied event identity used by the early workflow."""
+    _need(env.get('GITHUB_ACTOR') == DISPATCH_ACTOR and env.get('GITHUB_ACTOR_ID') == str(DISPATCH_ACTOR_ID),
+          'GORICAL_UNTRUSTED_DISPATCH')
+    with Path(env['GITHUB_EVENT_PATH']).open('rb') as event:
+        raw = event.read(262_145)
+    _need(len(raw) <= 262_144, 'GORICAL_UNTRUSTED_DISPATCH')
+    notice = json.loads(raw)
+    sender = notice.get('sender') if isinstance(notice, dict) else None
+    _need(isinstance(sender, dict) and notice.get('action') == SOURCE_READY_NOTICE and
+          sender.get('login') == DISPATCH_ACTOR and sender.get('id') == DISPATCH_ACTOR_ID and
+          sender.get('type') == 'Bot', 'GORICAL_UNTRUSTED_DISPATCH')
 
 
 def checked_row(row):

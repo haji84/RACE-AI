@@ -13,6 +13,7 @@ from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
 
 from race_ai import keirin_public_live_odds as live
+from race_ai.gorical.origin import WORKFLOW as P1_WORKFLOW, require_source_ready_dispatch
 from race_ai.gorical.publication import checked_packet
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 from scripts.keirin_public_site_results import JST, VENUE_NAMES
@@ -27,6 +28,7 @@ RUNTIME = {
 }
 SCORE_RUNTIME = dict(RUNTIME, GITHUB_JOB='pages-refresh',
                      GITHUB_WORKFLOW_REF=f'{REPOSITORY}/.github/workflows/keirin-gorical-score.yml@refs/heads/main')
+P1_RUNTIME = dict(RUNTIME, GITHUB_JOB='pages-preview', GITHUB_WORKFLOW_REF=f'{REPOSITORY}/{P1_WORKFLOW}@refs/heads/main')
 
 
 def _local_time(value):
@@ -216,7 +218,7 @@ def _odds_snapshot(repo, day):
     return None, None
 
 
-def _notification_day(repo, pin, run_id, code_sha):
+def _notification_day(repo, pin, run_id, code_sha, *, required_event=None):
     from race_ai.keirin_nationwide_cipher_history import read_blob_bytes
     from race_ai.gorical.shadow_archive import PREFIX, _run_manifest_path
 
@@ -232,6 +234,7 @@ def _notification_day(repo, pin, run_id, code_sha):
     witnesses = restore_server_evidence(json.loads(proof))
     if (packet['run_id'] != run_id or packet['code_commit'] != code_sha
             or any(item['run']['id'] != int(run_id) or item['run']['head_sha'] != code_sha
+                   or required_event is not None and item['run']['event'] != required_event
                    for item in witnesses.values())):
         raise ValueError('GORICAL_PAGES_UPSTREAM_RUN_MISMATCH')
     return checked_day(packet['day_jst']).isoformat()
@@ -304,19 +307,28 @@ def main(argv=None):
     parser.add_argument('--index-commit')
     parser.add_argument('--upstream-run')
     parser.add_argument('--upstream-sha')
-    parser.add_argument('--score-refresh', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--score-refresh', action='store_true')
+    mode.add_argument('--p1-refresh', action='store_true')
     args = parser.parse_args(argv)
     try:
-        runtime = SCORE_RUNTIME if args.score_refresh else RUNTIME
+        if args.score_refresh:
+            runtime, allowed_events = SCORE_RUNTIME, ('workflow_run', 'repository_dispatch')
+        elif args.p1_refresh:
+            runtime, allowed_events = P1_RUNTIME, ('repository_dispatch',)
+        else:
+            runtime, allowed_events = RUNTIME, ('workflow_run', 'workflow_dispatch')
         if any(os.getenv(key) != value for key, value in runtime.items()):
             raise ValueError('GORICAL_PAGES_PROTECTED_RUNTIME_REQUIRED')
         event = os.getenv('GITHUB_EVENT_NAME')
-        allowed_events = (('workflow_run', 'repository_dispatch') if args.score_refresh
-                          else ('workflow_run', 'workflow_dispatch'))
         if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
         if args.score_refresh and any((args.day, args.index_commit, args.upstream_run, args.upstream_sha)):
             raise ValueError('GORICAL_PAGES_SCORE_INPUT_MISMATCH')
+        if args.p1_refresh:
+            if not args.index_commit or any((args.day, args.upstream_run, args.upstream_sha)):
+                raise ValueError('GORICAL_PAGES_P1_INPUT_MISMATCH')
+            require_source_ready_dispatch(os.environ)
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         code_sha = os.environ['GITHUB_SHA']
         if not re.fullmatch('[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', 'HEAD')[1] != code_sha:
@@ -329,7 +341,9 @@ def main(argv=None):
             print(json.dumps(_score_refresh(repo, current, secret, code_sha), sort_keys=True, allow_nan=False))
             return 0
         pin = _read_pin(repo, args.index_commit or current, current)
-        if event == 'workflow_run':
+        if args.p1_refresh:
+            day = _notification_day(repo, pin, os.environ['GITHUB_RUN_ID'], code_sha, required_event=event)
+        elif event == 'workflow_run':
             if args.day or args.index_commit or not args.upstream_run or not args.upstream_sha:
                 raise ValueError('GORICAL_PAGES_NOTIFICATION_INPUT_MISMATCH')
             day = _notification_day(repo, pin, args.upstream_run, args.upstream_sha)

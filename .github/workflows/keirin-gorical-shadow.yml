@@ -203,6 +203,8 @@ jobs:
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    outputs:
+      preview_revision: ${{ steps.attest.outputs.preview_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -213,6 +215,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
       - name: Preserve independently timed GitHub proof against the same ciphertext
+        id: attest
         env:
           ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -220,3 +223,34 @@ jobs:
           set -euo pipefail
           python -m scripts.keirin_gorical_shadow attest --repo "$GITHUB_WORKSPACE" \
             --archive-revision "$ARCHIVE_REVISION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pages-preview:
+    needs: attest
+    if: >-
+      github.event_name == 'repository_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '41898282' &&
+      needs.attest.result == 'success' && needs.attest.outputs.preview_revision != ''
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
+      - name: Render a private Pages preview from the early P1 origin
+        env:
+          PREVIEW_REVISION: ${{ needs.attest.outputs.preview_revision }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical_pages_preview --p1-refresh --index-commit "$PREVIEW_REVISION" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

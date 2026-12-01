@@ -40,6 +40,46 @@ def odds():
 
 
 class GoricalPagesPreviewTests(unittest.TestCase):
+    def test_same_run_p1_preview_reads_the_exact_attested_pin_after_bot_validation(self):
+        pin, current, code = 'a' * 40, 'b' * 40, 'c' * 40
+        with TemporaryDirectory() as folder:
+            event = Path(folder) / 'event.json'
+            event.write_text(json.dumps(dict(action='keirin-official-sp-source-ready', sender={
+                'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'})))
+            env = dict(pages.P1_RUNTIME, GITHUB_EVENT_NAME='repository_dispatch', GITHUB_ACTOR='github-actions[bot]',
+                       GITHUB_ACTOR_ID='41898282', GITHUB_EVENT_PATH=str(event), GITHUB_WORKSPACE=str(ROOT),
+                       GITHUB_RUN_ID='12345', GITHUB_SHA=code, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only')
+            with (patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()) as out,
+                  patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+                  patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=current),
+                  patch.object(pages, '_read_pin', return_value=pin) as check_pin,
+                  patch.object(pages, '_notification_day', return_value=DAY) as notice,
+                  patch.object(pages, '_render_report', return_value={'published': False}) as render):
+                self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 0)
+                self.assertEqual(json.loads(out.getvalue()), {'published': False})
+                check_pin.assert_called_once_with(ROOT, pin, current)
+                notice.assert_called_once_with(ROOT, pin, '12345', code, required_event='repository_dispatch')
+                render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code)
+            for extra, changes in (([], {}), (['--index-commit', pin, '--day', DAY], {}),
+                                   (['--index-commit', pin], {'GITHUB_ACTOR_ID': '1'}),
+                                   (['--index-commit', pin], {'GITHUB_EVENT_NAME': 'workflow_dispatch'})):
+                with (self.subTest(extra=extra, changes=changes),
+                      patch.dict(os.environ, dict(env, **changes), clear=True), redirect_stdout(StringIO())):
+                    self.assertEqual(pages.main(['--p1-refresh', *extra]), 2)
+                    self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
+
+    def test_early_notification_rejects_a_legacy_run_receipt(self):
+        from race_ai.gorical.origin import retain_server_evidence
+        from tests.test_gorical_origin import HEAD, RUN_ID, WRITER, packets
+
+        producer, readback = packets()
+        witness = retain_server_evidence({'producer': producer, 'readback': readback})
+        manifest = dict(run_id=str(RUN_ID), code_commit=HEAD, day_jst=DAY)
+        blobs = [json.dumps(value).encode() for value in (manifest, witness)]
+        with patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_UPSTREAM_RUN_MISMATCH'):
+                pages._notification_day(ROOT, WRITER, str(RUN_ID), HEAD, required_event='repository_dispatch')
+
     def test_score_refresh_rejects_manual_or_untrusted_invocation_before_key(self):
         for env, args in (
             (dict(pages.SCORE_RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch'), ['--score-refresh']),

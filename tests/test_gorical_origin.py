@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -72,6 +74,22 @@ class GoricalOriginTests(unittest.TestCase):
         restored['readback']['run']['actor']['id'] = 1234
         with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_DISPATCH_ACTOR'):
             self.verify(restored['producer'], restored['readback'])
+
+    def test_only_retained_early_attestations_emit_the_pinned_pages_revision(self):
+        for event, revision, count, output in (
+            ('repository_dispatch', WRITER, 2, f'preview_revision={WRITER}\n'),
+            ('repository_dispatch', None, 0, ''),
+            ('workflow_run', WRITER, 2, ''),
+        ):
+            with self.subTest(event=event, count=count), TemporaryDirectory() as subdir:
+                env_file = Path(subdir) / 'output'
+                env_file.touch()
+                report = dict(verified_origin_revision=revision, genuine_gorical_pre_cutoff_originals=count)
+                with (patch.dict('os.environ', {'GITHUB_EVENT_NAME': event, 'GITHUB_OUTPUT': str(env_file)}),
+                      patch.object(cli, '_trusted', return_value=(str(RUN_ID), HEAD)),
+                      patch.object(cli, '_attest', return_value=report), redirect_stdout(StringIO())):
+                    self.assertEqual(cli.main(['attest', '--repo', '.', '--archive-revision', WRITER]), 0)
+                self.assertEqual(env_file.read_text(), output)
 
     def test_protected_dispatch_jobs_require_the_exact_bot_and_source_notice(self):
         with TemporaryDirectory() as subdir:
