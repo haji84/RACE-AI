@@ -77,6 +77,23 @@ class LiveWorkflowTests(unittest.TestCase):
         block = self.text().split('\nconcurrency:\n', 1)[1].split('\njobs:', 1)[0]
         self.assertIn('queue: max', block)
 
+    def test_bot_readback_notifies_after_upload_and_cleanup(self):
+        block = self.job()
+        receipt = block.index('id: observer-receipt')
+        cleanup = block.index('Destroy ephemeral plaintext')
+        signal = block.index('Notify the sealed readback handoff')
+        self.assertLess(receipt, cleanup)
+        self.assertLess(cleanup, signal)
+        step = block[signal:]
+        self.assertIn("github.actor == 'github-actions[bot]'", step)
+        self.assertIn("steps.observer-receipt.outputs.artifact-id != ''", step)
+        self.assertIn('event_type=keirin-sealed-readback-finished', step)
+        self.assertIn('client_payload[run_id]=$GITHUB_RUN_ID', step)
+        for mode in ('dt-r1-readback', 'codex-readback', 'dt-r1-order-readback'):
+            self.assertIn(f"inputs.mode == '{mode}'", step)
+        self.assertNotIn("inputs.mode == 'dt-r1-shadow'", step)
+        self.assertNotIn('secrets.', step)
+
     def test_saved_dt_r1_settlement_uses_separate_concurrency_from_the_live_observer(self):
         group = self.text().split('\nconcurrency:\n', 1)[1].split('  group: ', 1)[1].split('  cancel-in-progress:', 1)[0]
         group = ' '.join(group.split()).removeprefix('>- ')

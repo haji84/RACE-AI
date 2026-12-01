@@ -223,6 +223,17 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertLess(self.privileged.index("Dispatch pre-existing production workflow"),
                         self.privileged.index("Advance verified DT-R1 forecast stages"))
 
+    def test_explicit_readback_signal_only_enters_the_sealed_job_step(self):
+        triggers = self.workflow.split('permissions:', 1)[0]
+        self.assertIn('types: [keirin-sealed-readback-finished]', triggers)
+        followup = self.privileged.split('Advance verified DT-R1 forecast stages', 1)[1]
+        self.assertIn("github.event_name == 'repository_dispatch'", followup)
+        original = self.privileged.split('Verify current protected main and original PR71 producer active', 1)[1]
+        original = original.split('shell: bash', 1)[0]
+        self.assertIn("github.event_name == 'schedule' || github.event_name == 'push'", original)
+        self.assertIn("github.event_name == 'workflow_run'", original)
+        self.assertNotIn("github.event_name != 'workflow_run'", original)
+
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)
         self.assertNotIn("self-hosted", self.workflow)
