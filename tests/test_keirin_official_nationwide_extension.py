@@ -263,15 +263,15 @@ class NationwideExtensionTests(unittest.TestCase):
         return args
 
     def test_exact_observed_round_names_keep_raw_stage_without_inventing_advance_rules(self):
-        cases=(('S級一次予選1','S'),('S級一次予選2','S'),('S級選抜','S'),
+        cases=(('S級一次予選','S'),('S級一次予選1','S'),('S級一次予選2','S'),('S級選抜','S'),
             ('S級二次予選B','S'),('S級二次予選A','S'),('S級ダイヤモンドレース','S'),
             ('S級一般','S'),('S級特選','S'),('S級準決勝','S'),('S級特別優秀','S'),('S級決勝','S'),
-            ('L級ガールズ予選','GIRLS'),('L級ガールズ準決勝','GIRLS'),
+            ('L級ガールズ予選','GIRLS'),('L級ガールズ一般','GIRLS'),('L級ガールズ準決勝','GIRLS'),
             ('L級ガールズ選抜','GIRLS'),('L級ガールズ特選','GIRLS'),('L級ガールズ決勝','GIRLS'))
         for label,competition in cases:
             with self.subTest(label=label):
                 try:
-                    out=ext.build_baseline_candidate(**self.labelled_arguments(label,competition))
+                    out=ext.build_baseline_candidate(**self.labelled_arguments(label,competition,grades=('S1','S2')))
                 except ext.OfficialExtensionError as exc:
                     self.fail('An independently validated card with an observed round was rejected: '+str(exc))
                 self.assertEqual(out['snapshot']['competition'],competition)
