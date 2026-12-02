@@ -105,6 +105,19 @@ class GoricalFreezeTests(unittest.TestCase):
             self.freeze_day(config=config)
         self.assertFalse(list(self.folder.iterdir()))
 
+    def test_line_role_candidate_cannot_be_admitted_as_primary_p1(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        inputs = self.source(RACE, START.isoformat())
+        payload['forecast'] = predict(inputs.card, inputs.history,
+                                      seed=freeze.seed_for(RACE), config=SimulationConfig(trials=16, max_trials=16),
+                                      line_role_form={1: .2})
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_LINE_ROLE_NOT_ADMITTED_FOR_P1'):
+            freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
+
     def test_matched_predictions_are_bound_to_shared_input_and_primary_cipher(self):
         def matched(source, forecast, at, started):
             self.assertEqual(source.card['inputs_as_of'], at)

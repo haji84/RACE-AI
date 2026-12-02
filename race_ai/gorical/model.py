@@ -695,11 +695,27 @@ def _observed_half_width(trials, winner_counts, trifecta_counts):
         np.max(rates * (1 - rates)) / trials + z * z / (4 * trials * trials)))
 
 
-def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0):
+def _line_role_corrections(card, corrections):
+    if card['line_source'] != 'supplied_lines':
+        raise ValueError('GORICAL_LINE_ROLE_REQUIRES_SUPPLIED_LINES')
+    if type(corrections) is not dict:
+        raise ValueError('GORICAL_LINE_ROLE_CORRECTIONS_INVALID')
+    values = {}
+    for car, value in corrections.items():
+        bounded = _bounded(value, -.25, .25)
+        if type(car) is not int or car not in card['cars'] or bounded is None:
+            raise ValueError('GORICAL_LINE_ROLE_CORRECTIONS_INVALID')
+        values[car] = bounded
+    return values
+
+
+def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
+            line_role_form: dict[int, float] | None = None):
     """Simulate a card without market inputs.
 
     Private half-lap telemetry requires caller-verified geometry.
     Non-unit pace scaling is limited to one fixed paired research batch.
+    Research role corrections require one known lineup.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -715,11 +731,15 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if final_pace_scale != 1.0 and (config.tolerance is not None or config.trials > _MAX_MOTION_BATCH):
         raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     card, as_of = _card(race)
+    corrections = _line_role_corrections(card, line_role_form) if line_role_form is not None else None
     if include_half_lap_times and 'lap_m' not in card['context']:
         raise ValueError('GORICAL_HALF_LAP_GEOMETRY_REQUIRED')
     half_lap_batches = [] if include_half_lap_times else None
     admitted, excluded = _admit_history(history, card['race_id'], as_of)
     states = _rider_state(card, admitted, as_of, config)
+    if corrections is not None:
+        for car, delta in corrections.items():
+            states[car]['form'] += delta
     rng = np.random.default_rng(seed)
     budget = config.trials if config.tolerance is None else config.max_trials
     cars = list(card['cars'])
@@ -785,12 +805,18 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
                        'ranks': probs}
                  for car, probs in finish['positions'].items()}
     history_sha = _history_digest(admitted)
+    input_evidence = dict(card=card, history_sha256=history_sha)
+    forecast_config = config.forecast_config()
+    if corrections is not None:
+        serialized = {str(car): delta for car, delta in sorted(corrections.items())}
+        input_evidence['line_role_form'] = serialized
+        forecast_config['line_role_form'] = serialized
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': MODEL_VERSION, 'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
-        'inputs_as_of': card['inputs_as_of'], 'config': config.forecast_config(),
-        'input_sha256': _sha({'card': card, 'history_sha256': history_sha}),
+        'inputs_as_of': card['inputs_as_of'], 'config': forecast_config,
+        'input_sha256': _sha(input_evidence),
         'training_sha256': history_sha, 'scratch_cars': card['scratches'],
         'distribution_condition': 'active_field_strict_finish_no_tie_or_nonfinish',
         'coverage': {

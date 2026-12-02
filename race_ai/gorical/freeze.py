@@ -77,6 +77,7 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           and type(forecast['model_version']) is str and forecast['model_version']
           and type(forecast.get('config')) is dict and bool(forecast['config']), 'FORECAST_IDENTITY')
     _need('form_estimator' not in forecast['config'], 'RESEARCH_FORM_NOT_ADMITTED_FOR_P1')
+    _need('line_role_form' not in forecast['config'], 'RESEARCH_LINE_ROLE_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
