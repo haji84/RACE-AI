@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import datetime, timedelta
 import itertools
 from math import isfinite
 import unittest
@@ -334,6 +335,84 @@ class GoricalModelTests(unittest.TestCase):
         second = self.run_race(history=[secondary])
         self.assertEqual(second['coverage']['training_back_leader_races'], 0)
         self.assertEqual(second['coverage']['training_races'], 1)
+
+    def trend_history(self):
+        target = datetime.fromisoformat(card()['cutoff_at'])
+        rows = []
+        # The direction is intentionally opposite for the two tracked riders.
+        for index, (age, rank1) in enumerate(((29, 6), (20, 5), (10, 3), (1, 2))):
+            at = target - timedelta(days=age)
+            finish = [2, 3, 4, 5, 6]
+            finish.insert(7 - rank1, 7)
+            finish.insert(rank1 - 1, 1)
+            row = completed(available_at=(at + timedelta(minutes=5)).isoformat(), race_id=f'trend-{index}')
+            rows.append(dict(row, race_at=at.isoformat(), finish=finish))
+        return rows
+
+    def test_damped_ability_trend_moves_only_long_baseline_and_preserves_default_wire(self):
+        rows = self.trend_history()
+        config = replace(self.config, ability_trend=True)
+        baseline = predict(card(), rows, seed=441, config=self.config)
+        neutral = predict(card(), rows, seed=441, config=replace(self.config, ability_trend=False))
+        candidate = predict(card(), rows, seed=441, config=config)
+        for report in (baseline, neutral):
+            del report['simulation']['elapsed_seconds']
+        self.assertEqual(model._sha(baseline), model._sha(neutral))
+        self.assertNotIn('ability_trend', baseline['config'])
+        self.assertEqual(candidate['config'], dict(baseline['config'], ability_trend=True))
+        self.assertEqual(candidate['training_sha256'], baseline['training_sha256'])
+        self.assertEqual(candidate['input_sha256'], baseline['input_sha256'])
+        self.assertEqual(candidate['coverage']['ability_trend_eligible_rider_starts'], 7)
+        positive = candidate['rider_state']['1']['ability_trend_adjustment']
+        negative = candidate['rider_state']['7']['ability_trend_adjustment']
+        self.assertGreater(positive, 0)
+        self.assertLess(negative, 0)
+        self.assertNotEqual(candidate['order'], baseline['order'])
+        for car, values in candidate['rider_state'].items():
+            expected = dict(baseline['rider_state'][car])
+            adjustment = values['ability_trend_adjustment']
+            self.assertLessEqual(abs(adjustment), .15)
+            expected.update(baseline=expected['baseline'] + adjustment, ability_trend_adjustment=adjustment)
+            self.assertEqual(values, expected)
+        with self.assertRaisesRegex(ValueError, 'ability trend'):
+            replace(self.config, ability_trend=1)
+
+    def test_ability_trend_requires_independent_jst_dates_and_ignores_unadmitted_starts(self):
+        low, *_ = self.trend_history()
+        prior_dates = self.trend_history()[1:]
+        duplicate = dict(prior_dates[0], race_id='same-day-at-other-hour',
+                         race_at='2026-09-18T03:00:00Z', available_at='2026-09-18T04:00:00Z')
+        no_date = dict(low, race_id='known-result-without-activity-day', race_at=None)
+        late = dict(low, available_at=card()['cutoff_at'])
+        config = replace(self.config, ability_trend=True)
+        report = predict(card(), [*prior_dates, duplicate, no_date, late], seed=441, config=config)
+        self.assertIsNone(report['rider_state']['1']['ability_trend_adjustment'])
+        self.assertEqual(report['coverage']['ability_trend_eligible_rider_starts'], 0)
+        self.assertEqual(report['coverage']['ability_trend_adjusted_rider_starts'], 0)
+        self.assertEqual(report['coverage']['training_races'], 5)
+
+        with_support = predict(card(), [*prior_dates, low], seed=441, config=config)
+        with_duplicate = predict(card(), [*prior_dates, low, duplicate], seed=441, config=config)
+        for car in ('1', '7'):
+            self.assertEqual(with_support['rider_state'][car]['ability_trend_adjustment'],
+                             with_duplicate['rider_state'][car]['ability_trend_adjustment'])
+
+    def test_ability_trend_ridge_projection_matches_dated_linear_case_and_clamps(self):
+        dates = (1, 29, 57, 85)
+        # Exactly 0.2 linear units per four weeks; two starts on one day
+        # contribute as a single average regardless of order.
+        scores = {age: [.2 * (-age / 28) + noise for noise in (-.1, .1)] for age in dates}
+        xs = [-age / 28 for age in dates]
+        weights = [2 ** (-age / self.config.baseline_days) for age in dates]
+        center = sum(x * w for x, w in zip(xs, weights)) / sum(weights)
+        variance = sum(w * (x - center) ** 2 for x, w in zip(xs, weights))
+        expected = .2 * variance / (variance + self.config.shrinkage) * min(1, -center)
+        self.assertAlmostEqual(model._damped_ability_adjustment(scores, self.config), expected, places=14)
+        steep = {1: [1], 10: [1], 20: [-1], 29: [-1]}
+        self.assertEqual(model._damped_ability_adjustment(steep, replace(self.config, shrinkage=.1)), .15)
+        self.assertEqual(model._damped_ability_adjustment({age: [.4] for age in dates}, self.config), 0)
+        self.assertIsNone(model._damped_ability_adjustment({1: [1], 2: [1], 3: [1], 28: [1]},
+                                                           self.config))
 
     def test_mean_reverting_form_updates_dated_state_against_the_same_baseline(self):
         config = replace(self.config, form_estimator='mean_reverting')

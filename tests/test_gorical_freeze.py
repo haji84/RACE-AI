@@ -201,6 +201,16 @@ class GoricalFreezeTests(unittest.TestCase):
             self.freeze_day(config=config)
         self.assertFalse(list(self.folder.iterdir()))
 
+    def test_research_ability_trend_cannot_be_admitted_as_primary_p1(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        payload['forecast']['config']['ability_trend'] = True
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_ABILITY_TREND_NOT_ADMITTED_FOR_P1'):
+            freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
+
     def test_fixed_pace_trial_is_read_back_without_replacing_primary_p1(self):
         registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
         report = self.freeze_day(config=SimulationConfig(), pace_registration=registration)
