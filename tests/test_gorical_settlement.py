@@ -274,6 +274,37 @@ class GoricalSettlementTests(unittest.TestCase):
                     self.assertEqual(paired['coverage']['pending'], 1)
                 self.assertEqual(paired['outcome_totals'], dict(current={}, candidate={}))
 
+    def test_ordered_mc_only_bypasses_other_reports_and_unregistered_slots(self):
+        lookup = Mock(return_value=(self.original, self.result, ['2' * 64]))
+        unpaired = settlement.score_verified(fixture.DAY, [(self.row, self.raw, self.proof)], lookup,
+            private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10), ordered_mc_only=True)
+        self.assertNotIn('ordered_mc_calibration_prospective', unpaired)
+        lookup.assert_not_called()
+
+        day, at, _, _, record = self.ordered_calibration_record(receipt=None)
+        held = settlement.score_verified(day, [record], lookup, private_pem=self.private, at=at,
+                                         ordered_mc_only=True)['ordered_mc_calibration_prospective']
+        self.assertEqual(held['coverage'], dict(encountered=1, admitted=0, pending=0, held=1, scored=0))
+        self.assertEqual(held['holds'], {'ordered_mc_independent_readback_held': 1})
+        lookup.assert_not_called()
+
+        day, at, original, result, record = self.ordered_calibration_record(matched=True)
+        primary = Mock(return_value=(original, result, ['2' * 64]))
+        unused = Mock(side_effect=AssertionError('unrelated reader invoked'))
+        report = settlement.score_verified(day, [record], primary, private_pem=self.private, at=at,
+            ordered_mc_only=True, official_baseline_lookup=unused, official_timing_lookup=unused,
+            official_paired_lookup=unused, pace_registration_lookup=unused)
+        self.assertEqual(report['ordered_mc_calibration_prospective']['coverage']['scored'], 1)
+        self.assertNotIn('official_half_lap_verification', report)
+        self.assertNotIn('pace_prospective', report)
+        self.assertEqual(report['comparison']['eligible_matches'], 0)
+        primary.assert_called_once_with(result['race_id'])
+        unused.assert_not_called()
+        for mode in (dict(pace_only=True), dict(matched_days={})):
+            with self.assertRaisesRegex(ValueError, 'EXCLUSIVE'):
+                settlement.score_verified(day, [record], primary, private_pem=self.private, at=at,
+                                          ordered_mc_only=True, **mode)
+
     def test_ordered_calibration_is_not_checked_in_comparison_or_pace_only_mode(self):
         from race_ai.gorical import evolution
 

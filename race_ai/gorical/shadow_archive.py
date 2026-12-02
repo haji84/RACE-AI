@@ -1,6 +1,6 @@
 """Create-once storage of GORICAL encrypted P1 records in the existing Git archive."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
@@ -8,7 +8,7 @@ import re
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES, _checked_cipher
-from research.chatgpt_dt_r1.policy import checked_day, clock, digest
+from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .official import T15
 from .origin import checked_row, evidence_report, restore_server_evidence
@@ -16,6 +16,8 @@ from .replay import JST
 
 PREFIX = 'state/keirin/gorical/v1'
 RECEIPT = 'GORICAL_SHADOW_GIT_RECEIPT_V1'
+_ORDERED_MC_REVIEW_SCHEMA = 'GORICAL_ORDERED_MC_PROSPECTIVE_RETAINED_V1'
+_ORDERED_MC_REVIEW_BYTES = 32_768
 
 
 def _paths(slot, day):
@@ -336,3 +338,119 @@ def append_score_revision(repo, day, report, *, official_index_commit, code_comm
                 result['preview'] = True
             return result
     raise archive.GitCipherArchiveError('GORICAL_SCORE_CONCURRENT_WRITE_EXHAUSTED')
+
+
+def ordered_mc_review_scope(repo, pin, study):
+    """Identify the official result indexes and encrypted P1s relevant to the fixed study."""
+    archive.need(type(pin) is str and archive.COMMIT.fullmatch(pin), 'GORICAL_ORDERED_MC_REVIEW_PIN')
+    first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
+    days = [(first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)]
+    paths = [f'{official.ROOT}/{day}/index.json' for day in days] + [f'{PREFIX}/{day}' for day in days]
+    _, tree = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '--full-tree', pin, '--', *paths)
+    return digest(dict(study_sha256=checked_sha(study['study_sha256']), input_trees=tree.splitlines()))
+
+
+def _ordered_mc_review_path(study, scope):
+    return f"{PREFIX}/ordered-mc-calibration/reviews/{checked_sha(study['study_sha256'])}/{checked_sha(scope)}.json"
+
+
+def _check_ordered_mc_period(report, study):
+    from .ordered_mc_prospective import ordered_mc_period_verdict
+
+    proof = checked_sha(report['evidence_sha256'])
+    sealed = {key: value for key, value in report.items() if key != 'evidence_sha256'}
+    days, races = report['paired_jst_days'], report['paired_races']
+    state = report['state']
+    archive.need(proof == digest(sealed) and report['schema'] == 'GORICAL_ORDERED_MC_PROSPECTIVE_EVALUATION_V1'
+                 and all(report[key] == study[key] for key in ('study_sha256', 'first_day', 'last_day'))
+                 and clock(report['observed_at']).astimezone(JST).date() > checked_day(study['last_day'])
+                 and report['missing_days'] == [] and report['operational_model_changed'] is False
+                 and state in ('HELD_FUTURE_PAIRED_COVERAGE', 'FUTURE_REJECTED', 'FUTURE_VALIDATED_SHADOW_ONLY')
+                 and type(days) is int and type(races) is int and 0 <= days <= 7 and days <= races
+                 and (state != 'FUTURE_VALIDATED_SHADOW_ONLY'
+                      or (days >= study['minimum_paired_days'] and races >= study['minimum_paired_races'])),
+                 'GORICAL_ORDERED_MC_REVIEW_REPORT')
+    try:
+        verdict = ordered_mc_period_verdict(study, report['scores'], report['candidate_minus_current_log_loss_ci95'],
+                                           days, races)
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('GORICAL_ORDERED_MC_REVIEW_VERDICT') from None
+    archive.need(verdict == (state, report['reasons']), 'GORICAL_ORDERED_MC_REVIEW_VERDICT')
+
+
+def read_ordered_mc_review(repo, pin, study, scope):
+    raw = archive.read_blob_bytes(repo, pin, _ordered_mc_review_path(study, scope), max_bytes=_ORDERED_MC_REVIEW_BYTES)
+    if raw is None:
+        return None
+    retained = json.loads(raw)
+    sealed = {key: value for key, value in retained.items() if key != 'evidence_sha256'}
+    archive.need(retained['schema'] == _ORDERED_MC_REVIEW_SCHEMA
+                 and retained['evidence_sha256'] == digest(sealed) and retained['input_tree_sha256'] == scope
+                 and archive.COMMIT.fullmatch(retained['official_index_commit']),
+                 'GORICAL_ORDERED_MC_REVIEW_RECEIPT')
+    _check_ordered_mc_period(retained['report'], study)
+    return retained
+
+
+def _ordered_mc_research_decision(report, study, previous):
+    candidate = study['candidate_parameter_sha256']
+    prior = previous['research_decision']['selected_candidate_parameter_sha256'] if previous else None
+    archive.need(prior in (None, candidate), 'GORICAL_ORDERED_MC_PRIOR_DECISION')
+    accepted = report['state'] == 'FUTURE_VALIDATED_SHADOW_ONLY'
+    if accepted:
+        state = 'RESEARCH_ORDERED_MC_RETAINED' if prior else 'RESEARCH_ORDERED_MC_ADOPTED'
+    elif prior:
+        state = 'RESEARCH_ORDERED_MC_ROLLED_BACK'
+    elif report['state'] == 'FUTURE_REJECTED':
+        state = 'RESEARCH_ORDERED_MC_REJECTED'
+    else:
+        state = 'RESEARCH_ORDERED_MC_HELD'
+    return dict(state=state, selected_candidate_parameter_sha256=candidate if accepted else None,
+                prior_review_evidence_sha256=previous['evidence_sha256'] if previous else None,
+                operational_model_changed=False)
+
+
+def append_ordered_mc_review(repo, pin, code, study, scope, report, *, synthetic_local=False):
+    """Retain a closed aggregate and recompute the research decision on official corrections."""
+    _check_ordered_mc_period(report, study)
+    archive.need(all(type(value) is str and archive.COMMIT.fullmatch(value) for value in (pin, code)),
+                 'GORICAL_ORDERED_MC_REVIEW_PROVENANCE')
+    path = _ordered_mc_review_path(study, scope)
+    repo = archive._remote(repo, synthetic_local=synthetic_local)
+    archive.need(ordered_mc_review_scope(repo, pin, study) == scope, 'GORICAL_ORDERED_MC_REVIEW_SCOPE')
+    for _ in range(3):
+        head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+        lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
+        archive.need(lineage == 0, 'GORICAL_ORDERED_MC_REVIEW_LINEAGE')
+        if ordered_mc_review_scope(repo, head, study) != scope:
+            return dict(written=False, state='HELD_ORDERED_MC_REVIEW_SCOPE_CHANGED')
+        existing = read_ordered_mc_review(repo, head, study, scope)
+        if existing is not None:
+            return dict(written=False, archive_commit=head, retained_evidence_sha256=existing['evidence_sha256'],
+                        research_decision=existing['research_decision'])
+        _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                                  '--diff-filter=A', '-1', '--format=', '--name-only', head, '--', path.rsplit('/', 1)[0])
+        previous_paths = listing.splitlines()
+        archive.need(len(previous_paths) <= 1, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+        previous = None
+        if previous_paths:
+            prior_scope = previous_paths[0].rsplit('/', 1)[-1].removesuffix('.json')
+            previous = read_ordered_mc_review(repo, head, study, prior_scope)
+            archive.need(previous is not None, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+            lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                      previous['official_index_commit'], pin, okay=True)
+            archive.need(lineage == 0, 'GORICAL_ORDERED_MC_REVIEW_PIN_OUTDATED')
+        decision = _ordered_mc_research_decision(report, study, previous)
+        retained = dict(schema=_ORDERED_MC_REVIEW_SCHEMA, official_index_commit=pin, scoring_code_commit=code,
+                        input_tree_sha256=scope, report=report, research_decision=decision)
+        retained['evidence_sha256'] = digest(retained)
+        raw = (json.dumps(retained, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+        archive.need(len(raw) <= _ORDERED_MC_REVIEW_BYTES, 'GORICAL_ORDERED_MC_REVIEW_BYTES')
+        result, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL ordered calibration review')
+        if result == 0:
+            latest = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+            archive.need(read_ordered_mc_review(repo, latest, study, scope) == retained,
+                         'GORICAL_ORDERED_MC_REVIEW_READBACK')
+            return dict(written=True, archive_commit=after, retained_evidence_sha256=retained['evidence_sha256'],
+                        research_decision=decision)
+    raise archive.GitCipherArchiveError('GORICAL_ORDERED_MC_REVIEW_CONCURRENT_WRITE_EXHAUSTED')

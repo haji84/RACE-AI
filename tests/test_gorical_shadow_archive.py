@@ -130,6 +130,51 @@ class GoricalShadowArchiveTests(unittest.TestCase):
                                      official_index_commit='c'*40, code_commit='d'*40, synthetic_local=True)
         self.assertEqual(same, dict(written=False, revision=result['revision']))
 
+    def test_ordered_mc_review_is_idempotent_and_correction_rolls_back_research_selection(self):
+        from race_ai.gorical.evolution import ordered_mc_calibration_study
+
+        study = ordered_mc_calibration_study()
+        scope_for = getattr(shadow_archive, 'ordered_mc_review_scope', None)
+        self.assertTrue(callable(scope_for))
+        retain = shadow_archive.append_ordered_mc_review
+        pin = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
+        scope = scope_for(self.writer, pin, study)
+        current = dict(races=130, hit1=17, hit4=39, log_loss=6.0, brier=.99, ece_10_equal_width=.05)
+        candidate = dict(current, log_loss=5.7, brier=.98, ece_10_equal_width=.04)
+        closed = dict(schema='GORICAL_ORDERED_MC_PROSPECTIVE_EVALUATION_V1', study_sha256=study['study_sha256'],
+                      first_day=study['first_day'], last_day=study['last_day'], observed_at='2026-12-10T00:02:00Z',
+                      state='FUTURE_VALIDATED_SHADOW_ONLY', paired_jst_days=7, paired_races=130, missing_days=[],
+                      reasons=[], scores=dict(current={'trifecta': current}, candidate={'trifecta': candidate}),
+                      candidate_minus_current_log_loss_ci95={'trifecta': [-.4, -.2]},
+                      operational_model_changed=False)
+        forged = dict(closed, candidate_minus_current_log_loss_ci95={'trifecta': [-.4, .2]})
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_REVIEW_VERDICT'):
+            retain(self.writer, pin, 'b' * 40, study, scope, dict(forged, evidence_sha256=digest(forged)),
+                   synthetic_local=True)
+        evaluated = dict(closed, evidence_sha256=digest(closed))
+        saved = retain(self.writer, pin, 'b' * 40, study, scope, evaluated, synthetic_local=True)
+        self.assertTrue(saved['written'])
+        self.assertEqual(saved['research_decision']['state'], 'RESEARCH_ORDERED_MC_ADOPTED')
+        repeat = retain(self.reader, pin, 'b' * 40, study, scope, evaluated, synthetic_local=True)
+        self.assertFalse(repeat['written'])
+        self.assertEqual(repeat['retained_evidence_sha256'], saved['retained_evidence_sha256'])
+        official_path = f'{official.ROOT}/{study["first_day"]}/index.json'
+        status, amended = archive._push_archive_files(
+            self.writer, saved['archive_commit'], {official_path: b'{"synthetic_official_correction":true}\n'},
+            'fixture: amend official archived result')
+        self.assertEqual(status, 0)
+        new_scope = scope_for(self.writer, amended, study)
+        self.assertNotEqual(new_scope, scope)
+        rejected = dict(forged, state='FUTURE_REJECTED', observed_at='2026-12-10T01:02:00Z',
+                        reasons=['TRIFECTA_LOG_LOSS_GAIN_UNCERTAIN'])
+        rolled = retain(self.reader, amended, 'b' * 40, study, new_scope, dict(rejected, evidence_sha256=digest(rejected)),
+                        synthetic_local=True)
+        self.assertTrue(rolled['written'])
+        self.assertEqual(rolled['research_decision']['state'], 'RESEARCH_ORDERED_MC_ROLLED_BACK')
+        self.assertIsNone(rolled['research_decision']['selected_candidate_parameter_sha256'])
+        self.assertEqual(rolled['research_decision']['prior_review_evidence_sha256'], saved['retained_evidence_sha256'])
+        self.assertFalse(rolled['research_decision']['operational_model_changed'])
+
     def test_score_preview_provenance_is_immutable_and_only_retried_by_same_run(self):
         day = '2026-12-02'
         code, revision = 'b' * 40, 'f' * 64

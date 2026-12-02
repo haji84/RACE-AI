@@ -23,6 +23,56 @@ RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
+    def test_ordered_mc_period_does_not_rescore_existing_immutable_scope(self):
+        from race_ai.gorical.evolution import ordered_mc_calibration_study
+
+        study = ordered_mc_calibration_study()
+        at = datetime(2026, 12, 10, 2, tzinfo=timezone.utc)
+        review = getattr(score, '_review_ordered_mc_period', None)
+        self.assertTrue(callable(review))
+        with (
+            patch.object(score, 'ordered_mc_review_scope', return_value='c' * 64) as scope,
+            patch.object(score, 'read_ordered_mc_review', return_value={'evidence_sha256': 'd' * 64}) as saved,
+            patch.object(score, 'run_settlement') as settle,
+        ):
+            open_window = review(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', NOW)
+            self.assertEqual(open_window['state'], 'HELD_FUTURE_WINDOW_OPEN')
+            scope.assert_not_called()
+            result = review(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', at)
+        scope.assert_called_once_with(Path('.'), 'a' * 40, study)
+        saved.assert_called_once_with(Path('.'), 'a' * 40, study, 'c' * 64)
+        settle.assert_not_called()
+        self.assertEqual(result['retained_evidence_sha256'], 'd' * 64)
+
+    def test_ordered_mc_period_uses_all_frozen_dates_and_holds_pending_result_revision(self):
+        from race_ai.gorical.evolution import ordered_mc_calibration_study
+
+        pending_day = '2026-12-05'
+        at = datetime(2026, 12, 10, 2, tzinfo=timezone.utc)
+        study = ordered_mc_calibration_study()
+
+        def settle_day(_repo, day, _index, _private, _retained, **options):
+            self.assertTrue(options['ordered_mc_only'])
+            self.assertEqual(options['now'](), at)
+            aggregate = dict(evaluation_sha256='d' * 64)
+            if day == pending_day:
+                aggregate['ordered_mc_calibration_prospective'] = dict(study=study, coverage=dict(pending=1))
+            return aggregate
+
+        with (
+            patch.object(score, 'ordered_mc_review_scope', return_value='c' * 64),
+            patch.object(score, 'read_ordered_mc_review', return_value=None),
+            patch.object(score, 'verify_day_records', return_value=()),
+            patch.object(score, 'run_settlement', side_effect=settle_day) as settle,
+            patch.object(score, 'append_ordered_mc_review') as write,
+        ):
+            checked = score._review_ordered_mc_period(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', at)
+        self.assertEqual([call.args[1] for call in settle.call_args_list],
+                         [f'2026-12-{day:02d}' for day in range(3, 10)])
+        self.assertEqual(checked['report']['state'], 'HELD_FUTURE_EVALUATION_DAYS')
+        self.assertEqual(checked['report']['missing_days'], [pending_day])
+        write.assert_not_called()
+
     def test_future_pace_review_reads_only_the_fixed_official_window(self):
         registration = dict(REGISTERED, minimum_paired_jst_days=FUTURE_MIN_DAYS,
                             minimum_paired_races=EVALUATION_MIN_RACES)
