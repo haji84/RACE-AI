@@ -252,7 +252,7 @@ def _ordered_trial_score(payload, trial, truth, baseline_scores):
 
 
 def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup,
-                    timing_lookup, baseline_times, ordered_trial):
+                    timing_lookup, baseline_times, ordered_trial, *, ordered_mc_only=False):
     reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
     if admitted is None:
         return reason, indexed, revision, None
@@ -261,8 +261,10 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
         scores = _scores(payload['forecast'], truth['finish'], truth['back_leader'])
     except (KeyError, TypeError, ValueError):
         return 'forecast_distribution_held', indexed, revision, None
-    tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
-    matched = _matched_scores(payload, result, truth['finish'], scores)
+    tickets, matched = (None, {}, {}), ({}, None)
+    if not ordered_mc_only:
+        tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
+        matched = _matched_scores(payload, result, truth['finish'], scores)
     @lru_cache(maxsize=1)
     def timed_result():
         return _bound_timing_result(payload, result, truth, at, timing_lookup)
@@ -271,12 +273,14 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
             if 'pace_trial' in payload and pace_registration_lookup is not None else None)
     half_lap = _baseline_timing_score(baseline_times, result, timed_result) if baseline_times else None
     ordered = _ordered_trial_score(payload, ordered_trial, truth, scores) if ordered_trial is not None else None
+    if ordered_mc_only and ordered is None:
+        return 'ordered_mc_candidate_scoring_held', indexed, revision, None
     return 'scored', indexed, revision, (scores, tickets, matched, pace, half_lap, ordered)
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
                    matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
-                   official_paired_lookup=None, pace_only=False):
+                   official_paired_lookup=None, pace_only=False, ordered_mc_only=False):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -289,11 +293,13 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     at = _utc(at)
     if not private_pem:
         raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
+    if ordered_mc_only and (pace_only or matched_days is not None):
+        raise ValueError('GORICAL_SETTLEMENT_MODES_EXCLUSIVE')
     if matched_days is not None and day in matched_days:
         raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
-    if pace_registration_lookup is not None and official_timing_lookup is None:
+    if not ordered_mc_only and pace_registration_lookup is not None and official_timing_lookup is None:
         raise ValueError('GORICAL_SETTLEMENT_INCOMPLETE_PACE_READERS')
-    if matched_days is not None:
+    if matched_days is not None or ordered_mc_only:
         pace_registration_lookup = None
     counts = Counter(dict(records_read=0, verified_originals=0, scored=0,
                           result_revisions_in_index=0, revised_result_slots=0,
@@ -321,13 +327,13 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 conflicts.add(slot)
             continue
         seen[slot] = identity
-        prepared = tuple(payload.get('matched_inputs', {}).get('models', ()))
+        prepared = () if ordered_mc_only else tuple(payload.get('matched_inputs', {}).get('models', ()))
         if matched_days is not None and not prepared:
             continue
         if pace_only and 'pace_trial' not in payload:
             continue
         baseline_times, baseline_hold = None, False
-        if ordinary_daily and 'baseline_half_lap_times' in payload:
+        if ordinary_daily and not ordered_mc_only and 'baseline_half_lap_times' in payload:
             try:
                 baseline_times = checked_baseline_half_lap_times(payload)
             except ValueError:
@@ -338,11 +344,22 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         use_paired = official_paired_lookup is not None and (baseline_times or timed_trial)
         primary_lookup = official_paired_lookup if use_paired else official_lookup
         ordered_trial, ordered_hold = None, None
-        if ordinary_daily and ('ordered_mc_calibration_trial' in payload or 'ordered_mc_calibration_sha256' in proof):
-            ordered_trial, ordered_hold = _ordered_trial_inputs(payload, proof, at)
-        reason, revisions, selected, metrics = _official_score(
-            payload, primary_lookup, at, official_baseline_lookup, trial_sha,
-            pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial)
+        has_ordered_trial = 'ordered_mc_calibration_trial' in payload
+        has_ordered_proof = 'ordered_mc_calibration_sha256' in proof
+        if ordered_mc_only and not (has_ordered_trial or has_ordered_proof):
+            continue
+        if ordinary_daily and (has_ordered_trial or has_ordered_proof):
+            if ordered_mc_only and not has_ordered_proof:
+                ordered_hold = 'ordered_mc_independent_readback_held'
+            else:
+                ordered_trial, ordered_hold = _ordered_trial_inputs(payload, proof, at)
+        if ordered_mc_only and ordered_hold:
+            reason, revisions, selected, metrics = ordered_hold, [], None, None
+        else:
+            reason, revisions, selected, metrics = _official_score(
+                payload, primary_lookup, at, official_baseline_lookup, trial_sha,
+                pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial,
+                ordered_mc_only=ordered_mc_only)
         baseline_starts = len(baseline_times) if baseline_times is not None else 0
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared,
                            baseline_starts, baseline_hold, ordered_trial is not None, ordered_hold)
@@ -501,11 +518,14 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
-def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None, pace_only=False):
+def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
+                   pace_only=False, ordered_mc_only=False):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
 
+    if ordered_mc_only and (pace_only or matched_days is not None):
+        raise ValueError('GORICAL_SETTLEMENT_MODES_EXCLUSIVE')
     day = checked_day(day).isoformat()
     at = _utc(now())
     if not private_pem:
@@ -513,8 +533,8 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
     if store.head != pin:
         raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
-    if pace_only and any(clock(item['observed_at']) >= at
-                         for versions in store.index['results'].values() for item in versions):
+    if (pace_only or ordered_mc_only) and any(clock(item['observed_at']) >= at
+                                             for versions in store.index['results'].values() for item in versions):
         raise ValueError('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
@@ -558,5 +578,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
                 official_paired_lookup=paired_lookup)
     return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
-                          official_baseline_lookup=baseline_lookup if matched_days is None and not pace_only else None,
-                          matched_days=matched_days, pace_only=pace_only, **(pace if matched_days is None else {}))
+                          official_baseline_lookup=(baseline_lookup
+                              if matched_days is None and not (pace_only or ordered_mc_only) else None),
+                          matched_days=matched_days, pace_only=pace_only, ordered_mc_only=ordered_mc_only,
+                          **(pace if matched_days is None and not ordered_mc_only else {}))

@@ -11,12 +11,20 @@ from types import SimpleNamespace
 
 from race_ai.keirin_official_form_history import _aware
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.keirin_nationwide_cipher_history import _cmd
+from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
+from race_ai.gorical.evolution import ordered_mc_calibration_study
 from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review
 from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import run_settlement
-from race_ai.gorical.shadow_archive import _preview_eligible, append_score_revision, verify_day_records
+from race_ai.gorical.shadow_archive import (
+    _preview_eligible,
+    append_ordered_mc_review,
+    append_score_revision,
+    ordered_mc_review_scope,
+    read_ordered_mc_review,
+    verify_day_records,
+)
 from research.chatgpt_dt_r1.policy import checked_day, digest
 
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
@@ -197,6 +205,44 @@ def _review_future_pace(repo, index, code, private, at):
     return dict(report=report, saved=saved, official_index_commit=index, input_tree_sha256=scope, daily_readbacks=readbacks)
 
 
+def _review_ordered_mc_period(repo, index, code, private, at):
+    from race_ai.gorical.ordered_mc_prospective import combine_ordered_mc_period
+
+    study = ordered_mc_calibration_study()
+    first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
+    if at.astimezone(JST).date() <= last:
+        return dict(state='HELD_FUTURE_WINDOW_OPEN')
+    scope = ordered_mc_review_scope(repo, index, study)
+    existing = read_ordered_mc_review(repo, index, study, scope)
+    if existing is not None:
+        return dict(state='ORDERED_MC_PERIOD_ALREADY_REVIEWED', official_index_commit=index, input_tree_sha256=scope,
+                    retained_evidence_sha256=existing['evidence_sha256'])
+
+    days, readbacks = {}, []
+    for offset in range((last - first).days + 1):
+        day = (first + timedelta(days=offset)).isoformat()
+        origin_holds = Counter()
+        try:
+            retained = verify_day_records(repo, index, day, holds=origin_holds)
+            scored = run_settlement(repo, day, index, private, retained, now=lambda: at, ordered_mc_only=True)
+        except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError):
+            readbacks.append(dict(day=day, state='HELD_OFFICIAL_REPLAY'))
+            continue
+        result_holds = {reason: count for reason, count in scored.get('coverage', {}).items()
+                        if reason in _RETRY_PACE_RESULT_HOLDS}
+        daily = scored.get('ordered_mc_calibration_prospective')
+        coverage = daily['coverage'] if daily is not None else {}
+        if not origin_holds and not result_holds and not coverage.get('pending', 0):
+            days[day] = daily
+        readbacks.append(dict(day=day, evaluation_sha256=scored['evaluation_sha256'],
+                              origin_holds=dict(origin_holds), result_holds=result_holds, coverage=coverage))
+
+    report = combine_ordered_mc_period(days, observed_at=at)
+    saved = (append_ordered_mc_review(repo, index, code, study, scope, report)
+             if not report['missing_days'] else dict(written=False))
+    return dict(report=report, saved=saved, official_index_commit=index, input_tree_sha256=scope, daily_readbacks=readbacks)
+
+
 def _verify_future_review_trigger(repo):
     from scripts.keirin_gorical_retain_pace import _runtime
 
@@ -233,8 +279,18 @@ def main():
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
         if review_future:
-            result = _review_future_pace(repo, index, code_sha, private, datetime.now(timezone.utc))
-            print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+            review_at = datetime.now(timezone.utc)
+            try:
+                result = _review_future_pace(repo, index, code_sha, private, review_at)
+                print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+            finally:
+                if review_at.astimezone(JST).date() > checked_day(ordered_mc_calibration_study()['last_day']):
+                    try:
+                        ordered = _review_ordered_mc_period(repo, index, code_sha, private, review_at)
+                    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+                        ordered = dict(state='HELD_ORDERED_MC_PERIOD_REVIEW', error_type=type(error).__name__)
+                    print(json.dumps(dict(ordered_mc_calibration_review=ordered), sort_keys=True, allow_nan=False),
+                          flush=True)
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
