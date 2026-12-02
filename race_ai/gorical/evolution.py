@@ -2,10 +2,14 @@
 
 from collections import Counter
 from dataclasses import replace
+from datetime import timedelta
 from itertools import permutations
 from math import isclose, isfinite
 
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import checked_day, clock, digest
+
+from .model import MODEL_VERSION, SimulationConfig
+from .replay import JST
 
 TUNE_FIRST = '2026-11-11'
 TUNE_LAST = '2026-11-15'
@@ -13,6 +17,7 @@ MIN_TUNE_DAYS = 4
 MIN_TUNE_RACES = 100
 _ORDERED_MC_TRIALS = 1000
 _ORDERED_MC_CALIBRATION_INPUT = 'GORICAL_ORDERED_MC_CALIBRATION_INPUT'
+_ORDERED_MC_CALIBRATION_TRIAL = 'GORICAL_ORDERED_MC_CALIBRATION_TRIAL'
 
 
 def ordered_half_count_score_inputs(forecast):
@@ -59,6 +64,58 @@ def ordered_half_count_score_inputs(forecast):
                                 FINAL_BACK={'leader': back_leaders}))
     except (AttributeError, KeyError, TypeError, ValueError):
         raise ValueError(invalid) from None
+
+
+def ordered_mc_calibration_study():
+    """Public parameters registered before the prospective evaluation dates."""
+    study = dict(
+        schema='GORICAL_ORDERED_MC_CALIBRATION_PROSPECTIVE_STUDY_V1',
+        registered_at='2026-12-02T07:11:48+00:00', registration_issue_comment=7337890815,
+        first_day='2026-12-03', last_day='2026-12-09',
+        official_retrospective_evidence_sha256='bd9cdebab4d536dca8157413fccb2eb5fa37a64250a46e9422d577f8c644d68e',
+        candidate_parameter_sha256='cbd4c34cd5806a9bc4a3be20adc5b84d16c201a5e556b4430e33e38708d9a3f4',
+        minimum_paired_days=MIN_TUNE_DAYS, minimum_paired_races=MIN_TUNE_RACES,
+    )
+    return dict(study, study_sha256=digest(study))
+
+
+def _ordered_mc_trial(payload):
+    study = ordered_mc_calibration_study()
+    day = checked_day(payload['day_jst'])
+    if not study['first_day'] <= day.isoformat() <= study['last_day']:
+        return None
+    forecast = payload['forecast']
+    if forecast['model_version'] != MODEL_VERSION or forecast['config'] != SimulationConfig().forecast_config():
+        return None
+    at, seal, cutoff = (clock(payload[key]) for key in ('input_at', 'seal_started_at', 'cutoff_at'))
+    if (not clock(study['registered_at']) <= at <= seal <= cutoff - timedelta(minutes=15)
+            or any(value.astimezone(JST).date() != day for value in (at, seal, cutoff))
+            or forecast['race_id'] != payload['race_id'] or clock(forecast['inputs_as_of']) != at
+            or clock(forecast['cutoff_at']) != cutoff or digest(forecast) != payload['forecast_sha256']):
+        raise ValueError(_ORDERED_MC_CALIBRATION_TRIAL)
+    law = ordered_half_count_score_inputs(forecast)
+    trial = dict(schema='GORICAL_ORDERED_MC_CALIBRATION_P1_TRIAL_V1', study_sha256=study['study_sha256'],
+                 forecast_sha256=payload['forecast_sha256'], candidate_score_input_sha256=digest(law))
+    return dict(trial, trial_sha256=digest(trial)), law
+
+
+def make_ordered_mc_calibration_trial(payload):
+    trial = _ordered_mc_trial(payload)
+    return trial[0] if trial is not None else None
+
+
+def checked_ordered_mc_calibration_trial(payload):
+    """Reproduce the separately witnessed commitment without the official result."""
+    if 'ordered_mc_calibration_trial' not in payload:
+        return None
+    try:
+        checked = _ordered_mc_trial(payload)
+        if checked is None or payload['ordered_mc_calibration_trial'] != checked[0]:
+            raise ValueError(_ORDERED_MC_CALIBRATION_TRIAL)
+        trial, law = checked
+        return trial['trial_sha256'], law
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError(_ORDERED_MC_CALIBRATION_TRIAL) from None
 
 
 def research_candidates(control):

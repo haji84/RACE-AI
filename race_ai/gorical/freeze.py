@@ -13,6 +13,7 @@ from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_sha, clock, digest
 from scripts.keirin_capture_official_form_history import _private_directory
 
+from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_calibration_trial
 from .model import SimulationConfig, _bounded
 from .official import OfficialInputs, T15, _source_bundle
 from .pace_archive import read_future_registration_with_budget
@@ -301,6 +302,12 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             except ValueError:
                 payload.pop('pace_trial')
                 coverage['pace_trial_held'] += 1
+        try:
+            ordered_trial = make_ordered_mc_calibration_trial(payload)
+            if ordered_trial is not None:
+                payload['ordered_mc_calibration_trial'] = ordered_trial
+        except (KeyError, TypeError, ValueError):
+            coverage['ordered_mc_calibration_held'] += 1
         raw = codec.seal_evidence(payload, owner_public_pem, day, seal_at.isoformat())
         _, timely = observe(cutoff)
         if not timely:
@@ -319,6 +326,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage['baseline_half_lap_saved'] += 1
         if 'pace_trial' in payload:
             coverage['pace_trial_saved'] += 1
+        if 'ordered_mc_calibration_trial' in payload:
+            coverage['ordered_mc_calibration_saved'] += 1
         for arm in payload.get('matched_inputs', {}).get('models', ()):
             coverage[f'matched_{arm}_saved'] += 1
         if path.read_bytes() != raw:
@@ -390,7 +399,8 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
 
 
 def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected_slot=None,
-                           expected_archive_commit=None, independent_at=None, load_pace_registration=None):
+                           expected_archive_commit=None, independent_at=None, load_pace_registration=None,
+                           verify_ordered_mc_calibration=False):
     """Validate ciphertext from a separately authenticated origin.
 
     The caller must authenticate transport digest and the independent receipt's
@@ -437,6 +447,12 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
             result['baseline_half_lap_read'] = True
         except (KeyError, TypeError, ValueError):
             result['baseline_half_lap_held'] = True
+    if verify_ordered_mc_calibration and independent_at is not None and 'ordered_mc_calibration_trial' in payload:
+        try:
+            calibration_sha, _ = checked_ordered_mc_calibration_trial(payload)
+            result['ordered_mc_calibration_sha256'] = calibration_sha
+        except ValueError:
+            result['ordered_mc_calibration_held'] = True
     if 'pace_trial' in payload and independent_at is not None and load_pace_registration is not None:
         try:
             registration = load_pace_registration(archive_commit, day, code_commit)

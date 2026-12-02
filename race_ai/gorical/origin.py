@@ -54,7 +54,7 @@ def checked_row(row):
     return dict(row, cutoff_at=_time(row['cutoff_at']).isoformat())
 
 
-def evidence_report(role, rows, archive_revision, *, pace_trials=None):
+def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None):
     """Limit the uploaded job report to provenance and the official cutoff."""
     _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
           and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
@@ -65,19 +65,23 @@ def evidence_report(role, rows, archive_revision, *, pace_trials=None):
         by_slot[row['slot_sha256']] = row
     report = dict(schema=SCHEMA, role=role, archive_revision=archive_revision,
                   rows=[by_slot[key] for key in sorted(by_slot)])
-    if pace_trials is not None:
-        _need(role == 'readback' and type(pace_trials) is dict and pace_trials
-              and pace_trials.keys() <= by_slot.keys()
-              and all(type(marker) is str and SHA.fullmatch(marker) for marker in pace_trials.values()),
-              'GORICAL_ORIGIN_PACE_REPORT_INVALID')
-        report['pace_trials'] = dict(sorted(pace_trials.items()))
+    for key, trials, error in (
+        ('pace_trials', pace_trials, 'GORICAL_ORIGIN_PACE_REPORT_INVALID'),
+        ('ordered_mc_calibration_trials', ordered_mc_calibration_trials, 'GORICAL_ORIGIN_ORDERED_MC_REPORT_INVALID'),
+    ):
+        if trials is not None:
+            _need(role == 'readback' and type(trials) is dict and trials
+                  and trials.keys() <= by_slot.keys()
+                  and all(type(marker) is str and SHA.fullmatch(marker) for marker in trials.values()), error)
+            report[key] = dict(sorted(trials.items()))
     return report
 
 
 def _verified_rows(bundle, role):
     report = bundle['report']
     _need(isinstance(report, dict) and report == evidence_report(
-        role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials')),
+        role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials'),
+        ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials')),
           'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
     return {row['slot_sha256']: row for row in report['rows']}
 
@@ -124,6 +128,9 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
     pace_trial_sha = second['report'].get('pace_trials', {}).get(expected['slot_sha256'])
     if pace_trial_sha is not None:
         receipt['pace_trial_sha256'] = pace_trial_sha
+    ordered_trial_sha = second['report'].get('ordered_mc_calibration_trials', {}).get(expected['slot_sha256'])
+    if ordered_trial_sha is not None:
+        receipt['ordered_mc_calibration_sha256'] = ordered_trial_sha
     return dict(receipt, evidence_sha256=digest(receipt))
 
 

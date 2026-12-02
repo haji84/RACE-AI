@@ -201,6 +201,92 @@ class GoricalSettlementTests(unittest.TestCase):
         proof['evidence_sha256'] = digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
         return row, raw, proof
 
+    def ordered_calibration_record(self, *, receipt='MATCH', matched=False, malformed=False):
+        from race_ai.gorical.evolution import make_ordered_mc_calibration_trial
+
+        day, race = '2026-12-03', '202612030101'
+        at = fixture.START.replace(month=12, day=3)
+        cutoff = at + timedelta(minutes=20)
+        original = dict(self.original, race_id=race, cutoff_at=cutoff.isoformat())
+        source = dict(card(), race_id=race, cutoff_at=cutoff.isoformat(), inputs_as_of=at.isoformat())
+        forecast = predict(source, [], seed=freeze.seed_for(race), config=SimulationConfig())
+        payload = dict(freeze.codec.decrypt_evidence(self.raw, self.private), day_jst=day, race_id=race,
+                       slot_sha256=freeze._slot(day, race), cutoff_at=cutoff.isoformat(), input_at=at.isoformat(),
+                       source_read_at=at.isoformat(), seal_started_at=at.isoformat(),
+                       source_record_sha256=digest(original), forecast=forecast, forecast_sha256=digest(forecast),
+                       safe_report=freeze._safe_report(day))
+        trial = make_ordered_mc_calibration_trial(payload)
+        payload['ordered_mc_calibration_trial'] = dict(trial, trial_sha256='0' * 64) if malformed else trial
+        if matched:
+            payload['matched_inputs'] = freeze.make_matched_inputs(
+                payload, fixture.matched_source_proof(), fixture.matched_arms(forecast), at.isoformat())
+        raw = freeze.codec.seal_evidence(payload, self.public, day, at.isoformat())
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest(), slot_sha256=payload['slot_sha256'],
+                   cutoff_at=payload['cutoff_at'])
+        proof = dict(self.proof, **row, latest_server_evidence_at=(at + timedelta(minutes=4)).isoformat())
+        if receipt is not None:
+            proof['ordered_mc_calibration_sha256'] = trial['trial_sha256'] if receipt == 'MATCH' else receipt
+        proof['evidence_sha256'] = digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
+        result = dict(self.result, day=day, race_id=race, cutoff_at=cutoff.isoformat(),
+                      result_at=(cutoff + timedelta(minutes=7)).isoformat(), official_back_leader_car=2)
+        return day, cutoff + timedelta(minutes=10), original, result, (row, raw, proof)
+
+    def test_ordered_calibration_scores_once_from_the_same_verified_daily_result(self):
+        from race_ai.gorical import evolution, pace_calibration
+
+        day, at, original, result, record = self.ordered_calibration_record()
+        lookup = Mock(return_value=(original, result, ['2' * 64]))
+        report = settlement.score_verified(day, [record, record], lookup, private_pem=self.private, at=at)
+        lookup.assert_called_once_with(result['race_id'])
+        self.assertEqual(report['counts']['duplicate_records_ignored'], 1)
+        self.assertEqual(report['counts']['scored'], 1)
+        paired = report['ordered_mc_calibration_prospective']
+        self.assertEqual(paired['study'], evolution.ordered_mc_calibration_study())
+        self.assertEqual(paired['coverage'], dict(encountered=1, admitted=1, pending=0, held=0, scored=1))
+        self.assertEqual(paired['outcome_totals']['current']['back_leader'],
+                         paired['outcome_totals']['candidate']['back_leader'])
+        self.assertNotEqual(paired['outcome_totals']['current']['trifecta'],
+                            paired['outcome_totals']['candidate']['trifecta'])
+        for market, total in paired['outcome_totals']['current'].items():
+            self.assertEqual(pace_calibration._summarize_outcomes([total]), report['scores'][market])
+        self.assertNotIn(result['race_id'], repr(paired))
+        self.assertNotIn('1-2-3', repr(paired))
+        self.assertNotIn('ordered_mc_calibration_prospective', self.score())
+
+    def test_ordered_calibration_holds_bad_or_missing_proof_and_waits_for_result(self):
+        for receipt, has_result, invalid, reason in (
+            (None, True, False, 'ordered_mc_independent_readback_held'),
+            ('9' * 64, True, False, 'ordered_mc_independent_readback_held'),
+            ('MATCH', True, True, 'ordered_mc_trial_held'),
+            ('MATCH', False, False, None),
+        ):
+            with self.subTest(receipt=receipt, reason=reason):
+                day, at, original, result, record = self.ordered_calibration_record(receipt=receipt, malformed=invalid)
+                lookup = Mock(return_value=(original, result if has_result else None, ['2' * 64]))
+                report = settlement.score_verified(day, [record], lookup, private_pem=self.private, at=at)
+                self.assertEqual(report['counts']['scored'], int(has_result))
+                paired = report['ordered_mc_calibration_prospective']
+                self.assertEqual(paired['coverage']['scored'], 0)
+                if reason:
+                    self.assertEqual(paired['holds'], {reason: 1})
+                    self.assertEqual(paired['coverage']['held'], 1)
+                else:
+                    self.assertEqual(paired['coverage']['pending'], 1)
+                self.assertEqual(paired['outcome_totals'], dict(current={}, candidate={}))
+
+    def test_ordered_calibration_is_not_checked_in_comparison_or_pace_only_mode(self):
+        from race_ai.gorical import evolution
+
+        day, at, original, result, record = self.ordered_calibration_record(matched=True)
+        lookup = Mock(return_value=(original, result, ['2' * 64]))
+        with patch.object(evolution, 'checked_ordered_mc_calibration_trial',
+                          wraps=evolution.checked_ordered_mc_calibration_trial) as check:
+            for options in (dict(matched_days={}), dict(pace_only=True)):
+                report = settlement.score_verified(day, [record], lookup, private_pem=self.private, at=at, **options)
+                self.assertNotIn('ordered_mc_calibration_prospective', report)
+            check.assert_not_called()
+        lookup.assert_called_once_with(result['race_id'])
+
     def test_baseline_timing_uses_exact_pinned_result_and_reports_aggregate_only(self):
         revision = self.result['result_revision_evidence_sha256']
         timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.5)
