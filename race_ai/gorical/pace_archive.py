@@ -1,5 +1,5 @@
 """Retain verified, aggregate-only GORICAL pace evidence on the existing archive branch."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from hashlib import sha256
 import json
 from math import isfinite
@@ -12,6 +12,7 @@ from race_ai.keirin_github_origin_evidence import OriginPolicy, _bundle
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from . import pace_calibration as pace
+from .official import T15
 from .replay import JST
 from .shadow_archive import PREFIX as GORICAL_PREFIX
 
@@ -32,6 +33,7 @@ FUTURE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_REGISTRATION_V1'
 _FUTURE_REVIEW_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V1'
 FUTURE_WINDOW_DAYS = 7
 FUTURE_MIN_DAYS = 4
+_RETAINED_PACE_REPLAY_COUNT = 4
 # Allow the existing bounded Git write and remote readback to finish before the
 # first evaluation day begins, including a retry near midnight.
 _FUTURE_ARCHIVE_RESERVE = timedelta(minutes=10)
@@ -495,19 +497,23 @@ def _future_review_path(registration, scope):
     return f"{_FUTURE_REVIEW_PREFIX}/{checked_sha(registration['evidence_sha256'])}/{checked_sha(scope)}.json"
 
 
-def next_closed_future_review(repo, pin, at):
-    """Select one elapsed window or an elapsed window with amended official inputs."""
-    official._check_archive_commit(repo, pin)
-    today = clock(at.isoformat()).astimezone(JST).date()
-    paths = _future_paths(repo, pin)
+def _closed_future_windows(paths, today):
     for path in sorted(paths, reverse=True):
         name = path.removeprefix(FUTURE_PREFIX + '/')
         if not re.fullmatch(r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json', name):
             continue
         first = checked_day(name.removesuffix('.json'))
         last = first + timedelta(days=FUTURE_WINDOW_DAYS - 1)
-        if today <= last:
-            continue
+        if last < today:
+            yield first, last
+
+
+def next_closed_future_review(repo, pin, at):
+    """Select one elapsed window or an elapsed window with amended official inputs."""
+    official._check_archive_commit(repo, pin)
+    today = clock(at.isoformat()).astimezone(JST).date()
+    paths = _future_paths(repo, pin)
+    for first, last in _closed_future_windows(paths, today):
         registration = read_future_registration(repo, pin, last.isoformat())
         _need(registration is not None and registration['first_day'] == first.isoformat(), 'FUTURE_REVIEW_WINDOW')
         scope = _future_review_tree(repo, pin, registration)
@@ -562,6 +568,81 @@ def _research_pace_decision(report, previous):
     return dict(state=state, selected_final_pace_scale=scale if good else 1.0, previous_final_pace_scale=prior,
                 prior_review_evidence_sha256=previous['evidence_sha256'] if previous else None,
                 operational_model_changed=False)
+
+
+def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
+    """Use the current reviewed selection only in a later research replay."""
+    from .pace_prospective import EVALUATION_SCHEMA
+
+    first, target = checked_day(first_day), checked_day(target_day)
+    last = first + timedelta(days=FUTURE_WINDOW_DAYS - 1)
+    registration = read_compatible_future_registration(repo, pin, last.isoformat(), code_commit)
+    _need(registration is not None and registration['first_day'] == first_day, 'FUTURE_RESEARCH_SELECTION_REGISTRATION')
+    record = _prior_future_review(repo, pin, registration)
+    _need(record is not None, 'FUTURE_RESEARCH_SELECTION_UNAVAILABLE')
+    scope = _future_review_tree(repo, pin, registration)
+    _need(record['input_tree_sha256'] == scope, 'FUTURE_RESEARCH_SELECTION_SCOPE')
+
+    path = _future_review_path(registration, scope)
+    _, entry = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                            '--diff-filter=A', '-1', '--format=%H%n%cI', pin, '--', path)
+    lines = entry.splitlines()
+    _need(len(lines) == 2 and archive.COMMIT.fullmatch(lines[0]), 'FUTURE_RESEARCH_SELECTION_INTRODUCTION')
+    introduced, committed = lines[0], clock(lines[1])
+    _, changes = archive._cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--no-renames',
+                              '--name-status', '-r', introduced)
+    raw = archive.read_blob_bytes(repo, introduced, path, max_bytes=MAX_RETAINED)
+    _need(changes == f'A\t{path}' and raw is not None and json.loads(raw) == record,
+          'FUTURE_RESEARCH_SELECTION_IMMUTABILITY')
+
+    report = record['report']
+    _sealed(report, EVALUATION_SCHEMA)
+    observed = clock(report['observed_at'])
+    earliest_target_t15 = datetime.combine(target, time.min, JST) - T15
+    _need(last < observed.astimezone(JST).date() and observed.replace(microsecond=0) <= committed
+          and committed < earliest_target_t15, 'FUTURE_RESEARCH_SELECTION_CLOCK')
+    _need(all(report[key] == registration[key] for key in ('first_day', 'last_day', 'final_pace_scale'))
+          and report['operational_model_changed'] is False
+          and archive.COMMIT.fullmatch(record['scoring_code_commit']), 'FUTURE_RESEARCH_SELECTION_BINDING')
+    source_pin = record['official_index_commit']
+    _, parent = archive._cmd(repo, '--no-replace-objects', 'rev-parse', '--verify', introduced + '^')
+    lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', source_pin, parent, okay=True)
+    _need(lineage == 0 and _future_review_tree(repo, source_pin, registration) == scope,
+          'FUTURE_RESEARCH_SELECTION_LINEAGE')
+
+    previous = _prior_future_review(repo, parent, registration)
+    decision = _research_pace_decision(report, previous)
+    _need(record['research_decision'] == decision, 'FUTURE_RESEARCH_SELECTION_DECISION')
+    return dict(scope='RETAINED_PACE_RESEARCH_REPLAY', state=decision['state'],
+                final_pace_scale=decision['selected_final_pace_scale'],
+                registration_sha256=registration['evidence_sha256'], review_evidence_sha256=record['evidence_sha256'],
+                input_tree_sha256=scope, review_archive_commit=introduced, operational_model_changed=False)
+
+
+def plan_retained_pace_replay(repo, pin, code_commit, *, at):
+    """Schedule yesterday's research replay only from the latest closed study."""
+    _need(type(code_commit) is str and archive.COMMIT.fullmatch(code_commit), 'FUTURE_CODE_PIN')
+    official._check_archive_commit(repo, pin)
+    as_of = clock(at.isoformat())
+    today = as_of.astimezone(JST).date()
+    latest = next(_closed_future_windows(_future_paths(repo, pin), today), None)
+    if latest is None:
+        return None
+    day = (today - timedelta(days=1)).isoformat()
+    store = official.RecordStore(repo, day, index_commit=pin)
+    _need(store.head == pin, 'FUTURE_RESEARCH_REPLAY_INDEX')
+    # Match the chronological replay's bounded, sorted original cohort.
+    count = _RETAINED_PACE_REPLAY_COUNT
+    cohort = sorted(store.index['originals'])[:count]
+    revisions = [revision for race_id in cohort for revision in store.index['results'].get(race_id, ())]
+    if not revisions or any(clock(revision['observed_at']) >= as_of for revision in revisions):
+        return None
+    first = latest[0].isoformat()
+    selection = read_research_pace_selection(repo, pin, first, day, code_commit)
+    if selection['state'] not in ('RESEARCH_PACE_ADOPTED', 'RESEARCH_PACE_RETAINED', 'RESEARCH_PACE_ROLLED_BACK'):
+        return None
+    return dict(day=day, study_first_day=first, archive_commit=pin, count=count,
+                review_evidence_sha256=checked_sha(selection['review_evidence_sha256']))
 
 
 def append_future_review(repo, pin, code, registration, scope, report, *, synthetic_local=False):

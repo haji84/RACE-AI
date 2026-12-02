@@ -13,7 +13,7 @@ from race_ai.keirin_official_form_history import _aware
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
 from race_ai.gorical.evolution import ordered_mc_calibration_study
-from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review
+from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review, plan_retained_pace_replay
 from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
 from race_ai.gorical.prospective_rollup import matched_comparison_study
 from race_ai.gorical.replay import JST
@@ -290,6 +290,16 @@ def _verify_future_review_trigger(repo):
                              upstream_sha=os.environ['UPSTREAM_PACE_HEAD_SHA']))
 
 
+def _publish_retained_pace_replay(repo, index, code, at):
+    try:
+        plan = plan_retained_pace_replay(repo, index, code, at=at)
+        if plan is not None:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('retained_pace_replay=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
+    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_RETAINED_PACE_REPLAY_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
@@ -336,6 +346,7 @@ def main():
                     matched = dict(state='HELD_MATCHED_COMPARISON_PERIOD_REVIEW', error_type=type(error).__name__)
                 print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False),
                       flush=True)
+            _publish_retained_pace_replay(repo, index, code_sha, review_at)
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
@@ -349,9 +360,9 @@ def main():
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
-            error_hypotheses = {}
+            error_hypotheses, preservation_coverage = {}, {}
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
-                                    error_hypotheses=error_hypotheses)
+                                    error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage)
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
                        if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' and _preview_eligible(report) else {})
             saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha,
@@ -361,6 +372,7 @@ def main():
                 previews.append(dict(day=day, evaluation_sha256=report['evaluation_sha256'],
                                      score_commit=saved['revision']))
             print(json.dumps(dict(report=report, error_hypotheses=error_hypotheses, origin_holds=dict(holds),
+                                  preservation_coverage=preservation_coverage,
                                   saved=saved, code_sha=code_sha, official_index_commit=index),
                              sort_keys=True, allow_nan=False), flush=True)
         if previews:

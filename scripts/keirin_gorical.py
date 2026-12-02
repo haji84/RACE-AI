@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,8 @@ def _parser():
     official.add_argument('--day', required=True)
     official.add_argument('--index-commit', required=True)
     official.add_argument('--count', default=12, type=int)
+    official.add_argument('--retained-pace-study-first',
+                          help='First JST day of the reviewed pace study for a later research replay.')
     official.add_argument('--compare-cutoff-time-band', action='store_true',
                           help='Compare one fixed official JST cutoff feature during replay.')
     official.add_argument('--verify-half-lap-time', action='store_true',
@@ -138,19 +141,30 @@ def main(argv=None):
             from race_ai.gorical.official import run_official_replay
 
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            comparisons = {key: getattr(args, key) for key in (
+                'compare_cutoff_time_band', 'compare_line_role_form', 'compare_meeting_day_form',
+                'compare_profile_finish_form', 'compare_historical_geometry', 'compare_ordered_mc_calibration',
+                'compare_line_formation_sensitivity', 'compare_historical_back_tactics', 'compare_programmed_motion',
+            )}
+            selection = None
+            if args.retained_pace_study_first is not None:
+                from race_ai.gorical.pace_archive import read_research_pace_selection
+
+                if (not private or (config.trials, config.max_trials, config.tolerance) != (1000, 1000, None)
+                        or any(comparisons.values())):
+                    raise ValueError('GORICAL_RETAINED_PACE_REPLAY_REQUIRES_FIXED_SINGLE_ARM')
+                head = check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=args.repo, text=True).strip()
+                if os.environ.get('GITHUB_SHA', head) != head:
+                    raise ValueError('GORICAL_PACE_CHECKOUT_CHANGED')
+                selection = read_research_pace_selection(args.repo, args.index_commit, args.retained_pace_study_first,
+                                                        args.day, head)
+                predict = partial(predict, final_pace_scale=selection['final_pace_scale'])
             report = run_official_replay(repo=args.repo, day=args.day, index_commit=args.index_commit,
                 private_pem=private, count=args.count, predict=predict, config=config,
-                compare_cutoff_time_band=args.compare_cutoff_time_band,
-                verify_half_lap_time=args.verify_half_lap_time,
-                verify_line_evidence=args.verify_line_evidence,
-                compare_line_role_form=args.compare_line_role_form,
-                compare_meeting_day_form=args.compare_meeting_day_form,
-                compare_profile_finish_form=args.compare_profile_finish_form,
-                compare_historical_geometry=args.compare_historical_geometry,
-                compare_ordered_mc_calibration=args.compare_ordered_mc_calibration,
-                compare_line_formation_sensitivity=args.compare_line_formation_sensitivity,
-                compare_historical_back_tactics=args.compare_historical_back_tactics,
-                compare_programmed_motion=args.compare_programmed_motion)
+                verify_half_lap_time=args.verify_half_lap_time, verify_line_evidence=args.verify_line_evidence,
+                **comparisons)
+            if selection is not None:
+                report['research_pace_selection'] = selection
         else:
             from race_ai.gorical.replay import run_replay
 

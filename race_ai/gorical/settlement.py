@@ -286,7 +286,7 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
                    matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
                    official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
-                   error_hypotheses=None):
+                   error_hypotheses=None, preservation_evidence=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -315,8 +315,11 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     coverage = Counter()
     seen, decisions, conflicts = {}, {}, set()
     ordinary_daily = matched_days is None and not pace_only
-    if error_hypotheses is not None and (not ordinary_daily or ordered_mc_only):
-        raise ValueError('GORICAL_ERROR_HYPOTHESES_REQUIRE_DAILY_SCORE')
+    if not ordinary_daily or ordered_mc_only:
+        if error_hypotheses is not None:
+            raise ValueError('GORICAL_ERROR_HYPOTHESES_REQUIRE_DAILY_SCORE')
+        if preservation_evidence is not None:
+            raise ValueError('GORICAL_PRESERVATION_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
     for item in verified_records:
         counts['records_read'] += 1
@@ -338,6 +341,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 conflicts.add(slot)
             continue
         seen[slot] = identity
+        if preservation_evidence is not None:
+            preservation_evidence[slot] = (payload['race_id'], row['cutoff_at'], payload['source_record_sha256'],
+                                           proof['latest_server_evidence_at'])
         prepared = () if ordered_mc_only else tuple(payload.get('matched_inputs', {}).get('models', ()))
         if matched_days is not None and not prepared:
             continue
@@ -378,6 +384,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             diagnostic_groups[slot] = forecast_groups(payload['forecast'])
     for slot in conflicts:
         decisions.pop(slot, None)
+        if preservation_evidence is not None:
+            preservation_evidence[slot] = None
     if conflicts:
         coverage['conflicting_verified_slot'] = len(conflicts)
     all_scores = defaultdict(list)
@@ -539,7 +547,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
 
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
-                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False):
+                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False,
+                   preservation_coverage=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -597,9 +606,16 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
 
     pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
                 official_paired_lookup=paired_lookup)
-    return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
+    preservation_evidence = {} if preservation_coverage is not None else None
+    report = score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
                           official_baseline_lookup=(baseline_lookup
                               if matched_days is None and not (pace_only or ordered_mc_only) else None),
                           matched_days=matched_days, pace_only=pace_only, ordered_mc_only=ordered_mc_only,
-                          error_hypotheses=error_hypotheses,
+                          error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
                           **(pace if matched_days is None and not ordered_mc_only else {}))
+    if preservation_coverage is not None:
+        from .preservation import summarize_preservation
+
+        preservation_coverage.update(summarize_preservation(store, private_pem, preservation_evidence, at=at,
+                                                           evaluation_sha256=report['evaluation_sha256']))
+    return report

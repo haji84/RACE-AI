@@ -116,6 +116,56 @@ class PaceArchiveTests(TestCase):
     def read(self):
         return pace_archive.read_pace_evidence(self.client, RUN, ATTEMPT, HEAD)
 
+    def test_replay_plan_uses_only_previous_closed_day_and_latest_closed_registration(self):
+        plan = dict(day='2026-12-14', study_first_day='2026-12-06', archive_commit=PIN, count=4,
+                    review_evidence_sha256='9' * 64)
+        at = datetime.fromisoformat('2026-12-15T01:20:00+09:00')
+        paths = {f'{pace_archive.FUTURE_PREFIX}/{day}.json' for day in
+                 ('2026-11-28', '2026-12-06', '2026-12-15')}
+        paths.add(f'{pace_archive.FUTURE_PREFIX}/reviews/fixture/digest.json')
+        with (patch.object(pace_archive.official, '_check_archive_commit'),
+              patch.object(pace_archive, '_future_paths', return_value=paths),
+              patch.object(pace_archive.official, 'RecordStore') as store,
+              patch.object(pace_archive, 'read_research_pace_selection') as select):
+            store.return_value.head = PIN
+            store.return_value.index = {'originals': {'fixture': {}},
+                                        'results': {'fixture': [{'observed_at': '2026-12-14T14:55:00Z'}]}}
+            for state in ('RESEARCH_PACE_ADOPTED', 'RESEARCH_PACE_RETAINED', 'RESEARCH_PACE_ROLLED_BACK'):
+                select.reset_mock()
+                select.return_value = dict(state=state, review_evidence_sha256='9' * 64)
+                self.assertEqual(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at), plan)
+                select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+            self.assertTrue(all(call.args == ('.', '2026-12-14') and call.kwargs == {'index_commit': PIN}
+                                for call in store.call_args_list))
+            select.reset_mock()
+            select.return_value = dict(state='RESEARCH_PACE_REJECTED')
+            self.assertIsNone(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at))
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+
+            select.reset_mock()
+            select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_SCOPE')
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
+                pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+
+            paths.add(f'{pace_archive.FUTURE_PREFIX}/2026-12-08.json')
+            select.reset_mock()
+            select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_CLOCK')
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
+                pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
+            select.assert_called_once_with('.', PIN, '2026-12-08', '2026-12-14', HEAD)
+
+            select.reset_mock()
+            prior = {'observed_at': '2026-12-14T14:55:00Z'}
+            not_yet = {'observed_at': at.isoformat()}
+            originals = dict.fromkeys(f'fixture-{i}' for i in range(1, 6))
+            for results in ({'fixture-1': [not_yet]}, {'fixture-5': [prior]},
+                            {'fixture-1': [prior], 'fixture-2': [not_yet]}):
+                with self.subTest(results=results):
+                    store.return_value.index = {'originals': originals, 'results': results}
+                    self.assertIsNone(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at))
+            select.assert_not_called()
+
     def test_prefers_successful_exact_verdict_and_retains_only_safe_projection(self):
         self.add('preflight', preflight())
         self.add('verdict', verdict())
@@ -345,11 +395,47 @@ class PaceArchiveTests(TestCase):
             self.assertEqual(registration, active)
             measurements = [summarize_pace_day(active, f'2026-12-{day:02}', []) for day in range(3, 10)]
             review = combine_future_pace(active, measurements, observed_at=closed)
-            saved_review = pace_archive.append_future_review(reader, index, HEAD, active, scope, review,
-                                                            synthetic_local=True)
+            with patch.dict(os.environ, GIT_COMMITTER_DATE=closed.isoformat()):
+                saved_review = pace_archive.append_future_review(reader, index, HEAD, active, scope, review,
+                                                                synthetic_local=True)
             latest = pace_archive.official.fetch_partial_head(writer, synthetic_local=True, with_ancestry=True)
             self.assertEqual(latest, saved_review['archive_commit'])
             self.assertIsNone(pace_archive.next_closed_future_review(writer, latest, closed))
+            study_first, later_day = active['first_day'], '2026-12-12'
+
+            def read_selection(pin, day=later_day):
+                return pace_archive.read_research_pace_selection(reader, pin, study_first, day, HEAD)
+
+            def replay_report(pin, *, selected=True):
+                from scripts import keirin_gorical as replay
+                from tests.test_gorical_model import card
+
+                def replay_fixture(*, predict, config, **_kwargs):
+                    result = predict(card(), [], config=config, seed=47)
+                    return dict(scores={'fixture': 1}, predictor_config=result['config'],
+                                distribution_sha256=pace.digest(result['trifecta']))
+
+                command = ['official-replay', '--repo', str(reader), '--day', later_day, '--index-commit', pin]
+                if selected:
+                    command.extend(['--retained-pace-study-first', study_first])
+                stdout, stderr = StringIO(), StringIO()
+                with (patch.dict(os.environ, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only', GITHUB_SHA=HEAD),
+                      patch.object(replay, 'check_output', return_value=HEAD),
+                      patch('race_ai.gorical.official.run_official_replay', side_effect=replay_fixture),
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    status = replay.main(command)
+                self.assertEqual(status, 0, stderr.getvalue())
+                result = json.loads(stdout.getvalue())
+                selection = read_selection(pin) if selected else None
+                self.assertEqual(result.get('research_pace_selection'), selection)
+                return result
+
+            baseline = replay_report(latest, selected=False)
+            held = replay_report(latest)
+            self.assertNotIn('final_pace_scale', held['predictor_config'])
+            self.assertEqual(held['distribution_sha256'], baseline['distribution_sha256'])
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
+                read_selection(latest, '2026-12-10')
             retry = pace_archive.append_future_review(writer, index, HEAD, active, scope, review, synthetic_local=True)
             self.assertFalse(retry['written'])
             self.assertEqual(retry['retained_evidence_sha256'], saved_review['retained_evidence_sha256'])
@@ -370,10 +456,17 @@ class PaceArchiveTests(TestCase):
                 summarize_pace_day(active, day, [accepted_sample] * 25 if i < 4 else [])
                 for i, day in enumerate(dates)
             ], observed_at=closed)
-            chosen = pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
-                                                       synthetic_local=True)
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
+                read_selection(changed_index)
+            with patch.dict(os.environ, GIT_COMMITTER_DATE=closed.isoformat()):
+                chosen = pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
+                                                           synthetic_local=True)
             self.assertEqual(chosen['research_decision']['state'], 'RESEARCH_PACE_ADOPTED')
             self.assertEqual(chosen['research_decision']['selected_final_pace_scale'], active['final_pace_scale'])
+            adopted = replay_report(chosen['archive_commit'])
+            self.assertEqual(adopted['predictor_config']['final_pace_scale'], active['final_pace_scale'])
+            self.assertNotEqual(adopted['distribution_sha256'], baseline['distribution_sha256'])
+            self.assertEqual(replay_report(chosen['archive_commit'], selected=False), baseline)
 
             parent = pace_archive.official.fetch_partial_head(writer, synthetic_local=True, with_ancestry=True)
             status, corrected_index = archive._push_archive_files(
@@ -385,13 +478,33 @@ class PaceArchiveTests(TestCase):
                 summarize_pace_day(active, day, [sample(.9)] * 25 if i < 4 else [])
                 for i, day in enumerate(dates)
             ], observed_at=closed)
-            restored = pace_archive.append_future_review(reader, corrected_index, HEAD, active, corrected_scope,
-                                                         regressed, synthetic_local=True)
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
+                read_selection(corrected_index)
+            with patch.dict(os.environ, GIT_COMMITTER_DATE='2026-12-10T23:59:50+09:00'):
+                restored = pace_archive.append_future_review(reader, corrected_index, HEAD, active, corrected_scope,
+                                                             regressed, synthetic_local=True)
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
+                read_selection(restored['archive_commit'], '2026-12-11')
             decision = restored['research_decision']
             self.assertEqual(decision['state'], 'RESEARCH_PACE_ROLLED_BACK')
             self.assertEqual(decision['selected_final_pace_scale'], 1.0)
             self.assertEqual(decision['prior_review_evidence_sha256'], chosen['retained_evidence_sha256'])
             self.assertIs(decision['operational_model_changed'], False)
+            rolled_back = replay_report(restored['archive_commit'])
+            self.assertNotIn('final_pace_scale', rolled_back['predictor_config'])
+            self.assertEqual(rolled_back['distribution_sha256'], baseline['distribution_sha256'])
+
+            review_path = pace_archive._future_review_path(active, corrected_scope)
+            saved_review = json.loads(archive.read_blob_bytes(
+                writer, restored['archive_commit'], review_path, max_bytes=pace_archive.MAX_RETAINED))
+            forged = pace._seal(dict(saved_review, research_decision=chosen['research_decision']))
+            status, replaced = archive._push_archive_files(
+                writer, restored['archive_commit'], {review_path: json.dumps(forged).encode()},
+                'Invented invalid research selection replacement', replace_path=review_path)
+            self.assertEqual(status, 0)
+            pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_IMMUTABILITY'):
+                read_selection(replaced)
 
             path = f"{pace_archive.FUTURE_PREFIX}/{active['first_day']}.json"
             changed = dict(active, operational_model_changed=True)

@@ -183,6 +183,7 @@ jobs:
     timeout-minutes: ${{ github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 35 || 20 }}
     outputs:
       pages_refresh: ${{ steps.score.outputs.pages_refresh }}
+      retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}
     env:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -306,3 +307,73 @@ jobs:
         run: |
           set -euo pipefail
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+
+  retained-pace-replay:
+    needs: official-score
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' &&
+      needs.official-score.outputs.retained_pace_replay != ''
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: gorical-retained-pace-replay
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Prepare the archive for the pinned replay
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Replay the retained pace selection
+        env:
+          RETAINED_PACE_REPLAY: ${{ needs.official-score.outputs.retained_pace_replay }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          plan="$(jq -er '
+            def date: type == "string" and length == 10 and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+            def hex($length): type == "string" and length == $length and test("^[0-9a-f]+$");
+            select(type == "object" and keys == ["archive_commit","count","day","review_evidence_sha256","study_first_day"]
+              and (.day | date) and (.study_first_day | date)
+              and (.count | type == "number" and floor == . and . >= 1 and . <= 4)
+              and (.archive_commit | hex(40)) and (.review_evidence_sha256 | hex(64)))
+            | [.day,.study_first_day,.archive_commit,.count,.review_evidence_sha256] | @tsv' <<< "$RETAINED_PACE_REPLAY")"
+          read -r day study_first archive_pin count review_sha <<< "$plan"
+          report="$(mktemp "$RUNNER_TEMP/gorical-pace-replay.XXXXXXXX")"
+          trap 'rm -f -- "$report"' EXIT
+          status=0
+          python -m scripts.keirin_gorical official-replay --repo "$GITHUB_WORKSPACE" \
+            --day "$day" --index-commit "$archive_pin" --count "$count" --verify-half-lap-time \
+            --retained-pace-study-first "$study_first" > "$report" || status=$?
+          unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
+          [ "$status" -eq 0 ] || [ "$status" -eq 2 ] || exit "$status"
+          result="$(jq -ce --arg day "$day" --arg pin "$archive_pin" --arg review "$review_sha" --argjson status "$status" '
+            select(.schema == "GORICAL_OFFICIAL_REPLAY_V1" and .scope == "REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS"
+              and .day == $day and .archive_commit == $pin and .genuine_gorical_pre_cutoff_originals == 0
+              and (.research_pace_selection | .scope == "RETAINED_PACE_RESEARCH_REPLAY"
+                and .review_evidence_sha256 == $review and .operational_model_changed == false
+                and (.state == "RESEARCH_PACE_ADOPTED" or .state == "RESEARCH_PACE_RETAINED"
+                     or .state == "RESEARCH_PACE_ROLLED_BACK"))
+              and (.scores | type == "object") and ((.scores | length > 0) == ($status == 0)))' "$report")"
+          printf 'GORICAL_AUTO_RETAINED_PACE_REPLAY %s\n' "$result" | tee -a "$GITHUB_STEP_SUMMARY"

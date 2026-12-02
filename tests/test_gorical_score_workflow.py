@@ -140,6 +140,72 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
 
+    def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
+        text = WORKFLOW.read_text()
+        self.assertIn('retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}', text)
+        job = text.split('  retained-pace-replay:\n', 1)[1]
+        self.assertIn('needs: official-score', job)
+        self.assertIn('    permissions:\n      contents: read\n      actions: read', job)
+        self.assertIn('persist-credentials: false', job)
+        self.assertNotIn('contents: write', job)
+        guard = job.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
+        guard = ' '.join(guard.split()).replace('&&', ' and ').replace('official-score.', 'official_score.')
+
+        def allowed(*, event='workflow_run', upstream=PACE_PATH, protected=True, plan='fixture'):
+            github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                     event_name=event, event=SimpleNamespace(workflow_run=SimpleNamespace(path=upstream)))
+            needs = SimpleNamespace(official_score=SimpleNamespace(outputs=SimpleNamespace(retained_pace_replay=plan)))
+            return eval(guard, {'__builtins__': {}}, {'github': github, 'needs': needs})
+
+        self.assertTrue(allowed())
+        for invalid in (dict(plan=''), dict(event='workflow_dispatch'), dict(protected=False),
+                        dict(upstream=RESULT_PATH), dict(upstream=OFFICIAL_PATH)):
+            self.assertFalse(allowed(**invalid))
+
+        block = job.split('      - name: Replay the retained pace selection\n', 1)[1]
+        command = textwrap.dedent(block.split('        run: |\n', 1)[1])
+        plan = dict(day='2026-12-11', study_first_day='2026-12-03', archive_commit='f' * 40, count=4,
+                    review_evidence_sha256='c' * 64)
+        with TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            output, args = tmp / 'summary', tmp / 'args'
+            fake = tmp / 'python'
+            fake.write_text("#!/bin/bash\n"
+                            "printf '%s\\n' \"$@\" >> \"$MOCK_ARGS\"\n"
+                            "printf '%s\\n' \"$MOCK_REPORT\"\n"
+                            "exit \"$MOCK_EXIT\"\n")
+            fake.chmod(0o700)
+            selection = dict(scope='RETAINED_PACE_RESEARCH_REPLAY', state='RESEARCH_PACE_ROLLED_BACK',
+                             review_evidence_sha256=plan['review_evidence_sha256'], operational_model_changed=False)
+            report = dict(schema='GORICAL_OFFICIAL_REPLAY_V1', scope='REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS',
+                          day=plan['day'], archive_commit=plan['archive_commit'], genuine_gorical_pre_cutoff_originals=0,
+                          scores={}, research_pace_selection=selection)
+            env = dict(os.environ, PATH=str(tmp) + os.pathsep + os.environ['PATH'],
+                       GITHUB_STEP_SUMMARY=str(output), GITHUB_WORKSPACE=str(tmp), RUNNER_TEMP=str(tmp),
+                       MOCK_ARGS=str(args), MOCK_REPORT=json.dumps(report), MOCK_EXIT='2')
+
+            def run(request, **overrides):
+                return subprocess.run(['bash', '-c', command],
+                                      env=dict(dict(env, RETAINED_PACE_REPLAY=json.dumps(request)), **overrides),
+                                      capture_output=True, text=True, check=False)
+
+            for invalid in (dict(plan, unexpected=True), dict(plan, archive_commit='A' * 40),
+                            dict(plan, day='2026-12-11\n'), dict(plan, study_first_day='wrong'),
+                            dict(plan, count=5), dict(plan, count='4'), dict(plan, count=3.5)):
+                self.assertNotEqual(run(invalid).returncode, 0)
+            self.assertFalse(args.exists())
+            self.assertEqual(run(plan).returncode, 0)
+            self.assertIn('--count\n4\n', args.read_text())
+            self.assertIn('--index-commit\n' + plan['archive_commit'], args.read_text())
+            self.assertIn('--retained-pace-study-first\n' + plan['study_first_day'], args.read_text())
+            self.assertIn('GORICAL_AUTO_RETAINED_PACE_REPLAY', output.read_text())
+            altered = dict(report, genuine_gorical_pre_cutoff_originals=1)
+            self.assertNotEqual(run(plan, MOCK_REPORT=json.dumps(altered), MOCK_EXIT='0').returncode, 0)
+            for flags in (dict(review_evidence_sha256='d' * 64),
+                          dict(operational_model_changed=True), dict(state='RESEARCH_PACE_REJECTED')):
+                altered = dict(report, research_pace_selection=dict(selection, **flags))
+                self.assertNotEqual(run(plan, MOCK_REPORT=json.dumps(altered)).returncode, 0)
+
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None):
@@ -404,34 +470,65 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         self.assertEqual(report['state'], 'HELD_MATCHED_COMPARISON_RESULT_CLOCK')
         append.assert_not_called()
 
-    def _run_nightly(self, authorization_failure=None):
+    def _run_nightly(self, authorization_failure=None, *, replay_plan=None, plan_failure=None):
         from scripts import keirin_gorical_score as score
         env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='workflow_run', GITHUB_SHA=self.code,
                    GITHUB_WORKSPACE=str(self.repo), GORICAL_PACE_CLOSED_CHECK='true',
                    RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
-        with (patch.dict(os.environ, env, clear=True),
+        with (TemporaryDirectory() as temp,
+              patch.dict(os.environ, env, clear=True),
               patch.object(score, 'datetime') as date,
               patch.object(score.official, 'fetch_partial_head', return_value=self.index),
               patch.object(score, '_cmd', return_value=(0, self.code)),
               patch.object(score, '_verify_future_review_trigger', side_effect=authorization_failure) as auth,
-              patch.object(score, '_review_future_pace', return_value={'result': 'existing_pace'}),
+              patch.object(score, '_review_future_pace', return_value={'result': 'existing_pace'}) as pace,
               patch.object(score, '_review_ordered_mc_period', return_value={'result': 'existing_calibration'}),
               patch.object(score, '_review_matched_period', return_value={'result': 'matched'}) as matched,
+              patch.object(score, 'plan_retained_pace_replay') as plan,
               redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO())):
+            output = Path(temp) / 'github-output'
+            os.environ['GITHUB_OUTPUT'] = str(output)
+
+            def plan_after_reviews(*_args, **_kwargs):
+                pace.assert_called_once()
+                matched.assert_called_once()
+                if plan_failure is not None:
+                    raise plan_failure
+                return replay_plan
+
+            plan.side_effect = plan_after_reviews
             date.now.return_value = self.closed
             exit_code = score.main()
+            output = output.read_text() if output.exists() else ''
         auth.assert_called_once_with(self.repo)
-        return exit_code, out.getvalue(), matched
+        return exit_code, out.getvalue(), matched, plan, output
 
     def test_real_nightly_entry_requires_trusted_signal_for_automatic_review(self):
-        exit_code, out, matched = self._run_nightly()
+        exit_code, out, matched, plan, output = self._run_nightly()
         self.assertEqual(exit_code, 0)
+        self.assertEqual(output, '')
+        plan.assert_called_once_with(self.repo, self.index, self.code, at=self.closed)
         matched.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
         self.assertIn({'matched_comparison_review': {'result': 'matched'}},
                       [json.loads(line) for line in out.splitlines()])
-        exit_code, _, matched = self._run_nightly(ValueError('untrusted signal'))
+        exit_code, _, matched, plan, output = self._run_nightly(ValueError('untrusted signal'))
         self.assertEqual(exit_code, 2)
+        self.assertEqual(output, '')
+        plan.assert_not_called()
         matched.assert_not_called()
+
+    def test_only_successful_optional_nightly_plan_emits_compact_job_output(self):
+        fixture = dict(day='2026-12-09', study_first_day='2026-11-29', archive_commit=self.index, count=4,
+                       review_evidence_sha256='f' * 64)
+        exit_code, _, _, _, output = self._run_nightly(replay_plan=fixture)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(output, 'retained_pace_replay=' + json.dumps(fixture, separators=(',', ':')) + '\n')
+        exit_code, out, _, _, output = self._run_nightly(plan_failure=ValueError('private-lookup-context'))
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(output, '')
+        self.assertIn({'state': 'HELD_RETAINED_PACE_REPLAY_PLAN', 'error_type': 'ValueError'},
+                      [json.loads(line) for line in out.splitlines()])
+        self.assertNotIn('private-lookup-context', out)
 
 
 if __name__ == '__main__':
