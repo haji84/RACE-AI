@@ -83,6 +83,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(event='repository_dispatch', actor_id=999))
         self.assertFalse(allowed(event='repository_dispatch', actor='not-the-bot'))
         self.assertTrue(allowed(path=RESULT_PATH, upstream='schedule'))
+        self.assertTrue(allowed(path=RESULT_PATH, upstream='workflow_dispatch'))
+        self.assertFalse(allowed(path=RESULT_PATH, upstream='workflow_run'))
         self.assertTrue(allowed(path=PACE_PATH, upstream='schedule'))
         self.assertTrue(allowed(path=PACE_PATH))
         self.assertTrue(allowed(path=PACE_PATH, upstream='repository_dispatch'))
@@ -243,7 +245,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         exit_code, output, request = self.run_gate(jobs=[_unit(), _unit(id=334, name='official-sp-capture')])
         self.assertEqual((exit_code, output), (0, 'ready=true\n'))
         self.assertIn(f'/actions/runs/{RUN}/attempts/{ATTEMPT}/jobs?per_page=100', request)
-        for event in ('schedule', 'workflow_run', 'workflow_dispatch'):
+        for event in ('schedule', 'workflow_dispatch'):
             with self.subTest(event=event):
                 self.assertEqual(self.run_gate(path=RESULT_PATH, upstream=event,
                                               jobs=[_unit(name='observe-results')])[:2], (0, 'ready=true\n'))
@@ -254,6 +256,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                         {'upstream': 'pull_request', 'jobs': [_unit()]}):
             with self.subTest(changes=changes):
                 self.assertEqual(self.run_gate(**changes)[1], '')
+
+    def test_note_scores_do_not_query_job_inventory_or_unlock_official_scoring(self):
+        self.assertEqual(self.run_gate(path=RESULT_PATH, upstream='workflow_run',
+                                      jobs=[_unit(name='observe-results')]), (0, '', ''))
 
     def test_non_successful_ambiguous_or_other_attempt_never_unlocks_secrets(self):
         for jobs in ([_unit(name='official-sp-capture')], [_unit(conclusion='failure')],

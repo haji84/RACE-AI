@@ -27,6 +27,7 @@ permissions:
 
 jobs:
   signal:
+    # Result updates triggered by workflow_run score DT-R1 notes.
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name == 'workflow_dispatch' ||
@@ -38,8 +39,7 @@ jobs:
         github.event.workflow_run.repository.id == 1416489937 &&
         github.event.workflow_run.head_repository.id == 1416489937 &&
         ((github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
-          (github.event.workflow_run.event == 'workflow_run' ||
-           github.event.workflow_run.event == 'schedule' ||
+          (github.event.workflow_run.event == 'schedule' ||
            github.event.workflow_run.event == 'workflow_dispatch')) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
@@ -114,7 +114,7 @@ jobs:
           else
             [ "$GITHUB_EVENT_NAME" = workflow_run ] || exit 0
             case "$UPSTREAM_WORKFLOW_PATH:$UPSTREAM_EVENT" in
-              .github/workflows/keirin-result-live.yml:workflow_run|.github/workflows/keirin-result-live.yml:schedule|.github/workflows/keirin-result-live.yml:workflow_dispatch)
+              .github/workflows/keirin-result-live.yml:schedule|.github/workflows/keirin-result-live.yml:workflow_dispatch)
                 expected_job=observe-results ;;
               .github/workflows/keirin-nationwide-ab-auto.yml:workflow_dispatch)
                 expected_job=official-sp-settle ;;
