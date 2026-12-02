@@ -62,6 +62,19 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertNotIn('cancel-in-progress: true', rule)
         self.assertIn('gorical-p1-first-originals', (ROOT / 'keirin-gorical-shadow.yml').read_text())
 
+    def test_receipt_recovery_is_a_separate_protected_manual_job_without_the_owner_key(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        normal, recovery = workflow.split('  recover-origins:\n', 1)
+        freeze_guard = normal.split('  freeze:\n', 1)[1].split('    permissions:', 1)[0]
+        self.assertIn("inputs.recover_origin_run == ''", freeze_guard)
+        self.assertIn("inputs.recover_origin_attempt == ''", freeze_guard)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", recovery)
+        self.assertIn("github.event_name == 'workflow_dispatch'", recovery)
+        self.assertIn('fetch-depth: 0', recovery)
+        self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', recovery)
+        self.assertIn('keirin_gorical_shadow recover', recovery)
+        self.assertIn('--source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT"', recovery)
+
     def execute(self, script, *, notice=None, meta=None, inventory=None, index=None, **changes):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

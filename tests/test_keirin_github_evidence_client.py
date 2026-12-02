@@ -119,7 +119,7 @@ class GithubEvidenceTransport(unittest.TestCase):
             client.json('/actions/runs/123')
 
     def run_client(self, *, wrong_lineage=False, corrupt_archive=False, rerun=False,
-                   ambiguous_job=False):
+                   ambiguous_job=False, explicit_run=None, explicit_job=None):
         module = self.module()
         producer, readback = evidence_fixture()
         if wrong_lineage:
@@ -127,6 +127,13 @@ class GithubEvidenceTransport(unittest.TestCase):
         run_id = producer['run']['id']
         api = module.API
         jobs = [producer['job'], readback['job']]
+        exact_jobs = deepcopy(jobs)
+        exact_run = dict(producer['run'], conclusion='failure')
+        if explicit_run is not None:
+            exact_run.update(explicit_run)
+        if explicit_job is not None:
+            which, change = explicit_job
+            exact_jobs[which].update(change)
         latest_jobs = jobs
         if rerun:
             producer['run']['run_attempt'] = 2
@@ -139,12 +146,15 @@ class GithubEvidenceTransport(unittest.TestCase):
             jobs = jobs + [later]
             latest_jobs = [later]
         if ambiguous_job:
-            duplicate = deepcopy(producer['job'])
-            duplicate.update(id=1004, url=f'{api}/actions/jobs/1004')
+            duplicate = deepcopy(readback['job'])
+            duplicate.update(id=1004, url=f'{api}/actions/jobs/1004', run_attempt=2)
             jobs = jobs + [duplicate]
             latest_jobs = jobs
         payloads = {
             f'{api}/actions/runs/{run_id}': producer['run'],
+            f'{api}/actions/runs/{run_id}/attempts/1': exact_run,
+            f'{api}/actions/runs/{run_id}/attempts/1/jobs?per_page=100': {
+                'total_count': len(exact_jobs), 'jobs': exact_jobs},
             f'{api}/actions/runs/{run_id}/jobs?per_page=100': {
                 'total_count': len(latest_jobs), 'jobs': latest_jobs},
             f'{api}/actions/runs/{run_id}/jobs?per_page=100&filter=all': {
@@ -208,6 +218,43 @@ class GithubEvidenceTransport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'AMBIGUOUS'):
             client.read_run_bundle('123456')
         self.assertEqual(len(calls), 3)
+
+    def test_explicit_attempt_uses_exact_jobs_and_recovers_original_from_later_alias(self):
+        client, calls = self.run_client(rerun=True, ambiguous_job=True)
+        with self.assertRaisesRegex(ValueError, 'AMBIGUOUS'):
+            client.read_run_bundle('123456')
+        calls.clear()
+        bundles = client.read_run_bundle('123456', attempt=1)
+        self.assertEqual(bundles['producer']['job']['id'], 1001)
+        self.assertEqual(bundles['readback']['job']['id'], 1002)
+        self.assertEqual(bundles['readback']['run']['conclusion'], 'failure')
+        self.assertTrue(all(packet['run']['run_attempt'] == packet['job']['run_attempt'] == 1
+                            for packet in bundles.values()))
+        self.assertEqual(calls, [self.module().API + path for path in (
+            '/actions/runs/123456/attempts/1', '/actions/runs/123456/attempts/1/jobs?per_page=100',
+            '/actions/artifacts/2001/zip', '/actions/artifacts/2002/zip',
+        )])  # The preceding default request already cached the shared artifact inventory.
+
+    def test_explicit_attempt_rejects_wrong_or_missing_attempt_on_run_or_either_job(self):
+        for wrong in (2, None, True, '1'):
+            with self.subTest(wrong=wrong):
+                client, calls = self.run_client(explicit_run={'run_attempt': wrong})
+                with self.assertRaisesRegex(ValueError, 'RUN_ATTEMPT_MISMATCH'):
+                    client.read_run_bundle('123456', attempt=1)
+                self.assertEqual(len(calls), 1)
+                for job in (0, 1):
+                    client, calls = self.run_client(explicit_job=(job, {'run_attempt': wrong}))
+                    with self.assertRaisesRegex(ValueError, 'JOB_ATTEMPT_MISMATCH'):
+                        client.read_run_bundle('123456', attempt=1)
+                    self.assertEqual(len(calls), 3)
+
+    def test_invalid_attempt_never_reaches_transport(self):
+        calls = []
+        client = self.module().GitHubEvidenceClient(open_request=lambda *a, **kw: calls.append(a))
+        for value in (True, False, '1', 0, -1, 10**9, 1.0):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'RUN_ATTEMPT_INVALID'):
+                client.read_run_bundle('123456', attempt=value)
+        self.assertEqual(calls, [])
 
 
 if __name__ == '__main__':

@@ -13,15 +13,17 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import sleep
 
 from research.chatgpt_dt_r1.policy import clock, digest
 
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEvidenceError
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
 from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
+from race_ai.gorical.official import T15
 from race_ai.gorical.origin import (POLICY, WORKFLOW, evidence_report, require_source_ready_dispatch,
                                     retain_server_evidence, verify_shadow_origin)
 from race_ai.gorical.pace_archive import read_future_registration_with_budget
@@ -29,7 +31,7 @@ from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
 OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
-JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest'}
+JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest', 'recover': 'recover-origins'}
 _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
 _AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
 _RESULT_WAKEUP_CONCLUSIONS = ('success', 'failure', 'cancelled', 'timed_out')
@@ -262,15 +264,29 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     return report
 
 
-def _attest(repo, pin, run, commit):
+def _origin_bundle(run, *, attempt=None):
+    delays = (0, 5, 12, 24)
+    for delay in delays:
+        if delay:
+            sleep(delay)
+        try:
+            return GitHubEvidenceClient().read_run_bundle(run, policy=POLICY, attempt=attempt)
+        except GitHubEvidenceError as error:
+            if delay == delays[-1] or str(error) != 'GITHUB_EVIDENCE_NAMED_OBJECT_MISSING_OR_AMBIGUOUS':
+                raise
+
+
+def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None):
     from race_ai.gorical.origin import _shadow_bundle, _verified_rows
 
-    bundle = GitHubEvidenceClient().read_run_bundle(run, policy=POLICY)
     rows = list(_verified_rows(_shadow_bundle(bundle['readback'], 'readback'), 'readback').values())
     evidence = retain_server_evidence(bundle)
     server_evidence_sha = digest(evidence)
     verified, held = [], 0
     for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
+        if recovery_at is not None and recovery_at > clock(row['cutoff_at']) - T15:
+            held += 1
+            continue
         try:
             proof = verify_shadow_origin(row, raw_cipher=raw, expected_run_id=run, expected_code_sha=commit,
                                          archive_revision=pin, producer=bundle['producer'], readback=bundle['readback'])
@@ -286,6 +302,26 @@ def _attest(repo, pin, run, commit):
                 archive_revision=pin, verified_origin_revision=receipt_pin)
 
 
+def _attest(repo, pin, run, commit):
+    return _preserve_origins(repo, pin, run, commit, _origin_bundle(run))
+
+
+def _recover_origins(repo, source_run_id, source_attempt, current_code):
+    from race_ai.gorical.origin import _shadow_bundle
+
+    bundle = _origin_bundle(source_run_id, attempt=source_attempt)
+    producer = bundle['producer']
+    pin = _shadow_bundle(producer, 'producer')['report']['archive_revision']
+    source_code = producer['run']['head_sha']
+    official.fetch_partial_head(repo, with_ancestry=True)
+    lineage, _ = _cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                      source_code, current_code, okay=True)
+    if lineage != 0:
+        raise ValueError('GORICAL_RECOVERY_SOURCE_NOT_IN_MAIN')
+    recovered = _preserve_origins(repo, pin, source_run_id, source_code, bundle, recovery_at=_now())
+    return dict(recovered, source_run_id=source_run_id, source_attempt=source_attempt, source_code_sha=source_code)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=tuple(JOBS))
@@ -293,6 +329,8 @@ def main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--archive-revision')
     parser.add_argument('--producer-report', type=Path)
+    parser.add_argument('--source-run-id')
+    parser.add_argument('--source-attempt', type=int)
     parser.add_argument('--compare-existing-models', action='store_true')
     parser.add_argument('--adaptive-monte-carlo', action='store_true')
     args = parser.parse_args(argv)
@@ -305,7 +343,16 @@ def main(argv=None):
         if args.adaptive_monte_carlo and (args.operation != 'freeze'
                                          or os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
             raise ValueError('GORICAL_ADAPTIVE_TRIALS_REQUIRE_PROTECTED_MANUAL_FREEZE')
-        if args.operation == 'attest':
+        if args.operation != 'recover' and (args.source_run_id is not None or args.source_attempt is not None):
+            raise ValueError('GORICAL_RECOVERY_ARGUMENTS_REQUIRE_PROTECTED_RECOVERY')
+        if args.operation == 'recover':
+            if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+                    or not re.fullmatch(r'[1-9][0-9]{0,16}', args.source_run_id or '') or args.source_run_id == run
+                    or args.source_attempt is None or not 1 <= args.source_attempt <= 999
+                    or any((args.archive_revision, args.output, args.producer_report))):
+                raise ValueError('GORICAL_RECOVERY_REQUIRES_PRIOR_PROTECTED_ATTEMPT')
+            report = _recover_origins(args.repo, args.source_run_id, args.source_attempt, commit)
+        elif args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
             revision = report['verified_origin_revision']
             if os.environ['GITHUB_EVENT_NAME'] in _PREVIEW_EVENTS and revision:
