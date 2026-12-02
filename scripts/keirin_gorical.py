@@ -64,6 +64,10 @@ def _parser():
     weather.add_argument('--index-commit', required=True)
     weather.add_argument('--include-race-distance', action='store_true',
                          help='Count official scheduled distance and lap fields verified by T−15.')
+    editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
+    editorial.add_argument('--repo', type=Path, required=True)
+    editorial.add_argument('--day', required=True)
+    editorial.add_argument('--index-commit', required=True)
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -117,6 +121,13 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command == 'editorial-phase-audit':
+            from race_ai.gorical.editorial_phase import run_editorial_phase_audit
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_editorial_phase_audit(args.repo, args.day, args.index_commit, private)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0 if report['scores'] is not None else 2
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
 
