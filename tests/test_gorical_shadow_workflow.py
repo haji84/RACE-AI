@@ -93,7 +93,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
             if isinstance(job_inventory, list):
                 job_inventory = {'jobs': job_inventory, 'total_count': len(job_inventory)}
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
-                       GITHUB_REPOSITORY=REPO, GITHUB_REF='refs/heads/main', GITHUB_REF_PROTECTED='true',
+                       GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(REPO_ID), GITHUB_REF='refs/heads/main', GITHUB_REF_PROTECTED='true',
                        GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID), GITHUB_EVENT_NAME='repository_dispatch',
                        GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output), CALLS=str(calls),
                        GITHUB_RUN_ID=str(RUN), GITHUB_RUN_ATTEMPT=str(ATTEMPT), GITHUB_SHA=HEAD,
@@ -182,6 +182,37 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertFalse(completed.stdout)
         self.assertFalse(out)
         self.assertEqual(len(calls), 1)
+
+    def test_native_clock_uses_existing_protected_route_without_upstream_signal(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        trigger, jobs = workflow.split('jobs:\n', 1)
+        self.assertIn("  schedule:\n    - cron: '7 23,2,5,8,10,12 * * *'\n", trigger)
+        freeze_gate = jobs.split('    permissions:', 1)[0]
+        for guard in ("github.event_name == 'schedule'", "github.repository_id == '1416489937'",
+                      "github.ref == 'refs/heads/main'", "github.ref_protected"):
+            self.assertIn(guard, freeze_gate)
+        preview_gate = jobs.split('  pages-preview:\n', 1)[1].split('    permissions:', 1)[0]
+        for guard in ("github.event_name == 'schedule'", "github.event_name == 'repository_dispatch'",
+                      "github.actor_id == '41898282'", "github.actor == 'github-actions[bot]'",
+                      "needs.attest.result == 'success'", "needs.attest.outputs.preview_revision != ''"):
+            self.assertIn(guard, preview_gate)
+        completed, out, calls = self.receiver(notice={'schedule': '7 23,2,5,8,10,12 * * *'},
+                                              GITHUB_EVENT_NAME='schedule', GITHUB_ACTOR='owner',
+                                              GITHUB_ACTOR_ID='123')
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, 'ready=true\n')
+        self.assertFalse(calls)
+
+    def test_native_clock_rejects_an_unprotected_runtime(self):
+        for changes in (
+            {'GITHUB_REF': 'refs/heads/topic'}, {'GITHUB_REF_PROTECTED': 'false'},
+            {'GITHUB_REPOSITORY': 'other/RACE-AI'}, {'GITHUB_REPOSITORY_ID': '1234'}
+        ):
+            with self.subTest(changes=changes):
+                complete, out, calls = self.receiver(GITHUB_EVENT_NAME='schedule', **changes)
+                self.assertEqual(complete.returncode, 0, complete.stderr)
+                self.assertFalse(out)
+                self.assertFalse(calls)
 
     def test_legacy_manual_and_workflow_run_still_open(self):
         for name, count in (('workflow_dispatch', 0), ('workflow_run', 1)):

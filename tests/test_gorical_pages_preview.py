@@ -68,17 +68,50 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                     self.assertEqual(pages.main(['--p1-refresh', *extra]), 2)
                     self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
-    def test_early_notification_rejects_a_legacy_run_receipt(self):
+    def test_p1_notification_requires_the_same_kind_of_native_run(self):
         from race_ai.gorical.origin import retain_server_evidence
         from tests.test_gorical_origin import HEAD, RUN_ID, WRITER, packets
 
         producer, readback = packets()
-        witness = retain_server_evidence({'producer': producer, 'readback': readback})
         manifest = dict(run_id=str(RUN_ID), code_commit=HEAD, day_jst=DAY)
+        for packet in (producer, readback):
+            packet['run']['event'] = 'workflow_dispatch'
+        witness = retain_server_evidence({'producer': producer, 'readback': readback})
+        blobs = [json.dumps(value).encode() for value in (manifest, witness)]
+        for event in ('repository_dispatch', 'schedule'):
+            with (self.subTest(event=event),
+                  patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs),
+                  self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_UPSTREAM_RUN_MISMATCH')):
+                pages._notification_day(ROOT, WRITER, str(RUN_ID), HEAD, required_event=event)
+        for packet in (producer, readback):
+            packet['run']['event'] = 'schedule'
+        witness = retain_server_evidence({'producer': producer, 'readback': readback})
         blobs = [json.dumps(value).encode() for value in (manifest, witness)]
         with patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs):
-            with self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_UPSTREAM_RUN_MISMATCH'):
-                pages._notification_day(ROOT, WRITER, str(RUN_ID), HEAD, required_event='repository_dispatch')
+            self.assertEqual(pages._notification_day(ROOT, WRITER, str(RUN_ID), HEAD, required_event='schedule'), DAY)
+
+    def test_scheduled_p1_preview_requires_the_exact_attested_scheduled_run(self):
+        pin, current, code = 'a' * 40, 'b' * 40, 'c' * 40
+        env = dict(pages.P1_RUNTIME, GITHUB_EVENT_NAME='schedule', GITHUB_ACTOR='fixture-owner',
+                   GITHUB_WORKSPACE=str(ROOT), GITHUB_RUN_ID='12345', GITHUB_SHA=code,
+                   RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only')
+        with (patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()) as out,
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+              patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=current),
+              patch.object(pages, '_read_pin', return_value=pin) as check_pin,
+              patch.object(pages, '_notification_day', return_value=DAY) as notice,
+              patch.object(pages, 'require_source_ready_dispatch') as dispatch,
+              patch.object(pages, '_render_report', return_value={'published': False}) as render):
+            self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {'published': False})
+            check_pin.assert_called_once_with(ROOT, pin, current)
+            notice.assert_called_once_with(ROOT, pin, '12345', code, required_event='schedule')
+            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code)
+            dispatch.assert_not_called()
+        with (patch.dict(os.environ, dict(env, GITHUB_REF_PROTECTED='false'), clear=True),
+              redirect_stdout(StringIO())):
+            self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 2)
+            self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
     def test_score_refresh_rejects_manual_or_untrusted_invocation_before_key(self):
         for env, args in (
