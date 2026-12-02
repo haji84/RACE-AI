@@ -135,6 +135,10 @@ class Github:
 
 
 class PublicationFailureGithub(Github):
+    day = "2026-11-26"
+    archive_head = "f" * 40
+    lease_path = "state/keirin/ab/official-source-continuation/v1/leases/" + day
+
     def __init__(self, *, age=35, event="workflow_dispatch"):
         super().__init__(age=age)
         self.rows[0].update(event=event, conclusion="failure", updated_at=timestamp(age - 6))
@@ -158,9 +162,29 @@ class PublicationFailureGithub(Github):
         self.artifact_changes = {}
         self.additional_archive = {}
         self.corrupt_zip = set()
+        self.leases = {}
+        self.blobs = {}
 
     def __call__(self, args):
         path = args[-1]
+        base = "repos/haji84/RACE-AI"
+        if path == f"{base}/branches/state%2Fkeirin-encrypted-history":
+            self.calls.append(tuple(args))
+            return json.dumps({"name": "state/keirin-encrypted-history",
+                               "commit": {"sha": self.archive_head}}).encode()
+        if path == f"{base}/contents/{self.lease_path}?ref={self.archive_head}":
+            self.calls.append(tuple(args))
+            rows = []
+            for name, document in self.leases.items():
+                raw = json.dumps(document).encode()
+                digest = sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                rows.append({"type": "file", "name": name, "sha": digest, "size": len(raw)})
+                self.blobs[digest] = {"sha": digest, "size": len(raw), "encoding": "base64",
+                                      "content": b64encode(raw).decode()}
+            return json.dumps(rows).encode()
+        if path.startswith(f"{base}/git/blobs/"):
+            self.calls.append(tuple(args))
+            return json.dumps(self.blobs[path.rsplit("/", 1)[1]]).encode()
         if path.endswith("/zip"):
             artifact_id = int(path.split("/")[-2])
             if artifact_id in self.additional_archive:
@@ -213,11 +237,38 @@ class PublicationFailureGithub(Github):
         return json.dumps({"jobs": jobs, "total_count": len(jobs)}).encode()
 
 
-class ArchiveTimeoutGithub(PublicationFailureGithub):
-    day = "2026-11-26"
-    archive_head = "f" * 40
-    lease_path = "state/keirin/ab/official-source-continuation/v1/leases/" + day
+class NoNewOriginalsGithub(PublicationFailureGithub):
+    def __init__(self, *, age=75):
+        super().__init__(age=age)
+        self.rows[0]["updated_at"] = timestamp(age - 8)
+        self.receipt.update(state="OFFICIAL_SP_DAY_REGISTERED_WITH_EXPLICIT_HOLDS", source_requests=41,
+                            new_A_B_sealed=0, new_A_B_git_archived=0, new_conditioned_A_B_git_archived=0,
+                            new_unadmitted_line_cards_archived=0, condition_trials_frozen=0,
+                            paired_comparable_races=0, new_encrypted_originals=[])
+        self.readback = None
+        self.job_changes.update({
+            "official-sp-independent-readback": {"conclusion": "skipped", "steps": [],
+                                                "started_at": timestamp(age - 3), "completed_at": timestamp(age - 2)},
+            "official-sp-settle": {"started_at": timestamp(age - 6), "completed_at": timestamp(age - 8)},
+        })
+        self.settlement.update(state="OFFICIAL_SP_RESULT_POLL_COMPLETE", source_requests=14, no_provider_tick=False)
+        self.artifact_changes["keirin-official-sp-settlement-7"] = {"created_at": timestamp(age - 8)}
+        for job, requests, start, end in (("official-sp-capture", 41, age + 4, age),
+                                          ("official-sp-settle", 14, age - 6, age - 7)):
+            identity = dict(event_day=self.day, run_id="7", job=job, attempt_id="a" * 32,
+                            source_commit="b" * 40, policy="EXISTING_OFFICIAL_PUBLIC_SP_20261121_V1",
+                            general_source_release=False)
+            self.leases[f"7.{job}.claim.json"] = dict(
+                identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_CLAIM_V1",
+                started_at=timestamp(start), max_source_requests=300,
+            )
+            self.leases[f"7.{job}.finish.json"] = dict(
+                identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_FINISH_V1",
+                state="PARTIAL", finished_at=timestamp(end), requests_consumed=requests,
+            )
 
+
+class ArchiveTimeoutGithub(PublicationFailureGithub):
     def __init__(self, *, age=75):
         super().__init__(age=age)
         self.captures[7] = age, "failure"
@@ -242,7 +293,6 @@ class ArchiveTimeoutGithub(PublicationFailureGithub):
                            state="PARTIAL", finished_at=timestamp(age - 5), requests_consumed=7)
         self.leases = {"7.official-sp-settle.claim.json": self.claim, "7.official-sp-settle.finish.json": self.finish}
         self.files = ["race_ai/keirin_nationwide_cipher_history.py", "scripts/keirin_official_nationwide_continuation.py"]
-        self.blobs = {}
 
     def __call__(self, args):
         path = args[-1]
@@ -250,18 +300,6 @@ class ArchiveTimeoutGithub(PublicationFailureGithub):
         if path == f"{base}/compare/{'b' * 40}...{MAIN}?per_page=1":
             data = {"status": "ahead", "merge_base_commit": {"sha": "b" * 40},
                     "files": [{"filename": name, "status": "modified"} for name in self.files]}
-        elif path == f"{base}/branches/state%2Fkeirin-encrypted-history":
-            data = {"name": "state/keirin-encrypted-history", "commit": {"sha": self.archive_head}}
-        elif path == f"{base}/contents/{self.lease_path}?ref={self.archive_head}":
-            data = []
-            for name, document in self.leases.items():
-                raw = json.dumps(document).encode()
-                digest = sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
-                data.append({"type": "file", "name": name, "sha": digest, "size": len(raw)})
-                self.blobs[digest] = {"sha": digest, "size": len(raw), "encoding": "base64",
-                                      "content": b64encode(raw).decode()}
-        elif path.startswith(f"{base}/git/blobs/"):
-            data = self.blobs[path.rsplit("/", 1)[1]]
         else:
             return super().__call__(args)
         self.calls.append(tuple(args))
@@ -856,6 +894,48 @@ class WatchdogTests(unittest.TestCase):
         self.assertTrue(report.get("publication_only_failure_verified"))
         self.assertFalse(self.state.exists())
         self.assertNotIn(WRITE, gh.calls)
+
+    def test_clean_capture_without_new_originals_can_continue_after_failed_publication(self):
+        gh = NoNewOriginalsGithub()
+        report = self.supervise(gh)
+        self.assertEqual(report["decision"], "WOULD_DISPATCH_OFFICIAL_CONTINUE")
+        self.assertTrue(report.get("publication_only_failure_verified"))
+        self.assertFalse(report["dispatch_attempted"])
+        self.assertNotIn(WRITE, gh.calls)
+        self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "DISPATCHED_OFFICIAL_CONTINUE")
+        self.assertEqual(gh.calls.count(WRITE), 1)
+
+    def test_skipped_readback_requires_explicit_zero_archives_and_both_source_finishes(self):
+        for field, value in (
+                ("new_A_B_sealed", 1), ("new_A_B_git_archived", False),
+                ("new_conditioned_A_B_git_archived", 1), ("new_unadmitted_line_cards_archived", None),
+                ("condition_trials_frozen", 1), ("paired_comparable_races", 1),
+                ("new_encrypted_originals", [{"race_id": "202611260101"}])):
+            with self.subTest(field=field):
+                gh = NoNewOriginalsGithub()
+                gh.receipt[field] = value
+                self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "HOLD_CAPTURE_OUTCOME_UNVERIFIED")
+                self.assertNotIn(WRITE, gh.calls)
+        for job in ("official-sp-capture", "official-sp-settle"):
+            with self.subTest(job=job):
+                gh = NoNewOriginalsGithub()
+                del gh.leases[f"7.{job}.finish.json"]
+                self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "HOLD_CAPTURE_OUTCOME_UNVERIFIED")
+                self.assertNotIn(WRITE, gh.calls)
+
+    def test_skipped_readback_does_not_admit_an_unverified_archive_or_job_order(self):
+        gh = NoNewOriginalsGithub()
+        gh.receipt["statuses"]["FROZEN_ARCHIVE_UNVERIFIED"] = 1
+        self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "HOLD_CAPTURE_OUTCOME_UNVERIFIED")
+        self.assertNotIn(WRITE, gh.calls)
+        for job, changes in (
+                ("official-sp-independent-readback", {"steps": [{"name": "unexpected"}]}),
+                ("official-sp-settle", {"started_at": timestamp(71)})):
+            with self.subTest(job=job):
+                gh = NoNewOriginalsGithub()
+                gh.job_changes[job].update(changes)
+                self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "HOLD_CAPTURE_JOB_FAILED")
+                self.assertNotIn(WRITE, gh.calls)
 
     def test_verified_publication_failure_uses_the_existing_durable_attempt_guard(self):
         gh = PublicationFailureGithub()

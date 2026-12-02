@@ -200,20 +200,28 @@ def job_window(job, now, created, updated):
 
 
 def publication_failure_jobs(jobs, run, now, created, updated, capture_started, capture_finished):
-    """Identify the failed display job and the exact successful source evidence windows."""
+    """Identify the failed display job and preserve the trusted source evidence windows."""
     by_name = failed_run_jobs(jobs, run, PUBLISH_JOB)
-    require(by_name[CAPTURE_JOB]["conclusion"] == by_name[READBACK_JOB]["conclusion"] == "success",
-            JOB_HOLD)
+    require(by_name[CAPTURE_JOB]["conclusion"] == "success", JOB_HOLD)
 
     def window(name):
         return job_window(by_name[name], now, created, updated)
 
     capture_job = window(CAPTURE_JOB)
-    readback = window(READBACK_JOB)
     publication = window(PUBLISH_JOB)
-    require(capture_job[0] <= capture_started <= capture_finished <= capture_job[1]
-            <= readback[0] <= readback[1] <= publication[0], JOB_HOLD)
+    require(capture_job[0] <= capture_started <= capture_finished <= capture_job[1] <= publication[0],
+            JOB_HOLD)
     settlement = by_name[SETTLE_JOB]["conclusion"]
+    readback_job = by_name[READBACK_JOB]
+    if readback_job["conclusion"] == "skipped":
+        require(readback_job.get("steps") == [] and run["event"] == "workflow_dispatch"
+                and run["run_attempt"] == 1 and settlement == "success", JOB_HOLD)
+        settlement_window = window(SETTLE_JOB)
+        require(publication[1] <= settlement_window[0], JOB_HOLD)
+        return capture_job[1], None, settlement_window
+    readback = window(READBACK_JOB)
+    require(readback_job["conclusion"] == "success"
+            and capture_job[1] <= readback[0] <= readback[1] <= publication[0], JOB_HOLD)
     require(settlement == "success" or (run["event"] == "schedule" and settlement == "skipped"), JOB_HOLD)
     return capture_job[1], readback, window(SETTLE_JOB) if settlement == "success" else None
 
@@ -337,20 +345,30 @@ def baseline_receipt_ids(rows, count, day, *, readback=False):
     return found
 
 
-def require_publication_failure_proof(gh, run, now, summary, evidence):
+def require_publication_failure_proof(gh, run, now, summary, evidence, capture_step_window):
     _, readback_window, settlement_window = evidence
     day = summary.get("day_jst")
-    count = summary.get("new_A_B_git_archived")
-    require(type(day) is str and type(count) is int and 0 < count <= 8
-            and type(summary.get("new_A_B_sealed")) is int and summary["new_A_B_sealed"] == count
-            and summary.get("state") == "OFFICIAL_SP_BASELINES_ARCHIVED", OUTCOME_HOLD)
-    originals = baseline_receipt_ids(summary.get("new_encrypted_originals"), count, day)
-    readback = safe_job_report(gh, run, now, "readback", "keirin-git-independent.json", *readback_window)
-    require(readback.get("schema") == READBACK_SCHEMA and readback.get("day_jst") == day
-            and all(type(readback.get(key)) is int and readback[key] == count
-                    for key in ("new_archived", "independently_verified"))
-            and baseline_receipt_ids(readback.get("records"), count, day, readback=True) == originals,
-            OUTCOME_HOLD)
+    if readback_window is None:
+        zero_counts = ("new_A_B_sealed", "new_A_B_git_archived", "new_conditioned_A_B_git_archived",
+                       "new_unadmitted_line_cards_archived", "condition_trials_frozen", "paired_comparable_races")
+        require(summary.get("state") == "OFFICIAL_SP_DAY_REGISTERED_WITH_EXPLICIT_HOLDS"
+                and summary.get("new_encrypted_originals") == []
+                and all(type(summary.get(key)) is int and summary[key] == 0 for key in zero_counts)
+                and not any(summary["statuses"].get(status) for status in (
+                    "A_B_ARCHIVED_AWAITING_INDEPENDENT_READBACK", "FROZEN_ARCHIVE_UNVERIFIED")),
+                OUTCOME_HOLD)
+    else:
+        count = summary.get("new_A_B_git_archived")
+        require(type(count) is int and 0 < count <= 8
+                and type(summary.get("new_A_B_sealed")) is int and summary["new_A_B_sealed"] == count
+                and summary.get("state") == "OFFICIAL_SP_BASELINES_ARCHIVED", OUTCOME_HOLD)
+        originals = baseline_receipt_ids(summary.get("new_encrypted_originals"), count, day)
+        readback = safe_job_report(gh, run, now, "readback", "keirin-git-independent.json", *readback_window)
+        require(readback.get("schema") == READBACK_SCHEMA and readback.get("day_jst") == day
+                and all(type(readback.get(key)) is int and readback[key] == count
+                        for key in ("new_archived", "independently_verified"))
+                and baseline_receipt_ids(readback.get("records"), count, day, readback=True) == originals,
+                OUTCOME_HOLD)
     if settlement_window is None:
         return
     settlement = safe_job_report(gh, run, now, "settlement", "summary.json", *settlement_window)
@@ -361,11 +379,20 @@ def require_publication_failure_proof(gh, run, now, summary, evidence):
     lease_failed = settlement.get("source_lease_finish_failed")
     # A healthy tick with no provider work never opens the lazy source lease.
     no_lease = requests == 0 and no_provider_tick is True and lease_failed is None
+    check_lease = readback_window is None
     require(settlement.get("day_jst") == day and settlement.get("state") in SAFE_SETTLEMENT_STATES
             and settlement.get("provider_denied") is False and settlement.get("source_unavailable") is False
             and type(requests) is int and 0 <= requests <= 300 and type(no_provider_tick) is bool
             and (not no_provider_tick or requests == 0)
-            and (no_lease or lease_failed is False), "HOLD_CAPTURE_STOPPING_STATE")
+            and (no_lease or lease_failed is False or (check_lease and lease_failed is None)),
+            "HOLD_CAPTURE_STOPPING_STATE")
+    if check_lease:
+        _, entries = source_leases(gh, day)
+        closed_source_lease(gh, run, now, day, CAPTURE_JOB, entries, capture_step_window, summary["source_requests"])
+        if no_provider_tick:
+            require(not any(name.startswith(f"{run['id']}.{SETTLE_JOB}.") for name in entries), OUTCOME_HOLD)
+        else:
+            closed_source_lease(gh, run, now, day, SETTLE_JOB, entries, settlement_window, requests)
 
 
 def archive_lease_receipt(gh, entry):
@@ -539,7 +566,7 @@ def require_safe_capture(gh, capture, now):
     require(day.isoformat() == day_text and started.astimezone(JST).date() <= day
             <= min(finished.astimezone(JST).date(), today), OUTCOME_HOLD)
     if evidence is not None:
-        require_publication_failure_proof(gh, run, now, summary, evidence)
+        require_publication_failure_proof(gh, run, now, summary, evidence, (started, finished))
     if day == today and statuses.get("SOURCE_CAPTURE_BUDGET_PENDING", 0) > 0:
         return BACKLOG_RECENT, False
     return RECENT, False
