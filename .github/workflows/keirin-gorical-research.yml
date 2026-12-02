@@ -57,6 +57,11 @@ on:
         required: false
         type: boolean
         default: false
+      compare_historical_geometry:
+        description: 'Compare nominal prior-race bank geometry available by each official T-15'
+        required: false
+        type: boolean
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -74,7 +79,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}
   cancel-in-progress: true
 
 env:
@@ -283,6 +288,7 @@ jobs:
           COMPARE_LINE_ROLE_FORM: ${{ inputs.compare_line_role_form }}
           COMPARE_MEETING_DAY_FORM: ${{ inputs.compare_meeting_day_form }}
           COMPARE_PROFILE_FINISH_FORM: ${{ inputs.compare_profile_finish_form }}
+          COMPARE_HISTORICAL_GEOMETRY: ${{ inputs.compare_historical_geometry }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -297,7 +303,8 @@ jobs:
           if [ "$AUDIT_WEATHER" = true ]; then
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
                [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ] ||
-               [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ]; then
+               [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ] ||
+               [ "$COMPARE_HISTORICAL_GEOMETRY" = true ]; then
               exit 2
             fi
             command=weather-audit
@@ -321,6 +328,9 @@ jobs:
             fi
             if [ "$COMPARE_PROFILE_FINISH_FORM" = true ]; then
               args+=(--compare-profile-finish-form)
+            fi
+            if [ "$COMPARE_HISTORICAL_GEOMETRY" = true ]; then
+              args+=(--compare-historical-geometry)
             fi
           fi
           python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?
