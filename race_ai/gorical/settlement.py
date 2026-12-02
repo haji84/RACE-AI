@@ -546,25 +546,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
-def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
-                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False,
-                   preservation_coverage=None):
-    """Settle against the fixed official index after authenticating result history."""
-    from race_ai import keirin_official_nationwide_records as official
+def _official_lookups(store, private_pem, at):
     from research.chatgpt_dt_r1.official_history import OfficialHistory
 
-    if ordered_mc_only and (pace_only or matched_days is not None):
-        raise ValueError('GORICAL_SETTLEMENT_MODES_EXCLUSIVE')
-    day = checked_day(day).isoformat()
-    at = _utc(now())
-    if not private_pem:
-        raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
-    store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
-    if store.head != pin:
-        raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
-    if (pace_only or ordered_mc_only or strict_result_clock) and any(
-            clock(item['observed_at']) >= at for versions in store.index['results'].values() for item in versions):
-        raise OfficialResultClockPending('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
     def lookup(race_id, *, projection=None):
@@ -580,12 +564,6 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
 
         return original, verified_result if eligible else None, revisions
 
-    # The result reader already replayed the same metadata-bound A/B
-    # original and its saved GitHub witnesses. Read only the exact indexed
-    # original envelope again to retrieve the authenticated ticket order.
-    def baseline_lookup(original):
-        return store.read(original, private_pem)
-
     @lru_cache(maxsize=1)
     def paired_readers():
         # The timing-enabled reader and its ordinary projection authenticate
@@ -594,15 +572,44 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
         primary = OfficialHistory(store, private_pem, include_back=True)
         return primary, primary.with_half_lap(store)
 
-    @lru_cache(maxsize=12)
-    def registration_lookup(input_pin, day, code_commit):
-        return read_compatible_future_registration(repo, input_pin, day, code_commit)
-
     def timing_lookup(race_id):
         return lookup(race_id, projection=1)
 
     def paired_lookup(race_id):
         return lookup(race_id, projection=0)
+
+    return lookup, timing_lookup, paired_lookup
+
+
+def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
+                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False,
+                   preservation_coverage=None):
+    """Settle against the fixed official index after authenticating result history."""
+    from race_ai import keirin_official_nationwide_records as official
+
+    if ordered_mc_only and (pace_only or matched_days is not None):
+        raise ValueError('GORICAL_SETTLEMENT_MODES_EXCLUSIVE')
+    day = checked_day(day).isoformat()
+    at = _utc(now())
+    if not private_pem:
+        raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
+    store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
+    if store.head != pin:
+        raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
+    if (pace_only or ordered_mc_only or strict_result_clock) and any(
+            clock(item['observed_at']) >= at for versions in store.index['results'].values() for item in versions):
+        raise OfficialResultClockPending('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
+    lookup, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at)
+
+    # The result reader already replayed the same metadata-bound A/B
+    # original and its saved GitHub witnesses. Read only the exact indexed
+    # original envelope again to retrieve the authenticated ticket order.
+    def baseline_lookup(original):
+        return store.read(original, private_pem)
+
+    @lru_cache(maxsize=12)
+    def registration_lookup(input_pin, day, code_commit):
+        return read_compatible_future_registration(repo, input_pin, day, code_commit)
 
     pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
                 official_paired_lookup=paired_lookup)

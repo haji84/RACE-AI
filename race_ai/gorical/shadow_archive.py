@@ -212,13 +212,17 @@ def _origin_paths(repo, pin, day):
     return [path for path in paths.splitlines() if path.endswith('.origin.json')]
 
 
-def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False):
+def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False, slots=None):
     """Replay each durable server-origin proof before admitting its frozen ciphertext."""
     from .origin import verify_shadow_origin
 
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     saved_packets, ancestors = {}, {}
-    for path in _origin_paths(repo, pin, day):
+    paths = _origin_paths(repo, pin, day)
+    if slots is not None:
+        admitted_paths = {_paths(slot, day)[0].removesuffix('.sealed.json') + '.origin.json' for slot in slots}
+        paths = [path for path in paths if path in admitted_paths]
+    for path in paths:
         try:
             raw_proof = archive.read_blob_bytes(repo, pin, path, max_bytes=16_384)
             proof = json.loads(raw_proof)
