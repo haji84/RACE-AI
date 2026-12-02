@@ -315,7 +315,7 @@ def main(argv=None):
         if args.score_refresh:
             runtime, allowed_events = SCORE_RUNTIME, ('workflow_run', 'repository_dispatch')
         elif args.p1_refresh:
-            runtime, allowed_events = P1_RUNTIME, ('repository_dispatch',)
+            runtime, allowed_events = P1_RUNTIME, ('repository_dispatch', 'schedule')
         else:
             runtime, allowed_events = RUNTIME, ('workflow_run', 'workflow_dispatch')
         if any(os.getenv(key) != value for key, value in runtime.items()):
@@ -328,7 +328,8 @@ def main(argv=None):
         if args.p1_refresh:
             if not args.index_commit or any((args.day, args.upstream_run, args.upstream_sha)):
                 raise ValueError('GORICAL_PAGES_P1_INPUT_MISMATCH')
-            require_source_ready_dispatch(os.environ)
+            if event == 'repository_dispatch':
+                require_source_ready_dispatch(os.environ)
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         code_sha = os.environ['GITHUB_SHA']
         if not re.fullmatch('[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', 'HEAD')[1] != code_sha:

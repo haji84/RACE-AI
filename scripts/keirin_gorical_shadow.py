@@ -28,6 +28,8 @@ from race_ai.gorical.shadow_archive import append_first, append_verified_origins
 
 OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
 JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest'}
+_PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
+_AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
 
 
 def _now():
@@ -217,7 +219,7 @@ def main(argv=None):
         if args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
             revision = report['verified_origin_revision']
-            if os.environ['GITHUB_EVENT_NAME'] == 'repository_dispatch' and revision:
+            if os.environ['GITHUB_EVENT_NAME'] in _PREVIEW_EVENTS and revision:
                 if not re.fullmatch(r'[a-f0-9]{40}', revision) or not report['genuine_gorical_pre_cutoff_originals']:
                     raise ValueError('GORICAL_SHADOW_PREVIEW_ORIGIN_REQUIRED')
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
@@ -227,7 +229,7 @@ def main(argv=None):
             if not private or args.output is None:
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
-                automatic = os.environ['GITHUB_EVENT_NAME'] in ('repository_dispatch', 'workflow_run')
+                automatic = os.environ['GITHUB_EVENT_NAME'] in _AUTOMATIC_EVENTS
                 report = _freeze(args.repo, args.output, run, commit, private,
                                  compare_existing=args.compare_existing_models,
                                  adaptive_monte_carlo=args.adaptive_monte_carlo,

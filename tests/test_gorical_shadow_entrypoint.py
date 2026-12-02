@@ -14,7 +14,8 @@ from scripts import keirin_gorical_shadow as shadow
 
 class GoricalShadowEntrypointTests(unittest.TestCase):
     def test_only_protected_automatic_triggers_request_the_daily_comparison(self):
-        for event, expected in (('repository_dispatch', True), ('workflow_run', True), ('workflow_dispatch', False)):
+        for event, expected in (('repository_dispatch', True), ('workflow_run', True),
+                                ('schedule', True), ('workflow_dispatch', False)):
             with (self.subTest(event=event), patch.dict(os.environ, {
                     'GITHUB_EVENT_NAME': event, 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture',
                 }, clear=True), patch.object(shadow, '_trusted', return_value=('42', 'a' * 40)),
@@ -22,6 +23,46 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                 self.assertEqual(shadow.main(['freeze', '--repo', '.', '--output', '.']), 0)
                 self.assertEqual(freeze.call_args.kwargs['automatic_comparison'], expected)
                 self.assertFalse(freeze.call_args.kwargs['compare_existing'])
+
+    def test_schedule_requires_actual_protected_workflow_identity_and_code_pin(self):
+        policy = shadow.POLICY
+        runtime = {
+            'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': policy.repository_full_name,
+            'GITHUB_REPOSITORY_ID': str(policy.repository_id), 'GITHUB_REF': policy.allowed_ref,
+            'GITHUB_REF_PROTECTED': 'true', 'GITHUB_WORKFLOW_REF': (
+                f'{policy.repository_full_name}/{shadow.WORKFLOW}@{policy.allowed_ref}'
+            ), 'GITHUB_EVENT_NAME': 'schedule', 'GITHUB_JOB': 'attest',
+            'GITHUB_RUN_ID': '42', 'GITHUB_SHA': 'a' * 40, 'GITHUB_ACTOR_ID': '123',
+        }
+        with (patch.object(shadow, '_cmd', return_value=(0, 'a' * 40)),
+              patch.object(shadow, 'require_source_ready_dispatch') as guarded_notice):
+            with patch.dict(os.environ, runtime, clear=True):
+                self.assertEqual(shadow._trusted(Path('.'), 'attest'), ('42', 'a' * 40))
+            guarded_notice.assert_not_called()
+            for changed in ({'GITHUB_ACTIONS': 'false'}, {'GITHUB_REF_PROTECTED': 'false'},
+                            {'GITHUB_WORKFLOW_REF': 'wrong.yml'}, {'GITHUB_SHA': 'c' * 40}):
+                with (self.subTest(changed=changed), patch.dict(os.environ, dict(runtime, **changed), clear=True),
+                      self.assertRaisesRegex(ValueError, 'GORICAL_UNTRUSTED_RUNTIME')):
+                    shadow._trusted(Path('.'), 'attest')
+
+    def test_authenticated_schedule_and_repo_notice_can_emit_attested_preview_revision(self):
+        for event in ('schedule', 'repository_dispatch', 'workflow_dispatch', 'workflow_run'):
+            for revision, count in (('b' * 40, 1), (None, 0), ('malformed', 1), ('b' * 40, 0)):
+                with (self.subTest(event=event, revision=revision, count=count), TemporaryDirectory() as directory,
+                      patch.object(shadow, '_trusted', return_value=('42', 'a' * 40)),
+                      patch.object(shadow, '_attest', return_value={
+                          'verified_origin_revision': revision,
+                          'genuine_gorical_pre_cutoff_originals': count,
+                      }), redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+                    output = Path(directory) / 'output'
+                    output.touch()
+                    with patch.dict(os.environ, {'GITHUB_EVENT_NAME': event, 'GITHUB_OUTPUT': str(output)}):
+                        result = shadow.main(['attest', '--repo', '.', '--archive-revision', 'c' * 40])
+                    eligible = event in ('schedule', 'repository_dispatch')
+                    invalid = eligible and revision and (revision == 'malformed' or not count)
+                    self.assertEqual(result, 2 if invalid else 0)
+                    expected = f'preview_revision={revision}\n' if eligible and revision and not invalid else ''
+                    self.assertEqual(output.read_text(), expected)
 
     def test_runner_pins_archive_and_provides_optional_preparation_only_for_automatic_mode(self):
         repo = Path(__file__).resolve().parents[1]
