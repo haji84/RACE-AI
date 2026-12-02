@@ -82,6 +82,11 @@ on:
         required: false
         type: boolean
         default: false
+      audit_race_distance:
+        description: 'Audit scheduled race distance and laps in official originals retained by T-15'
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
@@ -94,7 +99,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}
   cancel-in-progress: true
 
 env:
@@ -308,6 +313,7 @@ jobs:
           COMPARE_LINE_FORMATION_SENSITIVITY: ${{ inputs.compare_line_formation_sensitivity }}
           COMPARE_HISTORICAL_BACK_TACTICS: ${{ inputs.compare_historical_back_tactics }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
+          AUDIT_RACE_DISTANCE: ${{ inputs.audit_race_distance }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -318,7 +324,7 @@ jobs:
           trap 'rm -rf -- "$private"' EXIT
           status=0
           args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
-          if [ "$AUDIT_WEATHER" = true ]; then
+          if [ "$AUDIT_WEATHER" = true ] || [ "$AUDIT_RACE_DISTANCE" = true ]; then
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
                [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ] ||
                [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ] ||
@@ -327,6 +333,9 @@ jobs:
               exit 2
             fi
             command=weather-audit
+            if [ "$AUDIT_RACE_DISTANCE" = true ]; then
+              args+=(--include-race-distance)
+            fi
           else
             command=official-replay
             args+=(--count "$OFFICIAL_REPLAY_COUNT")
@@ -370,9 +379,12 @@ jobs:
 
           report = json.loads(Path(sys.argv[1]).read_bytes())
           report.update(code_sha=os.environ['GITHUB_SHA'], run_id=os.environ['GITHUB_RUN_ID'])
-          audit = report['schema'] == 'GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1'
-          prefix, title = (('GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit') if audit
-                           else ('GORICAL_OFFICIAL_REPLAY ', 'GORICAL official retrospective results'))
+          if 'programmed_distance' in report:
+              prefix, title = 'GORICAL_OFFICIAL_DISTANCE_AUDIT ', 'GORICAL official race distance audit'
+          elif report['schema'] == 'GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1':
+              prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
+          else:
+              prefix, title = 'GORICAL_OFFICIAL_REPLAY ', 'GORICAL official retrospective results'
           print(prefix + json.dumps(report, sort_keys=True))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               print('## ' + title, '~~~json',

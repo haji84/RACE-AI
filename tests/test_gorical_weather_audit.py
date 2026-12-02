@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from race_ai import keirin_official_nationwide_records as records
 from race_ai.gorical.weather_audit import run_weather_audit
+from research.chatgpt_dt_r1.venues import VenueStore
 
 
 DAY = '2026-12-02'
@@ -41,7 +42,7 @@ def case(weather, clock=VERIFIED):
 
 
 class GoricalWeatherAuditTests(unittest.TestCase):
-    def _run(self, weather, *, verified=VERIFIED, change=None, failed_admission=False):
+    def _run(self, weather, *, verified=VERIFIED, change=None, failed_admission=False, include_race_distance=False):
         payload, admitted, meta = case(weather, verified)
         if change is not None:
             change(payload, admitted, meta)
@@ -50,7 +51,8 @@ class GoricalWeatherAuditTests(unittest.TestCase):
         with (patch.object(records, 'RecordStore', return_value=store),
               patch.object(records, 'prefetch_original_sources') as prefetch,
               patch.object(records, 'admit_original', **config)):
-            report = run_weather_audit(Path('.'), DAY, PIN, b'fixture')
+            report = run_weather_audit(Path('.'), DAY, PIN, b'fixture',
+                                       **({'include_race_distance': True} if include_race_distance else {}))
         prefetch.assert_called_once_with(store, [RACE])
         return report
 
@@ -64,6 +66,7 @@ class GoricalWeatherAuditTests(unittest.TestCase):
         self.assertEqual(detail['races_with_unit_and_observation_candidates'], {'temperature': 1})
         self.assertEqual(report['list']['races_with_static_labels'], {'weather': 1})
         self.assertEqual(report['admitted_weather_inputs'], 0)
+        self.assertNotIn('programmed_distance', report)
         for private in (RACE, '12.7', CAPTURE, 'private_id'):
             self.assertNotIn(private, json.dumps(report))
 
@@ -105,3 +108,40 @@ class GoricalWeatherAuditTests(unittest.TestCase):
 
         report = self._run({}, change=clock_as_datetime)
         self.assertEqual(report['coverage']['audited_races'], 1)
+
+
+    def test_programmed_distance_uses_the_admitted_detail_and_timely_geometry(self):
+        def distance_detail(payload, _admitted, _meta):
+            raw = page('SC0201', {'resultCd': 0, 'C0201data': {
+                'selRaceNo': 1, 'txtEventDate': '2026/12/02', 'kyori': '2,025', 'syukai': '5',
+            }}, '<script src="/sp/static/js/SC0201_v.js"></script>')
+            source_sha = sha256(raw).hexdigest()
+            payload['baseline_arguments']['card_arguments'].update(detail_raw=raw, detail_sha256=source_sha)
+            payload['snapshot']['cutoff_source']['bytes_sha256'] = source_sha
+
+        with patch.object(VenueStore, 'load') as load:
+            features = load.return_value.features
+            features.return_value = {'venue_circumference_m': 400.0}
+            report = self._run({}, change=distance_detail, include_race_distance=True)
+        features.assert_called_once_with('28', DAY, '2026-12-02T01:15:00+00:00')
+        self.assertEqual(report['coverage']['audited_races'], 1)
+        self.assertEqual(report['programmed_distance'], {
+            'verified_races': 1, 'holds': {}, 'scheduled_lap_counts': {5: 1},
+            'scheduled_races_over_two_laps': 1, 'distance_m_range': [2025, 2025],
+            'races_with_timely_nominal_geometry': 1,
+            'distance_beyond_two_laps_m_range': [1225.0, 1225.0],
+        })
+        self.assertNotIn(RACE, json.dumps(report))
+
+    def test_programmed_distance_holds_do_not_disable_other_audit_or_read_late_detail(self):
+        with patch.object(VenueStore, 'load') as load:
+            unbound = self._run({}, include_race_distance=True)
+            late = self._run({}, verified='2026-12-02T10:15:01+09:00', include_race_distance=True)
+        load.return_value.features.assert_not_called()
+        self.assertEqual(unbound['coverage']['audited_races'], 1)
+        self.assertEqual(unbound['programmed_distance']['verified_races'], 0)
+        self.assertEqual(unbound['programmed_distance']['holds'], {'HEADER_BINDING': 1})
+        self.assertEqual(unbound['programmed_distance']['distance_beyond_two_laps_m_range'], None)
+        self.assertEqual(late['coverage']['source_verified_after_t15'], 1)
+        self.assertEqual(late['programmed_distance']['verified_races'], 0)
+        self.assertEqual(late['programmed_distance']['holds'], {})
