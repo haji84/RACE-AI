@@ -79,40 +79,45 @@ class GoricalModelTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 replace(self.config, ability_uncertainty_scale=value)
 
-    def test_historical_attack_tendency_is_shut_off_only_after_final_back(self):
-        gated = replace(self.config, tactics_until_final_back=True)
+    def test_historical_attack_tendency_changes_only_after_final_back(self):
+        half = replace(self.config, late_tactics_weight=.5)
+        zero = replace(self.config, late_tactics_weight=0)
         for size in (7, 9):
             with self.subTest(size=size):
                 race, history = card(size), [completed()]
                 baseline = self.run_race(race, history)
                 explicit_default = predict(race, history, seed=441,
-                                           config=replace(self.config, tactics_until_final_back=False))
-                candidate = predict(race, history, seed=441, config=gated)
-                for forecast in (baseline, explicit_default, candidate):
+                                           config=replace(self.config, late_tactics_weight=1))
+                candidate = predict(race, history, seed=441, config=half)
+                no_late_tactics = predict(race, history, seed=441, config=zero)
+                for forecast in (baseline, explicit_default, candidate, no_late_tactics):
                     forecast['simulation'].pop('elapsed_seconds')
                 self.assertEqual(baseline, explicit_default)
+                self.assertNotIn('late_tactics_weight', baseline['config'])
                 self.assertNotIn('tactics_until_final_back', baseline['config'])
-                self.assertEqual(candidate['config'], dict(baseline['config'], tactics_until_final_back=True))
-                for name in ('training_sha256', 'input_sha256', 'rider_state', 'coverage'):
-                    self.assertEqual(candidate[name], baseline[name])
-                self.assertNotEqual(candidate['rider_state']['7']['attack_tendency'], 0)
-                for phase in ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK'):
-                    self.assertEqual(candidate['phases'][phase], baseline['phases'][phase])
-                self.assertNotEqual(candidate['phases']['FOURTH_CORNER'], baseline['phases']['FOURTH_CORNER'])
-                self.assertNotEqual(candidate['trifecta'], baseline['trifecta'])
+                for forecast, weight in ((candidate, .5), (no_late_tactics, 0.0)):
+                    self.assertEqual(forecast['config'], dict(baseline['config'], late_tactics_weight=weight))
+                    for name in ('training_sha256', 'input_sha256', 'rider_state', 'coverage'):
+                        self.assertEqual(forecast[name], baseline[name])
+                    self.assertNotEqual(forecast['rider_state']['7']['attack_tendency'], 0)
+                    for phase in ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK'):
+                        self.assertEqual(forecast['phases'][phase], baseline['phases'][phase])
+                    self.assertNotEqual(forecast['phases']['FOURTH_CORNER'], baseline['phases']['FOURTH_CORNER'])
+                    self.assertNotEqual(forecast['trifecta'], baseline['trifecta'])
+                self.assertNotEqual(candidate['trifecta'], no_late_tactics['trifecta'])
 
-    def test_historical_attack_phase_gate_is_inert_without_marks_and_requires_bool_and_single_batch(self):
+    def test_late_tactics_weight_is_inert_without_marks_and_requires_bounded_finite_fixed_batch(self):
         history = [dict(completed(), back_leader=None)]
         baseline = self.run_race(history=history)
-        gated = replace(self.config, tactics_until_final_back=True)
+        gated = replace(self.config, late_tactics_weight=.5)
         candidate = predict(card(), history, seed=441, config=gated)
         for forecast in (baseline, candidate):
             forecast['simulation'].pop('elapsed_seconds')
-        candidate['config'].pop('tactics_until_final_back')
+        candidate['config'].pop('late_tactics_weight')
         self.assertEqual(candidate, baseline)
-        for value in (1, 0, 'true', None):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'boolean'):
-                replace(self.config, tactics_until_final_back=value)
+        for value in (True, False, '.5', None, -.01, 1.01, float('inf'), float('nan')):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'LATE_TACTICS_WEIGHT'):
+                replace(self.config, late_tactics_weight=value)
         for budget in (dict(tolerance=.1), dict(trials=4097, max_trials=4097)):
             with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, 'FIXED_SINGLE_BATCH'):
                 replace(gated, **budget)

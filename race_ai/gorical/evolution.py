@@ -118,7 +118,7 @@ def checked_ordered_mc_calibration_trial(payload):
         raise ValueError(_ORDERED_MC_CALIBRATION_TRIAL) from None
 
 
-def research_candidates(control):
+def research_candidates(control, *, late_tactics_holdout=False):
     """One parameter changes per candidate. There is no generated executable code."""
     proposals = {
         'shorter_form_memory': dict(recency_days=7.0),
@@ -128,8 +128,8 @@ def research_candidates(control):
         'wider_ability_uncertainty': dict(ability_uncertainty_scale=1.25),
         'damped_ability_trend': dict(ability_trend=True),
     }
-    if control.trials <= _MAX_MOTION_BATCH and control.tolerance is None:
-        proposals['final_back_limited_tactics'] = dict(tactics_until_final_back=True)
+    if late_tactics_holdout and control.trials <= _MAX_MOTION_BATCH and control.tolerance is None:
+        proposals['half_strength_late_tactics'] = dict(late_tactics_weight=.5)
     return {name: replace(control, **alteration) for name, alteration in proposals.items()
             if any(getattr(control, key) != value for key, value in alteration.items())}
 

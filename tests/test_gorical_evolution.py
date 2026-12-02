@@ -44,13 +44,17 @@ class GoricalEvolutionTests(unittest.TestCase):
         trend = candidates['damped_ability_trend']
         self.assertEqual(trend.forecast_config(), dict(config.forecast_config(), ability_trend=True))
         self.assertNotIn('damped_ability_trend', research_candidates(trend))
-        tactics = candidates['final_back_limited_tactics']
-        self.assertEqual(tactics.forecast_config(), dict(config.forecast_config(), tactics_until_final_back=True))
-        self.assertNotIn('final_back_limited_tactics', research_candidates(tactics))
+        self.assertTrue(all(candidate.trials == config.trials for candidate in candidates.values()))
+
+    def test_half_strength_late_tactics_is_only_for_the_explicit_holdout(self):
+        config = SimulationConfig()
+        self.assertNotIn('half_strength_late_tactics', research_candidates(config))
+        tactics = research_candidates(config, late_tactics_holdout=True)['half_strength_late_tactics']
+        self.assertEqual(tactics.forecast_config(), dict(config.forecast_config(), late_tactics_weight=.5))
+        self.assertNotIn('half_strength_late_tactics', research_candidates(tactics, late_tactics_holdout=True))
         for study_config in (SimulationConfig(trials=1000, max_trials=2000, tolerance=.02),
                              SimulationConfig(trials=5000, max_trials=5000)):
-            self.assertNotIn('final_back_limited_tactics', research_candidates(study_config))
-        self.assertTrue(all(candidate.trials == config.trials for candidate in candidates.values()))
+            self.assertNotIn('half_strength_late_tactics', research_candidates(study_config, late_tactics_holdout=True))
 
     def test_retrospective_gain_only_qualifies_for_future_validation(self):
         decisions = choose_research_candidate(candidate_report())
