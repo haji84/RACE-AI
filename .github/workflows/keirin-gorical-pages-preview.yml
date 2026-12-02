@@ -9,6 +9,10 @@ on:
       index_commit:
         description: 'Optional official archive revision'
         type: string
+      browser_check:
+        description: 'Verify desktop and mobile layout in the runner browser'
+        type: boolean
+        default: false
   workflow_run:
     workflows: ['GORICAL protected P1 shadow']
     types: [completed]
@@ -97,12 +101,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
+      - name: Install the optional browser verifier
+        if: github.event_name == 'workflow_dispatch' && inputs.browser_check
+        run: python -m pip install --disable-pip-version-check playwright==1.56.0
       - name: Render the independently verified forecasts in a private temporary Pages tree
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           PAGES_DAY: ${{ inputs.day }}
           PAGES_INDEX: ${{ inputs.index_commit }}
+          GORICAL_PREVIEW_BROWSER_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_check && 'true' || 'false' }}
           UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
           UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -110,13 +118,18 @@ jobs:
           set -euo pipefail
           umask 077
           status=0
-          output="$(python -m scripts.keirin_gorical_pages_preview --day "$PAGES_DAY" --index-commit "$PAGES_INDEX" \
-            --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")" || status=$?
+          args=(--day "$PAGES_DAY" --index-commit "$PAGES_INDEX" --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")
+          if [ "$GORICAL_PREVIEW_BROWSER_CHECK" = true ]; then
+            args+=(--browser-check)
+          fi
+          output="$(python -m scripts.keirin_gorical_pages_preview "${args[@]}")" || status=$?
           if [ "$status" -ne 0 ]; then
             printf '%s\n' "$output"
             exit "$status"
           fi
-          jq -ce 'select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false)' <<< "$output"
+          jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" '
+            select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false
+              and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1"))' <<< "$output"
           {
             printf '## GORICAL Pages preview proof\n\n~~~json\n'
             jq '.' <<< "$output"

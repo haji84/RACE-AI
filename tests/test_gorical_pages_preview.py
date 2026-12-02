@@ -40,6 +40,48 @@ def odds():
 
 
 class GoricalPagesPreviewTests(unittest.TestCase):
+    def test_browser_check_only_extends_an_explicit_protected_manual_preview(self):
+        pin, code = 'a' * 40, 'c' * 40
+        env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),
+                   GITHUB_SHA=code, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only')
+        args = ['--day', DAY, '--index-commit', pin, '--browser-check']
+        with (patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()) as out,
+              patch.object(pages, 'which', return_value='/fixture/bin/chrome'),
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+              patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
+              patch.object(pages, '_read_pin', return_value=pin),
+              patch.object(pages, '_render_report', return_value={'published': False}) as render):
+            self.assertEqual(pages.main(args), 0)
+            self.assertEqual(json.loads(out.getvalue()), {'published': False})
+            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code,
+                                           browser_executable='/fixture/bin/chrome')
+        with (patch.dict(os.environ, dict(env, GITHUB_EVENT_NAME='workflow_run'), clear=True),
+              redirect_stdout(StringIO()) as out):
+            self.assertEqual(pages.main(['--browser-check']), 2)
+            self.assertEqual(json.loads(out.getvalue())['state'], 'GORICAL_PAGES_PREVIEW_HELD')
+            self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
+
+    def test_browser_check_consumes_the_private_staged_preview_before_cleanup(self):
+        browser = dict(schema='GORICAL_PAGES_BROWSER_VERIFICATION_V1')
+        at = clock(OBSERVED)
+        with (TemporaryDirectory() as runner, patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+              patch.object(pages, '_odds_snapshot', return_value=('b' * 40, odds())),
+              patch('race_ai.gorical.publication.build_preview_packet', return_value=packet()),
+              patch('race_ai.gorical.pages_browser.verify_preview_in_browser') as inspect):
+            def check_stage(folder, expected, executable):
+                self.assertEqual(folder.parent, Path(runner).resolve())
+                self.assertTrue((folder / 'gorical' / 'index.html').is_file())
+                self.assertEqual(expected['rendered_races'], 1)
+                self.assertEqual(executable, '/fixture/bin/chrome')
+                return browser
+
+            inspect.side_effect = check_stage
+            result = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture-only', at, 'c' * 40,
+                                          browser_executable='/fixture/bin/chrome')
+            self.assertEqual(result['browser_verification'], browser)
+            self.assertFalse(result['published'])
+            self.assertFalse(inspect.call_args.args[0].exists())
+
     def test_same_run_p1_preview_reads_the_exact_attested_pin_after_bot_validation(self):
         pin, current, code = 'a' * 40, 'b' * 40, 'c' * 40
         with TemporaryDirectory() as folder:
