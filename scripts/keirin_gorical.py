@@ -73,6 +73,8 @@ def _parser():
     checkpoints.add_argument('--repo', type=Path, required=True)
     checkpoints.add_argument('--day', required=True)
     checkpoints.add_argument('--index-commit', required=True)
+    checkpoints.add_argument('--as-of', help='The authenticated scorer request clock.')
+    checkpoints.add_argument('--result-set-sha256', help='The fixed result-set SHA-256 for an automatic audit.')
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -130,7 +132,8 @@ def main(argv=None):
             from race_ai.gorical.prospective_checkpoints import run_checkpoint_audit
 
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report = run_checkpoint_audit(args.repo, args.day, args.index_commit, private)
+            report = run_checkpoint_audit(args.repo, args.day, args.index_commit, private, as_of=args.as_of,
+                                          expected_result_set_sha256=args.result_set_sha256)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'editorial-phase-audit':

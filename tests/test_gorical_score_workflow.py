@@ -142,6 +142,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
 
+    def test_checkpoint_audit_is_an_independent_read_only_consumer(self):
+        text = WORKFLOW.read_text()
+        self.assertIn('checkpoint_audit: ${{ steps.score.outputs.checkpoint_audit }}', text)
+        job = text.split('  checkpoint-audit:\n', 1)[1].split('  retained-pace-replay:\n', 1)[0]
+        self.assertIn('needs: official-score', job)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", job)
+        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.checkpoint_audit != ''", job)
+        self.assertIn('permissions:\n      contents: read\n      actions: read', job)
+        self.assertIn('persist-credentials: false', job)
+        self.assertIn('prospective-checkpoint-audit', job)
+        self.assertIn('--as-of "$as_of" --result-set-sha256 "$result_set"', job)
+        self.assertNotIn('pages_refresh', job)
+        self.assertNotIn('upload-artifact', job)
+
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
         text = WORKFLOW.read_text()
         self.assertIn('retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}', text)

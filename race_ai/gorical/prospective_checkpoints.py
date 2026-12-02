@@ -21,14 +21,14 @@ from .settlement import (
 from .shadow_archive import verify_day_records
 
 SCHEMA = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1'
-_DAY = '2026-12-03'
+CHECKPOINT_DAY = '2026-12-03'
 _REGISTRATION = 'docs/evidence/gorical-611/dec3-beppu-prospective-checkpoint.registration.json'
 _REGISTRATION_FILE_SHA = '61ed1cec82a95a7abbdba2b8dfbac7b76a54dfaa907717316fa0fdb3a1d833b1'
 _PLAN_SHA = '9f5ead6b1e2439a33b469431079c1a7bb548985b4c1da52bdaa992990c222e87'
 
 
 def read_registration(repo, day):
-    if day != _DAY:
+    if day != CHECKPOINT_DAY:
         raise ValueError('GORICAL_CHECKPOINT_DAY_NOT_REGISTERED')
     raw = (Path(repo) / _REGISTRATION).read_bytes()
     if sha256(raw).hexdigest() != _REGISTRATION_FILE_SHA:
@@ -39,6 +39,56 @@ def read_registration(repo, day):
             or tuple(plan['phases']) != PHASES or plan['samples_with_official_results_at_registration'] != 0):
         raise ValueError('GORICAL_CHECKPOINT_INVALID_REGISTRATION')
     return plan
+
+
+def _closed_result_revisions(registration, index, at):
+    """Select the latest retained revisions without opening any private payload."""
+    if index['day_jst'] != registration['day']:
+        return None
+    revisions = {}
+    for case in registration['cases']:
+        race = case['race_id']
+        cutoff = clock(case['cutoff_at'])
+        original = index['originals'].get(race)
+        observed = index['results'].get(race)
+        if (not original or original['evidence_sha256'] != case['official_original_sha256']
+                or clock(original['cutoff_at']) != cutoff or not observed
+                or clock(observed[-1]['observed_at']) <= cutoff
+                or any(clock(row['observed_at']) >= at for row in observed)):
+            return None
+        revisions[race] = observed[-1]
+    return revisions
+
+
+def _result_set_digest(registration, revisions):
+    return digest(dict(registration_sha256=registration['plan_sha256'],
+                       results={race: checked_sha(row['evidence_sha256']) for race, row in revisions.items()}))
+
+
+def plan_checkpoint_audit(repo, day, index_commit, *, at, result_notice=None, completion=None,
+                          settlement_wakeup=False):
+    """Plan an audit only after the existing scorer has verified the triggering writer."""
+    if day != CHECKPOINT_DAY or sum((result_notice is not None, completion is not None, settlement_wakeup)) != 1:
+        return None
+    if result_notice is not None and result_notice['day'] != day:
+        return None
+    at = _utc(at)
+    registration = read_registration(repo, day)
+    if at <= max(clock(case['cutoff_at']) for case in registration['cases']):
+        return None
+    store = records.RecordStore(repo, day, index_commit=index_commit)
+    revisions = _closed_result_revisions(registration, store.index, at)
+    if revisions is None:
+        return None
+    latest = max(revisions.values(), key=lambda row: (clock(row['observed_at']), row['evidence_sha256']))
+    producer = result_notice if result_notice is not None else completion
+    if producer is not None and (latest['producer_run_id'] != str(producer['run_id'])
+                                 or latest['producer_commit'] != producer['head_sha']
+                                 or (result_notice is not None
+                                     and latest['evidence_sha256'] != result_notice['result_sha256'])):
+        return None
+    return dict(day=day, archive_commit=index_commit, as_of=at.isoformat(),
+                result_set_sha256=_result_set_digest(registration, revisions))
 
 
 def _matching_annotation(label, race, original, revision, registrations):
@@ -185,12 +235,20 @@ def score_checkpoint_cohort(registration, registered_originals, verified_records
     )
 
 
-def run_checkpoint_audit(repo, day, index_commit, private_pem, *, now=_now):
+def run_checkpoint_audit(repo, day, index_commit, private_pem, *, now=_now, as_of=None,
+                         expected_result_set_sha256=None):
     """Use only the protected study inputs, authenticated results and archived original forecasts."""
     registration = read_registration(repo, day)
     if not private_pem:
         raise ValueError('GORICAL_CHECKPOINT_EXISTING_OWNER_KEY_REQUIRED')
     at = _utc(now())
+    if (as_of is None) != (expected_result_set_sha256 is None):
+        raise ValueError('GORICAL_CHECKPOINT_INCOMPLETE_AUTOMATIC_REQUEST')
+    if as_of is not None:
+        fixed_at = clock(as_of)
+        if fixed_at > at:
+            raise OfficialResultClockPending('GORICAL_CHECKPOINT_AUTOMATIC_CLOCK_PENDING')
+        at = fixed_at
     annotations = load_annotations(repo, registration, as_of=at)
     base = records.RecordStore(repo, day, index_commit=registration['archive_commit'])
     result_store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -199,6 +257,11 @@ def run_checkpoint_audit(repo, day, index_commit, private_pem, *, now=_now):
                              '--is-ancestor', parent, child, okay=True)
     if status != 0:
         raise ValueError('GORICAL_CHECKPOINT_RESULT_INDEX_NOT_DESCENDED')
+    if expected_result_set_sha256 is not None:
+        revisions = _closed_result_revisions(registration, result_store.index, at)
+        if (revisions is None
+                or _result_set_digest(registration, revisions) != checked_sha(expected_result_set_sha256)):
+            raise ValueError('GORICAL_CHECKPOINT_AUTOMATIC_RESULT_SET_MISMATCH')
     cases = {case['race_id']: case for case in registration['cases']}
     for race, case in cases.items():
         meta = base.index['originals'][race]
@@ -217,4 +280,6 @@ def run_checkpoint_audit(repo, day, index_commit, private_pem, *, now=_now):
         annotations=annotations, timing_lookup=timing_lookup)
     report.update(archive_commit=child, archive_origin_holds=dict(sorted(archive_holds.items())),
                   annotation_set_sha256=digest(annotations))
+    if expected_result_set_sha256 is not None:
+        report.update(result_set_sha256=expected_result_set_sha256, as_of=at.isoformat())
     return report | {'evidence_sha256': digest(report)}

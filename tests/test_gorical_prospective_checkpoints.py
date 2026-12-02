@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -136,3 +137,98 @@ class CheckpointCohortTests(TestCase):
         self.assertEqual(actual['plan_sha256'], '9f5ead6b1e2439a33b469431079c1a7bb548985b4c1da52bdaa992990c222e87')
         with self.assertRaises(ValueError):
             audit.read_registration(repo, '2026-12-04')
+
+
+class AutomaticCheckpointPlanTests(TestCase):
+    def setUp(self):
+        self.repo = Path(__file__).resolve().parents[1]
+        self.plan = audit.read_registration(self.repo, DAY)
+        self.pin = 'b' * 40
+        self.head = 'c' * 40
+        self.run = '123'
+        self.ready_at = datetime(2026, 12, 3, 4, 15, tzinfo=timezone.utc)
+        self.index = {'day_jst': DAY, 'originals': {}, 'results': {}}
+        for number, case in enumerate(self.plan['cases']):
+            race = case['race_id']
+            self.index['originals'][race] = {'race_id': race, 'cutoff_at': case['cutoff_at'],
+                                              'evidence_sha256': case['official_original_sha256']}
+            self.index['results'][race] = [dict(evidence_sha256=str(number + 1) * 64,
+                observed_at=f'2026-12-03T04:0{number}:00+00:00', producer_run_id=self.run,
+                producer_commit=self.head)]
+        self.last_race = self.plan['cases'][-1]['race_id']
+        self.notice = {'day': DAY, 'result_sha256': '5' * 64, 'run_id': int(self.run), 'head_sha': self.head}
+        self.completion = {'run_id': self.run, 'head_sha': self.head}
+
+    def schedule(self, *, notice=None, completion=None, day=DAY, at=None, **options):
+        with patch.object(audit.records, 'RecordStore', return_value=SimpleNamespace(head=self.pin, index=self.index)):
+            return audit.plan_checkpoint_audit(self.repo, day, self.pin, at=at or self.ready_at,
+                                               result_notice=notice, completion=completion, **options)
+
+    def test_last_result_or_its_writer_completion_produce_the_same_stable_request(self):
+        request = self.schedule(notice=self.notice)
+        self.assertEqual(set(request), {'day', 'archive_commit', 'as_of', 'result_set_sha256'})
+        self.assertEqual(request['day'], DAY)
+        self.assertEqual(request['archive_commit'], self.pin)
+        self.assertEqual(request['as_of'], self.ready_at.isoformat())
+        self.assertEqual(request, self.schedule(completion=self.completion))
+        self.index['results']['unregistered'] = [dict(evidence_sha256='a' * 64)]
+        self.assertEqual(request, self.schedule(notice=self.notice))
+
+    def test_verified_settlement_wakeup_is_unpinned_and_keeps_the_same_result_identity(self):
+        self.assertEqual(self.schedule(settlement_wakeup=True), self.schedule(notice=self.notice))
+        self.assertIsNone(self.schedule(notice=self.notice, settlement_wakeup=True))
+        self.index['results'].pop(self.last_race)
+        self.assertIsNone(self.schedule(settlement_wakeup=True))
+
+    def test_unrelated_notification_wrong_writer_and_manual_execution_do_not_start(self):
+        self.assertIsNone(self.schedule(notice=self.notice | {'result_sha256': '4' * 64}))
+        self.assertIsNone(self.schedule(notice=self.notice | {'day': '2026-12-02'}))
+        self.assertIsNone(self.schedule(completion=self.completion | {'run_id': '124'}))
+        self.assertIsNone(self.schedule(notice=self.notice | {'head_sha': 'f' * 40}))
+        self.assertIsNone(self.schedule())
+
+    def test_missing_result_wrong_original_and_unsettled_clock_hold(self):
+        last = self.index['results'].pop(self.last_race)
+        self.assertIsNone(self.schedule(notice=self.notice))
+        self.index['results'][self.last_race] = last
+        original = self.index['originals'][self.last_race]['evidence_sha256']
+        self.index['originals'][self.last_race]['evidence_sha256'] = 'f' * 64
+        self.assertIsNone(self.schedule(notice=self.notice))
+        self.index['originals'][self.last_race]['evidence_sha256'] = original
+        last[0]['observed_at'] = self.ready_at.isoformat()
+        self.assertIsNone(self.schedule(notice=self.notice))
+        last[0]['observed_at'] = self.index['originals'][self.last_race]['cutoff_at']
+        self.assertIsNone(self.schedule(notice=self.notice))
+
+    def test_new_cohort_correction_changes_the_digest_and_invalidates_the_older_wake(self):
+        first = self.schedule(notice=self.notice)
+        version = self.index['results'][self.last_race][-1]
+        self.index['results'][self.last_race].append(version | {
+            'evidence_sha256': '6' * 64, 'observed_at': '2026-12-03T04:10:00+00:00'})
+        self.assertIsNone(self.schedule(notice=self.notice))
+        later = self.schedule(notice=self.notice | {'result_sha256': '6' * 64})
+        self.assertNotEqual(first['result_set_sha256'], later['result_set_sha256'])
+
+    def test_consumer_rejects_changed_results_before_opening_any_forecast(self):
+        request = self.schedule(notice=self.notice)
+        base = SimpleNamespace(head=self.plan['archive_commit'], index=self.index)
+        current = SimpleNamespace(head=self.pin, index=self.index, repo=self.repo)
+        self.index['results'][self.last_race][-1]['evidence_sha256'] = 'f' * 64
+        with (patch.object(audit.records, 'RecordStore', side_effect=(base, current)),
+              patch.object(audit.archive, '_cmd', return_value=(0, '')),
+              patch.object(audit, 'load_annotations', return_value=()),
+              patch.object(audit, 'verify_day_records') as forecasts):
+            with self.assertRaisesRegex(ValueError, 'AUTOMATIC_RESULT_SET_MISMATCH'):
+                audit.run_checkpoint_audit(self.repo, DAY, self.pin, b'fixture-key',
+                                           now=lambda: self.ready_at, as_of=request['as_of'],
+                                           expected_result_set_sha256=request['result_set_sha256'])
+        forecasts.assert_not_called()
+
+    def test_before_last_cutoff_and_different_day_do_not_open_archive(self):
+        with patch.object(audit.records, 'RecordStore') as archive_store:
+            early = datetime(2026, 12, 3, 3, 56, tzinfo=timezone.utc)
+            self.assertIsNone(audit.plan_checkpoint_audit(self.repo, DAY, self.pin, at=early,
+                                                          result_notice=self.notice))
+            self.assertIsNone(audit.plan_checkpoint_audit(self.repo, '2026-12-04', self.pin,
+                                                          at=self.ready_at, completion=self.completion))
+        archive_store.assert_not_called()
