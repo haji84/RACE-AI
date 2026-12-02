@@ -235,6 +235,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         expected = dict(scope='AUTHENTICATED_PUBLISHED_LINEUP_T15_STRICT_PRIOR_RESULTS',
                         target_races=1, target_races_with_known_lineup=1, target_adjacent_pairs=1,
                         target_pairs_with_1plus_prior_days=1, target_pairs_with_2plus_prior_days=0,
+                        target_role_starts=3, target_role_starts_with_1plus_prior_days=3,
+                        target_role_starts_with_2plus_prior_days=1,
                         strict_prior_race_references=4, eligible_prior_race_references=3)
         self.assertEqual(output['line_evidence'], expected)
 
@@ -243,7 +245,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         inputs.history.append(official_history_record(other_date, self.as_of))
         output, _, _, _ = self._run(compare=False, inputs=inputs, verify_line_evidence=True)
         expected.update(strict_prior_race_references=5, eligible_prior_race_references=4,
-                        target_pairs_with_2plus_prior_days=1)
+                        target_pairs_with_2plus_prior_days=1, target_role_starts_with_2plus_prior_days=3)
         self.assertEqual(output['line_evidence'], expected)
         self.assertNotIn(target['race_id'], str(output['line_evidence']))
         self.assertNotIn('012001', str(output['line_evidence']))
@@ -264,6 +266,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 evidence = output['line_evidence']
                 self.assertEqual(evidence['target_pairs_with_1plus_prior_days'], 0)
                 self.assertEqual(evidence['target_races_with_known_lineup'], int(changed_target == target))
+                self.assertEqual(evidence['target_role_starts'], 3 if changed_target == target else 0)
+                self.assertEqual(evidence['target_role_starts_with_1plus_prior_days'], 0)
+                self.assertEqual(evidence['target_role_starts_with_2plus_prior_days'], 0)
                 self.assertEqual(evidence['eligible_prior_race_references'], int(changed_prior == prior))
 
     def test_ready_inputs_without_official_result_are_reported_separately(self):

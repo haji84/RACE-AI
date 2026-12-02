@@ -18,6 +18,10 @@ on:
         description: 'Full Git SHA from the existing official archive'
         required: false
         type: string
+      official_replay_count:
+        description: 'Maximum official originals to replay for the selected day'
+        type: number
+        default: 12
       screen_archive:
         description: 'Evaluate the fixed secondary-archive candidate screen'
         required: false
@@ -256,6 +260,7 @@ jobs:
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
+          OFFICIAL_REPLAY_COUNT: ${{ inputs.official_replay_count }}
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
           VERIFY_LINE_EVIDENCE: ${{ inputs.verify_line_evidence }}
@@ -278,7 +283,7 @@ jobs:
             command=weather-audit
           else
             command=official-replay
-            args+=(--count 12)
+            args+=(--count "$OFFICIAL_REPLAY_COUNT")
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
               args+=(--compare-cutoff-time-band)
             fi
