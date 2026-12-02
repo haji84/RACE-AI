@@ -62,6 +62,22 @@ class GoricalModelTests(unittest.TestCase):
                 self.assertNotEqual(result['phases']['INITIAL']['order'], result['order'])
                 self.assertEqual(result['order'], self.run_race(card(size))['order'])
 
+    def test_widened_capability_uncertainty_changes_simulated_motion_before_finish(self):
+        baseline = self.run_race(card(), [completed()])
+        widened = replace(self.config, ability_uncertainty_scale=1.25)
+        trial = predict(card(), [completed()], seed=441, config=widened)
+        self.assertNotIn('ability_uncertainty_scale', baseline['config'])
+        self.assertEqual(trial['config']['ability_uncertainty_scale'], 1.25)
+        self.assertEqual(trial['training_sha256'], baseline['training_sha256'])
+        self.assertEqual(trial['rider_state'], baseline['rider_state'])
+        self.assertNotEqual(trial['phases']['BELL']['simulated_means'], baseline['phases']['BELL']['simulated_means'])
+        self.assertNotEqual(trial['trifecta'], baseline['trifecta'])
+        self.assertAlmostEqual(sum(trial['trifecta'].values()), 1.0)
+        self.assertEqual(trial['order'], trial['phases']['GOAL']['order'])
+        for value in (False, 0, float('inf'), 2.1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                replace(self.config, ability_uncertainty_scale=value)
+
     def profile_card(self):
         return dict(card(), race_id='202610080101', inputs_as_of='2026-10-08T00:45:00Z')
 

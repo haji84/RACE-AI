@@ -80,6 +80,7 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
     _need('form_estimator' not in forecast['config'], 'RESEARCH_FORM_NOT_ADMITTED_FOR_P1')
     _need('line_role_form' not in forecast['config'], 'RESEARCH_LINE_ROLE_NOT_ADMITTED_FOR_P1')
     _need('profile_finish_evidence' not in forecast['config'], 'RESEARCH_PROFILE_FINISH_NOT_ADMITTED_FOR_P1')
+    _need('ability_uncertainty_scale' not in forecast['config'], 'RESEARCH_ABILITY_UNCERTAINTY_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
