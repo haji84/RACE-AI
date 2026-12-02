@@ -53,10 +53,12 @@ def _parser():
                           help='Compare authenticated historical bank geometry in the official replay.')
     official.add_argument('--compare-profile-finish-form', action='store_true',
                           help='Compare prior form with authenticated individual finishes.')
-    weather = commands.add_parser('weather-audit', help='Audit retained official weather source shapes.')
+    weather = commands.add_parser('weather-audit', help='Audit retained official pre-race source fields.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
     weather.add_argument('--index-commit', required=True)
+    weather.add_argument('--include-race-distance', action='store_true',
+                         help='Count official scheduled distance and lap fields verified by T−15.')
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -114,7 +116,8 @@ def main(argv=None):
             from race_ai.gorical.weather_audit import run_weather_audit
 
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report = run_weather_audit(args.repo, args.day, args.index_commit, private)
+            report = run_weather_audit(args.repo, args.day, args.index_commit, private,
+                                       include_race_distance=args.include_race_distance)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0 if report['coverage']['audited_races'] else 2
         if args.command.startswith('pace-'):

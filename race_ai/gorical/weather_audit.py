@@ -1,4 +1,4 @@
-"""Measure weather source availability in retained official pre-race captures."""
+"""Measure source availability in retained official pre-race captures."""
 
 from collections import Counter
 import re
@@ -108,11 +108,26 @@ def _captures(receipt, payload, snapshot, verified_at):
     for kind, at in (('detail', detail_at), ('list', list_at)):
         source_sha = args[kind + '_sha256']
         document = receipt._body(args[kind + '_raw'], source_sha)
-        captures[kind] = (source_sha, _source_shape(document, receipt._embedded(document), at))
+        captures[kind] = (source_sha, document, receipt._embedded(document), at)
     return captures
 
 
-def run_weather_audit(repo, day, index_commit, private_pem, *, count=96):
+def _range(values):
+    return [min(values), max(values)] if values else None
+
+
+def _distance_report(distances, holds):
+    beyond_two_laps = [round(distance - 2 * circumference, 3) for distance, _, circumference in distances
+                       if circumference is not None]
+    return dict(verified_races=len(distances), holds=dict(holds),
+                scheduled_lap_counts=dict(Counter(laps for _, laps, _ in distances)),
+                scheduled_races_over_two_laps=sum(laps > 2 for _, laps, _ in distances),
+                distance_m_range=_range([distance for distance, _, _ in distances]),
+                races_with_timely_nominal_geometry=len(beyond_two_laps),
+                distance_beyond_two_laps_m_range=_range(beyond_two_laps))
+
+
+def run_weather_audit(repo, day, index_commit, private_pem, *, count=96, include_race_distance=False):
     """Re-admit originals at one Git pin and emit allowlisted counts only."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai import keirin_official_sp_receipt as receipt
@@ -129,6 +144,12 @@ def run_weather_audit(repo, day, index_commit, private_pem, *, count=96):
         'races_with_unit_and_observation_candidates')} for kind in ('detail', 'list')}
     source_pages = {kind: set() for kind in counts}
     venues = set()
+    if include_race_distance:
+        from research.chatgpt_dt_r1.venues import VenueStore
+        from .race_distance import RaceDistanceHold, scheduled_race_distance
+
+        venue_geometry = VenueStore.load()
+        distances, distance_holds = [], Counter()
     records.prefetch_original_sources(store, ids[:count])
     for rid in ids[:count]:
         meta = store.index['originals'][rid]
@@ -152,16 +173,30 @@ def run_weather_audit(repo, day, index_commit, private_pem, *, count=96):
                 coverage['source_verified_after_t15'] += 1
                 continue
             captures = _captures(receipt, payload, snapshot, verified_at)
+            shapes = {kind: _source_shape(document, embedded, at)
+                      for kind, (_, document, embedded, at) in captures.items()}
         except (KeyError, TypeError, ValueError, OSError):
             coverage['capture_binding_held'] += 1
             continue
         coverage['audited_races'] += 1
         venues.add(rid[8:10])
-        for kind, (source_sha, shape) in captures.items():
+        for kind, (source_sha, _, _, _) in captures.items():
             source_pages[kind].add(source_sha)
-            for metric, fields in shape.items():
+            for metric, fields in shapes[kind].items():
                 counts[kind][metric].update(fields)
-    return dict(schema='GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1', scope='SOURCE_AVAILABILITY_AUDIT',
-                day=day, archive_commit=store.head, coverage=dict(coverage, audited_venues=len(venues)),
-                admitted_weather_inputs=0, **{kind: dict(totals, unique_source_pages=len(source_pages[kind]))
-                                              for kind, totals in counts.items()})
+        if include_race_distance:
+            _, detail, _, _ = captures['detail']
+            try:
+                distance_m, laps = scheduled_race_distance(detail, rid)
+            except RaceDistanceHold as error:
+                distance_holds[error.stage] += 1
+            else:
+                geometry = venue_geometry.features(rid[8:10], day, (cutoff - T15).isoformat())
+                distances.append((distance_m, laps, geometry['venue_circumference_m']))
+    report = dict(schema='GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1', scope='SOURCE_AVAILABILITY_AUDIT',
+                  day=day, archive_commit=store.head, coverage=dict(coverage, audited_venues=len(venues)),
+                  admitted_weather_inputs=0, **{kind: dict(totals, unique_source_pages=len(source_pages[kind]))
+                                                for kind, totals in counts.items()})
+    if include_race_distance:
+        report['programmed_distance'] = _distance_report(distances, distance_holds)
+    return report
