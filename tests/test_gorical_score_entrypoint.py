@@ -115,6 +115,52 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(result['report']['missing_days'], ['2026-10-09'])
         write.assert_not_called()
 
+    def test_checkpoint_output_only_follows_a_verified_writer(self):
+        from race_ai.gorical import prospective_checkpoints
+
+        at = datetime(2026, 12, 3, 5, tzinfo=timezone.utc)
+        day, index = '2026-12-03', 'a' * 40
+        notice = {'day': day, 'result_sha256': 'c' * 64, 'run_id': 123, 'head_sha': 'd' * 40}
+        plan = dict(day=day, archive_commit=index, as_of=at.isoformat(), result_set_sha256='e' * 64)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'outputs'
+            env = {'GITHUB_OUTPUT': str(path), 'GITHUB_EVENT_NAME': 'workflow_dispatch'}
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.object(prospective_checkpoints, 'plan_checkpoint_audit', return_value=plan) as ready):
+                score._publish_checkpoint_audit(Path('.'), index, (day,), at, notice)
+                ready.assert_not_called()
+                self.assertFalse(path.exists())
+                os.environ['GITHUB_EVENT_NAME'] = 'repository_dispatch'
+                score._publish_checkpoint_audit(Path('.'), index, (day,), at, None)
+                ready.assert_called_once_with(Path('.'), day, index, at=at, result_notice=None,
+                                              completion=None, settlement_wakeup=True)
+                self.assertEqual(json.loads(path.read_text().split('=', 1)[1]), plan)
+                ready.reset_mock()
+                score._publish_checkpoint_audit(Path('.'), index, (day,), at, notice)
+                ready.assert_called_once_with(Path('.'), day, index, at=at, result_notice=notice,
+                                              completion=None, settlement_wakeup=False)
+                ready.reset_mock()
+                os.environ.update(GITHUB_EVENT_NAME='workflow_run', GORICAL_RESULT_COMPLETION_RUN_ID='123',
+                                  GORICAL_RESULT_COMPLETION_HEAD_SHA='d' * 40)
+                score._publish_checkpoint_audit(Path('.'), index, (day,), at, None)
+                ready.assert_called_once_with(Path('.'), day, index, at=at, result_notice=None,
+                                              completion={'run_id': '123', 'head_sha': 'd' * 40}, settlement_wakeup=False)
+
+    def test_checkpoint_planning_failure_preserves_existing_outputs(self):
+        from race_ai.gorical import prospective_checkpoints
+
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'outputs'
+            path.write_text('pages_refresh=preserved\n')
+            env = {'GITHUB_OUTPUT': str(path), 'GITHUB_EVENT_NAME': 'workflow_run',
+                   'GORICAL_RESULT_COMPLETION_RUN_ID': '123', 'GORICAL_RESULT_COMPLETION_HEAD_SHA': 'd' * 40}
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.object(prospective_checkpoints, 'plan_checkpoint_audit', side_effect=ValueError('private')),
+                  redirect_stdout(StringIO()) as out):
+                score._publish_checkpoint_audit(Path('.'), 'a' * 40, ('2026-12-03',), NOW, None)
+            self.assertEqual(path.read_text(), 'pages_refresh=preserved\n')
+            self.assertEqual(json.loads(out.getvalue()), dict(state='HELD_CHECKPOINT_AUDIT_PLAN', error_type='ValueError'))
+
     def test_optional_closed_pace_mode_rejects_non_workflow_events_before_key(self):
         run = self.run_entrypoint(notice(), GORICAL_PACE_CLOSED_CHECK='true')
         self.assertEqual(run.result, 2)

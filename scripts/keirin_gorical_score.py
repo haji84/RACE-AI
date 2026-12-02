@@ -300,6 +300,34 @@ def _publish_retained_pace_replay(repo, index, code, at):
         print(json.dumps(dict(state='HELD_RETAINED_PACE_REPLAY_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_checkpoint_audit(repo, index, days, at, result_notice):
+    try:
+        from race_ai.gorical.prospective_checkpoints import CHECKPOINT_DAY, plan_checkpoint_audit
+
+        if CHECKPOINT_DAY not in days:
+            return
+        event = os.environ['GITHUB_EVENT_NAME']
+        completion = None
+        if event == 'workflow_run':
+            run_id = os.environ.get('GORICAL_RESULT_COMPLETION_RUN_ID', '')
+            head_sha = os.environ.get('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
+            if not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or not re.fullmatch(r'[a-f0-9]{40}', head_sha):
+                return
+            completion = dict(run_id=run_id, head_sha=head_sha)
+        elif event != 'repository_dispatch':
+            return
+        # The authenticated settled notice has no result payload. It wakes the
+        # pinned archive check without supplying the day or any revision.
+        plan = plan_checkpoint_audit(repo, CHECKPOINT_DAY, index, at=at, result_notice=result_notice,
+                                     completion=completion,
+                                     settlement_wakeup=event == 'repository_dispatch' and result_notice is None)
+        if plan is not None:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('checkpoint_audit=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
+    except (GitCipherArchiveError, ImportError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_CHECKPOINT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
@@ -378,6 +406,7 @@ def main():
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)
+        _publish_checkpoint_audit(repo, index, days, datetime.now(timezone.utc), result_notice)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2
