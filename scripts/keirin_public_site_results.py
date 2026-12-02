@@ -908,6 +908,8 @@ def main():
     parser.add_argument('--refresh-rosters', action='store_true', help='Register new days from the canonical public projections.')
     parser.add_argument('--stop-when-complete', action='store_true',
                         help='Return 10 when every published race is matched or has a special result.')
+    parser.add_argument('--fail-if-provider-paused', action='store_true',
+                        help='Return 75 for a saved source pause so downstream source steps also stop.')
     args = parser.parse_args()
     from race_ai import keirin_secondary_result_consensus as consensus
     from scripts.keirin_capture_public_two_sources import fetch_once
@@ -916,7 +918,7 @@ def main():
     pause_file = result_dir / 'provider-pause.json'
     now = datetime.now(timezone.utc)
     if pause_is_active(pause_file, now):
-        return 0
+        return 75 if args.fail_if_provider_paused else 0
 
     # Leave time for the last pair of requests and the Git write before the job times out.
     deadline = time.monotonic() + 450

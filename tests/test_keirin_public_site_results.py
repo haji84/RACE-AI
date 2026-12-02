@@ -299,6 +299,9 @@ class PublicDailyRosterTests(unittest.TestCase):
              patch.object(publisher, 'collect') as collect:
             self.assertEqual(publisher.main(), 75)
             self.assertEqual(publisher.main(), 0)
+            with patch('sys.argv', ['publisher', '--state-directory', folder, '--refresh-rosters',
+                                    '--fail-if-provider-paused']):
+                self.assertEqual(publisher.main(), 75)
             self.assertEqual(json.loads((Path(folder) / 'results/provider-pause.json').read_text()),
                              dict(status=403, retry_at=None))
         refresh.assert_called_once()

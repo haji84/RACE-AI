@@ -284,9 +284,7 @@ def main():
                     odds_scratch = root / 'odds-scratch'
                     odds_scratch.mkdir(mode=0o700)
                     report['live_odds'] = odds.run(day, forecast, result_store, odds_scratch, captured_from=root)
-                    live = report['live_odds']
-                    source_stopped = (live['state'] == 'LIVE_ODDS_PROVIDER_PAUSED' or
-                                      live.get('stop') in ('PROVIDER_PAUSED', 'PROVIDER_UNAVAILABLE'))
+                    source_stopped = odds.provider_stopped(report['live_odds'])
                 if source_stopped:
                     with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
                         print('source_stopped=true', file=stream)

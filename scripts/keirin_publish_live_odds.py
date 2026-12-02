@@ -295,10 +295,16 @@ def run(day, store, result_store, scratch, *, captured_from=None, fetch=capture.
     return summary
 
 
+def provider_stopped(report):
+    return (report['state'] == 'LIVE_ODDS_PROVIDER_PAUSED' or
+            report.get('stop') in ('PROVIDER_PAUSED', 'PROVIDER_UNAVAILABLE'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--day', required=True)
+    parser.add_argument('--fail-if-provider-stopped', action='store_true')
     args = parser.parse_args()
     repo = args.repo.resolve()
     try:
@@ -320,7 +326,7 @@ def main():
     print(json.dumps(report, sort_keys=True))
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as stream:
         print(json.dumps(report, sort_keys=True), file=stream)
-    return 0
+    return 75 if args.fail_if_provider_stopped and provider_stopped(report) else 0
 
 
 if __name__ == '__main__':

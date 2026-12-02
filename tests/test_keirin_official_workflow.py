@@ -296,6 +296,8 @@ class OfficialWorkflow(unittest.TestCase):
         self.assertIn("steps.result-reconciliation.outcome != 'failure'", finalize)
         self.assertEqual(finalize.count("inputs.racecard_request == ''"), 4)
         self.assertEqual(finalize.count("needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'"), 3)
+        self.assertEqual(finalize.count("needs.publish-protected-daily-racecards.result != 'failure'"), 3)
+        self.assertIn("steps.public-odds.outcome != 'failure'", finalize)
 
     def test_public_dispatch_can_trigger_private_readback_only_from_the_actions_bot(self):
         readback = WORKFLOW.with_name('keirin-joint-original-readback.yml').read_text(encoding='utf-8')
