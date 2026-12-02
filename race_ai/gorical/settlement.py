@@ -10,8 +10,8 @@ from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.keirin_form_fall_blind_pdca import _tickets
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
-from .freeze import _git_pin, _utc, codec, validate_shadow_cipher
-from .official import T15, official_history_record
+from .freeze import _git_pin, _utc, checked_baseline_half_lap_times, codec, validate_shadow_cipher
+from .official import T15, _half_lap_report, _match_half_lap_times, official_history_record
 from .origin import checked_row
 from .pace_archive import read_compatible_future_registration
 from .pace_trial import checked_pace_trial
@@ -177,7 +177,31 @@ def _official_finish(payload, lookup, at):
     return 'scored', indexed, revision, (truth, result, original)
 
 
-def _official_pace_sample(payload, result, truth, at, independent_trial_sha, registration_lookup, timing_lookup):
+def _bound_timing_result(payload, result, truth, at, timing_lookup):
+    if timing_lookup is None:
+        return None, 'official_timing_reader_held'
+    _, _, revision, admitted = _official_finish(payload, timing_lookup, at)
+    if admitted is None:
+        return None, 'official_timing_result_held'
+    timed_truth, timed, _ = admitted
+    if (revision != result['result_revision_evidence_sha256'] or timed_truth != truth
+            or timed['result_source_sha256'] != result['result_source_sha256']):
+        return None, 'official_timing_binding_held'
+    return timed, None
+
+
+def _baseline_timing_score(predicted, result, timed_result):
+    timed, hold = timed_result()
+    if hold:
+        return None, hold
+    try:
+        pairs = _match_half_lap_times(predicted, result, timed)
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        pairs = None
+    return pairs, 'official_timing_measurements_held' if pairs is None else None
+
+
+def _official_pace_sample(payload, truth, independent_trial_sha, registration_lookup, timed_result):
     from .pace_prospective import score_pace_trial
 
     if independent_trial_sha is None:
@@ -191,20 +215,17 @@ def _official_pace_sample(payload, result, truth, at, independent_trial_sha, reg
         return None, None, 'pace_registration_held'
     if trial['trial_sha256'] != independent_trial_sha:
         return None, None, 'pace_independent_readback_held'
-    _, _, revision, admitted = _official_finish(payload, timing_lookup, at)
-    if admitted is None:
-        return registration, None, 'official_timing_result_held'
-    timed_truth, timed, _ = admitted
-    if (revision != result['result_revision_evidence_sha256'] or timed_truth != truth
-            or timed['result_source_sha256'] != result['result_source_sha256']):
-        return registration, None, 'official_timing_binding_held'
+    timed, hold = timed_result()
+    if hold:
+        return registration, None, hold
     try:
         return registration, score_pace_trial(payload['forecast'], trial, timed, truth), None
     except (KeyError, TypeError, ValueError):
         return registration, None, 'official_timing_measurements_held'
 
 
-def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup, timing_lookup):
+def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup,
+                    timing_lookup, baseline_times):
     reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
     if admitted is None:
         return reason, indexed, revision, None
@@ -215,13 +236,19 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
         return 'forecast_distribution_held', indexed, revision, None
     tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
     matched = _matched_scores(payload, result, truth['finish'], scores)
-    pace = (_official_pace_sample(payload, result, truth, at, independent_trial_sha, pace_registration_lookup, timing_lookup)
+    @lru_cache(maxsize=1)
+    def timed_result():
+        return _bound_timing_result(payload, result, truth, at, timing_lookup)
+
+    pace = (_official_pace_sample(payload, truth, independent_trial_sha, pace_registration_lookup, timed_result)
             if 'pace_trial' in payload and pace_registration_lookup is not None else None)
-    return 'scored', indexed, revision, (scores, tickets, matched, pace)
+    half_lap = _baseline_timing_score(baseline_times, result, timed_result) if baseline_times else None
+    return 'scored', indexed, revision, (scores, tickets, matched, pace, half_lap)
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
-                   matched_days=None, pace_registration_lookup=None, official_timing_lookup=None, pace_only=False):
+                   matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
+                   official_paired_lookup=None, pace_only=False):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -236,13 +263,16 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
     if matched_days is not None and day in matched_days:
         raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
-    if (pace_registration_lookup is None) != (official_timing_lookup is None):
+    if pace_registration_lookup is not None and official_timing_lookup is None:
         raise ValueError('GORICAL_SETTLEMENT_INCOMPLETE_PACE_READERS')
+    if matched_days is not None:
+        pace_registration_lookup = None
     counts = Counter(dict(records_read=0, verified_originals=0, scored=0,
                           result_revisions_in_index=0, revised_result_slots=0,
                           duplicate_records_ignored=0))
     coverage = Counter()
     seen, decisions, conflicts = {}, {}, set()
+    verify_baseline_timing = matched_days is None and not pace_only
     for item in verified_records:
         counts['records_read'] += 1
         try:
@@ -268,10 +298,23 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             continue
         if pace_only and 'pace_trial' not in payload:
             continue
+        baseline_times, baseline_hold = None, False
+        if verify_baseline_timing and 'baseline_half_lap_times' in payload:
+            try:
+                baseline_times = checked_baseline_half_lap_times(payload)
+            except ValueError:
+                baseline_hold = True
+        trial, trial_sha = payload.get('pace_trial'), proof.get('pace_trial_sha256')
+        timed_trial = (pace_registration_lookup is not None and trial_sha is not None
+                       and isinstance(trial, dict) and trial.get('trial_sha256') == trial_sha)
+        use_paired = official_paired_lookup is not None and (baseline_times or timed_trial)
+        primary_lookup = official_paired_lookup if use_paired else official_lookup
         reason, revisions, selected, metrics = _official_score(
-            payload, official_lookup, at, official_baseline_lookup, proof.get('pace_trial_sha256'),
-            pace_registration_lookup, official_timing_lookup)
-        decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared)
+            payload, primary_lookup, at, official_baseline_lookup, trial_sha,
+            pace_registration_lookup, official_timing_lookup, baseline_times)
+        baseline_starts = len(baseline_times) if baseline_times is not None else 0
+        decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared,
+                           baseline_starts, baseline_hold)
     for slot in conflicts:
         decisions.pop(slot, None)
     if conflicts:
@@ -284,9 +327,18 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     matched_laws = defaultdict(lambda: defaultdict(list))
     matched_holds, prepared_arms = Counter(), Counter()
     pace_trials, pace_holds = {}, Counter()
+    timing_coverage, time_pairs = Counter(), []
     matched_races = prepared_races = 0
     fingerprint = []
-    for slot, (reason, revisions, selected, version, metrics, prepared) in sorted(decisions.items()):
+    for slot, decision in sorted(decisions.items()):
+        reason, revisions, selected, version, metrics, prepared, baseline_starts, baseline_hold = decision
+        if baseline_hold:
+            timing_coverage['baseline_timing_evidence_held'] += 1
+        if baseline_starts:
+            timing_coverage.update(predicted_races=1, predicted_rider_starts=baseline_starts)
+            if metrics is None:
+                timing_coverage['forecast_distribution_held' if reason == 'forecast_distribution_held'
+                                else 'official_result_unavailable'] += 1
         counts['verified_originals'] += 1
         counts['result_revisions_in_index'] += len(revisions)
         counts['revised_result_slots'] += len(revisions) > 1
@@ -299,7 +351,15 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 matched_holds[reason] += 1
             continue
         counts['scored'] += 1
-        scores, (comparator_proof, paired, holds), (matched, matched_hold), pace = metrics
+        scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap = metrics
+        if half_lap is not None:
+            pairs, hold = half_lap
+            if hold:
+                timing_coverage[hold] += 1
+            else:
+                timing_coverage['matched_races'] += bool(pairs)
+                timing_coverage['missing_official_rider_times'] += baseline_starts - len(pairs)
+                time_pairs.extend(pairs)
         if pace is not None:
             registration, sample, hold = pace
             if hold:
@@ -355,6 +415,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                      for arm, labels in ticket_pairs.items()},
         ),
     )
+    if timing_coverage:
+        report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
     if pace_trials or pace_holds:
         from .pace_prospective import summarize_pace_day
 
@@ -386,7 +448,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
         raise ValueError('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
-    def lookup(race_id, *, with_timing=False):
+    def lookup(race_id, *, projection=None):
         original = store.index['originals'].get(race_id)
         if original is None:
             return None, None, []
@@ -394,7 +456,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                     if clock(item['observed_at']) < at]
         revisions = [item['evidence_sha256'] for item in eligible]
         def verified_result():
-            selected_reader = timed_reader() if with_timing else reader
+            selected_reader = reader if projection is None else paired_readers()[projection]
             return selected_reader._latest(store, original, eligible, at)
 
         return original, verified_result if eligible else None, revisions
@@ -406,17 +468,25 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
         return store.read(original, private_pem)
 
     @lru_cache(maxsize=1)
-    def timed_reader():
-        return reader.with_half_lap(store)
+    def paired_readers():
+        # The timing-enabled reader and its ordinary projection authenticate
+        # each revision once. Keep slots without eligible timing evidence
+        # on the untouched ordinary reader.
+        primary = OfficialHistory(store, private_pem, include_back=True)
+        return primary, primary.with_half_lap(store)
 
     @lru_cache(maxsize=12)
     def registration_lookup(input_pin, day, code_commit):
         return read_compatible_future_registration(repo, input_pin, day, code_commit)
 
     def timing_lookup(race_id):
-        return lookup(race_id, with_timing=True)
+        return lookup(race_id, projection=1)
 
-    pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup)
+    def paired_lookup(race_id):
+        return lookup(race_id, projection=0)
+
+    pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
+                official_paired_lookup=paired_lookup)
     return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
                           official_baseline_lookup=baseline_lookup if matched_days is None and not pace_only else None,
                           matched_days=matched_days, pace_only=pace_only, **(pace if matched_days is None else {}))

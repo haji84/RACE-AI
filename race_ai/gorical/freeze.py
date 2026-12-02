@@ -13,10 +13,10 @@ from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_sha, clock, digest
 from scripts.keirin_capture_official_form_history import _private_directory
 
-from .model import SimulationConfig
+from .model import SimulationConfig, _bounded
 from .official import OfficialInputs, T15, _source_bundle
 from .pace_archive import read_future_registration_with_budget
-from .pace_trial import checked_pace_trial, make_pace_trial_with_budget
+from .pace_trial import check_half_lap_times, checked_pace_trial, make_pace_trial_with_budget
 from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
 
@@ -87,6 +87,15 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
     _need('final_pace_scale' not in forecast['config'], 'RESEARCH_PACE_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
+
+
+def checked_baseline_half_lap_times(payload):
+    """Read optional timings from the same ciphertext as the unchanged forecast."""
+    if 'baseline_half_lap_times' not in payload:
+        return None
+    times = payload['baseline_half_lap_times']
+    check_half_lap_times(times, payload['forecast']['marginals'].keys())
+    return times
 
 
 def _adaptive_monte_carlo(forecast):
@@ -177,7 +186,25 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         if not timely:
             coverage['outside_margin_after_source'] += 1
             continue
-        forecast = predict(source.card, source.history, seed=seed_for(race_id), config=config)
+        predict_args = dict(seed=seed_for(race_id), config=config)
+        has_lap = _bounded((source.card.get('context') or {}).get('lap_m'), 200, 600) is not None
+        try:
+            forecast = predict(source.card, source.history, include_half_lap_times=has_lap, **predict_args)
+        except ValueError as exc:
+            if not has_lap or str(exc) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE':
+                raise
+            coverage['baseline_half_lap_held'] += 1
+            forecast = predict(source.card, source.history, **predict_args)
+            has_lap = False
+        telemetry = forecast.pop('half_lap_times', None)
+        half_lap = None
+        if has_lap:
+            try:
+                check_half_lap_times(telemetry, forecast['marginals'].keys())
+            except ValueError:
+                coverage['baseline_half_lap_held'] += 1
+            else:
+                half_lap = telemetry
         seal_at, timely = observe(cutoff)
         if not timely:
             coverage['outside_margin_after_prediction'] += 1
@@ -259,6 +286,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             source_read_at=source_read_at.isoformat(), seal_started_at=seal_at.isoformat(),
             forecast_sha256=digest(forecast), forecast=forecast, safe_report=_safe_report(day),
         )
+        if half_lap is not None:
+            payload['baseline_half_lap_times'] = half_lap
         if models:
             try:
                 payload['matched_inputs'] = make_matched_inputs(
@@ -286,6 +315,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage[reason] += 1
             continue
         coverage['new_ciphertexts'] += 1
+        if half_lap is not None:
+            coverage['baseline_half_lap_saved'] += 1
         if 'pace_trial' in payload:
             coverage['pace_trial_saved'] += 1
         for arm in payload.get('matched_inputs', {}).get('models', ()):
@@ -400,6 +431,12 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     )
     if result['model_version'].endswith(_ADAPTIVE_MODEL_SUFFIX):
         result['adaptive_monte_carlo'] = _adaptive_monte_carlo(forecast)
+    if independent_at is not None and 'baseline_half_lap_times' in payload:
+        try:
+            checked_baseline_half_lap_times(payload)
+            result['baseline_half_lap_read'] = True
+        except (KeyError, TypeError, ValueError):
+            result['baseline_half_lap_held'] = True
     if 'pace_trial' in payload and independent_at is not None and load_pace_registration is not None:
         try:
             registration = load_pace_registration(archive_commit, day, code_commit)

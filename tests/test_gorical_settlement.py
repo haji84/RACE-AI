@@ -26,7 +26,12 @@ class GoricalSettlementTests(unittest.TestCase):
         self.addCleanup(producer.doCleanups)
         self.original = producer.store.index['originals'][fixture.RACE]
         self.original['baseline_cipher_sha256'] = 'd' * 64
-        producer.freeze_day()
+        def source_without_timing(race_id, input_at):
+            normal = producer.source(race_id, input_at)
+            context = {key: value for key, value in normal.card['context'].items() if key != 'lap_m'}
+            return freeze.OfficialInputs(dict(normal.card, context=context), normal.history)
+
+        producer.freeze_day(source=source_without_timing)
         self.private = producer.private
         self.producer = producer
         self.public = producer.public
@@ -175,6 +180,115 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
 
+    def baseline_timing_record(self, *, malformed=False, matched=False):
+        payload = freeze.codec.decrypt_evidence(self.raw, self.private)
+        payload['baseline_half_lap_times'] = {
+            car: dict(p10_seconds=12.0, mean_seconds=13.0, p90_seconds=14.0)
+            for car in payload['forecast']['marginals']
+        }
+        if malformed:
+            payload['baseline_half_lap_times']['1']['p90_seconds'] = 0
+        if matched:
+            payload['matched_inputs'] = freeze.make_matched_inputs(
+                payload, fixture.matched_source_proof(), fixture.matched_arms(payload['forecast']),
+                payload['source_read_at'])
+        raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
+        proof = dict(self.proof, cipher_sha256=row['cipher_sha256'])
+        proof['evidence_sha256'] = digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
+        return row, raw, proof
+
+    def test_baseline_timing_uses_exact_pinned_result_and_reports_aggregate_only(self):
+        revision = self.result['result_revision_evidence_sha256']
+        timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.5)
+                     if item['car'] <= 2 else dict(item, half_lap_seconds=None)
+                     for item in self.result['result_rows']])
+
+        def score(result, timed_revisions=(revision,)):
+            lookup = Mock(return_value=(self.original, result, timed_revisions))
+            report = settlement.score_verified(fixture.DAY, [self.baseline_timing_record()],
+                lambda _: (self.original, self.result, [revision]), private_pem=self.private,
+                at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup)
+            lookup.assert_called_once_with(fixture.RACE)
+            self.assertEqual(report['scores'], self.score()['scores'])
+            return report
+
+        report = score(timed)
+        half = report['official_half_lap_verification']
+        self.assertEqual(half['coverage'], dict(predicted_races=1, predicted_rider_starts=7,
+                                               matched_races=1, matched_rider_starts=2,
+                                               missing_official_rider_times=5))
+        self.assertEqual(half['mean_absolute_error_seconds'], .5)
+        self.assertEqual(half['root_mean_square_error_seconds'], .5)
+        self.assertEqual(half['mean_error_seconds'], -.5)
+        self.assertEqual(half['empirical_80pct_interval_coverage'], 1)
+        self.assertSetEqual(set(half), {'state', 'measurement_source', 'interval', 'coverage',
+                                       'mean_absolute_error_seconds', 'root_mean_square_error_seconds',
+                                       'mean_error_seconds', 'empirical_80pct_interval_coverage'})
+        variants = (
+            (dict(timed, result_source_sha256='8' * 64), [revision]),
+            (dict(timed, official_back_leader_car=2), [revision]),
+            (dict(timed, result_revision_evidence_sha256='8' * 64), ['8' * 64]),
+        )
+        for result, revisions in variants:
+            with self.subTest(result=result):
+                rejected = score(result, revisions)['official_half_lap_verification']
+                self.assertEqual(rejected['coverage']['official_timing_binding_held'], 1)
+                self.assertEqual(rejected['coverage']['matched_rider_starts'], 0)
+                self.assertIsNone(rejected['mean_absolute_error_seconds'])
+
+    def test_live_timing_and_rank_share_one_authenticated_result_replay(self):
+        verified = dict(self.result, source_verified_at=fixture.START.isoformat())
+        timed = dict(verified, result_rows=[dict(item, half_lap_seconds=13.0) for item in verified['result_rows']])
+        versions = [dict(evidence_sha256=verified['result_revision_evidence_sha256'],
+                         observed_at=verified['result_at'])]
+        store = SimpleNamespace(repo='.', head=fixture.COMMIT, day=fixture.DAY, index={
+            'originals': {fixture.RACE: self.original}, 'results': {fixture.RACE: versions},
+        }, read=Mock(return_value=self.matching_baseline()))
+        with (patch('race_ai.keirin_official_nationwide_records.RecordStore', return_value=store),
+              patch('research.chatgpt_dt_r1.official_history._project_authenticated',
+                    return_value=((verified, None, None), {}, {})) as admitted,
+              patch('research.chatgpt_dt_r1.official_history._with_half_laps',
+                    return_value=(timed, None, None)) as measured):
+            report = settlement.run_settlement('.', fixture.DAY, fixture.COMMIT, self.private,
+                [self.baseline_timing_record()], now=lambda: fixture.CUTOFF + timedelta(minutes=10))
+        self.assertEqual(report['counts']['scored'], 1)
+        self.assertEqual(report['official_half_lap_verification']['coverage']['matched_rider_starts'], 7)
+        admitted.assert_called_once()
+        measured.assert_called_once()
+
+    def test_baseline_timing_failure_or_absence_never_changes_ordinary_rank(self):
+        lookup = Mock()
+        revision = self.result['result_revision_evidence_sha256']
+        ordinary = self.score()
+        for variant, expected, has_ordinary_result in (
+            ([(self.row, self.raw, self.proof)], None, True),
+            ([self.baseline_timing_record(malformed=True)], 'baseline_timing_evidence_held', True),
+            ([self.baseline_timing_record()], 'official_result_unavailable', False),
+        ):
+            with self.subTest(counter=expected):
+                result = self.result if has_ordinary_result else None
+                report = settlement.score_verified(fixture.DAY, variant,
+                    lambda _: (self.original, result, [revision]), private_pem=self.private,
+                    at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup)
+                if expected is None:
+                    self.assertEqual(report, ordinary)
+                else:
+                    self.assertEqual(report['official_half_lap_verification']['coverage'][expected], 1)
+                self.assertEqual(report['counts']['scored'], int(has_ordinary_result))
+        lookup.assert_not_called()
+
+    def test_matched_only_does_not_read_or_report_baseline_timing(self):
+        lookup = Mock()
+        primary = Mock(return_value=(self.original, self.result, [self.result['result_revision_evidence_sha256']]))
+        report = settlement.score_verified(fixture.DAY, [self.baseline_timing_record(matched=True)],
+            primary, private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10), matched_days={},
+            official_timing_lookup=lookup, official_paired_lookup=lookup)
+        self.assertEqual(report['counts']['scored'], 1)
+        self.assertNotIn('official_half_lap_verification', report)
+        lookup.assert_not_called()
+        primary.assert_called_once_with(fixture.RACE)
+
     def test_pace_trial_scores_only_the_same_pinned_timing_result(self):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)
         source = self.producer.source(fixture.RACE, payload['input_at'])
@@ -185,6 +299,7 @@ class GoricalSettlementTests(unittest.TestCase):
         registration['evidence_sha256'] = digest(registration)
         payload['pace_trial'] = make_pace_trial(registration, source, payload['forecast'],
                                                prediction_at=payload['source_read_at'], predict=predict)
+        payload['baseline_half_lap_times'] = payload['pace_trial']['baseline_half_lap_times']
         raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
         row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
         proof_fields = {key: value for key, value in self.proof.items() if key != 'evidence_sha256'}
@@ -193,15 +308,18 @@ class GoricalSettlementTests(unittest.TestCase):
         timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.0) for item in self.result['result_rows']])
         registry = Mock(return_value=registration)
 
-        def score_with_timing(timing, independent_trial_sha=None):
+        def score_with_timing(timing, independent_trial_sha=None, *, pace_only=False):
             proof = dict(proof_fields)
             if independent_trial_sha is not None:
                 proof['pace_trial_sha256'] = independent_trial_sha
             proof['evidence_sha256'] = digest(proof)
-            return settlement.score_verified(fixture.DAY, [(row, raw, proof)],
+            lookup = Mock(return_value=(self.original, timing, [revision]))
+            report = settlement.score_verified(fixture.DAY, [(row, raw, proof)],
                 lambda _: (self.original, self.result, [revision]), private_pem=self.private,
                 at=fixture.CUTOFF + timedelta(minutes=10), pace_registration_lookup=registry,
-                official_timing_lookup=lambda _: (self.original, timing, [revision]))
+                official_timing_lookup=lookup, pace_only=pace_only)
+            lookup.assert_called_once_with(fixture.RACE)
+            return report
 
         held = score_with_timing(timed)
         self.assertEqual(held['counts']['scored'], 1)
@@ -212,7 +330,11 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(accepted['counts']['scored'], 1)
         [pace] = accepted['pace_prospective']['cohorts']
         self.assertEqual((pace['paired_races'], pace['paired_rider_starts']), (1, 7))
+        self.assertEqual(accepted['official_half_lap_verification']['coverage']['matched_rider_starts'], 7)
         registry.assert_called_once_with(fixture.COMMIT, fixture.DAY, fixture.CODE)
+        pace_only = score_with_timing(timed, sha, pace_only=True)
+        self.assertNotIn('official_half_lap_verification', pace_only)
+        self.assertEqual(pace_only['pace_prospective'], accepted['pace_prospective'])
         changed = score_with_timing(dict(timed, result_source_sha256='8' * 64), sha)
         self.assertEqual(changed['counts']['scored'], 1)
         self.assertEqual(changed['pace_prospective']['holds']['official_timing_binding_held'], 1)

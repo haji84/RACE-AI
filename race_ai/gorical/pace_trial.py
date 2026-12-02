@@ -72,7 +72,8 @@ def _primary(forecast, race_id, cutoff, input_at):
     return cars
 
 
-def _timing(times, cars):
+def check_half_lap_times(times, cars):
+    """Validate private per-rider timing summaries for a complete field."""
     _need(type(times) is dict and times.keys() == cars)
     for row in times.values():
         _need(type(row) is dict and row.keys() == set(_TIMES))
@@ -103,8 +104,8 @@ def _check_arms(trial, forecast, cars):
           and all(type(phase) is dict and phase.keys() == {'leader'} for phase in pair['phases'].values()))
     _laws(forecast, cars)
     _laws(pair, cars)
-    _timing(trial['baseline_half_lap_times'], cars)
-    _timing(pair['half_lap_times'], cars)
+    check_half_lap_times(trial['baseline_half_lap_times'], cars)
+    check_half_lap_times(pair['half_lap_times'], cars)
     _need(pair['phases']['FINAL_BACK']['leader'] == forecast['phases']['FINAL_BACK']['leader'])
 
 
