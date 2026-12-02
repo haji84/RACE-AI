@@ -128,9 +128,9 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
              history_races=verified_history['history_races']))
 
 
-def _timely_line_pairs(row):
+def _timely_line_membership(row):
     """Read only the published lineup already bound to this official original."""
-    from research.chatgpt_dt_r1.official_line_relationships import _groups
+    from research.chatgpt_dt_r1.official_line_relationships import _groups, _role
 
     try:
         cutoff = clock(row['cutoff_at'])
@@ -150,7 +150,9 @@ def _timely_line_pairs(row):
         groups = _groups(row, ids)
         if not groups:
             return None
-        return {(ids[front], ids[rear]) for group in groups for front, rear in pairwise(group)}
+        pairs = {(ids[front], ids[rear]) for group in groups for front, rear in pairwise(group)}
+        roles = {(ids[car], _role(index, group)) for group in groups for index, car in enumerate(group)}
+        return pairs, roles
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -168,13 +170,15 @@ def _line_evidence_counts(inputs):
             return counts
     except (KeyError, TypeError, ValueError):
         return counts
-    target_pairs = _timely_line_pairs(target)
-    if (target_pairs is not None and target['line_groups'] == inputs.card.get('lines')
+    target_lineup = _timely_line_membership(target)
+    if (target_lineup is not None and target['line_groups'] == inputs.card.get('lines')
             and clock(target['source_verified_at']) <= at <= cutoff - T15):
+        target_pairs, target_roles = target_lineup
         counts['target_races_with_known_lineup'] += 1
         counts['target_adjacent_pairs'] += len(target_pairs)
+        counts['target_role_starts'] += len(target_roles)
     else:
-        target_pairs = set()
+        target_pairs, target_roles = set(), set()
     try:
         raw_history = inputs.comparison_args['history_args']['history_records']
         by_id = {row['race_id']: row for row in raw_history}
@@ -182,13 +186,13 @@ def _line_evidence_counts(inputs):
         return counts
     if len(by_id) != len(raw_history):
         return counts
-    prior_days = defaultdict(set)
+    pair_days, role_days = defaultdict(set), defaultdict(set)
     for projected in inputs.history:
         row = by_id.get(projected['race_id'])
         if row is None:
             continue
-        pairs = _timely_line_pairs(row)
-        if pairs is None:
+        lineup = _timely_line_membership(row)
+        if lineup is None:
             continue
         try:
             matches = row['day'] < target['day'] and official_history_record(row, input_at) == projected
@@ -196,10 +200,15 @@ def _line_evidence_counts(inputs):
             continue
         if matches:
             counts['eligible_prior_race_references'] += 1
+            pairs, roles = lineup
             for pair in pairs & target_pairs:
-                prior_days[pair].add(row['day'])
-    counts['target_pairs_with_1plus_prior_days'] += len(prior_days)
-    counts['target_pairs_with_2plus_prior_days'] += sum(len(days) >= 2 for days in prior_days.values())
+                pair_days[pair].add(row['day'])
+            for role in roles & target_roles:
+                role_days[role].add(row['day'])
+    counts['target_pairs_with_1plus_prior_days'] = len(pair_days)
+    counts['target_pairs_with_2plus_prior_days'] = sum(len(days) >= 2 for days in pair_days.values())
+    counts['target_role_starts_with_1plus_prior_days'] = len(role_days)
+    counts['target_role_starts_with_2plus_prior_days'] = sum(len(days) >= 2 for days in role_days.values())
     return counts
 
 
@@ -338,7 +347,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     line_coverage = Counter(dict.fromkeys((
         'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
         'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
-        'strict_prior_race_references', 'eligible_prior_race_references',
+        'strict_prior_race_references', 'eligible_prior_race_references', 'target_role_starts',
+        'target_role_starts_with_1plus_prior_days', 'target_role_starts_with_2plus_prior_days',
     ), 0)) if verify_line_evidence else None
     model_version = None
     for race_id in ids[:count]:
