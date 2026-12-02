@@ -26,6 +26,7 @@ ADAPTIVE_P1_CONFIG = SimulationConfig(max_trials=16_000, tolerance=.01)
 _ADAPTIVE_MODEL_SUFFIX = '-adaptive-p1-v1'
 _SHA40 = re.compile(r'[0-9a-f]{40}')
 _COMPARISON_RESERVE = timedelta(seconds=60)
+_AUTOMATIC_COMPARISON_RESERVE = timedelta(minutes=4)
 
 
 def _need(ok, code):
@@ -118,7 +119,8 @@ def _commit_cipher(path, raw, *, before_commit):
 
 
 def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
-                count, predict, config, now, existing_slots=(), compare=None):
+                count, predict, config, now, existing_slots=(), compare=None,
+                automatic_comparison=False, prepare_comparators=None):
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
     day = store.day
@@ -137,6 +139,14 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
     originals = store.index['originals']
     candidates = sorted((clock(meta['cutoff_at']), race_id, meta) for race_id, meta in originals.items())
     coverage = Counter()
+    automatic_attempted = False
+    reserve = _COMPARISON_RESERVE
+    if automatic_comparison:
+        existing_slots = tuple(existing_slots)
+        if existing_slots or any(folder.glob('*.sealed.json')):
+            compare = None
+            coverage['automatic_comparison_existing_slots_held'] += 1
+        reserve = _AUTOMATIC_COMPARISON_RESERVE
     attempted = 0
     for cutoff, race_id, meta in candidates:
         at, timely = observe(cutoff)
@@ -171,20 +181,45 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             forecast['model_version'] += _ADAPTIVE_MODEL_SUFFIX
             _adaptive_monte_carlo(forecast)
         models, comparison_started_at = {}, seal_at
-        if compare is not None:
-            if cutoff - T15 - seal_at < _COMPARISON_RESERVE:
-                coverage['matched_models_outside_compute_reserve'] += 1
+        if compare is not None and not automatic_attempted:
+            if cutoff - T15 - seal_at < reserve:
+                reason = ('automatic_comparison_outside_compute_reserve' if automatic_comparison
+                          else 'matched_models_outside_compute_reserve')
+                coverage[reason] += 1
             else:
-                try:
-                    models = compare(source, forecast, at.isoformat(), comparison_started_at.isoformat())
-                except TimeoutError:
-                    coverage['matched_model_compute_budget_held'] += 1
-                except (KeyError, OSError, TypeError, ValueError):
-                    coverage['matched_model_inference_held'] += 1
-                seal_at, timely = observe(cutoff)
-                if not timely:
-                    coverage['outside_margin_after_matched_prediction'] += 1
-                    continue
+                prepared = True
+                if automatic_comparison:
+                    automatic_attempted = True
+                    coverage['automatic_comparison_attempted'] += 1
+                    if prepare_comparators is not None:
+                        try:
+                            prepare_comparators()
+                        except Exception:
+                            prepared = False
+                            coverage['automatic_comparison_preparation_held'] += 1
+                        seal_at, timely = observe(cutoff)
+                        if not timely:
+                            coverage['outside_margin_after_comparator_preparation'] += 1
+                            continue
+                        comparison_started_at = seal_at
+                        if prepared and cutoff - T15 - seal_at < _COMPARISON_RESERVE:
+                            prepared = False
+                            coverage['automatic_comparison_outside_compute_reserve'] += 1
+                if prepared:
+                    try:
+                        models = compare(source, forecast, at.isoformat(), comparison_started_at.isoformat())
+                    except TimeoutError:
+                        coverage['matched_model_compute_budget_held'] += 1
+                    except (KeyError, OSError, TypeError, ValueError):
+                        coverage['matched_model_inference_held'] += 1
+                    except Exception:
+                        if not automatic_comparison:
+                            raise
+                        coverage['matched_model_inference_held'] += 1
+                    seal_at, timely = observe(cutoff)
+                    if not timely:
+                        coverage['outside_margin_after_matched_prediction'] += 1
+                        continue
         payload = dict(
             schema=SCHEMA, scope=SHADOW, stage=STAGE, day_jst=day, race_id=race_id,
             slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
@@ -232,11 +267,13 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
 
 def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pem,
                         output_dir, count, predict, config, now=_utc_now, existing_slots=(),
-                        compare_existing=False):
+                        compare_existing=False, automatic_comparison=False, prepare_comparators=None):
     """Read prior-day official history and seal new, still-timely P1 candidates.
 
     Same-day official results are never requested. Files created here require
     protected platform readback before they are admitted as genuine originals.
+    Automatic matched comparison may prepare the pinned optional models once,
+    only in the first batch with sufficient time for the primary seal.
     """
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -246,6 +283,7 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
 
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     _need(_utc(now()).astimezone(JST).date() == checked_day(day), 'NOT_CURRENT_JST_DAY')
+    _need(not (compare_existing and automatic_comparison), 'COMPARISON_MODES_EXCLUSIVE')
     store = records.RecordStore(Path(repo), day, index_commit=_git_pin(index_commit), reuse_owner_key=True)
     _need(store.head == index_commit, 'ARCHIVE_COMMIT_MISMATCH')
     code_commit = _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1]
@@ -257,10 +295,10 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
                               cache=cache, reader=reader, venues=venues, at=at)
 
     available, compare = set(), None
-    if compare_existing:
-        from .comparators import compare_with_budget
-
+    if compare_existing or automatic_comparison:
         def compare(source, _forecast, input_at, prediction_at):
+            from .comparators import compare_with_budget
+
             loaded, predictions = compare_with_budget(repo, private_pem, day, source.comparison_args,
                                                        input_at, prediction_at)
             available.update(loaded)
@@ -268,8 +306,9 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
 
     report = _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
                          private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
-                         predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare)
-    if compare_existing:
+                         predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare,
+                         automatic_comparison=automatic_comparison, prepare_comparators=prepare_comparators)
+    if compare_existing or automatic_comparison:
         report['matched_models_available'] = sorted(available)
     return report
 

@@ -4,10 +4,12 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -77,7 +79,24 @@ def _bounded_cipher(path):
     return raw
 
 
-def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False):
+def _prepare_automatic_comparators():
+    if find_spec('lightgbm') is not None:
+        return
+    # Reuse the existing pinned comparator wheel. The optional install runs
+    # only after the first daily race clears its time budget.
+    environment = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
+    environment['PIP_CONFIG_FILE'] = os.devnull
+    try:
+        subprocess.run([
+            sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+            '--only-binary=:all:', '--no-deps', '--timeout', '8', '--retries', '0', 'lightgbm==4.6.0',
+        ], env=environment, timeout=25, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        print('GORICAL_AUTOMATIC_COMPARISON_CODEX_RUNTIME_HELD', file=sys.stderr, flush=True)
+
+
+def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False,
+            automatic_comparison=False):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
     recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
@@ -94,7 +113,8 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
         report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,
             owner_public_pem=(repo / OWNER_PUBLIC_KEY).read_bytes(), output_dir=staging, count=2,
             predict=predict, config=config, existing_slots=frozen_slots(repo, index, day),
-            compare_existing=compare_existing)
+            compare_existing=compare_existing, automatic_comparison=automatic_comparison,
+            prepare_comparators=_prepare_automatic_comparators if automatic_comparison else None)
         objects = []
         for path in sorted(staging.glob('*.sealed.json')):
             raw = _bounded_cipher(path)
@@ -207,9 +227,11 @@ def main(argv=None):
             if not private or args.output is None:
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
+                automatic = os.environ['GITHUB_EVENT_NAME'] in ('repository_dispatch', 'workflow_run')
                 report = _freeze(args.repo, args.output, run, commit, private,
                                  compare_existing=args.compare_existing_models,
-                                 adaptive_monte_carlo=args.adaptive_monte_carlo)
+                                 adaptive_monte_carlo=args.adaptive_monte_carlo,
+                                 automatic_comparison=automatic)
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)
