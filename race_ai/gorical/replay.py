@@ -160,6 +160,7 @@ def run_replay(archive_paths, *, first, last, predict, config, alternatives=None
     alternative_deltas = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     profiles = {}
     coverage = Counter()
+    ability_trend_by_arm = defaultdict(Counter)
     rider_ids = set()
     training_races = set()
     race_days = set()
@@ -173,6 +174,13 @@ def run_replay(archive_paths, *, first, last, predict, config, alternatives=None
         for name, profile in arms.items():
             prediction = predict(card, [] if name == 'without_history' else history, seed=seed, config=profile)
             profiles[name] = prediction['config']
+            if profiles[name].get('ability_trend'):
+                support = prediction['coverage']
+                eligible = support['ability_trend_eligible_rider_starts']
+                adjusted = support['ability_trend_adjusted_rider_starts']
+                ability_trend_by_arm[name].update(
+                    eligible_rider_starts=eligible, adjusted_rider_starts=adjusted,
+                    races_with_eligible_riders=bool(eligible), races_with_adjustment=bool(adjusted))
             scores[name] = _scores(prediction, finish, back)
             for outcome, metrics in scores[name].items():
                 results[name][outcome].append(metrics)
@@ -194,6 +202,12 @@ def run_replay(archive_paths, *, first, last, predict, config, alternatives=None
         raise ValueError('GORICAL_NO_STRICT_TEST_RESULTS')
     held = Counter(row['result_status'] if row['field_supported'] else 'UNSUPPORTED_FIELD'
                    for row in registered if not archived_card(row)[1])
+    replay_coverage = dict(coverage, registered=len(registered), held=dict(held),
+                           unique_historical_races=len(training_races), unique_evaluation_archive_identities=len(rider_ids),
+                           official_registration_ids=0, authentic_pre_cutoff_predictions=0,
+                           video_observations=0, unverified_result_marker=PHASE)
+    if ability_trend_by_arm:
+        replay_coverage['ability_trend_by_arm'] = {name: dict(counts) for name, counts in ability_trend_by_arm.items()}
     return dict(
         schema='GORICAL_REPLAY_REPORT_V1', scope=ARCHIVE_SCOPE, model_version=prediction['model_version'],
         simulation=dict(config=profiles['dynamic'], profiles=profiles,
@@ -204,10 +218,7 @@ def run_replay(archive_paths, *, first, last, predict, config, alternatives=None
                                                'result_statuses', 'ambiguous_identity_riders')},
         period=dict(first=first, last=last, scored_days=len(race_days),
                     minimum_calendar_lag_days=MIN_LAG_DAYS, fresh_prior_dates_per_test_day=True),
-        coverage=dict(coverage, registered=len(registered), held=dict(held),
-                      unique_historical_races=len(training_races), unique_evaluation_archive_identities=len(rider_ids),
-                      official_registration_ids=0, authentic_pre_cutoff_predictions=0,
-                      video_observations=0, unverified_result_marker=PHASE),
+        coverage=replay_coverage,
         scores={arm: {name: _summarize(values) for name, values in outcomes.items()}
                 for arm, outcomes in results.items()},
         trifecta_by_field={str(field): _summarize(values) for field, values in sorted(fields.items())},

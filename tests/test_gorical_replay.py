@@ -1,12 +1,15 @@
 import math
 import unittest
+from unittest.mock import patch
 
+from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.replay import (
     ARCHIVE_SCOPE,
     archived_card,
     evaluation_cases,
     paired_day_interval,
     race_metrics,
+    run_replay,
 )
 
 
@@ -77,3 +80,23 @@ class GoricalReplayTests(unittest.TestCase):
         interval = paired_day_interval({'one': [(1.0, .8)]*3, 'two': [(2.0, 1.8)]*4})
         self.assertAlmostEqual(interval[0], .2)
         self.assertAlmostEqual(interval[1], .2)
+
+    def test_research_replay_reports_ability_trend_coverage_only_for_enrolled_arm(self):
+        rows = [archived(day) for day in ('2026-09-10', '2026-09-17', '2026-10-04',
+                                          '2026-10-17', '2026-11-02')]
+        for row in rows[:2]:
+            row['finish'] = list(reversed(row['finish']))
+        audit = dict(dataset_sha256='0' * 64, sources=[], unique_races=5, observed_days=5,
+                     first_day=rows[0]['day'], last_day=rows[-1]['day'], line_statuses={},
+                     fields={}, result_statuses={}, ambiguous_identity_riders=0)
+        options = dict(first='2026-11-02', last='2026-11-02', predict=predict,
+                       config=SimulationConfig(trials=16, max_trials=16))
+        with patch('race_ai.gorical.replay.load_archives', return_value=(rows, audit)):
+            plain = run_replay([], **options)
+            report = run_replay([], **options, alternatives={
+                'damped_ability_trend': SimulationConfig(trials=16, max_trials=16, ability_trend=True)})
+        self.assertNotIn('ability_trend_by_arm', plain['coverage'])
+        self.assertEqual(report['coverage']['ability_trend_by_arm'], {
+            'damped_ability_trend': dict(eligible_rider_starts=7, adjusted_rider_starts=6,
+                                         races_with_eligible_riders=1, races_with_adjustment=1)})
+        self.assertEqual(plain['scores']['dynamic'], report['scores']['dynamic'])
