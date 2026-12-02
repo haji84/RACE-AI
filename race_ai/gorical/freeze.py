@@ -1,7 +1,6 @@
 """Create and independently inspect owner-encrypted P1 shadow records."""
 
 from collections import Counter
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from math import isfinite
@@ -77,13 +76,14 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           and type(forecast['seed']) is int and forecast['seed'] == seed_for(race_id)
           and type(forecast['model_version']) is str and forecast['model_version']
           and type(forecast.get('config')) is dict and bool(forecast['config']), 'FORECAST_IDENTITY')
+    _need('form_estimator' not in forecast['config'], 'RESEARCH_FORM_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
 
 def _adaptive_monte_carlo(forecast):
     config = ADAPTIVE_P1_CONFIG
-    _need(forecast['config'] == asdict(config), 'ADAPTIVE_MONTE_CARLO_CONFIG')
+    _need(forecast['config'] == config.forecast_config(), 'ADAPTIVE_MONTE_CARLO_CONFIG')
     simulation = forecast['simulation']
     trials, met = simulation['trials'], simulation['precision_target_met']
     width = simulation['observed_max_95pct_monte_carlo_half_width']

@@ -1,3 +1,4 @@
+from dataclasses import replace
 import itertools
 from math import isfinite
 import unittest
@@ -231,6 +232,63 @@ class GoricalModelTests(unittest.TestCase):
         second = self.run_race(history=[secondary])
         self.assertEqual(second['coverage']['training_back_leader_races'], 0)
         self.assertEqual(second['coverage']['training_races'], 1)
+
+    def test_mean_reverting_form_updates_dated_state_against_the_same_baseline(self):
+        config = replace(self.config, form_estimator='mean_reverting')
+        older = dict(completed(race_id='older'), race_at='2026-09-28T01:00:00Z')
+        recent = dict(completed(race_id='recent'), race_at='2026-10-07T01:00:00Z')
+        recent['available_at'] = '2026-10-07T01:30:00Z'
+        # Release order is the reverse of race order.
+        older['finish'] = list(reversed(recent['finish']))
+        rows = [recent, older]
+        reference = self.run_race(history=rows)
+        forecast = predict(card(), rows, seed=441, config=config)
+        reverse = predict(card(), reversed(rows), seed=441, config=config)
+        self.assertEqual(forecast['rider_state'], reverse['rider_state'])
+        self.assertEqual(forecast['order'], reverse['order'])
+        self.assertEqual(forecast['training_sha256'], reference['training_sha256'])
+        self.assertEqual(forecast['seed'], reference['seed'])
+        self.assertEqual(forecast['config'], dict(reference['config'], form_estimator='mean_reverting'))
+        for car, baseline in reference['rider_state'].items():
+            candidate = forecast['rider_state'][car]
+            self.assertEqual({key: value for key, value in candidate.items() if key != 'form'},
+                             {key: value for key, value in baseline.items() if key != 'form'})
+        car_seven = forecast['rider_state']['7']
+        self.assertGreater(car_seven['form'], 0)
+        self.assertNotEqual(car_seven['form'], reference['rider_state']['7']['form'])
+        self.assertNotEqual(forecast['order'], reference['order'])
+
+    def test_mean_reverting_form_uses_dated_strict_pre_cutoff_evidence_only(self):
+        config = replace(self.config, form_estimator='mean_reverting')
+        time = '2026-10-07T01:00:00Z'
+        dated = dict(completed(), race_at=time)
+        pending = dict(completed('2026-10-08T01:00:00Z', 'pending'), race_at=time)
+        missing = dict(completed(None, 'missing'), race_at=time)
+        undated = completed(race_id='undated')
+        del undated['race_at']
+        known = predict(card(), [dated], seed=441, config=config)
+        expected = (1 - known['rider_state']['7']['baseline']) / (1 + config.shrinkage) * 2 ** (-1 / config.recency_days)
+        self.assertAlmostEqual(known['rider_state']['7']['form'], expected)
+        blocked = predict(card(), [missing, pending, dated], seed=441, config=config)
+        self.assertEqual(blocked['rider_state'], known['rider_state'])
+        self.assertEqual(blocked['order'], known['order'])
+        self.assertEqual(blocked['coverage']['excluded_history']['unavailable'], 2)
+        unknown = predict(card(), [undated], seed=441, config=config)
+        self.assertGreater(unknown['rider_state']['7']['baseline'], 0)
+        self.assertEqual(unknown['rider_state']['7']['form'], 0)
+
+    def test_mean_reverting_form_shrinks_through_inactivity(self):
+        config = replace(self.config, form_estimator='mean_reverting')
+        row = dict(completed(), race_at='2026-10-07T01:00:00Z')
+        soon = predict(card(), [row], seed=441, config=config)
+        later_card = dict(card(), cutoff_at='2026-11-19T01:00:00Z')
+        later = predict(later_card, [row], seed=441, config=config)
+        first, after = (outcome['rider_state']['7'] for outcome in (soon, later))
+        self.assertGreater(after['form'], 0)
+        self.assertAlmostEqual(after['form'] / (1 - after['baseline']),
+                               first['form'] / (1 - first['baseline']) / 4)
+        with self.assertRaises(ValueError):
+            replace(self.config, form_estimator='arbitrary')
 
     def test_information_clock_precedes_cutoff(self):
         race = card()

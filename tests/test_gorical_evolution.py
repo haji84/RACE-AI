@@ -30,6 +30,9 @@ class GoricalEvolutionTests(unittest.TestCase):
         self.assertEqual(candidates['shorter_form_memory'].recency_days, 7)
         self.assertEqual(candidates['lower_draft_strength'].draft_strength, .10)
         self.assertEqual(candidates['stronger_shrinkage'].shrinkage, 16)
+        sequence = candidates['mean_reverting_form']
+        self.assertEqual(sequence.forecast_config(), dict(config.forecast_config(), form_estimator='mean_reverting'))
+        self.assertNotIn('mean_reverting_form', research_candidates(sequence))
         self.assertTrue(all(candidate.trials == config.trials for candidate in candidates.values()))
 
     def test_retrospective_gain_only_qualifies_for_future_validation(self):
