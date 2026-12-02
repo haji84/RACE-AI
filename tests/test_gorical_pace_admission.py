@@ -1,0 +1,167 @@
+from datetime import datetime
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from scripts import keirin_gorical_pace_admission as admission
+
+
+HEAD = 'a' * 40
+SOURCE_HEAD = 'b' * 40
+OLD_PIN = 'c' * 40
+CURRENT_PIN = 'd' * 40
+AT = datetime.fromisoformat('2026-12-03T01:07:00+09:00')
+REPO = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
+SOURCE_RUN = '/actions/runs/11/attempts/1'
+SOURCE_JOBS = '/actions/runs/11/jobs?per_page=100&filter=all'
+
+
+class PaceAdmissionTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        self.event_path = self.repo / 'event.json'
+        self.event = {
+            'action': 'keirin-official-sp-source-ready',
+            'repository': REPO,
+            'sender': {'login': 'github-actions[bot]', 'id': 41898282, 'type': 'Bot'},
+            'client_payload': {'run_id': 11, 'run_attempt': 1, 'head_sha': SOURCE_HEAD, 'day': '2026-12-03'},
+        }
+        self.env = {
+            'GITHUB_SHA': HEAD, 'GITHUB_RUN_ID': '99', 'GITHUB_EVENT_NAME': 'repository_dispatch',
+            'GITHUB_ACTOR': 'github-actions[bot]', 'GITHUB_ACTOR_ID': '41898282',
+            'GITHUB_EVENT_PATH': str(self.event_path),
+        }
+        self.source = {
+            'id': 11, 'run_attempt': 1, 'head_sha': SOURCE_HEAD, 'head_branch': 'main',
+            'path': '.github/workflows/keirin-nationwide-ab-auto.yml', 'event': 'schedule', 'status': 'in_progress',
+            'repository': REPO, 'head_repository': REPO,
+        }
+        self.jobs = [
+            {'id': identifier, 'name': name, 'run_id': 11, 'run_attempt': 1, 'head_sha': SOURCE_HEAD,
+             'status': 'completed', 'conclusion': 'success', 'started_at': started, 'completed_at': completed}
+            for identifier, name, started, completed in (
+                (12, 'official-sp-capture', '2026-12-02T15:55:43Z', '2026-12-02T16:01:45Z'),
+                (13, 'official-sp-independent-readback', '2026-12-02T16:01:47Z', '2026-12-02T16:02:25Z'),
+            )
+        ]
+        self.priors = []
+        self.client = Mock()
+        self.client.json.side_effect = self.api
+
+    def api(self, path):
+        if path == SOURCE_RUN:
+            return self.source
+        if path == SOURCE_JOBS:
+            return {'jobs': self.jobs, 'total_count': len(self.jobs)}
+        if path == admission.RUNS:
+            return {'workflow_runs': self.priors, 'total_count': len(self.priors)}
+        self.fail(path)
+
+    def decide(self, now=AT):
+        self.event_path.write_text(json.dumps(self.event))
+        return admission.automatic_pace_decision(self.repo, self.client, self.env, now=now)
+
+    def test_verified_official_notice_opens_closed_rolling_window(self):
+        self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+        self.client.json.assert_any_call(SOURCE_JOBS)
+
+    def test_nightly_window_ignores_afternoon_source_repeats(self):
+        self.assertEqual(self.decide(AT.replace(hour=8)), 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT')
+        self.client.json.assert_not_called()
+
+    def test_wrong_day_sender_or_readback_cannot_open_calibration(self):
+        for bad_field in ('day', 'sender', 'readback', 'attempt', 'readback_day'):
+            with self.subTest(bad_field=bad_field):
+                self.setUp()
+                if bad_field == 'day':
+                    self.event['client_payload']['day'] = '2026-12-02'
+                elif bad_field == 'sender':
+                    self.event['sender']['id'] = 1
+                elif bad_field == 'readback':
+                    self.jobs[1]['conclusion'] = 'failure'
+                elif bad_field == 'attempt':
+                    self.jobs[1]['run_attempt'] = 2
+                else:
+                    self.jobs[0]['completed_at'] = '2026-12-02T14:50:00Z'
+                    self.jobs[1].update(started_at='2026-12-02T14:51:00Z', completed_at='2026-12-02T14:52:00Z')
+                with self.assertRaises(ValueError):
+                    self.decide()
+
+    def test_completed_rolling_verdict_suppresses_only_identical_history(self):
+        self.priors = [{
+            'id': 21, 'run_attempt': 1, 'event': 'workflow_dispatch', 'head_sha': HEAD,
+            'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+            'created_at': '2026-12-02T16:00:00Z',
+        }]
+        verdict = {'report': {
+            'kind': 'verdict', 'state': 'RETROSPECTIVE_REJECTED', 'missing_days': [],
+            'fit_day': '2026-11-28', 'evaluation_days': ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
+            'official_index_commit': OLD_PIN,
+        }}
+        with (patch.object(admission, 'read_pace_evidence', return_value=verdict) as authentic,
+              patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN),
+              patch.object(admission.archive, '_cmd', side_effect=[
+                  (0, 'same official history'), (0, 'same official history'),
+                  (0, 'new historical revision'), (0, 'old historical revision'),
+              ]) as git):
+            self.assertEqual(self.decide(), 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW')
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+        authentic.assert_called_with(self.client, '21', '1', HEAD)
+        paths = git.call_args_list[0].args
+        for prefix in (admission.official.ROOT, admission.archive.ROOT):
+            self.assertIn(f'{prefix}/2026-11-21', paths)
+            self.assertIn(f'{prefix}/2026-12-02', paths)
+            self.assertNotIn(f'{prefix}/2026-12-03', paths)
+
+    def test_incomplete_prior_run_does_not_cause_automatic_skip(self):
+        self.priors = [{
+            'id': 21, 'run_attempt': 1, 'event': 'schedule', 'head_sha': HEAD,
+            'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+            'created_at': '2026-12-02T16:00:00Z',
+        }]
+        self.env['GITHUB_EVENT_NAME'] = 'schedule'
+        result = {'report': {'kind': 'preflight', 'state': 'READY_FOR_AUTHENTICATED_FIT'}}
+        with patch.object(admission, 'read_pace_evidence', return_value=result):
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+        self.client.json.assert_called_once_with(admission.RUNS)
+
+    def test_unavailable_optional_history_does_not_cancel_authorized_calibration(self):
+        self.env['GITHUB_EVENT_NAME'] = 'schedule'
+        self.client.json.side_effect = OSError()
+        self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED')
+
+    def test_malformed_prior_evidence_does_not_cancel_a_verified_source_notice(self):
+        self.priors = [{
+            'id': 21, 'run_attempt': 1, 'event': 'schedule', 'head_sha': HEAD,
+            'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+            'created_at': '2026-12-02T16:00:00Z',
+        }]
+        with patch.object(admission, 'read_pace_evidence', side_effect=ValueError):
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED')
+
+    def test_automatic_history_limits_checks_to_most_recent_comparable_runs(self):
+        self.priors = [{
+            'id': 21 + minute, 'run_attempt': 1, 'event': 'schedule', 'head_sha': HEAD,
+            'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+            'created_at': f'2026-12-02T16:{minute:02d}:00Z',
+        } for minute in range(10)]
+        self.env['GITHUB_EVENT_NAME'] = 'schedule'
+        with patch.object(admission, 'read_pace_evidence', return_value=None) as proof:
+            self.assertEqual(self.decide(AT.replace(minute=10)), 'READY_CLOSED_PACE_WINDOW')
+        self.assertEqual([item.args[1] for item in proof.call_args_list],
+                         ['30', '29', '28', '27', '26', '25', '24', '23'])
+
+    def test_client_allows_only_the_exact_new_history_query(self):
+        opener = Mock(side_effect=OSError)
+        client = GitHubEvidenceClient(token='', open_request=opener)
+        with self.assertRaisesRegex(ValueError, 'GITHUB_EVIDENCE_UNAVAILABLE'):
+            client.json(admission.RUNS)
+        self.assertEqual(opener.call_args.args[0].method, 'GET')
+        with self.assertRaisesRegex(ValueError, 'GITHUB_EVIDENCE_PATH_NOT_ALLOWED'):
+            client.json(admission.RUNS.replace('/runs?', '/runs?branch=topic&'))
+        opener.assert_called_once()
