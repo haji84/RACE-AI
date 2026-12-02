@@ -1,5 +1,6 @@
 """Public chat revisions use only invented racecards and a local Git remote."""
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 import json
 import subprocess
@@ -62,6 +63,18 @@ class PublicForecastUpdatesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 edits.checked(invalid)
 
+    def test_contest_exacta_is_optional_and_validated_per_case(self):
+        from race_ai import keirin_public_forecast_updates as edits
+
+        body = packet(b=contested([dict(cars=[2], tickets=[[2,1,3]], exacta=[[2,1]]),
+                                   dict(cars=[4], tickets=[[4,1,2]])]))
+        self.assertEqual(edits.checked(body), body)
+        for pairs in ([[2,6]], [[2,2]], [[2,1],[2,1]], [[2,1],[2,3],[2,4]]):
+            invalid = deepcopy(body)
+            invalid['races'][0]['b']['hypotheses'][0]['exacta'] = pairs
+            with self.assertRaises(ValueError):
+                edits.checked(invalid)
+
     def test_chat_edit_is_versioned_and_preserves_baseline_and_other_arm(self):
         from race_ai import keirin_public_forecast_updates as edits
 
@@ -93,3 +106,52 @@ class PublicForecastUpdatesTests(unittest.TestCase):
             self.assertEqual(latest['a']['tickets'], [[1,3,5]])
             self.assertEqual(latest['b'], first_row['b'])
             self.assertEqual(store.read_previous(original,path), store.read_previous(second['commit'],path))
+
+    def test_automatic_contest_is_saved_once_without_rewriting_the_daily_racecard_or_a(self):
+        from race_ai import keirin_public_forecast_updates as edits
+        from scripts import keirin_publish_racecard_forecasts as cards
+
+        at = DAY+'T16:55:00+09:00'
+        cutoff = datetime.fromisoformat(CUTOFF)
+        now = lambda: datetime.fromisoformat(at)
+        class LocalStore(official.PublicForecastGit):
+            def _remote(self):
+                return 'origin'
+
+        with TemporaryDirectory() as folder:
+            repo, remote = Path(folder)/'repo', Path(folder)/'remote.git'
+            for args, cwd in [(['init','--bare',str(remote)],None), (['init',str(repo)],None),
+                              (['remote','add','origin',str(remote)],repo)]:
+                subprocess.check_output(['git',*args], cwd=cwd, stderr=subprocess.DEVNULL)
+            store = LocalStore(repo)
+            original = dict(schema=official.SCHEMA, day=DAY, published_at=at, races=[
+                dict(race_id=RACE, cutoff_at=None, status='pending', saved_at=None, a=[], b=[])])
+            official.publish(repo, original, store=store)
+            racecard = dict(schema=cards.SCHEMA, day=DAY, published_at=at, model_sha256=cards.MODELS, races=[
+                dict(race_id=RACE, cutoff_at=CUTOFF, observed_at=at, generated_at=at, starter_cars=CARS,
+                     models={arm: dict(trifecta=[[1,2,3]], exacta=[[1,2]]) if arm != 'b' else dict(trifecta=[],exacta=[])
+                             for arm in cards.ARMS})])
+            raw_racecard_commit = official._append_candidates(repo, racecard, cards.LANE, cards.checked, 'CARDS', store)['commit']
+            earlier_a = manual([[1,2,3]], at)
+            edits.publish(repo, packet(a=earlier_a, at=at), store=store)
+            b = contested([dict(cars=[2],tickets=[[2,1,3]],exacta=[[2,1]]),
+                           dict(cars=[3],tickets=[[3,1,2]],exacta=[])], at)
+            proposed = packet(b=b, at=at)
+            rejected = edits.publish(repo, proposed, store=store, racecard_check=cards.checked, clock=lambda: cutoff)
+            self.assertEqual(rejected['changed_races'], 0)
+            before = store.head()
+            changed_clock = iter((now(), now(), cutoff))
+            with self.assertRaisesRegex(ValueError, 'UPDATE_RACECARD_CUTOFF'):
+                edits.publish(repo, proposed, store=store, racecard_check=cards.checked, clock=lambda: next(changed_clock))
+            self.assertEqual(store.head(), before)
+            report = edits.publish(repo, proposed, store=store, racecard_check=cards.checked, clock=now)
+            self.assertEqual(report['changed_races'], 1)
+            self.assertTrue(report['read_back_before_cutoff'])
+            path = f'{cards.LANE}/{DAY}.json'
+            self.assertEqual(store.read_previous(raw_racecard_commit, path), store.read_previous(report['commit'], path))
+            saved = json.loads(store.read_previous(report['commit'], f'updates/{DAY}.json'))['races'][0]
+            self.assertEqual(saved['a'], earlier_a)
+            self.assertEqual(saved['b'], b)
+            repeated = edits.publish(repo, proposed, store=store, racecard_check=cards.checked, clock=now)
+            self.assertEqual(repeated['changed_races'], 0)
+            self.assertEqual(repeated['commit'], report['commit'])
