@@ -25,6 +25,10 @@ _TICKET_COUNTS = (1, 4)
 _OFFICIAL_ARMS = {'A': baseline_model.MODEL_A, 'B': baseline_model.MODEL_B}
 
 
+class OfficialResultClockPending(ValueError):
+    """The pinned index contains a result revision too recent for a closed review."""
+
+
 def _now():
     return datetime.now(timezone.utc)
 
@@ -535,7 +539,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
 
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
-                   pace_only=False, ordered_mc_only=False, error_hypotheses=None):
+                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -549,9 +553,9 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
     if store.head != pin:
         raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
-    if (pace_only or ordered_mc_only) and any(clock(item['observed_at']) >= at
-                                             for versions in store.index['results'].values() for item in versions):
-        raise ValueError('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
+    if (pace_only or ordered_mc_only or strict_result_clock) and any(
+            clock(item['observed_at']) >= at for versions in store.index['results'].values() for item in versions):
+        raise OfficialResultClockPending('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
     def lookup(race_id, *, projection=None):

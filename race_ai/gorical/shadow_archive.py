@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+from math import isfinite
 import re
 
 from race_ai import keirin_nationwide_cipher_history as archive
@@ -12,12 +13,23 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, diges
 
 from .official import T15
 from .origin import checked_row, evidence_report, restore_server_evidence
+from .pairing import ARMS as _MATCHED_ARMS
 from .replay import JST
 
 PREFIX = 'state/keirin/gorical/v1'
 RECEIPT = 'GORICAL_SHADOW_GIT_RECEIPT_V1'
 _ORDERED_MC_REVIEW_SCHEMA = 'GORICAL_ORDERED_MC_PROSPECTIVE_RETAINED_V1'
 _ORDERED_MC_REVIEW_BYTES = 32_768
+_MATCHED_REVIEW_SCHEMA = 'GORICAL_MATCHED_PERIOD_RETAINED_V1'
+_MATCHED_REVIEW_BYTES = 32_768
+_MATCHED_DAY_STATUSES = {'MATCHED_PROSPECTIVE_MODELS_SCORED', 'HELD_OFFICIAL_RESULTS_FOR_MATCHED_ORIGINALS',
+                         'HELD_MATCHED_OFFICIAL_INPUT_VERIFICATION', 'HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED'}
+_MATCHED_RESULT_HOLDS = {'official_result_archive_or_admission_held', 'official_original_mismatch',
+                         'official_result_unavailable', 'official_revision_mismatch',
+                         'normal_official_result_unavailable', 'forecast_distribution_held'}
+_MATCHED_ORIGIN_HOLDS = {'KeyError', 'TypeError', 'ValueError', 'GitCipherArchiveError', 'PolicyError', 'JSONDecodeError',
+                         'OriginEvidenceError', 'OfficialRunHistoryError'}
+_MATCHED_PERIOD_INVALID = 'GORICAL_MATCHED_PERIOD_REVIEW_REPORT'
 
 
 def _paths(slot, day):
@@ -340,14 +352,19 @@ def append_score_revision(repo, day, report, *, official_index_commit, code_comm
     raise archive.GitCipherArchiveError('GORICAL_SCORE_CONCURRENT_WRITE_EXHAUSTED')
 
 
-def ordered_mc_review_scope(repo, pin, study):
+def period_review_scope(repo, pin, study):
     """Identify the official result indexes and encrypted P1s relevant to the fixed study."""
-    archive.need(type(pin) is str and archive.COMMIT.fullmatch(pin), 'GORICAL_ORDERED_MC_REVIEW_PIN')
+    archive.need(type(pin) is str and archive.COMMIT.fullmatch(pin), 'GORICAL_PERIOD_REVIEW_PIN')
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
     days = [(first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)]
     paths = [f'{official.ROOT}/{day}/index.json' for day in days] + [f'{PREFIX}/{day}' for day in days]
     _, tree = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '--full-tree', pin, '--', *paths)
     return digest(dict(study_sha256=checked_sha(study['study_sha256']), input_trees=tree.splitlines()))
+
+
+def ordered_mc_review_scope(repo, pin, study):
+    archive.need(type(pin) is str and archive.COMMIT.fullmatch(pin), 'GORICAL_ORDERED_MC_REVIEW_PIN')
+    return period_review_scope(repo, pin, study)
 
 
 def _ordered_mc_review_path(study, scope):
@@ -480,3 +497,177 @@ def append_ordered_mc_review(repo, pin, code, study, scope, report, *, synthetic
             return dict(written=True, archive_commit=after, retained_evidence_sha256=retained['evidence_sha256'],
                         research_decision=decision)
     raise archive.GitCipherArchiveError('GORICAL_ORDERED_MC_REVIEW_CONCURRENT_WRITE_EXHAUSTED')
+
+
+def _matched_path(study, scope):
+    return f"{PREFIX}/matched-comparison/reviews/{checked_sha(study['study_sha256'])}/{checked_sha(scope)}.json"
+
+
+def _count_in(value, limit):
+    return type(value) is int and 0 <= value <= limit
+
+
+def _matched_counts(mapping, allowed, limit):
+    return (type(mapping) is dict and mapping.keys() <= allowed
+            and all(_count_in(value, limit) for value in mapping.values()))
+
+
+def _matched_fields(value, fields):
+    archive.need(type(value) is dict and value.keys() == set(fields.split()), _MATCHED_PERIOD_INVALID)
+
+
+def _check_matched_day(row, day):
+    _matched_fields(row, 'day_jst records_read verified_unmatched_skipped prepared_races eligible_matches '
+                         'prepared_by_arm status origin_holds settlement_holds comparison_holds input_evaluation_sha256')
+    records, skipped, prepared, paired = (row[key] for key in (
+        'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches'))
+    maximum = 99 * 12
+    archive.need(row['day_jst'] == day and _count_in(records, maximum) and _count_in(skipped, records)
+                 and _count_in(prepared, records - skipped) and _count_in(paired, prepared)
+                 and type(row['status']) is str and row['status'] in _MATCHED_DAY_STATUSES
+                 and bool(paired) == (row['status'] == 'MATCHED_PROSPECTIVE_MODELS_SCORED')
+                 and _matched_counts(row['prepared_by_arm'], set(_MATCHED_ARMS), prepared)
+                 and sum(row['prepared_by_arm'].values()) >= prepared
+                 and _matched_counts(row['origin_holds'], _MATCHED_ORIGIN_HOLDS, maximum)
+                 and _matched_counts(row['settlement_holds'], _MATCHED_RESULT_HOLDS | {
+                     'origin_or_cipher_held', 'origin_after_comparison_clock', 'conflicting_verified_slot'}, maximum)
+                 and _matched_counts(row['comparison_holds'], _MATCHED_RESULT_HOLDS | {
+                     'official_input_proof_mismatch'}, maximum), _MATCHED_PERIOD_INVALID)
+    checked_sha(row['input_evaluation_sha256'])
+
+
+def _finite_range(value, low, high):
+    return type(value) in (int, float) and low <= value <= high and isfinite(value)
+
+
+def _check_matched_market(market, entry, races, paired_days):
+    _matched_fields(entry, 'gorical existing paired_days gorical_minus_existing_log_loss paired_jst_day_log_loss_ci95')
+    top = 'hit4' if market == 'trifecta' else 'hit2'
+    count = None
+    for arm in ('gorical', 'existing'):
+        scores = entry[arm]
+        _matched_fields(scores, f'races hit1 {top} log_loss brier ece_10_equal_width')
+        archive.need(_count_in(scores['races'], races) and scores['races'] > 0
+                     and (count is None or scores['races'] == count)
+                     and _count_in(scores[top], scores['races']) and _count_in(scores['hit1'], scores[top])
+                     and _finite_range(scores['log_loss'], 0, 100)
+                     and _finite_range(scores['brier'], 0, 2)
+                     and _finite_range(scores['ece_10_equal_width'], 0, 1), _MATCHED_PERIOD_INVALID)
+        count = scores['races']
+    days, interval = entry['paired_days'], entry['paired_jst_day_log_loss_ci95']
+    difference = entry['gorical_minus_existing_log_loss']
+    archive.need(_count_in(days, min(count, paired_days)) and days > 0
+                 and _finite_range(difference, -100, 100)
+                 and difference == entry['gorical']['log_loss'] - entry['existing']['log_loss']
+                 and (interval is None if days == 1 else
+                      type(interval) is list and len(interval) == 2 and
+                      all(_finite_range(x, -100, 100) for x in interval) and interval[0] <= interval[1]),
+                 _MATCHED_PERIOD_INVALID)
+
+
+def _check_matched_group(group, paired, paired_days):
+    from race_ai.keirin_learned_order import MODEL_ID as codex_model
+    from research.chatgpt_dt_r1.public_shortlists import MODEL as dt_r1_model
+
+    from .freeze import _ADAPTIVE_MODEL_SUFFIX
+
+    _matched_fields(group, 'gorical_model_version arm model_id model_sha256 model_file_sha256 paired_races paired_days '
+                           'information_clock_shared previous_results_replayed_for_existing scores')
+    arm, version, markets = (group[key] for key in ('arm', 'gorical_model_version', 'scores'))
+    archive.need(type(arm) is str and arm in _MATCHED_ARMS
+                 and group['model_id'] == (codex_model if arm == 'codex' else dt_r1_model)
+                 and type(version) is str and re.fullmatch(r'gorical-motion-v[1-9][0-9]{0,2}',
+                                                          version.removesuffix(_ADAPTIVE_MODEL_SUFFIX))
+                 and group['information_clock_shared'] is True
+                 and group['previous_results_replayed_for_existing'] is (arm in ('dt_r1', 'gorione'))
+                 and type(markets) is dict and bool(markets) and markets.keys() <= {'trifecta', 'exacta'},
+                 _MATCHED_PERIOD_INVALID)
+    for market, entry in markets.items():
+        _check_matched_market(market, entry, paired, paired_days)
+    primary = markets.get('trifecta') or markets['exacta']
+    archive.need(_count_in(group['paired_races'], paired) and group['paired_races'] == primary['gorical']['races']
+                 and _count_in(group['paired_days'], paired_days) and group['paired_days'] == primary['paired_days'],
+                 _MATCHED_PERIOD_INVALID)
+    return version, arm, checked_sha(group['model_sha256']), checked_sha(group['model_file_sha256'])
+
+
+def _check_matched_evaluation(evaluation, study):
+    _matched_fields(evaluation, 'report code_sha official_index_commit observed_at evaluation_sha256')
+    first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
+    span = (last - first).days + 1
+    archive.need(1 <= span <= 14 and clock(evaluation['observed_at']).astimezone(JST).date() > last
+                 and all(type(evaluation[key]) is str and archive.COMMIT.fullmatch(evaluation[key])
+                         for key in ('code_sha', 'official_index_commit')), _MATCHED_PERIOD_INVALID)
+    report = evaluation['report']
+    _matched_fields(report, 'schema scope first_day last_day days prepared_races eligible_matches paired_jst_days '
+                            'status confidence_interval_method model_comparisons')
+    days, groups = report['days'], report['model_comparisons']
+    archive.need(report['schema'] == 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1'
+                 and report['scope'] == 'REPLAY_OF_OFFICIAL_RESULTS_FOR_INDEPENDENT_PRE_CUTOFF_MATCHED_INPUTS'
+                 and report['first_day'] == first.isoformat() and report['last_day'] == last.isoformat()
+                 and report['confidence_interval_method'] == 'PAIRED_JST_DAY_BOOTSTRAP'
+                 and type(days) is list and len(days) == span and type(groups) is list and len(groups) <= 128,
+                 _MATCHED_PERIOD_INVALID)
+    for offset, row in enumerate(days):
+        _check_matched_day(row, (first + timedelta(days=offset)).isoformat())
+    prepared = sum(row['prepared_races'] for row in days)
+    paired = sum(row['eligible_matches'] for row in days)
+    paired_days = sum(row['eligible_matches'] > 0 for row in days)
+    archive.need(all(type(report[key]) is int and report[key] == value for key, value in (
+        ('prepared_races', prepared), ('eligible_matches', paired), ('paired_jst_days', paired_days)))
+        and bool(groups) == bool(paired) and report['status'] == (
+            'MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS'), _MATCHED_PERIOD_INVALID)
+    identities = [_check_matched_group(group, paired, paired_days) for group in groups]
+    archive.need(len(set(identities)) == len(identities) and checked_sha(evaluation['evaluation_sha256']) == digest({
+        key: evaluation[key] for key in ('report', 'code_sha', 'official_index_commit')}), _MATCHED_PERIOD_INVALID)
+
+
+def _matched_bytes(retained):
+    return (json.dumps(retained, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+
+
+def read_matched_period_review(repo, pin, study, scope):
+    raw = archive.read_blob_bytes(repo, pin, _matched_path(study, scope), max_bytes=_MATCHED_REVIEW_BYTES)
+    if raw is None:
+        return None
+    retained = json.loads(raw)
+    _matched_fields(retained, 'schema study_sha256 input_tree_sha256 evaluation evidence_sha256')
+    sealed = {key: value for key, value in retained.items() if key != 'evidence_sha256'}
+    archive.need(retained['schema'] == _MATCHED_REVIEW_SCHEMA and retained['study_sha256'] == study['study_sha256']
+                 and retained['input_tree_sha256'] == scope and retained['evidence_sha256'] == digest(sealed)
+                 and raw == _matched_bytes(retained), 'GORICAL_MATCHED_PERIOD_REVIEW_RECEIPT')
+    _check_matched_evaluation(retained['evaluation'], study)
+    source = retained['evaluation']['official_index_commit']
+    ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', source, pin, okay=True)
+    archive.need(ancestry == 0 and period_review_scope(repo, source, study) == scope, 'GORICAL_MATCHED_PERIOD_REVIEW_SCOPE')
+    return retained
+
+
+def append_matched_period_review(repo, pin, study, scope, evaluation, *, synthetic_local=False):
+    """Retain the first closed aggregate for an exact immutable input tree."""
+    _check_matched_evaluation(evaluation, study)
+    path = _matched_path(study, scope)
+    archive.need(evaluation['official_index_commit'] == pin, 'GORICAL_MATCHED_PERIOD_REVIEW_PIN')
+    repo = archive._remote(repo, synthetic_local=synthetic_local)
+    archive.need(period_review_scope(repo, pin, study) == scope, 'GORICAL_MATCHED_PERIOD_REVIEW_SCOPE')
+    retained = dict(schema=_MATCHED_REVIEW_SCHEMA, study_sha256=study['study_sha256'], input_tree_sha256=scope,
+                    evaluation=evaluation)
+    retained['evidence_sha256'] = digest(retained)
+    raw = _matched_bytes(retained)
+    archive.need(len(raw) < _MATCHED_REVIEW_BYTES, 'GORICAL_MATCHED_PERIOD_REVIEW_BYTES')
+    for _ in range(3):
+        head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+        ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
+        archive.need(ancestry == 0, 'GORICAL_MATCHED_PERIOD_REVIEW_LINEAGE')
+        if period_review_scope(repo, head, study) != scope:
+            return dict(written=False, state='HELD_MATCHED_PERIOD_REVIEW_SCOPE_CHANGED')
+        existing = read_matched_period_review(repo, head, study, scope)
+        if existing is not None:
+            return dict(written=False, archive_commit=head, retained_evidence_sha256=existing['evidence_sha256'])
+        status, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL matched period review')
+        if status == 0:
+            latest = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+            archive.need(read_matched_period_review(repo, latest, study, scope) == retained,
+                         'GORICAL_MATCHED_PERIOD_REVIEW_READBACK')
+            return dict(written=True, archive_commit=after, retained_evidence_sha256=retained['evidence_sha256'])
+    raise archive.GitCipherArchiveError('GORICAL_MATCHED_PERIOD_REVIEW_CONCURRENT_WRITE_EXHAUSTED')

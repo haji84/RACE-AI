@@ -15,13 +15,17 @@ from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
 from race_ai.gorical.evolution import ordered_mc_calibration_study
 from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review
 from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
+from race_ai.gorical.prospective_rollup import matched_comparison_study
 from race_ai.gorical.replay import JST
-from race_ai.gorical.settlement import run_settlement
+from race_ai.gorical.settlement import OfficialResultClockPending, run_settlement
 from race_ai.gorical.shadow_archive import (
     _preview_eligible,
+    append_matched_period_review,
     append_ordered_mc_review,
     append_score_revision,
     ordered_mc_review_scope,
+    period_review_scope,
+    read_matched_period_review,
     read_ordered_mc_review,
     verify_day_records,
 )
@@ -36,6 +40,9 @@ MAX_PERIOD_DAYS = 14
 _RETRY_PACE_RESULT_HOLDS = {
     'origin_or_cipher_held', 'conflicting_verified_slot', 'official_original_mismatch',
     'official_result_archive_or_admission_held', 'official_revision_mismatch', 'forecast_distribution_held',
+}
+_RETRY_MATCHED_RESULT_HOLDS = {
+    'origin_after_comparison_clock', 'origin_or_cipher_held', 'official_result_archive_or_admission_held',
 }
 GENUINE_RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'haji84/RACE-AI', 'GITHUB_REPOSITORY_ID': '1416489937',
@@ -137,14 +144,15 @@ def _comparison_days(at):
     return tuple((start + timedelta(days=offset)).isoformat() for offset in range(span))
 
 
-def _evaluate_period(repo, index, code_sha, private, days, at):
+def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_clock=False):
     from race_ai.gorical.prospective_rollup import summarize_matched_days
 
     matched, daily = {}, []
     for day in days:
         origin_holds = Counter()
         retained = verify_day_records(repo, index, day, holds=origin_holds)
-        result = run_settlement(repo, day, index, private, retained, now=lambda: at, matched_days=matched)
+        result = run_settlement(repo, day, index, private, retained, now=lambda: at,
+                                matched_days=matched, strict_result_clock=strict_result_clock)
         comparison = result['comparison']
         daily.append(dict(day_jst=day, records_read=result['counts']['records_read'],
                           verified_unmatched_skipped=result['counts']['verified_unmatched_skipped'],
@@ -166,6 +174,37 @@ def _evaluate_period(repo, index, code_sha, private, days, at):
                   confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups)
     proof = dict(report=report, code_sha=code_sha, official_index_commit=index)
     return dict(proof, observed_at=at.isoformat(), evaluation_sha256=digest(proof))
+
+
+def _review_matched_period(repo, index, code, private, at):
+    study = matched_comparison_study()
+    first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
+    if at.astimezone(JST).date() <= last:
+        return dict(state='HELD_MATCHED_COMPARISON_WINDOW_OPEN', first_day=study['first_day'], last_day=study['last_day'])
+    scope = period_review_scope(repo, index, study)
+    source = dict(official_index_commit=index, input_tree_sha256=scope)
+    existing = read_matched_period_review(repo, index, study, scope)
+    if existing is not None:
+        return dict(state='MATCHED_COMPARISON_PERIOD_ALREADY_REVIEWED', **source,
+                    retained_evidence_sha256=existing['evidence_sha256'])
+
+    final_day = official.RecordStore(repo, last.isoformat(), index_commit=index).index
+    if not any(final_day['results'].values()):
+        return dict(state='HELD_MATCHED_COMPARISON_FINAL_DAY_RESULTS', **source)
+
+    days = tuple((first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1))
+    try:
+        evaluation = _evaluate_period(repo, index, code, private, days, at, strict_result_clock=True)
+    except OfficialResultClockPending:
+        return dict(state='HELD_MATCHED_COMPARISON_RESULT_CLOCK', **source)
+    report = evaluation['report']
+    retry = [row['day_jst'] for row in report['days']
+             if row['origin_holds'] or _RETRY_MATCHED_RESULT_HOLDS.intersection(row['settlement_holds'])]
+    evidence = dict(report=report, evaluation_sha256=evaluation['evaluation_sha256'], **source)
+    if retry:
+        return dict(state='HELD_MATCHED_COMPARISON_READBACK', readback_held_days=retry, **evidence)
+    saved = append_matched_period_review(repo, index, study, scope, evaluation)
+    return dict(state='MATCHED_COMPARISON_PERIOD_EVALUATED', saved=saved, **evidence)
 
 
 def _has_official_revision(counts):
@@ -291,6 +330,12 @@ def main():
                         ordered = dict(state='HELD_ORDERED_MC_PERIOD_REVIEW', error_type=type(error).__name__)
                     print(json.dumps(dict(ordered_mc_calibration_review=ordered), sort_keys=True, allow_nan=False),
                           flush=True)
+                try:
+                    matched = _review_matched_period(repo, index, code_sha, private, review_at)
+                except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+                    matched = dict(state='HELD_MATCHED_COMPARISON_PERIOD_REVIEW', error_type=type(error).__name__)
+                print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False),
+                      flush=True)
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
