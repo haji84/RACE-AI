@@ -43,6 +43,8 @@ def _parser():
                           help='Compare pooled form by official lineup role in the authenticated replay.')
     official.add_argument('--compare-meeting-day-form', action='store_true',
                           help='Compare the day in the official meeting schedule in the authenticated replay.')
+    official.add_argument('--compare-profile-finish-form', action='store_true',
+                          help='Compare prior form with authenticated individual finishes.')
     weather = commands.add_parser('weather-audit', help='Audit retained official weather source shapes.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
@@ -129,7 +131,8 @@ def main(argv=None):
                 verify_half_lap_time=args.verify_half_lap_time,
                 verify_line_evidence=args.verify_line_evidence,
                 compare_line_role_form=args.compare_line_role_form,
-                compare_meeting_day_form=args.compare_meeting_day_form)
+                compare_meeting_day_form=args.compare_meeting_day_form,
+                compare_profile_finish_form=args.compare_profile_finish_form)
         else:
             from race_ai.gorical.replay import run_replay
 

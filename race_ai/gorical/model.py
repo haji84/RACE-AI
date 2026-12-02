@@ -11,6 +11,7 @@ from hashlib import sha256
 from itertools import groupby, permutations
 import json
 from math import cos, exp, fsum, isfinite, log, radians, sqrt
+import re
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
@@ -25,6 +26,13 @@ PHASES = ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK', 'FOURTH_CORNER', 'GOAL'
 _ACTIONS = ('hold', 'lead', 'surge', 'follow', 'contest', 'sprint')
 _PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
 _MAX_MOTION_BATCH = 4096
+# The admitted official capture bounds each rider to 40 result rows and the
+# conditioned original to 128 distinct source pages.
+_MAX_PROFILE_RESULTS_PER_RIDER = 40
+_MAX_PROFILE_SOURCE_PAGES = 128
+_PROFILE_FINISH_WEIGHT = 0.5
+_OFFICIAL_RACE_ID = re.compile(r'20[0-9]{10}')
+_SHA256 = re.compile(r'[0-9a-f]{64}')
 _MOTION_SCHEMAS = {'speed_mps': (0, 40), 'acceleration_mps2': (-6, 6)}
 _CONTEXT_NUMERIC = {
     'lap_m': (200, 600), 'bank_angle_deg': (0, 60), 'straight_m': (10, 300),
@@ -328,7 +336,7 @@ def _mean_reverting_form(rows, baseline, config):
     return 0.0 if last_age is None else mean * 2 ** (-last_age / config.recency_days)
 
 
-def _rider_state(card, history, as_of, config):
+def _rider_state(card, history, as_of, config, profile_samples=None):
     samples = {rider['rider_id']: [] for rider in card['cars'].values()}
     context = card['context']
     for available, _, race_at, entrants, finish, observations, past_context, motion, activity_day in history:
@@ -397,11 +405,20 @@ def _rider_state(card, history, as_of, config):
         if center is not None and rider['pre_rating'] is not None:
             anchor = min(0.85, max(-0.85, (rider['pre_rating'] - center) / 12))
         base = (long_sum + config.shrinkage * anchor) / (long_weight + config.shrinkage)
+        affinity = (context_sum - context_weight * base) / (context_weight + config.shrinkage * 2)
+        if profile_samples and car in profile_samples:
+            for days, score in profile_samples[car]:
+                long_factor = _PROFILE_FINISH_WEIGHT * exp(-days * log(2) / config.baseline_days)
+                recent_factor = _PROFILE_FINISH_WEIGHT * exp(-days * log(2) / config.recency_days)
+                long_sum += long_factor * score
+                long_weight += long_factor
+                recent_sum += recent_factor * score
+                recent_weight += recent_factor
+            base = (long_sum + config.shrinkage * anchor) / (long_weight + config.shrinkage)
         if config.form_estimator == 'mean_reverting':
             form = _mean_reverting_form(rows, base, config)
         else:
             form = (recent_sum - recent_weight * base) / (recent_weight + config.shrinkage)
-        affinity = (context_sum - context_weight * base) / (context_weight + config.shrinkage * 2)
         recent_load = sum(exp(-days / 2.5) for days in dated if days < 7)
         states[car] = {
             'observations': len(rows), 'effective_history': long_weight,
@@ -709,13 +726,78 @@ def _line_role_corrections(card, corrections):
     return values
 
 
+def _official_race_day(race_id):
+    if (type(race_id) is not str or _OFFICIAL_RACE_ID.fullmatch(race_id) is None
+            or not 1 <= int(race_id[8:10]) <= 99 or not 1 <= int(race_id[10:]) <= 12):
+        raise ValueError('GORICAL_PROFILE_FINISH_INVALID_RACE')
+    try:
+        return date.fromisoformat(race_id[:8])
+    except ValueError:
+        raise ValueError('GORICAL_PROFILE_FINISH_INVALID_RACE') from None
+
+
+def _profile_finish_inputs(card, admitted, as_of, packet):
+    """Validate the shape of caller-authenticated evidence; never infer identity."""
+    invalid = 'GORICAL_PROFILE_FINISH_EVIDENCE_INVALID'
+    if type(packet) is not dict or set(packet) != {'proof_sha256', 'events'}:
+        raise ValueError(invalid)
+    proof, events = packet['proof_sha256'], packet['events']
+    if (type(proof) is not str or _SHA256.fullmatch(proof) is None or type(events) is not list
+            or not 1 <= len(events) <= len(card['cars']) * _MAX_PROFILE_RESULTS_PER_RIDER):
+        raise ValueError(invalid)
+    target_day = _official_race_day(card['race_id'])
+    if target_day != _clock(card['cutoff_at']).astimezone(JST).date():
+        raise ValueError(invalid)
+
+    counts, by_race, seen, sources = Counter(), {}, set(), set()
+    full_race_ids = {row[1] for row in admitted}
+    effective = []
+    for event in events:
+        if type(event) is not dict or set(event) != {
+            'car', 'race_id', 'published_at', 'rank', 'field_size', 'source_sha256'
+        }:
+            raise ValueError(invalid)
+        car, rid, rank, size, source = (event[key] for key in (
+            'car', 'race_id', 'rank', 'field_size', 'source_sha256'
+        ))
+        if (type(car) is not int or car not in card['cars'] or type(size) is not int
+                or not 5 <= size <= 9 or type(rank) is not int or not 1 <= rank <= size
+                or type(source) is not str or _SHA256.fullmatch(source) is None):
+            raise ValueError(invalid)
+        try:
+            race_day = _official_race_day(rid)
+            published = _clock(event['published_at'])
+            published_day = published.astimezone(JST).date()
+        except (ValueError, OverflowError):
+            raise ValueError(invalid) from None
+        days = (target_day - race_day).days
+        if (not 8 <= days <= 30 or published_day < race_day or published > as_of
+                or (car, rid) in seen or by_race.setdefault(rid, size) != size):
+            raise ValueError(invalid)
+        seen.add((car, rid))
+        sources.add(source)
+        counts[car] += 1
+        if counts[car] > _MAX_PROFILE_RESULTS_PER_RIDER or len(sources) > _MAX_PROFILE_SOURCE_PAGES:
+            raise ValueError(invalid)
+        if rid not in full_race_ids:
+            effective.append(dict(event, days=days, published_at=published.isoformat()))
+
+    effective.sort(key=lambda event: (event['car'], event['race_id']))
+    samples = {}
+    for event in effective:
+        score = 1 - 2 * (event['rank'] - 1) / (event['field_size'] - 1)
+        samples.setdefault(event['car'], []).append((event['days'], score))
+    return samples, dict(proof_sha256=proof, effective_events_sha256=_sha(effective))
+
+
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
-            line_role_form: dict[int, float] | None = None):
+            line_role_form: dict[int, float] | None = None, profile_finish_evidence=None):
     """Simulate a card without market inputs.
 
     Private half-lap telemetry requires caller-verified geometry.
     Non-unit pace scaling is limited to one fixed paired research batch.
     Research role corrections require one known lineup.
+    Profile finishes require caller-authenticated official evidence.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -731,12 +813,19 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if final_pace_scale != 1.0 and (config.tolerance is not None or config.trials > _MAX_MOTION_BATCH):
         raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     card, as_of = _card(race)
+    if profile_finish_evidence is not None and (
+        config.form_estimator != 'decayed_average' or final_pace_scale != 1.0 or line_role_form is not None
+    ):
+        raise ValueError('GORICAL_PROFILE_FINISH_REQUIRES_UNPERTURBED_FORM')
     corrections = _line_role_corrections(card, line_role_form) if line_role_form is not None else None
     if include_half_lap_times and 'lap_m' not in card['context']:
         raise ValueError('GORICAL_HALF_LAP_GEOMETRY_REQUIRED')
     half_lap_batches = [] if include_half_lap_times else None
     admitted, excluded = _admit_history(history, card['race_id'], as_of)
-    states = _rider_state(card, admitted, as_of, config)
+    profile_samples = profile_metadata = None
+    if profile_finish_evidence is not None:
+        profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
+    states = _rider_state(card, admitted, as_of, config, profile_samples)
     if corrections is not None:
         for car, delta in corrections.items():
             states[car]['form'] += delta
@@ -807,6 +896,10 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     history_sha = _history_digest(admitted)
     input_evidence = dict(card=card, history_sha256=history_sha)
     forecast_config = config.forecast_config()
+    if profile_metadata is not None:
+        forecast_config['profile_finish_evidence'] = profile_metadata
+        history_sha = _sha(dict(history_sha256=history_sha, profile_finish_evidence=profile_metadata))
+        input_evidence['history_sha256'] = history_sha
     if corrections is not None:
         serialized = {str(car): delta for car, delta in sorted(corrections.items())}
         input_evidence['line_role_form'] = serialized
@@ -845,6 +938,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
         },
     }
+    if profile_metadata is not None:
+        result['coverage'].update(profile_finish_exposures=sum(map(len, profile_samples.values())),
+                                  profile_finish_riders=len(profile_samples))
     if final_pace_scale != 1.0:
         result['config']['final_pace_scale'] = final_pace_scale
     if half_lap_batches is not None:
