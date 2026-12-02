@@ -43,6 +43,7 @@ def require_source_ready_dispatch(env):
     _need(isinstance(sender, dict) and notice.get('action') == SOURCE_READY_NOTICE and
           sender.get('login') == DISPATCH_ACTOR and sender.get('id') == DISPATCH_ACTOR_ID and
           sender.get('type') == 'Bot', 'GORICAL_UNTRUSTED_DISPATCH')
+    return notice
 
 
 def checked_row(row):

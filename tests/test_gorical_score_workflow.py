@@ -19,6 +19,8 @@ WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/keirin-goric
 RESULT_PATH = '.github/workflows/keirin-result-live.yml'
 OFFICIAL_PATH = '.github/workflows/keirin-nationwide-ab-auto.yml'
 PACE_PATH = '.github/workflows/keirin-gorical-pace.yml'
+PACE_WORKFLOW = WORKFLOW.with_name('keirin-gorical-pace.yml')
+PACE_FIT_STEP = 'Fit a bounded pace coefficient on earlier official results'
 REPO_ID = 1416489937
 REPO = 'haji84/RACE-AI'
 BOT_ID = 41898282
@@ -65,10 +67,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         def allowed(*, event='workflow_run', ref='refs/heads/main', protected=True,
                     source_repo=REPO_ID, head_repo=REPO_ID, repo=REPO_ID, branch='main',
                     status='completed', path=OFFICIAL_PATH, upstream='workflow_dispatch',
-                    actor=BOT, actor_id=BOT_ID):
+                    actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot'):
             run = SimpleNamespace(path=path, event=upstream, head_branch=branch, status=status,
                                   repository=SimpleNamespace(id=source_repo),
-                                  head_repository=SimpleNamespace(id=head_repo))
+                                  head_repository=SimpleNamespace(id=head_repo),
+                                  actor=SimpleNamespace(id=run_actor_id, login=run_actor, type=run_actor_type))
             github = SimpleNamespace(repository=REPO, repository_id=str(repo), ref=ref,
                                      ref_protected=protected, event_name=event, actor_id=str(actor_id),
                                      actor=actor, event=SimpleNamespace(workflow_run=run))
@@ -82,6 +85,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=RESULT_PATH, upstream='schedule'))
         self.assertTrue(allowed(path=PACE_PATH, upstream='schedule'))
         self.assertTrue(allowed(path=PACE_PATH))
+        self.assertTrue(allowed(path=PACE_PATH, upstream='repository_dispatch'))
+        for change in (dict(run_actor='different'), dict(run_actor_id=99), dict(run_actor_type='User')):
+            self.assertFalse(allowed(path=PACE_PATH, upstream='repository_dispatch', **change))
         for changes in ({'event': 'push'}, {'ref': 'refs/heads/topic'}, {'protected': False},
                         {'source_repo': 0}, {'head_repo': 0}, {'repo': 0}, {'branch': 'topic'},
                         {'status': 'in_progress'}, {'path': '.github/workflows/other.yml'},
@@ -259,15 +265,58 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertEqual(self.run_gate(jobs=[_unit()], attempt='')[1:], ('', ''))
 
     def test_pace_retention_requires_an_exact_research_job_and_expected_event(self):
-        for upstream in ('schedule', 'workflow_dispatch'):
+        step = dict(name=PACE_FIT_STEP, status='completed', conclusion='success')
+        for upstream in ('schedule', 'workflow_dispatch', 'repository_dispatch'):
             with self.subTest(upstream=upstream):
                 self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
-                                               jobs=[_unit(name='fit')])[:2], (0, 'ready=true\n'))
+                                               jobs=[_unit(name='fit', steps=[step])])[:2], (0, 'ready=true\n'))
                 self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
                                                jobs=[_unit(name='aggregate')])[:2], (0, 'ready=true\n'))
                 self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
+                                               jobs=[_unit(name='fit', steps=0), _unit(name='aggregate', id=334)])[:2],
+                                 (0, 'ready=true\n'))
+                self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
                                                jobs=[_unit(name='aggregate', run_attempt=1)])[1], '')
+                for notes in ([], {'step': step}, [dict(step, conclusion='skipped')], [dict(step, conclusion='failure')],
+                              [dict(step, status='in_progress')], [dict(step, name='Different step')], [step, step]):
+                    self.assertEqual(self.run_gate(path=PACE_PATH, upstream=upstream,
+                                                   jobs=[_unit(name='fit', steps=notes)])[1], '')
         self.assertEqual(self.run_gate(path=PACE_PATH, upstream='pull_request', jobs=[_unit(name='fit')])[1], '')
+
+    def test_nightly_source_notice_admission_is_serial_and_precedes_private_fit(self):
+        pace = PACE_WORKFLOW.read_text()
+        self.assertIn('types: [keirin-official-sp-source-ready]', pace)
+        self.assertIn('queue: max', pace)
+        self.assertIn("github.actor_id == '41898282'", pace)
+        self.assertIn("github.actor == 'github-actions[bot]'", pace)
+        before_fit, fit = pace.split('      - id: fit\n', 1)
+        _, admission = before_fit.split('        id: admission\n', 1)
+        self.assertIn("github.event_name == 'schedule' || (github.event_name == 'repository_dispatch'", admission)
+        self.assertIn("steps.notice_clock.outputs.eligible == 'true'", admission)
+        self.assertIn('GITHUB_TOKEN: ${{ github.token }}', admission)
+        self.assertIn('python -m scripts.keirin_gorical_pace_admission', admission)
+        self.assertNotIn('secrets.', admission)
+        self.assertIn("github.event_name == 'workflow_dispatch' || steps.admission.outputs.ready == 'true'", fit)
+        self.assertIn('[ "$GITHUB_EVENT_NAME" = repository_dispatch ]', fit)
+
+    def test_daytime_pace_source_notice_skips_checkout_and_fit_dependencies(self):
+        workflow = PACE_WORKFLOW.read_text()
+        before_fit = workflow.split('      - id: fit\n', 1)[0]
+        self.assertEqual(before_fit.count("if: github.event_name != 'repository_dispatch' || steps.notice_clock.outputs.eligible == 'true'"), 3)
+        clock = before_fit.split('        id: notice_clock\n', 1)[1].split('      - uses:', 1)[0]
+        self.assertIn("if: github.event_name == 'repository_dispatch'", clock)
+        script = textwrap.dedent(clock.split('        run: |\n', 1)[1])
+        for hour, admitted in (('00', False), ('01', True), ('07', True), ('08', False), ('16', False)):
+            with self.subTest(hour=hour), TemporaryDirectory() as temp:
+                folder = Path(temp)
+                source, output = folder / 'date', folder / 'output'
+                source.write_text('#!/bin/sh\nprintf "%s\\n" "$MOCK_HOUR"\n')
+                source.chmod(0o700)
+                run = subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
+                                     env=dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
+                                              MOCK_HOUR=hour, GITHUB_OUTPUT=str(output)), check=False)
+                self.assertEqual(run.returncode, 0)
+                self.assertEqual(output.read_text() if output.exists() else '', 'eligible=true\n' if admitted else '')
 
     def test_requires_complete_well_formed_job_pages(self):
         settlement = dict(total_count=2, jobs=[_unit()])

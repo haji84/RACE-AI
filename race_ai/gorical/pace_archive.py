@@ -21,7 +21,7 @@ PREFIX = f'{GORICAL_PREFIX}/pace-evidence'
 FUTURE_PREFIX = f'{GORICAL_PREFIX}/pace-future'
 _FUTURE_REVIEW_PREFIX = f'{FUTURE_PREFIX}/reviews'
 WORKFLOW = '.github/workflows/keirin-gorical-pace.yml'
-EVENTS = ('schedule', 'workflow_dispatch')
+EVENTS = ('schedule', 'workflow_dispatch', 'repository_dispatch')
 REPOSITORY = 'haji84/RACE-AI'
 REPOSITORY_ID = 1416489937
 SCHEMA = 'GORICAL_PACE_RETAINED_RESEARCH_V1'
@@ -64,7 +64,13 @@ def checked_signal(upstream, run_id, attempt, head):
           and upstream.get('run_attempt') == int(attempt) and upstream.get('head_sha') == head
           and upstream.get('path') == WORKFLOW and upstream.get('event') in EVENTS
           and upstream.get('head_branch') == 'main' and upstream.get('status') == 'completed'
-          and all(is_repository(upstream.get(field)) for field in ('repository', 'head_repository')), 'RUN')
+          and all(is_repository(upstream.get(field)) for field in ('repository', 'head_repository'))
+          and (upstream['event'] != 'repository_dispatch' or _is_actions_bot(upstream.get('actor'))), 'RUN')
+
+
+def _is_actions_bot(value):
+    return (type(value) is dict and type(value.get('id')) is int and value['id'] == 41898282
+            and value.get('login') == 'github-actions[bot]' and value.get('type') == 'Bot')
 
 
 def is_repository(value):
@@ -253,7 +259,8 @@ def read_pace_evidence(client, run_id, attempt, head):
         raw = client._read(f'/actions/artifacts/{artifact_id}/zip', archive=True)
         _need(type(raw) is bytes and 0 < len(raw) <= MAX_ZIP, 'ARTIFACT_BYTES')
         policy = OriginPolicy(producer_workflow_path=WORKFLOW, producer_job_name=job_name,
-                              producer_artifact_name=name, producer_report_member=f'gorical-pace-{kind}.json')
+                              producer_artifact_name=name, producer_report_member=f'gorical-pace-{kind}.json',
+                              allowed_events=EVENTS)
         bundle = _bundle(dict(run=run, job=job, artifact=item, archive_bytes=raw), role='producer', policy=policy)
         return _retained(kind, head, attempt, bundle)
     return None

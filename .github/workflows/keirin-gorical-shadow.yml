@@ -13,6 +13,14 @@ on:
         description: Pilot bounded adaptive trials for newly sealed GORICAL originals
         type: boolean
         default: false
+      recover_origin_run:
+        description: Original GORICAL workflow run ID for receipt-only recovery
+        type: string
+        required: false
+      recover_origin_attempt:
+        description: Original attempt whose freeze and readback completed
+        type: string
+        required: false
   repository_dispatch:
     types: [keirin-official-sp-source-ready]
   workflow_run:
@@ -35,7 +43,8 @@ jobs:
   freeze:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      ((github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
+        inputs.recover_origin_attempt == '') || github.event_name == 'schedule' ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
@@ -329,3 +338,33 @@ jobs:
           umask 077
           python -m scripts.keirin_gorical_pages_preview --p1-refresh --index-commit "$PREVIEW_REVISION" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+
+  recover-origins:
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.recover_origin_run != '' || inputs.recover_origin_attempt != '')
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
+      - name: Recover receipts from the original completed producer and readback
+        env:
+          SOURCE_ORIGIN_RUN: ${{ inputs.recover_origin_run }}
+          SOURCE_ORIGIN_ATTEMPT: ${{ inputs.recover_origin_attempt }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_shadow recover --repo "$GITHUB_WORKSPACE" \
+            --source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"

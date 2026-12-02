@@ -1,6 +1,7 @@
 """Source-free checks for the protected first-race comparison policy."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from io import StringIO
 import json
 import os
@@ -113,6 +114,89 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                     self.assertEqual(result, 2 if invalid else 0)
                     expected = f'preview_revision={revision}\n' if eligible and revision and not invalid else ''
                     self.assertEqual(output.read_text(), expected)
+
+    def test_recovery_entry_uses_only_explicit_prior_attempt_without_accessing_owner_key(self):
+        head = 'a' * 40
+        args = ['recover', '--repo', '.', '--source-run-id', '19', '--source-attempt', '1']
+        with (patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_dispatch'}, clear=True),
+              patch.object(shadow, '_trusted', return_value=('42', head)),
+              patch.object(shadow, '_recover_origins', return_value={}) as recover,
+              patch.object(shadow, '_freeze') as freeze, patch.object(shadow, '_readback') as readback,
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            self.assertEqual(shadow.main(args), 0)
+            recover.assert_called_once_with(Path('.').resolve(), '19', 1, head)
+            recover.reset_mock()
+            for invalid in (args[:-2], args[:-3] + ['42', '--source-attempt', '1'],
+                            args[:-1] + ['0'], args + ['--archive-revision', 'b' * 40]):
+                self.assertEqual(shadow.main(invalid), 2)
+            with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'schedule'}):
+                self.assertEqual(shadow.main(args), 2)
+            recover.assert_not_called()
+            freeze.assert_not_called()
+            readback.assert_not_called()
+
+    def test_recovery_reads_exact_source_attempt_and_uses_its_main_lineage_and_pin(self):
+        repo = Path('.')
+        original, current, pin = 'a' * 40, 'b' * 40, 'c' * 40
+        bundle = {'producer': {'run': {'head_sha': original}}, 'readback': {}}
+        with (patch.object(shadow, 'GitHubEvidenceClient') as client,
+              patch('race_ai.gorical.origin._shadow_bundle', return_value={'report': {'archive_revision': pin}}),
+              patch.object(shadow.official, 'fetch_partial_head') as fetch,
+              patch.object(shadow, '_cmd', return_value=(0, '')) as git,
+              patch.object(shadow, '_preserve_origins', return_value={'held': 0}) as preserve):
+            client.return_value.read_run_bundle.return_value = bundle
+            result = shadow._recover_origins(repo, '19', 1, current)
+            self.assertEqual((result['source_run_id'], result['source_attempt']), ('19', 1))
+            client.return_value.read_run_bundle.assert_called_once_with('19', policy=shadow.POLICY, attempt=1)
+            fetch.assert_called_once_with(repo, with_ancestry=True)
+            git.assert_called_once_with(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                       original, current, okay=True)
+            self.assertEqual(preserve.call_args.args, (repo, pin, '19', original, bundle))
+            self.assertIsNotNone(preserve.call_args.kwargs['recovery_at'])
+            preserve.reset_mock()
+            git.return_value = (1, '')
+            with self.assertRaisesRegex(ValueError, 'GORICAL_RECOVERY_SOURCE_NOT_IN_MAIN'):
+                shadow._recover_origins(repo, '19', 1, current)
+            preserve.assert_not_called()
+
+    def test_recovery_started_after_t15_holds_the_existing_receipt(self):
+        row = {'cutoff_at': '2026-12-03T09:07:00+09:00'}
+        bundle = {'producer': {}, 'readback': {}}
+        began = datetime.fromisoformat('2026-12-03T08:52:01+09:00')
+        with (patch('race_ai.gorical.origin._shadow_bundle'),
+              patch('race_ai.gorical.origin._verified_rows', return_value={'fixture': row}),
+              patch.object(shadow, 'retain_server_evidence', return_value={}),
+              patch.object(shadow, 'read_first', return_value=iter([(row, b'original')])),
+              patch.object(shadow, 'verify_shadow_origin') as verify,
+              patch.object(shadow, 'append_verified_origins') as append):
+            report = shadow._preserve_origins(Path('.'), 'b' * 40, '19', 'a' * 40, bundle, recovery_at=began)
+        self.assertEqual(report['genuine_gorical_pre_cutoff_originals'], 0)
+        self.assertEqual(report['held'], 1)
+        verify.assert_not_called()
+        append.assert_not_called()
+
+    def test_attestation_retries_only_delayed_job_visibility_using_the_same_run(self):
+        from race_ai.keirin_github_evidence_client import GitHubEvidenceError
+
+        delayed = GitHubEvidenceError('GITHUB_EVIDENCE_NAMED_OBJECT_MISSING_OR_AMBIGUOUS')
+        unsafe = GitHubEvidenceError('GITHUB_EVIDENCE_ARTIFACT_DIGEST_MISMATCH')
+        with (patch.object(shadow, 'GitHubEvidenceClient') as client,
+              patch.object(shadow, 'sleep') as sleep,
+              patch.object(shadow, '_preserve_origins', return_value={'held': 0})):
+            stale, ready, invalid = Mock(), Mock(), Mock()
+            client.side_effect = [stale, ready, invalid]
+            stale.read_run_bundle.side_effect = delayed
+            ready.read_run_bundle.return_value = {}
+            self.assertEqual(shadow._attest(Path('.'), 'b' * 40, '19', 'a' * 40), {'held': 0})
+            for reader in (stale, ready):
+                reader.read_run_bundle.assert_called_once_with('19', policy=shadow.POLICY, attempt=None)
+            sleep.assert_called_once_with(5)
+            sleep.reset_mock()
+            invalid.read_run_bundle.side_effect = unsafe
+            with self.assertRaisesRegex(GitHubEvidenceError, 'DIGEST_MISMATCH'):
+                shadow._attest(Path('.'), 'b' * 40, '19', 'a' * 40)
+            invalid.read_run_bundle.assert_called_once()
+            sleep.assert_not_called()
 
     def test_runner_pins_archive_and_provides_optional_preparation_only_for_automatic_mode(self):
         repo = Path(__file__).resolve().parents[1]
