@@ -180,7 +180,7 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
 
-    def baseline_timing_record(self, *, malformed=False, matched=False):
+    def baseline_timing_record(self, *, malformed=False, matched=False, extreme_seconds=None):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)
         payload['baseline_half_lap_times'] = {
             car: dict(p10_seconds=12.0, mean_seconds=13.0, p90_seconds=14.0)
@@ -188,6 +188,9 @@ class GoricalSettlementTests(unittest.TestCase):
         }
         if malformed:
             payload['baseline_half_lap_times']['1']['p90_seconds'] = 0
+        if extreme_seconds is not None:
+            payload['baseline_half_lap_times']['1'] = dict(
+                p10_seconds=extreme_seconds, mean_seconds=extreme_seconds, p90_seconds=extreme_seconds)
         if matched:
             payload['matched_inputs'] = freeze.make_matched_inputs(
                 payload, fixture.matched_source_proof(), fixture.matched_arms(payload['forecast']),
@@ -277,6 +280,22 @@ class GoricalSettlementTests(unittest.TestCase):
                     self.assertEqual(report['official_half_lap_verification']['coverage'][expected], 1)
                 self.assertEqual(report['counts']['scored'], int(has_ordinary_result))
         lookup.assert_not_called()
+
+    def test_baseline_timing_overflow_isolated_from_ordinary_rank(self):
+        revision = self.result['result_revision_evidence_sha256']
+        timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.0)
+                                             for item in self.result['result_rows']])
+        ordinary = self.score()
+        for seconds in (1e308, 10 ** 400):
+            with self.subTest(time_type=type(seconds)):
+                lookup = Mock(return_value=(self.original, timed, [revision]))
+                report = settlement.score_verified(
+                    fixture.DAY, [self.baseline_timing_record(extreme_seconds=seconds)],
+                    lambda _: (self.original, self.result, [revision]), private_pem=self.private,
+                    at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup)
+                self.assertEqual(report['scores'], ordinary['scores'])
+                self.assertEqual(report['official_half_lap_verification']['coverage']['baseline_timing_evidence_held'], 1)
+                lookup.assert_not_called()
 
     def test_matched_only_does_not_read_or_report_baseline_timing(self):
         lookup = Mock()

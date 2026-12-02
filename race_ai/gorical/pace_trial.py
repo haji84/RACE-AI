@@ -2,12 +2,12 @@
 
 from datetime import datetime, timedelta
 from itertools import permutations
-from math import fsum, isclose, isfinite
+from math import fsum, isclose
 import re
 
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
-from .model import MAX_FINAL_PACE_SCALE, MIN_FINAL_PACE_SCALE, MODEL_VERSION, SimulationConfig, _bounded
+from .model import MAX_FINAL_PACE_SCALE, MAX_HALF_LAP_SECONDS, MIN_FINAL_PACE_SCALE, MODEL_VERSION, SimulationConfig, _bounded
 from .official import OfficialInputs, T15
 from .pace_archive import FUTURE_SCHEMA, FUTURE_WINDOW_DAYS
 from .pairing import _complete_market
@@ -77,7 +77,7 @@ def check_half_lap_times(times, cars):
     _need(type(times) is dict and times.keys() == cars)
     for row in times.values():
         _need(type(row) is dict and row.keys() == set(_TIMES))
-        _need(all(type(value) in (int, float) and isfinite(value) and value > 0
+        _need(all(type(value) in (int, float) and 0 < value <= MAX_HALF_LAP_SECONDS
                   for value in row.values()) and row['p10_seconds'] <= row['p90_seconds'])
 
 
