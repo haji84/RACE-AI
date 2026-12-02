@@ -18,6 +18,17 @@ T15 = timedelta(minutes=15)
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
 _ROLE_PRIOR_STARTS = 8
 _ROLE_FORM_BOUND = 0.25
+_HISTORICAL_GEOMETRY = {
+    'lap_m': 'venue_circumference_m',
+    'straight_m': 'venue_straight_m',
+    'bank_angle_deg': 'venue_cant_deg',
+}
+_GEOMETRY_SUPPORT_COUNTS = (
+    'target_rider_starts', 'prior_race_references', 'prior_race_references_with_matching_riders',
+    'prior_race_references_with_geometry', 'prior_geometry_rider_starts',
+    'target_rider_starts_with_prior_geometry', 'target_rider_starts_with_same_geometry',
+    'paired_target_rider_starts_with_prior_geometry',
+)
 
 
 @dataclass(frozen=True)
@@ -282,6 +293,65 @@ def _with_cutoff_time_band(inputs, original_meta):
     return card, history, band, support
 
 
+def _complete_geometry(context):
+    from .model import _CONTEXT_NUMERIC, _bounded
+
+    geometry = {key: _bounded(context.get(key), *_CONTEXT_NUMERIC[key]) for key in _HISTORICAL_GEOMETRY}
+    return geometry if all(value is not None for value in geometry.values()) else None
+
+
+def _with_historical_geometry(inputs, venues, target_geometry):
+    """Use the venue facts available at each already-admitted prior race's T−15."""
+    source = inputs.comparison_args
+    card = inputs.card
+    target = source['target']
+    at, cutoff = (clock(card[key]) for key in ('inputs_as_of', 'cutoff_at'))
+    if (target['race_id'] != card['race_id'] or clock(target['cutoff_at']) != cutoff
+            or at != cutoff - T15):
+        raise ValueError('GORICAL_OFFICIAL_GEOMETRY_TARGET_LINKAGE')
+    check_race_day(target['day'], target['cutoff_at'])
+    prior_rows = source['history_args']['history_records']
+    by_race = {row['race_id']: row for row in prior_rows}
+    if len(by_race) != len(prior_rows):
+        raise ValueError('GORICAL_OFFICIAL_GEOMETRY_HISTORY_LINKAGE')
+    history = []
+    target_riders = {entrant['rider_id'] for entrant in card['entrants']}
+    supported, same_geometry = set(), set()
+    coverage = Counter(target_rider_starts=len(target_riders), prior_race_references=len(inputs.history))
+    for projected in inputs.history:
+        row = by_race[projected['race_id']]
+        prior_cutoff = clock(row['cutoff_at'])
+        check_race_day(row['day'], row['cutoff_at'])
+        if (row['day'] >= target['day'] or row['race_id'][:8] != row['day'].replace('-', '')
+                or row['venue_code'] != row['race_id'][8:10]
+                or row['pre_cutoff_authenticated'] is not True or row['source_available_at_verified'] is not True
+                or clock(row['source_verified_at']) > prior_cutoff
+                or official_history_record(row, at.isoformat()) != projected):
+            raise ValueError('GORICAL_OFFICIAL_GEOMETRY_HISTORY_LINKAGE')
+        for key in ('source_original_evidence_sha256', 'result_revision_evidence_sha256', 'result_source_sha256'):
+            checked_sha(row[key])
+        matched = target_riders.intersection(entrant['rider_id'] for entrant in projected['entrants'])
+        if not matched:
+            history.append(projected)
+            continue
+        coverage['prior_race_references_with_matching_riders'] += 1
+        facts = venues.features(row['venue_code'], row['day'], (prior_cutoff - T15).isoformat(),
+                                allow_current_geometry_assumption=False)
+        geometry = _complete_geometry({key: facts[field] for key, field in _HISTORICAL_GEOMETRY.items()})
+        if geometry is None or facts['retrospective_current_geometry_assumption']:
+            history.append(projected)
+            continue
+        history.append(dict(projected, context=dict(projected['context'], **geometry)))
+        coverage['prior_race_references_with_geometry'] += 1
+        coverage['prior_geometry_rider_starts'] += len(matched)
+        supported.update(matched)
+        if geometry == target_geometry:
+            same_geometry.update(matched)
+    coverage['target_rider_starts_with_prior_geometry'] = len(supported)
+    coverage['target_rider_starts_with_same_geometry'] = len(same_geometry)
+    return history, coverage
+
+
 def _prior_meeting_day(row, reader, private_pem, cache):
     # Use the producer packet sealed with the exact independently admitted
     # historical result. Older Actions artifacts may have expired.
@@ -418,7 +488,7 @@ def _half_lap_report(coverage, pairs):
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
                         compare_line_role_form=False, compare_meeting_day_form=False,
-                        compare_profile_finish_form=False):
+                        compare_profile_finish_form=False, compare_historical_geometry=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -427,7 +497,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
-    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_profile_finish_form)) > 1:
+    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
+            compare_profile_finish_form, compare_historical_geometry)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -440,7 +511,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
-    meeting_days = {}
+    meeting_days, geometry_support = {}, {}
+    if compare_historical_geometry:
+        pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
     profile_source_states = Counter()
     meeting_day_holds = Counter()
     line_coverage = Counter(dict.fromkeys((
@@ -517,6 +590,22 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             card, history = inputs.card, inputs.history
             candidate_options['profile_finish_evidence'] = profile_evidence
             pair_coverage['profile_available_finish_exposures'] += len(profile_evidence['events'])
+        elif compare_historical_geometry:
+            card = inputs.card
+            target_geometry = _complete_geometry(card['context'])
+            if target_geometry is None:
+                pair_coverage['target_geometry_held'] += 1
+                continue
+            try:
+                history, support = _with_historical_geometry(inputs, venues, target_geometry)
+            except (KeyError, TypeError, ValueError):
+                pair_coverage['historical_geometry_provenance_held'] += 1
+                continue
+            pair_coverage.update(support)
+            if not support['target_rider_starts_with_prior_geometry']:
+                pair_coverage['prior_geometry_support_held'] += 1
+                continue
+            geometry_support[race_id] = support['target_rider_starts_with_prior_geometry']
         else:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -581,6 +670,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             for outcome, score in current.items():
                 matched[outcome].append((score, candidate_scores[outcome]))
             pair_coverage['paired_official_results'] += 1
+            if compare_historical_geometry:
+                pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
     report = dict(
         schema='GORICAL_OFFICIAL_REPLAY_V1', scope=OFFICIAL_REPLAY, day=day, archive_commit=store.head,
         model_version=model_version, saved_input_candidates=len(ids), attempted=min(count, len(ids)),
@@ -616,6 +707,12 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='official_individual_finishes',
             feature_rule='GORICAL_PROFILE_FINISH_FORM_V1', profile_source_policy=POLICY,
             profile_source_states=dict(sorted(profile_source_states.items())),
+        )
+    if compare_historical_geometry:
+        report['historical_geometry_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='historical_venue_geometry',
+            feature_rule='OFFICIAL_PRIOR_VENUE_GEOMETRY_OWN_T15_V1',
+            historical_context_fields=list(_HISTORICAL_GEOMETRY),
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)

@@ -84,7 +84,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
-             profile_uses=1,
+             profile_uses=1, venue_store=None,
              **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
@@ -103,6 +103,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
+                         or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None)
             main = 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
@@ -151,7 +152,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             patch.object(records, 'prefetch_original_sources'),
             patch.object(gh, 'GitHubEvidenceClient'),
             patch.object(official_history, 'OfficialHistory', return_value=reader),
-            patch.object(venues.VenueStore, 'load'),
+            patch.object(venues.VenueStore, 'load', return_value=venue_store),
             patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs) as source,
             patch.object(official, '_scores', wraps=official._scores) as scores,
         ):
@@ -165,6 +166,87 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
+
+    def geometry_fixture(self, *, retrieved='2026-11-30T00:33:00+00:00', complete=True):
+        from research.chatgpt_dt_r1.venues import VenueStore
+
+        records = [
+            dict(venue_code='19', name='historical fixture', source_url='https://example.com/19',
+                 source_sha256='a' * 64, retrieved_at=retrieved, circumference_m=333.3,
+                 straight_m=30, cant_deg=30 if complete else None),
+            dict(venue_code='19', name='later equivalent identity', source_url='https://example.com/19',
+                 source_sha256='b' * 64, retrieved_at='2026-11-30T00:33:01+00:00',
+                 circumference_m=400, straight_m=60, cant_deg=25),
+            dict(venue_code='28', name='target fixture', source_url='https://example.com/28',
+                 source_sha256='c' * 64, retrieved_at='2026-11-30T12:00:00+00:00',
+                 circumference_m=400, straight_m=50, cant_deg=25),
+        ]
+        venues = VenueStore.from_records(records)
+        prior = dict(self.history_row, race_id='202611301901', venue_code='19',
+                     source_original_evidence_sha256='d' * 64, result_revision_evidence_sha256='e' * 64,
+                     result_source_sha256='f' * 64)
+        card = official_race(self.row, self.as_of, venues=venues)
+        inputs = official.OfficialInputs(card, [official_history_record(prior, self.as_of)],
+            dict(target=self.row, history_args=dict(history_records=[prior])))
+        return venues, inputs, prior
+
+    def test_historical_geometry_enriches_only_strict_prior_as_of_on_same_seed(self):
+        venues, inputs, _ = self.geometry_fixture()
+        untouched = deepcopy(inputs)
+        report, calls, outcomes, config = self._run(compare=False, inputs=inputs, venue_store=venues,
+                                                   compare_historical_geometry=True)
+        self.assertEqual(inputs, untouched)
+        current, candidate = calls
+        self.assertEqual(current[0], candidate[0])
+        self.assertEqual(current[2:], candidate[2:])
+        self.assertIs(candidate[3], config)
+        prior, augmented = current[1][0], candidate[1][0]
+        self.assertEqual(augmented, dict(prior, context=dict(prior['context'], lap_m=333.3,
+                                                            straight_m=30, bank_angle_deg=30)))
+        self.assertEqual(outcomes[0], outcomes[1])
+        comparison = report['historical_geometry_comparison']
+        count = comparison['coverage']
+        for key in ('candidate_inputs', 'candidate_forecasts', 'paired_official_results',
+                    'prior_race_references_with_geometry'):
+            self.assertEqual(count[key], 1)
+        self.assertEqual(count['target_rider_starts_with_prior_geometry'], 3)
+        self.assertEqual(count['paired_target_rider_starts_with_prior_geometry'], 3)
+        self.assertEqual(count['target_rider_starts_with_same_geometry'], 0)
+        self.assertLess(comparison['candidate_minus_current_log_loss']['trifecta'], 0)
+        self.assertNotIn('202611301901', repr(comparison))
+        plain, plain_calls, plain_outcomes, _ = self._run(compare=False, inputs=inputs, venue_store=venues)
+        self.assertNotIn('historical_geometry_comparison', plain)
+        self.assertEqual(plain['scores'], report['scores'])
+        self.assertEqual(plain_calls[0][:3], current[:3])
+        self.assertEqual(plain_outcomes, outcomes[:1])
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE_CANDIDATE'):
+            self._run(inputs=inputs, venue_store=venues, compare_historical_geometry=True)
+
+    def test_historical_geometry_holds_unavailable_target_or_prior_and_unbound_projection(self):
+        for kind in ('late', 'incomplete', 'target', 'link', 'unrelated'):
+            with self.subTest(kind=kind):
+                venues, inputs, raw = self.geometry_fixture(
+                    retrieved='2026-11-30T01:00:00+00:00' if kind == 'late' else '2026-11-30T00:33:00+00:00',
+                    complete=kind != 'incomplete')
+                if kind == 'target':
+                    del inputs.card['context']['straight_m']
+                elif kind == 'link':
+                    raw['venue_code'] = '28'
+                elif kind == 'unrelated':
+                    for rider in raw['riders']:
+                        rider['official_registration_id'] = '19100' + str(rider['car'])
+                    inputs.history[0] = official_history_record(raw, self.as_of)
+                report, calls, _, _ = self._run(compare=False, inputs=inputs, venue_store=venues,
+                                                compare_historical_geometry=True)
+                self.assertEqual(len(calls), 1)
+                comparison = report['historical_geometry_comparison']
+                self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
+                self.assertEqual(comparison['coverage']['paired_official_results'], 0)
+                self.assertTrue(report['scores'])
+                hold = ('target_geometry_held' if kind == 'target' else
+                        'historical_geometry_provenance_held' if kind == 'link' else
+                        'prior_geometry_support_held')
+                self.assertEqual(comparison['coverage'][hold], 1)
 
     def test_pairs_exact_source_inputs_seeds_actual_outcomes_and_config(self):
         original = deepcopy(self.inputs)
