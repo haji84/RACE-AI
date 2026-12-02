@@ -327,6 +327,19 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(evaluation['state'], 'HOLD_NO_VALIDATED_CANDIDATE_INPUTS')
                 self.assertEqual(len(forecasts), 1)
 
+    def test_meeting_day_replay_reports_only_bounded_provenance_stage(self):
+        from race_ai.gorical.meeting_day import MeetingDayEvidenceHold
+
+        for error, stage in ((MeetingDayEvidenceHold('WRAPPER_SHA'), 'WRAPPER_SHA'),
+                             (OSError('private fixture detail'), 'ARCHIVE_OR_LINKAGE')):
+            with self.subTest(stage=stage), patch.object(official, '_with_meeting_day_form', side_effect=error):
+                report, forecasts, _, _ = self._run(compare=False, compare_meeting_day_form=True)
+            comparison = report['meeting_day_form_comparison']
+            self.assertEqual(comparison['provenance_holds'], {stage: 1})
+            self.assertEqual(comparison['coverage']['meeting_day_provenance_held'], 1)
+            self.assertEqual(len(forecasts), 1)
+            self.assertNotIn('private fixture detail', str(report))
+
     def test_meeting_day_history_uses_the_saved_result_original_not_a_different_retained_result(self):
         original_sha, revision_sha = 'b' * 64, 'c' * 64
         row = dict(self.history_row, source_original_evidence_sha256=original_sha,

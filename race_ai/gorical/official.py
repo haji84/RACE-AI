@@ -442,6 +442,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days = {}
     profile_source_states = Counter()
+    meeting_day_holds = Counter()
     line_coverage = Counter(dict.fromkeys((
         'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
         'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
@@ -490,11 +491,15 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             candidate_options['line_role_form'] = role_form
             pair_coverage['candidate_adjusted_starts'] += len(role_form)
         elif compare_meeting_day_form:
+            from .meeting_day import MeetingDayEvidenceHold
+
             try:
                 card, history, meeting_day, support = _with_meeting_day_form(
                     inputs, meta, reader=reader, private_pem=private_pem, producer_packets=cache, cache=meeting_days)
-            except (KeyError, OSError, TypeError, ValueError):
+            except (KeyError, OSError, TypeError, ValueError) as error:
                 pair_coverage['meeting_day_provenance_held'] += 1
+                stage = error.stage if isinstance(error, MeetingDayEvidenceHold) else 'ARCHIVE_OR_LINKAGE'
+                meeting_day_holds[stage] += 1
                 continue
             target_meeting_days[str(meeting_day)] += 1
             pair_coverage.update(support)
@@ -602,6 +607,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='meeting_day',
             feature_rule='OFFICIAL_SCHEDULED_MEETING_DAY_T15_V1',
             target_input_races_by_meeting_day=dict(sorted(target_meeting_days.items())),
+            provenance_holds=dict(sorted(meeting_day_holds.items())),
         )
     if compare_profile_finish_form:
         from research.chatgpt_dt_r1.official_personal_history import POLICY

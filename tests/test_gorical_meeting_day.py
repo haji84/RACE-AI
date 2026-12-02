@@ -1,6 +1,7 @@
 """Synthetic authenticated-artifact fixtures for the scheduled meeting ordinal."""
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+import json
 from unittest import TestCase
 
 from race_ai import keirin_official_nationwide_records as records
@@ -73,6 +74,49 @@ class GoricalMeetingDayTests(TestCase):
     def test_normal_bound_day_uses_exact_server_cutoff_and_not_list_position(self):
         payload, meta, packet, _ = fixture()
         self.assertEqual(verified_scheduled_meeting_day(payload, meta, packet), 2)
+
+    def test_rejection_stage_reports_only_bounded_public_values(self):
+        from race_ai.gorical.meeting_day import MeetingDayEvidenceHold
+
+        for stage in (
+            'ORIGINAL_IDENTITY', 'WRAPPER_SHA', 'PRODUCER_RECEIPT',
+            'PRODUCER_WRAPPER_BINDING', 'SOURCE_CLOCKS',
+            'OFFICIAL_LIST_OR_DETAIL', 'CALENDAR_RANGE_OR_DAY_LABEL',
+        ):
+            with self.subTest(stage=stage):
+                label = '3日目' if stage == 'CALENDAR_RANGE_OR_DAY_LABEL' else '2日目'
+                payload, meta, packet, report = fixture(label=label)
+                args = payload['baseline_arguments']['card_arguments']
+                if stage == 'ORIGINAL_IDENTITY':
+                    meta['kind'] = 'result'
+                elif stage == 'WRAPPER_SHA':
+                    meta['evidence_sha256'] = 'd' * 64
+                elif stage == 'PRODUCER_RECEIPT':
+                    packet['job']['conclusion'] = 'failure'
+                elif stage == 'PRODUCER_WRAPPER_BINDING':
+                    report['new_encrypted_originals'][0]['evidence_cipher_sha256'] = 'd' * 64
+                    replace_report(packet, 'summary.json', report)
+                elif stage == 'SOURCE_CLOCKS':
+                    meta['observed_at'] = '2030-01-15T03:32:01Z'
+                elif stage == 'OFFICIAL_LIST_OR_DETAIL':
+                    args['detail_raw'] += b'unproven-private-evidence'
+                    bind_plaintext(payload, meta)
+
+                with self.assertRaises(MeetingDayEvidenceHold) as caught:
+                    verified_scheduled_meeting_day(payload, meta, packet)
+                self.assertIsInstance(caught.exception, ValueError)
+                self.assertEqual(caught.exception.stage, stage)
+                self.assertEqual(str(caught.exception), 'GORICAL_SCHEDULED_MEETING_DAY_UNVERIFIED')
+
+    def test_restored_encrypted_wrapper_shape_preserves_calendar_clock_admission(self):
+        payload, meta, packet, _ = fixture()
+        self.assertEqual(verified_scheduled_meeting_day(payload, meta, packet), 2)
+        raw = records.history._canonical(records.wire(payload))
+        restored = records.pipeline.restore_private_snapshot_json(json.loads(raw))
+        self.assertIsInstance(restored['baseline_arguments']['card_arguments']
+                              ['calendar_receipt']['observed_at'], str)
+        self.assertEqual(verified_scheduled_meeting_day(restored, meta, packet), 2)
+        self.assertEqual(raw, records.history._canonical(records.wire(restored)))
 
     def test_scheduled_first_and_cross_year_final(self):
         for args, expected in (
