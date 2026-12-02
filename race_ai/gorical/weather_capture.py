@@ -1,0 +1,300 @@
+"""Capture and independently verify one off-track AMeDAS research observation."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from time import sleep
+from urllib.error import URLError
+from urllib.request import Request, build_opener
+
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEvidenceError, NoRedirect
+from race_ai.keirin_github_origin_evidence import COMMIT, SHA, OriginPolicy, _bundle, _json_report
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE as JST, check_race_day, clock, digest
+
+
+JMA = 'https://www.jma.go.jp/bosai/amedas/data'
+POINTER = 'latest_time.txt'
+STATION_DATA = 'station.json'
+RECEIPT = 'weather-observation.json'
+READBACK = 'weather-readback.json'
+MAX_PACKET = 64 * 1024
+VENUE_STATIONS = {'28': '44116'}  # Tachikawa: Fuchu, an off-track observation.
+WEATHER_FIELDS = {
+    'temp': ('temperature_c', -80, 65), 'humidity': ('humidity_pct', 0, 100),
+    'wind': ('wind_mps', 0, 100), 'windDirection': ('wind_direction_code', 0, 16),
+    'precipitation10m': ('rain_10m_mm', 0, 1000), 'precipitation1h': ('rain_1h_mm', 0, 1000),
+}
+WORKFLOW = '.github/workflows/keirin-gorical-research.yml'
+POLICY = OriginPolicy(
+    allowed_events=('workflow_dispatch',), producer_workflow_path=WORKFLOW, readback_workflow_path=WORKFLOW,
+    producer_job_name='weather-observation', readback_job_name='weather-readback',
+    producer_artifact_name='gorical-weather-observation-{run_id}',
+    readback_artifact_name='gorical-weather-readback-{run_id}',
+    producer_report_member=RECEIPT, readback_report_member=READBACK,
+    producer_archive_members=(POINTER, STATION_DATA, RECEIPT), minimum_margin_seconds=900,
+)
+JOB_NAMES = {'capture': POLICY.producer_job_name, 'readback': POLICY.readback_job_name, 'attest': 'weather-attest'}
+
+
+def _require(match, error):
+    if not match:
+        raise ValueError(error)
+
+
+def _gate(cutoff_at):
+    return clock(cutoff_at) - timedelta(seconds=POLICY.minimum_margin_seconds)
+
+
+def _station_for(race_id):
+    _require(isinstance(race_id, str) and re.fullmatch(r'20[0-9]{10}', race_id)
+             and race_id[8:10] in VENUE_STATIONS, 'GORICAL_WEATHER_RACE_UNMAPPED')
+    return VENUE_STATIONS[race_id[8:10]]
+
+
+def station_url(station, latest_at):
+    _require(station in VENUE_STATIONS.values(), 'GORICAL_WEATHER_STATION_UNMAPPED')
+    local = clock(latest_at.isoformat()).astimezone(JST)
+    block = local.hour // 3 * 3
+    return f'{JMA}/point/{station}/{local:%Y%m%d}_{block:02d}.json'
+
+
+def _latest_clock(pointer):
+    _require(type(pointer) is bytes and 0 < len(pointer) <= 80, 'GORICAL_WEATHER_POINTER_INVALID')
+    return clock(pointer.decode('ascii').strip())
+
+
+def _values(row):
+    if type(row) is not dict:
+        return None
+    values = {}
+    for key, (name, lower, upper) in WEATHER_FIELDS.items():
+        entry = row.get(key)
+        if (type(entry) is not list or len(entry) != 2 or type(entry[1]) is not int or entry[1] != 0
+                or type(entry[0]) not in (int, float)
+                or (key == 'windDirection' and type(entry[0]) is not int)):
+            return None
+        if not lower <= entry[0] <= upper:
+            return None
+        values[name] = entry[0]
+    return values
+
+
+def _observation(raw, station, latest, fetched):
+    _require(type(raw) is bytes and 0 < len(raw) <= MAX_PACKET, 'GORICAL_WEATHER_BYTES_INVALID')
+    document = _json_report(raw)
+    _require(0 < len(document) <= 18, 'GORICAL_WEATHER_PACKET_LENGTH')
+    choices = []
+    for key, row in document.items():
+        _require(re.fullmatch(r'20[0-9]{10}00', key) is not None, 'GORICAL_WEATHER_OBSERVATION_CLOCK')
+        observed = datetime.strptime(key, '%Y%m%d%H%M%S').replace(tzinfo=JST)
+        _require(observed.minute % 10 == 0 and station_url(station, observed) == station_url(station, latest)
+                 and observed <= fetched, 'GORICAL_WEATHER_OBSERVATION_CLOCK')
+        values = _values(row)
+        if observed <= latest and values is not None:
+            choices.append((observed, values))
+    _require(choices, 'GORICAL_WEATHER_COMPLETE_OBSERVATION_MISSING')
+    observed, values = max(choices)
+    return observed, dict(values, observed_at=observed.isoformat(), source_kind='OFF_TRACK_OBSERVATION')
+
+
+def capture_receipt(race, pointer, station_data, captured_at):
+    """Bind the qualified field values and two exact public response bodies to the official cutoff."""
+    race_fields = {'race_id', 'archive_commit', 'original_sha256', 'official_observed_at', 'cutoff_at', 'station'}
+    _require(type(race) is dict and set(race) == race_fields and race['station'] == _station_for(race['race_id'])
+             and COMMIT.fullmatch(race['archive_commit']) and SHA.fullmatch(race['original_sha256']),
+             'GORICAL_WEATHER_OFFICIAL_BINDING_INVALID')
+    day = datetime.strptime(race['race_id'][:8], '%Y%m%d').date().isoformat()
+    check_race_day(day, race['cutoff_at'])
+    fetched = clock(captured_at)
+    latest = _latest_clock(pointer)
+    gate = _gate(race['cutoff_at'])
+    _require(latest <= fetched <= gate and latest.astimezone(JST).date().isoformat() == day
+             and clock(race['official_observed_at']) <= fetched, 'GORICAL_WEATHER_CAPTURE_CLOCK')
+    observed, observation = _observation(station_data, race['station'], latest, fetched)
+    return {
+        'schema': 'GORICAL_OFF_TRACK_WEATHER_CAPTURE_V1', 'race': race, 'observation': observation,
+        'pointer_url': f'{JMA}/{POINTER}', 'station_url': station_url(race['station'], latest),
+        'pointer_sha256': sha256(pointer).hexdigest(), 'station_data_sha256': sha256(station_data).hexdigest(),
+        'latest_reported_at': latest.astimezone(JST).isoformat(), 'captured_at': fetched.astimezone(JST).isoformat(),
+        'seconds_observed_to_retrieved': int((fetched - observed).total_seconds()),
+        'seconds_before_t15': int((gate - fetched).total_seconds()),
+    }
+
+
+def verify_server_clocks(*, captured_at, official_cutoff_at, producer_started_at,
+                         producer_completed_at, producer_artifact_at, readback_started_at,
+                         readback_completed_at, readback_artifact_at):
+    gate = _gate(official_cutoff_at)
+    (
+        start, captured, uploaded, completed, read_started, read_uploaded, read_completed,
+    ) = (
+        clock(value) for value in (producer_started_at, captured_at, producer_artifact_at, producer_completed_at,
+                                    readback_started_at, readback_artifact_at, readback_completed_at)
+    )
+    _require(start <= captured <= uploaded <= completed <= read_started <= read_uploaded <= read_completed <= gate,
+             'GORICAL_WEATHER_GITHUB_CAPTURE_OR_READBACK_AFTER_GATE')
+    return {
+        'producer_artifact_created_at': uploaded.isoformat(),
+        'readback_completed_at': read_completed.isoformat(),
+        'readback_seconds_before_t15': int((gate - read_completed).total_seconds()),
+    }
+
+
+def _http_read(url, limit):
+    request = Request(url, headers={'User-Agent': 'RACE-AI weather research/1.0'}, method='GET')
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            _require(response.status == 200 and response.url == url, 'GORICAL_WEATHER_UNEXPECTED_RESPONSE')
+            data = response.read(limit + 1)
+    except (URLError, OSError, HTTPException):
+        raise ValueError('GORICAL_WEATHER_OFFICIAL_SOURCE_UNAVAILABLE') from None
+    _require(0 < len(data) <= limit, 'GORICAL_WEATHER_BYTES_INVALID')
+    return data
+
+
+def _official_race(repo, race_id, pin=None):
+    from race_ai.keirin_official_nationwide_records import RecordStore, fetch_partial_head
+
+    station = _station_for(race_id)
+    day = datetime.strptime(race_id[:8], '%Y%m%d').date().isoformat()
+    tip = fetch_partial_head(repo, with_ancestry=True)
+    store = RecordStore(repo, day, index_commit=pin or tip)
+    record = store.index['originals'].get(race_id)
+    _require(record is not None, 'GORICAL_WEATHER_OFFICIAL_ORIGINAL_NOT_RETAINED')
+    _require(clock(record['observed_at']) <= _gate(record['cutoff_at']), 'GORICAL_WEATHER_OFFICIAL_CUTOFF_NOT_TIMELY')
+    store.read_cipher(record)
+    return dict(race_id=race_id, archive_commit=store.head, original_sha256=record['evidence_sha256'],
+                official_observed_at=record['observed_at'], cutoff_at=record['cutoff_at'], station=station)
+
+
+def _trusted_job(operation, env):
+    run_id = env.get('GITHUB_RUN_ID', '')
+    head = env.get('GITHUB_SHA', '')
+    _require(env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == POLICY.repository_full_name
+             and env.get('GITHUB_REPOSITORY_ID') == str(POLICY.repository_id)
+             and env.get('GITHUB_REF') == POLICY.allowed_ref and env.get('GITHUB_REF_PROTECTED') == 'true'
+             and env.get('GITHUB_WORKFLOW_REF') == f'{POLICY.repository_full_name}/{WORKFLOW}@{POLICY.allowed_ref}'
+             and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+             and env.get('GITHUB_JOB') == JOB_NAMES[operation] and env.get('GITHUB_RUN_ATTEMPT') == '1'
+             and re.fullmatch(r'[1-9][0-9]{0,16}', run_id) and COMMIT.fullmatch(head),
+             'GORICAL_WEATHER_UNTRUSTED_RUNTIME')
+    return run_id, head
+
+
+def _write(output, name, raw):
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / name).open('xb') as stream:
+        stream.write(raw)
+
+
+def _read(folder, name):
+    with (folder / name).open('rb') as stream:
+        raw = stream.read(MAX_PACKET + 1)
+    _require(0 < len(raw) <= MAX_PACKET, 'GORICAL_WEATHER_BYTES_INVALID')
+    return raw
+
+
+def _json_bytes(document):
+    return (json.dumps(document, sort_keys=True, allow_nan=False) + '\n').encode()
+
+
+def _capture(repo, race_id, output):
+    race = _official_race(repo, race_id)
+    _require(datetime.now(timezone.utc) <= _gate(race['cutoff_at']), 'GORICAL_WEATHER_RACE_ALREADY_DUE')
+    pointer = _http_read(f'{JMA}/{POINTER}', 80)
+    station_data = _http_read(station_url(race['station'], _latest_clock(pointer)), MAX_PACKET)
+    fetched = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    receipt = capture_receipt(race, pointer, station_data, fetched)
+    for name, data in ((POINTER, pointer), (STATION_DATA, station_data), (RECEIPT, _json_bytes(receipt))):
+        _write(output, name, data)
+    return receipt
+
+
+def _verify_readback(repo, race_id, producer_report, pointer, station_data):
+    pinned = producer_report['race']['archive_commit']
+    race = _official_race(repo, race_id, pinned)
+    expected = capture_receipt(race, pointer, station_data, producer_report['captured_at'])
+    _require(expected == producer_report, 'GORICAL_WEATHER_CAPTURE_REPRODUCTION_MISMATCH')
+    return {'schema': 'GORICAL_OFF_TRACK_WEATHER_READBACK_V1', 'race': race, 'capture_sha256': digest(expected)}
+
+
+def _server_packets(run_id):
+    # A workflow dependency can finish before its metadata is visible in the Actions API.
+    delays = (0, 5, 12)
+    for delay in delays:
+        if delay:
+            sleep(delay)
+        try:
+            return GitHubEvidenceClient().read_run_bundle(run_id, policy=POLICY, attempt=1)
+        except GitHubEvidenceError as error:
+            if delay == delays[-1] or str(error) != 'GITHUB_EVIDENCE_NAMED_OBJECT_MISSING_OR_AMBIGUOUS':
+                raise
+
+
+def _attest(repo, race_id, run_id, head):
+    packets = _server_packets(run_id)
+    producer = _bundle(packets['producer'], role='producer', policy=POLICY)
+    reader = _bundle(packets['readback'], role='readback', policy=POLICY)
+    _require(producer['commit'] == reader['commit'] == head and
+             all(type(bundle['runner_id']) is int and bundle['runner_id'] > 0 for bundle in (producer, reader))
+             and producer['runner_id'] != reader['runner_id'], 'GORICAL_WEATHER_INDEPENDENT_RUNNER_REQUIRED')
+    report = producer['report']
+    expected = _verify_readback(repo, race_id, report, producer['members'][POINTER], producer['members'][STATION_DATA])
+    _require(expected == reader['report'], 'GORICAL_WEATHER_READBACK_REPRODUCTION_MISMATCH')
+    clocks = verify_server_clocks(
+        captured_at=report['captured_at'], official_cutoff_at=report['race']['cutoff_at'],
+        producer_started_at=producer['started_at'].isoformat(), producer_completed_at=producer['completed_at'].isoformat(),
+        producer_artifact_at=packets['producer']['artifact']['created_at'],
+        readback_started_at=reader['started_at'].isoformat(), readback_completed_at=reader['completed_at'].isoformat(),
+        readback_artifact_at=packets['readback']['artifact']['created_at'],
+    )
+    return dict(expected, scope='GORICAL_OFF_TRACK_WEATHER_RESEARCH_ATTESTATION_V1', run_id=run_id, code_sha=head,
+                observation=report['observation'], seconds_observed_to_retrieved=report['seconds_observed_to_retrieved'],
+                producer_job_id=producer['job_id'], readback_job_id=reader['job_id'],
+                producer_archive_sha256=producer['archive_sha256'], readback_archive_sha256=reader['archive_sha256'],
+                forecast_admitted=False, **clocks)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=tuple(JOB_NAMES))
+    parser.add_argument('--repo', required=True, type=Path)
+    parser.add_argument('--race-id', required=True)
+    parser.add_argument('--input', type=Path)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args(argv)
+    try:
+        run_id, head = _trusted_job(args.operation, os.environ)
+        checkout_head = subprocess.check_output(
+            ['git', '--no-replace-objects', 'rev-parse', '--verify', 'HEAD'], cwd=args.repo, text=True,
+        ).strip()
+        _require(checkout_head == head, 'GORICAL_WEATHER_CHECKOUT_SHA_MISMATCH')
+        _require((args.output is not None) == (args.operation != 'attest') and
+                 (args.input is not None) == (args.operation == 'readback'), 'GORICAL_WEATHER_OPERATION_PATHS')
+        if args.operation == 'capture':
+            result = _capture(args.repo, args.race_id, args.output)
+        elif args.operation == 'readback':
+            result = _verify_readback(args.repo, args.race_id, _json_report(_read(args.input, RECEIPT)),
+                                      _read(args.input, POINTER), _read(args.input, STATION_DATA))
+            _write(args.output, READBACK, _json_bytes(result))
+        else:
+            result = _attest(args.repo, args.race_id, run_id, head)
+    except (OSError, subprocess.CalledProcessError, TypeError, KeyError, ValueError) as error:
+        code = str(error)
+        if not re.fullmatch(r'[A-Z][A-Z0-9_]+', code):
+            code = 'GORICAL_WEATHER_EVIDENCE_UNAVAILABLE'
+        print(json.dumps({'state': 'GORICAL_WEATHER_HELD', 'reason': code}), file=sys.stderr)
+        return 2
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

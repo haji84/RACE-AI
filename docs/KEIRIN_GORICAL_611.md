@@ -117,3 +117,9 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 - 既存の結果確認 `46727322006` の完了を受け、main `4b7b80952b9f9d197f54baaef1f543e0d0f753f3` でGORICAL採点も自動起動した。通知判定と採点が別ジョブで成功し、先行の手動確認と同じ2原本・公式結果待ち2件・同じ評価SHAになった。 [上流の結果確認](https://github.com/haji84/RACE-AI/actions/runs/46727322006)・[後続自動採点](https://github.com/haji84/RACE-AI/actions/runs/46731161109)
 - 同じ12月1日の公式索引・12レース・1,000回固定で、11入力・10採点・延べ20履歴参照と全採点値が一致した。読取から集計までのランナー実測は613.064秒から228.378秒に短縮した。 [従来の実行](https://github.com/haji84/RACE-AI/actions/runs/46717956831/job/142895166731)・[変更後の実行](https://github.com/haji84/RACE-AI/actions/runs/46726777516/job/142926863972)・[変更後の集計](evidence/gorical-611/official-replay-optimized.json)
 - 許諾済み1レース6件の映像観測には公式出走原本と結果版が揃っている。既存の観測は追走・仕掛けの分類で、照合可能な局面先頭と速度の測定は0件。別の3レース6局面には同一レースの入力と結果を固定できる資料が見つかっていない。 [許諾済み観測の再現](https://github.com/haji84/RACE-AI/actions/runs/46655190592/job/142671234746)・[続行記録](https://github.com/haji84/RACE-AI/issues/611#issuecomment-7323033163)
+
+## 締切前の場外気象を確認する研究実行
+
+保護mainの `GORICAL research evidence` を `weather_race_id` 付きで起動する。最初の対象は公式出走原本に登録済みの立川の現行レース。対応する観測所は気象庁アメダスの府中（44116）で、資料は場外観測として扱う。気象庁の画面が使用する公開データから、観測時刻、品質フラグ、気温、湿度、平均風速、風向コード、10分・1時間降水量を確認し、公開情報と取得時刻を同じ証跡に保全する。配布時刻やバンク内の風は観測値から推定しない。 [気象庁の観測項目](https://www.jma.go.jp/jma/kishou/know/amedas/kaisetsu.html) · [気象庁の欠測・訂正の案内](https://www.jma.go.jp/bosai/amedas/const/amedas_explain.html)
+
+別Runnerで公式原本の固定Git版と気象の取得資料から同じ受領票を再作成し、GitHubが記録した両ジョブの時刻と成果物のSHA-256を検証する。公式締切の15分前までに取得と独立読戻しが終わった分が研究観測となる。成果物は21日間保持する。モデル入力としての採用には、場外観測との対応、取得間隔、欠測、実レースの時系列比較の評価が別に必要。
