@@ -1,0 +1,79 @@
+{
+  "archive_commit": "7e7e635157cd993370a9ae866e9e407181c1f9fc",
+  "cases": [
+    {
+      "cutoff_at": "2026-12-03T11:14:00+09:00",
+      "official_original_sha256": "84127cb85554f82893a59aac7a3b4f1f5141b34af0b1be3d1b6828176ffd6fa0",
+      "race_id": "202612038601",
+      "t15_at": "2026-12-03T10:59:00+09:00"
+    },
+    {
+      "cutoff_at": "2026-12-03T11:38:00+09:00",
+      "official_original_sha256": "dbdcba189ffebd62ab11d3ac2789e5267c2cb6ff97896eec4e99704804d9badb",
+      "race_id": "202612038602",
+      "t15_at": "2026-12-03T11:23:00+09:00"
+    },
+    {
+      "cutoff_at": "2026-12-03T12:04:00+09:00",
+      "official_original_sha256": "c0c337ac3bf6662e58da449cda639e65fbb9916d67345a76bdb26a314a7df7a1",
+      "race_id": "202612038603",
+      "t15_at": "2026-12-03T11:49:00+09:00"
+    },
+    {
+      "cutoff_at": "2026-12-03T12:30:00+09:00",
+      "official_original_sha256": "8bf80f9ba38b9357ef405b0e26ba81239a57793ebfa644bef35554523fb03be0",
+      "race_id": "202612038604",
+      "t15_at": "2026-12-03T12:15:00+09:00"
+    },
+    {
+      "cutoff_at": "2026-12-03T12:56:00+09:00",
+      "official_original_sha256": "8c8dba6c8a54478af506441cdd36989935b5217620cabbed2094aff49f993c15",
+      "race_id": "202612038605",
+      "t15_at": "2026-12-03T12:41:00+09:00"
+    }
+  ],
+  "day": "2026-12-03",
+  "evaluation_steps": [
+    "Fix the race list before any result.",
+    "Review phase evidence before reading predicted probabilities.",
+    "Record missing or ambiguous observations for each phase.",
+    "Report retrospective checks independently.",
+    "Release only aggregate measurements and counts."
+  ],
+  "evidence_sources": {
+    "independently_reviewed_video": "Use already authorized derived measurements with availability, uncertainty and source lineage.",
+    "official_checkpoints": [
+      "FINAL_BACK",
+      "GOAL"
+    ],
+    "published_editorial": [
+      "explicit named passage",
+      "lead continuity"
+    ]
+  },
+  "forecast_requirement": "Use the immutable GORICAL original with the same race, card and cutoff, independently verified by T−15.",
+  "inclusion": "All Beppu originals from the specified official capture and archive revision.",
+  "independent_readback_job": 143813717928,
+  "issue": 611,
+  "metrics": [
+    "Phase coverage and reference quality",
+    "Leader Hit1 and Top4",
+    "Multiclass LogLoss and Brier with an equal probability baseline",
+    "MAE and 80% interval coverage when observations and prediction intervals are available."
+  ],
+  "official_capture": "46976909843",
+  "official_result_requirement": "Authenticate and pin the post-cutoff result revision. Verify a complete strict finish for order metrics.",
+  "phases": [
+    "INITIAL",
+    "BELL",
+    "FINAL_HOME",
+    "FINAL_BACK",
+    "FOURTH_CORNER",
+    "GOAL"
+  ],
+  "plan_sha256": "9f5ead6b1e2439a33b469431079c1a7bb548985b4c1da52bdaa992990c222e87",
+  "registered_at": "2026-12-03T06:57:54+09:00",
+  "samples_with_official_results_at_registration": 0,
+  "schema": "GORICAL_PROSPECTIVE_CHECKPOINT_EVALUATION_PLAN_V1",
+  "venue": "Beppu"
+}

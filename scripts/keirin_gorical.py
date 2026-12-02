@@ -68,6 +68,11 @@ def _parser():
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
     editorial.add_argument('--index-commit', required=True)
+    checkpoints = commands.add_parser('prospective-checkpoint-audit',
+                                      help='Audit the registered Beppu forecasts against frozen evidence.')
+    checkpoints.add_argument('--repo', type=Path, required=True)
+    checkpoints.add_argument('--day', required=True)
+    checkpoints.add_argument('--index-commit', required=True)
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -121,6 +126,13 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command == 'prospective-checkpoint-audit':
+            from race_ai.gorical.prospective_checkpoints import run_checkpoint_audit
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_checkpoint_audit(args.repo, args.day, args.index_commit, private)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command == 'editorial-phase-audit':
             from race_ai.gorical.editorial_phase import run_editorial_phase_audit
 
