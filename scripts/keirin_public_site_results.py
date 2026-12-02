@@ -396,6 +396,38 @@ def published_display_cutoffs(store, head, forecast):
     return cutoffs
 
 
+def _saved_racecard_roster_inputs(store, head, day, registered, now):
+    from race_ai import keirin_public_forecasts as public, keirin_public_live_odds as odds
+    from scripts.keirin_publish_racecard_forecasts import checked as checked_racecards
+
+    raw = store.read_previous(head, f'racecard-forecasts/{day}.json')
+    if raw is None:
+        return
+    try:
+        packet = checked_racecards(public._json(raw))
+        if (packet['day'] != day or public.when(packet['published_at']) > now or
+                not {row['race_id'] for row in packet['races']} <= registered):
+            return
+    except (ValueError, TypeError, KeyError):
+        return
+
+    markets = {}
+    raw_odds = store.read_previous(head, f'live-odds/{day}.json')
+    try:
+        quotes = odds.checked(public._json(raw_odds)) if raw_odds is not None else None
+        if quotes and quotes['day'] == day and public.when(quotes['published_at']) <= now:
+            markets = {row['race_id']: row for row in quotes['races']}
+    except (ValueError, TypeError, KeyError):
+        pass
+    for row in packet['races']:
+        quote = markets.get(row['race_id'])
+        links = set()
+        if (quote and quote['starter_cars'] == row['starter_cars'] and
+                public.when(quote['cutoff_at']) == public.when(row['cutoff_at'])):
+            links = {market['source_url'] for market in quote['markets'].values()}
+        yield row, links.pop() if len(links) == 1 else None
+
+
 def refresh_public_rosters(state, store, fetch, *, now):
     from race_ai import keirin_dossier_secondary as secondary
     from race_ai import keirin_public_forecast_odds as odds
@@ -472,6 +504,19 @@ def refresh_public_rosters(state, store, fetch, *, now):
                                     display_cutoffs.setdefault(rid, cutoff)
                                     if rid not in starter_ids:
                                         starter_rows.append(row)
+                            # Existing racecards can supply public result-matching facts even
+                            # for a late observation. This does not certify a pre-cutoff forecast.
+                            admitted_starters = {r['race_id'] for r in starter_rows}
+                            for row, source_url in _saved_racecard_roster_inputs(store, head, day, registered, now):
+                                rid = row['race_id']
+                                if rid not in missing_inputs:
+                                    continue
+                                display_cutoffs.setdefault(rid, row['cutoff_at'])
+                                if source_url is not None:
+                                    archived_links.setdefault(rid, source_url)
+                                if rid not in admitted_starters:
+                                    starter_rows.append(dict(race_id=rid, riders=[
+                                        {'number': number} for number in row['starter_cars']]))
             roster = build_public_roster(raw, context_rows, starter_rows, display_cutoffs=display_cutoffs,
                                          archived_links=archived_links, previous=previous, results=results,
                                          fetch=fetch, dt_shortlists=dt_shortlists, allow_partial=True)
@@ -700,7 +745,8 @@ def collect(published, fetch, consensus, *, previous=None, now=None, resume_afte
             entries.append({'race_id':rid, 'state':'matched', 'comparison':comparison})
         except (ValueError, OSError) as error:
             code = str(error)
-            if code == 'PUBLIC_PROVIDER_HTTP_ERROR_STOP' and getattr(error, 'http_status', None) == 404:
+            http_status = getattr(error, 'http_status', None)
+            if code == 'PUBLIC_PROVIDER_HTTP_ERROR_STOP' and http_status == 404:
                 code = 'RESULT_HTTP_NOT_FOUND'
             if code in SOURCE_STOP_CODES:
                 stopped = True
@@ -714,6 +760,8 @@ def collect(published, fetch, consensus, *, previous=None, now=None, resume_afte
             entries.append({'race_id':rid, 'state':state, 'reason':reason})
             evidence.append({'race_id':rid, 'state':state,
                              'code':code if re.fullmatch(r'[A-Z0-9_]{3,90}', code) else 'SOURCE_CHECK_FAILED'})
+            if type(http_status) is int and 300 <= http_status <= 599:
+                evidence[-1]['http_status'] = http_status
             pause = provider_pause(error, datetime.now(timezone.utc)) if stopped else None
             if pause is not None:
                 evidence[-1]['provider_pause'] = pause
@@ -961,6 +1009,7 @@ def main():
                           'race_count':len(published['races']),'updated':packet!=previous,
                           'states':dict(Counter(entry['state'] for entry in packet['races'])),
                           'provider_failure':failure['code'] if failure else None,
+                          'provider_http_status':failure.get('http_status') if failure else None,
                           **result_check_counts(evidence)}))
         if failure:
             if 'provider_pause' in failure:

@@ -234,11 +234,22 @@ def main():
     repo = args.repo.resolve()
     try:
         from scripts import keirin_publish_racecard_forecasts as producer
+        from scripts.keirin_public_racecard_wake import request_key
 
         forecast = public.PublicForecastGit(repo)
         gh_runtime(os.environ, repo, forecast, operation='probe' if args.probe else 'capture')
-        day = race_day(utcnow()) if args.probe else public.official._day(args.day)
+        now = utcnow()
+        request = os.environ.get('RACECARD_REQUEST', '')
+        day = race_day(now) if args.probe else public.official._day(args.day)
+        if request:
+            today = now.astimezone(results.JST).date().isoformat()
+            public.need(os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and request.startswith(today + '-')
+                        and (args.probe or args.day == today), 'DAILY_RACECARD_REQUEST_DAY')
+            day = today
         registry_raw, registry, prior_raw = forecasts_for(forecast, day)
+        if request:
+            public.need(registry is not None and request == request_key(day, (row['race_id'] for row in registry['races'])),
+                        'DAILY_RACECARD_REQUEST_REGISTRY_CHANGED')
         if args.probe:
             registered = {row['race_id']: row for row in registry['races']} if registry is not None else {}
             prior, seen = previous_rows(prior_raw, day, registered, producer.checked)
@@ -266,12 +277,19 @@ def main():
                 report = capture_and_publish(repo, day, registry_raw, registry, prior_raw, root, forecast,
                                              result_store, producer, weight_path)
                 stop = report.get('capture_stop', report['state'])
-                if args.also_live_odds and stop not in ('PROVIDER_PAUSED', 'PROVIDER_SOURCE_FAILED'):
+                source_stopped = stop in ('PROVIDER_PAUSED', 'PROVIDER_SOURCE_FAILED')
+                if args.also_live_odds and not source_stopped:
                     from scripts import keirin_publish_live_odds as odds
 
                     odds_scratch = root / 'odds-scratch'
                     odds_scratch.mkdir(mode=0o700)
                     report['live_odds'] = odds.run(day, forecast, result_store, odds_scratch, captured_from=root)
+                    live = report['live_odds']
+                    source_stopped = (live['state'] == 'LIVE_ODDS_PROVIDER_PAUSED' or
+                                      live.get('stop') in ('PROVIDER_PAUSED', 'PROVIDER_UNAVAILABLE'))
+                if source_stopped:
+                    with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                        print('source_stopped=true', file=stream)
         print(json.dumps(report, sort_keys=True))
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as stream:
             fence = chr(96) * 3
@@ -279,7 +297,7 @@ def main():
     except (KeyError, OSError, SubprocessError, TypeError, ValueError) as error:
         code = str(error)
         print(json.dumps({'state': 'DAILY_RACECARD_FAILED', 'reason': code if code.startswith(
-            ('KEIRIN_PUBLIC_', 'KEIRIN_NOTE_FEED_', 'GORIONE_')) and code.isascii() and
+            ('DAILY_RACECARD_', 'KEIRIN_PUBLIC_', 'KEIRIN_NOTE_FEED_', 'GORIONE_')) and code.isascii() and
             code.replace('_', '').isalnum() else type(error).__name__}))
         return 1
     return 0

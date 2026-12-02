@@ -324,9 +324,11 @@ class LiveWorkflowTests(unittest.TestCase):
         gate = ' '.join(gate.split()).replace('&&', ' and ').replace('||', ' or ').replace('!cancelled()', 'not cancelled()')
         repo = NS(full_name='haji84/RACE-AI', id=1416489937)
         defaults = dict(path='.github/workflows/keirin-public-site-results.yml', conclusion='success',
+                        display_title='KEIRIN public Site result updates',
                         head_branch='main', head_repository=repo, event='schedule', actor=NS(id=41898282))
         for changes, expected in (({}, True), ({'head_repository': NS(id=0, full_name='fork/RACE-AI')}, False),
                                   ({'head_branch': 'other'}, False), ({'conclusion': 'failure'}, False),
+                                  ({'display_title': 'KEIRIN public racecards 2026-12-03-abc'}, False),
                                   ({'event': 'pull_request'}, False),
                                   ({'event': 'repository_dispatch', 'actor': NS(id=123)}, False)):
             source = NS(**(defaults | changes))
@@ -490,6 +492,19 @@ class LiveWorkflowTests(unittest.TestCase):
         block=text.split('  github-only-research-results:\n',1)[1].split('  form-canary-window:',1)[0]
         self.assertIn('false &&',block.split('    runs-on:',1)[0])
         self.assertIn('keirin-result-live.yml',block)
+
+    def test_public_reconciliation_wakes_only_from_a_new_official_publication(self):
+        block = self.job()
+        signal = block.split('      - name: Request public reconciliation after newly published official results\n', 1)[1]
+        signal = signal.split('      - name: ', 1)[0]
+        self.assertIn('steps.result-task.outputs.public_results_updated', signal)
+        self.assertIn('steps.observer-receipt.outputs.artifact-id', signal)
+        self.assertIn("github.event_name == 'schedule'", signal)
+        self.assertIn("inputs.mode == 'observe'", signal)
+        self.assertNotIn('workflow_run', signal)
+        self.assertIn('keirin-official-sp-settled', signal)
+        self.assertIn('(.published_races | type == "number" and . > 0)', block)
+        self.assertIn("github.event.workflow_run.display_title == 'KEIRIN public Site result updates'", block)
 
     def test_dossier_update_reuses_scheduled_result_run_or_source_free_dispatch(self):
         text = self.text()
