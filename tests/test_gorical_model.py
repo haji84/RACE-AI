@@ -62,6 +62,92 @@ class GoricalModelTests(unittest.TestCase):
                 self.assertNotEqual(result['phases']['INITIAL']['order'], result['order'])
                 self.assertEqual(result['order'], self.run_race(card(size))['order'])
 
+    def profile_card(self):
+        return dict(card(), race_id='202610080101', inputs_as_of='2026-10-08T00:45:00Z')
+
+    @staticmethod
+    def profile_event(**changes):
+        return dict({
+            'car': 1, 'race_id': '202609300101', 'published_at': '2026-09-29T16:00:00Z',
+            'rank': 1, 'field_size': 7, 'source_sha256': 'a' * 64,
+        }, **changes)
+
+    def profile_predict(self, events, history=(), *, proof='1' * 64, **kwargs):
+        config = kwargs.pop('config', self.config)
+        return predict(self.profile_card(), history, seed=441, config=config,
+                       profile_finish_evidence={'proof_sha256': proof, 'events': events}, **kwargs)
+
+    def test_personal_finish_evidence_only_changes_weighted_ability_and_form(self):
+        race, history = self.profile_card(), [completed()]
+        baseline = self.run_race(race, history)
+        neutral = predict(race, history, seed=441, config=self.config, profile_finish_evidence=None)
+        for report in (baseline, neutral):
+            del report['simulation']['elapsed_seconds']
+        self.assertEqual(model._sha(baseline), model._sha(neutral))
+        self.assertNotIn('profile_finish_evidence', baseline['config'])
+        self.assertNotIn('profile_finish_exposures', baseline['coverage'])
+
+        tuned = self.profile_predict([self.profile_event()], history)
+        self.assertEqual(tuned['coverage']['profile_finish_exposures'], 1)
+        self.assertEqual(tuned['coverage']['profile_finish_riders'], 1)
+        self.assertEqual(tuned['coverage']['training_races'], 1)
+        previous, current = (r['rider_state']['1'] for r in (baseline, tuned))
+        added_weight = .5 * 2 ** (-8 / self.config.baseline_days)
+        self.assertAlmostEqual(current['effective_history'], previous['effective_history'] + added_weight)
+        self.assertGreater(current['baseline'], previous['baseline'])
+        self.assertGreater(current['form'], previous['form'])
+        self.assertLess(current['uncertainty'], previous['uncertainty'])
+        for name in ('observations', 'last_race_days', 'recent_load', 'early_tendency',
+                     'attack_tendency', 'motion_support'):
+            self.assertEqual(current[name], previous[name])
+        self.assertEqual(tuned['rider_state']['2'], baseline['rider_state']['2'])
+        self.assertNotEqual(tuned['order'], baseline['order'])
+        self.assertEqual(set(tuned['config']['profile_finish_evidence']),
+                         {'proof_sha256', 'effective_events_sha256'})
+        for name in ('input_sha256', 'training_sha256'):
+            self.assertNotEqual(tuned[name], baseline[name])
+            self.assertNotEqual(tuned[name], self.profile_predict(
+                [self.profile_event()], history, proof='2' * 64)[name])
+
+    def test_personal_finish_uses_jst_date_and_deduplicates_only_admitted_full_races(self):
+        event = self.profile_event()
+        bound = self.profile_event(race_id='202609080203', published_at='2026-09-08T12:00:00+09:00')
+        full = completed(race_id=event['race_id'])
+        full.update(race_at='2026-09-30T01:00:00+09:00', available_at='2026-09-30T02:00:00+09:00')
+        report = self.profile_predict([event, bound], [full])
+        same = self.profile_predict([bound], [full])
+        reversed_order = self.profile_predict([bound, event], [full])
+        self.assertEqual(report['coverage']['profile_finish_exposures'], 1)
+        self.assertEqual(report['coverage']['training_races'], 1)
+        for field in ('training_sha256', 'input_sha256', 'rider_state', 'config'):
+            self.assertTrue(report[field] == same[field] == reversed_order[field])
+        unavailable = dict(full, available_at='2026-10-08T01:00:00Z')
+        report = self.profile_predict([event, bound], [unavailable])
+        self.assertEqual(report['coverage']['profile_finish_exposures'], 2)
+        self.assertEqual(report['coverage']['profile_finish_riders'], 1)
+        self.assertEqual(report['coverage']['training_races'], 0)
+        self.assertIsNone(report['rider_state']['1']['last_race_days'])
+
+    def test_personal_finish_rejects_malformed_or_incompatible_candidate_inputs(self):
+        event = self.profile_event()
+        for changed in (
+            {'car': True}, {'car': 8}, {'race_id': '202610080101'}, {'race_id': '202610010101'},
+            {'race_id': '202609070101'}, {'race_id': '202609300113'}, {'race_id': '202609300001'},
+            {'race_id': '202609310101'}, {'published_at': '2026-09-29T12:00:00Z'},
+            {'published_at': '2026-10-08T00:46:00Z'}, {'published_at': '2026-09-30T01:00:00'},
+            {'rank': True}, {'rank': 8}, {'field_size': 4}, {'source_sha256': 'A' * 64},
+            {'extra_field': 'unapproved'},
+        ):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'PROFILE_FINISH'):
+                self.profile_predict([dict(event, **changed)])
+        for events, proof in (([event, event], '1' * 64), ([event], 'hello'), ([], '1' * 64)):
+            with self.assertRaisesRegex(ValueError, 'PROFILE_FINISH'):
+                self.profile_predict(events, proof=proof)
+        for options in (dict(final_pace_scale=.99), dict(line_role_form={1: .01}),
+                        dict(config=replace(self.config, form_estimator='mean_reverting'))):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'PROFILE_FINISH'):
+                self.profile_predict([event], **options)
+
     def test_half_lap_telemetry_does_not_change_the_existing_simulation(self):
         lengths = []
         for field_size, lap_m in ((7, 333.33), (9, 500.0)):

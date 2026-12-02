@@ -84,6 +84,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
+             profile_uses=1,
              **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
@@ -97,10 +98,12 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         config, observed = object(), []
         result_opened = False
 
-        def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None):
+        def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
+                    profile_finish_evidence=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
-            candidate = any(key in card['context'] for key in ('time_band', 'meeting_day')) or line_role_form is not None
+            candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
+                         or line_role_form is not None or profile_finish_evidence is not None)
             main = 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -109,6 +112,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     'exacta': {ticket[:3]: mass for ticket, mass in trifecta.items()},
                     'phases': {'GOAL': {'leader': {'1': 0.4, '2': 0.35, '3': 0.25}},
                                'FINAL_BACK': {'leader': {'1': 0.2, '2': 0.5, '3': 0.3}}}}
+            if profile_finish_evidence is not None:
+                prediction['coverage'] = dict(profile_finish_exposures=profile_uses,
+                                              profile_finish_riders=int(profile_uses > 0))
             if include_half_lap_times:
                 self.assertEqual(card['context']['lap_m'], 400)
                 prediction['half_lap_times'] = {
@@ -378,6 +384,43 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         card, history, day, support = projected
         self.assertEqual((card['context']['meeting_day'], history[0]['context']['meeting_day'], day), (2, 3, 2))
         self.assertEqual(support['rider_starts_with_meeting_day_history'], 3)
+
+    def test_profile_finish_uses_the_same_admitted_original_and_maps_the_individual_identity(self):
+        from research.chatgpt_dt_r1 import official_personal_history as profiles
+
+        target = dict(self.row, riders=[dict(row, identity_key=f'{row["car"]:064x}') for row in self.row['riders']])
+        original = dict(status='fixture-original')
+        source = official.OfficialInputs(self.inputs.card, self.inputs.history, dict(target=target, original=original))
+        event = dict(identity_key=target['riders'][0]['identity_key'], race_id='202611162801',
+                     rank=2, field_size=7, source_sha256='d' * 64, published_at='2026-11-16T12:30:00Z')
+        proved = dict(policy=profiles.POLICY, status=profiles.READY, proof_sha256='a' * 64, events=[event])
+        with patch.object(profiles, 'profile_finishes', return_value=proved) as select:
+            evidence, status = official._profile_finish_evidence(source)
+        select.assert_called_once_with(original, target, prediction_at=self.as_of)
+        self.assertEqual(status, profiles.READY)
+        self.assertEqual(evidence, {'proof_sha256': 'a' * 64,
+                                   'events': [dict({k: v for k, v in event.items() if k != 'identity_key'}, car=1)]})
+        self.assertIn('identity_key', event)
+
+    def test_personal_finish_pairs_only_when_novel_evidence_affects_the_forecast(self):
+        packet = {'proof_sha256': 'a' * 64, 'events': [{}]}
+        for used, state in ((1, 'PAIRED_RETROSPECTIVE_RESULTS'), (0, 'HOLD_NO_CANDIDATE_FORECASTS')):
+            with self.subTest(used=used), patch.object(official, '_profile_finish_evidence',
+                                                       return_value=(packet, 'READY'), create=True):
+                report, forecast, _, _ = self._run(compare=False, profile_uses=used, compare_profile_finish_form=True)
+            comparison = report['profile_finish_form_comparison']
+            self.assertEqual(comparison['coverage']['candidate_inputs'], 1)
+            self.assertEqual(comparison['coverage']['paired_official_results'], used)
+            self.assertEqual(comparison['state'], state)
+            self.assertEqual(forecast[0], forecast[1])
+
+    def test_personal_finish_without_authenticated_profile_never_runs_the_candidate(self):
+        with patch.object(official, '_profile_finish_evidence', return_value=(None, 'NO_AUTHENTICATED_PROFILE'), create=True):
+            report, forecast, _, _ = self._run(compare=False, compare_profile_finish_form=True)
+        comparison = report['profile_finish_form_comparison']
+        self.assertEqual(comparison['profile_source_states'], {'NO_AUTHENTICATED_PROFILE': 1})
+        self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
+        self.assertEqual(len(forecast), 1)
 
     def test_ready_inputs_without_official_result_are_reported_separately(self):
         report, calls, outcomes, _ = self._run(result=False)

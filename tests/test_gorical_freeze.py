@@ -118,6 +118,17 @@ class GoricalFreezeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RESEARCH_LINE_ROLE_NOT_ADMITTED_FOR_P1'):
             freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
 
+    def test_profile_finish_candidate_cannot_be_admitted_in_older_p1_format(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        payload['forecast']['config']['profile_finish_evidence'] = {
+            'proof_sha256': 'd' * 64, 'effective_events_sha256': 'e' * 64}
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_PROFILE_FINISH_NOT_ADMITTED_FOR_P1'):
+            freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
+
     def test_matched_predictions_are_bound_to_shared_input_and_primary_cipher(self):
         def matched(source, forecast, at, started):
             self.assertEqual(source.card['inputs_as_of'], at)

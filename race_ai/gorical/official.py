@@ -347,6 +347,22 @@ def _with_meeting_day_form(inputs, original_meta, *, reader, private_pem, produc
     return card, history, target_day, support
 
 
+def _profile_finish_evidence(inputs):
+    from research.chatgpt_dt_r1.official_personal_history import READY, profile_finishes
+
+    source = inputs.comparison_args
+    target = source['target']
+    if target['race_id'] != inputs.card['race_id'] or _entrants(target) != inputs.card['entrants']:
+        raise ValueError('GORICAL_PERSONAL_FINISH_TARGET_CHANGED')
+    selected = profile_finishes(source['original'], target, prediction_at=inputs.card['inputs_as_of'])
+    if selected['status'] != READY:
+        return None, selected['status']
+    cars = {rider['identity_key']: rider['car'] for rider in target['riders']}
+    observations = [dict({key: event[key] for key in ('race_id', 'published_at', 'rank', 'field_size', 'source_sha256')},
+                         car=cars[event['identity_key']]) for event in selected['events']]
+    return dict(proof_sha256=checked_sha(selected['proof_sha256']), events=observations), READY
+
+
 def _single_day_comparison(coverage, matched):
     scores = {'current': {}, 'candidate': {}}
     for measure, pairs in matched.items():
@@ -401,7 +417,8 @@ def _half_lap_report(coverage, pairs):
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
-                        compare_line_role_form=False, compare_meeting_day_form=False):
+                        compare_line_role_form=False, compare_meeting_day_form=False,
+                        compare_profile_finish_form=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -410,7 +427,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
-    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form)) > 1:
+    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_profile_finish_form)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -424,6 +441,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days = {}
+    profile_source_states = Counter()
     line_coverage = Counter(dict.fromkeys((
         'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
         'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
@@ -482,6 +500,18 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             pair_coverage.update(support)
             if not support['rider_starts_with_meeting_day_history']:
                 continue
+        elif compare_profile_finish_form:
+            try:
+                profile_evidence, state = _profile_finish_evidence(inputs)
+            except (KeyError, TypeError, ValueError):
+                profile_source_states['PROFILE_EVIDENCE_UNVERIFIED'] += 1
+                continue
+            profile_source_states[state] += 1
+            if profile_evidence is None:
+                continue
+            card, history = inputs.card, inputs.history
+            candidate_options['profile_finish_evidence'] = profile_evidence
+            pair_coverage['profile_available_finish_exposures'] += len(profile_evidence['events'])
         else:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -489,6 +519,13 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             candidate = predict(card, history, seed=seed, config=config, **candidate_options)
             if candidate['model_version'] != model_version:
                 raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
+            if compare_profile_finish_form:
+                used = candidate['coverage']['profile_finish_exposures']
+                if not used:
+                    pair_coverage['profile_races_without_novel_finishes'] += 1
+                    continue
+                pair_coverage['profile_used_finish_exposures'] += used
+                pair_coverage['profile_rider_starts'] += candidate['coverage']['profile_finish_riders']
         except (KeyError, TypeError, ValueError, ArithmeticError):
             pair_coverage['candidate_forecast_held'] += 1
             continue
@@ -565,6 +602,14 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='meeting_day',
             feature_rule='OFFICIAL_SCHEDULED_MEETING_DAY_T15_V1',
             target_input_races_by_meeting_day=dict(sorted(target_meeting_days.items())),
+        )
+    if compare_profile_finish_form:
+        from research.chatgpt_dt_r1.official_personal_history import POLICY
+
+        report['profile_finish_form_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='official_individual_finishes',
+            feature_rule='GORICAL_PROFILE_FINISH_FORM_V1', profile_source_policy=POLICY,
+            profile_source_states=dict(sorted(profile_source_states.items())),
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
