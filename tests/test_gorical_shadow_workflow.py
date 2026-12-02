@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / '.github/workflows'
 SOURCE = '.github/workflows/keirin-nationwide-ab-auto.yml'
+RESULTS = '.github/workflows/keirin-result-live.yml'
 NOTICE = 'keirin-official-sp-source-ready'
 REPO = 'haji84/RACE-AI'
 REPO_ID = 1416489937
@@ -61,7 +62,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertNotIn('cancel-in-progress: true', rule)
         self.assertIn('gorical-p1-first-originals', (ROOT / 'keirin-gorical-shadow.yml').read_text())
 
-    def execute(self, script, *, notice=None, meta=None, inventory=None, **changes):
+    def execute(self, script, *, notice=None, meta=None, inventory=None, index=None, **changes):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             event_file, output, calls = (folder / name for name in ('event', 'output', 'calls'))
@@ -82,6 +83,8 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                     print('1')
                 elif '/jobs?' in sys.argv[-1]:
                     print(os.environ['INVENTORY'])
+                elif '/contents/' in sys.argv[-1]:
+                    print(os.environ['RESULT_INDEX'])
                 else:
                     print(os.environ['META'])
                 """))
@@ -99,7 +102,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                        GITHUB_RUN_ID=str(RUN), GITHUB_RUN_ATTEMPT=str(ATTEMPT), GITHUB_SHA=HEAD,
                        CAPTURED_DAY=DAY, UPSTREAM_RUN_ID=str(RUN),
                        META=json.dumps(attempt() if meta is None else meta),
-                       INVENTORY=json.dumps(job_inventory))
+                       INVENTORY=json.dumps(job_inventory), RESULT_INDEX=json.dumps({} if index is None else index))
             env.update(changes)
             completed = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True, timeout=10)
             return completed, output.read_text(), [json.loads(line) for line in calls.read_text().splitlines()]
@@ -221,3 +224,36 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertEqual(out, 'ready=true\n')
                 self.assertEqual(len(calls), count)
+
+    def test_result_completion_checks_the_exact_successful_observer(self):
+        run = attempt(path=RESULTS, event='workflow_dispatch', status='completed', conclusion='success',
+                      display_title='KEIRIN official result observation')
+        window = dict(started_at='2026-12-01T22:05:00Z', completed_at='2026-12-01T22:20:22Z')
+        observer = job('observe-results', started_at='2026-12-01T22:04:59Z', steps=[dict(window,
+            name='Observe admitted results and publish each encrypted update', status='completed', conclusion='success')])
+        receipt = dict(producer_run_id=str(RUN), producer_commit=HEAD, observed_at='2026-12-01T22:20:22.500000+00:00')
+        index = dict(results={'fixture': [receipt]})
+        env = dict(GITHUB_EVENT_NAME='workflow_run', UPSTREAM_WORKFLOW_PATH=RESULTS, UPSTREAM_EVENT='workflow_dispatch',
+                   UPSTREAM_RUN_ATTEMPT=str(ATTEMPT), UPSTREAM_HEAD_SHA=HEAD)
+        completed, out, calls = self.receiver(meta=run, inventory=[observer], index=index, **env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out.splitlines()[:2], ['ready=true', 'result_wakeup=true'])
+        self.assertEqual(json.loads(out.splitlines()[2].split('=', 1)[1]), window)
+        self.assertEqual([call[0][-1] for call in calls],
+                         [f'{BASE}/attempts/{ATTEMPT}', f'{BASE}/attempts/{ATTEMPT}/jobs?per_page=100',
+                          f'repos/{REPO}/contents/state/keirin/ab/official-sp/v1/{DAY}/index.json?ref=state%2Fkeirin-encrypted-history'])
+        for meta, inventory in ((dict(run, display_title='unrelated official research'), [observer]),
+                                (dict(run, head_sha='b' * 40), [observer]),
+                                (run, [dict(observer, run_attempt=1)]),
+                                (run, [dict(observer, steps=[])]),
+                                (run, [dict(observer, completed_at='2026-11-30T22:20:23Z')])):
+            with self.subTest(meta=meta, inventory=inventory):
+                completed, out, _ = self.receiver(meta=meta, inventory=inventory, index=index, **env)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+        for stale in (dict(receipt, observed_at='2026-12-01T22:04:58+00:00'),
+                      dict(receipt, observed_at='2026-12-01T22:20:23.000000+00:00')):
+            completed, out, _ = self.receiver(meta=run, inventory=[observer], index=dict(results={'fixture': [stale]}),
+                                              **env)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertFalse(out)

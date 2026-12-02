@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha256
 from importlib.util import find_spec
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import clock, digest
 
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -99,10 +99,54 @@ def _prepare_automatic_comparators():
         print('GORICAL_AUTOMATIC_COMPARISON_CODEX_RUNTIME_HELD', file=sys.stderr, flush=True)
 
 
+def _result_wakeup_retained(repo, pin, day):
+    wake = os.getenv('GORICAL_RESULT_WAKEUP') == 'true'
+    if os.getenv('GITHUB_EVENT_NAME') != 'workflow_run':
+        if wake:
+            raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
+        return None
+    limit = 256 * 1024
+    with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as event_file:
+        raw = event_file.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
+    event = json.loads(raw)
+    upstream = event['workflow_run']
+    result_workflow = upstream.get('path') == '.github/workflows/keirin-result-live.yml'
+    if result_workflow != wake:
+        raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
+    if not wake:
+        return None
+    identity = dict(id=POLICY.repository_id, full_name=POLICY.repository_full_name)
+    if (event.get('action') != 'completed' or upstream.get('status') != 'completed'
+            or upstream.get('conclusion') != 'success' or upstream.get('head_branch') != 'main'
+            or upstream.get('event') not in ('schedule', 'workflow_dispatch')
+            or any(item.get(key) != value for item in (event['repository'], upstream['repository'],
+                                                       upstream['head_repository']) for key, value in identity.items())
+            or type(upstream['id']) is not int or not 1 <= upstream['id'] < 10**17
+            or not re.fullmatch('[a-f0-9]{40}', upstream['head_sha'])):
+        raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
+    window = json.loads(os.environ['GORICAL_RESULT_WAKEUP_WINDOW'])
+    started, ended = (clock(window[key]) for key in ('started_at', 'completed_at'))
+    if started > ended or ended.astimezone(JST).date().isoformat() != day:
+        raise ValueError('GORICAL_RESULT_WAKEUP_WINDOW')
+    store = official.RecordStore(repo, day, index_commit=pin)
+    receipt = next((row for revisions in store.index['results'].values() for row in revisions
+                    if row['producer_run_id'] == str(upstream['id']) and row['producer_commit'] == upstream['head_sha']
+                    and started <= clock(row['observed_at']) < ended + timedelta(seconds=1)), None)
+    if receipt is None:
+        return False
+    store.read_cipher(receipt)
+    return True
+
+
 def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False,
             automatic_comparison=False):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
+    result_wakeup = _result_wakeup_retained(repo, index, day)
+    if result_wakeup is False:
+        return dict(scope='GORICAL_RESULT_WAKEUP_HELD_NO_ARCHIVED_RESULT', day_jst=day, archived_count=0)
     recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
     if recovered:
         _file(folder / POLICY.producer_report_member, evidence_report('producer', recovered, index))
@@ -135,6 +179,8 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_archived={'true' if saved['archived'] else 'false'}", file=output)
         print(f"archive_revision={saved['write_commit'] or ''}", file=output)
+    if result_wakeup:
+        report['verified_official_result_wakeup'] = True
     return dict(report, archived_count=len(saved['archived']), archive_revision=saved['write_commit'],
                 preserved_or_late=saved['preserved_or_late'])
 
