@@ -404,7 +404,7 @@ class PaceArchiveTests(TestCase):
                 if selected:
                     command.extend(['--retained-pace-study-first', study_first])
                 stdout, stderr = StringIO(), StringIO()
-                with (patch.dict(os.environ, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only'),
+                with (patch.dict(os.environ, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only', GITHUB_SHA=HEAD),
                       patch.object(replay, 'check_output', return_value=HEAD),
                       patch('race_ai.gorical.official.run_official_replay', side_effect=replay_fixture),
                       redirect_stdout(stdout), redirect_stderr(stderr)):
