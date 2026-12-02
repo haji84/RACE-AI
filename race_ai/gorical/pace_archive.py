@@ -509,6 +509,54 @@ def next_closed_future_review(repo, pin, at):
     return None
 
 
+def _prior_future_review(repo, head, registration):
+    identity = checked_sha(registration['evidence_sha256'])
+    prefix = f'{_FUTURE_REVIEW_PREFIX}/{identity}/'
+    _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                              '--diff-filter=A', '-1', '--format=', '--name-only', head, '--', prefix)
+    paths = listing.splitlines()
+    if not paths:
+        return None
+    _need(len(paths) == 1, 'FUTURE_RESEARCH_HISTORY')
+    raw = archive.read_blob_bytes(repo, head, paths[0], max_bytes=MAX_RETAINED)
+    _need(raw is not None, 'FUTURE_RESEARCH_HISTORY')
+    record = json.loads(raw)
+    _sealed(record, _FUTURE_REVIEW_SCHEMA)
+    _need(record['report']['registration_sha256'] == identity
+          and paths[0] == _future_review_path(registration, record['input_tree_sha256'])
+          and type(record['official_index_commit']) is str and archive.COMMIT.fullmatch(record['official_index_commit']),
+          'FUTURE_RESEARCH_HISTORY_BINDING')
+    return record
+
+
+def _research_pace_decision(report, previous):
+    prior = 1.0 if previous is None else previous.get('research_decision', {}).get('selected_final_pace_scale', 1.0)
+    scale = report['final_pace_scale']
+    _need(type(prior) in (int, float) and prior in (1.0, scale), 'FUTURE_RESEARCH_PRIOR_SCALE')
+    days, races = report['paired_jst_days'], report['paired_races']
+    _need(type(days) is int and 0 <= days <= FUTURE_WINDOW_DAYS
+          and type(races) is int and races >= days and report['missing_days'] == [], 'FUTURE_RESEARCH_COVERAGE')
+    timing_interval = _interval(report['candidate_minus_current_mae_ci95_seconds'])
+    expected, reasons = 'HELD_FUTURE_PAIRED_COVERAGE', []
+    if days >= FUTURE_MIN_DAYS and races >= pace.EVALUATION_MIN_RACES:
+        reasons = pace._study_reasons(report['arms'], timing_interval)
+        expected = 'FUTURE_REJECTED' if reasons else 'FUTURE_VALIDATED_SHADOW_ONLY'
+    _need(report['state'] == expected and report['reasons'] == reasons, 'FUTURE_RESEARCH_VERDICT')
+    interval = _interval(report['candidate_minus_current_trifecta_log_loss_ci95'])
+    good = report['state'] == 'FUTURE_VALIDATED_SHADOW_ONLY' and interval is not None and interval[1] < 0
+    if good:
+        state = 'RESEARCH_PACE_RETAINED' if prior == scale else 'RESEARCH_PACE_ADOPTED'
+    elif prior == scale:
+        state = 'RESEARCH_PACE_ROLLED_BACK'
+    elif report['state'] == 'FUTURE_REJECTED':
+        state = 'RESEARCH_PACE_REJECTED'
+    else:
+        state = 'RESEARCH_PACE_HELD'
+    return dict(state=state, selected_final_pace_scale=scale if good else 1.0, previous_final_pace_scale=prior,
+                prior_review_evidence_sha256=previous['evidence_sha256'] if previous else None,
+                operational_model_changed=False)
+
+
 def append_future_review(repo, pin, code, registration, scope, report, *, synthetic_local=False):
     """Retain the first safe aggregate for this exact official input tree."""
     from .pace_prospective import EVALUATION_SCHEMA
@@ -525,10 +573,6 @@ def append_future_review(repo, pin, code, registration, scope, report, *, synthe
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     _need(read_future_registration(repo, pin, registration['last_day']) == registration
           and _future_review_tree(repo, pin, registration) == scope, 'FUTURE_REVIEW_INPUT')
-    document = pace._seal(dict(schema=_FUTURE_REVIEW_SCHEMA, official_index_commit=pin,
-                               scoring_code_commit=code, input_tree_sha256=scope, report=report))
-    raw = (json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
-    _need(len(raw) < MAX_RETAINED, 'FUTURE_REVIEW_BYTES')
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
         lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
@@ -539,14 +583,26 @@ def append_future_review(repo, pin, code, registration, scope, report, *, synthe
             marker = _sealed(saved, _FUTURE_REVIEW_SCHEMA)
             _need(saved['input_tree_sha256'] == scope and saved['report']['registration_sha256'] ==
                   registration['evidence_sha256'], 'FUTURE_REVIEW_CONFLICT')
-            return dict(written=False, archive_commit=head, retained_evidence_sha256=marker)
+            return dict(written=False, archive_commit=head, retained_evidence_sha256=marker,
+                        research_decision=saved.get('research_decision'))
+        previous = _prior_future_review(repo, head, registration)
+        if previous is not None:
+            lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                      previous['official_index_commit'], pin, okay=True)
+            _need(lineage == 0, 'FUTURE_RESEARCH_REVIEW_PIN_OUTDATED')
+        decision = _research_pace_decision(report, previous)
+        document = pace._seal(dict(schema=_FUTURE_REVIEW_SCHEMA, official_index_commit=pin, scoring_code_commit=code,
+                                   input_tree_sha256=scope, report=report, research_decision=decision))
+        raw = (json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+        _need(len(raw) < MAX_RETAINED, 'FUTURE_REVIEW_BYTES')
         status, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL future pace review')
         if status == 0:
             head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
             lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', after, head, okay=True)
             _need(lineage == 0 and archive.read_blob_bytes(repo, head, path, max_bytes=MAX_RETAINED) == raw,
                   'FUTURE_REVIEW_READBACK')
-            return dict(written=True, archive_commit=after, retained_evidence_sha256=document['evidence_sha256'])
+            return dict(written=True, archive_commit=after, retained_evidence_sha256=document['evidence_sha256'],
+                        research_decision=decision)
     raise archive.GitCipherArchiveError('GORICAL_PACE_FUTURE_REVIEW_CONCURRENT_WRITE_EXHAUSTED')
 
 

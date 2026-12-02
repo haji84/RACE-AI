@@ -347,10 +347,41 @@ class PaceArchiveTests(TestCase):
             changed_registration, amended_scope = pace_archive.next_closed_future_review(reader, changed_index, closed)
             self.assertEqual(changed_registration, active)
             self.assertNotEqual(amended_scope, scope)
+            from tests.test_gorical_pace_prospective import sample
+            accepted_sample = sample()
+            accepted_sample['outcomes']['candidate']['trifecta']['log_loss'] = 1.0
+            dates = [f'2026-12-{day:02}' for day in range(3, 10)]
+            accepted = combine_future_pace(active, [
+                summarize_pace_day(active, day, [accepted_sample] * 25 if i < 4 else [])
+                for i, day in enumerate(dates)
+            ], observed_at=closed)
+            chosen = pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
+                                                       synthetic_local=True)
+            self.assertEqual(chosen['research_decision']['state'], 'RESEARCH_PACE_ADOPTED')
+            self.assertEqual(chosen['research_decision']['selected_final_pace_scale'], active['final_pace_scale'])
+
+            parent = pace_archive.official.fetch_partial_head(writer, synthetic_local=True, with_ancestry=True)
+            status, corrected_index = archive._push_archive_files(
+                writer, parent, {amended: b'{"corrected":true}\n'}, 'Invented source correction', replace_path=amended)
+            self.assertEqual(status, 0)
+            pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
+            _, corrected_scope = pace_archive.next_closed_future_review(reader, corrected_index, closed)
+            regressed = combine_future_pace(active, [
+                summarize_pace_day(active, day, [sample(.9)] * 25 if i < 4 else [])
+                for i, day in enumerate(dates)
+            ], observed_at=closed)
+            restored = pace_archive.append_future_review(reader, corrected_index, HEAD, active, corrected_scope,
+                                                         regressed, synthetic_local=True)
+            decision = restored['research_decision']
+            self.assertEqual(decision['state'], 'RESEARCH_PACE_ROLLED_BACK')
+            self.assertEqual(decision['selected_final_pace_scale'], 1.0)
+            self.assertEqual(decision['prior_review_evidence_sha256'], chosen['retained_evidence_sha256'])
+            self.assertIs(decision['operational_model_changed'], False)
 
             path = f"{pace_archive.FUTURE_PREFIX}/{active['first_day']}.json"
             changed = dict(active, operational_model_changed=True)
-            status, _ = archive._push_archive_files(writer, changed_index, {path: json.dumps(pace._seal(changed)).encode()},
+            parent = pace_archive.official.fetch_partial_head(writer, synthetic_local=True, with_ancestry=True)
+            status, _ = archive._push_archive_files(writer, parent, {path: json.dumps(pace._seal(changed)).encode()},
                                                     'Invalid replacement', replace_path=path)
             self.assertEqual(status, 0)
             successor = pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
@@ -366,6 +397,26 @@ class PaceArchiveTests(TestCase):
         self.assertIn('research/chatgpt_dt_r1/fixtures/venue_geometry.json', git_status.call_args.args)
         self.assertIn('research/chatgpt_dt_r1/official_inputs.py', git_status.call_args.args)
         self.assertIn('research/chatgpt_dt_r1/requirements.txt', git_status.call_args.args)
+
+    def test_research_adoption_requires_strictly_negative_paired_day_interval(self):
+        from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
+        from tests.test_gorical_pace_prospective import CLOSED, DAYS, registration, sample
+
+        registered = registration()
+        reports = [summarize_pace_day(registered, day, [sample()] * 25 if i < 4 else [])
+                   for i, day in enumerate(DAYS)]
+        report = combine_future_pace(registered, reports, observed_at=CLOSED)
+        for interval in (None, [-.1, 0], [-.2, .1]):
+            with self.subTest(interval=interval):
+                decision = pace_archive._research_pace_decision(
+                    dict(report, candidate_minus_current_trifecta_log_loss_ci95=interval), None)
+                self.assertEqual(decision['state'], 'RESEARCH_PACE_HELD')
+                self.assertEqual(decision['selected_final_pace_scale'], 1.0)
+                self.assertIs(decision['operational_model_changed'], False)
+        for counts in (dict(paired_jst_days=3), dict(paired_races=99)):
+            with self.subTest(counts=counts), self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_VERDICT'):
+                pace_archive._research_pace_decision(
+                    dict(report, candidate_minus_current_trifecta_log_loss_ci95=[-.2, -.1], **counts), None)
 
     def test_runtime_matches_full_upstream_event_before_api_access(self):
         with TemporaryDirectory() as folder:
