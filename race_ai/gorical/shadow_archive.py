@@ -355,7 +355,7 @@ def _ordered_mc_review_path(study, scope):
 
 
 def _check_ordered_mc_period(report, study):
-    from .ordered_mc_prospective import ordered_mc_period_verdict
+    from .ordered_mc_prospective import combine_ordered_mc_period
 
     proof = checked_sha(report['evidence_sha256'])
     sealed = {key: value for key, value in report.items() if key != 'evidence_sha256'}
@@ -371,11 +371,29 @@ def _check_ordered_mc_period(report, study):
                       or (days >= study['minimum_paired_days'] and races >= study['minimum_paired_races'])),
                  'GORICAL_ORDERED_MC_REVIEW_REPORT')
     try:
-        verdict = ordered_mc_period_verdict(study, report['scores'], report['candidate_minus_current_log_loss_ci95'],
-                                           days, races)
+        reproduced = combine_ordered_mc_period(report['day_reports'], observed_at=report['observed_at'])
     except (KeyError, TypeError, ValueError):
         raise ValueError('GORICAL_ORDERED_MC_REVIEW_VERDICT') from None
-    archive.need(verdict == (state, report['reasons']), 'GORICAL_ORDERED_MC_REVIEW_VERDICT')
+    archive.need(report == reproduced, 'GORICAL_ORDERED_MC_REVIEW_VERDICT')
+
+
+def _check_ordered_mc_research_decision(retained, study):
+    decision = retained['research_decision']
+    prior = decision.get('prior_review_evidence_sha256')
+    if prior is not None:
+        checked_sha(prior)
+    report_state = retained['report']['state']
+    state = decision['state']
+    accepted = report_state == 'FUTURE_VALIDATED_SHADOW_ONLY'
+    terminal = 'RESEARCH_ORDERED_MC_REJECTED' if report_state == 'FUTURE_REJECTED' else 'RESEARCH_ORDERED_MC_HELD'
+    allowed = ('RESEARCH_ORDERED_MC_ADOPTED', 'RESEARCH_ORDERED_MC_RETAINED') if accepted else (
+        terminal, 'RESEARCH_ORDERED_MC_ROLLED_BACK')
+    archive.need(decision.keys() == {'state', 'selected_candidate_parameter_sha256', 'prior_review_evidence_sha256',
+                                     'operational_model_changed'}
+                 and state in allowed
+                 and decision['selected_candidate_parameter_sha256'] == (study['candidate_parameter_sha256'] if accepted else None)
+                 and (state not in ('RESEARCH_ORDERED_MC_RETAINED', 'RESEARCH_ORDERED_MC_ROLLED_BACK') or prior is not None)
+                 and decision['operational_model_changed'] is False, 'GORICAL_ORDERED_MC_REVIEW_DECISION')
 
 
 def read_ordered_mc_review(repo, pin, study, scope):
@@ -384,11 +402,19 @@ def read_ordered_mc_review(repo, pin, study, scope):
         return None
     retained = json.loads(raw)
     sealed = {key: value for key, value in retained.items() if key != 'evidence_sha256'}
-    archive.need(retained['schema'] == _ORDERED_MC_REVIEW_SCHEMA
+    archive.need(retained.keys() == {'schema', 'official_index_commit', 'scoring_code_commit', 'input_tree_sha256',
+                                     'report', 'research_decision', 'evidence_sha256'}
+                 and retained['schema'] == _ORDERED_MC_REVIEW_SCHEMA
                  and retained['evidence_sha256'] == digest(sealed) and retained['input_tree_sha256'] == scope
-                 and archive.COMMIT.fullmatch(retained['official_index_commit']),
+                 and all(type(retained[key]) is str and archive.COMMIT.fullmatch(retained[key])
+                         for key in ('official_index_commit', 'scoring_code_commit')),
                  'GORICAL_ORDERED_MC_REVIEW_RECEIPT')
     _check_ordered_mc_period(retained['report'], study)
+    _check_ordered_mc_research_decision(retained, study)
+    official_pin = retained['official_index_commit']
+    ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', official_pin, pin, okay=True)
+    archive.need(ancestry == 0 and ordered_mc_review_scope(repo, official_pin, study) == scope,
+                 'GORICAL_ORDERED_MC_REVIEW_RECEIPT_SCOPE')
     return retained
 
 

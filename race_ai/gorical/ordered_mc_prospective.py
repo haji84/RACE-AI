@@ -143,6 +143,7 @@ def combine_ordered_mc_period(day_reports, *, observed_at):
             true_trifecta_zero_counts_before_scoring_floor={
                 arm: sum(report[_ZERO_KEY][arm] for report in reports) for arm in _ARMS
             },
+            day_reports=resolved,
             day_report_sha256s={day: digest(dict(day=day, report=report)) if report is not None else None
                                 for day, report in resolved.items()},
         ))

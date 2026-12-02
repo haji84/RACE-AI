@@ -533,8 +533,8 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
     if store.head != pin:
         raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
-    if pace_only and any(clock(item['observed_at']) >= at
-                         for versions in store.index['results'].values() for item in versions):
+    if (pace_only or ordered_mc_only) and any(clock(item['observed_at']) >= at
+                                             for versions in store.index['results'].values() for item in versions):
         raise ValueError('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
