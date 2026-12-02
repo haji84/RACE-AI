@@ -226,6 +226,10 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertEqual(len(calls), count)
 
     def test_result_completion_checks_the_exact_successful_observer(self):
+        freeze_gate = (ROOT / 'keirin-gorical-shadow.yml').read_text().split('  freeze:\n', 1)[1].split('    permissions:', 1)[0]
+        for required in ("github.event.action == 'completed'", "github.event.workflow_run.status == 'completed'",
+                         '["success","failure","cancelled","timed_out"]'):
+            self.assertIn(required, freeze_gate)
         run = attempt(path=RESULTS, event='workflow_dispatch', status='completed', conclusion='success',
                       display_title='KEIRIN official result observation')
         window = dict(started_at='2026-12-01T22:05:00Z', completed_at='2026-12-01T22:20:22Z')
@@ -234,7 +238,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         receipt = dict(producer_run_id=str(RUN), producer_commit=HEAD, observed_at='2026-12-01T22:20:22.500000+00:00')
         index = dict(results={'fixture': [receipt]})
         env = dict(GITHUB_EVENT_NAME='workflow_run', UPSTREAM_WORKFLOW_PATH=RESULTS, UPSTREAM_EVENT='workflow_dispatch',
-                   UPSTREAM_RUN_ATTEMPT=str(ATTEMPT), UPSTREAM_HEAD_SHA=HEAD)
+                   UPSTREAM_RUN_ATTEMPT=str(ATTEMPT), UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION='success')
         completed, out, calls = self.receiver(meta=run, inventory=[observer], index=index, **env)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(out.splitlines()[:2], ['ready=true', 'result_wakeup=true'])
@@ -242,6 +246,36 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual([call[0][-1] for call in calls],
                          [f'{BASE}/attempts/{ATTEMPT}', f'{BASE}/attempts/{ATTEMPT}/jobs?per_page=100',
                           f'repos/{REPO}/contents/state/keirin/ab/official-sp/v1/{DAY}/index.json?ref=state%2Fkeirin-encrypted-history'])
+        for conclusion in ('failure', 'cancelled', 'timed_out'):
+            with self.subTest(terminal_conclusion=conclusion):
+                completed, out, calls = self.receiver(meta=dict(run, conclusion=conclusion), inventory=[observer],
+                                                      index=index, **dict(env, UPSTREAM_CONCLUSION=conclusion))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(out.splitlines()[:2], ['ready=true', 'result_wakeup=true'])
+                self.assertEqual(len(calls), 3)
+        old_window = dict(observer['steps'][0], started_at='2026-11-30T22:05:00Z',
+                          completed_at='2026-11-30T22:20:22Z')
+        for run_change, observer_change, expected_calls in (
+            (dict(status='in_progress'), {}, 1),
+            (dict(conclusion='neutral'), {}, 1),
+            ({}, dict(conclusion='cancelled'), 2),
+            ({}, dict(steps=[dict(observer['steps'][0], conclusion='failure')]), 2),
+            ({}, dict(started_at='2026-11-30T22:04:59Z', completed_at='2026-11-30T22:20:23Z',
+                      steps=[old_window]), 2),
+        ):
+            with self.subTest(run_change=run_change, observer_change=observer_change):
+                changes = dict(dict(conclusion='cancelled'), **run_change)
+                completed, out, calls = self.receiver(meta=dict(run, **changes), inventory=[dict(observer, **observer_change)],
+                    index=index, **dict(env, UPSTREAM_CONCLUSION=changes['conclusion']))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertEqual(len(calls), expected_calls)
+        completed, out, calls = self.receiver(meta=dict(run, conclusion='cancelled'), inventory=[observer],
+                                              index=index, **env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(out)
+        self.assertEqual(len(calls), 1)
+
         for meta, inventory in ((dict(run, display_title='unrelated official research'), [observer]),
                                 (dict(run, head_sha='b' * 40), [observer]),
                                 (run, [dict(observer, run_attempt=1)]),

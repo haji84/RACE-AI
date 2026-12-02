@@ -32,6 +32,7 @@ OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_sp
 JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest'}
 _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
 _AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
+_RESULT_WAKEUP_CONCLUSIONS = ('success', 'failure', 'cancelled', 'timed_out')
 
 
 def _now():
@@ -120,8 +121,11 @@ def _result_wakeup_retained(repo, pin, day):
         return None
     identity = dict(id=POLICY.repository_id, full_name=POLICY.repository_full_name)
     if (event.get('action') != 'completed' or upstream.get('status') != 'completed'
-            or upstream.get('conclusion') != 'success' or upstream.get('head_branch') != 'main'
+            or upstream.get('conclusion') not in _RESULT_WAKEUP_CONCLUSIONS or upstream.get('head_branch') != 'main'
             or upstream.get('event') not in ('schedule', 'workflow_dispatch')
+            or (upstream['event'] == 'workflow_dispatch'
+                and upstream.get('display_title') != 'KEIRIN official result observation')
+            or type(upstream.get('run_attempt')) is not int or not 1 <= upstream['run_attempt'] < 10**9
             or any(item.get(key) != value for item in (event['repository'], upstream['repository'],
                                                        upstream['head_repository']) for key, value in identity.items())
             or type(upstream['id']) is not int or not 1 <= upstream['id'] < 10**17

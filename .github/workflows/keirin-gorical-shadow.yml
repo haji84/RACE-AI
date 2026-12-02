@@ -41,7 +41,8 @@ jobs:
        (github.event_name == 'workflow_run' &&
         (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' ||
          (github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
-          github.event.workflow_run.conclusion == 'success' &&
+          github.event.action == 'completed' && github.event.workflow_run.status == 'completed' &&
+          contains(fromJSON('["success","failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion) &&
           (github.event.workflow_run.event == 'schedule' ||
            github.event.workflow_run.display_title == 'KEIRIN official result observation'))) &&
         github.event.workflow_run.head_branch == 'main' &&
@@ -64,6 +65,7 @@ jobs:
           UPSTREAM_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           UPSTREAM_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
           UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -127,12 +129,13 @@ jobs:
             [[ "$UPSTREAM_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$UPSTREAM_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
             result_url="repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT"
             if ! timeout 15s gh api "$result_url" | jq -e --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" \
-                --arg head "$UPSTREAM_HEAD_SHA" --arg event "$UPSTREAM_EVENT" '
+                --arg head "$UPSTREAM_HEAD_SHA" --arg event "$UPSTREAM_EVENT" --arg conclusion "$UPSTREAM_CONCLUSION" '
               (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and .head_sha == $head
                 and .path == ".github/workflows/keirin-result-live.yml" and .head_branch == "main"
                 and .repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
                 and .head_repository.id == 1416489937 and .head_repository.full_name == "haji84/RACE-AI"
-                and .status == "completed" and .conclusion == "success"
+                and .status == "completed" and .conclusion == $conclusion
+                and (.conclusion | IN("success", "failure", "cancelled", "timed_out"))
                 and .event == $event and (.event == "schedule" or
                   (.event == "workflow_dispatch" and .display_title == "KEIRIN official result observation"))' >/dev/null; then
               exit 0
