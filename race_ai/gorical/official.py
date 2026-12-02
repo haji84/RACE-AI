@@ -488,7 +488,8 @@ def _half_lap_report(coverage, pairs):
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
                         compare_line_role_form=False, compare_meeting_day_form=False,
-                        compare_profile_finish_form=False, compare_historical_geometry=False):
+                        compare_profile_finish_form=False, compare_historical_geometry=False,
+                        compare_ordered_mc_calibration=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -498,7 +499,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
-            compare_profile_finish_form, compare_historical_geometry)) > 1:
+            compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -510,6 +511,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     cases, candidates = {}, {}
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
+    ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days, geometry_support = {}, {}
     if compare_historical_geometry:
@@ -606,13 +608,18 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['prior_geometry_support_held'] += 1
                 continue
             geometry_support[race_id] = support['target_rider_starts_with_prior_geometry']
-        else:
+        elif not compare_ordered_mc_calibration:
             continue
         pair_coverage['candidate_inputs'] += 1
         try:
-            candidate = predict(card, history, seed=seed, config=config, **candidate_options)
-            if candidate['model_version'] != model_version:
-                raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
+            if compare_ordered_mc_calibration:
+                from .evolution import ordered_half_count_score_inputs
+
+                candidate = ordered_half_count_score_inputs(prediction)
+            else:
+                candidate = predict(card, history, seed=seed, config=config, **candidate_options)
+                if candidate['model_version'] != model_version:
+                    raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
             if compare_profile_finish_form:
                 used = candidate['coverage']['profile_finish_exposures']
                 if not used:
@@ -670,6 +677,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             for outcome, score in current.items():
                 matched[outcome].append((score, candidate_scores[outcome]))
             pair_coverage['paired_official_results'] += 1
+            if ordered_zero_counts is not None:
+                ticket = '-'.join(map(str, truth['finish'][:3]))
+                ordered_zero_counts['current'] += prediction['trifecta'][ticket] == 0
+                ordered_zero_counts['candidate'] += candidates[race_id]['trifecta'][ticket] == 0
             if compare_historical_geometry:
                 pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
     report = dict(
@@ -713,6 +724,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='historical_venue_geometry',
             feature_rule='OFFICIAL_PRIOR_VENUE_GEOMETRY_OWN_T15_V1',
             historical_context_fields=list(_HISTORICAL_GEOMETRY),
+        )
+    if ordered_zero_counts is not None:
+        from .pace_calibration import _outcome_totals
+
+        report['ordered_mc_calibration_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='ordered_mc_calibration',
+            feature_rule='HALF_COUNT_PER_LEGAL_ORDERED_TRIFECTA_V1',
+            true_trifecta_zero_counts_before_scoring_floor=ordered_zero_counts,
+            outcome_totals={
+                arm: {market: _outcome_totals([pair[index] for pair in pairs])
+                      for market, pairs in matched.items()}
+                for index, arm in enumerate(('current', 'candidate'))
+            },
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)

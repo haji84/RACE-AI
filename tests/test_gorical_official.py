@@ -84,7 +84,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
-             profile_uses=1, venue_store=None,
+             profile_uses=1, venue_store=None, zero_true=False,
              **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
@@ -105,7 +105,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None)
-            main = 0.4 if candidate else 0.2
+            main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
                         for order in orders}
@@ -113,6 +113,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     'exacta': {ticket[:3]: mass for ticket, mass in trifecta.items()},
                     'phases': {'GOAL': {'leader': {'1': 0.4, '2': 0.35, '3': 0.25}},
                                'FINAL_BACK': {'leader': {'1': 0.2, '2': 0.5, '3': 0.3}}}}
+            if zero_true:
+                prediction['simulation'] = {'trials': 1000}
+                prediction['phases']['GOAL']['leader'] = {'1': .2, '2': .4, '3': .4}
             if profile_finish_evidence is not None:
                 prediction['coverage'] = dict(profile_finish_exposures=profile_uses,
                                               profile_finish_riders=int(profile_uses > 0))
@@ -189,6 +192,52 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         inputs = official.OfficialInputs(card, [official_history_record(prior, self.as_of)],
             dict(target=self.row, history_args=dict(history_records=[prior])))
         return venues, inputs, prior
+
+    def test_ordered_mc_calibration_uses_one_baseline_simulation_and_paired_sufficient_totals(self):
+        from race_ai.gorical import evolution, pace_calibration
+
+        with patch.object(evolution, 'ordered_half_count_score_inputs',
+                          wraps=evolution.ordered_half_count_score_inputs) as arm:
+            report, simulation_calls, outcomes, _ = self._run(
+                compare=False, zero_true=True, compare_ordered_mc_calibration=True)
+        arm.assert_called_once()
+        self.assertEqual(arm.call_args.args[0]['trifecta']['1-2-3'], 0)
+        self.assertEqual(len(simulation_calls), 1)
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(outcomes[0], outcomes[1])
+        comparison = report['ordered_mc_calibration_comparison']
+        self.assertEqual(comparison['true_trifecta_zero_counts_before_scoring_floor'], {'current': 1, 'candidate': 0})
+        self.assertNotIn('1-2-3', repr(comparison))
+        self.assertEqual(comparison['coverage']['candidate_inputs'], 1)
+        self.assertEqual(comparison['coverage']['candidate_forecasts'], 1)
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertLess(comparison['candidate_minus_current_log_loss']['trifecta'], 0)
+        expected_markets = {'trifecta', 'exacta', 'winner', 'back_leader'}
+        for name in ('current', 'candidate'):
+            self.assertEqual(set(comparison['outcome_totals'][name]), expected_markets)
+            for market, totals in comparison['outcome_totals'][name].items():
+                self.assertEqual(pace_calibration._summarize_outcomes([totals]), comparison['scores'][name][market])
+        self.assertEqual(comparison['outcome_totals']['current']['back_leader'],
+                         comparison['outcome_totals']['candidate']['back_leader'])
+        plain, one, _, _ = self._run(compare=False, zero_true=True)
+        self.assertEqual(len(one), 1)
+        self.assertEqual(plain['scores'], report['scores'])
+        self.assertNotIn('ordered_mc_calibration_comparison', plain)
+
+    def test_ordered_mc_calibration_holds_the_candidate_and_keeps_baseline_on_invalid_law(self):
+        from race_ai.gorical import evolution
+        with patch.object(evolution, 'ordered_half_count_score_inputs',
+                          wraps=evolution.ordered_half_count_score_inputs) as arm:
+            report, simulation_calls, outcomes, _ = self._run(compare=False, compare_ordered_mc_calibration=True)
+        arm.assert_called_once()
+        self.assertEqual((len(simulation_calls), len(outcomes)), (1, 1))
+        comparison = report['ordered_mc_calibration_comparison']
+        self.assertEqual(comparison['coverage']['candidate_forecast_held'], 1)
+        self.assertEqual(comparison['coverage']['paired_official_results'], 0)
+        self.assertEqual(comparison['true_trifecta_zero_counts_before_scoring_floor'], {'current': 0, 'candidate': 0})
+        self.assertEqual(comparison['outcome_totals'], {'current': {}, 'candidate': {}})
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE_CANDIDATE'):
+            self._run(compare_ordered_mc_calibration=True)
 
     def test_historical_geometry_enriches_only_strict_prior_as_of_on_same_seed(self):
         venues, inputs, _ = self.geometry_fixture()

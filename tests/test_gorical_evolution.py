@@ -1,7 +1,11 @@
+from copy import deepcopy
+from math import fsum
 import unittest
 
+from race_ai.gorical import evolution
 from race_ai.gorical.evolution import choose_research_candidate, research_candidates
-from race_ai.gorical.model import SimulationConfig
+from race_ai.gorical.model import SimulationConfig, predict
+from tests.test_gorical_model import card
 
 
 def candidate_report(*, proposed_loss=4.9, upper=-.02, days=5, hit4=24, ece=.02):
@@ -52,3 +56,44 @@ class GoricalEvolutionTests(unittest.TestCase):
                 self.assertEqual(decisions['decisions']['shorter_form_memory']['state'], 'RETROSPECTIVE_REJECTED')
         decisions = choose_research_candidate(candidate_report(days=2))
         self.assertEqual(decisions['decisions']['shorter_form_memory']['state'], 'HOLD_INSUFFICIENT_MATCHED_HISTORY')
+
+    def test_half_count_calibrates_one_joint_law_and_preserves_rank_ties(self):
+        for size in (7, 9):
+            with self.subTest(size=size):
+                primary = predict(card(size), [], seed=112)
+                original = deepcopy(primary)
+                view = evolution.ordered_half_count_score_inputs(primary)
+                baseline = primary['trifecta']
+                zero = next(ticket for ticket, probability in baseline.items() if probability == 0)
+                self.assertEqual(view['trifecta'][zero], 1 / (2000 + len(baseline)))
+                self.assertEqual(set(view), {'trifecta', 'exacta', 'phases'})
+                pairs = ((baseline, view['trifecta']), (primary['exacta'], view['exacta']),
+                         (primary['phases']['GOAL']['leader'], view['phases']['GOAL']['leader']))
+                for current, candidate in pairs:
+                    self.assertEqual(candidate.keys(), current.keys())
+                    self.assertAlmostEqual(fsum(candidate.values()), 1)
+                    self.assertEqual(sorted(current, key=lambda k: (-current[k], k)),
+                                     sorted(candidate, key=lambda k: (-candidate[k], k)))
+                for prefix, probability in view['exacta'].items():
+                    combined = fsum(value for ticket, value in view['trifecta'].items()
+                                    if ticket.rsplit('-', 1)[0] == prefix)
+                    self.assertAlmostEqual(probability, combined)
+                for car, probability in view['phases']['GOAL']['leader'].items():
+                    combined = fsum(value for ticket, value in view['exacta'].items()
+                                    if ticket.split('-', 1)[0] == car)
+                    self.assertAlmostEqual(probability, combined)
+                self.assertEqual(view['phases']['FINAL_BACK']['leader'], primary['phases']['FINAL_BACK']['leader'])
+                self.assertEqual(primary, original)
+
+    def test_half_count_rejects_non_sampled_or_inconsistent_inputs(self):
+        primary = predict(card(), [], seed=112)
+        ticket = next(iter(primary['trifecta']))
+        prefix = next(iter(primary['exacta']))
+        for forecast in (
+            dict(primary, simulation=dict(primary['simulation'], trials=999)),
+            dict(primary, trifecta=dict(primary['trifecta'], **{ticket: .0003})),
+            dict(primary, exacta=dict(primary['exacta'], **{prefix: -1})),
+        ):
+            with self.subTest(forecast_id=id(forecast)):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_CALIBRATION_INPUT'):
+                    evolution.ordered_half_count_score_inputs(forecast)
