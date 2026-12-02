@@ -1,4 +1,5 @@
 """Retain verified, aggregate-only GORICAL pace evidence on the existing archive branch."""
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from math import isfinite
@@ -11,10 +12,12 @@ from race_ai.keirin_github_origin_evidence import OriginPolicy, _bundle
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from . import pace_calibration as pace
+from .replay import JST
 from .shadow_archive import PREFIX as GORICAL_PREFIX
 
 
 PREFIX = f'{GORICAL_PREFIX}/pace-evidence'
+FUTURE_PREFIX = f'{GORICAL_PREFIX}/pace-future'
 WORKFLOW = '.github/workflows/keirin-gorical-pace.yml'
 EVENTS = ('schedule', 'workflow_dispatch')
 REPOSITORY = 'haji84/RACE-AI'
@@ -24,6 +27,12 @@ PREFLIGHT = 'GORICAL_OFFICIAL_PACE_ROLLING_PREFLIGHT_V1'
 VERDICT = 'GORICAL_OFFICIAL_PACE_EVALUATION_V1'
 MAX_ZIP = 65_536
 MAX_RETAINED = 8192
+FUTURE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_REGISTRATION_V1'
+FUTURE_WINDOW_DAYS = 7
+FUTURE_MIN_DAYS = 4
+# Allow the existing bounded Git write and remote readback to finish before the
+# first evaluation day begins, including a retry near midnight.
+_FUTURE_ARCHIVE_RESERVE = timedelta(minutes=10)
 _PHASES = (('verdict', 'aggregate'), ('preflight', 'fit'))
 _REASON_CODES = {'HALF_LAP_MAE_GAIN_UNCERTAIN', 'HALF_LAP_INTERVAL_REGRESSION', 'TRIFECTA_LOG_LOSS_REGRESSION',
                  'TRIFECTA_BRIER_REGRESSION', 'TRIFECTA_CALIBRATION_REGRESSION', 'TRIFECTA_TOP4_REGRESSION',
@@ -305,9 +314,62 @@ def _archive_record(retained):
     return report, pin, f'{PREFIX}/{day}/{evidence}.json'
 
 
-def append_pace_evidence(repo, retained, *, synthetic_local=False):
+def _future_registration(retained, registered_at):
+    report, source = retained['report'], retained['source']
+    if report['state'] != 'FUTURE_VALIDATION_REQUIRED':
+        return None
+    completed = clock(source['job_completed_at'])
+    registered_at = clock(registered_at.isoformat())
+    _need(report['kind'] == 'verdict' and completed <= registered_at, 'FUTURE_CLOCK')
+    plan = pace.study_plan(report['fit_day'], report['official_index_commit'], source['upstream_sha'],
+                           now=completed)
+    days = report['evaluation_days']
+    by_day = {row['day']: row['paired_races'] for row in report['by_day']}
+    counts = report['counts']
+    scale = report['final_pace_scale']
+    _need(days == plan['evaluation_days'] and len(days) == FUTURE_MIN_DAYS
+          and len(report['by_day']) == FUTURE_MIN_DAYS and by_day.keys() == set(days)
+          and all(by_day.values()) and counts['paired_jst_days'] == FUTURE_MIN_DAYS
+          and sum(by_day.values()) == counts['paired_races'] >= pace.EVALUATION_MIN_RACES
+          and counts['training_races'] >= pace.FIT_MIN_RACES
+          and counts['training_rider_starts'] >= pace.FIT_MIN_STARTS
+          and type(scale) in (int, float) and scale != 1
+          and not report['missing_days'] and not report['reasons']
+          and not pace._study_reasons(report['arms'], report['candidate_minus_current_mae_ci95_seconds']),
+          'FUTURE_QUALIFICATION')
+    first = (registered_at + _FUTURE_ARCHIVE_RESERVE).astimezone(JST).date() + timedelta(days=1)
+    last = first + timedelta(days=FUTURE_WINDOW_DAYS - 1)
+    return pace._seal(dict(
+        schema=FUTURE_SCHEMA, state='REGISTERED_SHADOW', operational_model_changed=False,
+        registered_at=registered_at.isoformat(), first_day=first.isoformat(), last_day=last.isoformat(),
+        minimum_paired_jst_days=FUTURE_MIN_DAYS, minimum_paired_races=pace.EVALUATION_MIN_RACES,
+        final_pace_scale=scale, study_fit_day=report['fit_day'],
+        official_index_commit=report['official_index_commit'], qualification_code_sha=source['upstream_sha'],
+        qualification_report_sha256=report['report_evidence_sha256'], profile_sha256=report['profile_sha256'],
+        retained_evidence_sha256=retained['evidence_sha256'],
+    ))
+
+
+def _future_path(day):
+    return f'{FUTURE_PREFIX}/{day.isoformat()}.json'
+
+
+def _future_overlaps(repo, head, registration):
+    first = checked_day(registration['first_day'])
+    overlap = {_future_path(first + timedelta(days=offset))
+               for offset in range(1 - FUTURE_WINDOW_DAYS, FUTURE_WINDOW_DAYS)}
+    _, paths = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', head, '--', FUTURE_PREFIX)
+    return bool(overlap.intersection(paths.splitlines()))
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def append_pace_evidence(repo, retained, *, synthetic_local=False, now=_now):
     """Write one immutable aggregate revision; repeated reports retain the first receipt."""
     report, pin, path = _archive_record(retained)
+    registration = _future_registration(retained, now())
     content = (json.dumps(retained, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
     _need(len(content) <= MAX_RETAINED, 'ARCHIVE_BYTES')
     repo = archive._remote(repo, synthetic_local=synthetic_local)
@@ -322,12 +384,25 @@ def append_pace_evidence(repo, retained, *, synthetic_local=False):
             _need(stored_path == path and stored_report == report, 'ARCHIVE_CONFLICT')
             return dict(written=False, archive_commit=head, readback_commit=head,
                         retained_evidence_sha256=stored['evidence_sha256'])
-        status, after = archive._push_archive_files(repo, head, {path: content}, 'archive(keirin): retain GORICAL pace evidence')
+        files, future = {path: content}, {}
+        if registration is not None:
+            registration = _future_registration(retained, now())
+            if _future_overlaps(repo, head, registration):
+                future = dict(future_registration_state='HELD_OVERLAPPING_FUTURE_WINDOW')
+            else:
+                files[_future_path(checked_day(registration['first_day']))] = (
+                    json.dumps(registration, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n'
+                ).encode()
+                future = dict(future_registration_state=registration['state'],
+                              future_registration_sha256=registration['evidence_sha256'],
+                              future_first_day=registration['first_day'], future_last_day=registration['last_day'])
+        status, after = archive._push_archive_files(repo, head, files, 'archive(keirin): retain GORICAL pace evidence')
         if status == 0:
             readback = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
             status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', after, readback, okay=True)
-            _need(status == 0 and archive.read_blob_bytes(repo, readback, path, max_bytes=MAX_RETAINED) == content,
+            _need(status == 0 and all(archive.read_blob_bytes(repo, readback, item, max_bytes=MAX_RETAINED) == value
+                                      for item, value in files.items()),
                   'ARCHIVE_READBACK')
             return dict(written=True, archive_commit=after, readback_commit=readback,
-                        retained_evidence_sha256=retained['evidence_sha256'])
+                        retained_evidence_sha256=retained['evidence_sha256'], **future)
     raise archive.GitCipherArchiveError('GORICAL_PACE_ARCHIVE_CONCURRENT_WRITE_EXHAUSTED')
