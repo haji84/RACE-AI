@@ -15,6 +15,8 @@ from scripts.keirin_capture_official_form_history import _private_directory
 
 from .model import SimulationConfig
 from .official import OfficialInputs, T15, _source_bundle
+from .pace_archive import read_future_registration_with_budget
+from .pace_trial import checked_pace_trial, make_pace_trial_with_budget
 from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
 
@@ -27,6 +29,7 @@ _ADAPTIVE_MODEL_SUFFIX = '-adaptive-p1-v1'
 _SHA40 = re.compile(r'[0-9a-f]{40}')
 _COMPARISON_RESERVE = timedelta(seconds=60)
 _AUTOMATIC_COMPARISON_RESERVE = timedelta(minutes=4)
+_PACE_TRIAL_RESERVE = timedelta(seconds=75)
 
 
 def _need(ok, code):
@@ -81,6 +84,7 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
     _need('line_role_form' not in forecast['config'], 'RESEARCH_LINE_ROLE_NOT_ADMITTED_FOR_P1')
     _need('profile_finish_evidence' not in forecast['config'], 'RESEARCH_PROFILE_FINISH_NOT_ADMITTED_FOR_P1')
     _need('ability_uncertainty_scale' not in forecast['config'], 'RESEARCH_ABILITY_UNCERTAINTY_NOT_ADMITTED_FOR_P1')
+    _need('final_pace_scale' not in forecast['config'], 'RESEARCH_PACE_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
@@ -121,7 +125,8 @@ def _commit_cipher(path, raw, *, before_commit):
 
 def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
                 count, predict, config, now, existing_slots=(), compare=None,
-                automatic_comparison=False, prepare_comparators=None):
+                automatic_comparison=False, prepare_comparators=None, pace_registration=None,
+                load_pace_registration=None):
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
     day = store.day
@@ -221,6 +226,32 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
                     if not timely:
                         coverage['outside_margin_after_matched_prediction'] += 1
                         continue
+        trial = None
+        if ((pace_registration is not None or load_pace_registration is not None)
+                and config == SimulationConfig() and 'lap_m' in source.card['context']):
+            if cutoff - T15 - seal_at < _PACE_TRIAL_RESERVE:
+                coverage['pace_trial_outside_compute_reserve'] += 1
+            else:
+                if load_pace_registration is not None:
+                    try:
+                        pace_registration = load_pace_registration()
+                    except (KeyError, OSError, TypeError, ValueError):
+                        coverage['pace_registration_held'] += 1
+                    load_pace_registration = None
+                    seal_at, timely = observe(cutoff)
+                    if not timely:
+                        coverage['outside_margin_after_pace_registration'] += 1
+                        continue
+                if pace_registration is not None:
+                    try:
+                        trial = make_pace_trial_with_budget(pace_registration, source, forecast,
+                                                           prediction_at=seal_at, predict=predict)
+                    except Exception:
+                        coverage['pace_trial_held'] += 1
+                seal_at, timely = observe(cutoff)
+                if not timely:
+                    coverage['outside_margin_after_pace_trial'] += 1
+                    continue
         payload = dict(
             schema=SCHEMA, scope=SHADOW, stage=STAGE, day_jst=day, race_id=race_id,
             slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
@@ -234,6 +265,13 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
                     payload, source.comparison_proof, models, comparison_started_at.isoformat())
             except (KeyError, TypeError, ValueError):
                 coverage['matched_input_binding_held'] += 1
+        if trial is not None:
+            payload['pace_trial'] = trial
+            try:
+                checked_pace_trial(payload, pace_registration)
+            except ValueError:
+                payload.pop('pace_trial')
+                coverage['pace_trial_held'] += 1
         raw = codec.seal_evidence(payload, owner_public_pem, day, seal_at.isoformat())
         _, timely = observe(cutoff)
         if not timely:
@@ -248,6 +286,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage[reason] += 1
             continue
         coverage['new_ciphertexts'] += 1
+        if 'pace_trial' in payload:
+            coverage['pace_trial_saved'] += 1
         for arm in payload.get('matched_inputs', {}).get('models', ()):
             coverage[f'matched_{arm}_saved'] += 1
         if path.read_bytes() != raw:
@@ -305,17 +345,21 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
             available.update(loaded)
             return predictions
 
+    def load_pace_registration():
+        return read_future_registration_with_budget(repo, index_commit, day, code_commit)
+
     report = _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
                          private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
                          predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare,
-                         automatic_comparison=automatic_comparison, prepare_comparators=prepare_comparators)
+                         automatic_comparison=automatic_comparison, prepare_comparators=prepare_comparators,
+                         load_pace_registration=load_pace_registration if config == SimulationConfig() else None)
     if compare_existing or automatic_comparison:
         report['matched_models_available'] = sorted(available)
     return report
 
 
 def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected_slot=None,
-                           expected_archive_commit=None, independent_at=None):
+                           expected_archive_commit=None, independent_at=None, load_pace_registration=None):
     """Validate ciphertext from a separately authenticated origin.
 
     The caller must authenticate transport digest and the independent receipt's
@@ -356,4 +400,11 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     )
     if result['model_version'].endswith(_ADAPTIVE_MODEL_SUFFIX):
         result['adaptive_monte_carlo'] = _adaptive_monte_carlo(forecast)
+    if 'pace_trial' in payload and independent_at is not None and load_pace_registration is not None:
+        try:
+            registration = load_pace_registration(archive_commit, day, code_commit)
+            _need(registration is not None, 'PACE_REGISTRATION_UNAVAILABLE')
+            result['pace_trial_sha256'] = checked_pace_trial(payload, registration)['trial_sha256']
+        except (KeyError, OSError, TypeError, ValueError):
+            result['pace_trial_held'] = True
     return result

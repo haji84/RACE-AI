@@ -7,9 +7,12 @@ from unittest.mock import Mock, patch
 
 from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.gorical import freeze, settlement
+from race_ai.gorical.model import SimulationConfig, predict
+from race_ai.gorical.pace_trial import make_pace_trial
 from research.chatgpt_dt_r1.policy import digest
 from tests import test_gorical_freeze as fixture
 from tests.test_gorical_model import card
+from tests.test_gorical_pace_trial import REGISTERED
 
 
 class GoricalSettlementTests(unittest.TestCase):
@@ -25,6 +28,7 @@ class GoricalSettlementTests(unittest.TestCase):
         self.original['baseline_cipher_sha256'] = 'd' * 64
         producer.freeze_day()
         self.private = producer.private
+        self.producer = producer
         self.public = producer.public
         path, = producer.folder.iterdir()
         self.raw = path.read_bytes()
@@ -170,6 +174,50 @@ class GoricalSettlementTests(unittest.TestCase):
         previous = self.score(revisions=['2' * 64, '5' * 64])
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
+
+    def test_pace_trial_scores_only_the_same_pinned_timing_result(self):
+        payload = freeze.codec.decrypt_evidence(self.raw, self.private)
+        source = self.producer.source(fixture.RACE, payload['input_at'])
+        payload['forecast'] = predict(source.card, source.history,
+                                      seed=freeze.seed_for(fixture.RACE), config=SimulationConfig())
+        payload['forecast_sha256'] = digest(payload['forecast'])
+        registration = dict(REGISTERED, minimum_paired_jst_days=4, minimum_paired_races=100)
+        registration['evidence_sha256'] = digest(registration)
+        payload['pace_trial'] = make_pace_trial(registration, source, payload['forecast'],
+                                               prediction_at=payload['source_read_at'], predict=predict)
+        raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
+        proof_fields = {key: value for key, value in self.proof.items() if key != 'evidence_sha256'}
+        proof_fields['cipher_sha256'] = row['cipher_sha256']
+        revision = self.result['result_revision_evidence_sha256']
+        timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.0) for item in self.result['result_rows']])
+        registry = Mock(return_value=registration)
+
+        def score_with_timing(timing, independent_trial_sha=None):
+            proof = dict(proof_fields)
+            if independent_trial_sha is not None:
+                proof['pace_trial_sha256'] = independent_trial_sha
+            proof['evidence_sha256'] = digest(proof)
+            return settlement.score_verified(fixture.DAY, [(row, raw, proof)],
+                lambda _: (self.original, self.result, [revision]), private_pem=self.private,
+                at=fixture.CUTOFF + timedelta(minutes=10), pace_registration_lookup=registry,
+                official_timing_lookup=lambda _: (self.original, timing, [revision]))
+
+        held = score_with_timing(timed)
+        self.assertEqual(held['counts']['scored'], 1)
+        self.assertEqual(held['pace_prospective']['holds']['pace_independent_readback_held'], 1)
+        self.assertEqual(held['pace_prospective']['cohorts'], [])
+        sha = payload['pace_trial']['trial_sha256']
+        accepted = score_with_timing(timed, sha)
+        self.assertEqual(accepted['counts']['scored'], 1)
+        [pace] = accepted['pace_prospective']['cohorts']
+        self.assertEqual((pace['paired_races'], pace['paired_rider_starts']), (1, 7))
+        registry.assert_called_once_with(fixture.COMMIT, fixture.DAY, fixture.CODE)
+        changed = score_with_timing(dict(timed, result_source_sha256='8' * 64), sha)
+        self.assertEqual(changed['counts']['scored'], 1)
+        self.assertEqual(changed['pace_prospective']['holds']['official_timing_binding_held'], 1)
+        [pace] = changed['pace_prospective']['cohorts']
+        self.assertEqual(pace['paired_races'], 0)
 
     def matched_record(self, *, point_mass=False):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)

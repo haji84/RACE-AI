@@ -14,6 +14,7 @@ from race_ai.gorical import freeze
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.keirin_official_run_history import storage
 from tests.test_gorical_model import card
+from tests.test_gorical_pace_trial import REGISTERED
 
 
 DAY = '2026-10-08'
@@ -110,6 +111,69 @@ class GoricalFreezeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RESEARCH_ABILITY_UNCERTAINTY_NOT_ADMITTED_FOR_P1'):
             self.freeze_day(config=config)
         self.assertFalse(list(self.folder.iterdir()))
+
+    def test_fixed_pace_trial_is_read_back_without_replacing_primary_p1(self):
+        registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
+        report = self.freeze_day(config=SimulationConfig(), pace_registration=registration)
+        self.assertEqual(report['coverage']['pace_trial_saved'], 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        self.assertNotIn('final_pace_scale', payload['forecast']['config'])
+        self.assertEqual(payload['pace_trial']['gorical_forecast_sha256'], payload['forecast_sha256'])
+        reader = Mock(return_value=registration)
+        readback = freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                                                independent_at=START, load_pace_registration=reader)
+        self.assertEqual(readback['pace_trial_sha256'], payload['pace_trial']['trial_sha256'])
+        reader.assert_called_once_with(COMMIT, DAY, CODE)
+        held = freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                                            independent_at=START, load_pace_registration=lambda *_: None)
+        self.assertTrue(held['pace_trial_held'])
+        self.assertEqual(held['slot_sha256'], readback['slot_sha256'])
+        self.assertNotIn('pace_trial_sha256', held)
+
+    def test_research_pace_scale_cannot_be_read_as_primary_p1(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        payload['forecast']['config']['final_pace_scale'] = .97
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_PACE_NOT_ADMITTED_FOR_P1'):
+            freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
+
+    def test_pace_trial_compute_timeout_preserves_the_primary_p1(self):
+        registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
+        with patch.object(freeze, 'make_pace_trial_with_budget', side_effect=TimeoutError):
+            report = self.freeze_day(config=SimulationConfig(), pace_registration=registration)
+        self.assertEqual(report['coverage']['pace_trial_held'], 1)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        self.assertNotIn('pace_trial', payload)
+
+    def test_tight_margin_seals_primary_p1_without_starting_registration_lookup(self):
+        registry = Mock(side_effect=TimeoutError)
+        at = CUTOFF - timedelta(minutes=15, seconds=30)
+        report = self.freeze_day(config=SimulationConfig(), now=lambda: at, load_pace_registration=registry)
+        registry.assert_not_called()
+        self.assertEqual(report['coverage']['pace_trial_outside_compute_reserve'], 1)
+        self.assertEqual(report['new_ciphertexts'], 1)
+
+    def test_pace_research_preserves_the_primary_batch_limit_after_successful_trial(self):
+        from race_ai.gorical.pace_trial import make_pace_trial
+
+        originals = self.store.index['originals']
+        for number in range(2, 6):
+            key = RACE[:-2] + f'{number:02}'
+            originals[key] = dict(originals[RACE], race_id=key)
+        registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
+        source = Mock(wraps=self.source)
+        with patch.object(freeze, 'make_pace_trial_with_budget', wraps=make_pace_trial):
+            report = self.freeze_day(config=SimulationConfig(), count=2, pace_registration=registration, source=source)
+        self.assertEqual(report['new_ciphertexts'], 2)
+        self.assertEqual(report['coverage']['pace_trial_saved'], 2)
+        self.assertEqual(source.call_count, 2)
 
     def test_line_role_candidate_cannot_be_admitted_as_primary_p1(self):
         self.freeze_day()

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from importlib.util import find_spec
 import json
@@ -23,6 +24,7 @@ from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, vali
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.origin import (POLICY, WORKFLOW, evidence_report, require_source_ready_dispatch,
                                     retain_server_evidence, verify_shadow_origin)
+from race_ai.gorical.pace_archive import read_future_registration_with_budget
 from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
@@ -64,7 +66,7 @@ def _read_manifest(path, pin, role='producer'):
     if len(raw) > 16_384:
         raise ValueError('GORICAL_SAFE_MANIFEST_TOO_LARGE')
     report = json.loads(raw)
-    if evidence_report(role, report.get('rows'), pin) != report:
+    if evidence_report(role, report.get('rows'), pin, pace_trials=report.get('pace_trials')) != report:
         raise ValueError('GORICAL_SAFE_MANIFEST_INVALID')
     return report['rows']
 
@@ -142,10 +144,21 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     checked, held = [], 0
     matched_models = Counter()
     adaptive = []
+    pace = Counter()
+    pace_digests = {}
+
+    @lru_cache(maxsize=4)
+    def load_pace_registration(index, day, code):
+        try:
+            return read_future_registration_with_budget(repo, index, day, code)
+        except (KeyError, OSError, TypeError, ValueError):
+            return None
+
     for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
         try:
             check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
-                expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'], independent_at=_now())
+                expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'], independent_at=_now(),
+                load_pace_registration=load_pace_registration)
         except ValueError:
             held += 1
             continue
@@ -155,12 +168,20 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         matched_models.update(check['matched_models'])
         if 'adaptive_monte_carlo' in check:
             adaptive.append(dict(check['adaptive_monte_carlo'], cipher_bytes=len(raw)))
+        if 'pace_trial_sha256' in check:
+            pace['read'] += 1
+            pace_digests[row['slot_sha256']] = check['pace_trial_sha256']
+        if check.get('pace_trial_held'):
+            pace['held'] += 1
     if checked:
-        _file(folder / POLICY.readback_report_member, evidence_report('readback', checked, pin))
+        _file(folder / POLICY.readback_report_member,
+              evidence_report('readback', checked, pin, pace_trials=pace_digests or None))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
                   held=held, archive_revision=pin, matched_models_read=dict(matched_models))
+    if pace:
+        report['pace_trials'] = dict(pace)
     if adaptive:
         met = sum(row['precision_target_met'] for row in adaptive)
         report['adaptive_monte_carlo'] = dict(

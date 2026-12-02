@@ -18,6 +18,7 @@ from .shadow_archive import PREFIX as GORICAL_PREFIX
 
 PREFIX = f'{GORICAL_PREFIX}/pace-evidence'
 FUTURE_PREFIX = f'{GORICAL_PREFIX}/pace-future'
+_FUTURE_REVIEW_PREFIX = f'{FUTURE_PREFIX}/reviews'
 WORKFLOW = '.github/workflows/keirin-gorical-pace.yml'
 EVENTS = ('schedule', 'workflow_dispatch')
 REPOSITORY = 'haji84/RACE-AI'
@@ -28,11 +29,20 @@ VERDICT = 'GORICAL_OFFICIAL_PACE_EVALUATION_V1'
 MAX_ZIP = 65_536
 MAX_RETAINED = 8192
 FUTURE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_REGISTRATION_V1'
+_FUTURE_REVIEW_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V1'
 FUTURE_WINDOW_DAYS = 7
 FUTURE_MIN_DAYS = 4
 # Allow the existing bounded Git write and remote readback to finish before the
 # first evaluation day begins, including a retry near midnight.
 _FUTURE_ARCHIVE_RESERVE = timedelta(minutes=10)
+_PACE_MODEL_PATHS = (
+    'race_ai/gorical/model.py', 'race_ai/gorical/official.py', 'race_ai/gorical/replay.py',
+    'race_ai/gorical/pace_calibration.py', 'race_ai/keirin_official_nationwide_records.py',
+    'research/chatgpt_dt_r1/official_history.py', 'research/chatgpt_dt_r1/official_inputs.py',
+    'research/chatgpt_dt_r1/policy.py', 'research/chatgpt_dt_r1/requirements.txt',
+    'research/chatgpt_dt_r1/venues.py', 'research/chatgpt_dt_r1/fixtures/venue_geometry.json',
+    'scripts/keirin_dt_r1_future_shadow.py',
+)
 _PHASES = (('verdict', 'aggregate'), ('preflight', 'fit'))
 _REASON_CODES = {'HALF_LAP_MAE_GAIN_UNCERTAIN', 'HALF_LAP_INTERVAL_REGRESSION', 'TRIFECTA_LOG_LOSS_REGRESSION',
                  'TRIFECTA_BRIER_REGRESSION', 'TRIFECTA_CALIBRATION_REGRESSION', 'TRIFECTA_TOP4_REGRESSION',
@@ -354,12 +364,190 @@ def _future_path(day):
     return f'{FUTURE_PREFIX}/{day.isoformat()}.json'
 
 
+def _future_paths(repo, head):
+    _, paths = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', head, '--', FUTURE_PREFIX)
+    return set(paths.splitlines())
+
+
+def _active_future_paths(repo, pin, day):
+    possible = [_future_path(day - timedelta(days=offset)) for offset in range(FUTURE_WINDOW_DAYS)]
+    _, paths = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', pin,
+                           '--', *possible, timeout=3)
+    return set(paths.splitlines())
+
+
 def _future_overlaps(repo, head, registration):
     first = checked_day(registration['first_day'])
     overlap = {_future_path(first + timedelta(days=offset))
                for offset in range(1 - FUTURE_WINDOW_DAYS, FUTURE_WINDOW_DAYS)}
-    _, paths = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', head, '--', FUTURE_PREFIX)
-    return bool(overlap.intersection(paths.splitlines()))
+    return bool(overlap & _future_paths(repo, head))
+
+
+def read_future_registration(repo, pin, day):
+    """Read the one qualifying registration available at this official archive pin."""
+    day = checked_day(day)
+    official._check_archive_commit(repo, pin)
+    paths = _active_future_paths(repo, pin, day)
+    if not paths:
+        return None
+    _need(len(paths) == 1, 'FUTURE_OVERLAP')
+    path = paths.pop()
+    raw = archive.read_blob_bytes(repo, pin, path, max_bytes=MAX_RETAINED)
+    _need(raw is not None, 'FUTURE_SUBSCRIPTION_MISSING')
+    registration = json.loads(raw)
+    _sealed(registration, FUTURE_SCHEMA)
+    first = checked_day(registration['first_day'])
+    registered_at = clock(registration['registered_at'])
+    _need(path == _future_path(first) and first <= day <= checked_day(registration['last_day']),
+          'FUTURE_WINDOW_BINDING')
+
+    fit_day = checked_day(registration['study_fit_day']).isoformat()
+    qualification = checked_sha(registration['qualification_report_sha256'])
+    verdict_path = f'{PREFIX}/{fit_day}/{qualification}.json'
+    verdict_bytes = archive.read_blob_bytes(repo, pin, verdict_path, max_bytes=MAX_RETAINED)
+    _need(verdict_bytes is not None, 'FUTURE_VERDICT_MISSING')
+    retained = json.loads(verdict_bytes)
+    _, original_pin, stored_path = _archive_record(retained)
+    _need(stored_path == verdict_path and _future_registration(retained, registered_at) == registration,
+          'FUTURE_QUALIFICATION_BINDING')
+
+    _, introduced = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                                 '--diff-filter=A', '-1', '--format=%H', pin, '--', path)
+    _need(bool(archive.COMMIT.fullmatch(introduced)), 'FUTURE_INTRODUCTION_MISSING')
+    _, changes = archive._cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--no-renames',
+                              '--name-status', '-r', introduced)
+    _need(set(changes.splitlines()) == {f'A\t{path}', f'A\t{verdict_path}'}
+          and archive.read_blob_bytes(repo, introduced, path, max_bytes=MAX_RETAINED) == raw
+          and archive.read_blob_bytes(repo, introduced, verdict_path, max_bytes=MAX_RETAINED) == verdict_bytes,
+          'FUTURE_ATOMIC_REGISTRATION')
+    _, commit_clock = archive._cmd(repo, '--no-replace-objects', 'show', '-s', '--format=%cI', introduced)
+    committed = clock(commit_clock)
+    lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', original_pin, introduced,
+                              okay=True)
+    _need(lineage == 0 and registered_at.replace(microsecond=0) <= committed
+          and committed.astimezone(JST).date() < first, 'FUTURE_ARCHIVE_CLOCK_OR_LINEAGE')
+    return registration
+
+
+def read_compatible_future_registration(repo, pin, day, code_commit):
+    """Allow other releases to use the registration when the evaluated code matches."""
+    _need(type(code_commit) is str and archive.COMMIT.fullmatch(code_commit), 'FUTURE_CODE_PIN')
+    registration = read_future_registration(repo, pin, day)
+    if registration is None:
+        return None
+    qualification = registration['qualification_code_sha']
+    if code_commit == qualification:
+        return registration
+    for commit in (code_commit, qualification):
+        present, _ = archive._cmd(repo, '--no-replace-objects', 'cat-file', '-e', f'{commit}^{{commit}}', okay=True)
+        if present:
+            archive._cmd(repo, 'fetch', '--no-tags', '--no-write-fetch-head', '--depth=1',
+                         '--filter=blob:none', '--no-recurse-submodules', 'origin', commit)
+    changed, _ = archive._cmd(repo, '--no-replace-objects', 'diff', '--quiet', '--no-ext-diff', qualification,
+                             code_commit, '--', *_PACE_MODEL_PATHS, okay=True)
+    _need(changed in (0, 1), 'FUTURE_CODE_COMPARISON')
+    return None if changed else registration
+
+
+def _future_registration_worker(output, repo, pin, day, code_commit):
+    from .comparators import _silence_worker
+
+    _silence_worker()
+    with output:
+        try:
+            output.send(read_compatible_future_registration(repo, pin, day, code_commit))
+        except (KeyError, OSError, TypeError, ValueError):
+            return
+
+
+def read_future_registration_with_budget(repo, pin, day, code_commit):
+    """Keep optional registration verification outside the primary clock budget."""
+    _need(type(pin) is str and archive.COMMIT.fullmatch(pin), 'FUTURE_INDEX_PIN')
+    if not _active_future_paths(repo, pin, checked_day(day)):
+        return None
+    from .comparators import _bounded_worker
+
+    try:
+        result = _bounded_worker(_future_registration_worker, (repo, pin, day, code_commit), 8)
+    except TimeoutError as error:
+        raise ValueError('GORICAL_PACE_REGISTRATION_LOOKUP_TIMEOUT') from error
+    _need(result is None or type(result) is dict, 'FUTURE_SUBSCRIPTION_UNAVAILABLE')
+    return result
+
+
+def _future_review_tree(repo, pin, registration):
+    first = checked_day(registration['first_day'])
+    days = [(first + timedelta(days=offset)).isoformat() for offset in range(FUTURE_WINDOW_DAYS)]
+    paths = [f'{official.ROOT}/{day}/index.json' for day in days]
+    paths.extend(f'{GORICAL_PREFIX}/{day}' for day in days)
+    _, tree = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '--full-tree', pin, '--', *paths)
+    return digest(dict(registration_sha256=registration['evidence_sha256'], input_trees=tree.splitlines()))
+
+
+def _future_review_path(registration, scope):
+    return f"{_FUTURE_REVIEW_PREFIX}/{checked_sha(registration['evidence_sha256'])}/{checked_sha(scope)}.json"
+
+
+def next_closed_future_review(repo, pin, at):
+    """Select one elapsed window or an elapsed window with amended official inputs."""
+    official._check_archive_commit(repo, pin)
+    today = clock(at.isoformat()).astimezone(JST).date()
+    paths = _future_paths(repo, pin)
+    for path in sorted(paths, reverse=True):
+        name = path.removeprefix(FUTURE_PREFIX + '/')
+        if not re.fullmatch(r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json', name):
+            continue
+        first = checked_day(name.removesuffix('.json'))
+        last = first + timedelta(days=FUTURE_WINDOW_DAYS - 1)
+        if today <= last:
+            continue
+        registration = read_future_registration(repo, pin, last.isoformat())
+        _need(registration is not None and registration['first_day'] == first.isoformat(), 'FUTURE_REVIEW_WINDOW')
+        scope = _future_review_tree(repo, pin, registration)
+        if _future_review_path(registration, scope) not in paths:
+            return registration, scope
+    return None
+
+
+def append_future_review(repo, pin, code, registration, scope, report, *, synthetic_local=False):
+    """Retain the first safe aggregate for this exact official input tree."""
+    from .pace_prospective import EVALUATION_SCHEMA
+
+    _sealed(report, EVALUATION_SCHEMA)
+    _need(type(pin) is str and archive.COMMIT.fullmatch(pin) and type(code) is str and archive.COMMIT.fullmatch(code)
+          and report['registration_sha256'] == registration['evidence_sha256']
+          and all(report[key] == registration[key] for key in ('first_day', 'last_day', 'final_pace_scale'))
+          and clock(report['observed_at']).astimezone(JST).date() > checked_day(registration['last_day'])
+          and report['state'] in ('HELD_FUTURE_PAIRED_COVERAGE', 'FUTURE_REJECTED', 'FUTURE_VALIDATED_SHADOW_ONLY')
+          and report['missing_days'] == []
+          and report['operational_model_changed'] is False, 'FUTURE_REVIEW_BINDING')
+    path = _future_review_path(registration, scope)
+    repo = archive._remote(repo, synthetic_local=synthetic_local)
+    _need(read_future_registration(repo, pin, registration['last_day']) == registration
+          and _future_review_tree(repo, pin, registration) == scope, 'FUTURE_REVIEW_INPUT')
+    document = pace._seal(dict(schema=_FUTURE_REVIEW_SCHEMA, official_index_commit=pin,
+                               scoring_code_commit=code, input_tree_sha256=scope, report=report))
+    raw = (json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    _need(len(raw) < MAX_RETAINED, 'FUTURE_REVIEW_BYTES')
+    for _ in range(3):
+        head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+        lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
+        _need(lineage == 0, 'FUTURE_REVIEW_LINEAGE')
+        existing = archive.read_blob_bytes(repo, head, path, max_bytes=MAX_RETAINED)
+        if existing is not None:
+            saved = json.loads(existing)
+            marker = _sealed(saved, _FUTURE_REVIEW_SCHEMA)
+            _need(saved['input_tree_sha256'] == scope and saved['report']['registration_sha256'] ==
+                  registration['evidence_sha256'], 'FUTURE_REVIEW_CONFLICT')
+            return dict(written=False, archive_commit=head, retained_evidence_sha256=marker)
+        status, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL future pace review')
+        if status == 0:
+            head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
+            lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', after, head, okay=True)
+            _need(lineage == 0 and archive.read_blob_bytes(repo, head, path, max_bytes=MAX_RETAINED) == raw,
+                  'FUTURE_REVIEW_READBACK')
+            return dict(written=True, archive_commit=after, retained_evidence_sha256=document['evidence_sha256'])
+    raise archive.GitCipherArchiveError('GORICAL_PACE_FUTURE_REVIEW_CONCURRENT_WRITE_EXHAUSTED')
 
 
 def _now():

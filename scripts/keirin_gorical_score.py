@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import re
 import sys
+from types import SimpleNamespace
 
 from race_ai.keirin_official_form_history import _aware
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import _cmd
+from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review
+from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import run_settlement
 from race_ai.gorical.shadow_archive import _preview_eligible, append_score_revision, verify_day_records
@@ -22,6 +25,10 @@ EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
+_RETRY_PACE_RESULT_HOLDS = {
+    'origin_or_cipher_held', 'conflicting_verified_slot', 'official_original_mismatch',
+    'official_result_archive_or_admission_held', 'official_revision_mismatch', 'forecast_distribution_held',
+}
 GENUINE_RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'haji84/RACE-AI', 'GITHUB_REPOSITORY_ID': '1416489937',
     'GITHUB_REF': 'refs/heads/main', 'GITHUB_REF_PROTECTED': 'true', 'GITHUB_JOB': 'official-score',
@@ -157,6 +164,47 @@ def _has_official_revision(counts):
     return counts['verified_originals'] > 0 and counts['result_revisions_in_index'] > 0
 
 
+def _review_future_pace(repo, index, code, private, at):
+    target = next_closed_future_review(repo, index, at)
+    if target is None:
+        return dict(state='NO_NEW_CLOSED_PACE_WINDOW', official_index_commit=index)
+    registration, scope = target
+    days, readbacks = [], []
+    first, last = (checked_day(registration[key]) for key in ('first_day', 'last_day'))
+    for offset in range((last - first).days + 1):
+        day = (first + timedelta(days=offset)).isoformat()
+        holds = Counter()
+        retained = verify_day_records(repo, index, day, holds=holds)
+        try:
+            scored = run_settlement(repo, day, index, private, retained, now=lambda: at, pace_only=True)
+        except (KeyError, OSError, TypeError, ValueError):
+            readbacks.append(dict(day=day, state='HELD_OFFICIAL_REPLAY'))
+            continue
+        result = scored.get('pace_prospective', {})
+        found = result.get('cohorts', ())
+        if len(found) > 1 or (found and found[0]['registration_sha256'] != registration['evidence_sha256']):
+            raise ValueError('GORICAL_FUTURE_REVIEW_WRONG_REGISTRATION')
+        pace_holds = result.get('holds', {})
+        result_holds = {reason: count for reason, count in scored.get('coverage', {}).items()
+                        if reason in _RETRY_PACE_RESULT_HOLDS}
+        if not holds and not result_holds and not (pace_holds.keys() - {'pace_independent_readback_held'}):
+            days.append(found[0] if found else summarize_pace_day(registration, day, []))
+        readbacks.append(dict(day=day, evaluation_sha256=scored['evaluation_sha256'],
+                              origin_holds=dict(holds), result_holds=result_holds, pace_holds=pace_holds))
+    report = combine_future_pace(registration, days, observed_at=at)
+    saved = (append_future_review(repo, index, code, registration, scope, report) if not report['missing_days']
+             else dict(written=False))
+    return dict(report=report, saved=saved, official_index_commit=index, input_tree_sha256=scope, daily_readbacks=readbacks)
+
+
+def _verify_future_review_trigger(repo):
+    from scripts.keirin_gorical_retain_pace import _runtime
+
+    _runtime(SimpleNamespace(repo=str(repo), upstream_run=os.environ['UPSTREAM_PACE_RUN_ID'],
+                             upstream_attempt=os.environ['UPSTREAM_PACE_RUN_ATTEMPT'],
+                             upstream_sha=os.environ['UPSTREAM_PACE_HEAD_SHA']))
+
+
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
@@ -173,12 +221,21 @@ def main():
             days = (result_notice['day'],)
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+        review_future = os.getenv('GORICAL_PACE_CLOSED_CHECK') == 'true'
+        if review_future:
+            if job != 'official-score' or result_notice is not None or os.environ.get('GORICAL_SCORE_DAY'):
+                raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_FUTURE_PACE')
+            _verify_future_review_trigger(repo)
         private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         if not private:
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if review_future:
+            result = _review_future_pace(repo, index, code_sha, private, datetime.now(timezone.utc))
+            print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+            return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
