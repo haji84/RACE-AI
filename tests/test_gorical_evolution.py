@@ -5,6 +5,7 @@ import unittest
 from race_ai.gorical import evolution
 from race_ai.gorical.evolution import choose_research_candidate, research_candidates
 from race_ai.gorical.model import SimulationConfig, predict
+from research.chatgpt_dt_r1.policy import digest
 from tests.test_gorical_model import card
 
 
@@ -97,3 +98,30 @@ class GoricalEvolutionTests(unittest.TestCase):
             with self.subTest(forecast_id=id(forecast)):
                 with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_CALIBRATION_INPUT'):
                     evolution.ordered_half_count_score_inputs(forecast)
+
+    def test_future_calibration_trial_binds_the_fixed_study_prediction_and_clock(self):
+        day = '2026-12-03'
+        race_id = '202612030101'
+        at, cutoff = (f'{day}T10:00:00+09:00', f'{day}T10:30:00+09:00')
+        primary = predict(dict(card(), race_id=race_id, cutoff_at=cutoff, inputs_as_of=at), [], seed=112)
+        record = dict(day_jst=day, race_id=race_id, cutoff_at=cutoff, input_at=at, seal_started_at=at,
+                      forecast=primary, forecast_sha256=digest(primary))
+        study = getattr(evolution, 'ordered_mc_calibration_study', lambda: {})()
+        self.assertEqual((study.get('first_day'), study.get('last_day')), (day, '2026-12-09'))
+        trial = evolution.make_ordered_mc_calibration_trial(record)
+        record['ordered_mc_calibration_trial'] = trial
+        proof, calibrated = evolution.checked_ordered_mc_calibration_trial(record)
+        self.assertEqual(proof, trial['trial_sha256'])
+        self.assertEqual(trial['study_sha256'], study['study_sha256'])
+        self.assertEqual(trial['forecast_sha256'], record['forecast_sha256'])
+        self.assertEqual(trial['candidate_score_input_sha256'], digest(calibrated))
+        self.assertEqual(calibrated, evolution.ordered_half_count_score_inputs(primary))
+        invalid_records = (
+            dict(record, seal_started_at=f'{day}T10:15:01+09:00'),
+            dict(record, day_jst='2026-12-10'),
+            dict(record, ordered_mc_calibration_trial=dict(trial, candidate_score_input_sha256='1' * 64)),
+            dict(record, forecast_sha256='2' * 64),
+        )
+        for invalid in invalid_records:
+            with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_CALIBRATION_TRIAL'):
+                evolution.checked_ordered_mc_calibration_trial(invalid)

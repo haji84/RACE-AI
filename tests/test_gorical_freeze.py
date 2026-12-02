@@ -126,6 +126,38 @@ class GoricalFreezeTests(unittest.TestCase):
         payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
         self.assertNotIn('baseline_half_lap_times', payload)
 
+    def test_registered_ordered_candidate_is_committed_and_read_independently(self):
+        day, race_id = '2026-12-03', '202612030101'
+        at = START.replace(month=12, day=3)
+        cutoff = at + timedelta(minutes=20)
+        self.store.day = day
+        self.store.index['originals'] = {race_id: dict(
+            race_id=race_id, cutoff_at=cutoff.isoformat(), evidence_sha256='1' * 64)}
+
+        def source(race_id, when):
+            return freeze.OfficialInputs(dict(card(), race_id=race_id, cutoff_at=cutoff.isoformat(),
+                                              inputs_as_of=when), [])
+
+        report = self.freeze_day(now=lambda: at, source=source, config=SimulationConfig())
+        self.assertEqual(report['coverage']['ordered_mc_calibration_saved'], 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        trial = payload['ordered_mc_calibration_trial']
+        self.assertEqual(payload['forecast_sha256'], trial['forecast_sha256'])
+        proof = freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                                              independent_at=at + timedelta(minutes=4), verify_ordered_mc_calibration=True)
+        self.assertEqual(proof['ordered_mc_calibration_sha256'], trial['trial_sha256'])
+        self.assertNotIn('candidate_score_input_sha256', proof)
+        trial['trial_sha256'] = 'a' * 64
+        invalid = freeze.codec.seal_evidence(payload, self.public, day, payload['seal_started_at'])
+        held = freeze.validate_shadow_cipher(invalid, private_pem=self.private,
+                                            expected_cipher_sha256=sha256(invalid).hexdigest(), independent_at=at,
+                                            verify_ordered_mc_calibration=True)
+        self.assertEqual(held['slot_sha256'], proof['slot_sha256'])
+        self.assertTrue(held['ordered_mc_calibration_held'])
+        self.assertNotIn('ordered_mc_calibration_sha256', held)
+
     def test_adaptive_p1_readback_checks_the_trial_budget_and_precision_verdict(self):
         report = self.freeze_day(config=SimulationConfig(max_trials=16_000, tolerance=.01))
         self.assertEqual(report['new_ciphertexts'], 1)

@@ -66,7 +66,8 @@ def _read_manifest(path, pin, role='producer'):
     if len(raw) > 16_384:
         raise ValueError('GORICAL_SAFE_MANIFEST_TOO_LARGE')
     report = json.loads(raw)
-    if evidence_report(role, report.get('rows'), pin, pace_trials=report.get('pace_trials')) != report:
+    if evidence_report(role, report.get('rows'), pin, pace_trials=report.get('pace_trials'),
+                       ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials')) != report:
         raise ValueError('GORICAL_SAFE_MANIFEST_INVALID')
     return report['rows']
 
@@ -192,6 +193,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     adaptive = []
     pace = Counter()
     pace_digests = {}
+    ordered_calibration = Counter()
+    ordered_calibration_digests = {}
     baseline_half_lap = Counter()
 
     @lru_cache(maxsize=4)
@@ -205,7 +208,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         try:
             check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
                 expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'], independent_at=_now(),
-                load_pace_registration=load_pace_registration)
+                load_pace_registration=load_pace_registration, verify_ordered_mc_calibration=True)
         except ValueError:
             held += 1
             continue
@@ -220,13 +223,19 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
             pace_digests[row['slot_sha256']] = check['pace_trial_sha256']
         if check.get('pace_trial_held'):
             pace['held'] += 1
+        if 'ordered_mc_calibration_sha256' in check:
+            ordered_calibration['read'] += 1
+            ordered_calibration_digests[row['slot_sha256']] = check['ordered_mc_calibration_sha256']
+        if check.get('ordered_mc_calibration_held'):
+            ordered_calibration['held'] += 1
         if check.get('baseline_half_lap_read'):
             baseline_half_lap['read'] += 1
         if check.get('baseline_half_lap_held'):
             baseline_half_lap['held'] += 1
     if checked:
         _file(folder / POLICY.readback_report_member,
-              evidence_report('readback', checked, pin, pace_trials=pace_digests or None))
+              evidence_report('readback', checked, pin, pace_trials=pace_digests or None,
+                              ordered_mc_calibration_trials=ordered_calibration_digests or None))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
@@ -235,6 +244,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         report['baseline_half_lap'] = dict(baseline_half_lap)
     if pace:
         report['pace_trials'] = dict(pace)
+    if ordered_calibration:
+        report['ordered_mc_calibration'] = dict(ordered_calibration)
     if adaptive:
         met = sum(row['precision_target_met'] for row in adaptive)
         report['adaptive_monte_carlo'] = dict(

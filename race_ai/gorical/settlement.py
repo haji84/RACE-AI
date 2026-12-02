@@ -224,8 +224,35 @@ def _official_pace_sample(payload, truth, independent_trial_sha, registration_lo
         return registration, None, 'official_timing_measurements_held'
 
 
+def _ordered_trial_inputs(payload, proof, at):
+    from .evolution import checked_ordered_mc_calibration_trial
+
+    try:
+        trial = checked_ordered_mc_calibration_trial(payload)
+        if trial is None:
+            return None, 'ordered_mc_trial_held'
+        trial_sha, score_inputs = trial
+        if (checked_sha(trial_sha) != proof.get('ordered_mc_calibration_sha256')
+                or clock(proof['latest_server_evidence_at']) > at):
+            return None, 'ordered_mc_independent_readback_held'
+    except (KeyError, TypeError, ValueError):
+        return None, 'ordered_mc_trial_held'
+    return score_inputs, None
+
+
+def _ordered_trial_score(payload, trial, truth, baseline_scores):
+    try:
+        scores = _scores(trial, truth['finish'], truth['back_leader'])
+        if set(scores) != set(baseline_scores) or scores.get('back_leader') != baseline_scores.get('back_leader'):
+            return None
+        ticket = '-'.join(map(str, truth['finish'][:3]))
+        return scores, (payload['forecast']['trifecta'][ticket] == 0, trial['trifecta'][ticket] == 0)
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return None
+
+
 def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup,
-                    timing_lookup, baseline_times):
+                    timing_lookup, baseline_times, ordered_trial):
     reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
     if admitted is None:
         return reason, indexed, revision, None
@@ -243,7 +270,8 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
     pace = (_official_pace_sample(payload, truth, independent_trial_sha, pace_registration_lookup, timed_result)
             if 'pace_trial' in payload and pace_registration_lookup is not None else None)
     half_lap = _baseline_timing_score(baseline_times, result, timed_result) if baseline_times else None
-    return 'scored', indexed, revision, (scores, tickets, matched, pace, half_lap)
+    ordered = _ordered_trial_score(payload, ordered_trial, truth, scores) if ordered_trial is not None else None
+    return 'scored', indexed, revision, (scores, tickets, matched, pace, half_lap, ordered)
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
@@ -272,7 +300,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                           duplicate_records_ignored=0))
     coverage = Counter()
     seen, decisions, conflicts = {}, {}, set()
-    verify_baseline_timing = matched_days is None and not pace_only
+    ordinary_daily = matched_days is None and not pace_only
     for item in verified_records:
         counts['records_read'] += 1
         try:
@@ -299,7 +327,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if pace_only and 'pace_trial' not in payload:
             continue
         baseline_times, baseline_hold = None, False
-        if verify_baseline_timing and 'baseline_half_lap_times' in payload:
+        if ordinary_daily and 'baseline_half_lap_times' in payload:
             try:
                 baseline_times = checked_baseline_half_lap_times(payload)
             except ValueError:
@@ -309,12 +337,15 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                        and isinstance(trial, dict) and trial.get('trial_sha256') == trial_sha)
         use_paired = official_paired_lookup is not None and (baseline_times or timed_trial)
         primary_lookup = official_paired_lookup if use_paired else official_lookup
+        ordered_trial, ordered_hold = None, None
+        if ordinary_daily and ('ordered_mc_calibration_trial' in payload or 'ordered_mc_calibration_sha256' in proof):
+            ordered_trial, ordered_hold = _ordered_trial_inputs(payload, proof, at)
         reason, revisions, selected, metrics = _official_score(
             payload, primary_lookup, at, official_baseline_lookup, trial_sha,
-            pace_registration_lookup, official_timing_lookup, baseline_times)
+            pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial)
         baseline_starts = len(baseline_times) if baseline_times is not None else 0
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared,
-                           baseline_starts, baseline_hold)
+                           baseline_starts, baseline_hold, ordered_trial is not None, ordered_hold)
     for slot in conflicts:
         decisions.pop(slot, None)
     if conflicts:
@@ -328,10 +359,28 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     matched_holds, prepared_arms = Counter(), Counter()
     pace_trials, pace_holds = {}, Counter()
     timing_coverage, time_pairs = Counter(), []
+    ordered_coverage = Counter(dict(encountered=0, admitted=0, pending=0, held=0, scored=0))
+    ordered_holds = Counter()
+    ordered_arms = {arm: defaultdict(list) for arm in ('current', 'candidate')}
+    ordered_zeros = dict(current=0, candidate=0)
     matched_races = prepared_races = 0
     fingerprint = []
     for slot, decision in sorted(decisions.items()):
-        reason, revisions, selected, version, metrics, prepared, baseline_starts, baseline_hold = decision
+        (reason, revisions, selected, version, metrics, prepared,
+         baseline_starts, baseline_hold, ordered_admitted, ordered_hold) = decision
+        if ordered_hold or ordered_admitted:
+            ordered_coverage['encountered'] += 1
+        if ordered_hold:
+            ordered_coverage['held'] += 1
+            ordered_holds[ordered_hold] += 1
+        if ordered_admitted:
+            ordered_coverage['admitted'] += 1
+            if metrics is None:
+                if reason == 'official_result_unavailable':
+                    ordered_coverage['pending'] += 1
+                else:
+                    ordered_coverage['held'] += 1
+                    ordered_holds[reason] += 1
         if baseline_hold:
             timing_coverage['baseline_timing_evidence_held'] += 1
         if baseline_starts:
@@ -351,7 +400,18 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 matched_holds[reason] += 1
             continue
         counts['scored'] += 1
-        scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap = metrics
+        scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
+        if ordered_admitted:
+            if ordered is None:
+                ordered_coverage['held'] += 1
+                ordered_holds['ordered_mc_candidate_scoring_held'] += 1
+            else:
+                candidate_scores, zeros = ordered
+                ordered_coverage['scored'] += 1
+                for arm, metrics_by_market, zero in zip(ordered_arms, (scores, candidate_scores), zeros, strict=True):
+                    ordered_zeros[arm] += zero
+                    for market, score in metrics_by_market.items():
+                        ordered_arms[arm][market].append(score)
         if half_lap is not None:
             pairs, hold = half_lap
             if hold:
@@ -427,6 +487,16 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             except (KeyError, OverflowError, TypeError, ValueError):
                 pace_holds['pace_day_aggregation_held'] += 1
         report['pace_prospective'] = dict(holds=dict(pace_holds), cohorts=cohorts)
+    if ordered_coverage['encountered']:
+        from .evolution import ordered_mc_calibration_study
+        from .pace_calibration import _outcome_totals
+
+        report['ordered_mc_calibration_prospective'] = dict(
+            study=ordered_mc_calibration_study(), coverage=dict(ordered_coverage), holds=dict(ordered_holds),
+            true_trifecta_zero_counts_before_scoring_floor=ordered_zeros,
+            outcome_totals={arm: {market: _outcome_totals(rows) for market, rows in outcomes.items()}
+                            for arm, outcomes in ordered_arms.items()},
+        )
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
