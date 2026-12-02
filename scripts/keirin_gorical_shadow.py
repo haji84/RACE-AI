@@ -192,6 +192,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     adaptive = []
     pace = Counter()
     pace_digests = {}
+    baseline_half_lap = Counter()
 
     @lru_cache(maxsize=4)
     def load_pace_registration(index, day, code):
@@ -219,6 +220,10 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
             pace_digests[row['slot_sha256']] = check['pace_trial_sha256']
         if check.get('pace_trial_held'):
             pace['held'] += 1
+        if check.get('baseline_half_lap_read'):
+            baseline_half_lap['read'] += 1
+        if check.get('baseline_half_lap_held'):
+            baseline_half_lap['held'] += 1
     if checked:
         _file(folder / POLICY.readback_report_member,
               evidence_report('readback', checked, pin, pace_trials=pace_digests or None))
@@ -226,6 +231,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
                   held=held, archive_revision=pin, matched_models_read=dict(matched_models))
+    if baseline_half_lap:
+        report['baseline_half_lap'] = dict(baseline_half_lap)
     if pace:
         report['pace_trials'] = dict(pace)
     if adaptive:

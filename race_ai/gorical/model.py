@@ -26,6 +26,10 @@ PHASES = ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK', 'FOURTH_CORNER', 'GOAL'
 _ACTIONS = ('hold', 'lead', 'surge', 'follow', 'contest', 'sprint')
 _PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
 _MAX_MOTION_BATCH = 4096
+_MAX_MOTION_STEPS = 32
+_MAX_MOTION_STEP_SECONDS = 20
+# The timing starts during the phase that reaches FINAL_BACK or a later one.
+MAX_HALF_LAP_SECONDS = (len(PHASES) - PHASES.index('FINAL_BACK')) * _MAX_MOTION_STEPS * _MAX_MOTION_STEP_SECONDS
 # The admitted official capture bounds each rider to 40 result rows and the
 # conditioned original to 128 distinct source pages.
 _MAX_PROFILE_RESULTS_PER_RIDER = 40
@@ -562,7 +566,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
         elapsed = np.zeros((count, 1))
         finish_time = np.full(shape, np.inf)
         finish_motion = np.zeros((*shape, 3))
-        for step in range(32):
+        for step in range(_MAX_MOTION_STEPS):
             active = ~checkpoint_reached
             if not active.any():
                 break
@@ -606,7 +610,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             # Update motion simultaneously, using the front's distance to
             # define the clock of a track-side checkpoint.
             dt = np.clip((target - distance.max(axis=1, keepdims=True)) /
-                         (max(1, 3 - step) * np.maximum(speed.max(axis=1, keepdims=True), 8)), 1.5, 20)
+                         (max(1, 3 - step) * np.maximum(speed.max(axis=1, keepdims=True), 8)),
+                         1.5, _MAX_MOTION_STEP_SECONDS)
             next_speed = np.clip(speed + np.clip(desired_speed - speed, -1.15 * dt, acceleration * dt),
                                  8, 22.5)
             effective_speed = (speed + next_speed) / 2

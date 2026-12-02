@@ -62,12 +62,69 @@ class GoricalFreezeTests(unittest.TestCase):
     def source(self, race_id, at):
         return freeze.OfficialInputs(dict(card(), race_id=race_id, cutoff_at=CUTOFF.isoformat(), inputs_as_of=at), [])
 
-    def freeze_day(self, *, now=lambda: START, source=None, compare=None, config=None, count=1, **options):
+    def freeze_day(self, *, now=lambda: START, source=None, compare=None, config=None, count=1,
+                   predictor=predict, **options):
         return freeze._freeze_day(store=self.store, code_commit=CODE, output_dir=self.folder,
                                   load_source=source or self.source, private_pem=self.private,
-                                  owner_public_pem=self.public, count=count, predict=predict,
+                                  owner_public_pem=self.public, count=count, predict=predictor,
                                   config=config or SimulationConfig(trials=16, max_trials=16), now=now,
                                   compare=compare, **options)
+
+    def test_same_simulation_seals_private_baseline_half_lap_without_changing_forecast(self):
+        config = SimulationConfig(trials=16, max_trials=16)
+        report = self.freeze_day(config=config)
+        self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        self.assertEqual(payload['baseline_half_lap_times'].keys(), payload['forecast']['marginals'].keys())
+        inputs = self.source(RACE, START.isoformat())
+        reference = predict(inputs.card, inputs.history, seed=freeze.seed_for(RACE), config=config)
+        self.assertEqual(payload['forecast_sha256'], freeze.digest(payload['forecast']))
+        for forecast in (reference, payload['forecast']):
+            del forecast['simulation']['elapsed_seconds']
+        self.assertEqual(payload['forecast'], reference)
+        read = freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                                             independent_at=START + timedelta(minutes=1))
+        self.assertIs(read['baseline_half_lap_read'], True)
+        self.assertNotIn('baseline_half_lap_times', read)
+
+    def test_missing_geometry_and_malformed_optional_timing_leave_primary_cipher_readable(self):
+        def no_geometry(race_id, at):
+            source = self.source(race_id, at)
+            del source.card['context']['lap_m']
+            return source
+
+        report = self.freeze_day(source=no_geometry)
+        self.assertNotIn('baseline_half_lap_saved', report['coverage'])
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        original = freeze.codec.decrypt_evidence(raw, self.private)
+        self.assertNotIn('baseline_half_lap_times', original)
+        untouched = freeze.validate_shadow_cipher(
+            raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(), independent_at=START)
+        self.assertNotIn('baseline_half_lap_read', untouched)
+        malformed = dict(original, baseline_half_lap_times={'1': {
+            'mean_seconds': 11, 'p10_seconds': 12, 'p90_seconds': 10}})
+        cipher = freeze.codec.seal_evidence(malformed, self.public, DAY, original['seal_started_at'])
+        held = freeze.validate_shadow_cipher(
+            cipher, private_pem=self.private, expected_cipher_sha256=sha256(cipher).hexdigest(), independent_at=START)
+        self.assertEqual(held['slot_sha256'], untouched['slot_sha256'])
+        self.assertIs(held.get('baseline_half_lap_held'), True)
+        self.assertNotIn('baseline_half_lap_read', held)
+
+    def test_optional_half_lap_crossing_failure_still_seals_primary_forecast(self):
+        def predictor(race, history, *, include_half_lap_times=False, **settings):
+            if include_half_lap_times:
+                raise ValueError('GORICAL_HALF_LAP_CROSSING_UNAVAILABLE')
+            return predict(race, history, **settings)
+
+        report = self.freeze_day(predictor=predictor)
+        self.assertEqual(report['coverage'].get('baseline_half_lap_held'), 1)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        self.assertNotIn('baseline_half_lap_times', payload)
 
     def test_adaptive_p1_readback_checks_the_trial_budget_and_precision_verdict(self):
         report = self.freeze_day(config=SimulationConfig(max_trials=16_000, tolerance=.01))
