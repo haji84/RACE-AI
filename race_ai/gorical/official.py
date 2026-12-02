@@ -503,6 +503,35 @@ def _profile_finish_evidence(inputs):
     return dict(proof_sha256=checked_sha(selected['proof_sha256']), events=observations), READY
 
 
+
+def _official_programmed_distance(inputs):
+    from race_ai import keirin_official_sp_receipt as receipt
+    from race_ai.keirin_official_form_history import _aware
+    from .race_distance import scheduled_race_distance
+
+    card = inputs.card
+    source = inputs.comparison_args
+    target, payload, original = (source[key] for key in ('target', 'payload', 'original'))
+    snapshot = original['snapshot']
+    proof = original['origin_receipts']['baseline_origin']
+    cutoff = clock(card['cutoff_at'])
+    captured = snapshot['cutoff_source']
+    args = payload['baseline_arguments']['card_arguments']
+    if (target['source_admission_status'] != 'ADMITTED' or target['pre_cutoff_authenticated'] is not True
+            or target['source_available_at_verified'] is not True or snapshot != payload['snapshot']
+            or proof['state'] != 'GITHUB_PRE_CUTOFF_ORIGIN_VERIFIED'
+            or not card['race_id'] == target['race_id'] == payload['race_id'] == snapshot['race_id'] == proof['race_id']
+            or not cutoff == clock(target['cutoff_at']) == clock(snapshot['published_cutoff_at'])
+            == clock(proof['official_cutoff_at'])
+            or not args['detail_sha256'] == captured['bytes_sha256'] == target['source_sha256']
+            or not _aware(args['detail_observed_at']) == clock(captured['captured_at']) <= clock(snapshot['as_of'])
+            <= clock(proof['latest_server_evidence_at']) == clock(target['source_verified_at'])
+            <= clock(card['inputs_as_of']) <= cutoff - T15):
+        raise ValueError('GORICAL_PROGRAMMED_DISTANCE_OFFICIAL_SOURCE_BINDING')
+    document = receipt._body(args['detail_raw'], args['detail_sha256'])
+    return scheduled_race_distance(document, card['race_id'])
+
+
 def _single_day_comparison(coverage, matched):
     scores = {'current': {}, 'candidate': {}}
     for measure, pairs in matched.items():
@@ -569,7 +598,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_line_role_form=False, compare_meeting_day_form=False,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
                         compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
-                        compare_historical_back_tactics=False):
+                        compare_historical_back_tactics=False, compare_programmed_motion=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -580,8 +609,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
-            compare_line_formation_sensitivity, compare_historical_back_tactics)) > 1:
+            compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
+    if compare_programmed_motion:
+        from .model import PROGRAMMED_MOTION_VERSION
+        from .race_distance import RaceDistanceHold
+
+        if (config.trials, config.max_trials, config.tolerance) != (1000, 1000, None):
+            raise ValueError('GORICAL_PROGRAMMED_MOTION_STUDY_REQUIRES_1000_TRIALS')
+        motion_holds = Counter()
+        paired_timing = {'current': [], 'candidate': []}
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
@@ -597,6 +634,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     meeting_days, geometry_support = {}, {}
     if compare_historical_geometry:
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
+    if compare_programmed_motion:
+        pair_coverage.update(timed_races=0, matched_time_held=0)
     if compare_line_formation_sensitivity:
         pair_coverage.update(authenticated_line_races=0, authenticated_adjacent_pairs=0)
     if compare_historical_back_tactics:
@@ -627,7 +666,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             if line_coverage is not None:
                 line_coverage.update(line_counts)
         seed = seed_for(race_id)
-        include_times = verify_half_lap_time and 'lap_m' in inputs.card['context']
+        include_times = (verify_half_lap_time or compare_programmed_motion) and 'lap_m' in inputs.card['context']
         if verify_half_lap_time and not include_times:
             timing_coverage['geometry_missing'] += 1
         options = {'include_half_lap_times': True} if include_times else {}
@@ -715,6 +754,20 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['no_historical_official_back_marks_held'] += 1
                 continue
             pair_coverage.update(support)
+        elif compare_programmed_motion:
+            card, history = inputs.card, inputs.history
+            if not {'lap_m', 'straight_m'} <= card['context'].keys():
+                motion_holds['GEOMETRY_MISSING'] += 1
+                continue
+            try:
+                scheduled = _official_programmed_distance(inputs)
+            except RaceDistanceHold as error:
+                motion_holds[error.stage] += 1
+                continue
+            except (KeyError, TypeError, ValueError, AttributeError):
+                motion_holds['OFFICIAL_SOURCE_BINDING'] += 1
+                continue
+            candidate_options.update(programmed_distance=scheduled, include_half_lap_times=True)
         elif not compare_ordered_mc_calibration:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -725,8 +778,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 candidate = ordered_half_count_score_inputs(prediction)
             else:
                 candidate = predict(card, history, seed=seed, config=config, **candidate_options)
-                if candidate['model_version'] != model_version:
+                expected_version = PROGRAMMED_MOTION_VERSION if compare_programmed_motion else model_version
+                if candidate['model_version'] != expected_version:
                     raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
+                if compare_programmed_motion and candidate['half_lap_times'].keys() != prediction['half_lap_times'].keys():
+                    raise ValueError('GORICAL_PROGRAMMED_MOTION_TIMING_ROSTER_CHANGED')
             if compare_profile_finish_form:
                 used = candidate['coverage']['profile_finish_exposures']
                 if not used:
@@ -762,9 +818,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         current = _scores(prediction, truth['finish'], truth['back_leader'])
         for outcome, score in current.items():
             measured[outcome].append(score)
+        timed = pairs = None
         if simulated_times:
             try:
-                pairs = _match_half_lap_times(simulated_times, row, timing._latest(store, meta, versions, scored_at))
+                timed = timing._latest(store, meta, versions, scored_at)
+                pairs = _match_half_lap_times(simulated_times, row, timed)
             except (_HistoryHold, KeyError, ValueError):
                 pairs = None
             if pairs is None:
@@ -790,6 +848,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 ordered_zero_counts['candidate'] += candidates[race_id]['trifecta'][ticket] == 0
             if compare_historical_geometry:
                 pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
+            if compare_programmed_motion:
+                candidate_times = candidates[race_id]['half_lap_times']
+                if pairs:
+                    candidate_pairs = _match_half_lap_times(candidate_times, row, timed)
+                    if candidate_pairs and len(candidate_pairs) == len(pairs):
+                        paired_timing['current'].extend(pairs)
+                        paired_timing['candidate'].extend(candidate_pairs)
+                        pair_coverage['timed_races'] += 1
+                        continue
+                pair_coverage['matched_time_held'] += 1
     report = dict(
         schema='GORICAL_OFFICIAL_REPLAY_V1', scope=OFFICIAL_REPLAY, day=day, archive_commit=store.head,
         model_version=model_version, saved_input_candidates=len(ids), attempted=min(count, len(ids)),
@@ -853,6 +921,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             interpretation='RETROSPECTIVE_MODEL_INPUT_SENSITIVITY',
             other_historical_phase_evidence_preserved=True,
             outcome_totals=_paired_outcome_totals(matched),
+        )
+    if compare_programmed_motion:
+        from .pace_calibration import _timing_totals
+
+        report['programmed_motion_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched),
+            model_version=PROGRAMMED_MOTION_VERSION,
+            feature_rule='OFFICIAL_PROGRAMMED_DISTANCE_ROLLING_RACE_V1',
+            source_holds=dict(motion_holds), outcome_totals=_paired_outcome_totals(matched),
+            timings={arm: _timing_totals(pairs) for arm, pairs in paired_timing.items()},
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)

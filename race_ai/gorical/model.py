@@ -19,6 +19,7 @@ import numpy as np
 
 
 MODEL_VERSION = 'gorical-motion-v3'
+PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 MIN_FINAL_PACE_SCALE = 0.94
 MAX_FINAL_PACE_SCALE = 1.06
 JST = ZoneInfo('Asia/Tokyo')
@@ -28,6 +29,8 @@ _PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
 _MAX_MOTION_BATCH = 4096
 _MAX_MOTION_STEPS = 32
 _MAX_MOTION_STEP_SECONDS = 20
+_ROLLING_PACE_MPS = 10.0
+_ROLLING_MAX_MPS = 40 / 3.6
 # The timing starts during the phase that reaches FINAL_BACK or a later one.
 MAX_HALF_LAP_SECONDS = (len(PHASES) - PHASES.index('FINAL_BACK')) * _MAX_MOTION_STEPS * _MAX_MOTION_STEP_SECONDS
 # The admitted official capture bounds each rider to 40 result rows and the
@@ -518,7 +521,25 @@ def _record_first_crossing(recorded, *, line, distance, advanced, step_fraction,
     recorded[crossed] = (elapsed + dt * crossing_fraction)[crossed]
 
 
-def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, final_pace_scale=1.0):
+def _programmed_checkpoints(schedule, context):
+    if (not isinstance(schedule, (list, tuple)) or len(schedule) != 2
+            or any(type(value) is not int for value in schedule)
+            or not 500 <= schedule[0] <= 6000 or not 3 <= schedule[1] <= 6):
+        raise ValueError('GORICAL_PROGRAMMED_DISTANCE_SCHEDULE_INVALID')
+    distance, laps = schedule
+    course, straight = context.get('lap_m'), context.get('straight_m')
+    if course not in (333.0, 333.3, 335.0, 400.0, 500.0) or straight is None or not 0 < straight < 0.5 * course:
+        raise ValueError('GORICAL_PROGRAMMED_DISTANCE_NOMINAL_GEOMETRY_REQUIRED')
+    # The source ring may be nominally rounded; keep the programmed finish exact.
+    homes = tuple(distance - remaining * course for remaining in range(laps - 1, 1, -1))
+    if not course - 1 <= homes[0] <= 1.25 * course:
+        raise ValueError('GORICAL_PROGRAMMED_DISTANCE_HOME_GEOMETRY_INVALID')
+    return homes, (distance - 1.5 * course, distance - course, distance - 0.5 * course,
+                   distance - min(straight, 0.3 * course), distance)
+
+
+def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, final_pace_scale=1.0,
+                  programmed_checkpoints=None, prefix_rng=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
     riders = {key: np.array([state[key] for state in states.values()])
               for key in ('baseline', 'form', 'context_affinity', 'uncertainty',
@@ -531,7 +552,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     ability_spread = riders['uncertainty'] * config.ability_uncertainty_scale
     base = riders['baseline'] + rng.normal(size=shape) * ability_spread
     form = config.form_weight * riders['form'] + 0.34 * riders['context_affinity']
-    speed = np.full(shape, 12.8)
+    speed = np.full(shape, _ROLLING_PACE_MPS if programmed_checkpoints is not None else 12.8)
     lane = np.zeros(shape, dtype=np.int8)
     # Fatigue and readiness are proxies from authenticated dated activity, with
     # an unresolved race-day component. They do not assert injuries or physiology.
@@ -582,6 +603,9 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     weather_cost = 1 + 0.014 * rain + 0.004 * max(temperature - 23, 0) + 0.0009 * max(humidity - 60, 0)
     targets = (0.50 * course, 1.00 * course, 1.50 * course,
                2.0 * course - straight, 2.0 * course)
+    homes = ()
+    if programmed_checkpoints is not None:
+        homes, targets = programmed_checkpoints
     if half_lap_seconds is not None:
         # Match the simulator's FINAL_BACK checkpoint exactly. It is
         # half a lap before the finish line.
@@ -598,7 +622,12 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     orders = [initial]
     phase_actions = [{action: 0 for action in _ACTIONS}]
     phase_motion = [np.stack((speed, distance, energy), axis=2).sum(axis=0)]
-    for stage, target in enumerate(targets):
+    checkpoints = [(None, target) for target in homes] + list(enumerate(targets))
+    for phase, target in checkpoints:
+        rolling = phase is None
+        stage = 0 if rolling else phase
+        step_rng = prefix_rng if rolling else rng
+        stage_pace = _ROLLING_PACE_MPS if rolling else pace[stage]
         accumulated = np.zeros(len(_ACTIONS), dtype=int)
         final = stage == len(targets) - 1
         checkpoint_reached = np.zeros((count, 1), dtype=bool)
@@ -621,7 +650,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             style_effect = (0.24 * front_style * (stage <= 2) + 0.27 * attack_style * (1 <= stage <= 3)
                             - 0.18 * follow_style * can_follow + 0.23 * late_style * final)
             willingness = (attack + style_effect + 0.14 * base + 0.75 * (energy - 0.52)
-                           + pressure[stage] - 0.31 * can_follow + rng.normal(0, 0.19, shape))
+                           + pressure[stage] - 0.31 * can_follow + step_rng.normal(0, 0.19, shape))
             close = (nearest < 7) & (front_gap > 1.5)
             action = np.zeros(shape, dtype=np.int8)
             action[(front_gap < 2) & (willingness > -0.02)] = 1
@@ -641,11 +670,13 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             headwind = wind_speed * np.cos(wind_offset - headings[stage])
             drag = (np.maximum(speed + headwind, 2) / 16) ** 2 * (1 - config.draft_strength * drafting)
             impulse = np.take(np.array((0.0, 0.42, 1.15, 0.15, 0.78, 1.54)), action)
-            desired_speed = (pace[stage] + 0.75 * base + 0.40 * form + impulse
+            desired_speed = (stage_pace + 0.75 * base + 0.40 * form + impulse
                              + 0.23 * speed_adjustment + 0.47 * drafting - 0.43 * (drag - 1) + sprint * (action == 5)
                              - 2.4 * np.maximum(0.37 - energy, 0) - 0.04 * rain)
             follow_speed = own_pace + (own_gap - 2.4) * chase / 5
             desired_speed = np.where(action == 3, np.maximum(desired_speed - 0.45, follow_speed), desired_speed)
+            if rolling:
+                desired_speed = np.minimum(desired_speed, _ROLLING_MAX_MPS)
             # Update motion simultaneously, using the front's distance to
             # define the clock of a track-side checkpoint.
             dt = np.clip((target - distance.max(axis=1, keepdims=True)) /
@@ -693,7 +724,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                 checkpoint_reached |= np.all(np.isfinite(finish_time), axis=1, keepdims=True)
                 fraction = active
             else:
-                accumulated += np.bincount(action[np.broadcast_to(active, shape)], minlength=len(_ACTIONS))
+                if not rolling:
+                    accumulated += np.bincount(action[np.broadcast_to(active, shape)], minlength=len(_ACTIONS))
                 fraction = crossing_fraction.min(axis=1, keepdims=True) * active
                 checkpoint_reached |= crossings.any(axis=1, keepdims=True)
             if half_lap_seconds is not None and stage >= 2:
@@ -708,11 +740,18 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             raise ValueError('GORICAL_MOTION_CHECKPOINT_UNREACHABLE_WITHIN_STEP_BUDGET')
         if not final and half_lap_seconds is not None:
             phase_start += elapsed
+        if rolling and target != homes[0]:
+            continue
         order = np.argsort(finish_time if final else -distance, axis=1)
-        orders.append(cars[order])
-        phase_actions.append(dict(zip(_ACTIONS, map(int, accumulated))))
         summary = finish_motion if final else np.stack((speed, distance, energy), axis=2)
-        phase_motion.append(summary.sum(axis=0))
+        if rolling:
+            # For the longer race, INITIAL reports the first completed home lap.
+            orders[0] = cars[order]
+            phase_motion[0] = summary.sum(axis=0)
+        else:
+            orders.append(cars[order])
+            phase_actions.append(dict(zip(_ACTIONS, map(int, accumulated))))
+            phase_motion.append(summary.sum(axis=0))
     if half_lap_seconds is not None:
         np.subtract(phase_start + finish_time, back_times, out=half_lap_seconds)
         if not np.isfinite(half_lap_seconds).all() or not (half_lap_seconds > 0).all():
@@ -840,13 +879,14 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
 
 
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
-            line_role_form: dict[int, float] | None = None, profile_finish_evidence=None):
+            line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None):
     """Simulate a card without market inputs.
 
     Private half-lap telemetry requires caller-verified geometry.
     Non-unit pace scaling is limited to one fixed paired research batch.
     Research role corrections require one known lineup.
     Profile finishes require caller-authenticated official evidence.
+    Programmed distance extends a rolling pack using caller-authenticated nominal geometry.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -862,6 +902,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if final_pace_scale != 1.0 and (config.tolerance is not None or config.trials > _MAX_MOTION_BATCH):
         raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     card, as_of = _card(race)
+    programmed_checkpoints = programmed_evidence = prefix_rng = None
+    if programmed_distance is not None:
+        if (config != SimulationConfig(trials=config.trials, max_trials=config.max_trials)
+                or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0
+                or line_role_form is not None or profile_finish_evidence is not None):
+            raise ValueError('GORICAL_PROGRAMMED_DISTANCE_REQUIRES_SINGLE_UNPERTURBED_BATCH')
+        programmed_checkpoints = _programmed_checkpoints(programmed_distance, card['context'])
+        programmed_evidence = dict(distance_m=programmed_distance[0], laps=programmed_distance[1])
     if profile_finish_evidence is not None and (
         config.form_estimator != 'decayed_average' or final_pace_scale != 1.0 or line_role_form is not None
     ):
@@ -879,6 +927,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         for car, delta in corrections.items():
             states[car]['form'] += delta
     rng = np.random.default_rng(seed)
+    if programmed_checkpoints is not None:
+        prefix_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
     budget = config.trials if config.tolerance is None else config.max_trials
     cars = list(card['cars'])
     # Bounded matrices retain each phase's final ranking cheaply, while
@@ -900,7 +950,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         half_lap_seconds = np.empty((count, len(cars))) if half_lap_batches is not None else None
         orders, action_counts, sums, trials = _motion_batch(
             card, states, config, rng, count, half_lap_seconds=half_lap_seconds,
-            final_pace_scale=final_pace_scale,
+            final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -953,9 +1003,13 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         serialized = {str(car): delta for car, delta in sorted(corrections.items())}
         input_evidence['line_role_form'] = serialized
         forecast_config['line_role_form'] = serialized
+    if programmed_evidence is not None:
+        input_evidence['programmed_distance'] = programmed_evidence
+        forecast_config['programmed_distance'] = programmed_evidence
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
-        'model_version': MODEL_VERSION, 'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
+        'model_version': PROGRAMMED_MOTION_VERSION if programmed_evidence is not None else MODEL_VERSION,
+        'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
         'inputs_as_of': card['inputs_as_of'], 'config': forecast_config,
         'input_sha256': _sha(input_evidence),

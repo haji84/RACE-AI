@@ -47,6 +47,8 @@ def _parser():
                           help='Measure the replay sensitivity to authenticated published line groups.')
     official.add_argument('--compare-historical-back-tactics', action='store_true',
                           help='Measure the replay sensitivity to prior official final-back leader observations.')
+    official.add_argument('--compare-programmed-motion', action='store_true',
+                          help='Compare full programmed distance using a fixed official replay batch.')
     official.add_argument('--compare-ordered-mc-calibration', action='store_true',
                           help='Compare ordered half-count calibration using the same fixed replay trials.')
     official.add_argument('--compare-historical-geometry', action='store_true',
@@ -147,7 +149,8 @@ def main(argv=None):
                 compare_historical_geometry=args.compare_historical_geometry,
                 compare_ordered_mc_calibration=args.compare_ordered_mc_calibration,
                 compare_line_formation_sensitivity=args.compare_line_formation_sensitivity,
-                compare_historical_back_tactics=args.compare_historical_back_tactics)
+                compare_historical_back_tactics=args.compare_historical_back_tactics,
+                compare_programmed_motion=args.compare_programmed_motion)
         else:
             from race_ai.gorical.replay import run_replay
 

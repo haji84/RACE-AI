@@ -241,6 +241,22 @@ class GoricalFreezeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RESEARCH_PACE_NOT_ADMITTED_FOR_P1'):
             freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
 
+    def test_programmed_motion_cannot_be_read_as_primary_p1(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        for field in ('config', 'model_version'):
+            with self.subTest(field=field):
+                payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+                if field == 'config':
+                    payload['forecast']['config']['programmed_distance'] = {'distance_m': 2025, 'laps': 5}
+                else:
+                    payload['forecast']['model_version'] = 'gorical-programmed-motion-v1'
+                payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+                raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+                with self.assertRaisesRegex(ValueError, 'RESEARCH_PROGRAMMED_MOTION_NOT_ADMITTED_FOR_P1'):
+                    freeze.validate_shadow_cipher(raw, private_pem=self.private,
+                                                  expected_cipher_sha256=sha256(raw).hexdigest())
+
     def test_pace_trial_compute_timeout_preserves_the_primary_p1(self):
         registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
         with patch.object(freeze, 'make_pace_trial_with_budget', side_effect=TimeoutError):
