@@ -26,6 +26,9 @@ on:
       - 'race_ai/keirin_public_live_odds.py'
       - 'race_ai/keirin_public_forecast_odds.py'
       - 'scripts/keirin_publish_racecard_forecasts.py'
+      - 'race_ai/keirin_public_forecast_updates.py'
+      - 'race_ai/keirin_public_forecasts.py'
+      - 'race_ai/keirin_result_unread_racecard.py'
       - 'scripts/keirin_publish_shortlist_confidence.py'
       - 'race_ai/keirin_public_confidence.py'
       - 'race_ai/keirin_public_meeting_roster.py'
@@ -35,6 +38,8 @@ on:
       - 'tests/test_keirin_publish_daily_racecards.py'
       - 'tests/test_keirin_public_live_odds.py'
       - 'tests/test_keirin_racecard_forecasts.py'
+      - 'tests/test_keirin_public_forecast_updates.py'
+      - 'tests/test_keirin_result_unread_racecard.py'
       - 'tests/test_keirin_public_confidence.py'
       - 'tests/test_keirin_public_meeting_roster.py'
       - 'tests/test_keirin_publish_meeting_rosters.py'
@@ -67,7 +72,8 @@ jobs:
             tests.test_keirin_public_site_results tests.test_keirin_capture_public_two_sources \
             tests.test_keirin_public_meeting_roster tests.test_keirin_publish_meeting_rosters \
             tests.test_keirin_publish_daily_racecards tests.test_keirin_public_confidence \
-            tests.test_keirin_racecard_forecasts tests.test_keirin_public_live_odds
+            tests.test_keirin_racecard_forecasts tests.test_keirin_public_live_odds \
+            tests.test_keirin_public_forecast_updates tests.test_keirin_result_unread_racecard
           bash -n scripts/keirin_publish_public_site_results.sh
 
   publish-public-site-results:

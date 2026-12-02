@@ -109,6 +109,11 @@ def public_targets(store, head, day, roster):
         if target.starters and target.cutoff:
             cars = set(map(str, target.starters))
             target.wanted['3t'].update(ticket for ticket in legacy_tickets.get(rid, ()) if set(ticket.split('-')) <= cars)
+    for row in rows_by_lane['updates']:
+        target = targets.get(row['race_id'])
+        if target is not None and target.starters:
+            for case in (row['b'] or {}).get('hypotheses', []):
+                target.wanted['2t'].update(_keys(case.get('exacta', []), set(target.starters)))
     for row in rows_by_lane[racecards.LANE]:
         target = targets.get(row['race_id'])
         if target is not None and target.starters:

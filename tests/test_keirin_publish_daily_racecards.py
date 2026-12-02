@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ def url(i):
 
 def registry(*race_ids):
     return dict(day=DAY, published_at='2026-12-01T09:00:00+09:00', races=[
-        {'race_id': rid, 'cutoff_at': '2026-12-01T13:00:00+09:00'} for rid in race_ids])
+        {'race_id': rid, 'cutoff_at': '2026-12-01T13:00:00+09:00', 'status': 'pending'} for rid in race_ids])
 
 
 def row(rid, *, line=True):
@@ -87,7 +87,7 @@ class DailyRacecardTest(unittest.TestCase):
         self.store = Mock()
         self.public_results = Mock()
         self.public_results.read_public.return_value = None
-        self.producer = SimpleNamespace(prepare=Mock(), checked=lambda value: value)
+        self.producer = SimpleNamespace(prepare=Mock(), prepare_contests=Mock(), checked=lambda value: value)
 
     def capture(self, registry_packet, *, previous=None, fetch=None):
         raw = json.dumps(registry_packet).encode()
@@ -152,6 +152,45 @@ class DailyRacecardTest(unittest.TestCase):
         fetch.assert_not_called()
         self.public_results.head.assert_not_called()
 
+    def test_future_contested_b_is_collected_even_when_all_racecards_are_already_saved(self):
+        packet = registry(RACE1, RACE2)
+        cutoff = packet['races'][1]['cutoff_at']
+        incomplete = dict(row(RACE2, line=False), cutoff_at=cutoff, starter_cars=[1,2,3,4,5])
+        previous = {'day': DAY, 'races': [row(RACE1), incomplete]}
+        state = {'forecasts': packet, 'research': None, 'references': None, 'updates': None}
+        cases = [dict(race_id=RACE2)]
+        self.producer.prepare_contests.return_value = (cases, {}, [])
+        self.store.read_previous.return_value = None
+        fetch = Mock(return_value=b'future card')
+        with (patch('race_ai.keirin_public_forecast_updates.day_state', return_value=('public-head', state)),
+              patch('race_ai.keirin_public_forecast_updates.publish', return_value={
+                  'state':'PUBLIC_FORECAST_UPDATES_WRITTEN','changed_races':1,'commit':'case-sha',
+                  'read_back_before_cutoff':True}) as publish,
+              patch.object(daily.results, 'discover_missing_links', return_value={RACE2: url(2)}) as discover,
+              patch.object(daily.public, '_commit_projection', return_value=('receipt-sha', b'receipt')) as receipt,
+              patch.object(daily.public, '_push_projection'),
+              patch.object(daily.public, '_append_candidates') as append):
+            result = self.capture(packet, previous=previous, fetch=fetch)
+        self.assertEqual(result['published_races'], 2)
+        self.assertEqual(result['contested_b_saved'], 1)
+        self.assertEqual(publish.call_args.args[1]['races'], cases)
+        self.assertEqual(discover.call_args.args[1], {RACE2})
+        fetch.assert_called_once_with(url(2))
+        self.assertEqual(receipt.call_args.args[2], f'measurements/contest-capture-{DAY}.json')
+        self.assertEqual(receipt.call_args.args[3]['races'][0]['attempts'], 1)
+        self.producer.prepare.assert_not_called()
+        append.assert_not_called()
+
+    def test_scheduled_rechecks_obey_persisted_interval_and_attempt_limit(self):
+        target = {RACE2: row(RACE2, line=False)}
+        def received(attempts, minutes):
+            return json.dumps(dict(schema=daily.CONTEST_CAPTURE_SCHEMA, day=DAY, races=[
+                dict(race_id=RACE2, attempts=attempts, attempted_at=(NOW-timedelta(minutes=minutes)).isoformat())
+            ])).encode()
+        for attempts, minutes, expected in [(1, 14, {}), (1, 15, target), (2, 30, {})]:
+            self.store.read_previous.return_value = received(attempts, minutes)
+            self.assertEqual(daily._contest_rechecks(self.store, 'head', DAY, target, NOW, reserve=False), expected)
+
     def test_paused_source_does_not_discover_or_request_entries(self):
         self.public_results.read_public.return_value = b'{"status":403,"retry_at":null}'
         fetch = Mock()
@@ -185,8 +224,9 @@ class DailyRacecardTest(unittest.TestCase):
         roster_raw = json.dumps(roster).encode()
         self.public_results.read_public.side_effect = [None, roster_raw]
 
-        def prepare(_repo, _registry, verified, root, _weights, *, now):
+        def prepare(_repo, _registry, verified, root, _weights, *, race_ids, now):
             self.assertEqual(verified, roster_raw)
+            self.assertEqual(race_ids, {RACE2})
             observed = json.loads((root / 'cards-observed.json').read_bytes())
             self.assertEqual([entry['race_id'] for entry in observed], [RACE2])
             receipt = observed[0]['kdreams_receipt']

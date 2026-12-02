@@ -65,7 +65,7 @@ def verify_publication(gh, payload, now):
 
 
 def dispatch(gh, store, payload, *, checkout, clock):
-    from scripts.keirin_publish_daily_racecards import ResultsGit, forecasts_for, previous_rows, source_state
+    from scripts.keirin_publish_daily_racecards import ResultsGit, forecasts_for, pending_contests, previous_rows, source_state
     from scripts.keirin_publish_racecard_forecasts import checked
 
     now = clock()
@@ -75,7 +75,7 @@ def dispatch(gh, store, payload, *, checkout, clock):
         return dict(day=day, state='WAIT_PUBLIC_RACECARD_REGISTRY')
     registered = {row['race_id']: row for row in registry['races']}
     _, seen = previous_rows(prior, day, registered, checked)
-    if registered.keys() == seen.keys():
+    if registered.keys() == seen.keys() and not pending_contests(store, day, registered, seen, now):
         return dict(day=day, state='PUBLIC_RACECARDS_CURRENT', registered=len(registered))
 
     request = request_key(day, registered)

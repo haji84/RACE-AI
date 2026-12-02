@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_note_feed as feed
+from race_ai import keirin_public_forecast_updates as updates
 from race_ai import keirin_public_forecasts as public
 from race_ai import keirin_secondary_result_consensus as consensus
 from scripts import keirin_capture_public_two_sources as capture
@@ -22,6 +23,9 @@ from scripts import keirin_public_site_results as results
 ARMS = ('a', 'b', 'dt-r1', 'gorione')
 LANE = 'racecard-forecasts'
 PAUSE_PATH = 'results/provider-pause.json'
+CONTEST_CAPTURE_SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_CONTEST_CAPTURE_V1'
+CONTEST_CAPTURE_LIMIT = 2
+CONTEST_CAPTURE_INTERVAL = timedelta(minutes=15)
 OWNER_SECRET = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
 REPO = 'haji84/RACE-AI'
 WORKFLOW = '.github/workflows/keirin-public-site-results.yml'
@@ -87,6 +91,51 @@ def previous_rows(raw, day, registry, check):
     public.need(packet is None or (packet['day'] == day and rows.keys() <= registry.keys()),
                 'DAILY_RACECARD_PRIOR_REGISTRY')
     return packet, rows
+
+
+def _contest_rechecks(store, head, day, targets, now, *, reserve):
+    if not targets:
+        return {}
+    path = f'measurements/contest-capture-{day}.json'
+    raw = store.read_previous(head, path)
+    history = {}
+    if raw is not None:
+        packet = public._json(raw)
+        public.need(set(packet) == {'schema', 'day', 'races'} and packet['schema'] == CONTEST_CAPTURE_SCHEMA and
+                    packet['day'] == day and type(packet['races']) is list and
+                    len(packet['races']) <= public.official.MAX_RACES, 'CONTEST_CAPTURE_STATE')
+        for record in packet['races']:
+            public.need(set(record) == {'race_id', 'attempts', 'attempted_at'} and
+                        type(record['attempts']) is int and 1 <= record['attempts'] <= CONTEST_CAPTURE_LIMIT and
+                        public.when(record['attempted_at']) <= now and record['race_id'] not in history,
+                        'CONTEST_CAPTURE_RECEIPT')
+            history[record['race_id']] = record
+        public.official._ids(list(history), day)
+    due = {}
+    for rid, row in targets.items():
+        record = history.get(rid)
+        if record and (record['attempts'] >= CONTEST_CAPTURE_LIMIT or
+                       now - public.when(record['attempted_at']) < CONTEST_CAPTURE_INTERVAL):
+            continue
+        due[rid] = row
+        if reserve:
+            history[rid] = dict(race_id=rid, attempts=1 + record['attempts'] if record else 1, attempted_at=now.isoformat())
+    if reserve and due:
+        packet = dict(schema=CONTEST_CAPTURE_SCHEMA, day=day, races=[history[rid] for rid in sorted(history)])
+        commit, raw = public._commit_projection(store, head, path, packet)
+        public._push_projection(store, head, path, commit, raw)
+    return due
+
+
+def pending_contests(store, day, registered, seen, now, *, reserve=False):
+    possible = [row for rid, row in seen.items() if registered[rid]['status'] == 'pending' and
+                not any(row['models']['b'].values()) and
+                public.when(row['cutoff_at']) - now >= updates.CONTEST_WRITE_MARGIN]
+    if not possible:
+        return {}
+    head, state = updates.day_state(store, day)
+    return _contest_rechecks(store, head, day, updates.racecard_contest_targets(state, possible, now), now,
+                            reserve=reserve)
 
 
 def source_state(store, root, now, day):
@@ -158,13 +207,20 @@ def capture_and_publish(repo, day, registry_raw, registry, current_raw, root, fo
     public.need(public.when(registry['published_at']) <= now(), 'DAILY_RACECARD_REGISTRY_CLOCK')
     registered = {row['race_id']: row for row in registry['races']}
     prior, seen = previous_rows(current_raw, day, registered, producer.checked)
-    remaining = {rid: row['cutoff_at'] for rid, row in registered.items() if rid not in seen}
+    missing = registered.keys() - seen.keys()
+    contests = pending_contests(forecast, day, registered, seen, now())
+    remaining = {rid: registered[rid]['cutoff_at'] for rid in missing}
     summary = dict(day=day, registered=len(registered), captured=0, **counts(prior))
-    if not remaining:
+    if not remaining and not contests:
         return dict(summary, state='CURRENT')
     head, paused, roster_raw = source_state(result_store, root, now(), day)
     if paused:
         return dict(summary, state='PROVIDER_PAUSED')
+    if contests:
+        contests = pending_contests(forecast, day, registered, contests, now(), reserve=True)
+        remaining.update({rid: row['cutoff_at'] for rid, row in contests.items()})
+        if not remaining:
+            return dict(summary, state='CURRENT')
 
     known, verified_roster = {}, None
     if roster_raw is not None:
@@ -188,21 +244,30 @@ def capture_and_publish(repo, day, registry_raw, registry, current_raw, root, fo
     if not captured:
         return dict(summary, state=summary.get('capture_stop', 'ENTRY_CARDS_UNAVAILABLE'))
 
-    try:
-        body, report = producer.prepare(repo, registry_raw, verified_roster, root, weight_path, now=now)
-    except ValueError as error:
-        if str(error) != 'KEIRIN_PUBLIC_RACECARD_FORECAST_COUNT':
-            raise
-        return dict(summary, state='CANDIDATES_HELD')
-    if not body['races']:
-        return dict(summary, state='CANDIDATES_HELD', held=captured)
-    receipt = public._append_candidates(repo, body, LANE, producer.checked, 'PUBLIC_RACECARD_FORECASTS', forecast)
-    commit = receipt['commit']
-    raw = forecast.read_previous(commit, f'{LANE}/{day}.json')
-    final, stored = previous_rows(raw, day, registered, producer.checked)
-    public.need(final is not None and all(stored.get(rid) == row for rid, row in seen.items()),
-                'DAILY_RACECARD_HISTORY_READBACK')
-    return summary | counts(final) | dict(state=receipt['state'], commit=commit, held=captured - report['projected'])
+    if missing:
+        body, report = producer.prepare(repo, registry_raw, verified_roster, root, weight_path, race_ids=missing, now=now)
+        if body['races']:
+            receipt = public._append_candidates(repo, body, LANE, producer.checked, 'PUBLIC_RACECARD_FORECASTS', forecast)
+            commit = receipt['commit']
+            raw = forecast.read_previous(commit, f'{LANE}/{day}.json')
+            final, stored = previous_rows(raw, day, registered, producer.checked)
+            public.need(final is not None and all(stored.get(rid) == row for rid, row in seen.items()),
+                        'DAILY_RACECARD_HISTORY_READBACK')
+            summary.update(counts(final), state=receipt['state'], commit=commit, held=captured - report['projected'])
+            contests.update(pending_contests(forecast, day, registered,
+                                             {rid: row for rid, row in stored.items() if rid not in seen}, now()))
+    if contests:
+        proposals, holds, evidence = producer.prepare_contests(root, contests, now=now)
+        summary.update(contested_b_saved=0, contest_holds=holds)
+        if proposals:
+            body = dict(schema=updates.SCHEMA, day=day, published_at=now().isoformat(), races=proposals)
+            receipt = updates.publish(repo, body, store=forecast, racecard_check=producer.checked, clock=now)
+            timely = receipt.get('read_back_before_cutoff') is not False
+            summary.update(contest_publication=receipt, contested_b_saved=receipt['changed_races'] if timely else 0,
+                           contest_evidence=evidence)
+            summary.setdefault('state', receipt['state'] if timely else 'CONTEST_READBACK_AFTER_CUTOFF')
+    summary.setdefault('state', 'CANDIDATES_HELD')
+    return summary
 
 
 def restore_weights(repo, root, private):
@@ -253,7 +318,8 @@ def main():
         if args.probe:
             registered = {row['race_id']: row for row in registry['races']} if registry is not None else {}
             prior, seen = previous_rows(prior_raw, day, registered, producer.checked)
-            completed = bool(registered) and registered.keys() == seen.keys()
+            completed = (bool(registered) and registered.keys() == seen.keys() and
+                         not pending_contests(forecast, day, registered, seen, now))
             with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
                 print(f'day={day}', f'registry_ready={str(registry is not None).lower()}',
                       f'capture_required={str(registry is not None and not completed).lower()}', sep='\n', file=stream)

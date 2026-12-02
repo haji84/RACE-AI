@@ -95,7 +95,7 @@ def _project(row, registry, roster, *, root, replay, candidate, now):
                 starter_cars=cars, models=trained)
 
 
-def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, now=None):
+def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, race_ids=None, now=None):
     from research.chatgpt_dt_r1.public_card_replay import PublicCardReplay
 
     now = now or (lambda:datetime.now(timezone.utc))
@@ -119,6 +119,8 @@ def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, now=No
     rows, holds = [], Counter()
     for card in sorted(cards, key=lambda row:row['race_id']):
         rid = card['race_id']
+        if race_ids is not None and rid not in race_ids:
+            continue
         try:
             rows.append(_project(card, registered[rid], rosters.get(rid), root=root, replay=replay,
                                  candidate=candidate, now=now()))
@@ -138,6 +140,44 @@ def prepare(repo, registry_raw, roster_raw, capture_root, weight_path, *, now=No
     return body, dict(registered=len(registered), projected=len(rows), holds=dict(holds), closing_replays=sum(
         clock(row['generated_at']) >= clock(row['cutoff_at']) for row in rows), arm_counts={
             arm:sum(bool(row['models'][arm]['trifecta']) for row in rows) for arm in ARMS})
+
+
+def prepare_contests(capture_root, targets, *, now):
+    """Use fresh, result-unread entry receipts to fill saved B gaps by condition."""
+    from race_ai.keirin_public_forecast_updates import CONTEST_WRITE_MARGIN
+
+    root = private_dir(capture_root)
+    observed = public._json(_read(root/'cards-observed.json', public.MAX_BYTES))
+    proposals, holds, evidence = [], Counter(), []
+    for entry in observed:
+        rid, receipt = entry['race_id'], entry['kdreams_receipt']
+        target = targets.get(rid)
+        if target is None:
+            continue
+        cutoff = clock(target['cutoff_at'])
+        try:
+            public.need(cutoff - now() >= CONTEST_WRITE_MARGIN, 'RACECARD_CONTEST_CUTOFF')
+            raw, url = _source(root, receipt, generated_at=now())
+            facts = racecard.kdreams_starter_facts(race_id=rid, raw=raw, url=url)
+            public.need(clock(facts['published_cutoff_at']) == cutoff, 'RACECARD_CONTEST_FROZEN_CUTOFF')
+            public.need([rider['car'] for rider in facts['riders']] == target['starter_cars'],
+                        'RACECARD_CONTEST_FROZEN_ROSTER')
+            public.need(racecard.LINE_CONTEST in facts['line_warnings'], 'RACECARD_CONTEST_NOT_PUBLISHED')
+            cases = racecard.contested_hypotheses_from_card(race_id=rid, kdreams_raw=raw, kdreams_url=url)
+            generated = now()
+            public.need(cutoff - generated >= CONTEST_WRITE_MARGIN, 'RACECARD_CONTEST_CUTOFF')
+            hypotheses = [dict(cars=case['cars'], tickets=case['tickets']['3t'][:offers.STANDARD_CAP],
+                               exacta=case['tickets']['2t'][:2]) for case in cases]
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            reason = str(error)
+            holds[reason if reason.isascii() and reason.replace('_','').isalnum() else type(error).__name__] += 1
+            continue
+        proposals.append(dict(race_id=rid, cutoff_at=target['cutoff_at'], starter_cars=target['starter_cars'],
+                              a=None, b=dict(kind='contested_lineup', registered_at=generated.isoformat(),
+                                             hypotheses=hypotheses)))
+        evidence.append(dict(race_id=rid, cutoff_at=target['cutoff_at'], source_sha256=receipt['bytes_sha256'],
+                             observed_at=receipt['captured_at'], cases=len(hypotheses)))
+    return proposals, dict(holds), evidence
 
 
 def main():
