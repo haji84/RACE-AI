@@ -228,6 +228,18 @@ jobs:
         run: |
           set -euo pipefail
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Reconcile recent authenticated pace results
+        if: >-
+          github.event_name == 'repository_dispatch' ||
+          (github.event_name == 'workflow_run' && github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_retain_pace --repo "$GITHUB_WORKSPACE" \
+            --reconcile-recent | tee -a "$GITHUB_STEP_SUMMARY"
 
   pages-refresh:
     needs: official-score

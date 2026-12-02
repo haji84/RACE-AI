@@ -156,6 +156,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('pages_refresh', job)
         self.assertNotIn('upload-artifact', job)
 
+    def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
+        score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
+        scoring, recovery = score.split('- name: Reconcile recent authenticated pace results', 1)
+        self.assertIn('- name: Score exact GORICAL originals', scoring)
+        self.assertIn('continue-on-error: true', recovery)
+        self.assertIn('timeout-minutes: 2', recovery)
+        self.assertIn('python -m scripts.keirin_gorical_retain_pace', recovery)
+        self.assertIn('--reconcile-recent', recovery)
+        self.assertIn("github.event_name == 'repository_dispatch'", recovery)
+        self.assertIn("github.event_name == 'workflow_run'", recovery)
+        self.assertIn(f"github.event.workflow_run.path != '{PACE_PATH}'", recovery)
+        self.assertNotIn('workflow_dispatch', recovery)
+        self.assertNotIn('secrets.', recovery)
+
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
         text = WORKFLOW.read_text()
         self.assertIn('retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}', text)
