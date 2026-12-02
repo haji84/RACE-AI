@@ -46,6 +46,21 @@ def verdict():
     return pace.combine_reports(fit, [])
 
 
+def qualified_verdict():
+    report = verdict()
+    market = dict(log_loss=4.0, brier=.9, ece_10_equal_width=.1, races=100, hit1=12)
+    scores = dict(trifecta=dict(market, hit4=30), exacta=dict(market, hit2=20),
+                  winner=dict(market, hit4=30), back_leader=dict(market, log_loss=1.0, hit4=30))
+    arm = dict(timing=dict(starts=700, mae_seconds=.25, rmse_seconds=.3,
+                           bias_seconds=-.01, interval_80_coverage=.8), scores=scores)
+    return pace._seal(dict(report, state='FUTURE_VALIDATION_REQUIRED', missing_days=[],
+                           paired_jst_days=4, paired_races=100, paired_rider_starts=700,
+                           candidate_minus_current_mae_ci95_seconds=[-.5, -.1],
+                           arms=dict(current=arm, candidate=arm),
+                           by_day=[dict(day=day, paired_races=25, evidence_sha256='1' * 64)
+                                   for day in PLAN['evaluation_days']]))
+
+
 def event():
     upstream = dict(id=int(RUN), run_attempt=int(ATTEMPT), path=PATH, status='completed',
                     head_branch='main', head_sha=HEAD, repository=REPO, head_repository=REPO,
@@ -134,22 +149,13 @@ class PaceArchiveTests(TestCase):
             self.read()
 
     def test_preserves_qualified_status_and_distinguishes_regression(self):
-        qualified = verdict()
-        market = dict(log_loss=4.0, brier=.9, ece_10_equal_width=.1, races=100, hit1=12)
-        scores = dict(trifecta=dict(market, hit4=30), exacta=dict(market, hit2=20),
-                      winner=dict(market, hit4=30), back_leader=dict(market, log_loss=1.0, hit4=30))
-        arm = dict(timing=dict(starts=700, mae_seconds=.25, rmse_seconds=.3,
-                               bias_seconds=-.01, interval_80_coverage=.8), scores=scores)
-        qualified.update(state='FUTURE_VALIDATION_REQUIRED', missing_days=[], paired_jst_days=4, paired_races=100,
-                         paired_rider_starts=700, candidate_minus_current_mae_ci95_seconds=[-.5, -.1],
-                         arms=dict(current=arm, candidate=arm),
-                         by_day=[dict(day=day, paired_races=25, evidence_sha256='1' * 64)
-                                 for day in PLAN['evaluation_days']])
-        self.add('verdict', pace._seal(qualified))
+        qualified = qualified_verdict()
+        self.add('verdict', qualified)
         retained = self.read()['report']
         self.assertEqual(retained['state'], 'FUTURE_VALIDATION_REQUIRED')
-        self.assertEqual(retained['arms']['candidate']['scores']['trifecta'], scores['trifecta'])
-        self.assertEqual(retained['arms']['current']['timing'], arm['timing'])
+        self.assertEqual(retained['arms']['candidate']['scores']['trifecta'],
+                         qualified['arms']['candidate']['scores']['trifecta'])
+        self.assertEqual(retained['arms']['current']['timing'], qualified['arms']['current']['timing'])
         self.artifacts.clear()
         self.jobs.clear()
         qualified.update(state='RETROSPECTIVE_REJECTED', candidate_minus_current_mae_ci95_seconds=[-.5, .1],
@@ -200,6 +206,96 @@ class PaceArchiveTests(TestCase):
                 pace_archive.append_pace_evidence('.', inj)
         self.assertEqual(write.call_count, 1)
         self.assertEqual(json.loads(next(iter(storage.values()))), retained)
+
+    def test_qualifying_verdict_atomically_registers_one_fixed_future_window(self):
+        self.add('verdict', qualified_verdict())
+        retained = self.read()
+        storage = {}
+        archive = pace_archive.archive
+        registration_path = 'state/keirin/gorical/v1/pace-future/2026-12-03.json'
+
+        def push(repo, head, files, message):
+            storage.update(files)
+            return 0, 'e' * 40
+
+        def git(repo, *args, **kwargs):
+            if 'ls-tree' in args:
+                return 0, '\n'.join(path for path in storage if '/pace-future/' in path)
+            return 0, ''
+
+        with (patch.object(archive, '_remote', return_value=Path('.')),
+              patch.object(pace_archive.official, 'fetch_partial_head', return_value='f' * 40),
+              patch.object(archive, '_cmd', side_effect=git),
+              patch.object(archive, 'read_blob_bytes', side_effect=lambda repo, head, path, **kw: storage.get(path)),
+              patch.object(archive, '_push_archive_files', side_effect=push) as write):
+            saved = pace_archive.append_pace_evidence('.', retained, now=lambda: NOW)
+            self.assertTrue(saved['written'])
+            self.assertEqual(set(write.call_args.args[2]), {registration_path, pace_archive._archive_record(retained)[2]})
+            registration = json.loads(storage[registration_path])
+            self.assertEqual(saved['future_registration_sha256'], registration['evidence_sha256'])
+            self.assertEqual(registration['retained_evidence_sha256'], retained['evidence_sha256'])
+            self.assertEqual(registration['qualification_report_sha256'], retained['report']['report_evidence_sha256'])
+            self.assertEqual(registration['qualification_code_sha'], HEAD)
+            self.assertEqual(registration['official_index_commit'], PIN)
+            self.assertEqual(registration['final_pace_scale'], retained['report']['final_pace_scale'])
+            self.assertEqual(registration['first_day'], '2026-12-03')
+            self.assertEqual(registration['last_day'], '2026-12-09')
+            self.assertEqual(registration['minimum_paired_jst_days'], 4)
+            self.assertEqual(registration['minimum_paired_races'], 100)
+            self.assertIs(registration['operational_model_changed'], False)
+
+            later = datetime.fromisoformat('2026-12-03T12:00:00+09:00')
+            retry = pace_archive.append_pace_evidence('.', retained, now=lambda: later)
+            self.assertFalse(retry['written'])
+            self.assertEqual(write.call_count, 1)
+            self.artifacts.clear()
+            self.jobs.clear()
+            self.add('verdict', pace._seal(dict(qualified_verdict(),
+                                               candidate_minus_current_mae_ci95_seconds=[-.4, -.1])))
+            overlapping = pace_archive.append_pace_evidence('.', self.read(), now=lambda: later)
+            self.assertTrue(overlapping['written'])
+            self.assertEqual(overlapping['future_registration_state'], 'HELD_OVERLAPPING_FUTURE_WINDOW')
+            self.assertNotIn('2026-12-04.json', '\n'.join(storage))
+            self.assertEqual(len(write.call_args.args[2]), 1)
+
+    def test_future_registration_rechecks_qualification_before_any_write(self):
+        self.add('verdict', qualified_verdict())
+        retained = self.read()
+        damaged = pace._seal(dict(retained, report=dict(retained['report'],
+                                                      candidate_minus_current_mae_ci95_seconds=[-.3, .1])))
+        invalid_clock = datetime.fromisoformat('2026-12-02T01:55:00+09:00')
+        with patch.object(pace_archive.archive, '_remote') as remote:
+            with self.assertRaises(ValueError):
+                pace_archive.append_pace_evidence('.', damaged, now=lambda: NOW)
+            with self.assertRaises(ValueError):
+                pace_archive.append_pace_evidence('.', retained, now=lambda: invalid_clock)
+            remote.assert_not_called()
+
+    def test_future_window_moves_past_midnight_across_archive_conflict(self):
+        self.add('verdict', qualified_verdict())
+        retained = self.read()
+        archive = pace_archive.archive
+        storage, windows = {}, []
+        times = iter(map(datetime.fromisoformat, ('2026-12-02T23:45:00+09:00',
+                    '2026-12-02T23:48:00+09:00', '2026-12-02T23:58:00+09:00')))
+
+        def push(repo, head, files, message):
+            [candidate] = [path for path in files if '/pace-future/' in path]
+            windows.append(candidate.rsplit('/', 1)[-1])
+            if len(windows) == 1:
+                return 1, 'e' * 40
+            storage.update(files)
+            return 0, 'a' * 40
+
+        with (patch.object(archive, '_remote', return_value=Path('.')),
+              patch.object(pace_archive.official, 'fetch_partial_head', return_value='f' * 40),
+              patch.object(archive, '_cmd', return_value=(0, '')),
+              patch.object(archive, 'read_blob_bytes', side_effect=lambda repo, head, path, **kw: storage.get(path)),
+              patch.object(archive, '_push_archive_files', side_effect=push)):
+            saved = pace_archive.append_pace_evidence('.', retained, now=lambda: next(times))
+        self.assertEqual(windows, ['2026-12-03.json', '2026-12-04.json'])
+        self.assertEqual(saved['future_first_day'], '2026-12-04')
+        self.assertEqual(saved['future_last_day'], '2026-12-10')
 
     def test_runtime_matches_full_upstream_event_before_api_access(self):
         with TemporaryDirectory() as folder:
