@@ -22,6 +22,10 @@ on:
         description: 'Maximum official originals to replay for the selected day'
         type: number
         default: 12
+      retained_pace_study_first:
+        description: 'First JST day of the retained pace study for a later official research replay'
+        required: false
+        type: string
       screen_archive:
         description: 'Evaluate the fixed secondary-archive candidate screen'
         required: false
@@ -104,7 +108,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}
   cancel-in-progress: true
 
 env:
@@ -307,6 +311,7 @@ jobs:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           OFFICIAL_REPLAY_COUNT: ${{ inputs.official_replay_count }}
+          RETAINED_PACE_STUDY_FIRST: ${{ inputs.retained_pace_study_first }}
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
           VERIFY_LINE_EVIDENCE: ${{ inputs.verify_line_evidence }}
@@ -336,7 +341,7 @@ jobs:
                [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ] ||
                [ "$COMPARE_HISTORICAL_GEOMETRY" = true ] || [ "$COMPARE_ORDERED_MC_CALIBRATION" = true ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = true ] || [ "$COMPARE_HISTORICAL_BACK_TACTICS" = true ] ||
-               [ "$COMPARE_PROGRAMMED_MOTION" = true ]; then
+               [ "$COMPARE_PROGRAMMED_MOTION" = true ] || [ -n "$RETAINED_PACE_STUDY_FIRST" ]; then
               exit 2
             fi
             command=weather-audit
@@ -346,6 +351,10 @@ jobs:
           else
             command=official-replay
             args+=(--count "$OFFICIAL_REPLAY_COUNT")
+            if [ -n "$RETAINED_PACE_STUDY_FIRST" ]; then
+              [[ "$RETAINED_PACE_STUDY_FIRST" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+              args+=(--retained-pace-study-first "$RETAINED_PACE_STUDY_FIRST")
+            fi
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ]; then
               args+=(--compare-cutoff-time-band)
             fi
@@ -393,6 +402,8 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_DISTANCE_AUDIT ', 'GORICAL official race distance audit'
           elif report['schema'] == 'GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1':
               prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
+          elif 'research_pace_selection' in report:
+              prefix, title = 'GORICAL_RETAINED_PACE_REPLAY ', 'GORICAL retained pace research selection replay'
           else:
               prefix, title = 'GORICAL_OFFICIAL_REPLAY ', 'GORICAL official retrospective results'
           print(prefix + json.dumps(report, sort_keys=True))

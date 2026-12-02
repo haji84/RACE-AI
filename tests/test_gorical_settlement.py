@@ -64,7 +64,7 @@ class GoricalSettlementTests(unittest.TestCase):
         }
 
     def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None,
-              error_hypotheses=None):
+              error_hypotheses=None, preservation_evidence=None):
         if records is None:
             records = [(self.row, self.raw, self.proof)]
         if result is None:
@@ -76,7 +76,7 @@ class GoricalSettlementTests(unittest.TestCase):
         return settlement.score_verified(fixture.DAY, records, lambda race_id: (original, result, revisions),
                                          private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10),
                                          official_baseline_lookup=baseline_lookup,
-                                         error_hypotheses=error_hypotheses)
+                                         error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence)
 
     def matching_baseline(self):
         captured = (fixture.START - timedelta(minutes=2)).isoformat()
@@ -150,6 +150,30 @@ class GoricalSettlementTests(unittest.TestCase):
         held, missing = {}, dict(result, result_admission_status='HELD')
         self.assertEqual(self.score(result=missing, error_hypotheses=held), self.score(result=missing))
         self.assertEqual(held['scored_trifectas'], 0)
+
+    def test_preservation_uses_verified_p1_without_requiring_result_and_excludes_conflicts(self):
+        record = (self.row, self.raw, self.proof)
+        missing = dict(self.result, result_admission_status='HELD')
+        proof = {}
+        report = self.score(records=[record, record], result=missing, preservation_evidence=proof)
+        self.assertEqual(report, self.score(records=[record, record], result=missing))
+        self.assertEqual(report['counts']['scored'], 0)
+        slot = self.row['slot_sha256']
+        self.assertEqual(proof, {slot: (fixture.RACE, self.row['cutoff_at'], digest(self.original),
+                                      self.proof['latest_server_evidence_at'])})
+
+        second = {k: v for k, v in self.proof.items() if k != 'evidence_sha256'}
+        second['latest_server_evidence_at'] = (fixture.START + timedelta(minutes=5)).isoformat()
+        second['evidence_sha256'] = digest(second)
+        records = [record, (self.row, self.raw, second)]
+        conflict = {}
+        self.assertEqual(self.score(records=records, preservation_evidence=conflict), self.score(records=records))
+        self.assertEqual(conflict, {slot: None})
+
+        forged = {}
+        self.score(records=[(self.row, self.raw, dict(self.proof, evidence_sha256='0' * 64))],
+                   preservation_evidence=forged)
+        self.assertEqual(forged, {})
 
     def test_ticket_pairs_require_the_verified_origin_and_exact_forecast_field(self):
         result = dict(self.result, source_verified_at=fixture.START.isoformat(),
