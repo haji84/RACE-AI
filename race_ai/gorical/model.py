@@ -60,6 +60,7 @@ class SimulationConfig:
     form_weight: float = 1.0
     form_estimator: str = 'decayed_average'
     ability_uncertainty_scale: float = 1.0
+    ability_trend: bool = False
 
     def __post_init__(self):
         if (type(self.trials) is not int or type(self.max_trials) is not int
@@ -80,6 +81,8 @@ class SimulationConfig:
         if (type(self.form_estimator) is not str
                 or self.form_estimator not in ('decayed_average', 'mean_reverting')):
             raise ValueError('GORICAL form estimator is unsupported')
+        if type(self.ability_trend) is not bool:
+            raise ValueError('GORICAL ability trend must be a boolean')
 
     def forecast_config(self):
         """Use established wire fields for the default model and retained P1."""
@@ -88,6 +91,8 @@ class SimulationConfig:
             del values['form_estimator']
         if self.ability_uncertainty_scale == 1.0:
             del values['ability_uncertainty_scale']
+        if not self.ability_trend:
+            del values['ability_trend']
         return values
 
 
@@ -344,13 +349,40 @@ def _mean_reverting_form(rows, baseline, config):
     return 0.0 if last_age is None else mean * 2 ** (-last_age / config.recency_days)
 
 
+def _damped_ability_adjustment(daily_scores, config):
+    """Estimate a slow signed drift from distinct prior JST activity dates."""
+    if len(daily_scores) < 4 or max(daily_scores) - min(daily_scores) < 28:
+        return None
+    samples = []
+    for days, scores in sorted(daily_scores.items()):
+        samples.append((-days / 28, fsum(scores) / len(scores),
+                        exp(-days * log(2) / config.baseline_days)))
+    # A constant change of baseline cancels in centered regression. Removing
+    # the first day's mean explicitly keeps constant series at exactly zero.
+    reference = samples[0][1]
+    weight = fsum(w for _, _, w in samples)
+    center_x = fsum(w * x for x, _, w in samples) / weight
+    center_y = fsum(w * (score - reference) for _, score, w in samples) / weight
+    covariance = fsum(w * (x - center_x) * (score - reference - center_y) for x, score, w in samples)
+    variance = fsum(w * (x - center_x) ** 2 for x, _, w in samples)
+    slope = covariance / (variance + config.shrinkage)
+    return max(-.15, min(.15, slope * min(1.0, -center_x)))
+
+
 def _rider_state(card, history, as_of, config, profile_samples=None):
     samples = {rider['rider_id']: [] for rider in card['cars'].values()}
+    trend_samples = {rider: {} for rider in samples} if config.ability_trend else None
+    target_day = as_of.astimezone(JST).date() if trend_samples is not None else None
     context = card['context']
     for available, _, race_at, entrants, finish, observations, past_context, motion, activity_day in history:
         days = (as_of - (race_at or available)).total_seconds() / 86400
         if race_at is None and activity_day is not None:
             days = (as_of.astimezone(JST).date() - activity_day).days
+        trend_age = None
+        if trend_samples is not None:
+            event_day = activity_day or (race_at.astimezone(JST).date() if race_at else None)
+            if event_day is not None:
+                trend_age = (target_day - event_day).days
         ratings = [rider['pre_rating'] for rider in entrants.values() if rider['pre_rating'] is not None]
         average_rating = sum(ratings) / len(ratings) if len(ratings) >= 3 else None
         match = _context_match(context, past_context)
@@ -361,6 +393,8 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
             relative_finish = 1 - 2 * position / (len(finish) - 1)
             if average_rating is not None and rider['pre_rating'] is not None:
                 relative_finish += max(-0.30, min(0.30, (average_rating - rider['pre_rating']) / 50))
+            if trend_age is not None and 0 < trend_age <= 120:
+                trend_samples[rider['rider_id']].setdefault(trend_age, []).append(relative_finish)
             fronts = {
                 stage: (int(car == leader), quality, 1 / len(finish))
                 for stage, (leader, quality, _, _) in observations.items()
@@ -437,6 +471,11 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
             'last_race_days': min(dated, default=None), 'recent_load': recent_load,
             'motion_support': support,
         }
+        if trend_samples is not None:
+            adjustment = _damped_ability_adjustment(trend_samples[rider['rider_id']], config)
+            states[car]['ability_trend_adjustment'] = adjustment
+            if adjustment is not None:
+                states[car]['baseline'] += adjustment
     return states
 
 
@@ -948,6 +987,12 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
         },
     }
+    if config.ability_trend:
+        adjustments = [state['ability_trend_adjustment'] for state in states.values()]
+        result['coverage'].update(
+            ability_trend_eligible_rider_starts=sum(value is not None for value in adjustments),
+            ability_trend_adjusted_rider_starts=sum(bool(value) for value in adjustments),
+        )
     if profile_metadata is not None:
         result['coverage'].update(profile_finish_exposures=sum(map(len, profile_samples.values())),
                                   profile_finish_riders=len(profile_samples))
