@@ -43,6 +43,8 @@ def _parser():
                           help='Compare pooled form by official lineup role in the authenticated replay.')
     official.add_argument('--compare-meeting-day-form', action='store_true',
                           help='Compare the day in the official meeting schedule in the authenticated replay.')
+    official.add_argument('--compare-line-formation-sensitivity', action='store_true',
+                          help='Measure the replay sensitivity to authenticated published line groups.')
     official.add_argument('--compare-ordered-mc-calibration', action='store_true',
                           help='Compare ordered half-count calibration using the same fixed replay trials.')
     official.add_argument('--compare-historical-geometry', action='store_true',
@@ -138,7 +140,8 @@ def main(argv=None):
                 compare_meeting_day_form=args.compare_meeting_day_form,
                 compare_profile_finish_form=args.compare_profile_finish_form,
                 compare_historical_geometry=args.compare_historical_geometry,
-                compare_ordered_mc_calibration=args.compare_ordered_mc_calibration)
+                compare_ordered_mc_calibration=args.compare_ordered_mc_calibration,
+                compare_line_formation_sensitivity=args.compare_line_formation_sensitivity)
         else:
             from race_ai.gorical.replay import run_replay
 

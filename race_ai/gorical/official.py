@@ -170,6 +170,28 @@ def _timely_line_membership(row):
         return None
 
 
+def _line_formation_ablation(inputs, meta, coverage):
+    target = inputs.comparison_args['target']
+    membership = _timely_line_membership(target)
+    if membership is None:
+        coverage['line_provenance_or_unknown_held'] += 1
+        return None
+    pairs, _ = membership
+    coverage.update(authenticated_line_races=1, authenticated_adjacent_pairs=len(pairs))
+    card = inputs.card
+    cutoff = clock(meta['cutoff_at'])
+    if (target['race_id'] != card['race_id'] or card['race_id'] != meta['race_id']
+            or clock(target['cutoff_at']) != cutoff or clock(card['cutoff_at']) != cutoff
+            or clock(card['inputs_as_of']) != cutoff - T15
+            or _entrants(target) != card['entrants'] or card.get('lines') != target['line_groups']
+            or card.get('line_hypotheses') is not None or card.get('scratches')):
+        raise ValueError('GORICAL_OFFICIAL_LINE_CARD_BINDING')
+    if not pairs:
+        coverage['all_singleton_line_held'] += 1
+        return None
+    return {key: value for key, value in card.items() if key != 'lines'}
+
+
 def _line_evidence_counts(inputs, *, learn_role_form=False):
     counts = Counter(target_races=1, strict_prior_race_references=len(inputs.history))
     if inputs.comparison_args is None:
@@ -457,6 +479,15 @@ def _single_day_comparison(coverage, matched):
     )
 
 
+def _paired_outcome_totals(matched):
+    from .pace_calibration import _outcome_totals
+
+    return {
+        arm: {market: _outcome_totals([pair[index] for pair in pairs]) for market, pairs in matched.items()}
+        for index, arm in enumerate(('current', 'candidate'))
+    }
+
+
 def _match_half_lap_times(predicted, row, timed):
     revision = row['result_revision_evidence_sha256']
     if timed is None or timed['result_revision_evidence_sha256'] != revision:
@@ -489,7 +520,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
                         compare_line_role_form=False, compare_meeting_day_form=False,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
-                        compare_ordered_mc_calibration=False):
+                        compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -499,7 +530,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
-            compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration)) > 1:
+            compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
+            compare_line_formation_sensitivity)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -516,6 +548,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     meeting_days, geometry_support = {}, {}
     if compare_historical_geometry:
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
+    if compare_line_formation_sensitivity:
+        pair_coverage.update(authenticated_line_races=0, authenticated_adjacent_pairs=0)
     profile_source_states = Counter()
     meeting_day_holds = Counter()
     line_coverage = Counter(dict.fromkeys((
@@ -608,6 +642,15 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['prior_geometry_support_held'] += 1
                 continue
             geometry_support[race_id] = support['target_rider_starts_with_prior_geometry']
+        elif compare_line_formation_sensitivity:
+            try:
+                card = _line_formation_ablation(inputs, meta, pair_coverage)
+            except (KeyError, TypeError, ValueError):
+                pair_coverage['line_card_binding_held'] += 1
+                continue
+            if card is None:
+                continue
+            history = inputs.history
         elif not compare_ordered_mc_calibration:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -726,17 +769,18 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             historical_context_fields=list(_HISTORICAL_GEOMETRY),
         )
     if ordered_zero_counts is not None:
-        from .pace_calibration import _outcome_totals
-
         report['ordered_mc_calibration_comparison'] = dict(
             _single_day_comparison(pair_coverage, matched), feature='ordered_mc_calibration',
             feature_rule='HALF_COUNT_PER_LEGAL_ORDERED_TRIFECTA_V1',
             true_trifecta_zero_counts_before_scoring_floor=ordered_zero_counts,
-            outcome_totals={
-                arm: {market: _outcome_totals([pair[index] for pair in pairs])
-                      for market, pairs in matched.items()}
-                for index, arm in enumerate(('current', 'candidate'))
-            },
+            outcome_totals=_paired_outcome_totals(matched),
+        )
+    if compare_line_formation_sensitivity:
+        report['line_formation_sensitivity_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='published_line_formation',
+            feature_rule='OFFICIAL_T15_PUBLISHED_LINES_VS_UNKNOWN_SINGLETONS_V1',
+            interpretation='RETROSPECTIVE_MODEL_INPUT_SENSITIVITY',
+            outcome_totals=_paired_outcome_totals(matched),
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)

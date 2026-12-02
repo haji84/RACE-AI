@@ -84,7 +84,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
-             profile_uses=1, venue_store=None, zero_true=False,
+             profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
              **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
@@ -104,7 +104,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
-                         or line_role_form is not None or profile_finish_evidence is not None)
+                         or line_role_form is not None or profile_finish_evidence is not None
+                         or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -338,6 +339,69 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         return dict(row, available_at=row['source_verified_at'], source_attestation_sha256='c' * 64,
                     lines_known=True, lines_applicable=True, line_status='KNOWN',
                     line_groups=groups, published_line_groups=groups)
+
+    def test_line_formation_sensitivity_ablates_only_verified_line_input(self):
+        from race_ai.gorical.pace_calibration import _summarize_outcomes
+
+        target = self._line_row(dict(self.row, source_verified_at=self.as_of), groups=[[1, 2], [3]])
+        inputs = official.OfficialInputs(official_race(target, self.as_of), self.inputs.history,
+                                        dict(target=target))
+        untouched = deepcopy(inputs)
+        report, calls, outcomes, config = self._run(compare=False, inputs=inputs, ablation_fixture=True,
+                                                   compare_line_formation_sensitivity=True)
+        self.assertEqual(inputs, untouched)
+        self.assertEqual(len(calls), 2)
+        base, candidate = calls
+        self.assertEqual({key: value for key, value in base[0].items() if key != 'lines'}, candidate[0])
+        self.assertEqual(base[1:], candidate[1:])
+        self.assertIs(candidate[3], config)
+        self.assertEqual(outcomes[0], outcomes[1])
+        comparison = report['line_formation_sensitivity_comparison']
+        for key in ('authenticated_line_races', 'authenticated_adjacent_pairs', 'candidate_inputs',
+                    'candidate_forecasts', 'paired_official_results'):
+            self.assertEqual(comparison['coverage'][key], 1)
+        self.assertEqual(comparison['independent_future_races'], 0)
+        self.assertNotIn(target['race_id'], repr(comparison))
+        for arm in ('current', 'candidate'):
+            for market, total in comparison['outcome_totals'][arm].items():
+                self.assertEqual(_summarize_outcomes([total]), comparison['scores'][arm][market])
+        plain, one, _, _ = self._run(compare=False, inputs=inputs, ablation_fixture=True)
+        self.assertEqual(len(one), 1)
+        self.assertEqual(plain['scores'], report['scores'])
+        self.assertNotIn('line_formation_sensitivity_comparison', plain)
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE_CANDIDATE'):
+            self._run(inputs=inputs, compare_line_formation_sensitivity=True)
+
+    def test_line_formation_sensitivity_holds_unknown_late_singleton_or_substituted_card(self):
+        original = self._line_row(self.row, groups=[[1, 2], [3]])
+        for field, value, hold in (
+            ('target.line_status', 'CONTESTED', 'line_provenance_or_unknown_held'),
+            ('target.source_verified_at', '2026-12-01T00:33:01Z', 'line_provenance_or_unknown_held'),
+            ('target.published_line_groups', [[1, 3], [2]], 'line_provenance_or_unknown_held'),
+            ('both.line_groups', [[1], [2], [3]], 'all_singleton_line_held'),
+            ('card.lines', [[2, 1], [3]], 'line_card_binding_held'),
+            ('card.lines', None, 'line_card_binding_held'),
+            ('card.line_hypotheses', [{'lines': [[1, 2], [3]], 'weight': 1}], 'line_card_binding_held'),
+            ('card.inputs_as_of', '2026-12-01T00:32:59Z', 'line_card_binding_held'),
+        ):
+            with self.subTest(field=field, value=value):
+                target = deepcopy(original)
+                if field == 'both.line_groups':
+                    target['line_groups'] = target['published_line_groups'] = value
+                card = official_race(target, self.as_of)
+                if field.startswith('target.'):
+                    target[field.removeprefix('target.')] = value
+                if field.startswith('card.'):
+                    card[field.removeprefix('card.')] = value
+                inputs = official.OfficialInputs(card, self.inputs.history, dict(target=target))
+                report, calls, _, _ = self._run(compare=False, inputs=inputs,
+                                                compare_line_formation_sensitivity=True)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(report['scores'])
+                comparison = report['line_formation_sensitivity_comparison']
+                self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
+                self.assertEqual(comparison['coverage'][hold], 1)
+                self.assertEqual(comparison['outcome_totals'], dict(current={}, candidate={}))
 
     def test_line_evidence_tracks_directed_official_ids_and_distinct_jst_days(self):
         target = self._line_row(self.row, groups=[[1, 2], [3]])
