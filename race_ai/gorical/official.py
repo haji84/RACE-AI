@@ -3,11 +3,13 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from math import isfinite, sqrt
+import re
 from statistics import mean
 from time import perf_counter
 
-from research.chatgpt_dt_r1.policy import check_race_day, clock, digest
+from research.chatgpt_dt_r1.policy import check_race_day, checked_sha, clock, digest
 
 from .replay import JST, _scores, _summarize, seed_for
 
@@ -126,6 +128,81 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
              history_races=verified_history['history_races']))
 
 
+def _timely_line_pairs(row):
+    """Read only the published lineup already bound to this official original."""
+    from research.chatgpt_dt_r1.official_line_relationships import _groups
+
+    try:
+        cutoff = clock(row['cutoff_at'])
+        check_race_day(row['day'], row['cutoff_at'])
+        checked_sha(row['source_attestation_sha256'])
+        if (row['source_admission_status'] != 'ADMITTED' or row['pre_cutoff_authenticated'] is not True
+                or row['source_available_at_verified'] is not True or row['line_status'] != 'KNOWN'
+                or not clock(row['available_at']) <= clock(row['source_verified_at']) <= cutoff - T15
+                or ('published_cutoff_at' in row and clock(row['published_cutoff_at']) != cutoff)):
+            return None
+        ids = {rider['car']: rider['official_registration_id'] for rider in row['riders']}
+        if (len(ids) != len(row['riders']) or len(ids) != len(set(ids.values()))
+                or any(type(car) is not int or not 1 <= car <= 9 for car in ids)
+                or any(type(reg) is not str or not re.fullmatch(r'(?!000000)[0-9]{6}', reg)
+                       for reg in ids.values())):
+            return None
+        groups = _groups(row, ids)
+        if not groups:
+            return None
+        return {(ids[front], ids[rear]) for group in groups for front, rear in pairwise(group)}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _line_evidence_counts(inputs):
+    counts = Counter(target_races=1, strict_prior_race_references=len(inputs.history))
+    if inputs.comparison_args is None:
+        return counts
+    try:
+        target = inputs.comparison_args['target']
+        input_at = inputs.card['inputs_as_of']
+        at, cutoff = clock(input_at), clock(target['cutoff_at'])
+        if (target['race_id'] != inputs.card['race_id'] or cutoff != clock(inputs.card['cutoff_at'])
+                or _entrants(target) != inputs.card['entrants']):
+            return counts
+    except (KeyError, TypeError, ValueError):
+        return counts
+    target_pairs = _timely_line_pairs(target)
+    if (target_pairs is not None and target['line_groups'] == inputs.card.get('lines')
+            and clock(target['source_verified_at']) <= at <= cutoff - T15):
+        counts['target_races_with_known_lineup'] += 1
+        counts['target_adjacent_pairs'] += len(target_pairs)
+    else:
+        target_pairs = set()
+    try:
+        raw_history = inputs.comparison_args['history_args']['history_records']
+        by_id = {row['race_id']: row for row in raw_history}
+    except (KeyError, TypeError):
+        return counts
+    if len(by_id) != len(raw_history):
+        return counts
+    prior_days = defaultdict(set)
+    for projected in inputs.history:
+        row = by_id.get(projected['race_id'])
+        if row is None:
+            continue
+        pairs = _timely_line_pairs(row)
+        if pairs is None:
+            continue
+        try:
+            matches = row['day'] < target['day'] and official_history_record(row, input_at) == projected
+        except (KeyError, TypeError, ValueError):
+            continue
+        if matches:
+            counts['eligible_prior_race_references'] += 1
+            for pair in pairs & target_pairs:
+                prior_days[pair].add(row['day'])
+    counts['target_pairs_with_1plus_prior_days'] += len(prior_days)
+    counts['target_pairs_with_2plus_prior_days'] += sum(len(days) >= 2 for days in prior_days.values())
+    return counts
+
+
 def _cutoff_band(day, cutoff_at):
     check_race_day(day, cutoff_at)
     hour = clock(cutoff_at).astimezone(JST).hour
@@ -238,7 +315,7 @@ def _half_lap_report(coverage, pairs):
 
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
-                        compare_cutoff_time_band=False, verify_half_lap_time=False):
+                        compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -258,6 +335,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     coverage = Counter()
     band_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     target_bands, timing_coverage = Counter(), Counter()
+    line_coverage = Counter(dict.fromkeys((
+        'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
+        'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
+        'strict_prior_race_references', 'eligible_prior_race_references',
+    ), 0)) if verify_line_evidence else None
     model_version = None
     for race_id in ids[:count]:
         meta = store.index['originals'][race_id]
@@ -268,6 +350,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         except (KeyError, ValueError, OSError):
             coverage['official_source_or_history_held'] += 1
             continue
+        if line_coverage is not None:
+            line_coverage.update(_line_evidence_counts(inputs))
         seed = seed_for(race_id)
         include_times = verify_half_lap_time and 'lap_m' in inputs.card['context']
         if verify_half_lap_time and not include_times:
@@ -355,4 +439,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         report['cutoff_time_band_comparison'] = _cutoff_time_band_report(band_coverage, target_bands, matched)
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
+    if line_coverage is not None:
+        report['line_evidence'] = dict(scope='AUTHENTICATED_PUBLISHED_LINEUP_T15_STRICT_PRIOR_RESULTS',
+                                       **line_coverage)
     return report

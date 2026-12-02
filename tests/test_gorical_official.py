@@ -83,7 +83,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             official._cutoff_band('2026-12-01', '2026-12-01T09:00:00')
 
-    def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False):
+    def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
+             **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
@@ -151,7 +152,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             output = official.run_official_replay(
                 repo='.', day='2026-12-01', index_commit=store.head, private_pem=b'fixture',
                 count=1, predict=predict, config=config, compare_cutoff_time_band=compare,
-                verify_half_lap_time=verify_half_lap,
+                verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
         if not verify_half_lap:
@@ -195,6 +196,75 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         diagnostic = compared['cutoff_time_band_comparison']
         self.assertEqual(diagnostic['state'], 'HOLD_NO_VALIDATED_CANDIDATE_INPUTS')
         self.assertEqual(diagnostic['coverage']['official_cutoff_linkage_held'], 1)
+
+    def _line_row(self, row, *, groups):
+        return dict(row, available_at=row['source_verified_at'], source_attestation_sha256='c' * 64,
+                    lines_known=True, lines_applicable=True, line_status='KNOWN',
+                    line_groups=groups, published_line_groups=groups)
+
+    def test_line_evidence_tracks_directed_official_ids_and_distinct_jst_days(self):
+        target = self._line_row(self.row, groups=[[1, 2], [3]])
+
+        def prior(day, rid_suffix, groups, *, source_time='00:33:00', strict=True):
+            row = dict(self.history_row, race_id=day.replace('-', '') + rid_suffix, day=day,
+                       cutoff_at=f'{day}T00:48:00Z', result_at=f'{day}T01:48:00Z',
+                       source_verified_at=f'{day}T{source_time}Z')
+            row['riders'] = [dict(rider, official_registration_id=target['riders'][index]['official_registration_id'])
+                             for rider, index in zip(row['riders'], (2, 0, 1), strict=True)]
+            row['result_rows'] = deepcopy(row['result_rows'])
+            if not strict:
+                row['result_rows'][1]['rank'] = row['result_rows'][0]['rank']
+            return self._line_row(row, groups=groups)
+
+        history = [
+            prior('2026-11-30', '2801', [[2, 3], [1]]),
+            prior('2026-11-30', '2802', [[2, 3], [1]]),
+            prior('2026-11-29', '2801', [[3, 2], [1]]),
+            prior('2026-11-28', '2801', [[2, 3], [1]], source_time='00:33:01'),
+            prior('2026-11-27', '2801', [[2, 3], [1]], strict=False),
+        ]
+        inputs = official.OfficialInputs(
+            self.inputs.card, [item for row in history if (item := official_history_record(row, self.as_of))],
+            dict(target=target, history_args=dict(history_records=history)),
+        )
+        output, enabled_calls, _, _ = self._run(compare=False, inputs=inputs, verify_line_evidence=True)
+        default, default_calls, _, _ = self._run(compare=False, inputs=inputs)
+        self.assertNotIn('line_evidence', default)
+        self.assertEqual([call[:3] for call in enabled_calls], [call[:3] for call in default_calls])
+        self.assertEqual(default['scores'], output['scores'])
+        expected = dict(scope='AUTHENTICATED_PUBLISHED_LINEUP_T15_STRICT_PRIOR_RESULTS',
+                        target_races=1, target_races_with_known_lineup=1, target_adjacent_pairs=1,
+                        target_pairs_with_1plus_prior_days=1, target_pairs_with_2plus_prior_days=0,
+                        strict_prior_race_references=4, eligible_prior_race_references=3)
+        self.assertEqual(output['line_evidence'], expected)
+
+        other_date = prior('2026-11-26', '2801', [[2, 3], [1]])
+        history.append(other_date)
+        inputs.history.append(official_history_record(other_date, self.as_of))
+        output, _, _, _ = self._run(compare=False, inputs=inputs, verify_line_evidence=True)
+        expected.update(strict_prior_race_references=5, eligible_prior_race_references=4,
+                        target_pairs_with_2plus_prior_days=1)
+        self.assertEqual(output['line_evidence'], expected)
+        self.assertNotIn(target['race_id'], str(output['line_evidence']))
+        self.assertNotIn('012001', str(output['line_evidence']))
+
+    def test_line_evidence_holds_unknown_or_late_lineups(self):
+        target = self._line_row(self.row, groups=[[1, 2], [3]])
+        prior = self._line_row(self.history_row, groups=[[1, 2], [3]])
+        for changed_target, changed_prior in (
+            (dict(target, line_status='CONTESTED'), prior),
+            (dict(target, source_verified_at='2026-12-01T00:33:01Z'), prior),
+            (target, dict(prior, published_line_groups=[[1, 3], [2]])),
+            (target, dict(prior, source_available_at_verified=False)),
+        ):
+            with self.subTest(changed_target=changed_target, changed_prior=changed_prior):
+                inputs = official.OfficialInputs(self.inputs.card, self.inputs.history, dict(
+                    target=changed_target, history_args=dict(history_records=[changed_prior])))
+                output, _, _, _ = self._run(compare=False, inputs=inputs, verify_line_evidence=True)
+                evidence = output['line_evidence']
+                self.assertEqual(evidence['target_pairs_with_1plus_prior_days'], 0)
+                self.assertEqual(evidence['target_races_with_known_lineup'], int(changed_target == target))
+                self.assertEqual(evidence['eligible_prior_race_references'], int(changed_prior == prior))
 
     def test_ready_inputs_without_official_result_are_reported_separately(self):
         report, calls, outcomes, _ = self._run(result=False)
