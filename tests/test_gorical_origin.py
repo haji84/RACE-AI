@@ -19,14 +19,15 @@ ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
            cutoff_at='2026-11-18T01:30:00+00:00', archive_commit='b'*40)
 
 
-def packets(*, row=ROW, readback_row=None, archive_revision=WRITER):
+def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pace=None):
     producer, reader = evidence_fixture()
     for role, packet, values in (('producer', producer, row), ('readback', reader, readback_row or row)):
         packet['run']['path'] = getattr(POLICY, role + '_workflow_path')
         packet['job']['name'] = getattr(POLICY, role + '_job_name')
         packet['artifact']['name'] = getattr(POLICY, role + '_artifact_name').format(run_id=RUN_ID)
+        extra = {'pace_trials': readback_pace} if role == 'readback' and readback_pace is not None else {}
         packet['archive_bytes'] = archive_bytes(getattr(POLICY, role + '_report_member'),
-                                                report_bytes(evidence_report(role, [values], archive_revision)))
+                                                report_bytes(evidence_report(role, [values], archive_revision, **extra)))
         packet['artifact']['digest'] = 'sha256:' + sha256(packet['archive_bytes']).hexdigest()
     return producer, reader
 
@@ -41,6 +42,19 @@ class GoricalOriginTests(unittest.TestCase):
         self.assertEqual(proof['latest_server_evidence_at'], '2026-11-18T01:04:00+00:00')
         self.assertEqual(proof['artifact_ids'], [2001, 2002])
         self.assertNotIn('archive_bytes', proof)
+
+    def test_only_a_slot_bound_independent_pace_digest_enters_the_receipt(self):
+        trials = {ROW['slot_sha256']: '8' * 64}
+        first, second = packets(readback_pace=trials)
+        saved = retain_server_evidence({'producer': first, 'readback': second})
+        restored = restore_server_evidence(saved)
+        proof = self.verify(restored['producer'], restored['readback'])
+        self.assertEqual(proof['pace_trial_sha256'], '8' * 64)
+        self.assertNotIn('pace_trial_sha256', self.verify(*packets()))
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_PACE_REPORT_INVALID'):
+            evidence_report('readback', [ROW], WRITER, pace_trials={'9' * 64: '8' * 64})
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_PACE_REPORT_INVALID'):
+            evidence_report('producer', [ROW], WRITER, pace_trials=trials)
 
     def test_late_readback_cannot_be_promoted_to_pre_cutoff(self):
         changed = dict(ROW, cutoff_at='2026-11-18T01:18:59Z')

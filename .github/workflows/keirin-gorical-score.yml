@@ -170,7 +170,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 35 || 20 }}
     outputs:
       pages_refresh: ${{ steps.score.outputs.pages_refresh }}
     env:
@@ -185,18 +185,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
-      - name: Score exact GORICAL originals against the retained official result revision
-        id: score
-        if: github.event_name != 'workflow_run' || github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml'
-        env:
-          GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
-          GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
-          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: score-runtime
+        run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Retain official pace research evidence
         if: github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml'
         env:
@@ -209,6 +199,21 @@ jobs:
           python -m scripts.keirin_gorical_retain_pace --repo "$GITHUB_WORKSPACE" \
             --upstream-run "$UPSTREAM_RUN_ID" --upstream-attempt "$UPSTREAM_RUN_ATTEMPT" \
             --upstream-sha "$UPSTREAM_HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Score exact GORICAL originals against the retained official result revision
+        id: score
+        if: ${{ !cancelled() && steps.score-runtime.outcome == 'success' }}
+        env:
+          GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
+          GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
+          GORICAL_PACE_CLOSED_CHECK: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' }}
+          UPSTREAM_PACE_RUN_ID: ${{ github.event.workflow_run.id }}
+          UPSTREAM_PACE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          UPSTREAM_PACE_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
 
   pages-refresh:
     needs: official-score

@@ -4,6 +4,7 @@ from datetime import datetime
 from hashlib import sha256
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -13,6 +14,7 @@ from zipfile import ZipFile
 from race_ai.gorical import pace_archive, pace_calibration as pace
 from race_ai.keirin_github_evidence_client import API
 from scripts import keirin_gorical_retain_pace as cli
+from tests.test_keirin_nationwide_cipher_history import git
 
 
 RUN = '46759978747'
@@ -296,6 +298,74 @@ class PaceArchiveTests(TestCase):
         self.assertEqual(windows, ['2026-12-03.json', '2026-12-04.json'])
         self.assertEqual(saved['future_first_day'], '2026-12-04')
         self.assertEqual(saved['future_last_day'], '2026-12-10')
+
+    def test_independent_archive_reader_requires_original_atomic_registration(self):
+        archive = pace_archive.archive
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            backing, writer, reader = (root / name for name in ('archive.git', 'writer', 'reader'))
+            git(root, 'init', '--bare', '-b', archive.BRANCH, str(backing))
+            git(root, 'clone', str(backing), str(writer))
+            with patch.dict(os.environ, GIT_COMMITTER_DATE='2026-12-02T00:01:00+09:00'):
+                git(writer, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                    'commit', '--allow-empty', '-m', 'Archive root')
+            git(writer, 'push', 'origin', f'HEAD:refs/heads/{archive.BRANCH}')
+            git(root, 'clone', str(backing), str(reader))
+            official_pin = git(writer, 'rev-parse', 'HEAD')
+            report = qualified_verdict()
+            plan = pace.study_plan(PLAN['fit_day'], official_pin, HEAD, now=NOW)
+            report['profile'] = pace._seal(dict(report['profile'], plan=plan))
+            self.add('verdict', pace._seal(report))
+            with patch.dict(os.environ, GIT_COMMITTER_DATE=NOW.isoformat()):
+                saved = pace_archive.append_pace_evidence(writer, self.read(), synthetic_local=True, now=lambda: NOW)
+            index = pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
+            active = pace_archive.read_future_registration(reader, index, '2026-12-05')
+            self.assertEqual(active['evidence_sha256'], saved['future_registration_sha256'])
+            self.assertEqual(active['official_index_commit'], official_pin)
+            self.assertIsNone(pace_archive.read_future_registration(reader, index, '2026-12-02'))
+            self.assertIsNone(pace_archive.read_future_registration(reader, index, '2026-12-10'))
+            from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
+            closed = datetime.fromisoformat('2026-12-10T01:20:00+09:00')
+            registration, scope = pace_archive.next_closed_future_review(reader, index, closed)
+            self.assertEqual(registration, active)
+            measurements = [summarize_pace_day(active, f'2026-12-{day:02}', []) for day in range(3, 10)]
+            review = combine_future_pace(active, measurements, observed_at=closed)
+            saved_review = pace_archive.append_future_review(reader, index, HEAD, active, scope, review,
+                                                            synthetic_local=True)
+            latest = pace_archive.official.fetch_partial_head(writer, synthetic_local=True, with_ancestry=True)
+            self.assertEqual(latest, saved_review['archive_commit'])
+            self.assertIsNone(pace_archive.next_closed_future_review(writer, latest, closed))
+            retry = pace_archive.append_future_review(writer, index, HEAD, active, scope, review, synthetic_local=True)
+            self.assertFalse(retry['written'])
+            self.assertEqual(retry['retained_evidence_sha256'], saved_review['retained_evidence_sha256'])
+            amended = f'{pace_archive.official.ROOT}/2026-12-09/index.json'
+            status, changed_index = archive._push_archive_files(writer, latest, {amended: b'{}\n'},
+                                                                 'Invented indexed amendment')
+            self.assertEqual(status, 0)
+            self.assertEqual(changed_index, pace_archive.official.fetch_partial_head(
+                reader, synthetic_local=True, with_ancestry=True))
+            changed_registration, amended_scope = pace_archive.next_closed_future_review(reader, changed_index, closed)
+            self.assertEqual(changed_registration, active)
+            self.assertNotEqual(amended_scope, scope)
+
+            path = f"{pace_archive.FUTURE_PREFIX}/{active['first_day']}.json"
+            changed = dict(active, operational_model_changed=True)
+            status, _ = archive._push_archive_files(writer, changed_index, {path: json.dumps(pace._seal(changed)).encode()},
+                                                    'Invalid replacement', replace_path=path)
+            self.assertEqual(status, 0)
+            successor = pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
+            with self.assertRaises(ValueError):
+                pace_archive.read_future_registration(reader, successor, '2026-12-05')
+            self.assertEqual(pace_archive.read_future_registration(reader, index, '2026-12-05'), active)
+
+    def test_qualification_holds_if_geometry_or_input_runtime_changed(self):
+        qualification = dict(qualification_code_sha=HEAD)
+        with (patch.object(pace_archive, 'read_future_registration', return_value=qualification),
+              patch.object(pace_archive.archive, '_cmd', side_effect=[(0, ''), (0, ''), (1, '')]) as git_status):
+            self.assertIsNone(pace_archive.read_compatible_future_registration('.', PIN, '2026-12-05', 'd' * 40))
+        self.assertIn('research/chatgpt_dt_r1/fixtures/venue_geometry.json', git_status.call_args.args)
+        self.assertIn('research/chatgpt_dt_r1/official_inputs.py', git_status.call_args.args)
+        self.assertIn('research/chatgpt_dt_r1/requirements.txt', git_status.call_args.args)
 
     def test_runtime_matches_full_upstream_event_before_api_access(self):
         with TemporaryDirectory() as folder:

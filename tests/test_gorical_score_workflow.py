@@ -97,8 +97,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
         writer = score.split('- name: Retain official pace research evidence', 1)[1]
+        writer, scoring = writer.split('- name: Score exact GORICAL originals', 1)
         self.assertNotIn('secrets.', writer)
         self.assertIn('python -m scripts.keirin_gorical_retain_pace', writer)
+        self.assertIn('GORICAL_PACE_CLOSED_CHECK:', scoring)
         self.assertIn('    concurrency:\n      group: gorical-official-comparison-period', period)
         self.assertIn('    permissions:\n      contents: read\n      actions: read', period)
         self.assertIn('persist-credentials: false', period)

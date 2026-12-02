@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from functools import lru_cache
 from itertools import permutations
 import re
 
@@ -12,6 +13,8 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, diges
 from .freeze import _git_pin, _utc, codec, validate_shadow_cipher
 from .official import T15, official_history_record
 from .origin import checked_row
+from .pace_archive import read_compatible_future_registration
+from .pace_trial import checked_pace_trial
 from .replay import _scores, _summarize, race_metrics
 
 
@@ -174,7 +177,34 @@ def _official_finish(payload, lookup, at):
     return 'scored', indexed, revision, (truth, result, original)
 
 
-def _official_score(payload, lookup, at, baseline_lookup):
+def _official_pace_sample(payload, result, truth, at, independent_trial_sha, registration_lookup, timing_lookup):
+    from .pace_prospective import score_pace_trial
+
+    if independent_trial_sha is None:
+        return None, None, 'pace_independent_readback_held'
+    try:
+        registration = registration_lookup(payload['archive_commit'], payload['day_jst'], payload['code_commit'])
+        if registration is None:
+            return None, None, 'pace_registration_held'
+        trial = checked_pace_trial(payload, registration)
+    except (KeyError, OSError, TypeError, ValueError):
+        return None, None, 'pace_registration_held'
+    if trial['trial_sha256'] != independent_trial_sha:
+        return None, None, 'pace_independent_readback_held'
+    _, _, revision, admitted = _official_finish(payload, timing_lookup, at)
+    if admitted is None:
+        return registration, None, 'official_timing_result_held'
+    timed_truth, timed, _ = admitted
+    if (revision != result['result_revision_evidence_sha256'] or timed_truth != truth
+            or timed['result_source_sha256'] != result['result_source_sha256']):
+        return registration, None, 'official_timing_binding_held'
+    try:
+        return registration, score_pace_trial(payload['forecast'], trial, timed, truth), None
+    except (KeyError, TypeError, ValueError):
+        return registration, None, 'official_timing_measurements_held'
+
+
+def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup, timing_lookup):
     reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
     if admitted is None:
         return reason, indexed, revision, None
@@ -185,11 +215,13 @@ def _official_score(payload, lookup, at, baseline_lookup):
         return 'forecast_distribution_held', indexed, revision, None
     tickets = _paired_tickets(payload, original, result, truth['finish'], baseline_lookup)
     matched = _matched_scores(payload, result, truth['finish'], scores)
-    return 'scored', indexed, revision, (scores, tickets, matched)
+    pace = (_official_pace_sample(payload, result, truth, at, independent_trial_sha, pace_registration_lookup, timing_lookup)
+            if 'pace_trial' in payload and pace_registration_lookup is not None else None)
+    return 'scored', indexed, revision, (scores, tickets, matched, pace)
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
-                   matched_days=None):
+                   matched_days=None, pace_registration_lookup=None, official_timing_lookup=None, pace_only=False):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -204,6 +236,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
     if matched_days is not None and day in matched_days:
         raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
+    if (pace_registration_lookup is None) != (official_timing_lookup is None):
+        raise ValueError('GORICAL_SETTLEMENT_INCOMPLETE_PACE_READERS')
     counts = Counter(dict(records_read=0, verified_originals=0, scored=0,
                           result_revisions_in_index=0, revised_result_slots=0,
                           duplicate_records_ignored=0))
@@ -232,7 +266,11 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         prepared = tuple(payload.get('matched_inputs', {}).get('models', ()))
         if matched_days is not None and not prepared:
             continue
-        reason, revisions, selected, metrics = _official_score(payload, official_lookup, at, official_baseline_lookup)
+        if pace_only and 'pace_trial' not in payload:
+            continue
+        reason, revisions, selected, metrics = _official_score(
+            payload, official_lookup, at, official_baseline_lookup, proof.get('pace_trial_sha256'),
+            pace_registration_lookup, official_timing_lookup)
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared)
     for slot in conflicts:
         decisions.pop(slot, None)
@@ -245,6 +283,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     ticket_matched_races = 0
     matched_laws = defaultdict(lambda: defaultdict(list))
     matched_holds, prepared_arms = Counter(), Counter()
+    pace_trials, pace_holds = {}, Counter()
     matched_races = prepared_races = 0
     fingerprint = []
     for slot, (reason, revisions, selected, version, metrics, prepared) in sorted(decisions.items()):
@@ -260,7 +299,14 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 matched_holds[reason] += 1
             continue
         counts['scored'] += 1
-        scores, (comparator_proof, paired, holds), (matched, matched_hold) = metrics
+        scores, (comparator_proof, paired, holds), (matched, matched_hold), pace = metrics
+        if pace is not None:
+            registration, sample, hold = pace
+            if hold:
+                pace_holds[hold] += 1
+            if registration is not None:
+                _, samples = pace_trials.setdefault(registration['evidence_sha256'], (registration, []))
+                samples.append(sample)
         fingerprint[-1].append(comparator_proof)
         ticket_holds.update(holds)
         ticket_matched_races += bool(paired)
@@ -309,11 +355,21 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                      for arm, labels in ticket_pairs.items()},
         ),
     )
+    if pace_trials or pace_holds:
+        from .pace_prospective import summarize_pace_day
+
+        cohorts = []
+        for _, (registration, samples) in sorted(pace_trials.items()):
+            try:
+                cohorts.append(summarize_pace_day(registration, day, samples))
+            except (KeyError, OverflowError, TypeError, ValueError):
+                pace_holds['pace_day_aggregation_held'] += 1
+        report['pace_prospective'] = dict(holds=dict(pace_holds), cohorts=cohorts)
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
-def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None):
+def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None, pace_only=False):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -325,9 +381,12 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     store = official.RecordStore(repo, day, index_commit=_git_pin(pin), reuse_owner_key=True)
     if store.head != pin:
         raise ValueError('GORICAL_SETTLEMENT_OFFICIAL_INDEX_BINDING')
+    if pace_only and any(clock(item['observed_at']) >= at
+                         for versions in store.index['results'].values() for item in versions):
+        raise ValueError('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
     reader = OfficialHistory(store, private_pem, include_back=True)
 
-    def lookup(race_id):
+    def lookup(race_id, *, with_timing=False):
         original = store.index['originals'].get(race_id)
         if original is None:
             return None, None, []
@@ -335,7 +394,8 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                     if clock(item['observed_at']) < at]
         revisions = [item['evidence_sha256'] for item in eligible]
         def verified_result():
-            return reader._latest(store, original, eligible, at)
+            selected_reader = timed_reader() if with_timing else reader
+            return selected_reader._latest(store, original, eligible, at)
 
         return original, verified_result if eligible else None, revisions
 
@@ -345,6 +405,18 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     def baseline_lookup(original):
         return store.read(original, private_pem)
 
+    @lru_cache(maxsize=1)
+    def timed_reader():
+        return reader.with_half_lap(store)
+
+    @lru_cache(maxsize=12)
+    def registration_lookup(input_pin, day, code_commit):
+        return read_compatible_future_registration(repo, input_pin, day, code_commit)
+
+    def timing_lookup(race_id):
+        return lookup(race_id, with_timing=True)
+
+    pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup)
     return score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
-                          official_baseline_lookup=baseline_lookup if matched_days is None else None,
-                          matched_days=matched_days)
+                          official_baseline_lookup=baseline_lookup if matched_days is None and not pace_only else None,
+                          matched_days=matched_days, pace_only=pace_only, **(pace if matched_days is None else {}))

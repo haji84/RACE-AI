@@ -10,6 +10,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts import keirin_gorical_score as score
+from race_ai.gorical.pace_archive import FUTURE_MIN_DAYS
+from race_ai.gorical.pace_calibration import EVALUATION_MIN_RACES
+from research.chatgpt_dt_r1.policy import digest
+from tests.test_gorical_pace_trial import REGISTERED
 from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, RUN, early_notice, notice
 
 
@@ -19,6 +23,54 @@ RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
+    def test_future_pace_review_reads_only_the_fixed_official_window(self):
+        registration = dict(REGISTERED, minimum_paired_jst_days=FUTURE_MIN_DAYS,
+                            minimum_paired_races=EVALUATION_MIN_RACES)
+        registration['evidence_sha256'] = digest(registration)
+        proof = dict(official_index_commit='a' * 40, scoring_code_commit='b' * 40,
+                     input_tree_sha256='c' * 64)
+        with (
+            patch.object(score, 'next_closed_future_review', return_value=(registration, proof['input_tree_sha256'])),
+            patch.object(score, 'verify_day_records', return_value=()),
+            patch.object(score, 'run_settlement', return_value=dict(evaluation_sha256='d' * 64)) as settle,
+            patch.object(score, 'append_future_review', return_value=dict(written=True)) as write,
+        ):
+            result = score._review_future_pace(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', NOW)
+        self.assertEqual([call.args[1] for call in settle.call_args_list],
+                         [f'2026-10-{day:02}' for day in range(8, 15)])
+        self.assertTrue(all(call.kwargs['pace_only'] and call.kwargs['now']() == NOW for call in settle.call_args_list))
+        self.assertEqual(result['report']['state'], 'HELD_FUTURE_PAIRED_COVERAGE')
+        self.assertEqual(result['report']['missing_days'], [])
+        self.assertEqual(result['report']['paired_races'], 0)
+        self.assertEqual(write.call_args.args[1:5], ('a' * 40, 'b' * 40, registration, proof['input_tree_sha256']))
+
+    def test_closed_window_can_retry_a_transient_independent_readback_hold(self):
+        registration = dict(REGISTERED, minimum_paired_jst_days=FUTURE_MIN_DAYS,
+                            minimum_paired_races=EVALUATION_MIN_RACES)
+        registration['evidence_sha256'] = digest(registration)
+
+        def read(_repo, _pin, day, *, holds):
+            if day == '2026-10-09':
+                holds['ValueError'] += 1
+            return ()
+
+        with (
+            patch.object(score, 'next_closed_future_review', return_value=(registration, 'c' * 64)),
+            patch.object(score, 'verify_day_records', side_effect=read),
+            patch.object(score, 'run_settlement', return_value=dict(evaluation_sha256='d' * 64)),
+            patch.object(score, 'append_future_review') as write,
+        ):
+            result = score._review_future_pace(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', NOW)
+        self.assertEqual(result['report']['state'], 'HELD_FUTURE_EVALUATION_DAYS')
+        self.assertEqual(result['report']['missing_days'], ['2026-10-09'])
+        write.assert_not_called()
+
+    def test_optional_closed_pace_mode_rejects_non_workflow_events_before_key(self):
+        run = self.run_entrypoint(notice(), GORICAL_PACE_CLOSED_CHECK='true')
+        self.assertEqual(run.result, 2)
+        self.assertTrue(run.intact)
+        run.fetch.assert_not_called()
+
     def test_hold_for_latest_official_revision_is_retained_even_when_score_is_empty(self):
         check = score._has_official_revision
         self.assertTrue(check(dict(verified_originals=1, result_revisions_in_index=2, scored=0)))
