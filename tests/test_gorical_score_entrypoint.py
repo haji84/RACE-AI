@@ -129,7 +129,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertFalse(check(dict(verified_originals=0, result_revisions_in_index=0, scored=0)))
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
-                       archive_results=None, archive_error=None, cipher_error=None, archive_delta=None, **changes):
+                       archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
+                       score_diagnostics=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -153,6 +154,12 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             def git(_repo, *args):
                 return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
 
+            def score_day(*args, **kwargs):
+                if score_diagnostics is not None and 'error_hypotheses' in kwargs:
+                    kwargs['error_hypotheses'].update(score_diagnostics)
+                return dict(counts=counts, comparison=dict(eligible_matches=0), coverage=score_coverage or {},
+                            evaluation_sha256='c' * 64)
+
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(score, 'datetime', SimpleNamespace(now=lambda _: NOW)),
@@ -160,10 +167,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
                 patch.object(score.official, 'RecordStore', return_value=store, side_effect=archive_error) as archive,
                 patch.object(score, 'verify_day_records', return_value=iter(())),
-                patch.object(score, 'run_settlement',
-                             return_value=dict(counts=counts,
-                                               comparison=dict(eligible_matches=0), coverage=score_coverage or {},
-                                               evaluation_sha256='c' * 64)) as settle,
+                patch.object(score, 'run_settlement', side_effect=score_day) as settle,
                 patch.object(score, 'append_score_revision', side_effect=lambda *a, **k: dict(saved or {})) as append,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
@@ -208,6 +212,17 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         upstream = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
+
+    def test_error_hypotheses_are_reported_without_changing_the_archived_score(self):
+        diagnostics = dict(schema='GORICAL_OFFICIAL_ERROR_HYPOTHESES_V1', scoring_evaluation_sha256='c' * 64)
+        run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                                  score_counts=dict(verified_originals=1, result_revisions_in_index=1),
+                                  score_diagnostics=diagnostics)
+        self.assertEqual(run.result, 0, run.error)
+        evidence = json.loads(run.output)
+        self.assertEqual(evidence['error_hypotheses'], diagnostics)
+        self.assertEqual(run.append.call_args.args[2], evidence['report'])
+        self.assertNotIn('error_hypotheses', evidence['report'])
 
     def test_early_result_verifies_exact_pinned_archive_then_scores_latest_trusted_day(self):
         payload = early_notice(day='2026-12-02')

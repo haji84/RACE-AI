@@ -63,7 +63,8 @@ class GoricalSettlementTests(unittest.TestCase):
             'official_back_leader_car': None,
         }
 
-    def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None):
+    def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None,
+              error_hypotheses=None):
         if records is None:
             records = [(self.row, self.raw, self.proof)]
         if result is None:
@@ -74,7 +75,8 @@ class GoricalSettlementTests(unittest.TestCase):
             revisions = [self.result['result_revision_evidence_sha256']]
         return settlement.score_verified(fixture.DAY, records, lambda race_id: (original, result, revisions),
                                          private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10),
-                                         official_baseline_lookup=baseline_lookup)
+                                         official_baseline_lookup=baseline_lookup,
+                                         error_hypotheses=error_hypotheses)
 
     def matching_baseline(self):
         captured = (fixture.START - timedelta(minutes=2)).isoformat()
@@ -130,6 +132,24 @@ class GoricalSettlementTests(unittest.TestCase):
         for private in ('race_id', fixture.RACE, '1-2-3', 'riders', 'predictions'):
             self.assertNotIn(private, str(report))
         self.assertEqual(report['settlement_sha256'], self.score()['settlement_sha256'])
+
+    def test_error_hypotheses_are_bound_to_the_same_score_and_exclude_duplication_and_holds(self):
+        record = (self.row, self.raw, self.proof)
+        result = dict(self.result, official_back_leader_car=3)
+        diagnostics = {}
+        with_diagnostics = self.score(records=[record, record], result=result, error_hypotheses=diagnostics)
+        self.assertEqual(with_diagnostics, self.score(records=[record, record], result=result))
+        self.assertEqual(diagnostics['schema'], 'GORICAL_OFFICIAL_ERROR_HYPOTHESES_V1')
+        self.assertEqual(diagnostics['scoring_evaluation_sha256'], with_diagnostics['evaluation_sha256'])
+        self.assertEqual(diagnostics['scored_trifectas'], 1)
+        self.assertEqual(set(diagnostics['categories']), {
+            'ability', 'day_condition', 'tactics', 'line', 'physics', 'observation_error',
+        })
+        self.assertNotIn(fixture.RACE, str(diagnostics))
+
+        held, missing = {}, dict(result, result_admission_status='HELD')
+        self.assertEqual(self.score(result=missing, error_hypotheses=held), self.score(result=missing))
+        self.assertEqual(held['scored_trifectas'], 0)
 
     def test_ticket_pairs_require_the_verified_origin_and_exact_forecast_field(self):
         result = dict(self.result, source_verified_at=fixture.START.isoformat(),
@@ -340,12 +360,14 @@ class GoricalSettlementTests(unittest.TestCase):
         timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.5)
                      if item['car'] <= 2 else dict(item, half_lap_seconds=None)
                      for item in self.result['result_rows']])
+        error_hypotheses = {}
 
         def score(result, timed_revisions=(revision,)):
             lookup = Mock(return_value=(self.original, result, timed_revisions))
             report = settlement.score_verified(fixture.DAY, [self.baseline_timing_record()],
                 lambda _: (self.original, self.result, [revision]), private_pem=self.private,
-                at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup)
+                at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup,
+                error_hypotheses=error_hypotheses)
             lookup.assert_called_once_with(fixture.RACE)
             self.assertEqual(report['scores'], self.score()['scores'])
             return report
@@ -359,6 +381,9 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(half['root_mean_square_error_seconds'], .5)
         self.assertEqual(half['mean_error_seconds'], -.5)
         self.assertEqual(half['empirical_80pct_interval_coverage'], 1)
+        observations = error_hypotheses['categories']['observation_error']['missing_measurements']
+        self.assertEqual(observations['missing_official_rider_times'], 5)
+        self.assertEqual(observations['unobserved_final_back_scored_races'], 1)
         self.assertSetEqual(set(half), {'state', 'measurement_source', 'interval', 'coverage',
                                        'mean_absolute_error_seconds', 'root_mean_square_error_seconds',
                                        'mean_error_seconds', 'empirical_80pct_interval_coverage'})
@@ -405,14 +430,20 @@ class GoricalSettlementTests(unittest.TestCase):
         ):
             with self.subTest(counter=expected):
                 result = self.result if has_ordinary_result else None
+                diagnostics = {}
                 report = settlement.score_verified(fixture.DAY, variant,
                     lambda _: (self.original, result, [revision]), private_pem=self.private,
-                    at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup)
+                    at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup,
+                    error_hypotheses=diagnostics)
                 if expected is None:
                     self.assertEqual(report, ordinary)
                 else:
                     self.assertEqual(report['official_half_lap_verification']['coverage'][expected], 1)
                 self.assertEqual(report['counts']['scored'], int(has_ordinary_result))
+                if expected == 'baseline_timing_evidence_held':
+                    measures = diagnostics['categories']['observation_error']['missing_measurements']
+                    self.assertEqual(measures['held_half_lap_scored_races'], 1)
+                    self.assertEqual(measures['unobserved_half_lap_scored_races'], 0)
         lookup.assert_not_called()
 
     def test_baseline_timing_overflow_isolated_from_ordinary_rank(self):
