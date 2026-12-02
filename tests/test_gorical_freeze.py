@@ -61,12 +61,12 @@ class GoricalFreezeTests(unittest.TestCase):
     def source(self, race_id, at):
         return freeze.OfficialInputs(dict(card(), race_id=race_id, cutoff_at=CUTOFF.isoformat(), inputs_as_of=at), [])
 
-    def freeze_day(self, *, now=lambda: START, source=None, compare=None, config=None):
+    def freeze_day(self, *, now=lambda: START, source=None, compare=None, config=None, count=1, **options):
         return freeze._freeze_day(store=self.store, code_commit=CODE, output_dir=self.folder,
                                   load_source=source or self.source, private_pem=self.private,
-                                  owner_public_pem=self.public, count=1, predict=predict,
+                                  owner_public_pem=self.public, count=count, predict=predict,
                                   config=config or SimulationConfig(trials=16, max_trials=16), now=now,
-                                  compare=compare)
+                                  compare=compare, **options)
 
     def test_adaptive_p1_readback_checks_the_trial_budget_and_precision_verdict(self):
         report = self.freeze_day(config=SimulationConfig(max_trials=16_000, tolerance=.01))
@@ -222,6 +222,85 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertEqual(report['coverage']['matched_models_outside_compute_reserve'], 1)
         self.assertEqual(report['new_ciphertexts'], 1)
         compare.assert_not_called()
+
+    def test_automatic_comparison_uses_first_eligible_reserve_once(self):
+        candidates = {
+            RACE: START + timedelta(minutes=18),
+            '202610080102': START + timedelta(minutes=19),
+            '202610080103': START + timedelta(minutes=20),
+            '202610080104': START + timedelta(minutes=30),
+        }
+        self.store.index['originals'] = {
+            race: dict(race_id=race, cutoff_at=cutoff.isoformat(), evidence_sha256='1' * 64)
+            for race, cutoff in candidates.items()
+        }
+
+        def source(race, at):
+            if race == '202610080102':
+                raise ValueError('unavailable source')
+            return freeze.OfficialInputs(dict(card(), race_id=race, cutoff_at=candidates[race].isoformat(),
+                inputs_as_of=at), [], {}, matched_source_proof())
+
+        prepare = Mock()
+        compare = Mock(side_effect=lambda source, forecast, at, started: matched_arms(forecast))
+        report = self.freeze_day(source=source, compare=compare, automatic_comparison=True,
+                                 prepare_comparators=prepare, count=4)
+        self.assertEqual(report['new_ciphertexts'], 3)
+        self.assertEqual(report['coverage']['official_source_held'], 1)
+        self.assertEqual(report['coverage']['automatic_comparison_outside_compute_reserve'], 1)
+        self.assertEqual(report['coverage']['automatic_comparison_attempted'], 1)
+        self.assertEqual(report['coverage']['matched_dt_r1_saved'], 1)
+        prepare.assert_called_once_with()
+        compare.assert_called_once()
+        self.assertEqual(compare.call_args.args[0].card['race_id'], '202610080103')
+
+    def test_auto_does_not_prepare_on_existing_archive_or_when_all_races_lack_margin(self):
+        for label, now, slots in (
+            ('existing', START, {'1' * 64}),
+            ('near', START + timedelta(minutes=2), ()),
+        ):
+            with self.subTest(label=label):
+                self.folder = self.folder.with_name(label)
+                prepare, compare = Mock(), Mock()
+                report = self.freeze_day(compare=compare, automatic_comparison=True, now=lambda: now,
+                                         prepare_comparators=prepare, existing_slots=slots)
+                self.assertEqual(report['new_ciphertexts'], 1)
+                prepare.assert_not_called()
+                compare.assert_not_called()
+
+    def test_optional_prepare_failure_or_remaining_reserve_preserves_the_primary_cipher(self):
+        for label, error, elapsed in (
+            ('failure', RuntimeError('private dependency error'), 10),
+            ('inference', None, 10),
+            ('slow', None, 250),
+            ('late', None, 301),
+        ):
+            with self.subTest(label=label):
+                self.folder = self.folder.with_name(label)
+                now = START
+
+                def prepare():
+                    nonlocal now
+                    now = START + timedelta(seconds=elapsed)
+                    if error:
+                        raise error
+
+                compare = Mock(side_effect=RuntimeError('private inference error'))
+                report = self.freeze_day(compare=compare, automatic_comparison=True, now=lambda: now,
+                                         prepare_comparators=prepare)
+                self.assertEqual(report['coverage']['automatic_comparison_attempted'], 1)
+                self.assertEqual(report['new_ciphertexts'], int(label != 'late'))
+                if label == 'inference':
+                    compare.assert_called_once()
+                    self.assertEqual(compare.call_args.args[-1], now.isoformat())
+                    self.assertEqual(report['coverage']['matched_model_inference_held'], 1)
+                else:
+                    compare.assert_not_called()
+                if label == 'failure':
+                    self.assertEqual(report['coverage']['automatic_comparison_preparation_held'], 1)
+                if label != 'late':
+                    path, = self.folder.iterdir()
+                    self.assertNotIn('matched_inputs', freeze.codec.decrypt_evidence(path.read_bytes(), self.private))
 
     def test_create_only_restore_keeps_first_ciphertext_and_validates_bundle(self):
         report = self.freeze_day()
