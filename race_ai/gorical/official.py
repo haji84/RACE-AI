@@ -282,6 +282,71 @@ def _with_cutoff_time_band(inputs, original_meta):
     return card, history, band, support
 
 
+def _prior_meeting_day(row, reader, private_pem, cache):
+    # Use the producer packet sealed with the exact independently admitted
+    # historical result. Older Actions artifacts may have expired.
+    from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError
+
+    key = (checked_sha(row['source_original_evidence_sha256']), checked_sha(row['result_revision_evidence_sha256']))
+    if key in cache:
+        return cache[key]
+    try:
+        store = reader._store(row['day'])
+        race_id = row['race_id']
+        original = store.index['originals'][race_id]
+        revisions = [meta for meta in store.index['results'][race_id] if meta['evidence_sha256'] == key[1]]
+        if original['evidence_sha256'] != key[0] or len(revisions) != 1:
+            raise ValueError('GORICAL_MEETING_DAY_PRIOR_ARCHIVE_LINKAGE')
+        result = store.read(revisions[0], private_pem)
+        if result['original_evidence_sha256'] != key[0]:
+            raise ValueError('GORICAL_MEETING_DAY_PRIOR_RESULT_LINKAGE')
+        from .meeting_day import verified_scheduled_meeting_day
+
+        day = verified_scheduled_meeting_day(store.read(original, private_pem), original,
+                                             result['origin_packets']['producer'])
+    except (GitCipherArchiveError, OSError):
+        # A transient read must not change the history against a fixed archive.
+        raise
+    except (KeyError, TypeError, ValueError):
+        day = None
+    cache[key] = day
+    return day
+
+
+def _with_meeting_day_form(inputs, original_meta, *, reader, private_pem, producer_packets, cache):
+    from .meeting_day import verified_scheduled_meeting_day
+
+    source = inputs.comparison_args
+    payload = source['payload']
+    if (inputs.card['race_id'] != original_meta['race_id']
+            or clock(inputs.card['inputs_as_of']) != clock(original_meta['cutoff_at']) - T15):
+        raise ValueError('GORICAL_MEETING_DAY_TARGET_OR_CLOCK_CHANGED')
+    target_day = verified_scheduled_meeting_day(payload, original_meta,
+                                               producer_packets[payload['producer_run_id']]['producer'])
+    card = dict(inputs.card, context=dict(inputs.card['context'], meeting_day=target_day))
+    history = []
+    source_history = source['history_args']['history_records']
+    by_race = {row['race_id']: row for row in source_history}
+    if len(by_race) != len(source_history):
+        raise ValueError('GORICAL_MEETING_DAY_HISTORICAL_IDENTITIES_CHANGED')
+    support = Counter(target_races_with_meeting_day=1, history_race_references=len(inputs.history))
+    supported_riders = set()
+    for projected in inputs.history:
+        row = by_race[projected['race_id']]
+        if (row['day'] >= source['target']['day']
+                or official_history_record(row, card['inputs_as_of']) != projected):
+            raise ValueError('GORICAL_MEETING_DAY_HISTORY_NOT_FROM_STRICT_PRIOR')
+        day = _prior_meeting_day(row, reader, private_pem, cache)
+        if day is not None:
+            support['history_race_references_with_meeting_day'] += 1
+            supported_riders.update(entrant['rider_id'] for entrant in projected['entrants'])
+            projected = dict(projected, context=dict(projected['context'], meeting_day=day))
+        history.append(projected)
+    support['rider_starts_with_meeting_day_history'] = sum(
+        entrant['rider_id'] in supported_riders for entrant in card['entrants'])
+    return card, history, target_day, support
+
+
 def _single_day_comparison(coverage, matched):
     scores = {'current': {}, 'candidate': {}}
     for measure, pairs in matched.items():
@@ -336,7 +401,7 @@ def _half_lap_report(coverage, pairs):
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
-                        compare_line_role_form=False):
+                        compare_line_role_form=False, compare_meeting_day_form=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -345,7 +410,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
-    if compare_cutoff_time_band and compare_line_role_form:
+    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -357,7 +422,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     cases, candidates = {}, {}
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
-    target_bands, timing_coverage = Counter(), Counter()
+    target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
+    meeting_days = {}
     line_coverage = Counter(dict.fromkeys((
         'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
         'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
@@ -405,6 +471,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             card, history = inputs.card, inputs.history
             candidate_options['line_role_form'] = role_form
             pair_coverage['candidate_adjusted_starts'] += len(role_form)
+        elif compare_meeting_day_form:
+            try:
+                card, history, meeting_day, support = _with_meeting_day_form(
+                    inputs, meta, reader=reader, private_pem=private_pem, producer_packets=cache, cache=meeting_days)
+            except (KeyError, OSError, TypeError, ValueError):
+                pair_coverage['meeting_day_provenance_held'] += 1
+                continue
+            target_meeting_days[str(meeting_day)] += 1
+            pair_coverage.update(support)
+            if not support['rider_starts_with_meeting_day_history']:
+                continue
         else:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -482,6 +559,12 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='line_role_form',
             feature_rule='OFFICIAL_PRIOR_ROLE_TOP3_RESIDUAL_SHRUNK_V1',
             prior_starts=_ROLE_PRIOR_STARTS, absolute_form_bound=_ROLE_FORM_BOUND,
+        )
+    if compare_meeting_day_form:
+        report['meeting_day_form_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='meeting_day',
+            feature_rule='OFFICIAL_SCHEDULED_MEETING_DAY_T15_V1',
+            target_input_races_by_meeting_day=dict(sorted(target_meeting_days.items())),
         )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)

@@ -100,7 +100,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
-            candidate = 'time_band' in card['context'] or line_role_form is not None
+            candidate = any(key in card['context'] for key in ('time_band', 'meeting_day')) or line_role_form is not None
             main = 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -297,6 +297,87 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         comparison = report['line_role_form_comparison']
         self.assertEqual(comparison['coverage']['paired_official_results'], 1)
         self.assertLess(comparison['candidate_minus_current_log_loss']['trifecta'], 0)
+
+    def test_meeting_day_replay_uses_same_seeds_and_holds_without_rider_history(self):
+        card = dict(self.inputs.card, context=dict(self.inputs.card['context'], meeting_day=2))
+        history = list(self.inputs.history)
+        for starts in (0, 3):
+            supporting = dict(target_races_with_meeting_day=1, rider_starts_with_meeting_day_history=starts)
+            with self.subTest(starts=starts), patch.object(
+                official, '_with_meeting_day_form', return_value=(card, history, 2, supporting), create=True,
+            ):
+                report, forecasts, outcomes, config = self._run(compare=False, compare_meeting_day_form=True)
+            evaluation = report['meeting_day_form_comparison']
+            self.assertEqual(evaluation['target_input_races_by_meeting_day'], {'2': 1})
+            self.assertEqual(evaluation['coverage']['rider_starts_with_meeting_day_history'], starts)
+            if starts:
+                self.assertEqual(evaluation['coverage']['paired_official_results'], 1)
+                self.assertEqual(evaluation['independent_future_races'], 0)
+                self.assertEqual(outcomes, [([1, 2, 3], 2), ([1, 2, 3], 2)])
+                self.assertEqual(forecasts[0][2:], forecasts[1][2:])
+                self.assertIs(forecasts[1][3], config)
+                self.assertEqual(forecasts[1][0]['context']['meeting_day'], 2)
+            else:
+                self.assertEqual(evaluation['state'], 'HOLD_NO_VALIDATED_CANDIDATE_INPUTS')
+                self.assertEqual(len(forecasts), 1)
+
+    def test_meeting_day_history_uses_the_saved_result_original_not_a_different_retained_result(self):
+        original_sha, revision_sha = 'b' * 64, 'c' * 64
+        row = dict(self.history_row, source_original_evidence_sha256=original_sha,
+                   result_revision_evidence_sha256=revision_sha)
+        prior_original = {'evidence_sha256': original_sha}
+        prior_result = {'evidence_sha256': revision_sha}
+        store = SimpleNamespace(index={'originals': {row['race_id']: prior_original},
+                                       'results': {row['race_id']: [prior_result]}}, read=Mock())
+        reader = SimpleNamespace(_store=Mock(return_value=store))
+        store.read.side_effect = [dict(original_evidence_sha256='d' * 64)]
+        self.assertIsNone(official._prior_meeting_day(row, reader, b'fixture', {}))
+        store.read.assert_called_once_with(prior_result, b'fixture')
+
+    def test_meeting_day_history_archive_failure_is_neither_missing_data_nor_cached(self):
+        from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError
+
+        row = dict(self.history_row, source_original_evidence_sha256='b' * 64,
+                   result_revision_evidence_sha256='c' * 64)
+        cache = {}
+        for error in (GitCipherArchiveError('ARCHIVE_BLOB_READ_UNAVAILABLE'), OSError()):
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                reader = SimpleNamespace(_store=Mock(side_effect=error))
+                official._prior_meeting_day(row, reader, b'fixture', cache)
+        self.assertFalse(cache)
+
+    def test_meeting_day_copy_joins_exact_originals_and_caches_prior_by_revision(self):
+        from race_ai.gorical import meeting_day
+
+        original_sha, revision_sha = 'b' * 64, 'c' * 64
+        prior = dict(self.history_row, source_original_evidence_sha256=original_sha,
+                     result_revision_evidence_sha256=revision_sha)
+        target_payload = {'producer_run_id': '42'}
+        inputs = official.OfficialInputs(self.inputs.card, self.inputs.history,
+            dict(target=self.row, payload=target_payload, history_args=dict(history_records=[prior])))
+        before = deepcopy(inputs)
+        original_meta = {'evidence_sha256': original_sha}
+        result_meta = {'evidence_sha256': revision_sha}
+        prior_payload = object()
+        result = dict(original_evidence_sha256=original_sha, origin_packets={'producer': 'prior-producer'})
+        store = SimpleNamespace(index={'originals': {prior['race_id']: original_meta},
+                                       'results': {prior['race_id']: [result_meta]}},
+                                read=Mock(side_effect=[result, prior_payload]))
+        reader, cache = SimpleNamespace(_store=Mock(return_value=store)), {}
+        with patch.object(meeting_day, 'verified_scheduled_meeting_day', side_effect=[2, 3, 2]) as verify:
+            options = dict(reader=reader, private_pem=b'fixture', cache=cache,
+                           producer_packets={'42': {'producer': 'target-producer'}})
+            projected = official._with_meeting_day_form(inputs, self.meta, **options)
+            self.assertEqual(official._with_meeting_day_form(inputs, self.meta, **options), projected)
+        self.assertEqual(inputs, before)
+        reader._store.assert_called_once_with(prior['day'])
+        self.assertEqual([call.args for call in verify.call_args_list], [
+            (target_payload, self.meta, 'target-producer'), (prior_payload, original_meta, 'prior-producer'),
+            (target_payload, self.meta, 'target-producer'),
+        ])
+        card, history, day, support = projected
+        self.assertEqual((card['context']['meeting_day'], history[0]['context']['meeting_day'], day), (2, 3, 2))
+        self.assertEqual(support['rider_starts_with_meeting_day_history'], 3)
 
     def test_ready_inputs_without_official_result_are_reported_separately(self):
         report, calls, outcomes, _ = self._run(result=False)
