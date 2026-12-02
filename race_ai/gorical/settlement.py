@@ -10,6 +10,7 @@ from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.keirin_form_fall_blind_pdca import _tickets
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
+from .error_hypotheses import forecast_groups, summarize_error_hypotheses
 from .freeze import _git_pin, _utc, checked_baseline_half_lap_times, codec, validate_shadow_cipher
 from .official import T15, _half_lap_report, _match_half_lap_times, official_history_record
 from .origin import checked_row
@@ -280,7 +281,8 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
                    matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
-                   official_paired_lookup=None, pace_only=False, ordered_mc_only=False):
+                   official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
+                   error_hypotheses=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -288,6 +290,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     read-only loader, and eligible revisions in chronological order.
     Period evaluation supplies matched_days to retain verified pairs in memory
     and skip result lookups for originals without a paired forecast.
+    An optional daily error_hypotheses output binds separate diagnostics to
+    the score digest without changing the archived score.
     """
     day = checked_day(day).isoformat()
     at = _utc(at)
@@ -307,6 +311,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     coverage = Counter()
     seen, decisions, conflicts = {}, {}, set()
     ordinary_daily = matched_days is None and not pace_only
+    if error_hypotheses is not None and (not ordinary_daily or ordered_mc_only):
+        raise ValueError('GORICAL_ERROR_HYPOTHESES_REQUIRE_DAILY_SCORE')
+    diagnostic_groups = {} if error_hypotheses is not None else None
     for item in verified_records:
         counts['records_read'] += 1
         try:
@@ -363,6 +370,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         baseline_starts = len(baseline_times) if baseline_times is not None else 0
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared,
                            baseline_starts, baseline_hold, ordered_trial is not None, ordered_hold)
+        if diagnostic_groups is not None and metrics is not None:
+            diagnostic_groups[slot] = forecast_groups(payload['forecast'])
     for slot in conflicts:
         decisions.pop(slot, None)
     if conflicts:
@@ -382,6 +391,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     ordered_zeros = dict(current=0, candidate=0)
     matched_races = prepared_races = 0
     fingerprint = []
+    diagnostic_rows = []
     for slot, decision in sorted(decisions.items()):
         (reason, revisions, selected, version, metrics, prepared,
          baseline_starts, baseline_hold, ordered_admitted, ordered_hold) = decision
@@ -418,6 +428,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             continue
         counts['scored'] += 1
         scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
+        if diagnostic_groups is not None:
+            timing_diagnosis = (None, 'baseline_timing_evidence_held') if baseline_hold else half_lap
+            diagnostic_rows.append((diagnostic_groups[slot], scores, timing_diagnosis))
         if ordered_admitted:
             if ordered is None:
                 ordered_coverage['held'] += 1
@@ -515,11 +528,14 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                             for arm, outcomes in ordered_arms.items()},
         )
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
+    if error_hypotheses is not None:
+        error_hypotheses.update(summarize_error_hypotheses(
+            day, evidence_sha, counts, coverage, diagnostic_rows, timing_coverage=timing_coverage))
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
-                   pace_only=False, ordered_mc_only=False):
+                   pace_only=False, ordered_mc_only=False, error_hypotheses=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -581,4 +597,5 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                           official_baseline_lookup=(baseline_lookup
                               if matched_days is None and not (pace_only or ordered_mc_only) else None),
                           matched_days=matched_days, pace_only=pace_only, ordered_mc_only=ordered_mc_only,
+                          error_hypotheses=error_hypotheses,
                           **(pace if matched_days is None and not ordered_mc_only else {}))

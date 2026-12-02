@@ -304,7 +304,9 @@ def main():
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
-            report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at)
+            error_hypotheses = {}
+            report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
+                                    error_hypotheses=error_hypotheses)
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
                        if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' and _preview_eligible(report) else {})
             saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha,
@@ -313,7 +315,8 @@ def main():
             if refresh and saved.pop('preview', False):
                 previews.append(dict(day=day, evaluation_sha256=report['evaluation_sha256'],
                                      score_commit=saved['revision']))
-            print(json.dumps(dict(report=report, origin_holds=dict(holds), saved=saved, code_sha=code_sha, official_index_commit=index),
+            print(json.dumps(dict(report=report, error_hypotheses=error_hypotheses, origin_holds=dict(holds),
+                                  saved=saved, code_sha=code_sha, official_index_commit=index),
                              sort_keys=True, allow_nan=False), flush=True)
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
