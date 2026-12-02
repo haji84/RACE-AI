@@ -37,6 +37,8 @@ def _parser():
                           help='Compare one fixed official JST cutoff feature during replay.')
     official.add_argument('--verify-half-lap-time', action='store_true',
                           help='Compare integrated last half-lap times with official results.')
+    official.add_argument('--verify-line-evidence', action='store_true',
+                          help='Count prior confirmed results of the same adjacent line pairs.')
     weather = commands.add_parser('weather-audit', help='Audit retained official weather source shapes.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
@@ -120,7 +122,8 @@ def main(argv=None):
             report = run_official_replay(repo=args.repo, day=args.day, index_commit=args.index_commit,
                 private_pem=private, count=args.count, predict=predict, config=config,
                 compare_cutoff_time_band=args.compare_cutoff_time_band,
-                verify_half_lap_time=args.verify_half_lap_time)
+                verify_half_lap_time=args.verify_half_lap_time,
+                verify_line_evidence=args.verify_line_evidence)
         else:
             from race_ai.gorical.replay import run_replay
 

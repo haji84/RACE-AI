@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: false
+      verify_line_evidence:
+        description: 'Count prior confirmed results for the same adjacent pairs in official lines'
+        required: false
+        type: boolean
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -253,6 +258,7 @@ jobs:
           INDEX_COMMIT: ${{ inputs.index_commit }}
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
+          VERIFY_LINE_EVIDENCE: ${{ inputs.verify_line_evidence }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -265,7 +271,8 @@ jobs:
           status=0
           args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
           if [ "$AUDIT_WEATHER" = true ]; then
-            if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ]; then
+            if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
+               [ "$VERIFY_LINE_EVIDENCE" = true ]; then
               exit 2
             fi
             command=weather-audit
@@ -277,6 +284,9 @@ jobs:
             fi
             if [ "$VERIFY_HALF_LAP_TIME" = true ]; then
               args+=(--verify-half-lap-time)
+            fi
+            if [ "$VERIFY_LINE_EVIDENCE" = true ]; then
+              args+=(--verify-line-evidence)
             fi
           fi
           python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?
