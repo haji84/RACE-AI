@@ -115,6 +115,56 @@ class PaceArchiveTests(TestCase):
     def read(self):
         return pace_archive.read_pace_evidence(self.client, RUN, ATTEMPT, HEAD)
 
+    def test_replay_plan_uses_only_previous_closed_day_and_latest_closed_registration(self):
+        plan = dict(day='2026-12-14', study_first_day='2026-12-06', archive_commit=PIN, count=4,
+                    review_evidence_sha256='9' * 64)
+        at = datetime.fromisoformat('2026-12-15T01:20:00+09:00')
+        paths = {f'{pace_archive.FUTURE_PREFIX}/{day}.json' for day in
+                 ('2026-11-28', '2026-12-06', '2026-12-15')}
+        paths.add(f'{pace_archive.FUTURE_PREFIX}/reviews/fixture/digest.json')
+        with (patch.object(pace_archive.official, '_check_archive_commit'),
+              patch.object(pace_archive, '_future_paths', return_value=paths),
+              patch.object(pace_archive.official, 'RecordStore') as store,
+              patch.object(pace_archive, 'read_research_pace_selection') as select):
+            store.return_value.head = PIN
+            store.return_value.index = {'originals': {'fixture': {}},
+                                        'results': {'fixture': [{'observed_at': '2026-12-14T14:55:00Z'}]}}
+            for state in ('RESEARCH_PACE_ADOPTED', 'RESEARCH_PACE_RETAINED', 'RESEARCH_PACE_ROLLED_BACK'):
+                select.reset_mock()
+                select.return_value = dict(state=state, review_evidence_sha256='9' * 64)
+                self.assertEqual(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at), plan)
+                select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+            self.assertTrue(all(call.args == ('.', '2026-12-14') and call.kwargs == {'index_commit': PIN}
+                                for call in store.call_args_list))
+            select.reset_mock()
+            select.return_value = dict(state='RESEARCH_PACE_REJECTED')
+            self.assertIsNone(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at))
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+
+            select.reset_mock()
+            select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_SCOPE')
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
+                pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+
+            paths.add(f'{pace_archive.FUTURE_PREFIX}/2026-12-08.json')
+            select.reset_mock()
+            select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_CLOCK')
+            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
+                pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
+            select.assert_called_once_with('.', PIN, '2026-12-08', '2026-12-14', HEAD)
+
+            select.reset_mock()
+            prior = {'observed_at': '2026-12-14T14:55:00Z'}
+            not_yet = {'observed_at': at.isoformat()}
+            originals = dict.fromkeys(f'fixture-{i}' for i in range(1, 6))
+            for results in ({'fixture-1': [not_yet]}, {'fixture-5': [prior]},
+                            {'fixture-1': [prior], 'fixture-2': [not_yet]}):
+                with self.subTest(results=results):
+                    store.return_value.index = {'originals': originals, 'results': results}
+                    self.assertIsNone(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at))
+            select.assert_not_called()
+
     def test_prefers_successful_exact_verdict_and_retains_only_safe_projection(self):
         self.add('preflight', preflight())
         self.add('verdict', verdict())
