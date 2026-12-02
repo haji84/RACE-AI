@@ -160,7 +160,7 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertEqual(report['coverage']['pace_trial_outside_compute_reserve'], 1)
         self.assertEqual(report['new_ciphertexts'], 1)
 
-    def test_active_pace_research_adds_two_slots_only_after_a_successful_trial(self):
+    def test_pace_research_preserves_the_primary_batch_limit_after_successful_trial(self):
         from race_ai.gorical.pace_trial import make_pace_trial
 
         originals = self.store.index['originals']
@@ -168,10 +168,12 @@ class GoricalFreezeTests(unittest.TestCase):
             key = RACE[:-2] + f'{number:02}'
             originals[key] = dict(originals[RACE], race_id=key)
         registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))
+        source = Mock(wraps=self.source)
         with patch.object(freeze, 'make_pace_trial_with_budget', wraps=make_pace_trial):
-            report = self.freeze_day(config=SimulationConfig(), count=2, pace_registration=registration)
-        self.assertEqual(report['new_ciphertexts'], 4)
-        self.assertEqual(report['coverage']['pace_trial_saved'], 4)
+            report = self.freeze_day(config=SimulationConfig(), count=2, pace_registration=registration, source=source)
+        self.assertEqual(report['new_ciphertexts'], 2)
+        self.assertEqual(report['coverage']['pace_trial_saved'], 2)
+        self.assertEqual(source.call_count, 2)
 
     def test_line_role_candidate_cannot_be_admitted_as_primary_p1(self):
         self.freeze_day()

@@ -30,7 +30,6 @@ _SHA40 = re.compile(r'[0-9a-f]{40}')
 _COMPARISON_RESERVE = timedelta(seconds=60)
 _AUTOMATIC_COMPARISON_RESERVE = timedelta(minutes=4)
 _PACE_TRIAL_RESERVE = timedelta(seconds=75)
-_PACE_ACTIVE_BATCH_LIMIT = 4
 
 
 def _need(ok, code):
@@ -154,7 +153,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             compare = None
             coverage['automatic_comparison_existing_slots_held'] += 1
         reserve = _AUTOMATIC_COMPARISON_RESERVE
-    attempted, limit = 0, count
+    attempted = 0
     for cutoff, race_id, meta in candidates:
         at, timely = observe(cutoff)
         if not timely:
@@ -165,7 +164,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         if slot in existing_slots or os.path.lexists(path):
             coverage['existing_slot_preserved'] += 1
             continue
-        if attempted >= limit:
+        if attempted >= count:
             break
         attempted += 1
         try:
@@ -289,7 +288,6 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         coverage['new_ciphertexts'] += 1
         if 'pace_trial' in payload:
             coverage['pace_trial_saved'] += 1
-            limit = max(limit, _PACE_ACTIVE_BATCH_LIMIT)
         for arm in payload.get('matched_inputs', {}).get('models', ()):
             coverage[f'matched_{arm}_saved'] += 1
         if path.read_bytes() != raw:
