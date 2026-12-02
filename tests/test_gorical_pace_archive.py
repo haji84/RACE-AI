@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from race_ai.gorical import pace_archive, pace_calibration as pace
-from race_ai.keirin_github_evidence_client import API
+from race_ai.keirin_github_evidence_client import API, PACE_WORKFLOW_RUNS
 from scripts import keirin_gorical_retain_pace as cli
 from tests.test_keirin_nationwide_cipher_history import git
 
@@ -550,7 +550,8 @@ class PaceArchiveTests(TestCase):
         with TemporaryDirectory() as folder:
             payload = Path(folder) / 'event.json'
             payload.write_text(json.dumps(event()))
-            env = dict(cli.RUNTIME, GITHUB_EVENT_PATH=str(payload), GITHUB_WORKSPACE=folder, GITHUB_SHA=HEAD)
+            env = dict(cli.RUNTIME, GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(payload),
+                       GITHUB_WORKSPACE=folder, GITHUB_SHA=HEAD)
             args = ['--repo', folder, '--upstream-run', RUN, '--upstream-attempt', ATTEMPT, '--upstream-sha', HEAD]
             with (patch.dict(cli.os.environ, env, clear=True),
                   patch.object(cli.archive, '_cmd', return_value=(0, HEAD)),
@@ -564,3 +565,81 @@ class PaceArchiveTests(TestCase):
                 args[5] = '1'
                 self.assertEqual(cli.main(args), 1)
                 self.assertEqual(read.call_count, 1)
+
+    def test_reconciles_unstored_bot_verdict_after_missing_completion(self):
+        self.add('verdict', verdict())
+        listed = dict(self.run, event='repository_dispatch', actor=BOT, conclusion='success', updated_at=COMPLETE)
+        self.run = listed
+        older = dict(listed, id=int(RUN) - 1, updated_at='2026-12-01T17:03:00Z')
+        later_no_fit = dict(listed, id=int(RUN) + 1, created_at='2026-12-01T23:00:00Z',
+                            updated_at='2026-12-01T23:01:00Z')
+        user_dispatch = dict(listed, id=int(RUN) + 2, actor=dict(id=1, login='owner', type='User'))
+        rows = [older, listed, later_no_fit, user_dispatch]
+        self.client.json.side_effect = lambda path: (
+            dict(total_count=len(rows), workflow_runs=rows) if path == PACE_WORKFLOW_RUNS else self.read_api(path))
+        clock = datetime.fromisoformat('2026-12-02T11:30:00+09:00')
+        with (patch.object(cli, '_retained_attempts', return_value={(older['id'], int(ATTEMPT), HEAD)}),
+              patch.object(cli, 'append_pace_evidence', return_value={'written': True}) as retain):
+            result = cli.reconcile_recent('.', self.client, now=clock)
+        self.assertEqual(result['retained'][0]['upstream_run_id'], RUN)
+        self.assertEqual(result['retained'][0]['kind'], 'verdict')
+        self.assertEqual(retain.call_args.args[1]['source']['upstream_run_id'], int(RUN))
+        attempts = [row.args[0] for row in self.client.json.call_args_list if '/attempts/' in row.args[0]]
+        self.assertEqual(attempts, [RUN_URL.removeprefix(API) + '/attempts/' + ATTEMPT])
+
+    def test_recovery_authenticates_the_wake_before_reading_run_inventory(self):
+        with TemporaryDirectory() as folder:
+            payload = Path(folder) / 'event.json'
+            env = dict(cli.RUNTIME, GITHUB_EVENT_NAME='repository_dispatch', GITHUB_EVENT_PATH=str(payload),
+                       GITHUB_WORKSPACE=folder, GITHUB_SHA=HEAD,
+                       GITHUB_ACTOR=BOT['login'], GITHUB_ACTOR_ID=str(BOT['id']))
+            args = ['--repo', folder, '--reconcile-recent']
+            notice = dict(action='keirin-official-sp-result-ready', repository=REPO, sender=BOT,
+                          client_payload={'run_id': 101})
+            with (patch.dict(cli.os.environ, env, clear=True),
+                  patch.object(cli.archive, '_cmd', return_value=(0, HEAD)),
+                  patch.object(cli, 'reconcile_recent', return_value={'retained': []}) as recover,
+                  redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+                payload.write_text(json.dumps(notice))
+                self.assertEqual(cli.main(args), 0)
+                recover.assert_called_once()
+                payload.write_text(json.dumps(dict(notice, sender=dict(BOT, id=2))))
+                self.assertEqual(cli.main(args), 1)
+                payload.write_text(json.dumps(dict(notice, action='keirin-official-sp-source-ready')))
+                self.assertEqual(cli.main(args), 1)
+                self.assertEqual(recover.call_count, 1)
+
+    def test_recovery_can_upgrade_a_ready_preflight_to_its_verdict(self):
+        self.add('preflight', preflight())
+        saved = self.read()
+        saved['report']['state'] = 'READY_FOR_AUTHENTICATED_FIT'
+        saved['evidence_sha256'] = pace.digest({key: value for key, value in saved.items() if key != 'evidence_sha256'})
+        _, _, path = pace_archive._archive_record(saved)
+        with (patch.object(cli.official, 'fetch_partial_head', return_value=PIN),
+              patch.object(cli.archive, '_cmd', return_value=(0, path)),
+              patch.object(cli.archive, 'read_blob_bytes', return_value=json.dumps(saved).encode())):
+            self.assertEqual(cli._retained_attempts('.', {PLAN['fit_day']}), set())
+
+    def test_recovery_is_bounded_and_continues_after_a_bad_attempt(self):
+        now = datetime.fromisoformat('2026-12-02T11:30:00+09:00')
+        picked = [(number, 1, HEAD) for number in (103, 102, 101)]
+        with (patch.object(cli, '_recent_attempts', return_value=[(identity, NOW) for identity in picked]),
+              patch.object(cli, '_retained_attempts', return_value=set()),
+              patch.object(cli, '_completed_calibration', return_value=True),
+              patch.object(cli, '_retain', side_effect=[ValueError(), {'kind': 'verdict'}, {'kind': 'verdict'}]) as read):
+            self.client.stopped_reason = None
+            recovered = cli.reconcile_recent('.', self.client, now=now)
+        self.assertEqual([call.args[2] for call in read.call_args_list], ['103', '102'])
+        self.assertEqual(recovered['failed'], 1)
+        self.assertEqual(recovered['retained'], [{'kind': 'verdict'}])
+
+    def test_recovery_uses_its_artifact_allowance_on_runs_that_fit(self):
+        now = datetime.fromisoformat('2026-12-02T11:30:00+09:00')
+        picked = [(number, 1, HEAD) for number in (103, 102, 101)]
+        with (patch.object(cli, '_recent_attempts', return_value=[(identity, NOW) for identity in picked]),
+              patch.object(cli, '_retained_attempts', return_value=set()),
+              patch.object(cli, '_completed_calibration', side_effect=[False, False, True]),
+              patch.object(cli, '_retain', return_value={'kind': 'verdict'}) as read):
+            recovered = cli.reconcile_recent('.', self.client, now=now)
+        self.assertEqual(read.call_args.args[2], '101')
+        self.assertEqual(recovered['retained'], [{'kind': 'verdict'}])
