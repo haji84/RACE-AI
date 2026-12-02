@@ -44,6 +44,12 @@ class GoricalEvolutionTests(unittest.TestCase):
         trend = candidates['damped_ability_trend']
         self.assertEqual(trend.forecast_config(), dict(config.forecast_config(), ability_trend=True))
         self.assertNotIn('damped_ability_trend', research_candidates(trend))
+        tactics = candidates['final_back_limited_tactics']
+        self.assertEqual(tactics.forecast_config(), dict(config.forecast_config(), tactics_until_final_back=True))
+        self.assertNotIn('final_back_limited_tactics', research_candidates(tactics))
+        for study_config in (SimulationConfig(trials=1000, max_trials=2000, tolerance=.02),
+                             SimulationConfig(trials=5000, max_trials=5000)):
+            self.assertNotIn('final_back_limited_tactics', research_candidates(study_config))
         self.assertTrue(all(candidate.trials == config.trials for candidate in candidates.values()))
 
     def test_retrospective_gain_only_qualifies_for_future_validation(self):

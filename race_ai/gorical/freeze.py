@@ -86,6 +86,7 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
     _need('profile_finish_evidence' not in forecast['config'], 'RESEARCH_PROFILE_FINISH_NOT_ADMITTED_FOR_P1')
     _need('ability_uncertainty_scale' not in forecast['config'], 'RESEARCH_ABILITY_UNCERTAINTY_NOT_ADMITTED_FOR_P1')
     _need('ability_trend' not in forecast['config'], 'RESEARCH_ABILITY_TREND_NOT_ADMITTED_FOR_P1')
+    _need('tactics_until_final_back' not in forecast['config'], 'RESEARCH_FINAL_BACK_TACTICS_NOT_ADMITTED_FOR_P1')
     _need('final_pace_scale' not in forecast['config'], 'RESEARCH_PACE_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])

@@ -61,6 +61,7 @@ class SimulationConfig:
     form_estimator: str = 'decayed_average'
     ability_uncertainty_scale: float = 1.0
     ability_trend: bool = False
+    tactics_until_final_back: bool = False
 
     def __post_init__(self):
         if (type(self.trials) is not int or type(self.max_trials) is not int
@@ -83,6 +84,10 @@ class SimulationConfig:
             raise ValueError('GORICAL form estimator is unsupported')
         if type(self.ability_trend) is not bool:
             raise ValueError('GORICAL ability trend must be a boolean')
+        if type(self.tactics_until_final_back) is not bool:
+            raise ValueError('GORICAL tactics_until_final_back must be a boolean')
+        if self.tactics_until_final_back and (self.tolerance is not None or self.trials > _MAX_MOTION_BATCH):
+            raise ValueError('GORICAL_TACTICS_PHASE_GATE_REQUIRES_FIXED_SINGLE_BATCH')
 
     def forecast_config(self):
         """Use established wire fields for the default model and retained P1."""
@@ -93,6 +98,8 @@ class SimulationConfig:
             del values['ability_uncertainty_scale']
         if not self.ability_trend:
             del values['ability_trend']
+        if not self.tactics_until_final_back:
+            del values['tactics_until_final_back']
         return values
 
 
@@ -561,7 +568,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     attack_style = np.isin(style, ('MAKURI', '捲', '捲り'))
     follow_style = np.isin(style, ('OI', 'MARK', '追', 'マーク'))
     late_style = np.isin(style, ('SASHI', '差', '差し'))
-    attack = riders['attack_tendency'] * 1.8 + rng.normal(0, 0.24, shape)
+    attack_noise = rng.normal(0, 0.24, shape)
+    attack = riders['attack_tendency'] * 1.8 + attack_noise
     indices = np.arange(size)
     teammate_index = np.maximum(teammate, 0)
     course = context.get('lap_m', 400)
@@ -599,6 +607,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     phase_actions = [{action: 0 for action in _ACTIONS}]
     phase_motion = [np.stack((speed, distance, energy), axis=2).sum(axis=0)]
     for stage, target in enumerate(targets):
+        # Stage 2 reaches FINAL_BACK. Retain each trial's rider noise after it.
+        stage_attack = attack_noise if config.tactics_until_final_back and stage >= 3 else attack
         accumulated = np.zeros(len(_ACTIONS), dtype=int)
         final = stage == len(targets) - 1
         checkpoint_reached = np.zeros((count, 1), dtype=bool)
@@ -620,7 +630,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             own_pace = speed[rows, teammate_index]
             style_effect = (0.24 * front_style * (stage <= 2) + 0.27 * attack_style * (1 <= stage <= 3)
                             - 0.18 * follow_style * can_follow + 0.23 * late_style * final)
-            willingness = (attack + style_effect + 0.14 * base + 0.75 * (energy - 0.52)
+            willingness = (stage_attack + style_effect + 0.14 * base + 0.75 * (energy - 0.52)
                            + pressure[stage] - 0.31 * can_follow + rng.normal(0, 0.19, shape))
             close = (nearest < 7) & (front_gap > 1.5)
             action = np.zeros(shape, dtype=np.int8)

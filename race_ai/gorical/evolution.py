@@ -8,7 +8,7 @@ from math import isclose, isfinite
 
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 
-from .model import MODEL_VERSION, SimulationConfig
+from .model import MODEL_VERSION, SimulationConfig, _MAX_MOTION_BATCH
 from .replay import JST
 
 TUNE_FIRST = '2026-11-11'
@@ -128,6 +128,8 @@ def research_candidates(control):
         'wider_ability_uncertainty': dict(ability_uncertainty_scale=1.25),
         'damped_ability_trend': dict(ability_trend=True),
     }
+    if control.trials <= _MAX_MOTION_BATCH and control.tolerance is None:
+        proposals['final_back_limited_tactics'] = dict(tactics_until_final_back=True)
     return {name: replace(control, **alteration) for name, alteration in proposals.items()
             if any(getattr(control, key) != value for key, value in alteration.items())}
 
