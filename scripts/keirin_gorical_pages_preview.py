@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import which
 from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
 
@@ -249,7 +250,7 @@ def _read_pin(repo, pin, current):
     return pin
 
 
-def _render_report(repo, day, pin, secret, at, code_sha):
+def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -261,6 +262,10 @@ def _render_report(repo, day, pin, secret, at, code_sha):
         raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
     with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
         report = stage_preview(repo, Path(folder), packet, book)
+        if browser_executable is not None:
+            from race_ai.gorical.pages_browser import verify_preview_in_browser
+
+            report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
     return dict(report, schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
                 archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
                 official_originals=packet['official_originals'], holds=packet['holds'])
@@ -307,6 +312,8 @@ def main(argv=None):
     parser.add_argument('--index-commit')
     parser.add_argument('--upstream-run')
     parser.add_argument('--upstream-sha')
+    parser.add_argument('--browser-check', action='store_true',
+                        help='Verify a manual protected preview with the runner-provided browser.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--score-refresh', action='store_true')
     mode.add_argument('--p1-refresh', action='store_true')
@@ -323,6 +330,14 @@ def main(argv=None):
         event = os.getenv('GITHUB_EVENT_NAME')
         if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
+        browser_options = {}
+        if args.browser_check:
+            if event != 'workflow_dispatch' or args.score_refresh or args.p1_refresh:
+                raise ValueError('GORICAL_PAGES_BROWSER_MANUAL_REQUIRED')
+            executable = which('google-chrome') or which('chromium')
+            if executable is None:
+                raise ValueError('GORICAL_PAGES_BROWSER_UNAVAILABLE')
+            browser_options['browser_executable'] = executable
         if args.score_refresh and any((args.day, args.index_commit, args.upstream_run, args.upstream_sha)):
             raise ValueError('GORICAL_PAGES_SCORE_INPUT_MISMATCH')
         if args.p1_refresh:
@@ -353,7 +368,7 @@ def main(argv=None):
                 raise ValueError('GORICAL_PAGES_MANUAL_INPUT_MISMATCH')
             day = args.day or datetime.now(JST).date().isoformat()
         day = checked_day(day).isoformat()
-        report = _render_report(repo, day, pin, secret, None, code_sha)
+        report = _render_report(repo, day, pin, secret, None, code_sha, **browser_options)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
         print(json.dumps(dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)))
