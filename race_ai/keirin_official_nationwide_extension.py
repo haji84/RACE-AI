@@ -54,6 +54,8 @@ def _source(raw, expected):
 # L1 card for Matsudo 1R.
 # Run 45850765633 verified Girls second heat (L1), Challenge semifinal (A3),
 # and A selection (A1/A2) against three matching official seven-rider cards.
+# Run 46972437645 verified the future S first preliminary (9 riders, S1/S2)
+# and Girls general (7 riders, L1) cards under the exact labels below.
 # A label never supplies a qualification rule or any missing card input.
 OBSERVED_CLASSES = {
     'A級チャレンジ予選': 'CHALLENGE',
@@ -72,6 +74,7 @@ OBSERVED_CLASSES = {
     'A級決勝': 'A1_A2',
     'S級予選': 'S',
     'S級初日特選': 'S',
+    'S級一次予選': 'S',
     'S級一次予選1': 'S',
     'S級一次予選2': 'S',
     'S級選抜': 'S',
@@ -86,6 +89,7 @@ OBSERVED_CLASSES = {
     'L級ガールズ予選': 'GIRLS',
     'L級ガールズ予選(第1走)': 'GIRLS',
     'L級ガールズ予選(第2走)': 'GIRLS',
+    'L級ガールズ一般': 'GIRLS',
     'L級ガールズ準決勝': 'GIRLS',
     'L級ガールズ選抜': 'GIRLS',
     'L級ガールズ特選': 'GIRLS',
