@@ -12,12 +12,17 @@ on:
     inputs:
       day:
         description: 'JST date in the saved official archive'
-        required: true
+        required: false
         type: string
       index_commit:
         description: 'Full Git SHA from the existing official archive'
-        required: true
+        required: false
         type: string
+      screen_archive:
+        description: 'Evaluate the fixed secondary-archive candidate screen'
+        required: false
+        type: boolean
+        default: false
       compare_cutoff_time_band:
         description: 'Compare an official JST cutoff feature with the current replay model'
         required: false
@@ -44,7 +49,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  group: gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}
   cancel-in-progress: true
 
 env:
@@ -173,7 +178,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   parameter-screen:
-    if: github.repository == 'haji84/RACE-AI' && github.event_name == 'push'
+    if: >-
+      github.repository == 'haji84/RACE-AI' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+        github.ref == 'refs/heads/main' && github.ref_protected && inputs.screen_archive))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -196,9 +205,13 @@ jobs:
           python - "$private/report.json" <<'PYBLOCK'
           import json, os, sys
           from pathlib import Path
+          from research.chatgpt_dt_r1.policy import digest
 
           report = json.loads(Path(sys.argv[1]).read_bytes())
-          proof = {key: report[key] for key in ('period', 'coverage', 'candidate_screening')}
+          proof = {key: report[key] for key in ('period', 'coverage', 'candidate_screening',
+                                               'scores', 'candidate_minus_dynamic_log_loss_ci95', 'elapsed_seconds')}
+          proof.update(code_sha=os.environ['GITHUB_SHA'], dataset_sha256=report['dataset']['dataset_sha256'],
+                       report_sha256=digest({k: v for k, v in report.items() if k != 'elapsed_seconds'}))
           print('GORICAL_CANDIDATE_SCREEN ' + json.dumps(proof, sort_keys=True))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               print('## GORICAL retrospective parameter screen', '~~~json',
@@ -208,7 +221,7 @@ jobs:
   official-replay:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
-      github.ref == 'refs/heads/main' && github.ref_protected
+      github.ref == 'refs/heads/main' && github.ref_protected && !inputs.screen_archive
     permissions:
       contents: read
       actions: read
@@ -246,6 +259,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
           trap 'rm -rf -- "$private"' EXIT
           status=0

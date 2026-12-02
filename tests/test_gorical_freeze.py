@@ -83,12 +83,27 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertGreater(adaptive['simulation_seconds'], 0)
 
         payload = freeze.codec.decrypt_evidence(raw, self.private)
+        self.assertEqual(payload['forecast']['config'], {
+            'trials': 1000, 'max_trials': 16000, 'tolerance': .01, 'recency_days': 21.0,
+            'baseline_days': 365.0, 'shrinkage': 8.0, 'draft_strength': .19,
+            'travel_weight': 1.0, 'form_weight': 1.0,
+        })
+        payload['forecast']['config']['form_estimator'] = 'mean_reverting'
+        with self.assertRaisesRegex(ValueError, 'ADAPTIVE_MONTE_CARLO_CONFIG'):
+            freeze._adaptive_monte_carlo(payload['forecast'])
+        del payload['forecast']['config']['form_estimator']
         payload['forecast']['simulation']['trials'] = 2345
         payload['forecast_sha256'] = freeze.digest(payload['forecast'])
         tampered = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
         with self.assertRaisesRegex(ValueError, 'ADAPTIVE_MONTE_CARLO'):
             freeze.validate_shadow_cipher(
                 tampered, private_pem=self.private, expected_cipher_sha256=sha256(tampered).hexdigest())
+
+    def test_research_form_estimator_cannot_be_sealed_as_primary_p1(self):
+        config = SimulationConfig(trials=16, max_trials=16, form_estimator='mean_reverting')
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_FORM_NOT_ADMITTED_FOR_P1'):
+            self.freeze_day(config=config)
+        self.assertFalse(list(self.folder.iterdir()))
 
     def test_matched_predictions_are_bound_to_shared_input_and_primary_cipher(self):
         def matched(source, forecast, at, started):

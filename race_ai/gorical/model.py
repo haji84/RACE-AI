@@ -8,9 +8,9 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from hashlib import sha256
-from itertools import permutations
+from itertools import groupby, permutations
 import json
-from math import cos, exp, isfinite, log, radians, sqrt
+from math import cos, exp, fsum, isfinite, log, radians, sqrt
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
@@ -46,6 +46,7 @@ class SimulationConfig:
     draft_strength: float = 0.19
     travel_weight: float = 1.0
     form_weight: float = 1.0
+    form_estimator: str = 'decayed_average'
 
     def __post_init__(self):
         if (type(self.trials) is not int or type(self.max_trials) is not int
@@ -62,6 +63,16 @@ class SimulationConfig:
                 raise ValueError('GORICAL parameter lies outside its supported range')
         if self.recency_days > self.baseline_days:
             raise ValueError('GORICAL recency window exceeds baseline window')
+        if (type(self.form_estimator) is not str
+                or self.form_estimator not in ('decayed_average', 'mean_reverting')):
+            raise ValueError('GORICAL form estimator is unsupported')
+
+    def forecast_config(self):
+        """Use the established wire fields for the default estimator and retained P1."""
+        values = asdict(self)
+        if self.form_estimator == 'decayed_average':
+            del values['form_estimator']
+        return values
 
 
 def _clock(value):
@@ -295,6 +306,28 @@ def _context_match(current, past):
     return sum(support) / len(support) if support else None
 
 
+def _mean_reverting_form(rows, baseline, config):
+    """Filter dated residuals from oldest activity to the prediction clock."""
+    samples = sorted(((days, score) for days, score, dated, *_ in rows if dated), reverse=True)
+    stationary_variance = 1 / config.shrinkage
+    mean, variance = 0.0, stationary_variance
+    last_age = None
+    for age, simultaneous in groupby(samples, key=lambda sample: sample[0]):
+        if last_age is not None:
+            persistence = 2 ** (-(last_age - age) / config.recency_days)
+            mean *= persistence
+            variance = stationary_variance + persistence ** 2 * (variance - stationary_variance)
+        scores = [score for _, score in simultaneous]
+        # Equal-clock observations share one update with unit variance per result.
+        observation_variance = 1 / len(scores)
+        residual = fsum(scores) * observation_variance - baseline
+        gain = variance / (variance + observation_variance)
+        mean += gain * (residual - mean)
+        variance *= 1 - gain
+        last_age = age
+    return 0.0 if last_age is None else mean * 2 ** (-last_age / config.recency_days)
+
+
 def _rider_state(card, history, as_of, config):
     samples = {rider['rider_id']: [] for rider in card['cars'].values()}
     context = card['context']
@@ -364,7 +397,10 @@ def _rider_state(card, history, as_of, config):
         if center is not None and rider['pre_rating'] is not None:
             anchor = min(0.85, max(-0.85, (rider['pre_rating'] - center) / 12))
         base = (long_sum + config.shrinkage * anchor) / (long_weight + config.shrinkage)
-        form = (recent_sum - recent_weight * base) / (recent_weight + config.shrinkage)
+        if config.form_estimator == 'mean_reverting':
+            form = _mean_reverting_form(rows, base, config)
+        else:
+            form = (recent_sum - recent_weight * base) / (recent_weight + config.shrinkage)
         affinity = (context_sum - context_weight * base) / (context_weight + config.shrinkage * 2)
         recent_load = sum(exp(-days / 2.5) for days in dated if days < 7)
         states[car] = {
@@ -753,7 +789,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     result = {
         'model_version': MODEL_VERSION, 'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
-        'inputs_as_of': card['inputs_as_of'], 'config': asdict(config),
+        'inputs_as_of': card['inputs_as_of'], 'config': config.forecast_config(),
         'input_sha256': _sha({'card': card, 'history_sha256': history_sha}),
         'training_sha256': history_sha, 'scratch_cars': card['scratches'],
         'distribution_condition': 'active_field_strict_finish_no_tie_or_nonfinish',

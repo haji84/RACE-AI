@@ -17,6 +17,7 @@ def research_candidates(control):
         'shorter_form_memory': dict(recency_days=7.0),
         'lower_draft_strength': dict(draft_strength=.10),
         'stronger_shrinkage': dict(shrinkage=16.0),
+        'mean_reverting_form': dict(form_estimator='mean_reverting'),
     }
     return {name: replace(control, **alteration) for name, alteration in proposals.items()
             if any(getattr(control, key) != value for key, value in alteration.items())}
