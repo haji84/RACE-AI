@@ -1,7 +1,9 @@
 """Screen bounded GORICAL parameter candidates before any future enrollment."""
 
+from collections import Counter
 from dataclasses import replace
-from math import isfinite
+from itertools import permutations
+from math import isclose, isfinite
 
 from research.chatgpt_dt_r1.policy import digest
 
@@ -9,6 +11,54 @@ TUNE_FIRST = '2026-11-11'
 TUNE_LAST = '2026-11-15'
 MIN_TUNE_DAYS = 4
 MIN_TUNE_RACES = 100
+_ORDERED_MC_TRIALS = 1000
+_ORDERED_MC_CALIBRATION_INPUT = 'GORICAL_ORDERED_MC_CALIBRATION_INPUT'
+
+
+def ordered_half_count_score_inputs(forecast):
+    """Return comparative scores' inputs from a fixed, unmodified finish simulation."""
+    trials = _ORDERED_MC_TRIALS
+    invalid = _ORDERED_MC_CALIBRATION_INPUT
+    try:
+        phases = forecast['phases']
+        current_winner = phases['GOAL']['leader']
+        current_exacta = forecast['exacta']
+        current_trifecta = forecast['trifecta']
+        back_leaders = phases['FINAL_BACK']['leader']
+        cars = set(current_winner)
+        if (forecast['simulation']['trials'] != trials
+                or not 3 <= len(cars) <= 9 or not cars <= set('123456789')
+                or current_trifecta.keys() != {'-'.join(order) for order in permutations(cars, 3)}):
+            raise ValueError(invalid)
+
+        trifecta, exacta, winner = {}, Counter(), Counter()
+        exacta_counts, winner_counts = Counter(), Counter()
+        denominator = 2 * trials + len(current_trifecta)
+        for ticket, probability in current_trifecta.items():
+            if type(probability) not in (float, int) or not 0 <= probability <= 1:
+                raise ValueError(invalid)
+            unrounded = trials * probability
+            count = round(unrounded)
+            if not isclose(unrounded, count, rel_tol=0, abs_tol=1e-10):
+                raise ValueError(invalid)
+            first, second, _ = ticket.split('-')
+            prefix = f'{first}-{second}'
+            exacta_counts[prefix] += count
+            winner_counts[first] += count
+            # Integer doubled numerators keep equal counts tied after marginalization.
+            numerator = 2 * count + 1
+            trifecta[ticket] = numerator / denominator
+            exacta[prefix] += numerator
+            winner[first] += numerator
+        if (sum(winner_counts.values()) != trials
+                or current_exacta != {ticket: count / trials for ticket, count in exacta_counts.items()}
+                or current_winner != {car: count / trials for car, count in winner_counts.items()}):
+            raise ValueError(invalid)
+        return dict(trifecta=trifecta, exacta={ticket: count / denominator for ticket, count in exacta.items()},
+                    phases=dict(GOAL={'leader': {car: count / denominator for car, count in winner.items()}},
+                                FINAL_BACK={'leader': back_leaders}))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError(invalid) from None
 
 
 def research_candidates(control):
