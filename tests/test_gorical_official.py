@@ -1,5 +1,7 @@
 from copy import deepcopy
+from hashlib import sha256
 from itertools import permutations
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -95,17 +97,17 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         })
         reader = Mock()
         timed_reader = Mock()
-        config, observed = object(), []
+        config, observed = SimpleNamespace(trials=1000, max_trials=1000, tolerance=None), []
         result_opened = False
 
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
-                    profile_finish_evidence=None):
+                    profile_finish_evidence=None, programmed_distance=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None
-                         or (ablation_fixture and 'lines' not in card))
+                         or programmed_distance is not None or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -114,6 +116,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     'exacta': {ticket[:3]: mass for ticket, mass in trifecta.items()},
                     'phases': {'GOAL': {'leader': {'1': 0.4, '2': 0.35, '3': 0.25}},
                                'FINAL_BACK': {'leader': {'1': 0.2, '2': 0.5, '3': 0.3}}}}
+            if programmed_distance is not None:
+                self.assertEqual(programmed_distance, (2025, 5))
+                prediction['model_version'] = 'gorical-programmed-motion-v1'
             if zero_true:
                 prediction['simulation'] = {'trials': 1000}
                 prediction['phases']['GOAL']['leader'] = {'1': .2, '2': .4, '3': .4}
@@ -122,9 +127,10 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                                               profile_finish_riders=int(profile_uses > 0))
             if include_half_lap_times:
                 self.assertEqual(card['context']['lap_m'], 400)
-                prediction['half_lap_times'] = {
-                    str(car): dict(mean_seconds=12, p10_seconds=11, p90_seconds=13) for car in (1, 2, 3)
-                }
+                forecast = dict(mean_seconds=12, p10_seconds=11, p90_seconds=13)
+                if programmed_distance is not None:
+                    forecast = dict(mean_seconds=14.5, p10_seconds=13, p90_seconds=15)
+                prediction['half_lap_times'] = {str(car): forecast for car in (1, 2, 3)}
             return prediction
 
         baseline_row = dict(self.row, result_revision_evidence_sha256='b' * 64)
@@ -166,7 +172,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
-        if not verify_half_lap:
+        if not verify_half_lap and not options.get('compare_programmed_motion'):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
@@ -735,3 +741,52 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         half_lap = report['official_half_lap_verification']
         self.assertEqual(half_lap['coverage']['geometry_missing'], 1)
         self.assertEqual(half_lap['coverage']['matched_rider_starts'], 0)
+
+
+    def _programmed_inputs(self):
+        detail_header = dict(resultCd=0, C0201data=dict(
+            selRaceNo=1, txtEventDate='2026/12/01', kyori='2025', syukai='5'))
+        detail = ('<html><body><script>var jsonData = {}; jsonData["SC0201"] = ' + json.dumps(detail_header)
+                  + ';</script><script src="/sp/static/js/SC0201_v.js"></script></body></html>').encode()
+        source_sha = sha256(detail).hexdigest()
+        source_at = '2026-12-01T00:20:00+00:00'
+        snapshot = dict(race_id=self.row['race_id'], published_cutoff_at=self.row['cutoff_at'], as_of=source_at,
+                        cutoff_source=dict(captured_at=source_at, bytes_sha256=source_sha))
+        target = dict(self.row, source_sha256=source_sha)
+        proof = dict(state='GITHUB_PRE_CUTOFF_ORIGIN_VERIFIED', race_id=self.row['race_id'],
+                     official_cutoff_at=self.row['cutoff_at'], latest_server_evidence_at=self.row['source_verified_at'])
+        payload = dict(race_id=self.row['race_id'], snapshot=snapshot, baseline_arguments=dict(
+            card_arguments=dict(detail_raw=detail, detail_sha256=source_sha, detail_observed_at=source_at)))
+        card = dict(self.inputs.card, context={'venue': '28', 'lap_m': 400, 'straight_m': 55})
+        return official.OfficialInputs(card, self.inputs.history,
+            dict(target=target, payload=payload, original=dict(snapshot=snapshot,
+                 origin_receipts={'baseline_origin': proof})))
+
+    def test_programmed_motion_joins_exact_distance_and_same_result_times_for_both_arms(self):
+        inputs = self._programmed_inputs()
+        report, calls, outcomes, _ = self._run(compare=False, inputs=inputs, compare_programmed_motion=True)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(outcomes[0], outcomes[1])
+        comparison = report['programmed_motion_comparison']
+        self.assertEqual(comparison['model_version'], 'gorical-programmed-motion-v1')
+        self.assertEqual(comparison['coverage']['timed_races'], 1)
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertEqual(comparison['timings']['current']['starts'], 2)
+        self.assertAlmostEqual(comparison['timings']['current']['absolute_error'], 3.0)
+        self.assertAlmostEqual(comparison['timings']['candidate']['absolute_error'], 4.0)
+        self.assertNotIn(self.row['race_id'], json.dumps(comparison))
+        self.assertNotIn('official_half_lap_verification', report)
+
+    def test_programmed_motion_does_not_pair_wrong_timing_revision_or_unbound_distance(self):
+        inputs = self._programmed_inputs()
+        corrected, _, _, _ = self._run(compare=False, inputs=inputs, corrected=True, compare_programmed_motion=True)
+        comparison = corrected['programmed_motion_comparison']
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertEqual(comparison['coverage']['timed_races'], 0)
+        self.assertEqual(comparison['timings']['current']['starts'], 0)
+        inputs.comparison_args['target']['source_sha256'] = '0' * 64
+        held, calls, _, _ = self._run(compare=False, inputs=inputs, compare_programmed_motion=True)
+        comparison = held['programmed_motion_comparison']
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(comparison['coverage']['candidate_forecasts'], 0)
+        self.assertEqual(comparison['source_holds'], {'OFFICIAL_SOURCE_BINDING': 1})
