@@ -2,12 +2,24 @@
 
 from collections import defaultdict
 
-from research.chatgpt_dt_r1.policy import checked_day
+from research.chatgpt_dt_r1.policy import checked_day, digest
 
 from .replay import _summarize, paired_day_interval
 
 
 _MARKETS = ('trifecta', 'exacta')
+
+
+def matched_comparison_study():
+    """Return the fixed matched forecast comparison registered on Issue #611."""
+    study = dict(
+        schema='GORICAL_MATCHED_OFFICIAL_PERIOD_STUDY_V1',
+        registered_at='2026-12-02T08:56:08+00:00',
+        registration_issue_comment=7340130917,
+        first_day='2026-12-03',
+        last_day='2026-12-09',
+    )
+    return dict(study, study_sha256=digest(study))
 
 
 def _market_summary(by_day):

@@ -1,6 +1,8 @@
 """Source-free regression tests for the protected GORICAL settlement signals."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ from tempfile import TemporaryDirectory
 import textwrap
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/keirin-gorical-score.yml'
@@ -275,6 +278,111 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                         early_notice(run_id=10 ** 15), notice(action=EARLY_ACTION, client_payload=[])):
             with self.subTest(payload=payload):
                 self.assertEqual(self.run_gate(event='repository_dispatch', event_payload=payload)[1:], ('', ''))
+
+
+class GoricalAutomaticComparisonTests(unittest.TestCase):
+    index = 'a' * 40
+    code = 'b' * 40
+    scope = 'c' * 64
+    repo = Path.cwd()
+    opened = datetime(2026, 12, 9, 14, 59, tzinfo=timezone.utc)
+    closed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+
+    def _check(self, at, *, existing=None, last_results=True, retry=False, save=None):
+        from scripts import keirin_gorical_score as score
+        evaluation = dict(evaluation_sha256='d' * 64, report={'days': [
+            dict(day_jst='2026-12-09', origin_holds={},
+                 settlement_holds={'official_result_archive_or_admission_held': 1} if retry else {}),
+        ]})
+        with (patch.object(score, 'period_review_scope', return_value=self.scope) as scope,
+              patch.object(score, 'read_matched_period_review', return_value=existing) as read,
+              patch.object(score.official, 'RecordStore') as store,
+              patch.object(score, '_evaluate_period', return_value=evaluation) as evaluate,
+              patch.object(score, 'append_matched_period_review', return_value=save or {'written': True}) as append):
+            store.return_value.index = {'results': {'fixture': [{'source': 'synthetic'}]} if last_results else {}}
+            result = score._review_matched_period(self.repo, self.index, self.code, b'fixture', at)
+            return result, (scope, read, store, evaluate, append), evaluation
+
+    def test_jst_boundary_precedes_storage_and_retains_only_registered_range(self):
+        open_result, mocks, _ = self._check(self.opened)
+        self.assertEqual(open_result['state'], 'HELD_MATCHED_COMPARISON_WINDOW_OPEN')
+        for mock in mocks:
+            mock.assert_not_called()
+        result, (scope, read, store, evaluate, append), evaluation = self._check(self.closed)
+        study = scope.call_args.args[2]
+        self.assertEqual((study['first_day'], study['last_day'], study['registration_issue_comment']),
+                         ('2026-12-03', '2026-12-09', 7340130917))
+        read.assert_called_once_with(self.repo, self.index, study, self.scope)
+        store.assert_called_once_with(self.repo, '2026-12-09', index_commit=self.index)
+        evaluate.assert_called_once_with(self.repo, self.index, self.code, b'fixture',
+                                        tuple(f'2026-12-{day:02}' for day in range(3, 10)), self.closed,
+                                        strict_result_clock=True)
+        append.assert_called_once_with(self.repo, self.index, study, self.scope, evaluation)
+        self.assertEqual(result['evaluation_sha256'], evaluation['evaluation_sha256'])
+        self.assertEqual(result['saved'], {'written': True})
+
+    def test_identical_scope_and_missing_final_day_return_before_scoring(self):
+        retained = {'evidence_sha256': 'd' * 64}
+        result, (_, _, store, evaluate, append), _ = self._check(self.closed, existing=retained)
+        self.assertEqual(result['state'], 'MATCHED_COMPARISON_PERIOD_ALREADY_REVIEWED')
+        self.assertEqual(result['retained_evidence_sha256'], retained['evidence_sha256'])
+        for mock in (store, evaluate, append):
+            mock.assert_not_called()
+        result, (_, _, _, evaluate, append), _ = self._check(self.closed, last_results=False)
+        self.assertEqual(result['state'], 'HELD_MATCHED_COMPARISON_FINAL_DAY_RESULTS')
+        evaluate.assert_not_called()
+        append.assert_not_called()
+
+    def test_readback_failures_leave_same_scope_eligible_to_retry(self):
+        result, (_, _, _, evaluate, append), _ = self._check(self.closed, retry=True)
+        self.assertEqual(result['state'], 'HELD_MATCHED_COMPARISON_READBACK')
+        self.assertEqual(result['readback_held_days'], ['2026-12-09'])
+        evaluate.assert_called_once()
+        append.assert_not_called()
+
+    def test_not_yet_eligible_result_revision_cannot_seal_a_stale_scope(self):
+        from scripts import keirin_gorical_score as score
+        from race_ai.gorical.settlement import OfficialResultClockPending
+
+        with (patch.object(score, 'period_review_scope', return_value=self.scope),
+              patch.object(score, 'read_matched_period_review', return_value=None),
+              patch.object(score, 'append_matched_period_review') as append,
+              patch.object(score.official, 'RecordStore') as store,
+              patch.object(score, '_evaluate_period', side_effect=OfficialResultClockPending(
+                  'GORICAL_FUTURE_RESULT_CLOCK_PENDING'))):
+            store.return_value.index = {'results': {'fixture': [{'source': 'synthetic'}]}}
+            report = score._review_matched_period(self.repo, self.index, self.code, b'fixture', self.closed)
+        self.assertEqual(report['state'], 'HELD_MATCHED_COMPARISON_RESULT_CLOCK')
+        append.assert_not_called()
+
+    def _run_nightly(self, authorization_failure=None):
+        from scripts import keirin_gorical_score as score
+        env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='workflow_run', GITHUB_SHA=self.code,
+                   GITHUB_WORKSPACE=str(self.repo), GORICAL_PACE_CLOSED_CHECK='true',
+                   RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(score, 'datetime') as date,
+              patch.object(score.official, 'fetch_partial_head', return_value=self.index),
+              patch.object(score, '_cmd', return_value=(0, self.code)),
+              patch.object(score, '_verify_future_review_trigger', side_effect=authorization_failure) as auth,
+              patch.object(score, '_review_future_pace', return_value={'result': 'existing_pace'}),
+              patch.object(score, '_review_ordered_mc_period', return_value={'result': 'existing_calibration'}),
+              patch.object(score, '_review_matched_period', return_value={'result': 'matched'}) as matched,
+              redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO())):
+            date.now.return_value = self.closed
+            exit_code = score.main()
+        auth.assert_called_once_with(self.repo)
+        return exit_code, out.getvalue(), matched
+
+    def test_real_nightly_entry_requires_trusted_signal_for_automatic_review(self):
+        exit_code, out, matched = self._run_nightly()
+        self.assertEqual(exit_code, 0)
+        matched.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
+        self.assertIn({'matched_comparison_review': {'result': 'matched'}},
+                      [json.loads(line) for line in out.splitlines()])
+        exit_code, _, matched = self._run_nightly(ValueError('untrusted signal'))
+        self.assertEqual(exit_code, 2)
+        matched.assert_not_called()
 
 
 if __name__ == '__main__':

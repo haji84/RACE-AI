@@ -338,7 +338,7 @@ class GoricalSettlementTests(unittest.TestCase):
             check.assert_not_called()
         lookup.assert_called_once_with(result['race_id'])
 
-    def test_ordered_closed_review_waits_for_all_versions_at_its_immutable_clock(self):
+    def test_closed_review_waits_for_all_versions_at_its_immutable_clock(self):
         day, at, original, result, record = self.ordered_calibration_record()
         race = result['race_id']
         store = SimpleNamespace(head=fixture.COMMIT, index={
@@ -350,10 +350,14 @@ class GoricalSettlementTests(unittest.TestCase):
         })
         with (patch('race_ai.keirin_official_nationwide_records.RecordStore', return_value=store),
               patch('research.chatgpt_dt_r1.official_history.OfficialHistory') as reader):
-            with self.assertRaisesRegex(ValueError, 'GORICAL_FUTURE_RESULT_CLOCK_PENDING'):
-                settlement.run_settlement('.', day, fixture.COMMIT, self.private, [record],
-                                          now=lambda: at, ordered_mc_only=True)
-        reader.assert_not_called()
+            for options in ({'ordered_mc_only': True}, {'matched_days': {}, 'strict_result_clock': True}):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'GORICAL_FUTURE_RESULT_CLOCK_PENDING'):
+                    settlement.run_settlement('.', day, fixture.COMMIT, self.private, [record], now=lambda: at, **options)
+            reader.assert_not_called()
+            with patch.object(settlement, 'score_verified') as score:
+                settlement.run_settlement('.', day, fixture.COMMIT, self.private, [record], now=lambda: at, matched_days={})
+            _, _, revisions = score.call_args.args[2](race)
+            self.assertEqual(revisions, ['2' * 64])
 
     def test_baseline_timing_uses_exact_pinned_result_and_reports_aggregate_only(self):
         revision = self.result['result_revision_evidence_sha256']
