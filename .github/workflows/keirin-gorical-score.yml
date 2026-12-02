@@ -44,7 +44,10 @@ jobs:
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' &&
-          (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))))
+          (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch' ||
+           (github.event.workflow_run.event == 'repository_dispatch' &&
+            github.event.workflow_run.actor.id == 41898282 && github.event.workflow_run.actor.login == 'github-actions[bot]' &&
+            github.event.workflow_run.actor.type == 'Bot'))))))
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -115,7 +118,7 @@ jobs:
                 expected_job=observe-results ;;
               .github/workflows/keirin-nationwide-ab-auto.yml:workflow_dispatch)
                 expected_job=official-sp-settle ;;
-              .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch)
+              .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch|.github/workflows/keirin-gorical-pace.yml:repository_dispatch)
                 expected_job=fit; fallback_job=aggregate ;;
               *) exit 0 ;;
             esac
@@ -129,6 +132,11 @@ jobs:
           if evidence="$(jq -ecs --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
               --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" '
             def writer_steps: [.steps[] | select(.name == "Observe admitted results and publish each encrypted update")];
+            def fit_succeeded:
+              if (.steps | type) == "array" then
+                [.steps[] | objects | select(.name == "Fit a bounded pace coefficient on earlier official results")]
+                | length == 1 and (.[0] | .status == "completed" and .conclusion == "success")
+              else false end;
             def writer_started:
               (.status == "in_progress" or .status == "completed") and (.steps | type == "array")
               and (writer_steps | length == 1 and (.[0]
@@ -146,7 +154,9 @@ jobs:
                     | $name != "" and ([$jobs[] | select(.name == $name)] | length == 1
                       and (.[0] | (.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
                         and .head_sha == $head
-                        and (if $early then writer_started else .status == "completed" and .conclusion == "success" end))))))
+                        and (if $early then writer_started
+                             else .status == "completed" and .conclusion == "success" and ($name != "fit" or fit_succeeded)
+                             end))))))
             | if $early then
                 [.[].jobs[] | select(.name == $job)][0] | writer_steps[0]
                 | {started_at, completed_at: (if .status == "completed" then .completed_at else null end)}

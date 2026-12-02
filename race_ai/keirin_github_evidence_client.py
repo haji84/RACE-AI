@@ -15,6 +15,7 @@ from .keirin_github_origin_evidence import DEFAULT_POLICY
 
 API = 'https://api.github.com/repos/haji84/RACE-AI'
 MAX_BYTES = 8_000_000
+PACE_WORKFLOW_RUNS = '/actions/workflows/keirin-gorical-pace.yml/runs?per_page=100'
 
 
 class GitHubEvidenceError(ValueError):
@@ -121,10 +122,10 @@ class GitHubEvidenceClient:
         return self._stopped_reason
 
     def _read(self, path, *, archive=False):
-        need(type(path) is str and re.fullmatch(
+        need(type(path) is str and (path == PACE_WORKFLOW_RUNS or re.fullmatch(
             r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
             r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
-            r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path),
+            r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),
             'GITHUB_EVIDENCE_PATH_NOT_ALLOWED')
         need(type(archive) is bool and path.endswith(('/zip', '/logs')) == archive,
              'GITHUB_EVIDENCE_PATH_MODE_MISMATCH')

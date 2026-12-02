@@ -28,6 +28,7 @@ REPO = dict(id=1416489937, full_name='haji84/RACE-AI')
 RUN_URL = API + '/actions/runs/' + RUN
 CREATED = '2026-12-01T17:02:00Z'
 COMPLETE = '2026-12-01T17:04:00Z'
+BOT = dict(id=41898282, login='github-actions[bot]', type='Bot')
 
 
 def preflight():
@@ -133,6 +134,20 @@ class PaceArchiveTests(TestCase):
         self.assertEqual(self.read()['report']['state'], 'HELD_TRAINING_GEOMETRY')
         self.artifacts[0]['expired'] = True
         self.assertIsNone(self.read())
+
+    def test_repository_dispatch_requires_exact_bot_and_retains_authentic_evidence(self):
+        wake = dict(event()['workflow_run'], event='repository_dispatch', actor=BOT)
+        pace_archive.checked_signal(wake, RUN, ATTEMPT, HEAD)
+        self.run.update(event='repository_dispatch', actor=BOT)
+        self.add('preflight', preflight())
+        self.assertEqual(self.read()['report']['kind'], 'preflight')
+        for actor in (None, {}, dict(BOT, id=7), dict(BOT, id=41898282.0), dict(BOT, login='different'),
+                      dict(BOT, type='User')):
+            with self.subTest(actor=actor), self.assertRaisesRegex(ValueError, 'RETENTION_RUN'):
+                pace_archive.checked_signal(dict(wake, actor=actor), RUN, ATTEMPT, HEAD)
+            self.run['actor'] = actor
+            with self.assertRaisesRegex(ValueError, 'RETENTION_RUN'):
+                self.read()
 
     def test_digest_clock_and_extra_zip_member_are_rejected(self):
         self.add('preflight', preflight(), extra=True)
