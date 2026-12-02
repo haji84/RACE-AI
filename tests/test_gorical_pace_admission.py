@@ -1,5 +1,8 @@
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -165,3 +168,20 @@ class PaceAdmissionTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'GITHUB_EVIDENCE_PATH_NOT_ALLOWED'):
             client.json(admission.RUNS.replace('/runs?', '/runs?branch=topic&'))
         opener.assert_called_once()
+
+    def test_protected_entry_point_publishes_gate_output_only_after_authorization(self):
+        self.event_path.write_text(json.dumps(self.event))
+        target = self.repo / 'github-output'
+        env = dict(admission.RUNTIME, **self.env, GITHUB_TOKEN='fixture',
+                   GITHUB_WORKSPACE=str(self.repo), GITHUB_OUTPUT=str(target))
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(admission, 'datetime') as run_clock,
+              patch.object(admission, 'GitHubEvidenceClient', return_value=self.client),
+              patch.object(admission.archive, '_cmd', return_value=(0, HEAD)),
+              redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO())):
+            run_clock.now.return_value = AT
+            self.assertEqual(admission.main(), 0)
+            os.environ['GITHUB_REF_PROTECTED'] = 'false'
+            self.assertEqual(admission.main(), 2)
+        self.assertEqual(target.read_text(), 'ready=true\n')
+        self.assertEqual(stdout.getvalue(), 'READY_CLOSED_PACE_WINDOW\n')
