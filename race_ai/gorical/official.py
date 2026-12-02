@@ -170,6 +170,54 @@ def _timely_line_membership(row):
         return None
 
 
+def _historical_back_ablation(inputs):
+    from .model import _admit_history
+
+    card = inputs.card
+    at = clock(card['inputs_as_of'])
+    if at != clock(card['cutoff_at']) - T15:
+        raise ValueError('GORICAL_OFFICIAL_HISTORICAL_BACK_LINKAGE')
+    projected = {row['race_id']: row for row in inputs.history}
+    if len(projected) != len(inputs.history):
+        raise ValueError('GORICAL_OFFICIAL_HISTORICAL_BACK_LINKAGE')
+    history, _ = _admit_history(inputs.history, card['race_id'], at)
+    target_riders = {row['rider_id'] for row in card['entrants']}
+    affected = {}
+    for _, race_id, _, entrants, _, observations, _, _, _ in history:
+        row = projected[race_id]
+        mark = observations.get('FINAL_BACK')
+        if (row.get('back_leader_source') != 'official' or type(row.get('back_leader')) is not int
+                or row['back_leader'] not in entrants
+                or mark is None or mark[0] != row['back_leader'] or mark[2] != 'official'):
+            continue
+        overlap = target_riders.intersection(rider['rider_id'] for rider in entrants.values())
+        if overlap:
+            affected[race_id] = overlap
+    if not affected:
+        return None, {}
+
+    verified = inputs.comparison_args['history_args']['history_records']
+    source = {row['race_id']: row for row in verified}
+    if len(source) != len(verified):
+        raise ValueError('GORICAL_OFFICIAL_HISTORICAL_BACK_LINKAGE')
+    for race_id in affected:
+        row = source[race_id]
+        reference = official_history_record(row, at.isoformat())
+        if (reference is None or row['pre_cutoff_authenticated'] is not True
+                or row['source_available_at_verified'] is not True
+                or any(projected[race_id].get(key) != value for key, value in reference.items())):
+            raise ValueError('GORICAL_OFFICIAL_HISTORICAL_BACK_LINKAGE')
+        for key in ('source_original_evidence_sha256', 'result_revision_evidence_sha256', 'result_source_sha256'):
+            checked_sha(row[key])
+    ablated = [{key: value for key, value in row.items() if key != 'back_leader'} if row['race_id'] in affected else row
+               for row in inputs.history]
+    return ablated, dict(
+        historical_official_back_marks_used=len(affected),
+        historical_official_back_rider_starts=sum(map(len, affected.values())),
+        target_rider_starts_with_historical_official_back=len(set.union(*affected.values())),
+    )
+
+
 def _line_formation_ablation(inputs, meta, coverage):
     target = inputs.comparison_args['target']
     membership = _timely_line_membership(target)
@@ -520,7 +568,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
                         compare_line_role_form=False, compare_meeting_day_form=False,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
-                        compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False):
+                        compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
+                        compare_historical_back_tactics=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -531,7 +580,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
-            compare_line_formation_sensitivity)) > 1:
+            compare_line_formation_sensitivity, compare_historical_back_tactics)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
@@ -550,6 +599,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
     if compare_line_formation_sensitivity:
         pair_coverage.update(authenticated_line_races=0, authenticated_adjacent_pairs=0)
+    if compare_historical_back_tactics:
+        pair_coverage.update(historical_official_back_marks_used=0, historical_official_back_rider_starts=0,
+                             target_rider_starts_with_historical_official_back=0,
+                             no_historical_official_back_marks_held=0, historical_back_provenance_held=0)
     profile_source_states = Counter()
     meeting_day_holds = Counter()
     line_coverage = Counter(dict.fromkeys((
@@ -651,6 +704,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             if card is None:
                 continue
             history = inputs.history
+        elif compare_historical_back_tactics:
+            card = inputs.card
+            try:
+                history, support = _historical_back_ablation(inputs)
+            except (KeyError, TypeError, ValueError):
+                pair_coverage['historical_back_provenance_held'] += 1
+                continue
+            if history is None:
+                pair_coverage['no_historical_official_back_marks_held'] += 1
+                continue
+            pair_coverage.update(support)
         elif not compare_ordered_mc_calibration:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -780,6 +844,14 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='published_line_formation',
             feature_rule='OFFICIAL_T15_PUBLISHED_LINES_VS_UNKNOWN_SINGLETONS_V1',
             interpretation='RETROSPECTIVE_MODEL_INPUT_SENSITIVITY',
+            outcome_totals=_paired_outcome_totals(matched),
+        )
+    if compare_historical_back_tactics:
+        report['historical_back_tactics_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='historical_official_final_back_leader',
+            feature_rule='ABLATE_ONLY_ADMITTED_OFFICIAL_HISTORICAL_FINAL_BACK_MARKS_V1',
+            interpretation='RETROSPECTIVE_MODEL_INPUT_SENSITIVITY',
+            other_historical_phase_evidence_preserved=True,
             outcome_totals=_paired_outcome_totals(matched),
         )
     if verify_half_lap_time:
