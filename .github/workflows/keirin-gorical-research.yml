@@ -106,14 +106,18 @@ on:
       - 'race_ai/gorical/**'
       - 'scripts/keirin_gorical.py'
       - 'tests/test_gorical*.py'
+  workflow_run:
+    workflows: ['GORICAL protected P1 shadow']
+    types: [in_progress, completed]
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}
-  cancel-in-progress: ${{ !inputs.weather_race_id }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
   OPENBLAS_NUM_THREADS: '1'
@@ -122,7 +126,7 @@ env:
 
 jobs:
   replay:
-    if: github.repository == 'haji84/RACE-AI' && github.event_name != 'workflow_dispatch'
+    if: github.repository == 'haji84/RACE-AI' && (github.event_name == 'push' || github.event_name == 'pull_request')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -422,16 +426,34 @@ jobs:
   weather-observation:
     name: weather-observation
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
-      inputs.weather_race_id != ''
+      ((github.event_name == 'workflow_dispatch' && inputs.weather_race_id != '') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.path == '.github/workflows/keirin-gorical-shadow.yml' &&
+        github.event.workflow_run.run_attempt == 1 &&
+        github.event.workflow_run.repository.id == 1416489937 &&
+        github.event.workflow_run.head_repository.id == 1416489937 &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha &&
+        ((github.event.action == 'in_progress' && github.event.workflow_run.status == 'in_progress' &&
+          github.event.workflow_run.event == 'schedule') ||
+         (github.event.action == 'completed' && github.event.workflow_run.status == 'completed' &&
+          github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))))
     permissions:
+      actions: read
       contents: read
+    concurrency:
+      group: gorical-weather-observation
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
       WEATHER_RACE_ID: ${{ inputs.weather_race_id }}
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    outputs:
+      ready: ${{ steps.observation.outputs.ready }}
+      race_id: ${{ steps.observation.outputs.race_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -443,12 +465,16 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
       - name: Capture the official weather observation
+        id: observation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           python -m race_ai.gorical.weather_capture capture --repo "$GITHUB_WORKSPACE" \
             --race-id "$WEATHER_RACE_ID" --output "$RUNNER_TEMP/gorical-weather-observation"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.observation.outputs.ready == 'true'
         with:
           name: gorical-weather-observation-${{ github.run_id }}
           path: ${{ runner.temp }}/gorical-weather-observation
@@ -459,15 +485,16 @@ jobs:
     name: weather-readback
     needs: weather-observation
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
-      inputs.weather_race_id != ''
+      needs.weather-observation.result == 'success' && needs.weather-observation.outputs.ready == 'true' &&
+      needs.weather-observation.outputs.race_id != ''
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
-      WEATHER_RACE_ID: ${{ inputs.weather_race_id }}
+      WEATHER_RACE_ID: ${{ needs.weather-observation.outputs.race_id }}
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -501,16 +528,17 @@ jobs:
     name: weather-attest
     needs: [weather-observation, weather-readback]
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
-      inputs.weather_race_id != ''
+      needs.weather-observation.result == 'success' && needs.weather-observation.outputs.ready == 'true' &&
+      needs.weather-observation.outputs.race_id != '' && needs.weather-readback.result == 'success'
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
-      WEATHER_RACE_ID: ${{ inputs.weather_race_id }}
+      WEATHER_RACE_ID: ${{ needs.weather-observation.outputs.race_id }}
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

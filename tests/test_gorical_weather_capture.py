@@ -3,6 +3,7 @@
 from datetime import datetime
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -96,11 +97,127 @@ class WeatherObservationTests(TestCase):
                 weather._official_race(ROOT, RACE['race_id'])
             store.return_value.read_cipher.assert_called_once_with(record)
 
+    def test_expired_race_does_not_make_a_second_provider_request(self):
+        before = datetime.fromisoformat('2026-12-03T08:51:59+09:00')
+        after = datetime.fromisoformat('2026-12-03T08:52:01+09:00')
+        with (patch.object(weather, '_official_race', return_value=RACE),
+              patch.object(weather, '_now', side_effect=(before, after, after)),
+              patch.object(weather, '_http_read', return_value=POINTER) as request):
+            with self.assertRaisesRegex(ValueError, 'RACE_ALREADY_DUE'):
+                weather._capture(ROOT, RACE['race_id'], ROOT)
+            request.assert_called_once_with(f'{weather.JMA}/{weather.POINTER}', 80)
+
     def test_bounded_station_href_uses_observation_block(self):
         self.assertEqual(weather.station_url('44116', datetime.fromisoformat('2026-12-03T08:20:00+09:00')),
                          'https://www.jma.go.jp/bosai/amedas/data/point/44116/20261203_06.json')
         with self.assertRaises(ValueError):
             weather.station_url('44116/../meteo', datetime.fromisoformat('2026-12-03T08:20:00+09:00'))
+
+
+class WeatherAutomaticCaptureTests(TestCase):
+    def parent(self, **changes):
+        repo = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
+        return dict({
+            'id': 1234, 'head_sha': 'c' * 40, 'head_branch': 'main', 'event': 'schedule',
+            'path': '.github/workflows/keirin-gorical-shadow.yml', 'run_attempt': 1,
+            'created_at': '2026-12-02T23:07:00Z',
+            'status': 'in_progress', 'repository': repo, 'head_repository': repo,
+        }, **changes)
+
+    def test_exact_scheduled_p1_event_requires_repo_branch_head_and_first_attempt(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'event.json'
+            for change in ({}, {'event': 'workflow_dispatch'}, {'head_sha': 'e' * 40},
+                           {'head_branch': 'topic'}, {'run_attempt': 2}, {'status': 'completed'},
+                           {'repository': {'id': 19, 'full_name': 'other/repo'}}):
+                with self.subTest(change=change):
+                    payload = {'action': 'in_progress', 'workflow_run': self.parent(**change)}
+                    path.write_text(json.dumps(payload))
+                    if change:
+                        with self.assertRaises(ValueError):
+                            weather._p1_trigger(path, 'c' * 40)
+                    else:
+                        observed = weather._p1_trigger(path, 'c' * 40)
+                        self.assertEqual(observed['run_id'], 1234)
+                        self.assertEqual(observed['head_sha'], 'c' * 40)
+
+    def test_automatic_readback_reproduces_selected_race_and_exact_parent(self):
+        trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}
+        selection = {'p1': trigger, 'selected_at': '2026-12-03T08:08:00+09:00'}
+        receipt = weather.capture_receipt(RACE, POINTER, packet(), TAKEN, selection=selection)
+        rows = {RACE['race_id']: dict(RACE, observed_at=RACE['official_observed_at'])}
+        with (patch.object(weather, '_official_store') as archive,
+              patch.object(weather, '_bound_race', return_value=RACE)):
+            archive.return_value.index = {'originals': rows}
+            output = weather._verify_readback(ROOT, RACE['race_id'], receipt, POINTER, packet(), trigger)
+            self.assertEqual(output['race']['race_id'], RACE['race_id'])
+            with self.assertRaisesRegex(ValueError, 'P1_SELECTION_MISMATCH'):
+                weather._verify_readback(ROOT, RACE['race_id'], receipt, POINTER, packet(), dict(trigger, run_id=4321))
+            rows['202612032801'] = {'cutoff_at': '2026-12-03T08:43:00+09:00',
+                                    'observed_at': RACE['official_observed_at']}
+            with self.assertRaisesRegex(ValueError, 'RACE_SELECTION_MISMATCH'):
+                weather._verify_readback(ROOT, RACE['race_id'], receipt, POINTER, packet(), trigger)
+
+    def test_server_identity_cannot_substitute_the_official_parent(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'event.json'
+            path.write_text(json.dumps({'action': 'in_progress', 'workflow_run': self.parent()}))
+            binding = weather._p1_trigger(path, 'c' * 40)
+        with patch.object(weather, 'GitHubEvidenceClient') as client:
+            reply = client.return_value.json
+            reply.return_value = self.parent(status='completed')
+            weather._verify_trigger(binding)
+            reply.assert_called_once_with('/actions/runs/1234/attempts/1')
+            reply.return_value = self.parent(created_at='2026-12-02T23:11:00Z')
+            with self.assertRaises(ValueError):
+                weather._verify_trigger(binding)
+
+    def test_completed_automatic_p1_requires_the_executed_freeze_step(self):
+        event = self.parent(event='workflow_run', status='completed', conclusion='success')
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'event.json'
+            path.write_text(json.dumps({'action': 'completed', 'workflow_run': event}))
+            binding = weather._p1_trigger(path, 'c' * 40)
+            self.assertEqual(binding['event'], 'workflow_run')
+            path.write_text(json.dumps({'action': 'completed', 'workflow_run': dict(event, event='workflow_dispatch')}))
+            with self.assertRaises(ValueError):
+                weather._p1_trigger(path, 'c' * 40)
+
+        step = {'name': 'Freeze the earliest eligible GORICAL shadow cases', 'status': 'completed', 'conclusion': 'success'}
+        freeze = {'name': 'freeze', 'run_id': 1234, 'run_attempt': 1, 'head_sha': 'c' * 40,
+                  'status': 'completed', 'conclusion': 'success', 'steps': [step]}
+        with patch.object(weather, 'GitHubEvidenceClient') as client:
+            reply = client.return_value.json
+            reply.side_effect = [event, {'total_count': 1, 'jobs': [freeze]}]
+            weather._verify_trigger(binding)
+            self.assertEqual(reply.call_args_list[-1].args[0], '/actions/runs/1234/attempts/1/jobs?per_page=100')
+            step['conclusion'] = 'skipped'
+            reply.side_effect = [event, {'total_count': 1, 'jobs': [freeze]}]
+            with self.assertRaisesRegex(ValueError, 'P1_FREEZE_NOT_VERIFIED'):
+                weather._verify_trigger(binding)
+
+    def test_only_nearby_future_mapped_registered_races_are_selected(self):
+        active = datetime.fromisoformat('2026-12-03T08:07:00+09:00')
+        table = {
+            '202612033601': {'cutoff_at': '2026-12-03T08:48:00+09:00', 'observed_at': TAKEN},
+            '202612032801': {'cutoff_at': '2026-12-03T08:20:00+09:00', 'observed_at': RACE['official_observed_at']},
+            '202612032802': dict(RACE, observed_at=RACE['official_observed_at']),
+            '202612032803': {'cutoff_at': '2026-12-03T10:00:00+09:00', 'observed_at': RACE['official_observed_at']},
+            '202612042801': {'cutoff_at': '2026-12-04T08:25:00+09:00', 'observed_at': RACE['official_observed_at']},
+        }
+        self.assertEqual(weather._nearby_race(table, active), '202612032802')
+        table.pop('202612032802')
+        self.assertIsNone(weather._nearby_race(table, active))
+
+    def test_automatic_no_candidate_never_requests_weather(self):
+        trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}
+        with (patch.object(weather, '_official_store') as archive,
+              patch.object(weather, '_now', return_value=datetime.fromisoformat('2026-12-03T08:07:01+09:00')),
+              patch.object(weather, '_http_read') as request):
+            archive.return_value.index = {'originals': {}}
+            held = weather._capture(ROOT, '', ROOT, trigger)
+            self.assertEqual(held['state'], 'GORICAL_WEATHER_NO_NEARBY_OFFICIAL_RACE')
+            request.assert_not_called()
 
 
 class WeatherServerReceiptTests(TestCase):
@@ -164,6 +281,14 @@ class WeatherServerReceiptTests(TestCase):
 
         self.assertIn("inputs.weather_race_id == ''", official)
         self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", weather_jobs)
+        self.assertIn("workflows: ['GORICAL protected P1 shadow']", config)
+        self.assertIn('types: [in_progress, completed]', config)
+        self.assertIn("github.event.workflow_run.event == 'schedule'", weather_jobs)
+        self.assertIn("github.event.workflow_run.event == 'workflow_run'", weather_jobs)
+        self.assertIn("format('-weather-p1-signal-{0}', github.run_id)", config)
+        self.assertIn('group: gorical-weather-observation', weather_jobs)
+        self.assertIn('queue: max', weather_jobs)
+        self.assertIn("steps.observation.outputs.ready == 'true'", weather_jobs)
         self.assertIn('needs: weather-observation', weather_jobs)
         self.assertIn('needs: [weather-observation, weather-readback]', weather_jobs)
         self.assertNotIn('contents: write', weather_jobs)
