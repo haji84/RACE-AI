@@ -123,7 +123,9 @@ class GitHubEvidenceClient:
 
     def _read(self, path, *, archive=False):
         need(type(path) is str and (path == PACE_WORKFLOW_RUNS or re.fullmatch(
-            r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|attempts/[1-9][0-9]{0,8}))?|artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),
+            r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
+            r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
+            r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),
             'GITHUB_EVIDENCE_PATH_NOT_ALLOWED')
         need(type(archive) is bool and path.endswith(('/zip', '/logs')) == archive,
              'GITHUB_EVIDENCE_PATH_MODE_MISMATCH')
@@ -174,24 +176,34 @@ class GitHubEvidenceClient:
              'GITHUB_EVIDENCE_JOB_ID_INVALID')
         return self._read('/actions/jobs/' + job_id + '/logs', archive=True)
 
-    def read_run_bundle(self, run_id, *, policy=DEFAULT_POLICY):
+    def read_run_bundle(self, run_id, *, policy=DEFAULT_POLICY, attempt=None):
+        """Read producer and readback evidence, optionally for one exact attempt."""
         need(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,17}', run_id),
              'GITHUB_EVIDENCE_RUN_ID_INVALID')
-        run = self.json('/actions/runs/' + run_id)
+        root = '/actions/runs/' + run_id
+        if attempt is None:
+            run_path, jobs_path = root, root + '/jobs?per_page=100&filter=all'
+        else:
+            need(type(attempt) is int and 1 <= attempt < 10**9, 'GITHUB_EVIDENCE_RUN_ATTEMPT_INVALID')
+            run_path = f'{root}/attempts/{attempt}'
+            jobs_path = run_path + '/jobs?per_page=100'
+        run = self.json(run_path)
         need(type(run.get('id')) is int and run['id'] == int(run_id) and
-             run.get('url') == API + '/actions/runs/' + run_id and
+             run.get('url') == API + root and
              run.get('head_branch') == policy.allowed_ref.removeprefix('refs/heads/') and
              run.get('event') in policy.allowed_events and
              run.get('path') in (policy.producer_workflow_path, policy.readback_workflow_path),
              'GITHUB_EVIDENCE_RUN_LINEAGE_MISMATCH')
+        need(attempt is None or (type(run.get('run_attempt')) is int and run['run_attempt'] == attempt),
+             'GITHUB_EVIDENCE_RUN_ATTEMPT_MISMATCH')
         for field in ('repository', 'head_repository'):
             repository = run.get(field)
             need(type(repository) is dict and
                  repository.get('id') == policy.repository_id and
                  repository.get('full_name') == policy.repository_full_name == 'haji84/RACE-AI',
                  'GITHUB_EVIDENCE_REPOSITORY_LINEAGE_MISMATCH')
-        job_data = self.json('/actions/runs/' + run_id + '/jobs?per_page=100&filter=all')
-        artifact_data = self.json('/actions/runs/' + run_id + '/artifacts?per_page=100')
+        job_data = self.json(jobs_path)
+        artifact_data = self.json(root + '/artifacts?per_page=100')
         for data, label in ((job_data, 'jobs'), (artifact_data, 'artifacts')):
             need(type(data.get(label)) is list and
                  type(data.get('total_count')) is int and
@@ -204,6 +216,8 @@ class GitHubEvidenceClient:
             artifact = only_named(artifact_data['artifacts'], name)
             job = _job_for_artifact(job_data['jobs'],
                                     getattr(policy, role+'_job_name'), artifact)
+            need(attempt is None or (type(job.get('run_attempt')) is int and job['run_attempt'] == attempt),
+                 'GITHUB_EVIDENCE_JOB_ATTEMPT_MISMATCH')
             need(type(artifact.get('id')) is int and artifact['id'] > 0 and
                  artifact.get('expired') is False,
                  'GITHUB_EVIDENCE_ARTIFACT_EXPIRED_OR_INVALID')
