@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+from race_ai.keirin_official_form_history import _aware
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.gorical.replay import JST
@@ -17,6 +18,7 @@ from research.chatgpt_dt_r1.policy import checked_day, digest
 
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
+EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
@@ -27,7 +29,7 @@ GENUINE_RUNTIME = {
 }
 
 
-def _verify_event():
+def _verify_event(at):
     event = os.getenv('GITHUB_EVENT_NAME')
     if event in ('workflow_dispatch', 'workflow_run'):
         return
@@ -45,10 +47,53 @@ def _verify_event():
     if not isinstance(notice, dict):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_NOTICE')
     repository, sender = notice['repository'], notice['sender']
-    if (notice['action'] != OFFICIAL_NOTICE or repository['id'] != int(GENUINE_RUNTIME['GITHUB_REPOSITORY_ID'])
+    if (notice['action'] not in (OFFICIAL_NOTICE, EARLY_RESULT_NOTICE)
+            or repository['id'] != int(GENUINE_RUNTIME['GITHUB_REPOSITORY_ID'])
             or repository['full_name'] != GENUINE_RUNTIME['GITHUB_REPOSITORY']
             or sender['id'] != ACTIONS_BOT_ID or sender['login'] != ACTIONS_BOT or sender['type'] != 'Bot'):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_NOTICE')
+    if notice['action'] == OFFICIAL_NOTICE:
+        return None
+
+    payload = notice['client_payload']
+    today = at.astimezone(JST).date()
+    recent_days = (today.isoformat(), (today - timedelta(days=1)).isoformat())
+    if (type(payload) is not dict
+            or set(payload) != {'archive_commit', 'day', 'head_sha', 'result_sha256', 'run_attempt', 'run_id'}
+            or payload['day'] not in recent_days
+            or not all(type(payload[key]) is str and re.fullmatch(f'[a-f0-9]{{{size}}}', payload[key])
+                       for key, size in (('archive_commit', 40), ('head_sha', 40), ('result_sha256', 64)))
+            or type(payload['run_id']) is not int or not 1 <= payload['run_id'] < 10**15
+            or type(payload['run_attempt']) is not int or not 1 <= payload['run_attempt'] <= 999):
+        raise ValueError('GORICAL_SCORE_UNTRUSTED_RESULT_NOTICE')
+    return payload
+
+
+def _verify_result_notice(repo, notice, at):
+    # The pinned reader proves ancestry against the fetched canonical archive
+    # ref. The event may arrive after a newer result revision.
+    pin = notice['archive_commit']
+    store = official.RecordStore(repo, notice['day'], index_commit=pin)
+    matches = [receipt for revisions in store.index['results'].values() for receipt in revisions
+               if receipt['evidence_sha256'] == notice['result_sha256']]
+    if (len(matches) != 1 or matches[0]['producer_run_id'] != str(notice['run_id'])
+            or matches[0]['producer_commit'] != notice['head_sha']):
+        raise ValueError('GORICAL_SCORE_RESULT_NOTICE_ARCHIVE_MISMATCH')
+    receipt = matches[0]
+    window = json.loads(os.environ['GORICAL_RESULT_WRITER_WINDOW'])
+    observed = _aware(receipt['observed_at'])
+    started = _aware(window['started_at'])
+    completed = _aware(window['completed_at']) if window['completed_at'] is not None else None
+    # The Actions job API reports whole seconds. An observation can precede
+    # completion even when both share the last reported second.
+    if not started <= observed <= at or (completed is not None and observed >= completed + timedelta(seconds=1)):
+        raise ValueError('GORICAL_SCORE_RESULT_NOTICE_WRITER_WINDOW')
+    cipher_path = f"{official.ROOT}/{notice['day']}/{notice['result_sha256']}.sealed.json"
+    delta = _cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--name-status', '-r',
+                 '--no-renames', pin)[1].splitlines()
+    if set(delta) != {f'M\t{store.path}', f'A\t{cipher_path}'}:
+        raise ValueError('GORICAL_SCORE_RESULT_NOTICE_NOT_WRITE_COMMIT')
+    store.read_cipher(receipt)
 
 
 def _read_days():
@@ -118,20 +163,25 @@ def main():
         if (job not in ('official-score', 'comparison-period')
                 or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
-        _verify_event()
         at = datetime.now(timezone.utc)
+        result_notice = _verify_event(at)
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
         days = comparison_days or _read_days()
+        if result_notice is not None:
+            days = (result_notice['day'],)
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
-        if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
-            raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         if not private:
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
+        if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
+            raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if result_notice is not None:
+            _verify_result_notice(repo, result_notice, at)
+            print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             result = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
             print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)

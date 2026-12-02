@@ -190,6 +190,26 @@ class NationwideRecordTests(unittest.TestCase):
                 store.append(kind='original',payload=dict(payload,private_source=b'changed'),
                     public_pem=self.public,observed_at=at,race_id=rid)
             self.assertEqual(git(origin,'rev-parse',archive.BRANCH),before)
+            result = dict(payload, schema=api.RESULT_SCHEMA)
+            exact = []
+            push = archive._push_archive_files
+
+            def advance_after_commit(repo, parent, files, message, **options):
+                status, commit = push(repo, parent, files, message, **options)
+                self.assertEqual(status, 0)
+                exact.append(commit)
+                self.assertEqual(push(repo, commit, {'concurrent.txt': b'unrelated'}, 'concurrent')[0], 0)
+                return status, commit
+
+            with patch.object(archive, '_push_archive_files', side_effect=advance_after_commit):
+                stored_result = store.append(kind='result', payload=result, public_pem=self.public,
+                                            observed_at=at, race_id=rid)
+                self.assertEqual(store.last_append_commit, exact[0])
+                self.assertNotEqual(store.head, exact[0])
+                self.assertEqual(store.append(kind='result', payload=result, public_pem=self.public,
+                                             observed_at=at, race_id=rid), stored_result)
+                self.assertIsNone(store.last_append_commit)
+                self.assertEqual(len(exact), 1)
             for path in git(repo,'ls-tree','-r','--name-only',store.head,'--',api.ROOT).splitlines():
                 self.assertNotIn('PRIVATE_SOURCE_BYTES_NEVER_PUBLIC',git(repo,'show',store.head+':'+path))
 

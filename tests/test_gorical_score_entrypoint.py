@@ -7,13 +7,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import keirin_gorical_score as score
-from tests.test_gorical_score_workflow import BOT, BOT_ID, notice
+from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, RUN, early_notice, notice
 
 
 NOW = datetime(2026, 12, 2, 4, tzinfo=timezone.utc)
+WRITER_STARTED = NOW - timedelta(minutes=12)
+RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
@@ -24,7 +26,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertFalse(check(dict(verified_originals=1, result_revisions_in_index=0, scored=0)))
         self.assertFalse(check(dict(verified_originals=0, result_revisions_in_index=0, scored=0)))
 
-    def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None, **changes):
+    def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
+                       archive_results=None, archive_error=None, cipher_error=None, archive_delta=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -32,16 +35,28 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='repository_dispatch',
                        GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID), GITHUB_EVENT_PATH=str(event_path),
                        GITHUB_SHA='b' * 40, GITHUB_WORKSPACE=temp, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-private',
-                       GITHUB_RUN_ID='123456', GITHUB_OUTPUT=str(job_output))
+                       GITHUB_RUN_ID='123456', GITHUB_OUTPUT=str(job_output),
+                       GORICAL_RESULT_WRITER_WINDOW=json.dumps(dict(started_at=WRITER_STARTED.isoformat(),
+                                                                  completed_at=None)))
             env.update(changes)
             counts = dict(verified_originals=0, result_revisions_in_index=0,
                           records_read=0, verified_unmatched_skipped=0)
             counts.update(score_counts or {})
+            path = f'{score.official.ROOT}/2026-12-02'
+            store = SimpleNamespace(index={'results': archive_results or {}}, path=f'{path}/index.json',
+                                    read_cipher=Mock(return_value=b'fixture', side_effect=cipher_error))
+            if archive_delta is None:
+                archive_delta = f'M\t{store.path}\nA\t{path}/{"c" * 64}.sealed.json'
+
+            def git(_repo, *args):
+                return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
+
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(score, 'datetime', SimpleNamespace(now=lambda _: NOW)),
-                patch.object(score, '_cmd', return_value=(0, env['GITHUB_SHA'])) as checkout,
+                patch.object(score, '_cmd', side_effect=git) as checkout,
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
+                patch.object(score.official, 'RecordStore', return_value=store, side_effect=archive_error) as archive,
                 patch.object(score, 'verify_day_records', return_value=iter(())),
                 patch.object(score, 'run_settlement',
                              return_value=dict(counts=counts,
@@ -54,7 +69,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 result = score.main()
                 intact = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM') == 'fixture-private'
             return SimpleNamespace(result=result, checkout=checkout, fetch=fetch, settle=settle, intact=intact,
-                                   append=append, output=out.getvalue(), error=err.getvalue(),
+                                   append=append, archive=archive, read_cipher=store.read_cipher,
+                                   output=out.getvalue(), error=err.getvalue(),
                                    outputs=job_output.read_text() if job_output.exists() else '')
 
     def test_notification_payload_cannot_override_scan_day_key_code_or_index(self):
@@ -90,6 +106,54 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         upstream = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
+
+    def test_early_result_verifies_exact_pinned_archive_then_scores_latest_trusted_day(self):
+        payload = early_notice(day='2026-12-02')
+        receipt = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=RESULT_OBSERVED.isoformat())
+        run = self.run_entrypoint(payload, archive_results={'slot': [receipt]})
+        self.assertEqual(run.result, 0, run.error)
+        run.fetch.assert_called_once()
+        self.assertTrue(run.fetch.call_args.kwargs['with_ancestry'])
+        self.assertEqual(run.archive.call_args.args[1:], ('2026-12-02',))
+        self.assertEqual(run.archive.call_args.kwargs['index_commit'], 'f' * 40)
+        self.assertEqual(run.checkout.call_args.args[-1], 'f' * 40)
+        run.read_cipher.assert_called_once_with(receipt)
+        run.settle.assert_called_once()
+        self.assertEqual(run.settle.call_args.args[1:4], ('2026-12-02', 'a' * 40, b'fixture-private'))
+        self.assertEqual(json.loads(run.output.splitlines()[0])['early_result_source'], payload['client_payload'])
+
+    def test_early_result_with_wrong_binding_holds_before_decryption_or_scoring(self):
+        payload = early_notice(day='2026-12-02')
+        receipt = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=RESULT_OBSERVED.isoformat())
+        for changes in ({}, {'archive_results': {'slot': [dict(receipt, producer_run_id='1')]}},
+                        {'archive_results': {'slot': [dict(receipt, producer_commit='a' * 40)]}},
+                        {'archive_results': {'slot': [receipt], 'other': [receipt]}},
+                        {'archive_results': {'slot': [receipt]}, 'archive_delta': ''},
+                        {'archive_results': {'slot': [dict(receipt, observed_at=(WRITER_STARTED - timedelta(seconds=1)).isoformat())]}},
+                        {'archive_results': {'slot': [receipt]}, 'GORICAL_RESULT_WRITER_WINDOW': json.dumps(dict(
+                            started_at=WRITER_STARTED.isoformat(), completed_at=(RESULT_OBSERVED - timedelta(seconds=2)).isoformat()))},
+                        {'archive_error': ValueError('INDEX_COMMIT_OUTSIDE_OFFICIAL_ARCHIVE')},
+                        {'archive_results': {'slot': [receipt]}, 'cipher_error': ValueError('EVIDENCE_CIPHER_SHA')}):
+            with self.subTest(changes=changes):
+                run = self.run_entrypoint(payload, **changes)
+                self.assertEqual(run.result, 2)
+                self.assertFalse(run.intact)
+                run.settle.assert_not_called()
+                run.append.assert_not_called()
+
+    def test_early_result_payload_must_be_exact_and_recent(self):
+        for payload in (early_notice(day='2000-01-01'), early_notice(day='2026-12-03'),
+                        early_notice(day='2026-12-02', run_id=str(RUN)),
+                        early_notice(day='2026-12-02', archive_commit='a' * 40 + '\n'),
+                        early_notice(day='2026-12-02', extra='ignored field')):
+            with self.subTest(payload=payload):
+                run = self.run_entrypoint(payload)
+                self.assertEqual(run.result, 2)
+                self.assertTrue(run.intact)
+                run.checkout.assert_not_called()
+                run.fetch.assert_not_called()
 
     def test_only_automatic_new_or_same_run_verified_scores_signal_pages(self):
         counts = dict(verified_originals=1, result_revisions_in_index=1, scored=1)

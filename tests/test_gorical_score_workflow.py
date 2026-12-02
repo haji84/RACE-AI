@@ -1,5 +1,6 @@
 """Source-free regression tests for the protected GORICAL settlement signals."""
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -20,15 +21,30 @@ REPO = 'haji84/RACE-AI'
 BOT_ID = 41898282
 BOT = 'github-actions[bot]'
 ACTION = 'keirin-official-sp-settled'
+EARLY_ACTION = 'keirin-official-sp-result-ready'
 HEAD = 'b' * 40
 RUN = 123456
 ATTEMPT = 2
+RESULT_STEP = 'Observe admitted results and publish each encrypted update'
 
 
 def notice(**changes):
     baseline = dict(action=ACTION, branch='main', repository={'id': REPO_ID, 'full_name': REPO},
                     sender={'id': BOT_ID, 'login': BOT, 'type': 'Bot'}, client_payload={})
     return dict(baseline, **changes)
+
+
+def early_notice(*, day=None, **payload_changes):
+    payload = dict(day=day or datetime.now(timezone(timedelta(hours=9))).date().isoformat(),
+                   archive_commit='f' * 40, head_sha=HEAD, result_sha256='c' * 64,
+                   run_id=RUN, run_attempt=ATTEMPT)
+    return notice(action=EARLY_ACTION, client_payload=dict(payload, **payload_changes))
+
+
+def observer_run(**changes):
+    repo = dict(id=REPO_ID, full_name=REPO)
+    return dict(dict(id=RUN, run_attempt=ATTEMPT, head_sha=HEAD, path=RESULT_PATH, event='schedule',
+                     head_branch='main', repository=repo, head_repository=repo, status='in_progress'), **changes)
 
 
 def _unit(**changes):
@@ -110,32 +126,35 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 active.append(eval(rule, {'__builtins__': {}}, values))
             self.assertEqual(tuple(active), expected)
         self.assertIn("GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}", score)
-        self.assertIn('repository_dispatch:\n    types: [keirin-official-sp-settled]', read_only)
-        self.assertNotIn('client_payload', text)
+        self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
+        self.assertNotIn('client_payload', score + pages + period)
 
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
-                 actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true'):
+                 actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
         with TemporaryDirectory() as folder:
             folder = Path(folder)
-            inventory, request, output, event_file = (folder / name for name in
-                                                      ('inventory', 'request', 'output', 'event'))
+            inventory, request, output, event_file, run_file = (folder / name for name in
+                                                      ('inventory', 'request', 'output', 'event', 'run'))
             if event_payload is not None:
                 event_file.write_text(json.dumps(event_payload))
             if pages is None:
                 pages = [dict(total_count=len(jobs), jobs=list(jobs))]
             inventory.write_text('\n'.join(json.dumps(page) for page in pages))
+            run_file.write_text(json.dumps(run_metadata))
             fake_gh = folder / 'gh'
-            fake_gh.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$MOCK_REQUEST"\ncat "$MOCK_INVENTORY"\n')
+            fake_gh.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$MOCK_REQUEST"\n'
+                               'case "$*" in */jobs*) cat "$MOCK_INVENTORY" ;; *) cat "$MOCK_RUN" ;; esac\n')
             fake_gh.chmod(0o700)
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
                        GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_EVENT_PATH=str(event_file),
                        GITHUB_ACTOR=actor, GITHUB_ACTOR_ID=str(actor_id),
                        GITHUB_REF=ref, GITHUB_REF_PROTECTED=protected,
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
+                       MOCK_RUN=str(run_file),
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
                        UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD)
             run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], env=env, capture_output=True,
@@ -214,6 +233,46 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_manual_gate_keeps_its_existing_input_without_querying_upstream(self):
         self.assertEqual(self.run_gate(event='workflow_dispatch', path='', upstream='', attempt=''),
                          (0, 'ready=true\n', ''))
+
+    def test_early_notice_requires_exact_started_official_observer_attempt(self):
+        step = dict(name=RESULT_STEP, status='in_progress', started_at='2026-12-02T01:49:11Z')
+        job = _unit(name='observe-results', status='in_progress', conclusion=None, steps=[step])
+        inputs = dict(event='repository_dispatch', event_payload=early_notice(), jobs=[job])
+        for source in (observer_run(), observer_run(event='workflow_dispatch', status='completed')):
+            with self.subTest(source=source):
+                _, ready, requests = self.run_gate(**inputs, run_metadata=source)
+                result = dict(line.split('=', 1) for line in ready.splitlines())
+                self.assertEqual(result.get('ready'), 'true')
+                self.assertEqual(json.loads(result['writer_window']), {'started_at': step['started_at'],
+                                                                      'completed_at': None})
+                self.assertIn(f'/attempts/{ATTEMPT}\n', requests)
+                self.assertIn(f'/attempts/{ATTEMPT}/jobs?per_page=100', requests)
+        completed = dict(step, status='completed', conclusion='cancelled', completed_at='2026-12-02T02:04:17Z')
+        late = dict(inputs, jobs=[dict(job, status='completed', steps=[completed])])
+        _, ready, _ = self.run_gate(**late, run_metadata=observer_run(status='completed'))
+        self.assertIn(f'"completed_at":"{completed["completed_at"]}"', ready)
+        for invalid_run in (observer_run(event='workflow_run'), observer_run(path=OFFICIAL_PATH),
+                            observer_run(head_branch='topic'), observer_run(head_repository={'id': REPO_ID}),
+                            observer_run(head_sha='9' * 40), observer_run(run_attempt=5),
+                            observer_run(status='queued')):
+            with self.subTest(invalid_run=invalid_run):
+                self.assertFalse(self.run_gate(**inputs, run_metadata=invalid_run)[1])
+        for invalid_job in (dict(job, run_id=RUN + 1), dict(job, run_attempt=1), dict(job, head_sha='9' * 40),
+                            dict(job, name='official-sp-capture'), dict(job, steps=[]),
+                            dict(job, steps=[dict(step, status='skipped')]),
+                            dict(job, steps=[dict(step, started_at=None)])):
+            with self.subTest(invalid_job=invalid_job):
+                changes = dict(inputs, jobs=[invalid_job], run_metadata=observer_run())
+                self.assertFalse(self.run_gate(**changes)[1])
+
+    def test_early_notice_strictly_types_and_bounds_payload_before_querying_native_run(self):
+        for payload in (early_notice(unexpected='extra'), early_notice(day='2000-01-01'),
+                        early_notice(run_id=str(RUN)), early_notice(run_id=True), early_notice(run_attempt=1024),
+                        early_notice(archive_commit='not-a-sha'), early_notice(head_sha='2' * 41),
+                        early_notice(result_sha256='c' * 64 + '\n'), early_notice(result_sha256='f' * 63),
+                        early_notice(run_id=10 ** 15), notice(action=EARLY_ACTION, client_payload=[])):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.run_gate(event='repository_dispatch', event_payload=payload)[1:], ('', ''))
 
 
 if __name__ == '__main__':

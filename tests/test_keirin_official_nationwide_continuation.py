@@ -978,6 +978,8 @@ class RunnerTests(unittest.TestCase):
         events=[];failed=False
         def append(**kwargs):
             events.append('encrypted_readback')
+            store.last_append_commit = 'e' * 40
+            store.head = 'f' * 40
             store.index['results'][rid]=[dict(evidence_sha256='b'*64,monetary_complete=True)]
             return store.index['results'][rid][-1]
         store.append=append
@@ -1001,6 +1003,7 @@ class RunnerTests(unittest.TestCase):
                 failed=True
                 raise ValueError('PRIVATE_PUBLISH_FAILURE')
             return dict(published_races=1)
+        notice = Mock(side_effect=lambda **_: events.append('result_notice'))
         with patch.dict('os.environ',{'GITHUB_RUN_ID':'123456789','GITHUB_SHA':'a'*40}),\
                 patch.object(api.pipeline,'check_owner_private_key',return_value=self.public),\
                 patch.object(api.records,'RecordStore',return_value=store),\
@@ -1015,13 +1018,14 @@ class RunnerTests(unittest.TestCase):
                 patch.object(api,'_join_updates',return_value=doc),\
                 patch.object(api,'_publish_result',side_effect=publish):
             first=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
-                clock=clock,context=context,days=[day])
-            self.assertEqual(events,['lease','live_result','encrypted_readback','publish',
+                clock=clock,context=context,days=[day],on_result_ready=notice)
+            self.assertEqual(events,['lease','live_result','encrypted_readback','result_notice','publish',
                                     'saved_originals',('saved_result',older),'publish'])
             events.clear()
             second=api.settle_tick(repo='/synthetic',owner_private_pem=self.private,private_root='/private',
-                clock=clock,context=context,days=[day])
+                clock=clock,context=context,days=[day],on_result_ready=notice)
         self.assertEqual(events,['saved_originals',('saved_result',rid),'publish'])
+        notice.assert_called_once_with(day=day, archive_commit='e' * 40, result_sha256='b' * 64)
         self.assertEqual(collect.call_count,1)
         self.assertEqual(context.ensure.call_count,1)
         self.assertEqual(first['settled_races'],1)
