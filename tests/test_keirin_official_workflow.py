@@ -290,6 +290,14 @@ class OfficialWorkflow(unittest.TestCase):
         self.assertIn("needs.publish-public-site-results.outputs.capture_required == 'false'", finalize)
         self.assertIn("needs.publish-protected-daily-racecards.result != 'success' &&", finalize)
         self.assertIn("needs.publish-protected-daily-racecards.outputs.source_started != 'true'", finalize)
+        result_command = 'bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters'
+        self.assertNotIn(result_command, blocks['publish-public-site-results'])
+        self.assertIn(result_command, finalize)
+        self.assertIn("steps.result-reconciliation.outcome != 'failure'", finalize)
+        self.assertEqual(finalize.count("inputs.racecard_request == ''"), 4)
+        self.assertEqual(finalize.count("needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'"), 3)
+        self.assertEqual(finalize.count("needs.publish-protected-daily-racecards.result != 'failure'"), 3)
+        self.assertIn("steps.public-odds.outcome != 'failure'", finalize)
 
     def test_public_dispatch_can_trigger_private_readback_only_from_the_actions_bot(self):
         readback = WORKFLOW.with_name('keirin-joint-original-readback.yml').read_text(encoding='utf-8')

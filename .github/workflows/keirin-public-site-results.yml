@@ -1,4 +1,5 @@
 name: KEIRIN public Site result updates
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.racecard_request != '' && format('KEIRIN public racecards {0}', inputs.racecard_request) || github.workflow }}
 
 on:
   schedule:
@@ -7,6 +8,11 @@ on:
   repository_dispatch:
     types: [keirin-official-sp-settled]
   workflow_dispatch:
+    inputs:
+      racecard_request:
+        description: Optional verified JST day and registry digest for a forecast-only run
+        type: string
+        default: ''
   pull_request:
     branches: [main]
     paths:
@@ -15,6 +21,7 @@ on:
       - 'scripts/keirin_capture_public_two_sources.py'
       - 'scripts/keirin_public_site_results.py'
       - 'scripts/keirin_publish_daily_racecards.py'
+      - 'scripts/keirin_public_racecard_wake.py'
       - 'scripts/keirin_publish_live_odds.py'
       - 'race_ai/keirin_public_live_odds.py'
       - 'race_ai/keirin_public_forecast_odds.py'
@@ -84,16 +91,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - name: Check and publish both payout markets for the public Site
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --disable-pip-version-check 'beautifulsoup4>=4.12,<5' 'cryptography>=44,<48'
-          python -m unittest tests.test_keirin_public_site_results
-          bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters
+      - name: Install public forecast planning dependencies
+        run: python -m pip install --disable-pip-version-check 'beautifulsoup4>=4.12,<5' 'cryptography>=44,<48'
       - name: Read the official race registry and current four-model coverage
         id: racecard-plan
         shell: bash
+        env:
+          RACECARD_REQUEST: ${{ inputs.racecard_request }}
         run: python -m scripts.keirin_publish_daily_racecards --repo "$GITHUB_WORKSPACE" --probe
 
   publish-protected-daily-racecards:
@@ -107,6 +111,7 @@ jobs:
     timeout-minutes: 22
     outputs:
       source_started: ${{ steps.racecard-publish.outputs.source_started }}
+      source_stopped: ${{ steps.racecard-publish.outputs.source_stopped }}
     permissions:
       contents: write
     steps:
@@ -127,14 +132,15 @@ jobs:
         env:
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           RACECARD_DAY: ${{ needs.publish-public-site-results.outputs.day }}
+          RACECARD_REQUEST: ${{ inputs.racecard_request }}
         run: python -m scripts.keirin_publish_daily_racecards --repo "$GITHUB_WORKSPACE" --day "$RACECARD_DAY" --also-live-odds
 
   publish-public-site-measurements:
     needs: [publish-public-site-results, publish-protected-daily-racecards]
     if: >-
       !cancelled() && needs.publish-public-site-results.result != 'skipped' &&
-      (needs.publish-public-site-results.outputs.registry_ready == 'true' ||
-       vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true')
+      (github.event_name != 'workflow_dispatch' || inputs.racecard_request == '' ||
+       needs.publish-protected-daily-racecards.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -151,9 +157,27 @@ jobs:
         shell: bash
         run: |
           python -m pip install --disable-pip-version-check 'beautifulsoup4>=4.12,<5' 'cryptography>=44,<48'
+      - name: Check and publish both payout markets for the public Site
+        id: result-reconciliation
+        if: >-
+          (github.event_name != 'workflow_dispatch' || inputs.racecard_request == '') &&
+          needs.publish-protected-daily-racecards.result != 'failure' &&
+          needs.publish-protected-daily-racecards.result != 'cancelled' &&
+          needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest tests.test_keirin_public_site_results
+          bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters --fail-if-provider-paused
       - name: Refresh both Kdreams markets for published Site tickets
+        id: public-odds
         if: >-
           ${{ !cancelled() && needs.publish-public-site-results.outputs.registry_ready == 'true' &&
+          (github.event_name != 'workflow_dispatch' || inputs.racecard_request == '') &&
+          steps.result-reconciliation.outcome != 'failure' &&
+          needs.publish-protected-daily-racecards.result != 'failure' &&
+          needs.publish-protected-daily-racecards.result != 'cancelled' &&
+          needs.publish-protected-daily-racecards.outputs.source_stopped != 'true' &&
           (needs.publish-public-site-results.outputs.capture_required == 'false' ||
            (needs.publish-protected-daily-racecards.result != 'success' &&
             needs.publish-protected-daily-racecards.outputs.source_started != 'true')) }}
@@ -162,7 +186,7 @@ jobs:
           SITE_PYTHON: ${{ steps.site-python.outputs.python-path }}
           RACECARD_DAY: ${{ needs.publish-public-site-results.outputs.day }}
         run: |
-          "$SITE_PYTHON" -m scripts.keirin_publish_live_odds --repo "$GITHUB_WORKSPACE" --day "$RACECARD_DAY"
+          "$SITE_PYTHON" -m scripts.keirin_publish_live_odds --repo "$GITHUB_WORKSPACE" --day "$RACECARD_DAY" --fail-if-provider-stopped
       - name: Refresh measured confidence for all four published models
         if: ${{ !cancelled() && needs.publish-public-site-results.outputs.registry_ready == 'true' }}
         shell: bash
@@ -170,7 +194,14 @@ jobs:
           RACECARD_DAY: ${{ needs.publish-public-site-results.outputs.day }}
         run: python -m scripts.keirin_publish_shortlist_confidence --repo "$GITHUB_WORKSPACE" --day "$RACECARD_DAY" --all-models
       - name: Publish today's display rosters from the linked public meeting pages
-        if: ${{ !cancelled() && vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' }}
+        if: >-
+          !cancelled() && vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' &&
+          (github.event_name != 'workflow_dispatch' || inputs.racecard_request == '') &&
+          steps.result-reconciliation.outcome != 'failure' &&
+          steps.public-odds.outcome != 'failure' &&
+          needs.publish-protected-daily-racecards.result != 'failure' &&
+          needs.publish-protected-daily-racecards.result != 'cancelled' &&
+          needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'
         shell: bash
         env:
           RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}

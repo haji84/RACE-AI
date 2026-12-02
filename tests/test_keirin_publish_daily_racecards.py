@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts import keirin_publish_daily_racecards as daily
+from scripts import keirin_public_racecard_wake as wake
 
 
 DAY = '2026-12-01'
@@ -28,6 +29,52 @@ def row(rid, *, line=True):
     return {'race_id': rid, 'cutoff_at': '2026-12-01T10:00:00+09:00', 'generated_at': NOW.isoformat(),
             'models': {arm: {'trifecta': ['1-2-3'], 'exacta': ['1-2']} if line or arm != 'b' else
                        {'trifecta': [], 'exacta': []} for arm in daily.ARMS}}
+
+
+class PublicRacecardWakeTest(unittest.TestCase):
+    def test_only_current_authenticated_official_display_wakes_forecast(self):
+        official = wake.official
+        repo = {'id': official.REPO_ID}
+        run = {'id': 123, 'workflow_id': 456, 'head_branch': 'main', 'path': official.WORKFLOW_PATH,
+               'head_sha': 'a' * 40, 'run_attempt': 1, 'event': 'schedule', 'conclusion': 'success',
+               'status': 'completed', 'repository': repo, 'head_repository': repo,
+               'created_at': '2026-12-01T01:00:00Z', 'updated_at': '2026-12-01T02:00:00Z'}
+        common = {'run_id': 123, 'run_attempt': 1, 'head_sha': 'a' * 40,
+                  'status': 'completed', 'conclusion': 'success'}
+        captured = dict(common, name=official.CAPTURE_JOB, started_at='2026-12-01T01:05:00Z',
+                        completed_at='2026-12-01T01:20:00Z')
+        published = dict(common, name=official.PUBLISH_JOB, started_at='2026-12-01T01:21:00Z',
+                         completed_at='2026-12-01T01:44:00Z')
+        signal = {'action': 'completed', 'workflow_run': run}
+        proof = {'day_jst': DAY, 'state': 'EXISTING_NATIONWIDE_DISPLAY_REUSED',
+                 'provider_requests': 0, 'source_requests': 0}
+        with patch.object(official, 'active_workflow', return_value=456), \
+                patch.object(official, 'metadata', side_effect=[run, {'total_count': 2, 'jobs': [captured, published]}]), \
+                patch.object(official, 'safe_job_report', return_value=proof) as verify:
+            self.assertEqual(wake.verify_publication(Mock(), signal, NOW), DAY)
+            self.assertEqual(verify.call_args.args[3:5], ('display', 'summary.json'))
+        for invalid_jobs, invalid_proof in (([captured], proof), ([captured, dict(published, run_attempt=2)], proof),
+                                            ([captured, published], dict(proof, day_jst='2026-11-30'))):
+            with patch.object(official, 'active_workflow', return_value=456), \
+                    patch.object(official, 'metadata', side_effect=[run, {'total_count': len(invalid_jobs),
+                                                                         'jobs': invalid_jobs}]), \
+                    patch.object(official, 'safe_job_report', return_value=invalid_proof):
+                with self.assertRaises(official.Hold):
+                    wake.verify_publication(Mock(), signal, NOW)
+
+    def test_one_request_per_registry_and_no_overlap_with_a_public_writer(self):
+        request = wake.request_key(DAY, (RACE2, RACE1))
+        self.assertEqual(request, wake.request_key(DAY, (RACE1, RACE2)))
+        self.assertNotEqual(request, wake.request_key(DAY, (RACE1, RACE3)))
+        bot_run = {'status': 'completed', 'display_title': wake.RUN_TITLE + request, 'updated_at': '2026-12-01T02:00:00Z'}
+        unrelated = dict(bot_run, display_title='Other public run')
+        self.assertTrue(wake.dispatch_needed([unrelated], request, NOW))
+        for outcome in ('failure', 'success', 'cancelled'):
+            self.assertTrue(wake.dispatch_needed([dict(bot_run, conclusion=outcome)], request, NOW))
+        self.assertFalse(wake.dispatch_needed([bot_run, bot_run], request, NOW))
+        self.assertFalse(wake.dispatch_needed([dict(bot_run, updated_at=NOW.isoformat())], request, NOW))
+        self.assertFalse(wake.dispatch_needed([dict(unrelated, status='queued')], request, NOW))
+        self.assertFalse(wake.dispatch_needed([dict(unrelated, status='action_required')], request, NOW))
 
 
 class DailyRacecardTest(unittest.TestCase):

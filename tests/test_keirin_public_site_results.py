@@ -166,6 +166,54 @@ class PublicDailyRosterTests(unittest.TestCase):
             self.assertTrue(publisher.refresh_public_rosters(state, store, fetch, now=NOW))
         fetch.assert_called_once_with(url)
 
+    def test_daily_racecards_fill_missing_result_roster_even_after_cutoff(self):
+        from race_ai.keirin_public_live_odds import SCHEMA as ODDS_SCHEMA
+        from scripts.keirin_publish_racecard_forecasts import ARMS, MODELS, SCHEMA
+
+        card = dict(race_id=IDS[1], cutoff_at=race(1)['published_cutoff_at'],
+                    observed_at='2026-11-23T00:34:00Z', generated_at='2026-11-23T00:36:00Z',
+                    starter_cars=list(range(1, 8)),
+                    models={arm: dict(trifecta=[[1, 2, 3]], exacta=[[1, 2]]) for arm in ARMS})
+        packet = dict(schema=SCHEMA, day=DATE, published_at='2026-11-23T00:37:00Z',
+                      races=[card], model_sha256=MODELS)
+        odds = None
+        store = Mock()
+        store.head.return_value = 'a' * 40
+        store.read_previous.side_effect = lambda _, path: {
+            f'forecasts/{DATE}.json': self.forecasts(cutoff=None),
+            f'racecard-forecasts/{DATE}.json': json.dumps(packet),
+            f'live-odds/{DATE}.json': json.dumps(odds) if odds else None,
+        }.get(path)
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()), \
+                patch.object(publisher, 'discover_missing_links',
+                             return_value={IDS[1]: race(1)['source_url']}) as discover:
+            state = Path(folder)
+            target = state / 'rosters' / f'{DATE}.json'
+            target.parent.mkdir()
+            target.write_text(json.dumps(roster([race(0)])))
+            for held in (dict(packet, published_at=(NOW + timedelta(minutes=1)).isoformat()),
+                         dict(packet, races=[dict(card, race_id=IDS[2])])):
+                packet_before_hold = packet.copy()
+                packet.update(held)
+                self.assertFalse(publisher.refresh_public_rosters(state, store, None, now=NOW))
+                self.assertEqual(json.loads(target.read_bytes())['races'], [race(0)])
+                packet.update(packet_before_hold)
+            discover.assert_not_called()
+            self.assertTrue(publisher.refresh_public_rosters(state, store, None, now=NOW))
+            self.assertEqual(json.loads(target.read_bytes())['races'], [race(0), race(1)])
+            discover.assert_called_once_with(DATE, {IDS[1]}, None)
+
+            target.write_text(json.dumps(roster([race(0)])))
+            discover.reset_mock()
+            odds = dict(schema=ODDS_SCHEMA, day=DATE, published_at=packet['published_at'],
+                        races=[dict(race_id=IDS[1], cutoff_at=card['cutoff_at'], starter_cars=card['starter_cars'],
+                                    markets={'3t': dict(source_url=race(1)['source_url'], source_at=None,
+                                                         observed_at=card['observed_at'], state='unconfirmed',
+                                                         checked_tickets=[], quotes={})})])
+            self.assertTrue(publisher.refresh_public_rosters(state, store, None, now=NOW))
+            self.assertEqual(json.loads(target.read_bytes())['races'], [race(0), race(1)])
+            discover.assert_not_called()
+
     def test_dt_r1_pre_race_cards_fill_roster_gaps_with_the_same_result_link_checks(self):
         from research.chatgpt_dt_r1 import public_shortlists as dt
         rows = [dict(race_id=rid, cutoff_at='2026-11-23T09:00:00+09:00',
@@ -251,6 +299,9 @@ class PublicDailyRosterTests(unittest.TestCase):
              patch.object(publisher, 'collect') as collect:
             self.assertEqual(publisher.main(), 75)
             self.assertEqual(publisher.main(), 0)
+            with patch('sys.argv', ['publisher', '--state-directory', folder, '--refresh-rosters',
+                                    '--fail-if-provider-paused']):
+                self.assertEqual(publisher.main(), 75)
             self.assertEqual(json.loads((Path(folder) / 'results/provider-pause.json').read_text()),
                              dict(status=403, retry_at=None))
         refresh.assert_called_once()
@@ -527,8 +578,10 @@ class PublicResultRefreshTests(unittest.TestCase):
                                                    consensus, now=NOW)
                 self.assertEqual([row['reason'] for row in data['races']], [reason, reason])
                 self.assertEqual(request.call_count, calls)
-                self.assertEqual(next(row['code'] for row in evidence if 'code' in row),
+                failure = next(row for row in evidence if 'code' in row)
+                self.assertEqual(failure['code'],
                                  'RESULT_HTTP_NOT_FOUND' if status == 404 else 'PUBLIC_PROVIDER_HTTP_ERROR_STOP')
+                self.assertEqual(failure['http_status'], status)
 
     def test_truncated_response_stops_the_batch_and_keeps_the_prior_match(self):
         match = {'race_id': IDS[0], 'state': 'matched', 'comparison': {'race_id': IDS[0]}}

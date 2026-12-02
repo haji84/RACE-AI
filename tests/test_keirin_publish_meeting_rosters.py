@@ -33,9 +33,12 @@ class MeetingRosterPublicationTests(unittest.TestCase):
                     '.github/workflows/keirin-public-site-results.yml').read_text(encoding='utf-8')
         result_step, roster_step = workflow.split("      - name: Publish today's display rosters", 1)
         binding = 'RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}'
-        gate = "if: ${{ !cancelled() && vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true' }}"
+        gate = "!cancelled() && vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED == 'true'"
         self.assertIn(binding, roster_step)
         self.assertIn(gate, roster_step)
+        self.assertIn("inputs.racecard_request == ''", roster_step)
+        self.assertIn("steps.result-reconciliation.outcome != 'failure'", roster_step)
+        self.assertIn("needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'", roster_step)
         self.assertNotIn(binding, result_step)
         self.assertNotIn(gate, result_step)
 
