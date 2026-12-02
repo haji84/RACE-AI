@@ -351,6 +351,46 @@ class GoricalModelTests(unittest.TestCase):
         self.assertFalse(strict['precision_target_met'])
         self.assertIsNotNone(strict['convergence'][-1]['trifecta_max_delta'])
 
+    def test_research_line_role_form_changes_only_the_requested_rider_state(self):
+        race = card()
+        history = [completed()]
+        baseline = predict(race, history, seed=441, config=self.config)
+        absent = predict(race, history, seed=441, config=self.config, line_role_form=None)
+        for result in (baseline, absent):
+            result['simulation'].pop('elapsed_seconds')
+        self.assertEqual(absent, baseline)
+        self.assertNotIn('line_role_form', baseline['config'])
+
+        candidate = predict(race, history, seed=441, config=self.config, line_role_form={7: .25, 2: -.25})
+        ordered = predict(race, history, seed=441, config=self.config, line_role_form={2: -.25, 7: .25})
+        self.assertEqual(list(candidate['config']['line_role_form'].items()), [('2', -.25), ('7', .25)])
+        self.assertEqual(candidate['input_sha256'], ordered['input_sha256'])
+        self.assertNotEqual(candidate['input_sha256'], baseline['input_sha256'])
+        self.assertEqual(candidate['training_sha256'], baseline['training_sha256'])
+        self.assertEqual(candidate['seed'], baseline['seed'])
+        self.assertEqual(candidate['simulation']['trials'], baseline['simulation']['trials'])
+        self.assertEqual(candidate['order'], ordered['order'])
+        self.assertNotEqual(candidate['order'], baseline['order'])
+        self.assertEqual(candidate['phases']['INITIAL']['order'], baseline['phases']['INITIAL']['order'])
+        for car, state in baseline['rider_state'].items():
+            expected = dict(state)
+            if car in ('2', '7'):
+                expected['form'] += candidate['config']['line_role_form'][car]
+            self.assertEqual(candidate['rider_state'][car], expected)
+
+    def test_research_line_role_form_withholds_invalid_cars_values_and_lineups(self):
+        race = card()
+        scratched = dict(race, scratches=[7])
+        hypothesis = dict(race, line_hypotheses=[{'lines': race['lines'], 'weight': 1.0}])
+        for target, corrections in (
+            (race, [(1, .1)]), (race, {'1': .1}), (race, {True: .1}), (race, {1.0: .1}),
+            (race, {8: .1}), (race, {1: -.251}), (race, {1: .251}), (race, {1: float('inf')}),
+            (race, {1: float('nan')}), (race, {1: True}), (race, {1: '0.1'}),
+            (scratched, {7: .1}), (hypothesis, {1: .1}), (dict(race, lines=[]), {}),
+        ):
+            with self.subTest(corrections=corrections), self.assertRaisesRegex(ValueError, 'GORICAL_LINE_ROLE'):
+                predict(target, [], seed=9, config=self.config, line_role_form=corrections)
+
     def test_ambiguity_is_sampled_and_adaptivity_stays_within_limits(self):
         race = card()
         race['line_hypotheses'] = [

@@ -42,6 +42,11 @@ on:
         required: false
         type: boolean
         default: false
+      compare_line_role_form:
+        description: 'Compare pooled prior form by official lineup role'
+        required: false
+        type: boolean
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -264,6 +269,7 @@ jobs:
           COMPARE_CUTOFF_TIME_BAND: ${{ inputs.compare_cutoff_time_band }}
           VERIFY_HALF_LAP_TIME: ${{ inputs.verify_half_lap_time }}
           VERIFY_LINE_EVIDENCE: ${{ inputs.verify_line_evidence }}
+          COMPARE_LINE_ROLE_FORM: ${{ inputs.compare_line_role_form }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -277,7 +283,7 @@ jobs:
           args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
           if [ "$AUDIT_WEATHER" = true ]; then
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
-               [ "$VERIFY_LINE_EVIDENCE" = true ]; then
+               [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ]; then
               exit 2
             fi
             command=weather-audit
@@ -292,6 +298,9 @@ jobs:
             fi
             if [ "$VERIFY_LINE_EVIDENCE" = true ]; then
               args+=(--verify-line-evidence)
+            fi
+            if [ "$COMPARE_LINE_ROLE_FORM" = true ]; then
+              args+=(--compare-line-role-form)
             fi
           fi
           python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?

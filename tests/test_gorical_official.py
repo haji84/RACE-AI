@@ -97,10 +97,10 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         config, observed = object(), []
         result_opened = False
 
-        def predict(card, history, *, seed, config, include_half_lap_times=False):
+        def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
-            candidate = 'time_band' in card['context']
+            candidate = 'time_band' in card['context'] or line_role_form is not None
             main = 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -270,6 +270,33 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(evidence['target_role_starts_with_1plus_prior_days'], 0)
                 self.assertEqual(evidence['target_role_starts_with_2plus_prior_days'], 0)
                 self.assertEqual(evidence['eligible_prior_race_references'], int(changed_prior == prior))
+
+    def test_role_form_pools_pre_cutoff_top_three_residuals_with_neutral_shrinkage(self):
+        groups = [[1, 2], [3], [4]]
+        target = self._line_row(self.row, groups=groups)
+        prior = self._line_row(self.history_row, groups=groups)
+        for row in (target, prior):
+            row['riders'] = [*row['riders'], dict(row['riders'][0], car=4, official_registration_id='012004')]
+            row['result_rows'] = [
+                dict(status='FINISHED', car=car, rank=car) for car in (1, 2, 3, 4)
+            ]
+        inputs = official.OfficialInputs(
+            official.official_race(target, self.as_of),
+            [official_history_record(prior, self.as_of)],
+            dict(target=target, history_args=dict(history_records=[prior])),
+        )
+        counts, adjustment = official._line_evidence_counts(inputs, learn_role_form=True)
+        self.assertEqual(counts['eligible_prior_race_references'], 1)
+        self.assertEqual(adjustment, {1: 0.25 / 9, 2: 0.25 / 9, 3: -0.5 / 10, 4: -0.5 / 10})
+
+    def test_role_form_replay_scores_only_matched_research_forecasts(self):
+        with patch.object(official, '_line_evidence_counts', return_value=({}, {1: 0.04})):
+            report, forecasts, outcomes, _ = self._run(compare=False, compare_line_role_form=True)
+        self.assertEqual(forecasts[0], forecasts[1])
+        self.assertEqual(outcomes, [([1, 2, 3], 2), ([1, 2, 3], 2)])
+        comparison = report['line_role_form_comparison']
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertLess(comparison['candidate_minus_current_log_loss']['trifecta'], 0)
 
     def test_ready_inputs_without_official_result_are_reported_separately(self):
         report, calls, outcomes, _ = self._run(result=False)

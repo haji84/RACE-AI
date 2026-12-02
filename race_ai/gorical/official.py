@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
-from math import isfinite, sqrt
+from math import fsum, isfinite, sqrt
 import re
 from statistics import mean
 from time import perf_counter
@@ -16,6 +16,8 @@ from .replay import JST, _scores, _summarize, seed_for
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
 T15 = timedelta(minutes=15)
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
+_ROLE_PRIOR_STARTS = 8
+_ROLE_FORM_BOUND = 0.25
 
 
 @dataclass(frozen=True)
@@ -157,19 +159,19 @@ def _timely_line_membership(row):
         return None
 
 
-def _line_evidence_counts(inputs):
+def _line_evidence_counts(inputs, *, learn_role_form=False):
     counts = Counter(target_races=1, strict_prior_race_references=len(inputs.history))
     if inputs.comparison_args is None:
-        return counts
+        return counts, {}
     try:
         target = inputs.comparison_args['target']
         input_at = inputs.card['inputs_as_of']
         at, cutoff = clock(input_at), clock(target['cutoff_at'])
         if (target['race_id'] != inputs.card['race_id'] or cutoff != clock(inputs.card['cutoff_at'])
                 or _entrants(target) != inputs.card['entrants']):
-            return counts
+            return counts, {}
     except (KeyError, TypeError, ValueError):
-        return counts
+        return counts, {}
     target_lineup = _timely_line_membership(target)
     if (target_lineup is not None and target['line_groups'] == inputs.card.get('lines')
             and clock(target['source_verified_at']) <= at <= cutoff - T15):
@@ -183,10 +185,11 @@ def _line_evidence_counts(inputs):
         raw_history = inputs.comparison_args['history_args']['history_records']
         by_id = {row['race_id']: row for row in raw_history}
     except (KeyError, TypeError):
-        return counts
+        return counts, {}
     if len(by_id) != len(raw_history):
-        return counts
+        return counts, {}
     pair_days, role_days = defaultdict(set), defaultdict(set)
+    role_residuals = defaultdict(list)
     for projected in inputs.history:
         row = by_id.get(projected['race_id'])
         if row is None:
@@ -205,11 +208,23 @@ def _line_evidence_counts(inputs):
                 pair_days[pair].add(row['day'])
             for role in roles & target_roles:
                 role_days[role].add(row['day'])
+            if learn_role_form and target_roles:
+                registrations = {rider['car']: rider['official_registration_id'] for rider in row['riders']}
+                top_three = {registrations[car] for car in projected['finish'][:3]}
+                field_rate = len(top_three) / len(roles)
+                for registration, role in roles:
+                    role_residuals[role].append(int(registration in top_three) - field_rate)
     counts['target_pairs_with_1plus_prior_days'] = len(pair_days)
     counts['target_pairs_with_2plus_prior_days'] = sum(len(days) >= 2 for days in pair_days.values())
     counts['target_role_starts_with_1plus_prior_days'] = len(role_days)
     counts['target_role_starts_with_2plus_prior_days'] = sum(len(days) >= 2 for days in role_days.values())
-    return counts
+    role_form = {
+        role: max(-_ROLE_FORM_BOUND, min(_ROLE_FORM_BOUND, fsum(residuals) / (len(residuals) + _ROLE_PRIOR_STARTS)))
+        for role, residuals in role_residuals.items()
+    }
+    target_form = {registration: role_form.get(role, 0.0) for registration, role in target_roles}
+    return counts, {rider['car']: adjustment for rider in target['riders']
+                    if (adjustment := target_form.get(rider['official_registration_id']))}
 
 
 def _cutoff_band(day, cutoff_at):
@@ -267,7 +282,7 @@ def _with_cutoff_time_band(inputs, original_meta):
     return card, history, band, support
 
 
-def _cutoff_time_band_report(coverage, target_bands, matched):
+def _single_day_comparison(coverage, matched):
     scores = {'current': {}, 'candidate': {}}
     for measure, pairs in matched.items():
         current, candidate = map(_summarize, zip(*pairs, strict=True))
@@ -281,11 +296,7 @@ def _cutoff_time_band_report(coverage, target_bands, matched):
     if matched:
         state = 'PAIRED_RETROSPECTIVE_RESULTS'
     return dict(
-        state=state, feature='time_band', feature_rule='AUTHENTICATED_ORIGINAL_CUTOFF_JST_V1',
-        bins={name: dict(start_jst=f'{start:02}:00', end_jst_exclusive=f'{end:02}:00')
-              for name, start, end in _CUTOFF_BANDS},
-        coverage=dict(coverage), candidate_input_races_by_band=dict(sorted(target_bands.items())),
-        scores=scores,
+        state=state, coverage=dict(coverage), scores=scores,
         candidate_minus_current_log_loss={
             market: scores['candidate'][market]['log_loss'] - scores['current'][market]['log_loss']
             for market in scores['candidate']
@@ -324,7 +335,8 @@ def _half_lap_report(coverage, pairs):
 
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
-                        compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False):
+                        compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
+                        compare_line_role_form=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -333,6 +345,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
+    if compare_cutoff_time_band and compare_line_role_form:
+        raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     started = perf_counter()
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
@@ -340,9 +354,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     venues = VenueStore.load()
     ids = sorted(store.index['originals'])
     records.prefetch_original_sources(store, ids[:count])
-    cases, banded = {}, {}
+    cases, candidates = {}, {}
     coverage = Counter()
-    band_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
+    pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     target_bands, timing_coverage = Counter(), Counter()
     line_coverage = Counter(dict.fromkeys((
         'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
@@ -360,8 +374,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         except (KeyError, ValueError, OSError):
             coverage['official_source_or_history_held'] += 1
             continue
-        if line_coverage is not None:
-            line_coverage.update(_line_evidence_counts(inputs))
+        role_form = {}
+        if line_coverage is not None or compare_line_role_form:
+            line_counts, role_form = _line_evidence_counts(inputs, learn_role_form=compare_line_role_form)
+            if line_coverage is not None:
+                line_coverage.update(line_counts)
         seed = seed_for(race_id)
         include_times = verify_half_lap_time and 'lap_m' in inputs.card['context']
         if verify_half_lap_time and not include_times:
@@ -375,24 +392,31 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         model_version = prediction['model_version']
         coverage['input_races_with_prior_history'] += bool(inputs.history)
         coverage['training_race_references'] += len(inputs.history)
+        candidate_options = {}
         if compare_cutoff_time_band:
             try:
                 card, history, band, support = _with_cutoff_time_band(inputs, meta)
             except (KeyError, TypeError, ValueError):
-                band_coverage['official_cutoff_linkage_held'] += 1
+                pair_coverage['official_cutoff_linkage_held'] += 1
                 continue
             target_bands[band] += 1
-            band_coverage.update(support)
-            band_coverage['candidate_inputs'] += 1
-            try:
-                candidate = predict(card, history, seed=seed, config=config)
-                if candidate['model_version'] != model_version:
-                    raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
-            except (KeyError, TypeError, ValueError, ArithmeticError):
-                band_coverage['candidate_forecast_held'] += 1
-                continue
-            banded[race_id] = candidate
-            band_coverage['candidate_forecasts'] += 1
+            pair_coverage.update(support)
+        elif compare_line_role_form and role_form:
+            card, history = inputs.card, inputs.history
+            candidate_options['line_role_form'] = role_form
+            pair_coverage['candidate_adjusted_starts'] += len(role_form)
+        else:
+            continue
+        pair_coverage['candidate_inputs'] += 1
+        try:
+            candidate = predict(card, history, seed=seed, config=config, **candidate_options)
+            if candidate['model_version'] != model_version:
+                raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            pair_coverage['candidate_forecast_held'] += 1
+            continue
+        candidates[race_id] = candidate
+        pair_coverage['candidate_forecasts'] += 1
     measured, matched = defaultdict(list), defaultdict(list)
     time_pairs = []
     timing = reader.with_half_lap(store) if timing_coverage['simulated_races'] else None
@@ -410,8 +434,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             coverage['normal_official_result_unavailable'] += 1
             if simulated_times:
                 timing_coverage['official_result_unavailable'] += 1
-            if race_id in banded:
-                band_coverage['candidate_official_result_held'] += 1
+            if race_id in candidates:
+                pair_coverage['candidate_official_result_held'] += 1
             continue
         current = _scores(prediction, truth['finish'], truth['back_leader'])
         for outcome, score in current.items():
@@ -427,17 +451,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 timing_coverage['matched_races'] += bool(pairs)
                 timing_coverage['missing_official_rider_times'] += len(simulated_times) - len(pairs)
                 time_pairs.extend(pairs)
-        if race_id in banded:
+        if race_id in candidates:
             try:
-                candidate_scores = _scores(banded[race_id], truth['finish'], truth['back_leader'])
+                candidate_scores = _scores(candidates[race_id], truth['finish'], truth['back_leader'])
                 if set(candidate_scores) != set(current):
                     raise ValueError('GORICAL_OFFICIAL_CANDIDATE_SCORES_CHANGED')
             except (KeyError, TypeError, ValueError, ArithmeticError):
-                band_coverage['candidate_scoring_held'] += 1
+                pair_coverage['candidate_scoring_held'] += 1
                 continue
             for outcome, score in current.items():
                 matched[outcome].append((score, candidate_scores[outcome]))
-            band_coverage['paired_official_results'] += 1
+            pair_coverage['paired_official_results'] += 1
     report = dict(
         schema='GORICAL_OFFICIAL_REPLAY_V1', scope=OFFICIAL_REPLAY, day=day, archive_commit=store.head,
         model_version=model_version, saved_input_candidates=len(ids), attempted=min(count, len(ids)),
@@ -446,7 +470,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         elapsed_seconds=round(perf_counter() - started, 3),
     )
     if compare_cutoff_time_band:
-        report['cutoff_time_band_comparison'] = _cutoff_time_band_report(band_coverage, target_bands, matched)
+        report['cutoff_time_band_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='time_band',
+            feature_rule='AUTHENTICATED_ORIGINAL_CUTOFF_JST_V1',
+            bins={name: dict(start_jst=f'{start:02}:00', end_jst_exclusive=f'{end:02}:00')
+                  for name, start, end in _CUTOFF_BANDS},
+            candidate_input_races_by_band=dict(sorted(target_bands.items())),
+        )
+    if compare_line_role_form:
+        report['line_role_form_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='line_role_form',
+            feature_rule='OFFICIAL_PRIOR_ROLE_TOP3_RESIDUAL_SHRUNK_V1',
+            prior_starts=_ROLE_PRIOR_STARTS, absolute_form_bound=_ROLE_FORM_BOUND,
+        )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
     if line_coverage is not None:

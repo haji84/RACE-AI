@@ -39,6 +39,8 @@ def _parser():
                           help='Compare integrated last half-lap times with official results.')
     official.add_argument('--verify-line-evidence', action='store_true',
                           help='Count prior confirmed results of the same adjacent line pairs.')
+    official.add_argument('--compare-line-role-form', action='store_true',
+                          help='Compare pooled form by official lineup role in the authenticated replay.')
     weather = commands.add_parser('weather-audit', help='Audit retained official weather source shapes.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
@@ -123,7 +125,8 @@ def main(argv=None):
                 private_pem=private, count=args.count, predict=predict, config=config,
                 compare_cutoff_time_band=args.compare_cutoff_time_band,
                 verify_half_lap_time=args.verify_half_lap_time,
-                verify_line_evidence=args.verify_line_evidence)
+                verify_line_evidence=args.verify_line_evidence,
+                compare_line_role_form=args.compare_line_role_form)
         else:
             from race_ai.gorical.replay import run_replay
 
