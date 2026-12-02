@@ -18,9 +18,9 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
     def test_result_wakeup_requires_exact_retained_result_before_the_normal_freeze(self):
         run, commit, pin, day = 42, 'b' * 40, 'a' * 40, '2026-12-02'
         repo_info = dict(id=shadow.POLICY.repository_id, full_name=shadow.POLICY.repository_full_name)
-        upstream = dict(id=run, head_sha=commit, head_branch='main', event='workflow_dispatch', status='completed',
-                        conclusion='success', path='.github/workflows/keirin-result-live.yml',
-                        repository=repo_info, head_repository=repo_info)
+        upstream = dict(id=run, run_attempt=2, head_sha=commit, head_branch='main', event='workflow_dispatch',
+                        status='completed', conclusion='success', path='.github/workflows/keirin-result-live.yml',
+                        repository=repo_info, head_repository=repo_info, display_title='KEIRIN official result observation')
         event = dict(action='completed', repository=repo_info, workflow_run=upstream)
         receipt = dict(producer_run_id=str(run), producer_commit=commit, observed_at='2026-12-02T05:10:12.5+00:00')
         window = dict(started_at='2026-12-02T05:10:00Z', completed_at='2026-12-02T05:10:12Z')
@@ -40,6 +40,22 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                 reader.index['results']['fixture'] = [dict(receipt, observed_at='2026-12-02T05:08:55Z')]
                 self.assertFalse(shadow._result_wakeup_retained(Path('.'), pin, day))
                 reader.read_cipher.assert_called_once()
+            reader.index['results']['fixture'] = [receipt]
+            for conclusion in ('failure', 'cancelled', 'timed_out'):
+                with self.subTest(terminal_conclusion=conclusion):
+                    payload.write_text(json.dumps(dict(event, workflow_run=dict(upstream, conclusion=conclusion))))
+                    with (patch.dict(os.environ, env, clear=True),
+                          patch.object(shadow.official, 'RecordStore', return_value=reader)):
+                        self.assertTrue(shadow._result_wakeup_retained(Path('.'), pin, day))
+            for change in (dict(status='in_progress'), dict(conclusion='neutral'), dict(run_attempt=True),
+                           dict(display_title='Unrelated manual job')):
+                with self.subTest(event_change=change):
+                    payload.write_text(json.dumps(dict(event, workflow_run=dict(upstream, **change))))
+                    with (patch.dict(os.environ, env, clear=True), patch.object(shadow.official, 'RecordStore') as load,
+                          self.assertRaisesRegex(ValueError, 'GORICAL_RESULT_WAKEUP_EVENT')):
+                        shadow._result_wakeup_retained(Path('.'), pin, day)
+                    load.assert_not_called()
+            payload.write_text(json.dumps(event))
             for invalid in (dict(GITHUB_EVENT_NAME='workflow_dispatch'), dict(GORICAL_RESULT_WAKEUP='')):
                 with (patch.dict(os.environ, dict(env, **invalid), clear=True),
                       patch.object(shadow.official, 'RecordStore') as load,
