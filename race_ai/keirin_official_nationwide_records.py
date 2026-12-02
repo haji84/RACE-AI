@@ -287,6 +287,7 @@ class RecordStore:
         need(not reuse_owner_key or index_commit is not None, 'KEY_REUSE_REQUIRES_PINNED_INDEX')
         self._reuse_owner_key = reuse_owner_key
         self._owner_key_reader = None
+        self.last_append_commit = None
         self.repo=archive._remote(repo,synthetic_local=synthetic_local)
         self.day=history._day(day);self.path=ROOT+'/'+day+'/index.json'
         self.index_commit=index_commit
@@ -350,6 +351,8 @@ class RecordStore:
         return payload
 
     def append(self, *, kind, payload, public_pem, observed_at, race_id=None, monetary_complete=False):
+        # Only a new successful push and native readback expose the exact commit.
+        self.last_append_commit = None
         need(self.index_commit is None,'PINNED_INDEX_READ_ONLY')
         need(kind in ('registry','original','result') and payload.get('day_jst')==self.day and
              payload.get('producer_run_id')==os.environ['GITHUB_RUN_ID'] and
@@ -396,6 +399,7 @@ class RecordStore:
                 if kind=='registry':need(self.index['registry']==meta,'INDEX_READBACK')
                 elif kind=='original':need(self.index['originals'].get(race_id)==meta,'INDEX_READBACK')
                 else:need(meta in self.index['results'].get(race_id,[]),'INDEX_READBACK')
+                self.last_append_commit = commit
                 return meta
         raise ValueError('OFFICIAL_SP_RECORD_CONCURRENT_APPEND_FAILED')
 

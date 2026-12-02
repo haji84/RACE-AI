@@ -862,7 +862,8 @@ def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashe
 
 
 def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
-                context=None,days=None,publish=True,source_commit=None,slot_hashes=None,within_window=None):
+                context=None,days=None,publish=True,source_commit=None,slot_hashes=None,within_window=None,
+                on_result_ready=None):
     """One bounded SP poll. No source lease is opened when nothing is due."""
     need(type(max_races) is int and 1<=max_races<=8,'RESULT_RACE_BOUND')
     public=pipeline.check_owner_private_key(owner_private_pem)
@@ -941,9 +942,20 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                         state='OFFICIAL_SP_RESULT_SCORED',order_comparable_races=1,
                         paired_comparable_races=int(scored['comparison'] is not None)))
                 stage='ENCRYPTED_RESULT_ARCHIVE'
-                meta=store.append(kind='result',payload=saved,public_pem=public,observed_at=clock(),
+                observed_at=clock()
+                meta=store.append(kind='result',payload=saved,public_pem=public,observed_at=observed_at,
                     race_id=rid,monetary_complete=scored['monetary_comparison_eligible'])
                 live_attempts.add((day,rid,meta['evidence_sha256']))
+                if publish and on_result_ready is not None and day==form._aware(observed_at).astimezone(form.JST).date().isoformat():
+                    exact_commit=getattr(store,'last_append_commit',None)
+                    if type(exact_commit) is str and archive.COMMIT.fullmatch(exact_commit):
+                        try:
+                            on_result_ready(day=day,archive_commit=exact_commit,
+                                            result_sha256=meta['evidence_sha256'])
+                        except Exception:
+                            # Notification is optional. Keep publication and
+                            # the completion-triggered observer fallback live.
+                            pass
                 # The encrypted archive/readback precedes every publication.
                 doc=records.result_updates(original,scored,capture);documents.append(doc)
                 report['settled_races']+=1

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from race_ai.keirin_result_observer import run_observer
@@ -175,10 +176,53 @@ def _official_sp_context():
         os.getenv('GITHUB_JOB')=='observe-results')
 
 
+def _dispatch_official_result_ready(day, archive_commit, result_sha256, *, commit, clock):
+    """Wake GORICAL with only the verified archive revision and result digest."""
+    run_id = os.getenv('GITHUB_RUN_ID', '')
+    attempt = os.getenv('GITHUB_RUN_ATTEMPT', '')
+    token = os.getenv('GITHUB_TOKEN', '')
+    if (not _official_sp_context() or os.getenv('GITHUB_REPOSITORY') != REPOSITORY
+            or os.getenv('GITHUB_REF') != 'refs/heads/main' or os.getenv('GITHUB_REF_PROTECTED') != 'true'
+            or os.getenv('GITHUB_EVENT_NAME') not in ('schedule', 'workflow_dispatch')
+            or type(day) is not str or day != aware_time(clock).astimezone(JST).date().isoformat()
+            or re.fullmatch(r'[1-9][0-9]{0,14}', run_id) is None
+            or re.fullmatch(r'[1-9][0-9]{0,2}', attempt) is None
+            or type(commit) is not str or re.fullmatch(r'[0-9a-f]{40}', commit) is None
+            or commit != os.getenv('GITHUB_SHA')
+            or type(archive_commit) is not str or re.fullmatch(r'[0-9a-f]{40}', archive_commit) is None
+            or type(result_sha256) is not str or re.fullmatch(r'[0-9a-f]{64}', result_sha256) is None
+            or not token or len(token) > 4096 or any(not 33 <= ord(char) <= 126 for char in token)):
+        print('GORICAL_OFFICIAL_SP_RESULT_NOTICE_HELD CONTEXT_OR_METADATA', file=sys.stderr, flush=True)
+        return False
+    payload = dict(archive_commit=archive_commit, day=day, head_sha=commit, result_sha256=result_sha256,
+                   run_attempt=int(attempt), run_id=int(run_id))
+    body = dict(event_type='keirin-official-sp-result-ready', client_payload=payload)
+    gh_env = {'PATH': os.getenv('PATH', os.defpath), 'GH_TOKEN': token, 'GH_PROMPT_DISABLED': '1'}
+    if host_home := os.getenv('HOME'):
+        gh_env['HOME'] = host_home
+    try:
+        subprocess.run(['gh', 'api', '--hostname', 'github.com', '--method', 'POST', '--silent',
+                        f'repos/{REPOSITORY}/dispatches', '--input', '-'],
+                       input=json.dumps(body, separators=(',', ':')), text=True, check=True, timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=gh_env)
+    except (OSError, subprocess.SubprocessError):
+        print('GORICAL_OFFICIAL_SP_RESULT_NOTICE_HELD DISPATCH_UNAVAILABLE', file=sys.stderr, flush=True)
+        return False
+    print('GORICAL_OFFICIAL_SP_RESULT_NOTICE_SENT ' + json.dumps(payload, separators=(',', ':')),
+          file=sys.stderr, flush=True)
+    return True
+
+
 def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sleep,
                           interval_seconds,duration_seconds,max_ticks,selection=None):
     from scripts import keirin_official_nationwide_continuation as continuation
     context=continuation.SettlementContext();last_state=None
+    summary.update(result_ready_notices_sent=0, result_ready_notices_held=0)
+
+    def notify(*, day, archive_commit, result_sha256):
+        sent = _dispatch_official_result_ready(day, archive_commit, result_sha256, commit=commit, clock=clock)
+        summary['result_ready_notices_sent' if sent else 'result_ready_notices_held'] += 1
+
     observer_clock = monotonic
     if selection is None:
         started = None
@@ -212,8 +256,23 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         return False
     def tick():
         nonlocal last_state
+        first = True
+        tail = None
+
+        def on_result_ready(**evidence):
+            nonlocal first, tail
+            if first:
+                first = False
+                notify(**evidence)
+            else:
+                tail = evidence
+
         out=continuation.settle_tick(repo=repo,owner_private_pem=private,private_root=root,
-            clock=clock,max_races=RESULT_RACE_BUDGET,context=context,publish=True,source_commit=commit,**scope)
+            clock=clock,max_races=RESULT_RACE_BUDGET,context=context,publish=True,source_commit=commit,
+            on_result_ready=on_result_ready,**scope)
+        # The latest archive pin includes every intermediate result in this poll.
+        if tail is not None:
+            notify(**tail)
         last_state=out['state']
         summary['provider_requests']+=out['source_requests']
         summary['published_races']+=out['published_races']

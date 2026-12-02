@@ -1,5 +1,5 @@
 """Offline runner integration: genuine parsers, synthetic bytes, no provider I/O."""
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import StringIO
@@ -10,6 +10,7 @@ from unittest.mock import patch
 import copy
 import json
 import re
+import subprocess
 import unittest
 
 from scripts import keirin_result_watch as watch
@@ -137,6 +138,8 @@ class ResultWatchTests(unittest.TestCase):
             out=self.run_case(max_ticks=2)
         self.assertEqual(tick.call_count,2)
         self.assertIs(tick.call_args_list[0].kwargs['context'],tick.call_args_list[1].kwargs['context'])
+        self.assertTrue(all(callable(call.kwargs['on_result_ready']) for call in tick.call_args_list))
+        self.assertEqual((out['result_ready_notices_sent'], out['result_ready_notices_held']), (0, 0))
         self.assertEqual(out['provider_requests'],6)
         self.assertEqual(out['published_races'],2)
         self.assertEqual(out['published_originals'],2)
@@ -144,6 +147,46 @@ class ResultWatchTests(unittest.TestCase):
         self.assertEqual(out['published_day_status'],2)
         self.settle.assert_not_called();self.http.assert_not_called()
         self.assertNotIn('updates',out)
+
+    def test_official_result_notice_is_exact_bounded_and_safe_to_fail(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        runtime = {
+            'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+            'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results',
+            'GITHUB_REF_PROTECTED': 'true', 'GITHUB_RUN_ID': '46789948532', 'GITHUB_RUN_ATTEMPT': '2',
+            'GITHUB_TOKEN': 'fixture-token', 'GITHUB_SHA': 'a' * 40, 'GITHUB_EVENT_NAME': 'schedule',
+        }
+        with (patch.dict('os.environ', runtime), patch.object(watch.subprocess, 'run') as execute,
+              redirect_stderr(StringIO()) as out):
+            send = lambda day=DAY: watch._dispatch_official_result_ready(day, 'b' * 40, 'c' * 64,
+                                                                         commit='a' * 40, clock=lambda: NOW)
+            self.assertTrue(send())
+            args, kwargs = execute.call_args
+            self.assertEqual(args[0], ['gh', 'api', '--hostname', 'github.com', '--method', 'POST', '--silent',
+                                       'repos/haji84/RACE-AI/dispatches', '--input', '-'])
+            self.assertEqual(json.loads(kwargs['input']), {
+                'event_type': 'keirin-official-sp-result-ready',
+                'client_payload': {'archive_commit': 'b' * 40, 'day': DAY, 'head_sha': 'a' * 40,
+                                   'result_sha256': 'c' * 64, 'run_attempt': 2, 'run_id': 46789948532},
+            })
+            self.assertEqual(kwargs['timeout'], 5)
+            self.assertEqual(kwargs['env']['GH_TOKEN'], 'fixture-token')
+            self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', kwargs['env'])
+            self.assertIn('GORICAL_OFFICIAL_SP_RESULT_NOTICE_SENT ', out.getvalue())
+            for key, bad in (('GITHUB_EVENT_NAME', 'workflow_run'), ('GITHUB_REF_PROTECTED', 'false'),
+                             ('GITHUB_WORKFLOW_REF', 'other-workflow'), ('GITHUB_RUN_ATTEMPT', '02'),
+                             ('GITHUB_RUN_ATTEMPT', '1000'), ('GITHUB_RUN_ID', '1000000000000000'),
+                             ('GITHUB_SHA', 'd' * 40), ('GITHUB_REPOSITORY', 'other/repo')):
+                with patch.dict('os.environ', {key: bad}):
+                    self.assertFalse(send())
+            self.assertFalse(send('2026-01-01'))
+            self.assertEqual(execute.call_count, 1)
+            execute.side_effect = subprocess.TimeoutExpired(args[0], 5, stderr='private API detail')
+            self.assertFalse(send())
+            self.assertIn('GORICAL_OFFICIAL_SP_RESULT_NOTICE_HELD ', out.getvalue())
+            self.assertNotIn('private API detail', out.getvalue())
+            self.assertNotIn('fixture-token', out.getvalue())
 
     def test_sp_gate_failure_stops_without_legacy_fallback_or_source_claim(self):
         from scripts import keirin_official_nationwide_continuation as continuation
@@ -178,6 +221,29 @@ class ResultWatchTests(unittest.TestCase):
             out = self.run_case(duration_seconds=60)
         self.assertEqual(out['state'], 'RESULT_OBSERVER_WINDOW_ENDED')
         self.assertEqual((out['ticks'], out['publication_acks']), (1, 1))
+
+    def test_official_observer_notifies_first_result_immediately_and_coalesces_the_rest_of_the_poll(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        ready = [dict(day=DAY, archive_commit=key * 40, result_sha256=key * 64) for key in '123']
+
+        def settle(**kwargs):
+            for index, payload in enumerate(ready):
+                kwargs['on_result_ready'](**payload)
+                self.assertEqual(dispatch.call_count, 1)
+                if index == 0:
+                    self.assertEqual(dispatch.call_args.args[1], ready[0]['archive_commit'])
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=3,
+                        provider_denied=False, source_unavailable=False, publication_acks=3,
+                        published_races=3, safe_diagnostics=[])
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', side_effect=settle),
+              patch.object(watch, '_dispatch_official_result_ready', return_value=True) as dispatch):
+            out = self.run_case(max_ticks=1)
+        self.assertEqual(out['result_ready_notices_sent'], 2)
+        self.assertEqual(dispatch.call_args.args[1], ready[-1]['archive_commit'])
 
     def test_manual_saved_slots_use_the_official_guard_and_hide_slot_identity(self):
         from scripts import keirin_official_nationwide_continuation as continuation

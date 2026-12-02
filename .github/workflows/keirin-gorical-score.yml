@@ -16,7 +16,7 @@ on:
         required: false
         type: string
   repository_dispatch:
-    types: [keirin-official-sp-settled]
+    types: [keirin-official-sp-settled, keirin-official-sp-result-ready]
   workflow_run:
     workflows: ['KEIRIN result updates', 'KEIRIN nationwide automated A and B research', 'GORICAL protected pace calibration']
     branches: [main]
@@ -51,6 +51,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       ready: ${{ steps.source.outputs.ready }}
+      writer_window: ${{ steps.source.outputs.writer_window }}
     steps:
       - name: Confirm the exact upstream evidence producer
         id: source
@@ -67,39 +68,75 @@ jobs:
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
-            if [ "$GITHUB_REPOSITORY" = haji84/RACE-AI ] && [ "$GITHUB_REF" = refs/heads/main ] &&
-               [ "$GITHUB_REF_PROTECTED" = true ] && [ "$GITHUB_ACTOR_ID" = 41898282 ] &&
-               [ "$GITHUB_ACTOR" = 'github-actions[bot]' ] &&
-               jq -e '.action == "keirin-official-sp-settled"
-                 and .repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
-                 and .sender.id == 41898282 and .sender.login == "github-actions[bot]" and .sender.type == "Bot"' \
-                 "$GITHUB_EVENT_PATH" >/dev/null; then
-              printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-          [ "$GITHUB_EVENT_NAME" = workflow_run ] || exit 0
           fallback_job=''
-          case "$UPSTREAM_WORKFLOW_PATH:$UPSTREAM_EVENT" in
-            .github/workflows/keirin-result-live.yml:workflow_run|.github/workflows/keirin-result-live.yml:schedule|.github/workflows/keirin-result-live.yml:workflow_dispatch)
-              expected_job=observe-results ;;
-            .github/workflows/keirin-nationwide-ab-auto.yml:workflow_dispatch)
-              expected_job=official-sp-settle ;;
-            .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch)
-              expected_job=fit; fallback_job=aggregate ;;
-            *) exit 0 ;;
-          esac
+          early_result=false
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            [ "$GITHUB_REPOSITORY" = haji84/RACE-AI ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+              [ "$GITHUB_REF_PROTECTED" = true ] && [ "$GITHUB_ACTOR_ID" = 41898282 ] &&
+              [ "$GITHUB_ACTOR" = 'github-actions[bot]' ] || exit 0
+            if ! action="$(jq -er 'select(.repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
+                and .sender.id == 41898282 and .sender.login == "github-actions[bot]" and .sender.type == "Bot")
+              | .action' "$GITHUB_EVENT_PATH")"; then
+              exit 0
+            fi
+            if [ "$action" = keirin-official-sp-settled ]; then
+              printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [ "$action" = keirin-official-sp-result-ready ] || exit 0
+            if ! binding="$(jq -er '
+              def hex($size): type == "string" and length == $size and (test("[^0-9a-f]") | not);
+              def positive($max): type == "number" and . >= 1 and . <= $max and floor == .;
+              (now + 32400) as $jst | .client_payload
+              | select(type == "object" and keys == ["archive_commit", "day", "head_sha", "result_sha256", "run_attempt", "run_id"])
+              | select((.archive_commit | hex(40)) and (.head_sha | hex(40)) and (.result_sha256 | hex(64))
+                  and (.run_id | positive(999999999999999)) and (.run_attempt | positive(999))
+                  and (.day == ($jst | strftime("%Y-%m-%d")) or .day == ($jst - 86400 | strftime("%Y-%m-%d"))))
+              | [.run_id, .run_attempt, .head_sha] | @tsv' "$GITHUB_EVENT_PATH")"; then
+              exit 0
+            fi
+            read -r UPSTREAM_RUN_ID UPSTREAM_RUN_ATTEMPT UPSTREAM_HEAD_SHA <<< "$binding"
+            producer="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT")"
+            if ! jq -e --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" '
+              (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and .head_sha == $head
+              and .path == ".github/workflows/keirin-result-live.yml" and .head_branch == "main"
+              and .repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
+              and .head_repository.id == 1416489937 and .head_repository.full_name == "haji84/RACE-AI"
+              and (.event == "schedule" or .event == "workflow_dispatch")
+              and (.status == "in_progress" or .status == "completed")' <<< "$producer" >/dev/null; then
+              exit 0
+            fi
+            expected_job=observe-results
+            early_result=true
+          else
+            [ "$GITHUB_EVENT_NAME" = workflow_run ] || exit 0
+            case "$UPSTREAM_WORKFLOW_PATH:$UPSTREAM_EVENT" in
+              .github/workflows/keirin-result-live.yml:workflow_run|.github/workflows/keirin-result-live.yml:schedule|.github/workflows/keirin-result-live.yml:workflow_dispatch)
+                expected_job=observe-results ;;
+              .github/workflows/keirin-nationwide-ab-auto.yml:workflow_dispatch)
+                expected_job=official-sp-settle ;;
+              .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch)
+                expected_job=fit; fallback_job=aggregate ;;
+              *) exit 0 ;;
+            esac
+          fi
           [[ "$UPSTREAM_RUN_ID" =~ ^[1-9][0-9]{0,16}$ ]] || exit 1
           [[ "$UPSTREAM_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$UPSTREAM_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          # Bind the signal to the completed attempt. Another job may have
-          # failed even though the exact settlement job succeeded.
+          # The early dispatch is bound to the started writer. The older
+          # completion signal requires a successful settlement job.
           inventory="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT/jobs?per_page=100")"
-          if jq -es --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
-              --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" '
+          if evidence="$(jq -ecs --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
+              --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" '
+            def writer_steps: [.steps[] | select(.name == "Observe admitted results and publish each encrypted update")];
+            def writer_started:
+              (.status == "in_progress" or .status == "completed") and (.steps | type == "array")
+              and (writer_steps | length == 1 and (.[0]
+                  | (.status == "in_progress" or (.status == "completed" and .conclusion != "skipped"
+                      and (.completed_at | type == "string" and length > 0)))
+                  and (.started_at | type == "string" and length > 0)));
             . as $pages
-            | length > 0
+            | select(length > 0
               and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
               and ([.[].jobs[]] as $jobs
                 | ($jobs | length) == $pages[0].total_count
@@ -108,8 +145,15 @@ jobs:
                   and any([$job, $fallback][]; . as $name
                     | $name != "" and ([$jobs[] | select(.name == $name)] | length == 1
                       and (.[0] | (.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
-                        and .head_sha == $head and .status == "completed" and .conclusion == "success"))))
-          ' <<< "$inventory" >/dev/null; then
+                        and .head_sha == $head
+                        and (if $early then writer_started else .status == "completed" and .conclusion == "success" end))))))
+            | if $early then
+                [.[].jobs[] | select(.name == $job)][0] | writer_steps[0]
+                | {started_at, completed_at: (if .status == "completed" then .completed_at else null end)}
+              else true end' <<< "$inventory")"; then
+            if [ "$early_result" = true ]; then
+              printf 'writer_window=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
+            fi
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
           fi
 
@@ -124,6 +168,7 @@ jobs:
     concurrency:
       group: ${{ github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 'gorical-pace-evidence' || 'gorical-official-score' }}
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -146,6 +191,7 @@ jobs:
         if: github.event_name != 'workflow_run' || github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml'
         env:
           GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
+          GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
