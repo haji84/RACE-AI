@@ -105,6 +105,12 @@ class GoricalFreezeTests(unittest.TestCase):
             self.freeze_day(config=config)
         self.assertFalse(list(self.folder.iterdir()))
 
+    def test_research_ability_spread_cannot_be_sealed_as_primary_p1(self):
+        config = SimulationConfig(trials=16, max_trials=16, ability_uncertainty_scale=1.25)
+        with self.assertRaisesRegex(ValueError, 'RESEARCH_ABILITY_UNCERTAINTY_NOT_ADMITTED_FOR_P1'):
+            self.freeze_day(config=config)
+        self.assertFalse(list(self.folder.iterdir()))
+
     def test_line_role_candidate_cannot_be_admitted_as_primary_p1(self):
         self.freeze_day()
         path, = self.folder.iterdir()

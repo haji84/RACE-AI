@@ -55,6 +55,7 @@ class SimulationConfig:
     travel_weight: float = 1.0
     form_weight: float = 1.0
     form_estimator: str = 'decayed_average'
+    ability_uncertainty_scale: float = 1.0
 
     def __post_init__(self):
         if (type(self.trials) is not int or type(self.max_trials) is not int
@@ -66,6 +67,7 @@ class SimulationConfig:
             (self.recency_days, (1, 365)), (self.baseline_days, (1, 3650)),
             (self.shrinkage, (0.1, 1000)), (self.draft_strength, (0, 0.5)),
             (self.travel_weight, (0, 4)), (self.form_weight, (0, 2)),
+            (self.ability_uncertainty_scale, (0.5, 2)),
         ):
             if _bounded(value, *limits) is None:
                 raise ValueError('GORICAL parameter lies outside its supported range')
@@ -76,10 +78,12 @@ class SimulationConfig:
             raise ValueError('GORICAL form estimator is unsupported')
 
     def forecast_config(self):
-        """Use the established wire fields for the default estimator and retained P1."""
+        """Use established wire fields for the default model and retained P1."""
         values = asdict(self)
         if self.form_estimator == 'decayed_average':
             del values['form_estimator']
+        if self.ability_uncertainty_scale == 1.0:
+            del values['ability_uncertainty_scale']
         return values
 
 
@@ -481,7 +485,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     size = len(cars)
     rows = np.arange(count)[:, None]
     shape = (count, size)
-    base = riders['baseline'] + rng.normal(size=shape) * riders['uncertainty']
+    ability_spread = riders['uncertainty'] * config.ability_uncertainty_scale
+    base = riders['baseline'] + rng.normal(size=shape) * ability_spread
     form = config.form_weight * riders['form'] + 0.34 * riders['context_affinity']
     speed = np.full(shape, 12.8)
     lane = np.zeros(shape, dtype=np.int8)

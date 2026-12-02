@@ -32,6 +32,9 @@ class GoricalEvolutionTests(unittest.TestCase):
         self.assertEqual(candidates['stronger_shrinkage'].shrinkage, 16)
         sequence = candidates['mean_reverting_form']
         self.assertEqual(sequence.forecast_config(), dict(config.forecast_config(), form_estimator='mean_reverting'))
+        wider = candidates['wider_ability_uncertainty']
+        self.assertEqual(wider.forecast_config(), dict(config.forecast_config(), ability_uncertainty_scale=1.25))
+        self.assertNotIn('wider_ability_uncertainty', research_candidates(wider))
         self.assertNotIn('mean_reverting_form', research_candidates(sequence))
         self.assertTrue(all(candidate.trials == config.trials for candidate in candidates.values()))
 
