@@ -72,6 +72,11 @@ on:
         required: false
         type: boolean
         default: false
+      compare_historical_back_tactics:
+        description: 'Measure replay sensitivity to prior official final-back leader observations'
+        required: false
+        type: boolean
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -89,7 +94,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}
   cancel-in-progress: true
 
 env:
@@ -301,6 +306,7 @@ jobs:
           COMPARE_HISTORICAL_GEOMETRY: ${{ inputs.compare_historical_geometry }}
           COMPARE_ORDERED_MC_CALIBRATION: ${{ inputs.compare_ordered_mc_calibration }}
           COMPARE_LINE_FORMATION_SENSITIVITY: ${{ inputs.compare_line_formation_sensitivity }}
+          COMPARE_HISTORICAL_BACK_TACTICS: ${{ inputs.compare_historical_back_tactics }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -317,7 +323,7 @@ jobs:
                [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ] ||
                [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ] ||
                [ "$COMPARE_HISTORICAL_GEOMETRY" = true ] || [ "$COMPARE_ORDERED_MC_CALIBRATION" = true ] ||
-               [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = true ]; then
+               [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = true ] || [ "$COMPARE_HISTORICAL_BACK_TACTICS" = true ]; then
               exit 2
             fi
             command=weather-audit
@@ -350,6 +356,9 @@ jobs:
             fi
             if [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = true ]; then
               args+=(--compare-line-formation-sensitivity)
+            fi
+            if [ "$COMPARE_HISTORICAL_BACK_TACTICS" = true ]; then
+              args+=(--compare-historical-back-tactics)
             fi
           fi
           python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?

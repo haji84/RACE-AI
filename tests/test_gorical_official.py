@@ -340,6 +340,77 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     lines_known=True, lines_applicable=True, line_status='KNOWN',
                     line_groups=groups, published_line_groups=groups)
 
+    def back_tactics_inputs(self):
+        prior = dict(self.history_row, source_original_evidence_sha256='d' * 64,
+                     result_revision_evidence_sha256='e' * 64, result_source_sha256='f' * 64)
+        projected = official_history_record(prior, self.as_of)
+        projected['phase_observations'] = {
+            'INITIAL': dict(source='official', confidence=.9, available_at=prior['result_at'], leader=3),
+            'FINAL_BACK': dict(source='reviewed_video', confidence=.8, available_at=prior['result_at'], leader=1),
+        }
+        return official.OfficialInputs(self.inputs.card, [projected],
+                                       dict(target=self.row, history_args=dict(history_records=[prior])))
+
+    def test_historical_back_tactics_removes_only_admitted_official_marker(self):
+        from race_ai.gorical.model import _admit_history
+        from race_ai.gorical.pace_calibration import _summarize_outcomes
+
+        inputs = self.back_tactics_inputs()
+        untouched = deepcopy(inputs)
+        report, calls, outcomes, config = self._run(compare=False, inputs=inputs,
+                                                    compare_historical_back_tactics=True)
+        self.assertEqual(inputs, untouched)
+        self.assertEqual(len(calls), 2)
+        base, candidate = calls
+        self.assertEqual(base[0], candidate[0])
+        self.assertEqual(base[2:], candidate[2:])
+        self.assertIs(candidate[3], config)
+        prior = base[1][0]
+        self.assertEqual(candidate[1], [{key: value for key, value in prior.items() if key != 'back_leader'}])
+        initial, ablated = [_admit_history(call[1], inputs.card['race_id'], official.clock(self.as_of))[0][0][5]
+                           for call in (base, candidate)]
+        self.assertEqual(ablated['INITIAL'], initial['INITIAL'])
+        self.assertEqual(initial['FINAL_BACK'][:3], (2, 1.0, 'official'))
+        self.assertEqual(ablated['FINAL_BACK'][:3], (1, .8, 'reviewed_video'))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[1][1], self.row['official_back_leader_car'])
+        comparison = report['historical_back_tactics_comparison']
+        self.assertEqual(comparison['coverage']['historical_official_back_marks_used'], 1)
+        self.assertEqual(comparison['coverage']['historical_official_back_rider_starts'], 3)
+        self.assertEqual(comparison['coverage']['target_rider_starts_with_historical_official_back'], 3)
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertEqual(comparison['interpretation'], 'RETROSPECTIVE_MODEL_INPUT_SENSITIVITY')
+        self.assertNotIn(prior['race_id'], repr(comparison))
+        for market, total in comparison['outcome_totals']['candidate'].items():
+            self.assertEqual(_summarize_outcomes([total]), comparison['scores']['candidate'][market])
+
+        plain, one, _, _ = self._run(compare=False, inputs=inputs)
+        self.assertEqual(len(one), 1)
+        self.assertEqual(plain['scores'], report['scores'])
+        self.assertNotIn('historical_back_tactics_comparison', plain)
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE_CANDIDATE'):
+            self._run(inputs=inputs, compare_historical_back_tactics=True)
+
+    def test_historical_back_tactics_holds_unavailable_bad_and_mismatched_marks(self):
+        for key, value, hold in (
+            ('available_at', self.as_of, 'no_historical_official_back_marks_held'),
+            ('back_leader_source', 'secondary_archive', 'no_historical_official_back_marks_held'),
+            ('back_leader', None, 'no_historical_official_back_marks_held'),
+            ('back_leader', 9, 'no_historical_official_back_marks_held'),
+            ('back_leader', 3, 'historical_back_provenance_held'),
+        ):
+            with self.subTest(key=key, value=value):
+                inputs = self.back_tactics_inputs()
+                inputs.history[0][key] = value
+                report, calls, _, _ = self._run(compare=False, inputs=inputs,
+                                                compare_historical_back_tactics=True)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(report['scores'])
+                comparison = report['historical_back_tactics_comparison']
+                self.assertEqual(comparison['coverage'][hold], 1)
+                self.assertEqual(comparison['coverage']['historical_official_back_marks_used'], 0)
+                self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
+
     def test_line_formation_sensitivity_ablates_only_verified_line_input(self):
         from race_ai.gorical.pace_calibration import _summarize_outcomes
 
