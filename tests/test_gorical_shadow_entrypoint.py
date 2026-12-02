@@ -2,17 +2,51 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import keirin_gorical_shadow as shadow
 
 
 class GoricalShadowEntrypointTests(unittest.TestCase):
+    def test_result_wakeup_requires_exact_retained_result_before_the_normal_freeze(self):
+        run, commit, pin, day = 42, 'b' * 40, 'a' * 40, '2026-12-02'
+        repo_info = dict(id=shadow.POLICY.repository_id, full_name=shadow.POLICY.repository_full_name)
+        upstream = dict(id=run, head_sha=commit, head_branch='main', event='workflow_dispatch', status='completed',
+                        conclusion='success', path='.github/workflows/keirin-result-live.yml',
+                        repository=repo_info, head_repository=repo_info)
+        event = dict(action='completed', repository=repo_info, workflow_run=upstream)
+        receipt = dict(producer_run_id=str(run), producer_commit=commit, observed_at='2026-12-02T05:10:12.5+00:00')
+        window = dict(started_at='2026-12-02T05:10:00Z', completed_at='2026-12-02T05:10:12Z')
+        with TemporaryDirectory() as directory:
+            payload = Path(directory) / 'event.json'
+            payload.write_text(json.dumps(event))
+            env = dict(GORICAL_RESULT_WAKEUP='true', GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(payload),
+                       GORICAL_RESULT_WAKEUP_WINDOW=json.dumps(window))
+            reader = SimpleNamespace(index={'results': {'fixture': [receipt]}}, read_cipher=Mock(return_value=b'cipher'))
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.object(shadow.official, 'RecordStore', return_value=reader) as load):
+                self.assertTrue(shadow._result_wakeup_retained(Path('.'), pin, day))
+                reader.read_cipher.assert_called_once_with(receipt)
+                load.assert_called_once_with(Path('.'), day, index_commit=pin)
+                reader.index['results']['fixture'] = [dict(receipt, producer_commit='c' * 40)]
+                self.assertFalse(shadow._result_wakeup_retained(Path('.'), pin, day))
+                reader.index['results']['fixture'] = [dict(receipt, observed_at='2026-12-02T05:08:55Z')]
+                self.assertFalse(shadow._result_wakeup_retained(Path('.'), pin, day))
+                reader.read_cipher.assert_called_once()
+            for invalid in (dict(GITHUB_EVENT_NAME='workflow_dispatch'), dict(GORICAL_RESULT_WAKEUP='')):
+                with (patch.dict(os.environ, dict(env, **invalid), clear=True),
+                      patch.object(shadow.official, 'RecordStore') as load,
+                      self.assertRaisesRegex(ValueError, 'GORICAL_RESULT_WAKEUP_EVENT')):
+                    shadow._result_wakeup_retained(Path('.'), pin, day)
+                load.assert_not_called()
+
     def test_only_protected_automatic_triggers_request_the_daily_comparison(self):
         for event, expected in (('repository_dispatch', True), ('workflow_run', True),
                                 ('schedule', True), ('workflow_dispatch', False)):
