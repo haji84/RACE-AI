@@ -106,7 +106,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('KEIRIN nationwide automated A and B research', text.split('permissions:', 1)[0])
         read_only, score = text.split('  official-score:\n', 1)
         score, rest = score.split('  pages-refresh:\n', 1)
-        pages, period = rest.split('  comparison-period:\n', 1)
+        pages, rest = rest.split('  ordered-result-review:\n', 1)
+        period = rest.split('  comparison-period:\n', 1)[1]
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
@@ -150,6 +151,23 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}", score)
         self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
+
+    def test_ordered_calibration_review_requires_a_protected_exact_result_notice(self):
+        text = WORKFLOW.read_text()
+        self.assertIn('ordered_result_review: ${{ steps.score.outputs.ordered_result_review }}', text)
+        job = text.split('  ordered-result-review:\n', 1)[1].split('  comparison-period:\n', 1)[0]
+        self.assertIn('needs: [signal, official-score]', job)
+        self.assertIn("github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected", job)
+        self.assertIn("github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready'", job)
+        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.ordered_result_review == 'true'", job)
+        self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', job)
+        self.assertIn('permissions:\n      contents: write\n      actions: read', job)
+        self.assertIn('concurrency:\n      group: gorical-pace-evidence\n      cancel-in-progress: false', job)
+        self.assertEqual(set(re.findall(r'secrets\.([A-Z_]+)', job)), {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'})
+        self.assertIn('python -m scripts.keirin_gorical_score', job)
+        pages = text.split('  pages-refresh:\n', 1)[1].split('  ordered-result-review:\n', 1)[0]
+        self.assertIn('needs: official-score', pages)
+        self.assertNotIn('ordered_result_review', pages)
 
     def test_checkpoint_audit_is_an_independent_read_only_consumer(self):
         text = WORKFLOW.read_text()
