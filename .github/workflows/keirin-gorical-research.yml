@@ -92,7 +92,7 @@ on:
         required: false
         default: false
       audit_takeo_video:
-        description: 'Verify approved Takeo video against the fixed official historical race'
+        description: 'Verify approved Takeo (11/25) or Komatsushima (11/26) video against official records'
         type: boolean
         required: false
         default: false
@@ -401,8 +401,17 @@ jobs:
               [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_PROSPECTIVE_CHECKPOINTS" != true &&
                  "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true &&
                  "$AUDIT_RETAINED_PHASE" != true ]] || exit 2
-              command=takeo-video-audit
-              args+=(--sealed-metrics "$RUNNER_TEMP/gorical-takeo-video.metrics.sealed.json")
+              case "$JST_DAY" in
+                2026-11-25)
+                  command=takeo-video-audit
+                  args+=(--sealed-metrics "$RUNNER_TEMP/gorical-takeo-video.metrics.sealed.json")
+                  ;;
+                2026-11-26)
+                  command=komatsushima-video-audit
+                  args+=(--sealed-metrics "$RUNNER_TEMP/gorical-komatsushima-video.metrics.sealed.json")
+                  ;;
+                *) exit 2 ;;
+              esac
             elif [ "$AUDIT_RETAINED_PHASE" = true ]; then
               [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_PROSPECTIVE_CHECKPOINTS" != true &&
                  "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
@@ -491,6 +500,8 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT ', 'GORICAL official editorial phase audit'
           elif report['schema'] == 'GORICAL_APPROVED_TAKEO_VIDEO_REPLAY_V1':
               prefix, title = 'GORICAL_APPROVED_TAKEO_VIDEO ', 'GORICAL approved Takeo video replay'
+          elif report['schema'] == 'GORICAL_APPROVED_KOMATSUSHIMA_VIDEO_REPLAY_V1':
+              prefix, title = 'GORICAL_APPROVED_KOMATSUSHIMA_VIDEO ', 'GORICAL approved Komatsushima video replay'
           elif report['schema'] == 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT ', 'GORICAL retained visual phase-leader audit'
           elif report['schema'] == 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2':
@@ -522,10 +533,18 @@ jobs:
           retention-days: 21
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.audit_takeo_video
+        if: inputs.audit_takeo_video && inputs.day == '2026-11-25'
         with:
           name: gorical-takeo-video-replay-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-takeo-video.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.audit_takeo_video && inputs.day == '2026-11-26'
+        with:
+          name: gorical-komatsushima-video-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-komatsushima-video.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 
