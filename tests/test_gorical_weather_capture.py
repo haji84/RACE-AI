@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from race_ai.gorical import weather_capture as weather
 from race_ai.keirin_github_evidence_client import GitHubEvidenceError
+from research.chatgpt_dt_r1.policy import digest
 
 
 RACE = {
@@ -208,6 +209,44 @@ class WeatherAutomaticCaptureTests(TestCase):
         self.assertEqual(weather._nearby_race(table, active), '202612032802')
         table.pop('202612032802')
         self.assertIsNone(weather._nearby_race(table, active))
+
+    def test_study_capture_prefers_reserve_and_readback_reconstructs_both_rules(self):
+        trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}
+        selected = datetime.fromisoformat('2026-12-03T08:27:00+09:00')
+        near = dict(RACE, race_id='202612032801', cutoff_at='2026-12-03T08:48:00+09:00')
+        rows = {row['race_id']: dict(row, observed_at=row['official_observed_at']) for row in (near, RACE)}
+        with (patch.object(weather, '_official_store') as archive,
+              patch.object(weather, '_bound_race', side_effect=lambda _, race: RACE if race == RACE['race_id'] else near),
+              patch.object(weather, '_now', return_value=selected),
+              patch.object(weather, '_http_read', side_effect=(POINTER, packet())),
+              patch.object(weather, '_write')):
+            archive.return_value.index = {'originals': rows}
+            capture = weather._capture(ROOT, '', ROOT, trigger)
+            self.assertEqual(capture['race'], RACE)
+            self.assertEqual(capture['p1_selection'], {'p1': trigger, 'selected_at': selected.isoformat(),
+                                                      'rule': 'prefer_12_min_before_t15_v1'})
+            self.assertEqual(weather._verify_readback(ROOT, RACE['race_id'], capture, POINTER, packet(), trigger)['race'],
+                             RACE)
+            historical = weather.capture_receipt(
+                near, POINTER, packet(), TAKEN, selection={'p1': trigger, 'selected_at': selected.isoformat()})
+            prior = weather._verify_readback(ROOT, near['race_id'], historical, POINTER, packet(), trigger)
+            self.assertEqual(prior['capture_sha256'], digest(historical))
+            capture['p1_selection']['rule'] = 'unreviewed_other_rule'
+            with self.assertRaisesRegex(ValueError, 'P1_SELECTION_MISMATCH'):
+                weather._verify_readback(ROOT, RACE['race_id'], capture, POINTER, packet(), trigger)
+
+    def test_reserve_is_inclusive_bounded_and_has_existing_fallback(self):
+        rule = 'prefer_12_min_before_t15_v1'
+        selected = datetime.fromisoformat('2026-12-09T08:00:00+09:00')
+        rows = {f'20261209280{race}': {'cutoff_at': f'2026-12-09T{cutoff}+09:00',
+                                    'observed_at': '2026-12-09T07:50:00+09:00'}
+                for race, cutoff in ((1, '08:26:59'), (2, '08:27:00'), (3, '09:15:01'))}
+        self.assertEqual(weather._nearby_race(rows, selected, rule=rule), '202612092802')
+        rows.pop('202612092802')
+        self.assertEqual(weather._nearby_race(rows, selected, rule=rule), '202612092801')
+        self.assertEqual(weather._selection_rule(selected), rule)
+        self.assertIsNone(weather._selection_rule(datetime.fromisoformat('2026-12-10T08:00:00+09:00')))
+        self.assertIsNone(weather._selection_rule(datetime.fromisoformat('2026-12-02T08:00:00+09:00')))
 
     def test_automatic_no_candidate_never_requests_weather(self):
         trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}

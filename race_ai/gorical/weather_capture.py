@@ -29,6 +29,10 @@ READBACK = 'weather-readback.json'
 MAX_PACKET = 64 * 1024
 MAX_EVENT = 256 * 1024
 NEAR_T15 = timedelta(minutes=60)
+HUMIDITY_STUDY_FIRST_DAY = '2026-12-03'
+HUMIDITY_STUDY_LAST_DAY = '2026-12-09'
+_STUDY_RESERVE = timedelta(minutes=12)
+_STUDY_SELECTION_RULE = 'prefer_12_min_before_t15_v1'
 VENUE_STATIONS = {'28': '44116'}  # Tachikawa: Fuchu, an off-track observation.
 WEATHER_FIELDS = {
     'temp': ('temperature_c', -80, 65), 'humidity': ('humidity_pct', 0, 100),
@@ -135,7 +139,7 @@ def capture_receipt(race, pointer, station_data, captured_at, *, selection=None)
         'seconds_before_t15': int((gate - fetched).total_seconds()),
     }
     if selection is not None:
-        selected = clock(selection['selected_at'])
+        selected, _ = _checked_selection(selection)
         _require(clock(selection['p1']['created_at']) <= selected <= fetched and
                  timedelta(0) < gate - selected <= NEAR_T15 and
                  selected.astimezone(JST).date().isoformat() == day, 'GORICAL_WEATHER_AUTOMATIC_SELECTION_CLOCK')
@@ -200,7 +204,23 @@ def _official_race(repo, race_id, pin=None):
     return _bound_race(_official_store(repo, _race_day(race_id), pin), race_id)
 
 
-def _nearby_race(originals, selected_at):
+def _selection_rule(selected_at):
+    day = selected_at.astimezone(JST).date().isoformat()
+    return _STUDY_SELECTION_RULE if HUMIDITY_STUDY_FIRST_DAY <= day <= HUMIDITY_STUDY_LAST_DAY else None
+
+
+def _checked_selection(selection):
+    basic = {'p1', 'selected_at'}
+    _require(type(selection) is dict and set(selection) in (basic, basic | {'rule'}),
+             'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
+    selected = clock(selection['selected_at'])
+    rule = selection.get('rule')
+    if 'rule' in selection:
+        _require(rule == _STUDY_SELECTION_RULE == _selection_rule(selected), 'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
+    return selected, rule
+
+
+def _nearby_race(originals, selected_at, *, rule=None):
     day = selected_at.astimezone(JST).strftime('%Y%m%d')
     nearby = []
     for race_id, original in originals.items():
@@ -209,6 +229,9 @@ def _nearby_race(originals, selected_at):
         gate = _gate(original['cutoff_at'])
         if clock(original['observed_at']) <= selected_at and timedelta(0) < gate - selected_at <= NEAR_T15:
             nearby.append((gate, race_id))
+    if rule == _STUDY_SELECTION_RULE:
+        preferred = [row for row in nearby if row[0] - selected_at >= _STUDY_RESERVE]
+        nearby = preferred or nearby
     return min(nearby)[1] if nearby else None
 
 
@@ -306,11 +329,14 @@ def _capture(repo, race_id, output, trigger=None):
         created = clock(trigger['created_at'])
         _require(created <= selected_at and created.astimezone(JST).date() == selected_at.astimezone(JST).date(),
                  'GORICAL_WEATHER_P1_START_CLOCK')
-        race_id = _nearby_race(store.index['originals'], selected_at)
+        rule = _selection_rule(selected_at)
+        race_id = _nearby_race(store.index['originals'], selected_at, rule=rule)
         if race_id is None:
             return {'state': 'GORICAL_WEATHER_NO_NEARBY_OFFICIAL_RACE', 'p1': trigger}
         race = _bound_race(store, race_id)
         selection = {'p1': trigger, 'selected_at': selected_at.isoformat()}
+        if rule is not None:
+            selection['rule'] = rule
     _require(_now() <= _gate(race['cutoff_at']), 'GORICAL_WEATHER_RACE_ALREADY_DUE')
     pointer = _http_read(f'{JMA}/{POINTER}', 80)
     _require(_now() <= _gate(race['cutoff_at']), 'GORICAL_WEATHER_RACE_ALREADY_DUE')
@@ -328,10 +354,10 @@ def _verify_readback(repo, race_id, producer_report, pointer, station_data, trig
         _require(selection is None, 'GORICAL_WEATHER_UNEXPECTED_AUTOMATIC_SELECTION')
         race = _official_race(repo, race_id, pinned)
     else:
-        _require(type(selection) is dict and set(selection) == {'p1', 'selected_at'} and
-                 selection['p1'] == trigger, 'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
+        selected, rule = _checked_selection(selection)
+        _require(selection['p1'] == trigger, 'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
         store = _official_store(repo, _race_day(race_id), pinned)
-        _require(_nearby_race(store.index['originals'], clock(selection['selected_at'])) == race_id,
+        _require(_nearby_race(store.index['originals'], selected, rule=rule) == race_id,
                  'GORICAL_WEATHER_RACE_SELECTION_MISMATCH')
         race = _bound_race(store, race_id)
     expected = capture_receipt(race, pointer, station_data, producer_report['captured_at'], selection=selection)

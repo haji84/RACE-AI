@@ -33,7 +33,7 @@ SCHEMA = 'GORICAL_OFF_TRACK_WEATHER_TRIAL_V1'
 ARMS = ('control', 'off_track_humidity')
 STUDY = {
     'id': 'gorical-611-tachikawa-off-track-humidity-v1',
-    'first_day_jst': '2026-12-03', 'last_day_jst': '2026-12-09',
+    'first_day_jst': weather.HUMIDITY_STUDY_FIRST_DAY, 'last_day_jst': weather.HUMIDITY_STUDY_LAST_DAY,
     'venue_code': '28', 'station': '44116', 'max_observation_age_seconds': 3600,
     'feature': 'humidity_pct', 'trials_per_arm': 1000,
     'outcomes': ['official_strict_finish', 'official_final_back_leader', 'official_half_lap_times'],
