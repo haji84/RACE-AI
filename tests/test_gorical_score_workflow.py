@@ -420,13 +420,31 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 self.assertFalse(self.run_gate(**changes)[1])
 
     def test_early_notice_strictly_types_and_bounds_payload_before_querying_native_run(self):
-        for payload in (early_notice(unexpected='extra'), early_notice(day='2000-01-01'),
+        tomorrow = (datetime.now(timezone(timedelta(hours=9))).date() + timedelta(days=1)).isoformat()
+        for payload in (early_notice(unexpected='extra'), early_notice(day='2026-11-31'),
+                        early_notice(day=tomorrow), early_notice(day='2026-11-30\n'),
                         early_notice(run_id=str(RUN)), early_notice(run_id=True), early_notice(run_attempt=1024),
                         early_notice(archive_commit='not-a-sha'), early_notice(head_sha='2' * 41),
                         early_notice(result_sha256='c' * 64 + '\n'), early_notice(result_sha256='f' * 63),
                         early_notice(run_id=10 ** 15), notice(action=EARLY_ACTION, client_payload=[])):
             with self.subTest(payload=payload):
                 self.assertEqual(self.run_gate(event='repository_dispatch', event_payload=payload)[1:], ('', ''))
+
+    def test_late_notice_and_observer_completion_export_the_authenticated_writer_window(self):
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        day = (today - timedelta(days=2)).isoformat()
+        step = dict(name=RESULT_STEP, status='completed', conclusion='success',
+                    started_at='2026-12-02T01:49:11Z', completed_at='2026-12-02T01:59:11Z')
+        job = _unit(name='observe-results', steps=[step])
+        for result in (
+            self.run_gate(event='repository_dispatch', event_payload=early_notice(day=day),
+                          jobs=[job], run_metadata=observer_run(status='completed')),
+            self.run_gate(path=RESULT_PATH, upstream='schedule', jobs=[job]),
+        ):
+            lines = dict(line.split('=', 1) for line in result[1].splitlines())
+            self.assertEqual(lines.get('ready'), 'true')
+            self.assertEqual(json.loads(lines['writer_window']),
+                             {'started_at': step['started_at'], 'completed_at': step['completed_at']})
 
 
 class GoricalAutomaticComparisonTests(unittest.TestCase):

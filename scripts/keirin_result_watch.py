@@ -4,7 +4,7 @@ No ChatGPT scheduled task, new source route, stop release or prediction write is
 performed here. Existing key pins, source opt-ins, archive replay, official-byte
 parsing and original-result scoring remain the admission boundaries.
 """
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -176,6 +176,16 @@ def _official_sp_context():
         os.getenv('GITHUB_JOB')=='observe-results')
 
 
+def _observed_result_day(day, clock):
+    if type(day) is not str or re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day) is None:
+        return False
+    try:
+        race_day = date.fromisoformat(day)
+    except ValueError:
+        return False
+    return race_day <= aware_time(clock).astimezone(JST).date()
+
+
 def _dispatch_official_result_ready(day, archive_commit, result_sha256, *, commit, clock):
     """Wake GORICAL with only the verified archive revision and result digest."""
     run_id = os.getenv('GITHUB_RUN_ID', '')
@@ -184,7 +194,7 @@ def _dispatch_official_result_ready(day, archive_commit, result_sha256, *, commi
     if (not _official_sp_context() or os.getenv('GITHUB_REPOSITORY') != REPOSITORY
             or os.getenv('GITHUB_REF') != 'refs/heads/main' or os.getenv('GITHUB_REF_PROTECTED') != 'true'
             or os.getenv('GITHUB_EVENT_NAME') not in ('schedule', 'workflow_dispatch')
-            or type(day) is not str or day != aware_time(clock).astimezone(JST).date().isoformat()
+            or not _observed_result_day(day, clock)
             or re.fullmatch(r'[1-9][0-9]{0,14}', run_id) is None
             or re.fullmatch(r'[1-9][0-9]{0,2}', attempt) is None
             or type(commit) is not str or re.fullmatch(r'[0-9a-f]{40}', commit) is None
@@ -256,23 +266,23 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         return False
     def tick():
         nonlocal last_state
-        first = True
-        tail = None
+        first = None
+        latest_by_day = {}
 
         def on_result_ready(**evidence):
-            nonlocal first, tail
-            if first:
-                first = False
+            nonlocal first
+            if first is None:
+                first = evidence
                 notify(**evidence)
-            else:
-                tail = evidence
+            latest_by_day[evidence['day']] = evidence
 
         out=continuation.settle_tick(repo=repo,owner_private_pem=private,private_root=root,
             clock=clock,max_races=RESULT_RACE_BUDGET,context=context,publish=True,source_commit=commit,
             on_result_ready=on_result_ready,**scope)
-        # The latest archive pin includes every intermediate result in this poll.
-        if tail is not None:
-            notify(**tail)
+        # The final pin for each day includes its intermediate result revisions.
+        for day, latest in latest_by_day.items():
+            if day != first['day'] or latest['result_sha256'] != first['result_sha256']:
+                notify(**latest)
         last_state=out['state']
         summary['provider_requests']+=out['source_requests']
         summary['published_races']+=out['published_races']

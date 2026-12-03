@@ -79,16 +79,31 @@ def _verify_event(at):
 
     payload = notice['client_payload']
     today = at.astimezone(JST).date()
-    recent_days = (today.isoformat(), (today - timedelta(days=1)).isoformat())
     if (type(payload) is not dict
             or set(payload) != {'archive_commit', 'day', 'head_sha', 'result_sha256', 'run_attempt', 'run_id'}
-            or payload['day'] not in recent_days
+            or checked_day(payload['day']) > today
             or not all(type(payload[key]) is str and re.fullmatch(f'[a-f0-9]{{{size}}}', payload[key])
                        for key, size in (('archive_commit', 40), ('head_sha', 40), ('result_sha256', 64)))
             or type(payload['run_id']) is not int or not 1 <= payload['run_id'] < 10**15
             or type(payload['run_attempt']) is not int or not 1 <= payload['run_attempt'] <= 999):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_RESULT_NOTICE')
     return payload
+
+
+def _observer_prior_days(repo, index, at):
+    today = at.astimezone(JST).date().isoformat()
+    # The observer can put ten prior archive days ahead of today on a backlog tick.
+    return tuple(day for day in official.discover_days_at(repo, index)
+                 if day < today)[:official.OFFICIAL_RESULT_WATCH_DAY_LIMIT]
+
+
+def _writer_window():
+    raw = json.loads(os.environ['GORICAL_RESULT_WRITER_WINDOW'])
+    started = _aware(raw['started_at'])
+    completed = _aware(raw['completed_at']) if raw['completed_at'] is not None else None
+    if completed is not None and completed < started:
+        raise ValueError('GORICAL_SCORE_RESULT_NOTICE_WRITER_WINDOW')
+    return started, completed
 
 
 def _verify_result_notice(repo, notice, at):
@@ -102,14 +117,17 @@ def _verify_result_notice(repo, notice, at):
             or matches[0]['producer_commit'] != notice['head_sha']):
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_ARCHIVE_MISMATCH')
     receipt = matches[0]
-    window = json.loads(os.environ['GORICAL_RESULT_WRITER_WINDOW'])
     observed = _aware(receipt['observed_at'])
-    started = _aware(window['started_at'])
-    completed = _aware(window['completed_at']) if window['completed_at'] is not None else None
+    started, completed = _writer_window()
     # The Actions job API reports whole seconds. An observation can precede
     # completion even when both share the last reported second.
     if not started <= observed <= at or (completed is not None and observed >= completed + timedelta(seconds=1)):
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_WRITER_WINDOW')
+    recent = at.astimezone(JST).date() - timedelta(days=1)
+    if checked_day(notice['day']) < recent and (
+            observed.astimezone(JST).date() < recent or
+            notice['day'] not in _observer_prior_days(repo, pin, observed)):
+        raise ValueError('GORICAL_SCORE_LATE_RESULT_OUTSIDE_BACKLOG')
     cipher_path = f"{official.ROOT}/{notice['day']}/{notice['result_sha256']}.sealed.json"
     delta = _cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--name-status', '-r',
                  '--no-renames', pin)[1].splitlines()
@@ -118,15 +136,49 @@ def _verify_result_notice(repo, notice, at):
     store.read_cipher(receipt)
 
 
-def _read_days():
-    today = datetime.now(timezone.utc).astimezone(JST).date()
+def _late_completed_observer_days(repo, index, at):
+    """Recover late dates from the completed authenticated observer's writes."""
+    run_id = os.getenv('GORICAL_RESULT_COMPLETION_RUN_ID', '')
+    head = os.getenv('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
+    if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or not os.getenv('GORICAL_RESULT_WRITER_WINDOW')
+            or not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or not re.fullmatch(r'[a-f0-9]{40}', head)):
+        return ()
+    started, completed = _writer_window()
+    if completed is None or completed > at:
+        raise ValueError('GORICAL_SCORE_OBSERVER_COMPLETION_WINDOW')
+    recent = (at.astimezone(JST).date() - timedelta(days=1)).isoformat()
+    if completed.astimezone(JST).date().isoformat() < recent:
+        return ()
+    late = []
+    for day in _observer_prior_days(repo, index, completed):
+        if day >= recent:
+            continue
+        store = official.RecordStore(repo, day, index_commit=index)
+        for versions in store.index['results'].values():
+            found = next((row for row in reversed(versions)
+                          if row['producer_run_id'] == run_id and row['producer_commit'] == head
+                          and started <= _aware(row['observed_at']) <= at
+                          and _aware(row['observed_at']) < completed + timedelta(seconds=1)), None)
+            if found is not None:
+                store.read_cipher(found)
+                late.append(day)
+                break
+    return tuple(sorted(late))
+
+
+def _recent_days(at):
+    today = at.astimezone(JST).date()
+    return ((today - timedelta(days=1)).isoformat(), today.isoformat())
+
+
+def _read_days(at):
     target = os.environ.get('GORICAL_SCORE_DAY', '')
     if target:
         day = checked_day(target)
-        if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' or day > today:
+        if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' or day > at.astimezone(JST).date():
             raise ValueError('GORICAL_SCORE_DAY_NOT_AUTHORIZED')
         return (day.isoformat(),)
-    return ((today - timedelta(days=1)).isoformat(), today.isoformat())
+    return _recent_days(at)
 
 
 def _comparison_days(at):
@@ -331,6 +383,10 @@ def _publish_checkpoint_audit(repo, index, days, at, result_notice):
 def _publish_weather_result_plan(repo, index, days, at):
     if os.environ['GITHUB_EVENT_NAME'] not in ('repository_dispatch', 'workflow_run'):
         return
+    recent = _recent_days(at)
+    days = tuple(day for day in days if day in recent)
+    if not days:
+        return
     try:
         from race_ai.gorical.weather_trial_auto import result_plan
 
@@ -353,7 +409,7 @@ def main():
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
-        days = comparison_days or _read_days()
+        days = comparison_days or _read_days(at)
         if result_notice is not None:
             days = (result_notice['day'],)
         code_sha = os.getenv('GITHUB_SHA', '')
@@ -397,6 +453,15 @@ def main():
             result = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
             print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
             return 0
+        preview_days = _recent_days(at)
+        if result_notice is None:
+            try:
+                late = _late_completed_observer_days(repo, index, at)
+                if late:
+                    print(json.dumps(dict(official_observer_late_days=late), sort_keys=True), flush=True)
+                    days += late
+            except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+                print(json.dumps(dict(state='HELD_LATE_OBSERVER_DAYS', error_type=type(error).__name__)), flush=True)
         previews = []
         for day in days:
             holds = Counter()
@@ -406,7 +471,8 @@ def main():
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage)
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
-                       if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' and _preview_eligible(report) else {})
+                       if day in preview_days and os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch'
+                       and _preview_eligible(report) else {})
             saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha,
                                            **refresh)
                      if _has_official_revision(report['counts']) else dict(written=False, revision=None))

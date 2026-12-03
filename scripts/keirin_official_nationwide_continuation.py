@@ -733,7 +733,8 @@ def _known_days(repo,clock,context,days=None):
     current=[d for d in known if d==today];older=sorted((d for d in known if d!=today),reverse=True)
     # One bounded backlog opportunity per observer window; current due originals
     # otherwise stay ahead of yesterday's unresolved publication.
-    return ((older+current) if context.tick and context.tick%10==0 else current+older)[:10]
+    ordered = older + current if context.tick and context.tick % 10 == 0 else current + older
+    return ordered[:records.OFFICIAL_RESULT_WATCH_DAY_LIMIT]
 
 
 def _store_for_tick(repo,day,context):
@@ -946,7 +947,7 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 meta=store.append(kind='result',payload=saved,public_pem=public,observed_at=observed_at,
                     race_id=rid,monetary_complete=scored['monetary_comparison_eligible'])
                 live_attempts.add((day,rid,meta['evidence_sha256']))
-                if publish and on_result_ready is not None and day==form._aware(observed_at).astimezone(form.JST).date().isoformat():
+                if publish and on_result_ready is not None:
                     exact_commit=getattr(store,'last_append_commit',None)
                     if type(exact_commit) is str and archive.COMMIT.fullmatch(exact_commit):
                         try:

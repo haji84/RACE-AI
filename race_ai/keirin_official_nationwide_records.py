@@ -37,6 +37,7 @@ RESULT_SCHEMA = 'RACE_AI_KEIRIN_OFFICIAL_NATIONWIDE_RESULT_V1'
 INDEX_SCHEMA = 'RACE_AI_KEIRIN_OFFICIAL_SP_EVIDENCE_INDEX_V1'
 ROOT = 'state/keirin/ab/official-sp/v1'
 MAX_RACES, MAX_INDEX_BYTES = 600, 2_000_000
+OFFICIAL_RESULT_WATCH_DAY_LIMIT = 10
 POLICY = origin.OriginPolicy(producer_job_name='official-sp-capture',
     readback_job_name='official-sp-independent-readback',
     producer_artifact_name='keirin-official-sp-receipt-{run_id}',
