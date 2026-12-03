@@ -161,11 +161,12 @@ def _attempt_windows(jobs, run, attempt, created):
     return compute
 
 
-def _checked_members(raw, expected):
-    allowed = {_REPORT, *(f"{row['race_id']}/{SCORE}" for row in expected)}
+def _checked_members(raw):
     with ZipFile(BytesIO(raw)) as packet:
         entries = packet.infolist()
-        _require(len(entries) == len(allowed) and {entry.filename for entry in entries} == allowed
+        names = {entry.filename for entry in entries}
+        _require(2 <= len(entries) <= 25 and len(names) == len(entries) and _REPORT in names
+                 and all(re.fullmatch(r'20[0-9]{10}/' + re.escape(SCORE), name) for name in names - {_REPORT})
                  and sum(entry.file_size for entry in entries) <= MAX_ARCHIVE_BYTES)
         data = {}
         for entry in entries:
@@ -214,7 +215,34 @@ def _checked_case(row, expected, archive_commit, raw, compute, uploaded):
              and envelope['report_sha256'] == sha256(codec._report_bytes(dict(day_jst=day, scope=SCOPE), day)).hexdigest())
 
 
-def _receipt(repo, client, artifact, expected, code_sha, scope):
+def _checked_score_zip(raw, *, run_id, head, scope, compute, created, expected=None):
+    try:
+        members = _checked_members(raw)
+        report = _json_report(members[_REPORT])
+        _require(type(report) is dict and report.keys() == {
+            'schema', 'scope_sha256', 'archive_commit', 'code_sha', 'run_id', 'coverage', 'state', 'races',
+        } and report['schema'] == _SCHEMA and report['scope_sha256'] == scope and report['state'] == 'SCORED'
+            and report['code_sha'] == head and report['run_id'] == str(run_id) and _match(COMMIT, report['archive_commit'])
+            and _coverage(report['coverage'], _COVERAGE, limit=1000)
+            and type(report['races']) is list and 1 <= len(report['races']) <= 24
+            and report['coverage'].get('scored_races') == len(report['races'])
+            and len(report['races']) <= report['coverage'].get('result_candidates', 0) <= 24)
+        pairs = [
+            dict(race_id=row['origin']['race_id'], trial_sha256=row['origin']['trial_sha256'],
+                 result_revision_sha256=row['evaluation']['result_revision_sha256'])
+            for row in report['races']
+        ]
+        names = {_REPORT, *(f"{row['race_id']}/{SCORE}" for row in pairs)}
+        _require(_pairs(pairs, head) == scope and members.keys() == names
+                 and (expected is None or pairs == expected))
+        for row, pair in zip(report['races'], pairs, strict=True):
+            _checked_case(row, pair, report['archive_commit'], members[f"{pair['race_id']}/{SCORE}"], compute, created)
+    except (BadZipFile, EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError, zlib.error):
+        raise ValueError('GORICAL_WEATHER_SCORE_RECEIPT_INVALID') from None
+    return report, pairs, members
+
+
+def _verified_packet(repo, client, artifact, code_sha, scope, *, expected=None):
     lineage = artifact.get('workflow_run')
     if type(lineage) is not dict:
         return None
@@ -269,21 +297,39 @@ def _receipt(repo, client, artifact, expected, code_sha, scope):
     if len(raw) != artifact['size_in_bytes'] or artifact['digest'] != 'sha256:' + zip_sha:
         return None
     try:
-        members = _checked_members(raw, expected)
-        report = _json_report(members[_REPORT])
-        _require(type(report) is dict and report.keys() == {
-            'schema', 'scope_sha256', 'archive_commit', 'code_sha', 'run_id', 'coverage', 'state', 'races',
-        } and report['schema'] == _SCHEMA and report['scope_sha256'] == scope and report['state'] == 'SCORED'
-            and report['code_sha'] == head and report['run_id'] == str(run_id) and _match(COMMIT, report['archive_commit'])
-            and _coverage(report['coverage'], _COVERAGE, limit=1000)
-            and report['coverage'].get('scored_races') == len(expected)
-            and len(expected) <= report['coverage'].get('result_candidates', 0) <= 24
-            and type(report['races']) is list and len(report['races']) == len(expected))
-        for row, pair in zip(report['races'], expected, strict=True):
-            _checked_case(row, pair, report['archive_commit'], members[f"{pair['race_id']}/{SCORE}"], compute, created)
-    except (BadZipFile, EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError, zlib.error):
+        report, pairs, _ = _checked_score_zip(raw, run_id=run_id, head=head, scope=scope,
+                                               compute=compute, created=created, expected=expected)
+    except ValueError:
         return None
-    return dict(run_id=str(run_id), artifact_id=artifact_id, artifact_zip_sha256=zip_sha, scope_sha256=scope)
+    receipt = dict(run_id=str(run_id), artifact_id=artifact_id, artifact_zip_sha256=zip_sha, scope_sha256=scope)
+    return dict(receipt=receipt, zip=raw, pairs=pairs, head=head, run_attempt=attempt,
+                result_archive_commit=report['archive_commit'], compute=tuple(t.isoformat() for t in compute),
+                artifact_created_at=created.isoformat())
+
+
+def _receipt(repo, client, artifact, expected, code_sha, scope):
+    packet = _verified_packet(repo, client, artifact, code_sha, scope, expected=expected)
+    return packet['receipt'] if packet is not None else None
+
+
+def completed_score_packet(repo, client, run_id, attempt, source_head, code_sha):
+    """Read an unambiguous native upload from an exact attempt, or its original owner."""
+    _require(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,16}', run_id)
+             and (attempt is None or _id(attempt)) and _match(COMMIT, source_head) and _match(COMMIT, code_sha))
+    rows = _inventory(client, f'/actions/runs/{run_id}/artifacts?per_page=100', 'artifacts')
+    candidates = []
+    pattern = _PREFIX + r'([a-f0-9]{64})(?:-' + run_id + r')?'
+    for row in rows:
+        name, lineage = row.get('name'), row.get('workflow_run')
+        match = re.fullmatch(pattern, name) if type(name) is str else None
+        if (match is None or type(lineage) is not dict or lineage.get('id') != int(run_id)
+                or lineage.get('head_sha') != source_head):
+            continue
+        packet = _verified_packet(repo, client, row, code_sha, match[1])
+        if packet is not None and (attempt is None or packet['run_attempt'] == attempt):
+            candidates.append(packet)
+    _require(len(candidates) == 1)
+    return candidates[0]
 
 
 def find_retained_score(repo, client, expected_pairs, code_sha):

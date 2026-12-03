@@ -45,6 +45,7 @@ class AutomaticWeatherTrialTests(TestCase):
     def setUp(self):
         self.retained = self.enterContext(patch.object(auto, 'find_retained_score', return_value=None))
         self.retained_trials = self.enterContext(patch.object(auto, 'read_day_trials', return_value={}))
+        self.retained_scores = self.enterContext(patch.object(auto, 'read_score', return_value=None))
 
     def test_plan_binds_matching_venue_and_latest_available_revision(self):
         with patch.object(auto.records, 'RecordStore', return_value=SimpleNamespace(index=index(), head=PIN)) as store:
@@ -117,6 +118,25 @@ class AutomaticWeatherTrialTests(TestCase):
         score.assert_called_once_with(repo, pair('65', '14')[0], PIN, b'fixture', at=AT)
         self.assertEqual(report['state'], 'SCORED')
         self.assertEqual(report['races'][0]['origin']['run_id'], '65')
+
+    def test_archived_score_reuses_exact_scope_before_contacting_the_artifacts_api(self):
+        trial_pin = 'f' * 40
+        expected = [dict(race_id=RACE, trial_sha256='3' * 64, result_revision_sha256=RESULT)]
+        receipt = dict(run_id='90', artifact_id=123, artifact_zip_sha256='8' * 64, scope_sha256=digest(expected),
+                       source='encrypted_git', score_archive_commit=trial_pin)
+        self.retained_scores.return_value = receipt
+        self.retained_trials.return_value = {'65': pair('65', '14')}
+        with (TemporaryDirectory() as output,
+              patch.object(auto.records, 'RecordStore', return_value=SimpleNamespace(index=index(), head=PIN)),
+              patch.object(auto, 'find_candidate_runs', return_value=()),
+              patch.object(auto, 'score_trial') as score):
+            repo = Path('.')
+            plan = auto.result_plan(repo, (DAY,), PIN, at=AT)
+            report = auto.score_plan(repo, plan, HEAD, b'fixture', Path(output), now=AT, trial_index=trial_pin)
+        self.retained_scores.assert_called_once_with(repo, trial_pin, HEAD, expected, b'fixture')
+        self.retained.assert_not_called()
+        score.assert_not_called()
+        self.assertEqual(report['retained_score'], receipt)
 
     def test_unavailable_retained_receipt_holds_before_scoring(self):
         self.retained.side_effect = GitHubEvidenceError('GITHUB_EVIDENCE_UNAVAILABLE')
