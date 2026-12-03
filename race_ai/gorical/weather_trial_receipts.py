@@ -312,20 +312,25 @@ def _receipt(repo, client, artifact, expected, code_sha, scope):
     return packet['receipt'] if packet is not None else None
 
 
-def completed_score_packet(repo, client, run_id, attempt, source_head, code_sha):
-    """Read an unambiguous native upload from an exact attempt, or its original owner."""
+def score_artifacts(client, run_id, source_head):
     _require(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,16}', run_id)
-             and (attempt is None or _id(attempt)) and _match(COMMIT, source_head) and _match(COMMIT, code_sha))
+             and _match(COMMIT, source_head))
     rows = _inventory(client, f'/actions/runs/{run_id}/artifacts?per_page=100', 'artifacts')
-    candidates = []
     pattern = _PREFIX + r'([a-f0-9]{64})(?:-' + run_id + r')?'
     for row in rows:
         name, lineage = row.get('name'), row.get('workflow_run')
         match = re.fullmatch(pattern, name) if type(name) is str else None
-        if (match is None or type(lineage) is not dict or lineage.get('id') != int(run_id)
-                or lineage.get('head_sha') != source_head):
-            continue
-        packet = _verified_packet(repo, client, row, code_sha, match[1])
+        if (match is not None and row.get('expired') is False and type(lineage) is dict
+                and lineage.get('id') == int(run_id) and lineage.get('head_sha') == source_head):
+            yield row, match[1]
+
+
+def completed_score_packet(repo, client, run_id, attempt, source_head, code_sha):
+    """Read an unambiguous native upload from an exact attempt, or its original owner."""
+    _require((attempt is None or _id(attempt)) and _match(COMMIT, code_sha))
+    candidates = []
+    for row, scope in score_artifacts(client, run_id, source_head):
+        packet = _verified_packet(repo, client, row, code_sha, scope)
         if packet is not None and (attempt is None or packet['run_attempt'] == attempt):
             candidates.append(packet)
     _require(len(candidates) == 1)
