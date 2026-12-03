@@ -206,8 +206,9 @@ def verify_trial_clocks(manifest, producer, reader, packets):
     )
 
 
-def _attest_trial(repo, run, head, private_pem):
-    packets = GitHubEvidenceClient().read_run_bundle(run, policy=POLICY, attempt=1)
+def _attest_trial(repo, run, head, private_pem, *, client=None):
+    client = GitHubEvidenceClient() if client is None else client
+    packets = client.read_run_bundle(run, policy=POLICY, attempt=1)
     producer = _bundle(packets['producer'], role='producer', policy=POLICY)
     reader = _bundle(packets['readback'], role='readback', policy=POLICY)
     manifest = producer['report']
