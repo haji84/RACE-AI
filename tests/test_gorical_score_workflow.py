@@ -19,6 +19,7 @@ WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/keirin-goric
 RESULT_PATH = '.github/workflows/keirin-result-live.yml'
 OFFICIAL_PATH = '.github/workflows/keirin-nationwide-ab-auto.yml'
 PACE_PATH = '.github/workflows/keirin-gorical-pace.yml'
+WEATHER_PATH = '.github/workflows/keirin-gorical-research.yml'
 PACE_WORKFLOW = WORKFLOW.with_name('keirin-gorical-pace.yml')
 PACE_FIT_STEP = 'Fit a bounded pace coefficient on earlier official results'
 REPO_ID = 1416489937
@@ -69,8 +70,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                     source_repo=REPO_ID, head_repo=REPO_ID, repo=REPO_ID, branch='main',
                     status='completed', path=OFFICIAL_PATH, upstream='workflow_dispatch',
                     actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot',
-                    cron=MATCHED_REVIEW_CRON):
+                    cron=MATCHED_REVIEW_CRON, conclusion='success', run_attempt=1):
             run = SimpleNamespace(path=path, event=upstream, head_branch=branch, status=status,
+                                  conclusion=conclusion, run_attempt=run_attempt,
                                   repository=SimpleNamespace(id=source_repo),
                                   head_repository=SimpleNamespace(id=head_repo),
                                   actor=SimpleNamespace(id=run_actor_id, login=run_actor, type=run_actor_type))
@@ -94,6 +96,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=PACE_PATH, upstream='schedule'))
         self.assertTrue(allowed(path=PACE_PATH))
         self.assertTrue(allowed(path=PACE_PATH, upstream='repository_dispatch'))
+        self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_dispatch'))
+        self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_run'))
+        for changes in (dict(conclusion='failure'), dict(run_attempt=2), dict(upstream='schedule'),
+                        dict(head_repo=0), dict(source_repo=0), dict(status='in_progress')):
+            self.assertFalse(allowed(path=WEATHER_PATH, **changes))
         for change in (dict(run_actor='different'), dict(run_actor_id=99), dict(run_actor_type='User')):
             self.assertFalse(allowed(path=PACE_PATH, upstream='repository_dispatch', **change))
         for changes in ({'event': 'push'}, {'ref': 'refs/heads/topic'}, {'protected': False},
@@ -340,7 +347,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
-                 actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None):
+                 actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
+                 conclusion='success'):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
@@ -365,7 +373,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
                        MOCK_RUN=str(run_file),
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
-                       UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD)
+                       UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
             run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], env=env, capture_output=True,
                                  text=True, check=False)
             return (run.returncode, output.read_text() if output.exists() else '',
@@ -390,6 +398,26 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_note_scores_do_not_query_job_inventory_or_unlock_official_scoring(self):
         self.assertEqual(self.run_gate(path=RESULT_PATH, upstream='workflow_run',
                                       jobs=[_unit(name='observe-results')]), (0, '', ''))
+
+    def test_weather_signal_authenticates_the_exact_first_attempt_attestation(self):
+        attestation = _unit(name='weather-attest', run_attempt=1)
+        unrelated = _unit(id=334, name='weather-readback', run_attempt=1)
+        pages = [dict(total_count=2, jobs=[unrelated]), dict(total_count=2, jobs=[attestation])]
+        for upstream in ('workflow_dispatch', 'workflow_run'):
+            with self.subTest(upstream=upstream):
+                code, output, request = self.run_gate(path=WEATHER_PATH, upstream=upstream, attempt='1', pages=pages)
+                self.assertEqual((code, output), (0, 'ready=true\n'))
+                self.assertIn(f'/actions/runs/{RUN}/attempts/1/jobs?per_page=100', request)
+        for jobs in ([], [unrelated], [dict(attestation, conclusion='failure')],
+                     [dict(attestation, run_attempt=2)], [dict(attestation, run_attempt='1')],
+                     [dict(attestation, run_id=str(RUN))], [dict(attestation, head_sha='a' * 40)],
+                     [attestation, dict(attestation, id=334)]):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.run_gate(path=WEATHER_PATH, attempt='1', jobs=jobs)[1], '')
+        for changes in (dict(attempt='2'), dict(conclusion='failure'), dict(upstream='schedule')):
+            with self.subTest(changes=changes):
+                options = dict(path=WEATHER_PATH, attempt='1', jobs=[attestation])
+                self.assertEqual(self.run_gate(**dict(options, **changes)), (0, '', ''))
 
     def test_non_successful_ambiguous_or_other_attempt_never_unlocks_secrets(self):
         for jobs in ([_unit(name='official-sp-capture')], [_unit(conclusion='failure')],
