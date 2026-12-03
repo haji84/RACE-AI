@@ -159,10 +159,16 @@ def _commit_cipher(path, raw, *, before_commit):
     return None
 
 
+def _check_source_ready_comparison(source_ready_comparison, automatic_comparison):
+    _need(type(source_ready_comparison) is bool and (not source_ready_comparison or automatic_comparison is True),
+          'SOURCE_READY_COMPARISON_REQUIRES_AUTOMATIC')
+
+
 def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
                 count, predict, config, now, existing_slots=(), compare=None,
-                automatic_comparison=False, prepare_comparators=None, pace_registration=None,
-                load_pace_registration=None):
+                automatic_comparison=False, source_ready_comparison=False, prepare_comparators=None,
+                pace_registration=None, load_pace_registration=None):
+    _check_source_ready_comparison(source_ready_comparison, automatic_comparison)
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
     day = store.day
@@ -185,7 +191,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
     reserve = _COMPARISON_RESERVE
     if automatic_comparison:
         existing_slots = tuple(existing_slots)
-        if existing_slots or any(folder.glob('*.sealed.json')):
+        if (existing_slots and not source_ready_comparison) or any(folder.glob('*.sealed.json')):
             compare = None
             coverage['automatic_comparison_existing_slots_held'] += 1
         reserve = _AUTOMATIC_COMPARISON_RESERVE
@@ -404,13 +410,15 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
 
 def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pem,
                         output_dir, count, predict, config, now=_utc_now, existing_slots=(),
-                        compare_existing=False, automatic_comparison=False, prepare_comparators=None):
+                        compare_existing=False, automatic_comparison=False, source_ready_comparison=False,
+                        prepare_comparators=None):
     """Read prior-day official history and seal new, still-timely P1 candidates.
 
     Same-day official results are never requested. Files created here require
     protected platform readback before they are admitted as genuine originals.
-    Automatic matched comparison may prepare the pinned optional models once,
-    only in the first batch with sufficient time for the primary seal.
+    Automatic matched comparison may prepare the pinned optional models once
+    per eligible batch with sufficient time for the primary seal. Later batches
+    require the caller to have verified a fresh official source-ready event.
     """
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -421,6 +429,7 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     _need(_utc(now()).astimezone(JST).date() == checked_day(day), 'NOT_CURRENT_JST_DAY')
     _need(not (compare_existing and automatic_comparison), 'COMPARISON_MODES_EXCLUSIVE')
+    _check_source_ready_comparison(source_ready_comparison, automatic_comparison)
     store = records.RecordStore(Path(repo), day, index_commit=_git_pin(index_commit), reuse_owner_key=True)
     _need(store.head == index_commit, 'ARCHIVE_COMMIT_MISMATCH')
     code_commit = _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1]
@@ -447,7 +456,8 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
     report = _freeze_day(store=store, code_commit=code_commit, output_dir=output_dir, load_source=load_source,
                          private_pem=private_pem, owner_public_pem=owner_public_pem, count=count,
                          predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare,
-                         automatic_comparison=automatic_comparison, prepare_comparators=prepare_comparators,
+                         automatic_comparison=automatic_comparison, source_ready_comparison=source_ready_comparison,
+                         prepare_comparators=prepare_comparators,
                          load_pace_registration=load_pace_registration if config == SimulationConfig() else None)
     if compare_existing or automatic_comparison:
         report['matched_models_available'] = sorted(available)

@@ -64,15 +64,18 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                     shadow._result_wakeup_retained(Path('.'), pin, day)
                 load.assert_not_called()
 
-    def test_only_protected_automatic_triggers_request_the_daily_comparison(self):
-        for event, expected in (('repository_dispatch', True), ('workflow_run', True),
-                                ('schedule', True), ('workflow_dispatch', False)):
+    def test_only_protected_source_notification_enables_later_automatic_comparison(self):
+        for event, automatic, source_ready in (
+            ('repository_dispatch', True, True), ('workflow_run', True, False),
+            ('schedule', True, False), ('workflow_dispatch', False, False),
+        ):
             with (self.subTest(event=event), patch.dict(os.environ, {
                     'GITHUB_EVENT_NAME': event, 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture',
                 }, clear=True), patch.object(shadow, '_trusted', return_value=('42', 'a' * 40)),
                   patch.object(shadow, '_freeze', return_value={}) as freeze, redirect_stdout(StringIO())):
                 self.assertEqual(shadow.main(['freeze', '--repo', '.', '--output', '.']), 0)
-                self.assertEqual(freeze.call_args.kwargs['automatic_comparison'], expected)
+                self.assertEqual(freeze.call_args.kwargs['automatic_comparison'], automatic)
+                self.assertEqual(freeze.call_args.kwargs['source_ready_comparison'], source_ready)
                 self.assertFalse(freeze.call_args.kwargs['compare_existing'])
 
     def test_schedule_requires_actual_protected_workflow_identity_and_code_pin(self):
@@ -205,11 +208,13 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
               patch.object(shadow, 'resume_same_run', return_value=[]),
               patch.object(shadow, 'frozen_slots', return_value=set()) as slots,
               patch.object(shadow, 'freeze_official_day', return_value={}) as freeze):
-            for automatic in (False, True):
-                shadow._freeze(repo, Path(directory), '42', 'b' * 40, b'fixture', automatic_comparison=automatic)
+            for automatic, source_ready in ((False, False), (True, False), (True, True)):
+                shadow._freeze(repo, Path(directory), '42', 'b' * 40, b'fixture', automatic_comparison=automatic,
+                               source_ready_comparison=source_ready)
                 args = freeze.call_args.kwargs
                 self.assertEqual(args['index_commit'], 'a' * 40)
                 self.assertEqual(args['automatic_comparison'], automatic)
+                self.assertEqual(args['source_ready_comparison'], source_ready)
                 self.assertEqual(args['existing_slots'], set())
                 self.assertEqual(args['prepare_comparators'],
                                  shadow._prepare_automatic_comparators if automatic else None)
