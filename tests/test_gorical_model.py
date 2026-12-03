@@ -236,6 +236,51 @@ class GoricalModelTests(unittest.TestCase):
             result['simulation'].pop('elapsed_seconds')
         self.assertTrue(explicit == baseline)
 
+    def test_late_line_following_changes_only_behavior_after_the_back_checkpoint(self):
+        for size in (7, 9):
+            with self.subTest(size=size):
+                options = dict(seed=441, config=self.config, include_early_half_lap_times=True)
+                race = card(size)
+                base = predict(race, [completed()], **options)
+                explicit_default = predict(race, [completed()], **options, weaken_late_line_following=False)
+                candidate = predict(race, [completed()], **options, weaken_late_line_following=True)
+                for forecast in (base, explicit_default):
+                    forecast['simulation'].pop('elapsed_seconds')
+                self.assertEqual(base, explicit_default)
+                self.assertEqual(candidate['model_version'], model.MODEL_VERSION + '-late-line-following')
+                self.assertEqual(candidate['config'], dict(base['config'], late_line_following_scale=0.5))
+                for field in ('seed', 'input_sha256', 'training_sha256', 'rider_state', 'coverage'):
+                    self.assertEqual(candidate[field], base[field])
+                for stage in ('INITIAL', 'BELL', 'FINAL_HOME', 'FINAL_BACK'):
+                    self.assertEqual(candidate['phases'][stage], base['phases'][stage])
+                self.assertNotEqual(candidate['phases']['GOAL']['action_share'], base['phases']['GOAL']['action_share'])
+                self.assertNotEqual(candidate['trifecta'], base['trifecta'])
+
+    def test_late_line_following_requires_fixed_unchanged_inputs_and_supplied_adjacency(self):
+        for invalid in (0, 1, None, 'true'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'GORICAL_LATE_LINE_FOLLOWING_FLAG'):
+                predict(card(), [], seed=441, config=self.config, weaken_late_line_following=invalid)
+
+        normal = card()
+        unknown = dict(normal)
+        del unknown['lines']
+        inactive_pair = dict(normal, lines=[[car] for car in range(1, 6)] + [[6, 7]], scratches=[7])
+        for race in (unknown, inactive_pair, dict(normal, line_hypotheses=[dict(lines=normal['lines'], weight=1.0)])):
+            with self.subTest(race=race), self.assertRaisesRegex(ValueError, 'GORICAL_LATE_LINE_FOLLOWING_REQUIRES_LINES'):
+                predict(race, [], seed=441, config=self.config, weaken_late_line_following=True)
+
+        variants = (
+            dict(config=replace(self.config, tolerance=.1)), dict(config=SimulationConfig(trials=4097, max_trials=4097)),
+            dict(config=replace(self.config, form_estimator='mean_reverting')), dict(final_pace_scale=.98),
+            dict(config=replace(self.config, ability_trend=True)), dict(line_role_form={1: .05}),
+            dict(programmed_distance=(1625, 4)), dict(profile_finish_evidence={}),
+            dict(rider_final_speed_mps={1: .1}),
+        )
+        for options in variants:
+            with self.subTest(options=options), self.assertRaisesRegex(
+                    ValueError, 'GORICAL_LATE_LINE_FOLLOWING_REQUIRES_SINGLE_UNPERTURBED_BATCH'):
+                predict(normal, [], seed=441, weaken_late_line_following=True, **(dict(config=self.config) | options))
+
     def test_half_lap_telemetry_requires_an_explicit_valid_lap_length(self):
         race = card()
         del race['context']['lap_m']
