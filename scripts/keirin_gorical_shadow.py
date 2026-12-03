@@ -35,6 +35,7 @@ JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attes
 _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
 _AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
 _RESULT_WAKEUP_CONCLUSIONS = ('success', 'failure', 'cancelled', 'timed_out')
+_OFFICIAL_SOURCE_WORKFLOW = '.github/workflows/keirin-nationwide-ab-auto.yml'
 
 
 def _now():
@@ -105,18 +106,48 @@ def _prepare_automatic_comparators():
         print('GORICAL_AUTOMATIC_COMPARISON_CODEX_RUNTIME_HELD', file=sys.stderr, flush=True)
 
 
+def _workflow_run_event():
+    limit = 256 * 1024
+    with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as event_file:
+        raw = event_file.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
+    return json.loads(raw)
+
+
+def _completed_source_comparison(day):
+    proof = os.getenv('GORICAL_COMPLETED_SOURCE_COMPARISON', '')
+    if os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or not 0 < len(proof) <= 512:
+        return False
+    try:
+        binding = json.loads(proof)
+        event = _workflow_run_event()
+        upstream = event['workflow_run']
+        identity = dict(id=POLICY.repository_id, full_name=POLICY.repository_full_name)
+        return (
+            type(binding) is dict and type(binding['run_id']) is int and type(binding['run_attempt']) is int
+            and type(upstream['id']) is int and 1 <= upstream['id'] < 10**15
+            and type(upstream['run_attempt']) is int and 1 <= upstream['run_attempt'] < 10**9
+            and re.fullmatch(r'[a-f0-9]{40}', upstream['head_sha']) is not None
+            and binding == dict(run_id=upstream['id'], run_attempt=upstream['run_attempt'],
+                                head_sha=upstream['head_sha'], day=day)
+            and event['action'] == 'completed' and upstream['status'] == 'completed'
+            and upstream['head_branch'] == 'main' and upstream['event'] in ('schedule', 'workflow_dispatch')
+            and upstream['path'] == _OFFICIAL_SOURCE_WORKFLOW
+            and all(all(item.get(key) == value for key, value in identity.items())
+                    for item in (event['repository'], upstream['repository'], upstream['head_repository']))
+        )
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 def _result_wakeup_retained(repo, pin, day):
     wake = os.getenv('GORICAL_RESULT_WAKEUP') == 'true'
     if os.getenv('GITHUB_EVENT_NAME') != 'workflow_run':
         if wake:
             raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
         return None
-    limit = 256 * 1024
-    with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as event_file:
-        raw = event_file.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
-    event = json.loads(raw)
+    event = _workflow_run_event()
     upstream = event['workflow_run']
     result_workflow = upstream.get('path') == '.github/workflows/keirin-result-live.yml'
     if result_workflow != wake:
@@ -165,6 +196,7 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
         return dict(scope='GORICAL_SHADOW_RESUMED_FIRST_CIPHERTEXT', archived_count=len(recovered),
                     archive_revision=index, genuine_gorical_pre_cutoff_originals=0)
     config = ADAPTIVE_P1_CONFIG if adaptive_monte_carlo else SimulationConfig()
+    source_ready_comparison = source_ready_comparison or (automatic_comparison and _completed_source_comparison(day))
     with TemporaryDirectory(dir=folder, prefix='encrypted-') as staging:
         staging = Path(staging)
         report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,

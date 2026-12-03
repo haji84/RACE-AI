@@ -78,6 +78,45 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                 self.assertEqual(freeze.call_args.kwargs['source_ready_comparison'], source_ready)
                 self.assertFalse(freeze.call_args.kwargs['compare_existing'])
 
+    def test_completed_source_comparison_uses_only_the_exact_native_event_and_current_day(self):
+        at = datetime.fromisoformat('2026-12-02T05:00:00+00:00')
+        repo = Path(__file__).resolve().parents[1]
+        repo_info = dict(id=shadow.POLICY.repository_id, full_name=shadow.POLICY.repository_full_name)
+        proof = dict(run_id=42, run_attempt=2, head_sha='a' * 40, day='2026-12-02')
+        upstream = dict(id=42, run_attempt=2, head_sha='a' * 40, head_branch='main', event='schedule',
+                        status='completed', path='.github/workflows/keirin-nationwide-ab-auto.yml',
+                        repository=repo_info, head_repository=repo_info)
+        event = dict(action='completed', repository=repo_info, workflow_run=upstream)
+        invalid = (
+            (dict(event, action='requested'), proof),
+            (dict(event, workflow_run=dict(upstream, status='in_progress')), proof),
+            (dict(event, workflow_run=dict(upstream, run_attempt=True)), proof),
+            (dict(event, workflow_run=dict(upstream, path='.github/workflows/keirin-result-live.yml')), proof),
+            (dict(event, workflow_run=dict(upstream, head_repository={'id': 123})), proof),
+            (event, dict(proof, head_sha='b' * 40)),
+            (event, dict(proof, run_attempt=True)),
+            (event, dict(proof, day='2026-12-01')),
+            (event, dict(proof, extra=1)),
+        )
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            event_file = folder / 'event.json'
+            for native, binding in ((event, proof), *invalid):
+                event_file.write_text(json.dumps(native))
+                env = dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event_file),
+                           GITHUB_OUTPUT=str(folder / 'output'), GORICAL_COMPLETED_SOURCE_COMPARISON=json.dumps(binding))
+                with (self.subTest(native=native, binding=binding), patch.dict(os.environ, env, clear=True),
+                      patch.object(shadow, '_now', return_value=at),
+                      patch.object(shadow.official, 'fetch_partial_head', return_value='a' * 40),
+                      patch.object(shadow, '_result_wakeup_retained', return_value=None),
+                      patch.object(shadow, 'resume_same_run', return_value=[]),
+                      patch.object(shadow, 'frozen_slots', return_value=('existing',)),
+                      patch.object(shadow, 'freeze_official_day', return_value={}) as freeze):
+                    result = shadow._freeze(repo, folder, '43', 'b' * 40, b'fixture', automatic_comparison=True)
+                    self.assertEqual(result['archived_count'], 0)
+                    self.assertEqual(freeze.call_args.kwargs['source_ready_comparison'], (native, binding) == (event, proof))
+                    self.assertEqual(freeze.call_args.kwargs['existing_slots'], ('existing',))
+
     def test_schedule_requires_actual_protected_workflow_identity_and_code_pin(self):
         policy = shadow.POLICY
         runtime = {

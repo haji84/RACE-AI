@@ -238,6 +238,41 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertEqual(out, 'ready=true\n')
                 self.assertEqual(len(calls), count)
 
+    def test_completed_official_source_admits_one_later_comparison_scope(self):
+        env = dict(GITHUB_EVENT_NAME='workflow_run', UPSTREAM_WORKFLOW_PATH=SOURCE,
+                   UPSTREAM_RUN_ATTEMPT=str(ATTEMPT), UPSTREAM_HEAD_SHA=HEAD)
+        completed, out, calls = self.receiver(**env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 2, out)
+        self.assertEqual(lines[0], 'ready=true')
+        name, proof = lines[1].split('=', 1)
+        self.assertEqual(name, 'completed_source_comparison')
+        self.assertEqual(json.loads(proof), PAYLOAD)
+        self.assertEqual([call[0][-1] for call in calls], [f'{BASE}/jobs?per_page=100'])
+
+        for inventory in (
+            jobs(run_attempt=1),
+            [dict(row, run_attempt=ATTEMPT + 1) for row in jobs()],
+            jobs(head_sha='b' * 40),
+            jobs(run_id=RUN + 1),
+            jobs(conclusion='skipped'),
+            jobs(completed_at='2026-11-30T22:20:23Z'),
+            [job('official-sp-capture', completed_at='2026-11-30T22:20:23Z'),
+             job('official-sp-independent-readback')],
+            [job('official-sp-capture')],
+        ):
+            with self.subTest(jobs=inventory):
+                completed, out, calls = self.receiver(inventory=inventory, **env)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(out, 'ready=true\n')
+                self.assertEqual(len(calls), 1)
+
+        completed, out, calls = self.receiver(inventory=[job('official-sp-independent-readback')], **env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, '')
+        self.assertEqual(len(calls), 1)
+
     def test_result_completion_checks_the_exact_successful_observer(self):
         freeze_gate = (ROOT / 'keirin-gorical-shadow.yml').read_text().split('  freeze:\n', 1)[1].split('    permissions:', 1)[0]
         for required in ("github.event.action == 'completed'", "github.event.workflow_run.status == 'completed'",
