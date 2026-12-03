@@ -185,6 +185,10 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
+        if options.get('round_history_lookback_days') == 14:
+            self.assertEqual(source.call_args.kwargs['history_lookback_days'], 14)
+        else:
+            self.assertNotIn('history_lookback_days', source.call_args.kwargs)
         if not (verify_half_lap or options.get('compare_programmed_motion') or options.get('compare_rider_pace')):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
@@ -667,6 +671,24 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(predictions[1][1], history)
                 self.assertEqual(outcomes[0], outcomes[1])
 
+    def test_expanded_round_history_holds_the_existing_baseline_candidate_pairing(self):
+        support = {'target_rider_starts_with_same_round_stage': 3,
+                   'target_rider_starts_with_same_round_stage_only_beyond_default': 3}
+        with patch.object(official, '_with_round_stage_form', return_value=(self.inputs.history, '予選', support)):
+            report, predictions, _, _ = self._run(compare=False, compare_round_stage_form=True,
+                                                  round_history_lookback_days=14)
+        comparison = report['round_stage_form_comparison']
+        self.assertEqual(comparison['history_lookback_days'], 14)
+        self.assertEqual(comparison['coverage']['candidate_races_supported_only_beyond_default'], 1)
+        self.assertEqual(predictions[0], predictions[1])
+
+    def test_expanded_official_history_is_scoped_to_the_round_research(self):
+        for options in (dict(round_history_lookback_days=14),
+                        dict(compare_round_stage_form=True, round_history_lookback_days=30)):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'ROUND_HISTORY_LOOKBACK'):
+                official.run_official_replay(repo='.', day='2026-12-01', index_commit='a' * 40,
+                                            private_pem=b'fixture', count=1, predict=Mock(), config=Mock(), **options)
+
     def test_round_stage_form_supplements_only_strict_prior_rounds_available_by_their_own_t15(self):
         target_payload = {'producer_run_id': '42'}
         prior = dict(self.history_row, race_type=None, source_verified_at='2026-11-30T00:33:00+00:00')
@@ -692,6 +714,24 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'ROUND_STAGE_TARGET'):
                 official._with_round_stage_form(inputs, self.meta, **options)
 
+    def test_older_round_support_counts_only_new_rider_starts(self):
+        recent = dict(self.history_row, race_type=None)
+        older = dict(recent, race_id='202611222801', day='2026-11-22', cutoff_at='2026-11-22T00:48:00+00:00',
+                     source_verified_at='2026-11-22T00:25:00+00:00', result_at='2026-11-22T09:45:00+00:00')
+        for raw_history, new_starts in (([older], 3), ([older, recent], 0)):
+            with self.subTest(new_starts=new_starts):
+                history = [official_history_record(row, self.as_of) for row in raw_history]
+                inputs = official.OfficialInputs(self.inputs.card, history, dict(
+                    target=self.row, payload={'producer_run_id': '42'}, history_args=dict(history_records=raw_history)))
+                with (patch('race_ai.gorical.round_stage.verified_scheduled_round_stage', return_value='予選'),
+                      patch.object(official, '_prior_scheduled_feature', return_value='予選')):
+                    _, _, support = official._with_round_stage_form(
+                        inputs, self.meta, reader=Mock(), private_pem=b'fixture', cache={},
+                        producer_packets={'42': {'producer': 'target'}})
+                self.assertEqual(support['history_race_references_beyond_default_with_verified_round_stage'], 1)
+                self.assertEqual(support['target_rider_starts_with_same_round_stage'], 3)
+                self.assertEqual(support['target_rider_starts_with_same_round_stage_only_beyond_default'], new_starts)
+
     def test_round_stage_cli_seals_even_single_race_scores_before_exposing_coverage(self):
         from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, check_score_metrics
         from scripts import keirin_gorical
@@ -701,10 +741,11 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                      attempted=1, replayed_inputs=1, scores={'goal': {'log_loss': 8.7654}},
                      round_stage_form_comparison=dict(state='PAIRED_RETROSPECTIVE_RESULTS',
                          feature_rule='OFFICIAL_PRIOR_ROUND_STAGE_OWN_T15_V1', independent_future_races=0,
+                         history_lookback_days=14,
                          coverage={'paired_official_results': 1, 'private_result_weight': 9831},
                          scores={'candidate': {'goal': {'log_loss': 7.6543}}}))
         args = ['official-replay', '--repo', str(Path(__file__).resolve().parents[1]),
-                '--day', exact['day'], '--index-commit', pin, '--compare-round-stage-form']
+                '--day', exact['day'], '--index-commit', pin, '--compare-round-stage-form', '--round-history-days', '14']
         with (TemporaryDirectory() as temp, patch.object(official, 'run_official_replay', return_value=exact) as replay,
               patch.dict('os.environ', {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'test-key'})):
             with redirect_stderr(StringIO()):
@@ -715,7 +756,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(keirin_gorical.main(args + ['--sealed-round-stage-metrics', str(path)]), 0)
             replay.assert_called_once()
             self.assertTrue(replay.call_args.kwargs['compare_round_stage_form'])
+            self.assertEqual(replay.call_args.kwargs['round_history_lookback_days'], 14)
             public = json.loads(output.getvalue())
+            self.assertEqual(public['history_lookback_days'], 14)
             self.assertEqual(public['coverage']['paired_official_results'], 1)
             self.assertEqual(sha256(path.read_bytes()).hexdigest(), public['metrics_cipher_sha256'])
             check_score_metrics(path.read_bytes(), exact['day'], report_ref=public['evidence_sha256'],

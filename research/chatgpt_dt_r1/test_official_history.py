@@ -115,6 +115,59 @@ class OfficialHistoryTests(unittest.TestCase):
         self.assertEqual(self.history.arguments(self.payload, self.target, AT)['history_records'], rows)
         self.stub_replay.assert_called_once()
 
+    def test_research_lookback_replays_the_exact_added_days_and_target_clock(self):
+        recent = prior_race(self.target)
+        eight_days = prior_race(self.target, '2030-01-07')
+        fourteen_days = prior_race(self.target, '2030-01-01')
+        fifteen_days = prior_race(self.target, '2029-12-31')
+        late = prior_race(self.target, '2030-01-06')
+        late[-1]['observed_at'] = stamp(DAY, '02:02')
+        version_after_target = dict(eight_days[-1], observed_at=stamp(DAY, '02:02'), evidence_sha256='7' * 64)
+        for race in (recent, fourteen_days, fifteen_days, late):
+            self.add(race)
+        self.add(eight_days, versions=[(version_after_target, None)])
+        target = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+
+        ordinary = self.history.arguments(self.payload, self.target, AT)
+        explicit = self.history._arguments_for_target(target, AT, lookback_days=7)
+        extended = self.history._arguments_for_target(target, AT, lookback_days=14)
+        self.assertEqual([row['race_id'] for row in ordinary['history_records']], [recent[0]])
+        self.assertEqual(explicit['history_records'], ordinary['history_records'])
+        self.assertEqual([row['race_id'] for row in extended['history_records']],
+                         [fourteen_days[0], eight_days[0], recent[0]])
+        self.assertEqual([call.args[1]['race_id'] for call in self.stub_replay.call_args_list],
+                         [recent[0], fourteen_days[0], eight_days[0]])
+        days = [call.args[1] for call in self.stub_archive.call_args_list]
+        self.assertEqual(len(days), len(set(days)))
+        self.assertNotIn('2029-12-31', days)
+
+        authenticated, receipt = official_inputs._history(
+            extended['history_records'], target, AT, extended['history_verifier'])
+        self.assertEqual(authenticated, extended['history_records'])
+        self.assertEqual(receipt['status'], 'INDEPENDENTLY_VERIFIED')
+        for unsupported in (True, 7.0, 13, 21, '14'):
+            with self.subTest(unsupported=unsupported), self.assertRaises(ValueError):
+                self.history._arguments_for_target(target, AT, lookback_days=unsupported)
+
+    def test_expanded_receipt_has_a_distinct_scope_for_identical_history(self):
+        self.add(prior_race(self.target))
+        target = official_inputs.verification_payload(self.payload, self.target, prediction_at=AT)['normalized_input']
+        ordinary = self.history._arguments_for_target(target, AT)
+        extended = self.history._arguments_for_target(target, AT, lookback_days=14)
+        self.assertEqual(extended['history_records'], ordinary['history_records'])
+        packet = dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=AT,
+                      target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
+                      identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=ordinary['history_records'])
+        original = ordinary['history_verifier'](packet)
+        binding = dict(policy=official_history.POLICY, archive_commit=HEAD, payload_sha256=digest(packet))
+        self.assertEqual(original['receipt_sha256'], digest(binding))
+        expanded = extended['history_verifier'](packet)
+        self.assertEqual(expanded['receipt_sha256'], digest(dict(binding,
+            selection_policy='DT_R1_OFFICIAL_BOUNDED_RESEARCH_LOOKBACK_V1', lookback_days=14)))
+        self.assertNotEqual(expanded['receipt_sha256'], original['receipt_sha256'])
+        self.assertEqual(self.history.arguments(self.payload, self.target, AT)['history_verifier'](packet), original)
+        self.stub_replay.assert_called_once()
+
     def test_authenticated_roster_preselection_preserves_history_and_falls_back_on_unknown(self):
         included = prior_race(self.target)
         disjoint = prior_race(self.target, number='02')
