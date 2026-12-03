@@ -52,7 +52,7 @@ def _parser():
     official.add_argument('--round-history-days', type=int,
                           help='Use the fixed 7- or 14-day authenticated history for both round research arms.')
     official.add_argument('--sealed-round-stage-metrics', '--sealed-late-line-metrics', '--sealed-recent-race-load-metrics',
-                          type=Path,
+                          '--sealed-acceleration-crossings-metrics', type=Path,
                           dest='sealed_metrics', help='Required owner-encrypted output for the selected research arm.')
     official.add_argument('--compare-line-formation-sensitivity', action='store_true',
                           help='Measure the replay sensitivity to authenticated published line groups.')
@@ -66,6 +66,8 @@ def _parser():
                           help='Compare rider-specific late speed learned from prior verified official half-laps.')
     official.add_argument('--compare-recent-race-load', action='store_true',
                           help='Compare the current model with the initial reserve penalty from recent starts omitted.')
+    official.add_argument('--compare-acceleration-crossings', action='store_true',
+                          help='Compare acceleration-aware checkpoint timing in the fixed official replay cohort.')
     official.add_argument('--compare-ordered-mc-calibration', action='store_true',
                           help='Compare ordered half-count calibration using the same fixed replay trials.')
     official.add_argument('--compare-historical-geometry', action='store_true',
@@ -338,6 +340,7 @@ def main(argv=None):
 
             needs_sealed_output = (
                 args.compare_round_stage_form or args.compare_late_line_following or args.compare_recent_race_load
+                or args.compare_acceleration_crossings
             )
             if needs_sealed_output != (args.sealed_metrics is not None):
                 raise ValueError('GORICAL_RESEARCH_REPLAY_REQUIRES_SEALED_OUTPUT')
@@ -347,6 +350,7 @@ def main(argv=None):
                 'compare_profile_finish_form', 'compare_historical_geometry', 'compare_ordered_mc_calibration',
                 'compare_line_formation_sensitivity', 'compare_historical_back_tactics', 'compare_programmed_motion',
                 'compare_rider_pace', 'compare_late_line_following', 'compare_recent_race_load',
+                'compare_acceleration_crossings',
             )}
             selection = None
             if args.retained_pace_study_first is not None:
@@ -387,6 +391,15 @@ def main(argv=None):
 
                 evidence = _seal_metrics_report(args, public_recent_race_load_replay(report), report,
                                                 RECENT_RACE_LOAD_METRICS_SCOPE)
+                print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
+                return 0
+            if args.compare_acceleration_crossings:
+                from race_ai.gorical.score_privacy import (
+                    ACCELERATION_CROSSINGS_METRICS_SCOPE, public_acceleration_crossings_replay,
+                )
+
+                evidence = _seal_metrics_report(args, public_acceleration_crossings_replay(report), report,
+                                                ACCELERATION_CROSSINGS_METRICS_SCOPE)
                 print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
                 return 0
             if selection is not None:

@@ -333,13 +333,16 @@ class GoricalFreezeTests(unittest.TestCase):
                                                   expected_cipher_sha256=sha256(raw).hexdigest())
 
     def test_research_motion_trials_cannot_be_read_as_primary_p1(self):
-        from race_ai.gorical.model import LATE_LINE_FOLLOWING_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION
+        from race_ai.gorical.model import (
+            ACCELERATION_CROSSINGS_VERSION, LATE_LINE_FOLLOWING_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
+        )
 
         self.freeze_day()
         path, = self.folder.iterdir()
         for mode, key, scale, version in (
             ('LATE_LINE_FOLLOWING', 'late_line_following_scale', 0.5, LATE_LINE_FOLLOWING_VERSION),
             ('RECENT_RACE_LOAD', 'recent_race_load_scale', 0.0, RECENT_RACE_LOAD_ABLATION_VERSION),
+            ('ACCELERATION_CROSSINGS', 'acceleration_aware_crossings', True, ACCELERATION_CROSSINGS_VERSION),
         ):
             for field in ('config', 'model_version'):
                 with self.subTest(mode=mode, field=field):
