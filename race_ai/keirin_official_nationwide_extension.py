@@ -56,6 +56,7 @@ def _source(raw, expected):
 # and A selection (A1/A2) against three matching official seven-rider cards.
 # Run 46972437645 verified the future S first preliminary (9 riders, S1/S2)
 # and Girls general (7 riders, L1) cards under the exact labels below.
+# Run 47213175431 verified the future S second preliminary (9 riders, S1/S2).
 # A label never supplies a qualification rule or any missing card input.
 OBSERVED_CLASSES = {
     'A級チャレンジ予選': 'CHALLENGE',
@@ -78,6 +79,7 @@ OBSERVED_CLASSES = {
     'S級一次予選1': 'S',
     'S級一次予選2': 'S',
     'S級選抜': 'S',
+    'S級二次予選': 'S',
     'S級二次予選B': 'S',
     'S級二次予選A': 'S',
     'S級ダイヤモンドレース': 'S',

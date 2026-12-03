@@ -91,7 +91,7 @@ class ClassEvidenceTests(unittest.TestCase):
                 (('A級一般', 'A級チャレンジ予選', 'A級予選'), '1'),
                 (('A級特予選', 'A級準決勝', 'A級初日特選'), '1'),
                 (('A級選抜', 'A級チャレンジ準決勝', 'L級ガールズ予選(第2走)'), '1'),
-                (('S級一次予選', 'L級ガールズ一般', 'S級一次予選'), '1'),
+                (('S級一次予選', 'L級ガールズ一般', 'S級二次予選'), '1'),
                 (('A級特別新人',)*3, '2')):
             inventory, details = self.fixture(labels, kind)
             session = SourceSession(details)
