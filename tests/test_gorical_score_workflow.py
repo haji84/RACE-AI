@@ -165,7 +165,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('pages_refresh', job)
         self.assertIn('--sealed-metrics "$metrics"', job)
         self.assertIn('GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2', job)
-        self.assertIn('path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json', job)
+        self.assertIn('GORICAL_PROSPECTIVE_CHECKPOINT_REUSED_V1', job)
+        self.assertIn('if: steps.checkpoint.outputs.artifact_scope !=', job)
+        self.assertIn('${{ runner.temp }}/gorical-checkpoint-evidence/gorical-checkpoint.metrics.sealed.json', job)
+        self.assertIn('${{ runner.temp }}/gorical-checkpoint-evidence/checkpoint-receipt.json', job)
         self.assertNotIn('contents: write', job)
 
         manual = WORKFLOW.with_name('keirin-gorical-research.yml').read_text()

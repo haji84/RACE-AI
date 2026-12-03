@@ -1,7 +1,7 @@
 """Regression coverage for the read-only audit of registered frozen forecasts."""
 
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import StringIO
 import json
@@ -120,6 +120,70 @@ class CheckpointCohortTests(TestCase):
         self.assertEqual(seal.call_args.kwargs['report_ref'], ref)
         decrypt.assert_called_once_with(b'fixture-cipher', b'fixture', DAY, report_ref=ref,
                                         scope=audit.CHECKPOINT_METRICS_SCOPE)
+
+    def test_protected_audit_can_reuse_verified_receipt_without_private_evaluation_or_upload(self):
+        from race_ai.gorical import checkpoint_receipts
+        from scripts.keirin_gorical_score import GENUINE_RUNTIME
+
+        code = 'b' * 40
+        prior = dict(artifact_id=12, artifact_zip_sha256='c' * 64, receipt=dict(
+            archive_commit='d' * 40, evidence_sha256='e' * 64, run_id='5'))
+        env = dict(GENUINE_RUNTIME, GITHUB_JOB='checkpoint-audit', GITHUB_RUN_ID='6', GITHUB_RUN_ATTEMPT='1',
+                   GITHUB_SHA=code, GITHUB_EVENT_NAME='repository_dispatch')
+        args = ['prospective-checkpoint-audit', '--repo', '.', '--day', DAY, '--index-commit', 'a' * 40,
+                '--as-of', CLOSED.isoformat(), '--result-set-sha256', 'f' * 64]
+        with (TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True),
+              patch.object(audit.archive, '_cmd', return_value=(0, code)),
+              patch.object(audit, 'checkpoint_input_scope', return_value='a' * 64),
+              patch.object(checkpoint_receipts, 'find_retained_checkpoint', return_value=prior),
+              patch.object(audit, 'run_checkpoint_audit') as evaluate,
+              redirect_stderr(StringIO()), redirect_stdout(StringIO()) as output):
+            sealed = Path(folder) / 'gorical-checkpoint.metrics.sealed.json'
+            receipt = Path(folder) / 'checkpoint-receipt.json'
+            argv = args + ['--sealed-metrics', str(sealed), '--checkpoint-receipt', str(receipt)]
+            self.assertEqual(keirin_gorical.main(argv), 0)
+            evaluate.assert_not_called()
+            self.assertFalse(sealed.exists())
+            self.assertFalse(receipt.exists())
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['schema'], 'GORICAL_PROSPECTIVE_CHECKPOINT_REUSED_V1')
+        self.assertEqual(public['retained_artifact_id'], 12)
+        self.assertEqual(public['archive_commit'], 'a' * 40)
+
+    def test_protected_audit_recomputes_a_prior_receipt_from_an_unrelated_archive(self):
+        from race_ai.gorical import checkpoint_receipts
+        from scripts.keirin_gorical_score import GENUINE_RUNTIME
+
+        code, scope = 'b' * 40, '6' * 64
+        prior = dict(artifact_id=12, receipt=dict(archive_commit='d' * 40))
+        exact, _ = self.evaluate()
+        exact.update(as_of=CLOSED.isoformat(), archive_commit='a' * 40, result_set_sha256='f' * 64,
+                     archive_origin_holds={}, annotation_set_sha256='e' * 64)
+        env = dict(GENUINE_RUNTIME, GITHUB_JOB='checkpoint-audit', GITHUB_RUN_ID='6', GITHUB_RUN_ATTEMPT='1',
+                   GITHUB_SHA=code, GITHUB_EVENT_NAME='workflow_run', RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        args = ['prospective-checkpoint-audit', '--repo', '.', '--day', DAY, '--index-commit', 'a' * 40,
+                '--as-of', CLOSED.isoformat(), '--result-set-sha256', 'f' * 64]
+        with (TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True),
+              patch.object(audit.archive, '_cmd', side_effect=[(0, code), (1, '')]),
+              patch.object(audit, 'checkpoint_input_scope', return_value=scope),
+              patch.object(checkpoint_receipts, 'find_retained_checkpoint', return_value=prior),
+              patch.object(audit, 'run_checkpoint_audit', return_value=exact) as evaluate,
+              patch.object(audit, 'seal_score_metrics', return_value=b'fixture sealed') as seal,
+              patch.object(audit, 'open_score_metrics', return_value=exact),
+              redirect_stderr(StringIO()), redirect_stdout(StringIO()) as output):
+            sealed = Path(folder) / 'gorical-checkpoint.metrics.sealed.json'
+            receipt = Path(folder) / 'checkpoint-receipt.json'
+            argv = args + ['--sealed-metrics', str(sealed), '--checkpoint-receipt', str(receipt)]
+            self.assertEqual(keirin_gorical.main(argv), 0)
+            evaluate.assert_called_once()
+            self.assertEqual(sealed.read_bytes(), b'fixture sealed')
+            self.assertEqual(json.loads(receipt.read_bytes()), json.loads(output.getvalue()))
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['checkpoint_scope_sha256'], scope)
+        self.assertEqual(public['run_id'], '6')
+        self.assertEqual(public['run_attempt'], '1')
+        self.assertEqual(public['schema'], audit.PUBLIC_SCHEMA)
+        self.assertEqual(seal.call_args.kwargs['report_ref'], public['evidence_sha256'])
 
     def test_open_window_and_missing_forecast_keep_the_fixed_denominator(self):
         def partial(race):
@@ -262,6 +326,48 @@ class AutomaticCheckpointPlanTests(TestCase):
                                            now=lambda: self.ready_at, as_of=request['as_of'],
                                            expected_result_set_sha256=request['result_set_sha256'])
         forecasts.assert_not_called()
+
+    def test_reuse_scope_changes_only_when_bound_evidence_or_code_changes(self):
+        request = self.schedule(notice=self.notice)
+        store = SimpleNamespace(repo=self.repo, head=self.pin, index=self.index)
+        origins = [{'evidence_sha256': 'e' * 64}]
+        labels = []
+        forest = ['100644 blob ' + '9' * 40 + '\tstate/fixture']
+
+        def scope(at=self.ready_at, code=self.head):
+            return audit.checkpoint_input_scope(
+                self.repo, DAY, self.pin, as_of=at.isoformat(), expected_result_set=request['result_set_sha256'],
+                code_sha=code, now=lambda: self.ready_at + timedelta(hours=1))
+
+        def git(repo, *args, **options):
+            if 'merge-base' in args:
+                return 0, ''
+            self.assertIn('ls-tree', args)
+            self.assertGreater(len(args), 25)
+            return 0, '\n'.join(forest)
+
+        with (patch.object(audit.records, 'RecordStore', return_value=store),
+              patch.object(audit.archive, '_cmd', side_effect=git),
+              patch.object(audit, 'load_annotations', return_value=labels),
+              patch.object(audit, 'verify_day_records', side_effect=lambda *a, **k: [(None, None, row) for row in origins])):
+            initial = scope()
+            self.index['results']['unrelated'] = [{'evidence_sha256': '0' * 64}]
+            self.assertEqual(scope(self.ready_at + timedelta(minutes=10)), initial)
+            self.assertNotEqual(scope(code='9' * 40), initial)
+            origins[0]['evidence_sha256'] = 'd' * 64
+            self.assertNotEqual(scope(), initial)
+            origins[0]['evidence_sha256'] = 'e' * 64
+            forest.append('100644 blob ' + '8' * 40 + '\tother-encrypted-object')
+            self.assertNotEqual(scope(), initial)
+            forest.pop()
+            labels.append({'fixture': 'new admitted observation'})
+            self.assertNotEqual(scope(), initial)
+            labels.clear()
+            old_result = self.index['results'][self.plan['cases'][0]['race_id']]
+            old_result.insert(0, old_result[0] | {
+                'observed_at': '2026-12-03T03:59:00+00:00', 'evidence_sha256': '0' * 64,
+            })
+            self.assertNotEqual(scope(), initial)
 
     def test_before_last_cutoff_and_different_day_do_not_open_archive(self):
         with patch.object(audit.records, 'RecordStore') as archive_store:
