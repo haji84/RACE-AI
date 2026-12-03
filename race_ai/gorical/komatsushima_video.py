@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from hashlib import sha256
+from statistics import mean
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
@@ -14,7 +15,7 @@ from research.chatgpt_dt_r1.venues import VenueStore
 from .model import SimulationConfig, predict
 from .official import T15, _entrants, _half_lap_report, _match_half_lap_times, _source_bundle
 from .pace_trial import check_final_lap_times, check_half_lap_times
-from .replay import seed_for
+from .replay import race_metrics, seed_for
 
 
 SCHEMA = 'GORICAL_APPROVED_KOMATSUSHIMA_VIDEO_REPLAY_V1'
@@ -25,8 +26,12 @@ RESULT_SHA = 'c73b18557b97b1491d3dea2dca8e96fb9364af1f9783bc0d07c5cdaabd17389b'
 VIDEO_ARCHIVE = 'be5890fcc827e9025fc808348851da9d7b3b591e'
 VIDEO_CIPHER_SHA = '942403281a9c5ed0504466fc8ff70841feda3866ea75539e61a8804bc8da7dc9'
 VIDEO_PATH = f'state/keirin/research/gorical-video/v1/{DAY}/{VIDEO_CIPHER_SHA}.sealed.json'
+FIELD_VIDEO_ARCHIVE = '57f6d703378f00d82f6d318672f88d9fd7356b03'
+FIELD_VIDEO_CIPHER_SHA = '03d59404c3cff009c21df18c4fdfd3cfc79ebf55ed1c3d694f48189c62fe1351'
 GEOMETRY_SHA = '2db0664a72a54dfade5a4384561440aa68a0e6cf84e9b926d323a95e17226ae4'
 VIDEO_SCOPE = 'KOMATSUSHIMA_SAME_RIDER_FINAL_LAP_REVIEW'
+FIELD_VIDEO_SCOPE = 'KOMATSUSHIMA_REVIEWED_FIELD_CROSSINGS'
+HOME, GOAL = 'final_home_frames', 'goal_frames'
 REFERENCE = dict(
     race_id=RACE, official_archive=OFFICIAL_INDEX, official_original_sha256=ORIGINAL_SHA,
     official_result_sha256=RESULT_SHA, player='ODDSPARK_ORDINARY_REPLAY_PLAYER',
@@ -41,36 +46,81 @@ def _need(ok, reason):
         raise ValueError('GORICAL_KOMATSUSHIMA_VIDEO_' + reason)
 
 
-def _lap_interval(observed):
-    """Use the union of independent brackets and the original MP4 frame clock."""
+def _check_clock(observed):
     _need(observed['timeline'] == 'CONTINUOUS_NATIVE_VIDEO_PRESENTATION_TIMESTAMPS'
           and observed['time_base'] == [1, 30000] and observed['pts_step'] == 1001
           and observed['frame_count'] == 2668
           and observed['crossing_kind'] == 'FRONT_WHEEL_AT_SAME_PAINTED_FINISH_BAND'
           and observed['line_reference'] == 'WHITE_EDGED_PINK_TRANSVERSE_BAND_BETWEEN_MATCHING_RED_POSTS_AT_KOMATSUSHIMA',
           'CONTINUOUS_CLOCK_REQUIRED')
-    reviews = observed['reviewers']
-    _need(len(reviews) == 2 and {row['reviewer'] for row in reviews} == {'lead', 'independent'}
-          and all(row['bib'] == BIB for row in reviews), 'INDEPENDENT_SAME_RIDER_REQUIRED')
-    points = ('final_home_frames', 'goal_frames')
-    endpoints, combined = set(), {}
-    for point in points:
-        windows = [row[point] for row in reviews]
-        _need(all(len(window) == 2 and all(type(frame) is int for frame in window)
-                  and 0 <= window[0] < window[1] < observed['frame_count'] for window in windows), 'FRAME_RANGE')
-        starts, ends = zip(*windows, strict=True)
-        _need(max(starts) <= min(ends), 'REVIEW_DISAGREEMENT')
-        combined[point] = [min(starts), max(ends)]
-        endpoints.update(str(frame) for window in windows for frame in window)
-    home, goal = (combined[point] for point in points)
+
+
+def _combine_windows(windows, frame_count, endpoints):
+    _need(type(windows) is list and len(windows) == 2
+          and all(type(window) is list and len(window) == 2 and all(type(frame) is int for frame in window)
+                  and 0 <= window[0] < window[1] < frame_count for window in windows), 'FRAME_RANGE')
+    starts, ends = zip(*windows, strict=True)
+    _need(max(starts) <= min(ends), 'REVIEW_DISAGREEMENT')
+    endpoints.update(str(frame) for window in windows for frame in window)
+    return [min(starts), max(ends)]
+
+
+def _check_continuity(observed, endpoints, first_frame, last_frame):
     continuity = observed['continuity']
-    _need(home[1] < goal[0] and observed['brackets'] == combined and continuity['frames'] == [home[0], goal[1]]
+    _need(continuity['frames'] == [first_frame, last_frame]
           and continuity['composition_cuts'] == continuity['duplicate_frames'] == 0
           and observed['endpoint_frame_sha256'].keys() == endpoints, 'FRAME_EVIDENCE_BINDING')
     checked_sha(continuity['frames_sha256'])
     for value in observed['endpoint_frame_sha256'].values():
         checked_sha(value)
+
+
+def _duration_from_brackets(home, goal):
+    _need(home[1] < goal[0], 'CROSSING_ORDER')
     return tuple(delta * 1001 / 30000 for delta in (goal[0] - home[1], goal[1] - home[0]))
+
+
+def _lap_interval(observed):
+    """Use the union of independent brackets and the original MP4 frame clock."""
+    _check_clock(observed)
+    reviews = observed['reviewers']
+    _need(len(reviews) == 2 and {row['reviewer'] for row in reviews} == {'lead', 'independent'}
+          and all(row['bib'] == BIB for row in reviews), 'INDEPENDENT_SAME_RIDER_REQUIRED')
+    endpoints = set()
+    combined = {point: _combine_windows([row[point] for row in reviews], observed['frame_count'], endpoints)
+                for point in (HOME, GOAL)}
+    home, goal = combined[HOME], combined[GOAL]
+    _need(observed['brackets'] == combined, 'FRAME_EVIDENCE_BINDING')
+    _check_continuity(observed, endpoints, home[0], goal[1])
+    return _duration_from_brackets(home, goal)
+
+
+def _field_crossings(observed, primary_home, primary_goal, roster):
+    _check_clock(observed)
+    reviewers, crossings = observed['reviewers'], observed['crossings']
+    _need(reviewers == ['motion', 'independent'] and type(crossings) is dict and crossings
+          and BIB in roster and BIB not in crossings and crossings.keys() <= roster, 'FIELD_REVIEW_BINDING')
+    endpoints = set()
+    brackets = {BIB: {HOME: primary_home, GOAL: primary_goal}}
+    for bib, rider in crossings.items():
+        _need(type(rider) is dict and HOME in rider and rider.keys() <= {HOME, GOAL}, 'FIELD_CROSSING_PHASES')
+        bands = {phase: _combine_windows(windows, observed['frame_count'], endpoints) for phase, windows in rider.items()}
+        if GOAL in bands:
+            _need(bands[HOME][1] < bands[GOAL][0], 'CROSSING_ORDER')
+        brackets[bib] = bands
+    first_frame = min(bands[HOME][0] for bands in brackets.values())
+    last_frame = max(bands[GOAL][1] for bands in brackets.values() if GOAL in bands)
+    _check_continuity(observed, endpoints, first_frame, last_frame)
+    return brackets
+
+
+def _home_leader(brackets, roster):
+    if brackets.keys() != roster:
+        return None
+    bib = min(brackets, key=lambda car: brackets[car][HOME][0])
+    if all(brackets[bib][HOME][1] < bands[HOME][0] for car, bands in brackets.items() if car != bib):
+        return bib
+    return None
 
 
 def _score_interval(interval, prediction):
@@ -99,6 +149,20 @@ def _verified_observations(repo, private_pem):
                     reference_sha256=digest(reference), observations_sha256=digest(observed))
     _need(reference == REFERENCE and payload['safe_report'] == expected, 'OBSERVATION_BINDING')
     return _lap_interval(observed), observed['brackets']
+
+
+def _verified_field_observations(repo, private_pem, primary, roster):
+    records._check_archive_commit(repo, FIELD_VIDEO_ARCHIVE)
+    path = f'state/keirin/research/gorical-video/v1/{DAY}/{FIELD_VIDEO_CIPHER_SHA}.sealed.json'
+    sealed = archive.read_blob_bytes(repo, FIELD_VIDEO_ARCHIVE, path, max_bytes=codec.MAX_CIPHER_BYTES)
+    _need(sealed is not None and sha256(sealed).hexdigest() == FIELD_VIDEO_CIPHER_SHA, 'FIELD_CIPHERTEXT_CHANGED')
+    payload = codec.decrypt_evidence(sealed, private_pem)
+    reference, observed = payload['reference'], payload['observations']
+    expected = dict(schema='GORICAL_APPROVED_VIDEO_FIELD_CROSSINGS_V1', day_jst=DAY, scope=FIELD_VIDEO_SCOPE,
+                    reference_sha256=digest(reference), observations_sha256=digest(observed))
+    _need(reference == dict(REFERENCE, primary_video_cipher_sha256=VIDEO_CIPHER_SHA)
+          and payload['safe_report'] == expected, 'FIELD_OBSERVATION_BINDING')
+    return _field_crossings(observed, primary[HOME], primary[GOAL], roster)
 
 
 def _retrospective_geometry():
@@ -135,24 +199,45 @@ def audit_approved_komatsushima_video(repo, index_commit, private_pem):
                             cache={}, reader=reader, venues=None, at=at)
     roster = {entry['number']: entry['rider_id'] for entry in inputs.card['entrants']}
     _need(roster == {entry['number']: entry['rider_id'] for entry in _entrants(row)}, 'REPLAY_ROSTER_MISMATCH')
+    cars = {str(car) for car in roster}
+    field_brackets = _verified_field_observations(repo, private_pem, brackets, cars)
     geometry, geometry_source = _retrospective_geometry()
     card = dict(inputs.card, context=dict(inputs.card['context'], **geometry))
     replay = predict(card, inputs.history, config=SimulationConfig(), seed=seed_for(RACE),
                      include_half_lap_times=True, include_final_lap_times=True)
     half_laps, final_laps = replay['half_lap_times'], replay['final_lap_times']
-    check_half_lap_times(half_laps, {str(car) for car in roster})
+    check_half_lap_times(half_laps, cars)
     check_final_lap_times(final_laps, half_laps)
     try:
         timed = reader.with_half_lap(store)._latest(store, original, versions, result_at)
     except _HistoryHold:
         timed = None
     half_lap_pairs = _match_half_lap_times(half_laps, row, timed) or []
+    finishers = {str(rider['car']) for rider in row['result_rows'] if rider['status'] == 'FINISHED'}
+    intervals = {bib: _duration_from_brackets(bands[HOME], bands[GOAL])
+                 for bib, bands in field_brackets.items() if GOAL in bands}
+    additional = {bib: _score_interval(times, final_laps[bib])
+                  for bib, times in intervals.items() if bib != BIB and bib in finishers}
+    home_leader = _home_leader(field_brackets, cars)
     report = dict(schema=SCHEMA, day=DAY, state='SCORED_RETROSPECTIVE', official_archive=OFFICIAL_INDEX,
                   video_archive=VIDEO_ARCHIVE, video_cipher_sha256=VIDEO_CIPHER_SHA,
+                  field_video_archive=FIELD_VIDEO_ARCHIVE, field_video_cipher_sha256=FIELD_VIDEO_CIPHER_SHA,
                   geometry_reference=geometry_source, retrospective_geometry=True, geometry_authenticated_at_t15=False,
                   official_originals_authenticated=1, official_results_authenticated=1, video_finish_matches_official=1,
-                  independent_video_reviews=2, physical_video_crossings=2, video_race_clock_pairs=1,
+                  independent_video_reviews=2, physical_video_crossings=sum(map(len, field_brackets.values())),
+                  video_race_clock_pairs=1, video_final_home_observed_starts=len(field_brackets),
+                  video_final_home_leader_pairs=int(home_leader is not None), video_lap_candidate_starts=len(intervals),
+                  video_lap_scored_starts=1 + len(additional), video_lap_result_holds=len(intervals.keys() - finishers),
+                  video_lap_goal_unobserved_starts=len(field_brackets) - len(intervals),
                   simulated_final_lap_starts=len(final_laps), official_half_lap_starts=len(half_lap_pairs),
                   genuine_pre_cutoff_gorical_forecasts=0, independent_future_races=0)
-    return report, dict(video_clock_frame_brackets=brackets, video_final_lap=_score_interval(interval, final_laps[BIB]),
-                        official_half_lap=_half_lap_report({}, half_lap_pairs))
+    primary_score = _score_interval(interval, final_laps[BIB])
+    errors = [score['absolute_mean_error_bounds_seconds'] for score in (primary_score, *additional.values())]
+    metrics = dict(video_clock_frame_brackets=brackets, video_final_lap=primary_score,
+                   video_field_frame_brackets=field_brackets, additional_video_final_laps=additional,
+                   video_lap_mae_bounds_seconds=list(map(mean, zip(*errors, strict=True))),
+                   official_half_lap=_half_lap_report({}, half_lap_pairs))
+    if home_leader is not None:
+        metrics['video_final_home_leader'] = dict(observed_bib=home_leader, **race_metrics(
+            replay['phases']['FINAL_HOME']['leader'], [home_leader]))
+    return report, metrics
