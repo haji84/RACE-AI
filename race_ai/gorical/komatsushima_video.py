@@ -1,19 +1,20 @@
 """Compare an independently reviewed physical lap to a pinned official replay."""
 
-from datetime import timedelta
 from hashlib import sha256
+from math import isclose
 from statistics import mean
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
-from research.chatgpt_dt_r1.official_history import OfficialHistory, _HistoryHold
+from research.chatgpt_dt_r1.official_history import OfficialHistory, _project_authenticated
+from research.chatgpt_dt_r1.official_phase_source_audit import verified_half_lap_measurements
 from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 
 from .model import SimulationConfig, predict
-from .official import T15, _entrants, _half_lap_report, _match_half_lap_times, _source_bundle
+from .official import T15, _entrants, _half_lap_pairs, _half_lap_report, _source_bundle
 from .pace_trial import check_final_lap_times, check_half_lap_times
 from .replay import race_metrics, seed_for
 
@@ -31,6 +32,7 @@ FIELD_VIDEO_CIPHER_SHA = '03d59404c3cff009c21df18c4fdfd3cfc79ebf55ed1c3d694f4818
 GEOMETRY_SHA = '2db0664a72a54dfade5a4384561440aa68a0e6cf84e9b926d323a95e17226ae4'
 VIDEO_SCOPE = 'KOMATSUSHIMA_SAME_RIDER_FINAL_LAP_REVIEW'
 FIELD_VIDEO_SCOPE = 'KOMATSUSHIMA_REVIEWED_FIELD_CROSSINGS'
+CLOCK_EPSILON_SECONDS = 1e-9
 HOME, GOAL = 'final_home_frames', 'goal_frames'
 REFERENCE = dict(
     race_id=RACE, official_archive=OFFICIAL_INDEX, official_original_sha256=ORIGINAL_SHA,
@@ -138,6 +140,42 @@ def _score_interval(interval, prediction):
                 signed_mean_error_bounds_seconds=[estimate-hi, estimate-lo], predictive_80pct_relation=relation)
 
 
+def _score_lap_segments(intervals, finishers, official, early, late):
+    """Compare same-rider intervals and keep the inferred clock identifiable."""
+    paired, held = {}, {}
+    for bib, (full_lo, full_hi) in intervals.items():
+        if bib not in finishers:
+            held[bib] = 'NON_FINISHED'
+            continue
+        if bib not in official:
+            held[bib] = 'OFFICIAL_AGARI_UNAVAILABLE'
+            continue
+        seconds, display_step = official[bib]
+        # The rounding direction is unspecified. Allow one displayed unit on each side.
+        late_interval = seconds - display_step, seconds + display_step
+        early_interval = full_lo - late_interval[1], full_hi - late_interval[0]
+        if min(late_interval[0], early_interval[0]) <= 0:
+            held[bib] = 'INCONSISTENT_CLOCKS'
+            continue
+        early_score = _score_interval(early_interval, early[bib])
+        late_score = _score_interval(late_interval, late[bib])
+        early_error = early_score['absolute_mean_error_bounds_seconds']
+        late_error = late_score['absolute_mean_error_bounds_seconds']
+        larger = 'UNRESOLVED'
+        if early_error[0] - late_error[1] > CLOCK_EPSILON_SECONDS:
+            larger = 'FINAL_HOME_TO_BACK'
+        elif late_error[0] - early_error[1] > CLOCK_EPSILON_SECONDS:
+            larger = 'FINAL_BACK_TO_GOAL'
+        paired[bib] = dict(final_home_to_back=early_score, final_back_to_goal=late_score,
+                           agari_display_step_seconds=display_step, larger_absolute_mean_error=larger)
+    mae = {}
+    for segment in ('final_home_to_back', 'final_back_to_goal'):
+        bounds = [pair[segment]['absolute_mean_error_bounds_seconds'] for pair in paired.values()]
+        mae[segment] = list(map(mean, zip(*bounds, strict=True))) if bounds else None
+    return dict(inference='VIDEO_LAP_MINUS_OFFICIAL_AGARI', rounding_allowance='PLUS_MINUS_ONE_DISPLAY_UNIT',
+                paired=paired, held=held, mae_bounds_seconds=mae)
+
+
 def _verified_observations(repo, private_pem):
     records._check_archive_commit(repo, VIDEO_ARCHIVE)
     sealed = archive.read_blob_bytes(repo, VIDEO_ARCHIVE, VIDEO_PATH, max_bytes=codec.MAX_CIPHER_BYTES)
@@ -182,14 +220,18 @@ def audit_approved_komatsushima_video(repo, index_commit, private_pem):
     interval, brackets = _verified_observations(repo, private_pem)
     store = records.RecordStore(repo, DAY, index_commit=OFFICIAL_INDEX, reuse_owner_key=True)
     original = store.index['originals'][RACE]
-    result, = versions = store.index['results'][RACE]
+    result, = store.index['results'][RACE]
     _need(store.head == OFFICIAL_INDEX and original['evidence_sha256'] == ORIGINAL_SHA
           and result['evidence_sha256'] == RESULT_SHA, 'OFFICIAL_REVISION_CHANGED')
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
-    result_at = clock(result['observed_at']) + timedelta(microseconds=1)
-    row = reader._latest(store, original, versions, result_at)
-    _need(row and row['result_revision_evidence_sha256'] == RESULT_SHA and row['official_result_authenticated'] is True
+    projection, capture, official = _project_authenticated(store, original, result, private_pem, include_back=True)
+    row, _, _ = projection
+    sealed_at = clock(result['observed_at'])
+    _need(clock(row['result_at']) == sealed_at and clock(row['source_verified_at']) <= sealed_at
+          and row['result_revision_evidence_sha256'] == RESULT_SHA and row['official_result_authenticated'] is True
           and row['source_original_evidence_sha256'] == ORIGINAL_SHA, 'OFFICIAL_RESULT_AUTHENTICATION')
+    raw = capture.get('raw_result') if isinstance(capture, dict) else None
+    native_clocks = {str(car): measured for car, measured in verified_half_lap_measurements(raw, official).items()}
     winners = [str(rider['car']) for rider in row['result_rows'] if rider['rank'] == 1 and rider['status'] == 'FINISHED']
     _need(winners == [BIB], 'VIDEO_OFFICIAL_WINNER_MISMATCH')
 
@@ -204,18 +246,20 @@ def audit_approved_komatsushima_video(repo, index_commit, private_pem):
     geometry, geometry_source = _retrospective_geometry()
     card = dict(inputs.card, context=dict(inputs.card['context'], **geometry))
     replay = predict(card, inputs.history, config=SimulationConfig(), seed=seed_for(RACE),
-                     include_half_lap_times=True, include_final_lap_times=True)
-    half_laps, final_laps = replay['half_lap_times'], replay['final_lap_times']
+                     include_half_lap_times=True, include_final_lap_times=True, include_early_half_lap_times=True)
+    half_laps, final_laps, early_laps = (replay[key] for key in
+                                        ('half_lap_times', 'final_lap_times', 'early_half_lap_times'))
     check_half_lap_times(half_laps, cars)
     check_final_lap_times(final_laps, half_laps)
-    try:
-        timed = reader.with_half_lap(store)._latest(store, original, versions, result_at)
-    except _HistoryHold:
-        timed = None
-    half_lap_pairs = _match_half_lap_times(half_laps, row, timed) or []
+    check_half_lap_times(early_laps, cars)
+    _need(all(isclose(early_laps[bib]['mean_seconds'] + half_laps[bib]['mean_seconds'],
+                      final_laps[bib]['mean_seconds'], rel_tol=0, abs_tol=CLOCK_EPSILON_SECONDS) for bib in cars),
+          'SIMULATED_SEGMENT_CLOCKS')
+    half_lap_pairs = _half_lap_pairs(half_laps, {bib: measured[0] for bib, measured in native_clocks.items()})
     finishers = {str(rider['car']) for rider in row['result_rows'] if rider['status'] == 'FINISHED'}
     intervals = {bib: _duration_from_brackets(bands[HOME], bands[GOAL])
                  for bib, bands in field_brackets.items() if GOAL in bands}
+    segment_scores = _score_lap_segments(intervals, finishers, native_clocks, early_laps, half_laps)
     additional = {bib: _score_interval(times, final_laps[bib])
                   for bib, times in intervals.items() if bib != BIB and bib in finishers}
     home_leader = _home_leader(field_brackets, cars)
@@ -230,12 +274,15 @@ def audit_approved_komatsushima_video(repo, index_commit, private_pem):
                   video_lap_scored_starts=1 + len(additional), video_lap_result_holds=len(intervals.keys() - finishers),
                   video_lap_goal_unobserved_starts=len(field_brackets) - len(intervals),
                   simulated_final_lap_starts=len(final_laps), official_half_lap_starts=len(half_lap_pairs),
+                  video_lap_segment_scored_starts=len(segment_scores['paired']),
+                  video_lap_segment_holds=len(segment_scores['held']),
                   genuine_pre_cutoff_gorical_forecasts=0, independent_future_races=0)
     primary_score = _score_interval(interval, final_laps[BIB])
     errors = [score['absolute_mean_error_bounds_seconds'] for score in (primary_score, *additional.values())]
     metrics = dict(video_clock_frame_brackets=brackets, video_final_lap=primary_score,
                    video_field_frame_brackets=field_brackets, additional_video_final_laps=additional,
                    video_lap_mae_bounds_seconds=list(map(mean, zip(*errors, strict=True))),
+                   video_lap_segment_diagnostic=segment_scores,
                    official_half_lap=_half_lap_report({}, half_lap_pairs))
     if home_leader is not None:
         metrics['video_final_home_leader'] = dict(observed_bib=home_leader, **race_metrics(

@@ -54,18 +54,19 @@ def _verified_result_capture(raw, final):
     return rows, scripts
 
 
-def _agari_seconds(value):
+def _agari_measurement(value):
     if type(value) is str:
         value = unicodedata.normalize('NFKC', value).strip()
         if _AGARI.fullmatch(value):
             seconds = float(value)
             if seconds > 0:
-                return seconds
+                decimal_digits = len(value.partition('.')[2])
+                return seconds, 10.0 ** -decimal_digits
     return None
 
 
-def verified_half_laps(raw, final):
-    """Extract native half-laps from an already independently replayed official result."""
+def verified_half_lap_measurements(raw, final):
+    """Extract each verified clock and its native display step, in seconds."""
     try:
         rows, scripts = _verified_result_capture(raw, final)
         if _RESULT_RENDERER not in scripts:
@@ -80,13 +81,18 @@ def verified_half_laps(raw, final):
             if (finish['registration_id'], finish['status'], finish['place']) != (
                     row['sensyuRegistNo'], status, place):
                 return {}
-            seconds = _agari_seconds(row.get('agari'))
+            measurement = _agari_measurement(row.get('agari'))
             # Match the historical half-lap feature domain in data._outcomes.
-            if status == 'FINISHED' and seconds is not None and seconds <= 120.:
-                times[finish['car']] = seconds
+            if status == 'FINISHED' and measurement is not None and measurement[0] <= 120.:
+                times[finish['car']] = measurement
         return times
     except (KeyError, TypeError, ValueError, AttributeError):
         return {}
+
+
+def verified_half_laps(raw, final):
+    """Extract native half-laps from an already independently replayed official result."""
+    return {car: measurement[0] for car, measurement in verified_half_lap_measurements(raw, final).items()}
 
 
 def _native_observations(rows):
@@ -102,7 +108,7 @@ def _native_observations(rows):
             leaders.append(int(row['syaban']))
         elif mark not in (None, '', '-', '―'):
             back_unrecognized = True
-        agari_count += _agari_seconds(row.get('agari')) is not None
+        agari_count += _agari_measurement(row.get('agari')) is not None
     return (leaders[0] if len(leaders) == 1 and not back_unrecognized else None), agari_count
 
 

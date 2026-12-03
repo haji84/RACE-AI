@@ -570,6 +570,10 @@ def _match_half_lap_times(predicted, row, timed):
     if timed is None or timed['result_revision_evidence_sha256'] != revision:
         return None
     observed = {str(rider['car']): rider.get('half_lap_seconds') for rider in timed['result_rows']}
+    return _half_lap_pairs(predicted, observed)
+
+
+def _half_lap_pairs(predicted, observed):
     pairs = []
     for car, summary in predicted.items():
         seconds = observed.get(car)
