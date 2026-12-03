@@ -16,6 +16,7 @@ from .official import T15, _half_lap_report, _match_half_lap_times, official_his
 from .origin import checked_row
 from .pace_archive import read_compatible_future_registration
 from .pace_trial import checked_pace_trial
+from .pairing import ARMS
 from .replay import _scores, _summarize, race_metrics
 
 
@@ -23,6 +24,7 @@ SCHEMA = 'GORICAL_OFFICIAL_SHADOW_SCORE_V1'
 SCOPE = 'INDEPENDENT_PRE_CUTOFF_ORIGINALS_WITH_AUTHENTICATED_OFFICIAL_RESULTS'
 _TICKET_COUNTS = (1, 4)
 _OFFICIAL_ARMS = {'A': baseline_model.MODEL_A, 'B': baseline_model.MODEL_B}
+_MATCHED_ARMS = frozenset(ARMS)
 
 
 class OfficialResultClockPending(ValueError):
@@ -284,8 +286,8 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
 
 
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
-                   matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
-                   official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
+                   matched_days=None, common_matched_days=None, pace_registration_lookup=None,
+                   official_timing_lookup=None, official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
                    error_hypotheses=None, preservation_evidence=None, publication_binding=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
@@ -294,6 +296,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     read-only loader, and eligible revisions in chronological order.
     Period evaluation supplies matched_days to retain verified pairs in memory
     and skip result lookups for originals without a paired forecast.
+    The optional common_matched_days sink keeps only races with all comparator arms.
     An optional daily error_hypotheses output binds separate diagnostics to
     the score digest without changing the archived score.
     """
@@ -303,6 +306,11 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         raise ValueError('GORICAL_SETTLEMENT_EXISTING_OWNER_KEY_REQUIRED')
     if ordered_mc_only and (pace_only or matched_days is not None):
         raise ValueError('GORICAL_SETTLEMENT_MODES_EXCLUSIVE')
+    if common_matched_days is not None:
+        if matched_days is None or common_matched_days is matched_days or pace_only:
+            raise ValueError('GORICAL_SETTLEMENT_COMMON_COHORT_REQUIRES_PERIOD')
+        if day in common_matched_days:
+            raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
     if matched_days is not None and day in matched_days:
         raise ValueError('GORICAL_SETTLEMENT_DUPLICATE_PERIOD_DAY')
     if not ordered_mc_only and pace_registration_lookup is not None and official_timing_lookup is None:
@@ -403,7 +411,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     ordered_holds = Counter()
     ordered_arms = {arm: defaultdict(list) for arm in ('current', 'candidate')}
     ordered_zeros = dict(current=0, candidate=0)
-    matched_races = prepared_races = 0
+    matched_races = prepared_races = common_prepared_races = 0
+    common_pairs = []
     fingerprint = []
     diagnostic_rows = []
     for slot, decision in sorted(decisions.items()):
@@ -435,6 +444,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         fingerprint.append([slot, *seen[slot], reason, revisions, selected])
         prepared_races += bool(prepared)
         prepared_arms.update(prepared)
+        common_prepared = common_matched_days is not None and set(prepared) == _MATCHED_ARMS
+        common_prepared_races += common_prepared
         if metrics is None:
             coverage[reason] += 1
             if prepared:
@@ -482,6 +493,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             all_scores[outcome].append(score)
             model_scores[version][outcome].append(score)
         matched_races += bool(matched)
+        if common_prepared and {key[0] for key in matched} == _MATCHED_ARMS:
+            common_pairs.append((version, matched))
         if matched_hold:
             matched_holds[matched_hold] += 1
         for key, pairs in matched.items():
@@ -492,6 +505,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     if matched_days is not None:
         counts['verified_unmatched_skipped'] = len(seen) - len(conflicts) - len(decisions)
         matched_days[day] = matched_laws
+    if common_matched_days is not None:
+        common_matched_days[day] = dict(prepared_races=common_prepared_races, pairs=common_pairs)
     comparison = dict(
         eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED',
         required_proof='INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT',
@@ -589,8 +604,8 @@ def _official_lookups(store, private_pem, at):
 
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
-                   pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False,
-                   preservation_coverage=None, publication_binding=None):
+                   common_matched_days=None, pace_only=False, ordered_mc_only=False, error_hypotheses=None,
+                   strict_result_clock=False, preservation_coverage=None, publication_binding=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
 
@@ -624,7 +639,8 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     report = score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
                           official_baseline_lookup=(baseline_lookup
                               if matched_days is None and not (pace_only or ordered_mc_only) else None),
-                          matched_days=matched_days, pace_only=pace_only, ordered_mc_only=ordered_mc_only,
+                          matched_days=matched_days, common_matched_days=common_matched_days,
+                          pace_only=pace_only, ordered_mc_only=ordered_mc_only,
                           error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
                           publication_binding=publication_binding,
                           **(pace if matched_days is None and not ordered_mc_only else {}))

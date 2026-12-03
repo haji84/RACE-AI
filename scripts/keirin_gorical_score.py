@@ -208,14 +208,15 @@ def _comparison_days(at):
 
 
 def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_clock=False):
-    from race_ai.gorical.prospective_rollup import summarize_matched_days
+    from race_ai.gorical.prospective_rollup import summarize_common_matched_days, summarize_matched_days
 
-    matched, daily = {}, []
+    matched, common, daily = {}, {}, []
     for day in days:
         origin_holds = Counter()
         retained = verify_day_records(repo, index, day, holds=origin_holds)
         result = run_settlement(repo, day, index, private, retained, now=lambda: at,
-                                matched_days=matched, strict_result_clock=strict_result_clock)
+                                matched_days=matched, common_matched_days=common,
+                                strict_result_clock=strict_result_clock)
         comparison = result['comparison']
         daily.append(dict(day_jst=day, records_read=result['counts']['records_read'],
                           verified_unmatched_skipped=result['counts']['verified_unmatched_skipped'],
@@ -226,6 +227,8 @@ def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_
                           origin_holds=dict(origin_holds), settlement_holds=result['coverage'],
                           comparison_holds=comparison.get('coverage', {}),
                           input_evaluation_sha256=result['evaluation_sha256']))
+    if common.keys() != set(days):
+        raise ValueError('GORICAL_MATCHED_COMMON_COHORT_INCOMPLETE')
     groups = summarize_matched_days(matched)
     report = dict(schema='GORICAL_MATCHED_OFFICIAL_PERIOD_V1',
                   scope='REPLAY_OF_OFFICIAL_RESULTS_FOR_INDEPENDENT_PRE_CUTOFF_MATCHED_INPUTS',
@@ -234,7 +237,8 @@ def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_
                   eligible_matches=sum(row['eligible_matches'] for row in daily),
                   paired_jst_days=sum(row['eligible_matches'] > 0 for row in daily),
                   status='MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS',
-                  confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups)
+                  confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups,
+                  common_cohort=summarize_common_matched_days(common))
     proof = dict(report=report, code_sha=code_sha, official_index_commit=index)
     return dict(proof, observed_at=at.isoformat(), evaluation_sha256=digest(proof))
 

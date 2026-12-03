@@ -4,10 +4,12 @@ from collections import defaultdict
 
 from research.chatgpt_dt_r1.policy import checked_day, digest
 
+from .pairing import ARMS
 from .replay import _summarize, paired_day_interval
 
 
 _MARKETS = ('trifecta', 'exacta')
+FOUR_MODEL_COHORT_SCOPE = 'ALL_FOUR_MODELS_ON_IDENTICAL_OFFICIAL_RACES'
 
 
 def matched_comparison_study():
@@ -70,3 +72,52 @@ def summarize_matched_days(matched_days):
             scores=scores,
         ))
     return reports
+
+
+def _common_cohort_summary(version, model_keys, by_day):
+    matched_days = {}
+    for day, races in by_day.items():
+        matched_days[day] = {
+            (version, *model): {
+                market: [race[model][market] for race in races]
+                for market in _MARKETS
+            }
+            for model in model_keys
+        }
+    return dict(
+        gorical_model_version=version,
+        paired_races=sum(map(len, by_day.values())),
+        paired_jst_days=len(by_day),
+        model_comparisons=summarize_matched_days(matched_days),
+    )
+
+
+def summarize_common_matched_days(common_days):
+    """Compare all four models on the same races within each frozen set of model versions."""
+    days = []
+    cohorts = defaultdict(lambda: defaultdict(list))
+    for day, entries in sorted(common_days.items()):
+        checked_day(day)
+        prepared, cases = entries['prepared_races'], entries['pairs']
+        if type(prepared) is not int or prepared < len(cases):
+            raise ValueError('GORICAL_COMMON_MATCHED_PREPARED')
+        days.append(dict(day_jst=day, prepared_races=prepared, paired_races=len(cases)))
+        for version, matched in cases:
+            if (len(matched) != len(ARMS) or {model[0] for model in matched} != set(ARMS)
+                    or any(markets.keys() != set(_MARKETS) for markets in matched.values())):
+                raise ValueError('GORICAL_COMMON_MATCHED_MODELS')
+            first = next(iter(matched.values()))
+            if any(markets[market][0] != first[market][0]
+                   for markets in matched.values() for market in _MARKETS):
+                raise ValueError('GORICAL_COMMON_MATCHED_BASELINE')
+            cohorts[version, tuple(sorted(matched))][day].append(matched)
+    return dict(
+        scope=FOUR_MODEL_COHORT_SCOPE,
+        models=['gorical', *ARMS],
+        days=days,
+        prepared_races=sum(row['prepared_races'] for row in days),
+        paired_races=sum(row['paired_races'] for row in days),
+        paired_jst_days=sum(row['paired_races'] > 0 for row in days),
+        cohorts=[_common_cohort_summary(version, models, grouped_days)
+                 for (version, models), grouped_days in sorted(cohorts.items())],
+    )

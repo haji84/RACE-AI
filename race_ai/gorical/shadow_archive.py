@@ -801,6 +801,54 @@ def _check_matched_group(group, paired, paired_days, *, public=False):
     return version, arm, checked_sha(group['model_sha256']), checked_sha(group['model_file_sha256'])
 
 
+def _check_common_cohort_group(cohort, paired, paired_days):
+    _matched_fields(cohort, 'gorical_model_version paired_races paired_jst_days model_comparisons')
+    races, days, groups = (cohort[key] for key in ('paired_races', 'paired_jst_days', 'model_comparisons'))
+    archive.need(_count_in(races, paired) and races > 0 and _count_in(days, min(races, paired_days))
+                 and days > 0 and type(groups) is list and len(groups) == len(_MATCHED_ARMS),
+                 _MATCHED_PERIOD_INVALID)
+    identities = [_check_matched_group(group, races, days) for group in groups]
+    archive.need({identity[1] for identity in identities} == set(_MATCHED_ARMS)
+                 and all(identity[0] == cohort['gorical_model_version'] for identity in identities)
+                 and all(group['paired_races'] == races and group['paired_days'] == days
+                         and group['scores'].keys() == {'trifecta', 'exacta'} for group in groups),
+                 _MATCHED_PERIOD_INVALID)
+    for market, baseline in groups[0]['scores'].items():
+        archive.need(all(group['scores'][market]['gorical'] == baseline['gorical']
+                         and group['scores'][market]['gorical']['races'] == races
+                         and group['scores'][market]['paired_days'] == days for group in groups),
+                     _MATCHED_PERIOD_INVALID)
+    return tuple(sorted(identities))
+
+
+def _check_common_cohort(common, days, *, public):
+    from .prospective_rollup import FOUR_MODEL_COHORT_SCOPE
+
+    _matched_fields(common, 'scope models days prepared_races paired_races paired_jst_days'
+                    + ('' if public else ' cohorts'))
+    rows = common['days']
+    archive.need(common['scope'] == FOUR_MODEL_COHORT_SCOPE and common['models'] == ['gorical', *_MATCHED_ARMS]
+                 and type(rows) is list and len(rows) == len(days), _MATCHED_PERIOD_INVALID)
+    for row, daily in zip(rows, days, strict=True):
+        _matched_fields(row, 'day_jst prepared_races paired_races')
+        maximum = min(daily['prepared_by_arm'].get(arm, 0) for arm in _MATCHED_ARMS)
+        archive.need(row['day_jst'] == daily['day_jst'] and _count_in(row['prepared_races'], maximum)
+                     and _count_in(row['paired_races'], min(row['prepared_races'], daily['eligible_matches'])),
+                     _MATCHED_PERIOD_INVALID)
+    prepared = sum(row['prepared_races'] for row in rows)
+    paired = sum(row['paired_races'] for row in rows)
+    paired_days = sum(row['paired_races'] > 0 for row in rows)
+    archive.need(all(type(common[key]) is int and common[key] == value for key, value in (
+        ('prepared_races', prepared), ('paired_races', paired), ('paired_jst_days', paired_days))),
+        _MATCHED_PERIOD_INVALID)
+    if not public:
+        cohorts = common['cohorts']
+        archive.need(type(cohorts) is list and len(cohorts) <= 128, _MATCHED_PERIOD_INVALID)
+        identities = [_check_common_cohort_group(cohort, paired, paired_days) for cohort in cohorts]
+        archive.need(len(set(identities)) == len(identities)
+                     and sum(cohort['paired_races'] for cohort in cohorts) == paired, _MATCHED_PERIOD_INVALID)
+
+
 def _check_matched_evaluation(evaluation, study, *, closed=True):
     from .score_privacy import PERIOD_PUBLIC_SCHEMA
 
@@ -812,8 +860,10 @@ def _check_matched_evaluation(evaluation, study, *, closed=True):
                  and all(type(evaluation[key]) is str and archive.COMMIT.fullmatch(evaluation[key])
                          for key in ('code_sha', 'official_index_commit')), _MATCHED_PERIOD_INVALID)
     report = evaluation['report']
+    has_common = type(report) is dict and 'common_cohort' in report
     _matched_fields(report, 'schema scope first_day last_day days prepared_races eligible_matches paired_jst_days '
-                            'status confidence_interval_method model_comparisons')
+                            'status confidence_interval_method model_comparisons'
+                    + (' common_cohort' if has_common else ''))
     days, groups = report['days'], report['model_comparisons']
     public = report['schema'] == PERIOD_PUBLIC_SCHEMA
     archive.need((public or report['schema'] == 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
@@ -831,6 +881,8 @@ def _check_matched_evaluation(evaluation, study, *, closed=True):
         ('prepared_races', prepared), ('eligible_matches', paired), ('paired_jst_days', paired_days)))
         and bool(groups) == bool(paired) and report['status'] == (
             'MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS'), _MATCHED_PERIOD_INVALID)
+    if has_common:
+        _check_common_cohort(report['common_cohort'], days, public=public)
     identities = [_check_matched_group(group, paired, paired_days, public=public) for group in groups]
     archive.need(len(set(identities)) == len(identities) and checked_sha(evaluation['evaluation_sha256']) == digest({
         key: evaluation[key] for key in ('report', 'code_sha', 'official_index_commit')}), _MATCHED_PERIOD_INVALID)

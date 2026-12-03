@@ -101,6 +101,15 @@ def public_matched_evaluation(evaluation):
             for market, row in group['scores'].items()}}
         for group in exact['model_comparisons']
     ]
+    if 'common_cohort' in exact:
+        common = exact['common_cohort']
+        report['common_cohort'] = {key: common[key] for key in (
+            'scope', 'models', 'prepared_races', 'paired_races', 'paired_jst_days',
+        )}
+        report['common_cohort']['days'] = [
+            {key: row[key] for key in ('day_jst', 'prepared_races', 'paired_races')}
+            for row in common['days']
+        ]
     proof = dict(report=report, code_sha=evaluation['code_sha'],
                  official_index_commit=evaluation['official_index_commit'])
     return dict(proof, observed_at=evaluation['observed_at'], evaluation_sha256=digest(proof))

@@ -237,6 +237,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
 
             def score_day(*args, **kwargs):
+                if 'common_matched_days' in kwargs:
+                    kwargs['common_matched_days'][args[1]] = dict(prepared_races=0, pairs=[])
                 if 'publication_binding' in kwargs:
                     kwargs['publication_binding']['input_binding_sha256'] = 'b' * 64
                 if score_diagnostics is not None and 'error_hypotheses' in kwargs:
@@ -496,6 +498,11 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(report['eligible_matches'], 0)
         self.assertEqual([row['day_jst'] for row in report['days']], ['2026-12-01', '2026-12-02'])
         self.assertNotIn('input_evaluation_sha256', report['days'][0])
+        common = report['common_cohort']
+        self.assertEqual([(row['day_jst'], row['paired_races']) for row in common['days']],
+                         [('2026-12-01', 0), ('2026-12-02', 0)])
+        self.assertNotIn('cohorts', common)
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['report']['common_cohort']['cohorts'], [])
         self.assertEqual(run.seal.call_args.kwargs['report_ref'], json.loads(run.output)['evaluation_sha256'])
         self.assertEqual(run.seal.call_args.kwargs['metrics']['report']['schema'], 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
 
