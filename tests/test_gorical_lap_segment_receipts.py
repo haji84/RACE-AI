@@ -81,6 +81,13 @@ class LapSegmentReceiptTests(unittest.TestCase):
         self.assertNotEqual(receipts.lap_scope(dict(later, result_set_sha256='8' * 64), CODE),
                             self.report['lap_scope_sha256'])
 
+    def test_video_review_changes_the_immutable_reuse_identity(self):
+        baseline = digest(dict(code_sha=CODE, day=DAY, study='3' * 64, official_results='4' * 64))
+        self.assertEqual(receipts.lap_scope(self.report, CODE), baseline)
+        first = receipts.lap_scope(dict(self.report, video_review_set_sha256='6' * 64), CODE)
+        self.assertNotEqual(first, baseline)
+        self.assertNotEqual(first, receipts.lap_scope(dict(self.report, video_review_set_sha256='7' * 64), CODE))
+
     def test_unverified_duplicate_does_not_block_a_new_audit(self):
         for changes in (dict(metrics_cipher_sha256='0' * 64), dict(as_of=DAY + 'T11:42:00+00:00'),
                         dict(official_rider_timings=[1.25]), dict(result_set_sha256='8' * 64)):
@@ -93,6 +100,22 @@ class LapSegmentReceiptTests(unittest.TestCase):
         self.run['referenced_workflows'][0]['sha'] = CODE
         self.audit['conclusion'] = 'failure'
         self.assertIsNone(receipts.find_retained_lap_score(self.client, self.report, CODE))
+
+    def test_video_score_can_be_reused_when_official_late_timing_is_held(self):
+        self.report.update(state='HOLD_OFFICIAL_TIMING_COVERAGE', video_review_set_sha256='6' * 64,
+                           segments={'early': {'state': 'HOLD_NO_INDEPENDENT_MEASUREMENT'},
+                                     'final': {'state': 'SCORED_INDEPENDENT_VIDEO_SEGMENT'}})
+        self.report['lap_scope_sha256'] = receipts.lap_scope(self.report, CODE)
+        previous = self.name
+        self.name = receipts.PREFIX + self.report['lap_scope_sha256']
+        self.artifact['name'] = self.name
+        fetch = self.client.json.side_effect.__self__
+        fetch['/actions/artifacts?per_page=100&name=' + self.name] = fetch.pop(
+            '/actions/artifacts?per_page=100&name=' + previous)
+        expected = self.retain()
+        retained = receipts.find_retained_lap_score(self.client, self.report, CODE)
+        self.assertIsNotNone(retained)
+        self.assertEqual(retained['proof_sha256'], expected)
 
     def test_incomplete_timing_can_retry_without_fetching_a_duplicate_proof(self):
         held = dict(self.report, state='HOLD_OFFICIAL_TIMING_COVERAGE')

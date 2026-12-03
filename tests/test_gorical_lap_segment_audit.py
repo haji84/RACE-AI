@@ -31,7 +31,8 @@ def fixture(race, revision):
         'payload': {'day_jst': DAY, 'race_id': race, 'cutoff_at': CUTOFF,
                     'source_record_sha256': digest(original), 'forecast_sha256': '3' * 64},
         'origin': {'evidence_sha256': digest(race)},
-        'late': timings, 'early': timings, 'final': timings,
+        'late': timings, 'early': timings,
+        'final': dict.fromkeys(timings, {'mean_seconds': 26., 'p10_seconds': 24., 'p90_seconds': 28.}),
     }
     result = {
         'race_id': race, 'day': DAY, 'venue_code': '01', 'cutoff_at': CUTOFF,
@@ -57,6 +58,70 @@ class LapSegmentAuditTests(unittest.TestCase):
     def score(self):
         return evaluate_lap_segments(ATTESTATION, self.cases, self.official.__getitem__, self.timed.__getitem__,
                                      index_commit=INDEX, at=AT)
+
+    def video_review(self, race):
+        original, result, _ = self.official[race]
+        return dict(race_id=race, day_jst=DAY, cutoff_at=CUTOFF,
+                    original_evidence_sha256=original['evidence_sha256'],
+                    result_revision_sha256=result['result_revision_evidence_sha256'],
+                    available_at='2026-12-03T11:35:00+00:00', video_evidence_sha256='a' * 64,
+                    intervals={'early': {'1': ('10001', (13.5, 14.))},
+                               'final': {'1': ('10001', (26.5, 27.))}})
+
+    def score_with_video(self, video):
+        return evaluate_lap_segments(ATTESTATION, self.cases, self.official.__getitem__, self.timed.__getitem__,
+                                     index_commit=INDEX, at=AT,
+                                     approved_video_lookup=lambda original, result: video.get(result['race_id']))
+
+    def test_direct_video_intervals_score_only_same_race_and_rider_in_attested_case(self):
+        video = {race: self.video_review(race) for race in self.official}
+        report, metrics = self.score_with_video(video)
+        self.assertEqual(report['segments']['early']['state'], 'SCORED_INDEPENDENT_VIDEO_SEGMENT')
+        self.assertEqual(report['segments']['final']['paired_rider_starts'], 2)
+        self.assertEqual(report['segments']['final']['paired_races'], 2)
+        self.assertEqual(metrics['independent_video']['final']['mae_bounds_seconds'], [0.5, 1.0])
+        self.assertEqual(metrics['independent_video']['final']['predictive_80pct_relations'],
+                         {'CONTAINS_OBSERVED_INTERVAL': 2})
+        self.assertEqual(len(report['video_review_set_sha256']), 64)
+        self.assertNotIn('10001', str(report['segments']))
+        self.assertNotIn('26.5', str(report['segments']))
+
+    def test_reviewed_video_finishes_even_when_official_late_clock_is_missing(self):
+        race = '202612030101'
+        original, _, revisions = self.timed[race]
+        self.timed[race] = (original, None, revisions)
+        video = {race: self.video_review(race) for race in self.official}
+        report, metrics = self.score_with_video(video)
+        self.assertEqual(report['state'], 'HOLD_OFFICIAL_TIMING_COVERAGE')
+        self.assertEqual(report['segments']['final']['state'], 'SCORED_INDEPENDENT_VIDEO_SEGMENT')
+        self.assertIsNone(metrics['official_late']['mean_absolute_error_seconds'])
+        self.assertEqual(metrics['independent_video']['final']['mae_bounds_seconds'], [0.5, 1.0])
+
+    def test_wrong_revision_roster_or_review_clock_cannot_supply_a_direct_interval(self):
+        race = '202612030101'
+        valid = self.video_review(race)
+        for changed in (dict(result_revision_sha256='8' * 64), dict(original_evidence_sha256='5' * 64),
+                        dict(available_at='2026-12-03T11:50:01Z'), dict(race_id='202612030109'),
+                        dict(intervals={'final': {'1': ('10002', (26.5, 27.))}}),
+                        dict(intervals={'early_inferred': {'1': ('10001', (13.5, 14.))}}),
+                        dict(intervals={'final': {'1': ('10001', (27., 26.5))}})):
+            with self.subTest(changed=changed):
+                report, metrics = self.score_with_video({race: valid | changed})
+                self.assertEqual(report['segments']['final']['paired_rider_starts'], 0)
+                self.assertEqual(report['holds']['independent_video_review_held'], 1)
+                self.assertNotIn('independent_video', metrics)
+
+    def test_single_race_video_review_exposes_coverage_and_withholds_aggregate_metrics(self):
+        race = '202612030101'
+        review = self.video_review(race)
+        review['intervals'].pop('early')
+        report, metrics = self.score_with_video({race: review})
+        self.assertEqual(report['segments']['early']['state'], 'HOLD_NO_INDEPENDENT_MEASUREMENT')
+        self.assertEqual(report['segments']['final']['paired_rider_starts'], 1)
+        self.assertEqual(report['segments']['final']['state'], 'HOLD_INDEPENDENT_MEASUREMENT_COVERAGE')
+        self.assertIsNone(metrics['independent_video']['final']['mae_bounds_seconds'])
+        changed, _ = self.score_with_video({race: review | {'video_evidence_sha256': '5' * 64}})
+        self.assertNotEqual(changed['video_review_set_sha256'], report['video_review_set_sha256'])
 
     def test_attested_predictions_match_only_authenticated_late_measurements(self):
         report, metrics = self.score()

@@ -7,6 +7,7 @@ from race_ai import keirin_official_nationwide_records as records
 from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 
 from .final_lap_prospective import read_verified_lap_study
+from .lap_segment_video import VIDEO_SEGMENTS, match_reviewed_laps, summarize_intervals
 from .official import _half_lap_report
 from .settlement import _baseline_timing_score, _bound_timing_result, _now, _official_finish, _official_lookups, _utc
 
@@ -14,7 +15,8 @@ from .settlement import _baseline_timing_score, _bound_timing_result, _now, _off
 PUBLIC_SCHEMA = 'GORICAL_PROSPECTIVE_LAP_SEGMENT_AUDIT_PUBLIC_V1'
 
 
-def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_commit, at, pending_revisions=None):
+def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_commit, at,
+                          pending_revisions=None, approved_video_lookup=None):
     at = _utc(at)
     if not cases or clock(attestation['readback_completed_at']) > at:
         raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_STUDY_CLOCK')
@@ -23,6 +25,8 @@ def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_co
     expected = {segment: sum(len(case[segment] or {}) for case in cases)
                 for segment in ('early', 'late', 'final')}
     bindings, pairs = [], []
+    video_reviews, video_races = [], Counter()
+    video_pairs = {segment: [] for segment in VIDEO_SEGMENTS}
     pending_revisions = pending_revisions or {}
     for case in cases:
         payload = case['payload']
@@ -42,7 +46,19 @@ def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_co
             holds[reason] += 1
             continue
         counts['authenticated'] += 1
-        truth, result, _ = admitted
+        truth, result, original = admitted
+        if approved_video_lookup is not None:
+            try:
+                review = approved_video_lookup(original, result)
+                if review is not None:
+                    review_sha, scored = match_reviewed_laps(review, original, result, case, at)
+                    binding['video_review_sha256'] = review_sha
+                    video_reviews.append((binding['origin_sha256'], review_sha))
+                    video_races.update(scored.keys())
+                    for segment, readings in scored.items():
+                        video_pairs[segment].extend(readings)
+            except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                holds['independent_video_review_held'] += 1
         if set(case['late']) != {str(car) for car in truth['finish']}:
             holds['official_timing_field_mismatch'] += 1
             continue
@@ -76,13 +92,27 @@ def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_co
     public['segments'] = {
         segment: dict(forecast_rider_starts=expected[segment], paired_rider_starts=0,
                       state='HOLD_NO_INDEPENDENT_MEASUREMENT' if expected[segment] else 'HOLD_NO_ATTESTED_FORECAST')
-        for segment in ('early', 'final')
+        for segment in VIDEO_SEGMENTS
     }
     public['segments']['late'] = dict(forecast_rider_starts=expected['late'],
                                       paired_rider_starts=len(pairs), state=state)
     metrics = _half_lap_report(dict(observed_rider_starts=len(pairs), observed_races=counts['timed']),
                                pairs if state == 'SCORED_OFFICIAL_LATE_SEGMENT' else ())
-    return public, dict(official_late=metrics)
+    exact = dict(official_late=metrics)
+    if video_reviews:
+        public['video_review_set_sha256'] = digest(sorted(video_reviews))
+        video_metrics = {}
+        for segment, readings in video_pairs.items():
+            if not readings:
+                continue
+            complete = len(cases) >= 2 and video_races[segment] == len(cases)
+            public['segments'][segment].update(
+                paired_rider_starts=len(readings), paired_races=video_races[segment],
+                state='SCORED_INDEPENDENT_VIDEO_SEGMENT' if complete else 'HOLD_INDEPENDENT_MEASUREMENT_COVERAGE')
+            video_metrics[segment] = summarize_intervals(readings if complete else ())
+        if video_metrics:
+            exact['independent_video'] = video_metrics
+    return public, exact
 
 
 def run_lap_segment_audit(repo, day, index_commit, study_ref, private_pem, *, now=_now, as_of=None,
@@ -115,8 +145,16 @@ def run_lap_segment_audit(repo, day, index_commit, study_ref, private_pem, *, no
     pending = {race: [checked_sha(row['evidence_sha256']) for row in store.index['results'].get(race, ())
                       if clock(row['observed_at']) >= at] for race in races}
     _, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at)
-    public, metrics = evaluate_lap_segments(attestation, cases, paired_lookup, timing_lookup, index_commit=index_commit,
-                                            at=at, pending_revisions=pending)
+
+    def approved_video(original, result):
+        from .komatsushima_video import read_approved_lap_review
+
+        evidence = read_approved_lap_review(repo, index_commit, private_pem, original, result, at)
+        return None if evidence is None else evidence[0]
+
+    public, metrics = evaluate_lap_segments(
+        attestation, cases, paired_lookup, timing_lookup, index_commit=index_commit, at=at,
+        pending_revisions=pending, approved_video_lookup=approved_video)
     if as_of is not None:
         public.update(as_of=at.isoformat(), result_set_sha256=expected_result_set_sha256)
     return public, metrics

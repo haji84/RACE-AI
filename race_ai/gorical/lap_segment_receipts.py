@@ -6,7 +6,7 @@ import re
 
 from race_ai.keirin_github_evidence_client import API, _server_time
 from race_ai.keirin_github_origin_evidence import COMMIT, MAX_ARCHIVE_BYTES, _report
-from research.chatgpt_dt_r1.policy import clock, digest
+from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 
 from .lap_segment_audit import PUBLIC_SCHEMA
 from .score_privacy import LAP_SEGMENT_METRICS_SCOPE, check_score_metrics
@@ -32,8 +32,20 @@ def _require(valid):
 
 def lap_scope(report, code_sha):
     """Keep other result updates and later observation clocks out of the score identity."""
-    return digest(dict(code_sha=code_sha, day=report['day'], study=report['study_evidence_sha256'],
-                       official_results=report['result_set_sha256']))
+    scope = dict(code_sha=code_sha, day=report['day'], study=report['study_evidence_sha256'],
+                 official_results=report['result_set_sha256'])
+    if 'video_review_set_sha256' in report:
+        scope['video_reviews'] = checked_sha(report['video_review_set_sha256'])
+    return digest(scope)
+
+
+def _has_completed_segment(report):
+    return report['state'] == 'SCORED_OFFICIAL_LATE_SEGMENT' or (
+        'video_review_set_sha256' in report and any(
+            segment['state'] == 'SCORED_INDEPENDENT_VIDEO_SEGMENT'
+            for segment in report.get('segments', {}).values()
+        )
+    )
 
 
 def _retained(client, artifact, report, code_sha, scope):
@@ -54,7 +66,7 @@ def _retained(client, artifact, report, code_sha, scope):
     observed = clock(previous['as_of'])
     _require(previous.keys() == report.keys() | _OUTER
              and previous['schema'] == PUBLIC_SCHEMA
-             and previous['state'] == report['state'] == 'SCORED_OFFICIAL_LATE_SEGMENT'
+             and previous['state'] == report['state'] and _has_completed_segment(previous)
              and previous['code_sha'] == code_sha and previous['run_id'] == str(run_id)
              and re.fullmatch(r'[1-9][0-9]{0,8}', previous['run_attempt'])
              and COMMIT.fullmatch(previous['archive_commit'])
@@ -91,7 +103,7 @@ def _retained(client, artifact, report, code_sha, scope):
 
 
 def find_retained_lap_score(client, report, code_sha):
-    if report['state'] != 'SCORED_OFFICIAL_LATE_SEGMENT':
+    if not _has_completed_segment(report):
         return None
     scope = lap_scope(report, code_sha)
     try:

@@ -3,10 +3,12 @@
 from copy import deepcopy
 from hashlib import sha256
 from unittest import TestCase
+from unittest.mock import patch
 
 from race_ai.gorical import komatsushima_video as video
 from race_ai.gorical.komatsushima_video import _lap_interval, _score_interval
 from research.chatgpt_dt_r1 import official_phase_source_audit as phase_source
+from research.chatgpt_dt_r1.policy import clock
 from tests.test_keirin_official_sp_receipt import html
 
 
@@ -79,6 +81,34 @@ class KomatsushimaVideoClockTests(TestCase):
         changed['endpoint_frame_sha256'].pop('104')
         with self.assertRaisesRegex(ValueError, 'FRAME_EVIDENCE_BINDING'):
             video._field_crossings(changed, [108, 110], [807, 810], {'1', '2', '5'})
+
+    def test_approved_source_reads_only_the_recorded_race_revision_and_available_archive(self):
+        original = {'evidence_sha256': video.ORIGINAL_SHA}
+        result = dict(race_id=video.RACE, cutoff_at='2026-11-26T08:47:00+09:00',
+                      result_revision_evidence_sha256=video.RESULT_SHA,
+                      riders=[dict(car=1, official_registration_id='100001'),
+                              dict(car=2, official_registration_id='100002')],
+                      result_rows=[dict(car=1, status='FINISHED'), dict(car=2, status='FALL_DNF')])
+        at = clock(video.FIELD_REVIEW_VERIFIED_AT)
+        brackets = {car: {video.HOME: [100, 105], video.GOAL: [850, 855]} for car in ('1', '2')}
+        with (patch.object(video.archive, '_cmd', return_value=(1, '')) as ancestor,
+              patch.object(video, '_verified_observations', return_value=((24., 25.), brackets['1'])) as primary,
+              patch.object(video, '_verified_field_observations', return_value=brackets)):
+            self.assertIsNone(video.read_approved_lap_review('.', 'a'*40, b'key', original,
+                                                             result | {'race_id': '202611267302'}, at))
+            self.assertIsNone(video.read_approved_lap_review('.', 'a'*40, b'key', original, result,
+                                                             clock('2026-12-03T07:45:49Z')))
+            self.assertIsNone(video.read_approved_lap_review('.', 'a'*40, b'key', original, result, at))
+            with self.assertRaisesRegex(ValueError, 'OFFICIAL_REVISION_CHANGED'):
+                video.read_approved_lap_review('.', 'a'*40, b'key', original,
+                                               result | {'result_revision_evidence_sha256': 'f'*64}, at)
+            primary.assert_not_called()
+            ancestor.return_value = (0, '')
+            review, _, _ = video.read_approved_lap_review('.', 'a'*40, b'key', original, result, at)
+        self.assertEqual(review['intervals'], {'final': {'1': ('100001', (745 * 1001 / 30000,
+                                                                          755 * 1001 / 30000))}})
+        self.assertEqual(review['result_revision_sha256'], video.RESULT_SHA)
+        self.assertEqual(review['available_at'], video.FIELD_REVIEW_VERIFIED_AT)
 
     def test_official_clock_preserves_native_precision_and_checks_source_and_roster(self):
         starters = [dict(car=car, registration_id=f'99000{car}') for car in (1, 2, 3, 4)]
