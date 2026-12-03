@@ -74,6 +74,12 @@ def _parser():
                                          help='Audit the fixed archived Kokura phase-leader observations.')
     retained_phase.add_argument('--repo', type=Path, required=True)
     retained_phase.add_argument('--observations', type=Path, required=True)
+    takeo = commands.add_parser('takeo-video-audit',
+                                help='Verify the approved Takeo video against a fixed official historical input.')
+    takeo.add_argument('--repo', type=Path, required=True)
+    takeo.add_argument('--day', required=True)
+    takeo.add_argument('--index-commit', required=True)
+    takeo.add_argument('--sealed-metrics', type=Path, required=True)
     checkpoints = commands.add_parser('prospective-checkpoint-audit',
                                       help='Audit the registered Beppu forecasts against frozen evidence.')
     checkpoints.add_argument('--repo', type=Path, required=True)
@@ -188,6 +194,25 @@ def main(argv=None):
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
+        if args.command == 'takeo-video-audit':
+            from hashlib import sha256
+
+            from race_ai.gorical.score_privacy import TAKEO_VIDEO_REVIEW_SCOPE, seal_score_metrics
+            from race_ai.gorical.takeo_video import DAY, audit_approved_takeo_video
+            from research.chatgpt_dt_r1.policy import digest
+
+            if args.day != DAY:
+                raise ValueError('GORICAL_TAKEO_REPLAY_WRONG_DAY')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = audit_approved_takeo_video(args.repo, args.index_commit, private)
+            evidence = digest(report)
+            sealed = seal_score_metrics(args.repo, DAY, report_ref=evidence, scope=TAKEO_VIDEO_REVIEW_SCOPE,
+                                        observed_at=datetime.now(timezone.utc).isoformat(), metrics=metrics)
+            with args.sealed_metrics.open('xb') as output:
+                output.write(sealed)
+            report.update(evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command == 'prospective-checkpoint-audit':
             report = _checkpoint_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
