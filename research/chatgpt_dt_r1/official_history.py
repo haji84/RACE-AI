@@ -23,6 +23,8 @@ HALF_LAP_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_AGARI_V1'
 BACK_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_BACK_V1'
 BACK_HALF_LAP_POLICY = 'DT_R1_OFFICIAL_PRIOR_7_JST_DAYS_BACK_AGARI_V1'
 LOOKBACK_DAYS = 7
+EXTENDED_RESEARCH_LOOKBACK_DAYS = 14
+_RESEARCH_LOOKBACK_POLICY = 'DT_R1_OFFICIAL_BOUNDED_RESEARCH_LOOKBACK_V1'
 _PROJECTIONS = {
     (False, False): (POLICY, 'official-archive-replay'),
     (True, False): (HALF_LAP_POLICY, 'official-archive-half-lap-replay'),
@@ -368,21 +370,24 @@ class OfficialHistory:
             payload, original, prediction_at=prediction_at)['normalized_input']
         return self._arguments_for_target(target, prediction_at)
 
-    def _arguments_for_target(self, target, prediction_at):
+    def _arguments_for_target(self, target, prediction_at, *, lookback_days=LOOKBACK_DAYS):
+        _need(type(lookback_days) is int and lookback_days in (LOOKBACK_DAYS, EXTENDED_RESEARCH_LOOKBACK_DAYS))
+        extended = lookback_days == EXTENDED_RESEARCH_LOOKBACK_DAYS
         _need(target['day'] == self._day.isoformat())
         at = clock(prediction_at)
         identities = {r['official_registration_id'] for r in target['riders']}
         history = []
         stores = [self._store((self._day - timedelta(days=days)).isoformat())
-                  for days in range(LOOKBACK_DAYS, 0, -1)]
+                  for days in range(lookback_days, 0, -1)]
         priors = [(store, store.index['originals'][rid], versions) for store in stores
                   for rid, versions in sorted(store.index['results'].items())]
         if self._preselect_by_verified_roster:
             priors = self._select_priors(priors, at, identities)
             self._prefetch(priors, at)
-        elif not self._prefetch_attempted:
+        elif extended or not self._prefetch_attempted:
             self._prefetch(priors, at)
-            self._prefetch_attempted = True
+            if not extended:
+                self._prefetch_attempted = True
         for store, original, versions in priors:
             try:
                 row = self._latest(store, original, versions, at)
@@ -393,7 +398,10 @@ class OfficialHistory:
         expected = digest(dict(schema=official_inputs.HISTORY_SCHEMA, prediction_at=prediction_at,
             target_race_id=target['race_id'], target_input_sha256=target['input_sha256'],
             identity_namespace=official_inputs.IDENTITY_NAMESPACE, history_records=history))
-        receipt = digest(dict(policy=self._policy, archive_commit=self._head, payload_sha256=expected))
+        receipt_binding = dict(policy=self._policy, archive_commit=self._head, payload_sha256=expected)
+        if extended:
+            receipt_binding.update(selection_policy=_RESEARCH_LOOKBACK_POLICY, lookback_days=lookback_days)
+        receipt = digest(receipt_binding)
 
         def verify(packet):
             _need(digest(packet) == expected)

@@ -49,6 +49,8 @@ def _parser():
                           help='Compare the day in the official meeting schedule in the authenticated replay.')
     official.add_argument('--compare-round-stage-form', action='store_true',
                           help='Compare prior rider form with independently verified official round labels.')
+    official.add_argument('--round-history-days', type=int,
+                          help='Use the fixed 7- or 14-day authenticated history for both round research arms.')
     official.add_argument('--sealed-round-stage-metrics', type=Path, dest='sealed_metrics',
                           help='Owner-encrypted output required for the official round form comparison.')
     official.add_argument('--compare-line-formation-sensitivity', action='store_true',
@@ -354,6 +356,7 @@ def main(argv=None):
             report = run_official_replay(repo=args.repo, day=args.day, index_commit=args.index_commit,
                 private_pem=private, count=args.count, predict=predict, config=config,
                 verify_half_lap_time=args.verify_half_lap_time, verify_line_evidence=args.verify_line_evidence,
+                **({} if args.round_history_days is None else dict(round_history_lookback_days=args.round_history_days)),
                 **comparisons)
             if args.compare_round_stage_form:
                 from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, public_round_stage_comparison

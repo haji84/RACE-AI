@@ -32,7 +32,9 @@ _ROUND_STAGE_COUNTS = (
     'candidate_inputs', 'candidate_forecasts', 'paired_official_results', 'round_stage_provenance_held',
     'target_races_with_verified_round_stage', 'history_race_references', 'history_race_references_with_matching_riders',
     'history_race_references_with_round_source_by_t15', 'history_race_references_with_verified_round_stage',
-    'target_rider_starts_with_prior_round_stage', 'target_rider_starts_with_same_round_stage',
+    'history_race_references_beyond_default_with_verified_round_stage', 'target_rider_starts_with_prior_round_stage',
+    'target_rider_starts_with_same_round_stage', 'target_rider_starts_with_same_round_stage_only_beyond_default',
+    'candidate_races_supported_only_beyond_default',
 )
 
 
@@ -83,6 +85,7 @@ def public_round_stage_comparison(replay):
                 archive_commit=replay['archive_commit'], model_version=replay['model_version'],
                 attempted=replay['attempted'], replayed_inputs=replay['replayed_inputs'],
                 state=comparison['state'], feature_rule=comparison['feature_rule'], coverage=coverage,
+                history_lookback_days=comparison['history_lookback_days'],
                 independent_future_races=comparison['independent_future_races'])
 
 
