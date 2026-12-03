@@ -55,13 +55,27 @@ class ProspectiveFinalLapTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'ORIGINAL_HALF_LAP_CHANGED'):
             study.reproduce_final_lap(dict(self.original, baseline_half_lap_times=changed_half), source)
 
-    def packets(self):
+    def test_new_replay_retains_early_clocks_from_the_same_original_trials(self):
+        source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
+        before = digest(self.original)
+        times = study.reproduce_lap_times(self.original, source, include_early=True)
+        self.assertEqual(times['final_lap_times'], study.reproduce_final_lap(self.original, source))
+        early = times['early_half_lap_times']
+        self.assertEqual(early.keys(), self.original['baseline_half_lap_times'].keys())
+        for car, row in early.items():
+            self.assertAlmostEqual(row['mean_seconds'] + self.original['baseline_half_lap_times'][car]['mean_seconds'],
+                                   times['final_lap_times'][car]['mean_seconds'])
+        self.assertEqual(digest(self.original), before)
+
+    def packets(self, *, early_half_lap_cases=None, readback_count=None):
         chosen = study.checked_selection(DAY, 'e' * 40, _slot(DAY, RID))
         run = dict(run_id=str(RUN_ID), attempt=1, code_sha=HEAD)
         raw = b'fixture: ciphertext only'
         case = dict(slot_sha256=chosen['slots'][0], cutoff_at=CUTOFF, origin_evidence_sha256='f' * 64)
         manifest = dict(schema=study.SCHEMA + '_PRODUCER', selection=chosen, run=run, cases=[case],
                         sealed_at=SEALED_AT, cipher_sha256=sha256(raw).hexdigest())
+        if early_half_lap_cases is not None:
+            manifest['early_half_lap_cases'] = early_half_lap_cases
         packets = dict(zip(('producer', 'readback'), evidence_fixture(), strict=True))
         policy = study.attempt_policy(1)
         for role, packet in packets.items():
@@ -69,6 +83,8 @@ class ProspectiveFinalLapTests(TestCase):
             packet['job']['name'] = getattr(policy, role + '_job_name')
             packet['artifact']['name'] = getattr(policy, role + '_artifact_name').format(run_id=RUN_ID)
             content = manifest if role == 'producer' else study.readback_receipt(manifest)
+            if role == 'readback' and readback_count is not None:
+                content['early_half_lap_cases'] = readback_count
             buffer = BytesIO()
             with ZipFile(buffer, 'w') as archive:
                 archive.writestr(getattr(policy, role + '_report_member'), report_bytes(content))
@@ -82,6 +98,7 @@ class ProspectiveFinalLapTests(TestCase):
         packets, chosen, run = self.packets()
         with patch.object(study.codec, '_checked_cipher', return_value={'observed_at': SEALED_AT, 'day_jst': DAY}):
             proof = study.verify_completed_run(packets, chosen, run)
+            self.assertNotIn('early_half_lap_cases', proof)
             self.assertEqual(proof['readback_completed_at'], '2026-11-18T01:04:00+00:00')
             self.assertEqual(proof['seconds_before_earliest_t15'], 660)
             retained = study.retain_server_packets(packets, proof)
@@ -100,3 +117,25 @@ class ProspectiveFinalLapTests(TestCase):
             packets['producer']['archive_bytes'] += b'changed'
             with self.assertRaisesRegex(ValueError, 'ZIP_DIGEST_MISMATCH'):
                 study.verify_completed_run(packets, chosen, run)
+
+    def test_early_clock_evidence_requires_full_coverage_and_independent_readback(self):
+        with patch.object(study.codec, '_checked_cipher', return_value={'observed_at': SEALED_AT, 'day_jst': DAY}):
+            packets, chosen, run = self.packets(early_half_lap_cases=1)
+            proof = study.verify_completed_run(packets, chosen, run)
+            self.assertEqual(proof['early_half_lap_cases'], 1)
+            restored = study.restore_server_packets(study.retain_server_packets(packets, proof))
+            self.assertEqual(study.verify_completed_run(restored, chosen, run), proof)
+            for invalid in (0, 2, True):
+                with self.subTest(count=invalid):
+                    with self.assertRaisesRegex(ValueError, 'EARLY_HALF_LAP_COVERAGE'):
+                        study.verify_completed_run(*self.packets(early_half_lap_cases=invalid))
+            with self.assertRaisesRegex(ValueError, 'SERVER_READBACK_CHANGED'):
+                study.verify_completed_run(*self.packets(early_half_lap_cases=1, readback_count=0))
+
+            packets['readback']['job']['completed_at'] = '2026-11-18T01:15:00Z'
+            with self.assertRaisesRegex(ValueError, 'SERVER_READBACK_AFTER_T15'):
+                study.verify_completed_run(packets, chosen, run)
+            legacy, legacy_selection, legacy_run = self.packets()
+            legacy['readback']['job']['completed_at'] = '2026-11-18T01:15:00Z'
+            self.assertEqual(study.verify_completed_run(legacy, legacy_selection, legacy_run)
+                             ['seconds_before_earliest_t15'], 0)

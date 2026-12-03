@@ -16,10 +16,11 @@ from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 
-from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, checked_baseline_half_lap_times
+from .freeze import (ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card,
+                     checked_baseline_final_lap_times, checked_baseline_half_lap_times)
 from .model import SimulationConfig, predict
 from .official import T15, _source_bundle
-from .pace_trial import _without_telemetry, check_final_lap_times
+from .pace_trial import _without_telemetry, check_early_half_lap_times, check_final_lap_times
 from .replay import JST
 from .settlement import _verified_payload
 from .shadow_archive import PREFIX, verify_day_records
@@ -74,7 +75,12 @@ def trusted_run(repo, role, env):
 
 
 def reproduce_final_lap(original, source):
-    """Run new lap telemetry with the exact frozen seed, inputs and output law."""
+    """Reproduce the full lap supported by the original final-lap study."""
+    return reproduce_lap_times(original, source, include_early=False)['final_lap_times']
+
+
+def reproduce_lap_times(original, source, *, include_early):
+    """Reproduce timing from the exact frozen seed, inputs and output law."""
     _check_card(source.card, source.history, original['race_id'], original['day_jst'],
                 clock(original['input_at']), clock(original['cutoff_at']))
     _require(digest(source.comparison_args['original_meta']) == original['source_record_sha256'],
@@ -84,17 +90,26 @@ def reproduce_final_lap(original, source):
     _require(half_lap is not None and digest(frozen) == original['forecast_sha256'], 'COMPLETE_ORIGINAL_REQUIRED')
     config = SimulationConfig(**frozen['config'])
     replayed = predict(source.card, source.history, seed=frozen['seed'], config=config,
-                       include_half_lap_times=True, include_final_lap_times=True)
+                       include_half_lap_times=True, include_final_lap_times=True, include_early_half_lap_times=include_early)
     if config == ADAPTIVE_P1_CONFIG:
         replayed['model_version'] += _ADAPTIVE_MODEL_SUFFIX
     final_lap = replayed.pop('final_lap_times')
+    early = replayed.pop('early_half_lap_times', None)
     _require(digest(_without_telemetry(replayed)) == digest(_without_telemetry(frozen)), 'ORIGINAL_FORECAST_CHANGED')
     _require(digest(replayed['half_lap_times']) == digest(half_lap), 'ORIGINAL_HALF_LAP_CHANGED')
     check_final_lap_times(final_lap, half_lap)
-    return final_lap
+    recorded_full = checked_baseline_final_lap_times(original)
+    _require(recorded_full is None or digest(recorded_full) == digest(final_lap), 'ORIGINAL_FULL_LAP_CHANGED')
+    timings = dict(final_lap_times=final_lap)
+    if include_early:
+        check_early_half_lap_times(early, final_lap, half_lap)
+        if 'baseline_early_half_lap_times' in original:
+            _require(digest(original['baseline_early_half_lap_times']) == digest(early), 'ORIGINAL_EARLY_HALF_LAP_CHANGED')
+        timings['early_half_lap_times'] = early
+    return timings
 
 
-def _reproduce_cases(repo, selection, private_pem):
+def _reproduce_cases(repo, selection, private_pem, *, include_early):
     day, pin, slots = (selection[key] for key in ('day_jst', 'origin_sha', 'slots'))
     records._check_archive_commit(repo, pin)
     sources = sorted(verify_day_records(repo, pin, day, slots=slots), key=lambda row: row[0]['slot_sha256'])
@@ -114,17 +129,21 @@ def _reproduce_cases(repo, selection, private_pem):
         store, reader = origin_stores[source_pin]
         source = _source_bundle(store, original['race_id'], private_pem=private_pem, client=client,
                                 cache=cache, reader=reader, venues=venues, at=original['input_at'])
-        times = reproduce_final_lap(original, source)
+        timings = reproduce_lap_times(original, source, include_early=include_early)
         case = dict(slot_sha256=row['slot_sha256'], cutoff_at=row['cutoff_at'],
                     origin_evidence_sha256=proof['evidence_sha256'])
         case_metadata.append(case)
-        private_cases.append(dict(case, final_lap_times=times, **{key: original[key] for key in
+        private_cases.append(dict(case, **timings, **{key: original[key] for key in
             ('race_id', 'input_at', 'forecast_sha256', 'archive_commit', 'code_commit', 'source_record_sha256')}))
     return case_metadata, private_cases
 
 
 def _gate(cases):
     return min(clock(case['cutoff_at']) for case in cases) - T15
+
+
+def _within_study_gate(at, gate, include_early):
+    return at < gate if include_early else at <= gate
 
 
 def _payload(selection, run, sealed_at, cases, nonce):
@@ -150,27 +169,32 @@ def _read(path):
 
 
 def produce(repo, selection, run, output, private_pem, owner_public_pem):
-    cases, private_cases = _reproduce_cases(repo, selection, private_pem)
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=True)
     sealed_at = _now().isoformat()
     data = _payload(selection, run, sealed_at, private_cases, os.urandom(16).hex())
     raw = codec.seal_evidence(data, owner_public_pem, selection['day_jst'], sealed_at)
-    _require(_now() <= _gate(cases), 'SEAL_AFTER_T15')
+    _require(_now() < _gate(cases), 'SEAL_AFTER_T15')
     manifest = dict(schema=SCHEMA + '_PRODUCER', selection=selection, run=run, cases=cases,
-                    sealed_at=sealed_at, cipher_sha256=sha256(raw).hexdigest())
+                    sealed_at=sealed_at, cipher_sha256=sha256(raw).hexdigest(), early_half_lap_cases=len(cases))
     _write(output / SEALED, raw)
     _write(output / MANIFEST, json_bytes(manifest))
-    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=len(cases), cipher_sha256=manifest['cipher_sha256'])
+    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=len(cases), early_half_lap_cases=len(cases),
+                cipher_sha256=manifest['cipher_sha256'])
 
 
 def _verify_manifest(manifest, raw, selection, run):
     header = codec._checked_cipher(raw)
-    _require(manifest.keys() == {'schema', 'selection', 'run', 'cases', 'sealed_at', 'cipher_sha256'}
+    fields = {'schema', 'selection', 'run', 'cases', 'sealed_at', 'cipher_sha256'}
+    _require(fields <= manifest.keys() <= fields | {'early_half_lap_cases'}
              and manifest['schema'] == SCHEMA + '_PRODUCER' and manifest['selection'] == selection
              and manifest['run'] == run and header['day_jst'] == selection['day_jst']
              and header['observed_at'] == manifest['sealed_at']
              and manifest['cipher_sha256'] == sha256(raw).hexdigest(), 'MANIFEST_BINDING')
     cases = manifest['cases']
     _require(type(cases) is list and [case['slot_sha256'] for case in cases] == selection['slots'], 'CASE_SET_CHANGED')
+    if 'early_half_lap_cases' in manifest:
+        count = manifest['early_half_lap_cases']
+        _require(type(count) is int and count == len(cases), 'EARLY_HALF_LAP_COVERAGE')
     for case in cases:
         _require(case.keys() == {'slot_sha256', 'cutoff_at', 'origin_evidence_sha256'}, 'CASE_METADATA')
         check_race_day(selection['day_jst'], case['cutoff_at'])
@@ -178,8 +202,11 @@ def _verify_manifest(manifest, raw, selection, run):
 
 
 def readback_receipt(manifest):
-    return dict(schema=SCHEMA + '_INDEPENDENT_READBACK', producer_manifest_sha256=digest(manifest),
-                cipher_sha256=manifest['cipher_sha256'], cases=len(manifest['cases']))
+    receipt = dict(schema=SCHEMA + '_INDEPENDENT_READBACK', producer_manifest_sha256=digest(manifest),
+                   cipher_sha256=manifest['cipher_sha256'], cases=len(manifest['cases']))
+    if 'early_half_lap_cases' in manifest:
+        receipt['early_half_lap_cases'] = manifest['early_half_lap_cases']
+    return receipt
 
 
 def readback(repo, selection, run, input_dir, output, private_pem):
@@ -187,14 +214,17 @@ def readback(repo, selection, run, input_dir, output, private_pem):
     raw = _read(input_dir / SEALED)
     _verify_manifest(manifest, raw, selection, run)
     gate = _gate(manifest['cases'])
-    _require(clock(manifest['sealed_at']) <= _now() <= gate, 'READBACK_CLOCK')
+    include_early = 'early_half_lap_cases' in manifest
+    started_at = _now()
+    _require(clock(manifest['sealed_at']) <= started_at
+             and _within_study_gate(started_at, gate, include_early), 'READBACK_CLOCK')
     private = codec.decrypt_evidence(raw, private_pem)
-    cases, private_cases = _reproduce_cases(repo, selection, private_pem)
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=include_early)
     nonce = private['private_nonce']
     expected = _payload(selection, run, manifest['sealed_at'], private_cases, nonce)
     _require(re.fullmatch(r'[0-9a-f]{32}', nonce) and cases == manifest['cases'] and digest(private) == digest(expected),
              'INDEPENDENT_REPRODUCTION_CHANGED')
-    _require(_now() <= gate, 'READBACK_AFTER_T15')
+    _require(_within_study_gate(_now(), gate, include_early), 'READBACK_AFTER_T15')
     receipt = readback_receipt(manifest)
     _write(output / READBACK, json_bytes(receipt))
     return dict(receipt, state='REPRODUCED_PENDING_GITHUB_SERVER_CLOCKS')
@@ -227,12 +257,15 @@ def verify_completed_run(packets, selection, run):
     uploaded = clock(packets['producer']['artifact']['created_at'])
     _require(first['started_at'] <= sealed <= uploaded <= first['completed_at'] <= second['started_at'],
              'SERVER_CLOCK_ORDER')
-    _require(second['completed_at'] <= gate, 'SERVER_READBACK_AFTER_T15')
+    _require(_within_study_gate(second['completed_at'], gate, 'early_half_lap_cases' in manifest),
+             'SERVER_READBACK_AFTER_T15')
     proof = dict(schema=SCHEMA + '_GITHUB_ATTESTATION', selection=selection, run=run, cases=manifest['cases'],
                  ciphertext_sha256=manifest['cipher_sha256'], readback_completed_at=second['completed_at'].isoformat(),
                  seconds_before_earliest_t15=int((gate - second['completed_at']).total_seconds()),
                  job_ids=[first['job_id'], second['job_id']], artifact_ids=[first['artifact_id'], second['artifact_id']],
                  artifact_zip_sha256=[first['archive_sha256'], second['archive_sha256']])
+    if 'early_half_lap_cases' in manifest:
+        proof['early_half_lap_cases'] = manifest['early_half_lap_cases']
     return dict(proof, evidence_sha256=digest(proof))
 
 

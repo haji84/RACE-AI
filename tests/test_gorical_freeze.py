@@ -75,6 +75,7 @@ class GoricalFreezeTests(unittest.TestCase):
         report = self.freeze_day(config=config)
         self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
         self.assertEqual(report['coverage'].get('baseline_final_lap_saved'), 1)
+        self.assertEqual(report['coverage'].get('baseline_early_half_lap_saved'), 1)
         path, = self.folder.iterdir()
         raw = path.read_bytes()
         payload = freeze.codec.decrypt_evidence(raw, self.private)
@@ -90,6 +91,11 @@ class GoricalFreezeTests(unittest.TestCase):
                                              independent_at=START + timedelta(minutes=1))
         self.assertIs(read['baseline_half_lap_read'], True)
         self.assertIs(read['baseline_final_lap_read'], True)
+        self.assertIs(read['baseline_early_half_lap_read'], True)
+        self.assertNotIn('baseline_early_half_lap_times', payload['forecast'])
+        self.assertNotIn('baseline_early_half_lap_times', read)
+        self.assertEqual(freeze.checked_baseline_early_half_lap_times(payload).keys(),
+                         payload['forecast']['marginals'].keys())
         self.assertNotIn('baseline_half_lap_times', read)
         self.assertNotIn('baseline_final_lap_times', read)
 
@@ -99,6 +105,45 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertEqual(report['coverage'].get('baseline_final_lap_deadline_reserve'), 1)
         self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
         self.assertNotIn('baseline_final_lap_saved', report['coverage'])
+        self.assertFalse(any(key.startswith('baseline_early_half_lap_') for key in report['coverage']))
+
+    def test_missing_early_telemetry_never_retries_or_drops_other_timings(self):
+        def omit_early(*args, **kwargs):
+            result = predict(*args, **kwargs)
+            result.pop('early_half_lap_times', None)
+            return result
+
+        predictor = Mock(side_effect=omit_early)
+        report = self.freeze_day(predictor=predictor)
+        self.assertEqual(predictor.call_count, 1)
+        self.assertIs(predictor.call_args.kwargs['allow_missing_early_half_lap_times'], True)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
+        self.assertEqual(report['coverage'].get('baseline_final_lap_saved'), 1)
+        self.assertEqual(report['coverage'].get('baseline_early_half_lap_held'), 1)
+        self.assertNotIn('baseline_early_half_lap_saved', report['coverage'])
+
+    def test_invalid_early_clock_leaves_original_and_both_prior_timings_readable(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        original = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        original['baseline_early_half_lap_times']['1']['mean_seconds'] += .01
+
+        def validate(payload, *, independent=True):
+            cipher = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+            return freeze.validate_shadow_cipher(
+                cipher, private_pem=self.private, expected_cipher_sha256=sha256(cipher).hexdigest(),
+                independent_at=START + timedelta(minutes=1) if independent else None)
+
+        verified = validate(original)
+        self.assertIs(verified['baseline_early_half_lap_held'], True)
+        self.assertNotIn('baseline_early_half_lap_read', verified)
+        self.assertIs(verified['baseline_half_lap_read'], True)
+        self.assertIs(verified['baseline_final_lap_read'], True)
+        self.assertNotIn('baseline_early_half_lap_held', validate(original, independent=False))
+        del original['baseline_early_half_lap_times']
+        legacy = validate(original)
+        self.assertFalse(any(key.startswith('baseline_early_half_lap_') for key in legacy))
 
     def test_malformed_optional_final_lap_is_held_without_holding_the_original(self):
         self.freeze_day()

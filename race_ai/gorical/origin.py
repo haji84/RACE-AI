@@ -56,7 +56,7 @@ def checked_row(row):
 
 
 def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None,
-                    final_lap_slots=None):
+                    final_lap_slots=None, early_half_lap_slots=None):
     """Limit the uploaded job report to provenance and the official cutoff."""
     _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
           and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
@@ -76,12 +76,15 @@ def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_m
                   and trials.keys() <= by_slot.keys()
                   and all(type(marker) is str and SHA.fullmatch(marker) for marker in trials.values()), error)
             report[key] = dict(sorted(trials.items()))
-    if final_lap_slots is not None:
-        _need(role == 'readback' and type(final_lap_slots) is list
-              and 1 <= len(final_lap_slots) <= len(by_slot)
-              and all(type(slot) is str and slot in by_slot for slot in final_lap_slots)
-              and len(set(final_lap_slots)) == len(final_lap_slots), 'GORICAL_ORIGIN_FINAL_LAP_REPORT_INVALID')
-        report['final_lap_slots'] = sorted(final_lap_slots)
+    for field, slots, admitted, error in (
+        ('final_lap_slots', final_lap_slots, by_slot, 'GORICAL_ORIGIN_FINAL_LAP_REPORT_INVALID'),
+        ('early_half_lap_slots', early_half_lap_slots, final_lap_slots or (), 'GORICAL_ORIGIN_EARLY_HALF_LAP_REPORT_INVALID'),
+    ):
+        if slots is not None:
+            _need(role == 'readback' and type(slots) is list and 1 <= len(slots) <= len(admitted)
+                  and all(type(slot) is str and slot in admitted for slot in slots)
+                  and len(set(slots)) == len(slots), error)
+            report[field] = sorted(slots)
     return report
 
 
@@ -90,7 +93,7 @@ def _verified_rows(bundle, role):
     _need(isinstance(report, dict) and report == evidence_report(
         role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials'),
         ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
-        final_lap_slots=report.get('final_lap_slots')),
+        final_lap_slots=report.get('final_lap_slots'), early_half_lap_slots=report.get('early_half_lap_slots')),
           'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
     return {row['slot_sha256']: row for row in report['rows']}
 
@@ -122,8 +125,9 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
           (not first['runner_id'] or not second['runner_id'] or first['runner_id'] != second['runner_id']) and
           first['completed_at'] <= second['started_at'], 'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED')
     verified_at = second['completed_at']
-    _need(_time(expected['cutoff_at']) - verified_at >= timedelta(seconds=POLICY.minimum_margin_seconds),
-          'GORICAL_SERVER_PRE_CUTOFF_MARGIN_NOT_PROVEN')
+    margin = _time(expected['cutoff_at']) - verified_at
+    minimum_margin = timedelta(seconds=POLICY.minimum_margin_seconds)
+    _need(margin >= minimum_margin, 'GORICAL_SERVER_PRE_CUTOFF_MARGIN_NOT_PROVEN')
     _need(first['report'].get('archive_revision') == second['report'].get('archive_revision') == archive_revision,
           'GORICAL_READBACK_ARCHIVE_REVISION_MISMATCH')
     original_rows, readback_rows = _verified_rows(first, 'producer'), _verified_rows(second, 'readback')
@@ -142,6 +146,10 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
         receipt['ordered_mc_calibration_sha256'] = ordered_trial_sha
     if expected['slot_sha256'] in second['report'].get('final_lap_slots', ()):
         receipt['baseline_final_lap_verified'] = True
+    runners = first['runner_id'], second['runner_id']
+    if (expected['slot_sha256'] in second['report'].get('early_half_lap_slots', ()) and margin > minimum_margin
+            and all(type(runner) is int and runner > 0 for runner in runners) and runners[0] != runners[1]):
+        receipt['baseline_early_half_lap_verified'] = True
     return dict(receipt, evidence_sha256=digest(receipt))
 
 
