@@ -1,0 +1,302 @@
+"""Preserve new final-lap telemetry against unchanged, authenticated P1 inputs."""
+
+from base64 import b64decode, b64encode
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+import re
+
+from race_ai import keirin_nationwide_cipher_history as archive
+from race_ai import keirin_official_nationwide_records as records
+from race_ai import keirin_official_run_history as codec
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from race_ai.keirin_github_origin_evidence import COMMIT, MAX_REPORT_BYTES, OriginPolicy, _bundle, _json_report
+from research.chatgpt_dt_r1.official_history import OfficialHistory
+from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
+from research.chatgpt_dt_r1.venues import VenueStore
+
+from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, checked_baseline_half_lap_times
+from .model import MAX_HALF_LAP_SECONDS, SimulationConfig, predict
+from .official import T15, _source_bundle
+from .pace_trial import _without_telemetry
+from .replay import JST
+from .settlement import _verified_payload
+from .shadow_archive import PREFIX, verify_day_records
+
+
+SCHEMA = 'GORICAL_PROSPECTIVE_FINAL_LAP_V1'
+SCOPE = 'PRIVATE_FINAL_HOME_TO_GOAL_TIMING_RESEARCH'
+WORKFLOW = '.github/workflows/keirin-gorical-final-lap-study.yml'
+DEFAULT_POLICY = OriginPolicy()
+MANIFEST, SEALED, READBACK = 'producer.json', 'final-lap.sealed.json', 'readback.json'
+JOBS = {'produce': 'producer', 'readback': 'independent-readback'}
+
+
+class FinalLapStudyError(ValueError):
+    """A stable public hold reason without private payload data."""
+
+
+def _require(ok, reason):
+    if not ok:
+        raise FinalLapStudyError('GORICAL_FINAL_LAP_' + reason)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def checked_selection(day, origin_sha, slots):
+    checked_day(day)
+    slots = slots.split(',')
+    _require(1 <= len(slots) <= 8 and len(slots) == len(set(slots)) and COMMIT.fullmatch(origin_sha), 'SELECTION')
+    return dict(day_jst=day, origin_sha=origin_sha, slots=sorted(checked_sha(slot) for slot in slots))
+
+
+def checked_run(run_id, attempt, code_sha):
+    _require(re.fullmatch(r'[1-9][0-9]{0,16}', run_id) and type(attempt) is int
+             and 1 <= attempt < 10**9 and COMMIT.fullmatch(code_sha), 'RUN_IDENTITY')
+    return dict(run_id=run_id, attempt=attempt, code_sha=code_sha)
+
+
+def trusted_run(repo, role, env):
+    policy = DEFAULT_POLICY
+    _require(env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == policy.repository_full_name
+             and env.get('GITHUB_REPOSITORY_ID') == str(policy.repository_id)
+             and env.get('GITHUB_REF') == policy.allowed_ref and env.get('GITHUB_REF_PROTECTED') == 'true'
+             and env.get('GITHUB_WORKFLOW_REF') == f'{policy.repository_full_name}/{WORKFLOW}@{policy.allowed_ref}'
+             and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and env.get('GITHUB_JOB') == JOBS[role],
+             'PROTECTED_RUNTIME_REQUIRED')
+    run = checked_run(env.get('GITHUB_RUN_ID', ''), int(env.get('GITHUB_RUN_ATTEMPT', '0')), env.get('GITHUB_SHA', ''))
+    _require(archive._cmd(repo, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD')[1] == run['code_sha'],
+             'CHECKOUT_CHANGED')
+    return run
+
+
+def reproduce_final_lap(original, source):
+    """Run new lap telemetry with the exact frozen seed, inputs and output law."""
+    _check_card(source.card, source.history, original['race_id'], original['day_jst'],
+                clock(original['input_at']), clock(original['cutoff_at']))
+    _require(digest(source.comparison_args['original_meta']) == original['source_record_sha256'],
+             'OFFICIAL_SOURCE_CHANGED')
+    frozen = original['forecast']
+    half_lap = checked_baseline_half_lap_times(original)
+    _require(half_lap is not None and digest(frozen) == original['forecast_sha256'], 'COMPLETE_ORIGINAL_REQUIRED')
+    config = SimulationConfig(**frozen['config'])
+    replayed = predict(source.card, source.history, seed=frozen['seed'], config=config,
+                       include_half_lap_times=True, include_final_lap_times=True)
+    if config == ADAPTIVE_P1_CONFIG:
+        replayed['model_version'] += _ADAPTIVE_MODEL_SUFFIX
+    final_lap = replayed.pop('final_lap_times')
+    _require(digest(_without_telemetry(replayed)) == digest(_without_telemetry(frozen)), 'ORIGINAL_FORECAST_CHANGED')
+    _require(digest(replayed['half_lap_times']) == digest(half_lap), 'ORIGINAL_HALF_LAP_CHANGED')
+    _require(final_lap.keys() == frozen['marginals'].keys(), 'TIMING_FIELD_CHANGED')
+    for row in final_lap.values():
+        _require(row.keys() == {'mean_seconds', 'p10_seconds', 'p90_seconds'}
+                 and all(type(value) is float and 0 < value <= 2 * MAX_HALF_LAP_SECONDS for value in row.values())
+                 and row['p10_seconds'] <= row['p90_seconds'], 'INVALID_FINAL_LAP_TIMING')
+    return final_lap
+
+
+def _reproduce_cases(repo, selection, private_pem):
+    day, pin, slots = (selection[key] for key in ('day_jst', 'origin_sha', 'slots'))
+    records._check_archive_commit(repo, pin)
+    sources = sorted(verify_day_records(repo, pin, day, slots=slots), key=lambda row: row[0]['slot_sha256'])
+    _require([row['slot_sha256'] for row, _, _ in sources] == slots, 'INDEPENDENT_ORIGINALS_MISSING')
+    case_metadata, private_cases = [], []
+    client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
+    origin_stores = {}
+    for row, raw, proof in sources:
+        _require(clock(proof['latest_server_evidence_at']) <= _now() <= clock(row['cutoff_at']) - T15,
+                 'OUTSIDE_ORIGIN_TO_T15_WINDOW')
+        _, original = _verified_payload(row, raw, proof, day, private_pem)
+        source_pin = original['archive_commit']
+        if source_pin not in origin_stores:
+            store = records.RecordStore(repo, day, index_commit=source_pin, reuse_owner_key=True)
+            reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+            origin_stores[source_pin] = store, reader
+        store, reader = origin_stores[source_pin]
+        source = _source_bundle(store, original['race_id'], private_pem=private_pem, client=client,
+                                cache=cache, reader=reader, venues=venues, at=original['input_at'])
+        times = reproduce_final_lap(original, source)
+        case = dict(slot_sha256=row['slot_sha256'], cutoff_at=row['cutoff_at'],
+                    origin_evidence_sha256=proof['evidence_sha256'])
+        case_metadata.append(case)
+        private_cases.append(dict(case, final_lap_times=times, **{key: original[key] for key in
+            ('race_id', 'input_at', 'forecast_sha256', 'archive_commit', 'code_commit', 'source_record_sha256')}))
+    return case_metadata, private_cases
+
+
+def _gate(cases):
+    return min(clock(case['cutoff_at']) for case in cases) - T15
+
+
+def _payload(selection, run, sealed_at, cases, nonce):
+    day = selection['day_jst']
+    return dict(schema=SCHEMA, day_jst=day, scope=SCOPE, selection=selection, run=run, sealed_at=sealed_at,
+                cases=cases, private_nonce=nonce, safe_report=dict(day_jst=day, scope=SCOPE))
+
+
+def json_bytes(value):
+    return (json.dumps(value, sort_keys=True, allow_nan=False) + '\n').encode()
+
+
+def _write(path, raw):
+    with path.open('xb') as stream:
+        stream.write(raw)
+
+
+def _read(path):
+    with path.open('rb') as stream:
+        raw = stream.read(MAX_REPORT_BYTES + 1)
+    _require(0 < len(raw) <= MAX_REPORT_BYTES, 'ARTIFACT_SIZE')
+    return raw
+
+
+def produce(repo, selection, run, output, private_pem, owner_public_pem):
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem)
+    sealed_at = _now().isoformat()
+    data = _payload(selection, run, sealed_at, private_cases, os.urandom(16).hex())
+    raw = codec.seal_evidence(data, owner_public_pem, selection['day_jst'], sealed_at)
+    _require(_now() <= _gate(cases), 'SEAL_AFTER_T15')
+    manifest = dict(schema=SCHEMA + '_PRODUCER', selection=selection, run=run, cases=cases,
+                    sealed_at=sealed_at, cipher_sha256=sha256(raw).hexdigest())
+    _write(output / SEALED, raw)
+    _write(output / MANIFEST, json_bytes(manifest))
+    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=len(cases), cipher_sha256=manifest['cipher_sha256'])
+
+
+def _verify_manifest(manifest, raw, selection, run):
+    header = codec._checked_cipher(raw)
+    _require(manifest.keys() == {'schema', 'selection', 'run', 'cases', 'sealed_at', 'cipher_sha256'}
+             and manifest['schema'] == SCHEMA + '_PRODUCER' and manifest['selection'] == selection
+             and manifest['run'] == run and header['day_jst'] == selection['day_jst']
+             and header['observed_at'] == manifest['sealed_at']
+             and manifest['cipher_sha256'] == sha256(raw).hexdigest(), 'MANIFEST_BINDING')
+    cases = manifest['cases']
+    _require(type(cases) is list and [case['slot_sha256'] for case in cases] == selection['slots'], 'CASE_SET_CHANGED')
+    for case in cases:
+        _require(case.keys() == {'slot_sha256', 'cutoff_at', 'origin_evidence_sha256'}, 'CASE_METADATA')
+        check_race_day(selection['day_jst'], case['cutoff_at'])
+        checked_sha(case['origin_evidence_sha256'])
+
+
+def readback_receipt(manifest):
+    return dict(schema=SCHEMA + '_INDEPENDENT_READBACK', producer_manifest_sha256=digest(manifest),
+                cipher_sha256=manifest['cipher_sha256'], cases=len(manifest['cases']))
+
+
+def readback(repo, selection, run, input_dir, output, private_pem):
+    manifest = _json_report(_read(input_dir / MANIFEST))
+    raw = _read(input_dir / SEALED)
+    _verify_manifest(manifest, raw, selection, run)
+    gate = _gate(manifest['cases'])
+    _require(clock(manifest['sealed_at']) <= _now() <= gate, 'READBACK_CLOCK')
+    private = codec.decrypt_evidence(raw, private_pem)
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem)
+    nonce = private['private_nonce']
+    expected = _payload(selection, run, manifest['sealed_at'], private_cases, nonce)
+    _require(re.fullmatch(r'[0-9a-f]{32}', nonce) and cases == manifest['cases'] and digest(private) == digest(expected),
+             'INDEPENDENT_REPRODUCTION_CHANGED')
+    _require(_now() <= gate, 'READBACK_AFTER_T15')
+    receipt = readback_receipt(manifest)
+    _write(output / READBACK, json_bytes(receipt))
+    return dict(receipt, state='REPRODUCED_PENDING_GITHUB_SERVER_CLOCKS')
+
+
+def attempt_policy(attempt):
+    return OriginPolicy(allowed_events=('workflow_dispatch',), producer_workflow_path=WORKFLOW,
+                        readback_workflow_path=WORKFLOW, producer_job_name=JOBS['produce'],
+                        readback_job_name=JOBS['readback'],
+                        producer_artifact_name='gorical-final-lap-producer-{run_id}-' + str(attempt),
+                        readback_artifact_name='gorical-final-lap-readback-{run_id}-' + str(attempt),
+                        producer_report_member=MANIFEST, readback_report_member=READBACK,
+                        producer_archive_members=(MANIFEST, SEALED))
+
+
+def verify_completed_run(packets, selection, run):
+    """Bind exact encrypted bytes to separate GitHub jobs and the first race gate."""
+    policy = attempt_policy(run['attempt'])
+    first, second = (_bundle(packets[role], role=role, policy=policy) for role in ('producer', 'readback'))
+    for role, job in (('producer', first), ('readback', second)):
+        packet = packets[role]
+        _require(job['commit'] == run['code_sha'] and job['run_id'] == int(run['run_id'])
+                 and packet['run']['run_attempt'] == packet['job']['run_attempt'] == run['attempt'], 'SERVER_RUN_CHANGED')
+    _require(all(type(job['runner_id']) is int and job['runner_id'] > 0 for job in (first, second))
+             and first['runner_id'] != second['runner_id'], 'INDEPENDENT_RUNNER_REQUIRED')
+    manifest = first['report']
+    _verify_manifest(manifest, first['members'][SEALED], selection, run)
+    _require(second['report'] == readback_receipt(manifest), 'SERVER_READBACK_CHANGED')
+    sealed, gate = clock(manifest['sealed_at']), _gate(manifest['cases'])
+    uploaded = clock(packets['producer']['artifact']['created_at'])
+    _require(first['started_at'] <= sealed <= uploaded <= first['completed_at'] <= second['started_at'],
+             'SERVER_CLOCK_ORDER')
+    _require(second['completed_at'] <= gate, 'SERVER_READBACK_AFTER_T15')
+    proof = dict(schema=SCHEMA + '_GITHUB_ATTESTATION', selection=selection, run=run, cases=manifest['cases'],
+                 ciphertext_sha256=manifest['cipher_sha256'], readback_completed_at=second['completed_at'].isoformat(),
+                 seconds_before_earliest_t15=int((gate - second['completed_at']).total_seconds()),
+                 job_ids=[first['job_id'], second['job_id']], artifact_ids=[first['artifact_id'], second['artifact_id']],
+                 artifact_zip_sha256=[first['archive_sha256'], second['archive_sha256']])
+    return dict(proof, evidence_sha256=digest(proof))
+
+
+def retain_server_packets(packets, proof):
+    """Keep the verifiable ZIP bytes and only metadata used by the certificate."""
+    fields = {'run': ('id', 'url', 'repository', 'head_repository', 'head_branch', 'head_sha', 'event',
+                      'path', 'created_at', 'run_attempt'),
+              'job': ('id', 'url', 'run_id', 'run_url', 'head_sha', 'head_branch', 'name', 'status',
+                      'conclusion', 'run_attempt', 'runner_id', 'started_at', 'completed_at'),
+              'artifact': ('id', 'url', 'archive_download_url', 'name', 'created_at', 'digest', 'workflow_run')}
+    saved = {}
+    for role in ('producer', 'readback'):
+        packet = packets[role]
+        kept = {group: {field: packet[group][field] for field in names if field in packet[group]}
+                for group, names in fields.items()}
+        for key in ('repository', 'head_repository'):
+            kept['run'][key] = {field: packet['run'][key][field] for field in ('id', 'full_name')}
+        kept['archive_base64'] = b64encode(packet['archive_bytes']).decode('ascii')
+        saved[role] = kept
+    return dict(schema=SCHEMA + '_STORED_GITHUB_EVIDENCE', attestation=proof, packets=saved)
+
+
+def restore_server_packets(retained):
+    """Verify the retained certificate after GitHub's temporary artifacts expire."""
+    _require(retained['schema'] == SCHEMA + '_STORED_GITHUB_EVIDENCE', 'ARCHIVE_SCHEMA')
+    proof = retained['attestation']
+    selected = proof['selection']
+    selection = checked_selection(selected['day_jst'], selected['origin_sha'], ','.join(selected['slots']))
+    run = checked_run(**proof['run'])
+    packets = {}
+    for role in ('producer', 'readback'):
+        packet = dict(retained['packets'][role])
+        wire = packet.pop('archive_base64')
+        _require(type(wire) is str and len(wire) <= MAX_REPORT_BYTES, 'ARCHIVED_ARTIFACT_SIZE')
+        packet['archive_bytes'] = b64decode(wire, validate=True)
+        packets[role] = packet
+    _require(verify_completed_run(packets, selection, run) == proof, 'ARCHIVED_CERTIFICATE_CHANGED')
+    return packets
+
+
+def append_verified_study(repo, retained):
+    """Create an immutable research record without touching P1 originals or scores."""
+    restore_server_packets(retained)
+    proof = retained['attestation']
+    selection, run = proof['selection'], proof['run']
+    path = (f"{PREFIX}/research/final-lap/{selection['day_jst']}/"
+            f"{run['run_id']}-{run['attempt']}.github-origin.json")
+    content = json_bytes(retained)
+    for _ in range(3):
+        head = records.fetch_partial_head(repo, with_ancestry=True)
+        records._check_archive_commit(repo, selection['origin_sha'])
+        existing = archive.read_blob_bytes(repo, head, path, max_bytes=MAX_REPORT_BYTES)
+        if existing is not None:
+            _require(existing == content, 'ARCHIVE_CREATE_ONLY_CONFLICT')
+            return dict(archive_commit=head, archive_path=path, retained_sha256=sha256(content).hexdigest())
+        status, commit = archive._push_archive_files(repo, head, {path: content}, 'Retain GORICAL final-lap prospective study')
+        if status == 0:
+            retained_head = records.fetch_partial_head(repo, with_ancestry=True)
+            records._check_archive_commit(repo, commit)
+            _require(archive.read_blob_bytes(repo, retained_head, path, max_bytes=MAX_REPORT_BYTES) == content,
+                     'ARCHIVE_READBACK_CHANGED')
+            return dict(archive_commit=commit, archive_path=path, retained_sha256=sha256(content).hexdigest())
+    raise FinalLapStudyError('GORICAL_FINAL_LAP_ARCHIVE_PUSH_HELD')

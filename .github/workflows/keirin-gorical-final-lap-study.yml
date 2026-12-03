@@ -1,0 +1,127 @@
+name: GORICAL prospective final-lap study
+
+on:
+  workflow_dispatch:
+    inputs:
+      race_day:
+        description: 'JST race date (YYYY-MM-DD)'
+        type: string
+        required: true
+      origin_sha:
+        description: 'Full Git SHA of the authenticated GORICAL origin commit'
+        type: string
+        required: true
+      slots:
+        description: 'Comma-separated GORICAL slot hashes (64 hex characters each)'
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: gorical-final-lap-study-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+  RACE_DAY: ${{ inputs.race_day }}
+  ORIGIN_SHA: ${{ inputs.origin_sha }}
+  SLOTS: ${{ inputs.slots }}
+
+jobs:
+  producer:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive index and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Seal prospective final-lap clocks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical_final_lap_prospective produce --repo . \
+            --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
+            --output "$RUNNER_TEMP/gorical-final-lap-producer"
+          test -s "$RUNNER_TEMP/gorical-final-lap-producer/producer.json"
+          test -s "$RUNNER_TEMP/gorical-final-lap-producer/final-lap.sealed.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-final-lap-producer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-final-lap-producer/producer.json
+            ${{ runner.temp }}/gorical-final-lap-producer/final-lap.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+  independent-readback:
+    needs: producer
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && needs.producer.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive index and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: gorical-final-lap-producer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-final-lap-producer
+      - name: Independently verify prospective final-lap clocks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical_final_lap_prospective readback --repo . \
+            --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
+            --input "$RUNNER_TEMP/gorical-final-lap-producer" \
+            --output "$RUNNER_TEMP/gorical-final-lap-readback"
+          test -s "$RUNNER_TEMP/gorical-final-lap-readback/readback.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-final-lap-readback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-final-lap-readback/readback.json
+          if-no-files-found: error
+          retention-days: 21
