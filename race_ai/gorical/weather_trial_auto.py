@@ -21,6 +21,7 @@ from . import weather_capture as weather
 from .replay import JST
 from .weather_trial import STUDY, _attest_trial, _save_score
 from .weather_trial_inventory import find_candidate_runs
+from .weather_trial_receipts import find_retained_score
 from .weather_trial_scoring import score_trial
 
 
@@ -92,6 +93,20 @@ def _select_pairs(repo, day, originals, head, key, client, run_ids, coverage):
     return selected
 
 
+def _evaluate_pairs(repo, index, key, at, candidates, coverage):
+    evaluated = []
+    for day, trial, proof, pair in candidates:
+        try:
+            score = score_trial(repo, trial, index, key, at=at)
+            if score['state'] == 'SCORED' and score['result_revision_sha256'] == pair['result_revision_sha256']:
+                evaluated.append((day, proof, pair, score))
+                continue
+        except _HELD:
+            pass
+        coverage['official_pair_held'] += 1
+    return evaluated
+
+
 def score_plan(repo, plan, head, key, output, *, now):
     _require(type(plan) is dict and plan.get('schema') == PLAN and len(plan['days']) in (1, 2), 'PLAN')
     at = clock(plan['as_of'])
@@ -104,7 +119,7 @@ def score_plan(repo, plan, head, key, output, *, now):
     index = plan['archive_commit']
     _require(result_plan(repo, days, index, at=at) == plan, 'PLAN_RESULT_BINDING')
     coverage = Counter(result_candidates=0, scored_races=0, later_paired_origins_skipped=0)
-    matched = []
+    candidates = []
     client = GitHubEvidenceClient()
     for entry in plan['days']:
         day, slots = entry['day'], entry['results']
@@ -122,23 +137,39 @@ def score_plan(repo, plan, head, key, output, *, now):
             coverage['origin_availability_held'] += 1
             continue
         for race, (_, trial, proof) in sorted(selected.items()):
-            try:
-                score = score_trial(repo, trial, index, key, at=at)
-                if score['state'] != 'SCORED' or score['result_revision_sha256'] != slots[race]:
-                    coverage['official_pair_held'] += 1
-                    continue
-                evaluation = _save_score(repo, output / race, day, score, proof)
-            except _HELD:
-                coverage['official_pair_held'] += 1
-                continue
-            matched.append(dict(origin=proof, evaluation=evaluation))
-            coverage['scored_races'] += 1
-    scope = digest([dict(race_id=row['origin']['race_id'], trial_sha256=row['origin']['trial_sha256'],
-                         result_revision_sha256=row['evaluation']['result_revision_sha256'])
-                    for row in matched])
-    return dict(schema=SCHEMA, archive_commit=index, scope_sha256=scope,
-                state='SCORED' if matched else 'HELD_NO_MATCHED_WEATHER_PAIRS',
-                coverage=dict(coverage), races=matched)
+            pair = dict(race_id=race, trial_sha256=proof['trial_sha256'], result_revision_sha256=slots[race])
+            candidates.append((day, trial, proof, pair))
+
+    report = dict(schema=SCHEMA, archive_commit=index, scope_sha256=digest([]),
+                  state='HELD_NO_MATCHED_WEATHER_PAIRS', coverage=coverage, races=[])
+    expected = [pair for _, _, _, pair in candidates]
+    if not expected:
+        return report
+    pairs = expected
+    try:
+        retained = find_retained_score(repo, client, pairs, head)
+        if retained is None:
+            evaluated = _evaluate_pairs(repo, index, key, at, candidates, coverage)
+            pairs = [pair for _, _, pair, _ in evaluated]
+            if not pairs:
+                return report
+            if pairs != expected:
+                retained = find_retained_score(repo, client, pairs, head)
+    except _UNREADABLE_ORIGIN:
+        coverage['retained_score_lookup_held'] += 1
+        return report | dict(state='HELD_WEATHER_SCORE_SCOPE_UNAVAILABLE', scope_sha256=digest(pairs))
+
+    scope = digest(pairs)
+    if retained is not None:
+        coverage['reused_races'] = len(pairs)
+        return report | dict(state='REUSED_PUBLISHED_WEATHER_SCOPE', scope_sha256=scope, retained_score=retained)
+    # Only complete, newly scored archives should reach the upload step.
+    matched = []
+    for day, proof, pair, score in evaluated:
+        evaluation = _save_score(repo, output / pair['race_id'], day, score, proof)
+        matched.append(dict(origin=proof, evaluation=evaluation))
+    coverage['scored_races'] = len(matched)
+    return report | dict(state='SCORED', scope_sha256=scope, races=matched)
 
 
 def main(argv=None):
@@ -166,7 +197,7 @@ def main(argv=None):
         output = _private_directory(args.output)
         report = score_plan(args.repo, plan, head, key, output, now=now)
         report.update(code_sha=head, run_id=os.environ['GITHUB_RUN_ID'])
-        if report['coverage']['scored_races']:
+        if report['state'] == 'SCORED':
             weather._write(output, 'evidence.json', weather._json_bytes(report))
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as stream:
                 print('scope=' + report['scope_sha256'], file=stream)
