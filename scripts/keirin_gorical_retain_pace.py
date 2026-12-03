@@ -43,7 +43,7 @@ def _check_recovery_notice(name, event):
     return False
 
 
-def _runtime(args):
+def _runtime(args, *, reconcile_recent=False):
     if any(os.getenv(key) != value for key, value in RUNTIME.items()):
         raise ValueError('GORICAL_PACE_RETENTION_RUNTIME')
     repo = Path(args.repo).resolve()
@@ -59,7 +59,7 @@ def _runtime(args):
     name = os.getenv('GITHUB_EVENT_NAME')
     if type(event) is not dict or not is_repository(event.get('repository')):
         raise ValueError('GORICAL_PACE_RETENTION_EVENT')
-    if args.reconcile_recent:
+    if reconcile_recent:
         if not _check_recovery_notice(name, event):
             raise ValueError('GORICAL_PACE_RETENTION_RECOVERY_NOTICE')
     else:
@@ -182,7 +182,7 @@ def main(argv=None):
         if (args.reconcile_recent and any(value is not None for value in upstream)
                 or not args.reconcile_recent and not all(upstream)):
             raise ValueError('GORICAL_PACE_RETENTION_ARGUMENTS')
-        repo = _runtime(args)
+        repo = _runtime(args, reconcile_recent=args.reconcile_recent)
         client = GitHubEvidenceClient()
         if args.reconcile_recent:
             summary = reconcile_recent(repo, client, now=datetime.now(timezone.utc))

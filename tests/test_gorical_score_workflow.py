@@ -504,22 +504,32 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         self.assertEqual(report['state'], 'HELD_MATCHED_COMPARISON_RESULT_CLOCK')
         append.assert_not_called()
 
-    def _run_nightly(self, authorization_failure=None, *, replay_plan=None, plan_failure=None):
+    def _run_nightly(self, *, upstream_attempt=ATTEMPT, replay_plan=None, plan_failure=None):
+        from scripts import keirin_gorical_retain_pace as retention
         from scripts import keirin_gorical_score as score
+
+        repository = dict(id=REPO_ID, full_name=REPO)
+        producer = dict(id=RUN, run_attempt=ATTEMPT, head_sha=HEAD, path=PACE_PATH, event='repository_dispatch',
+                        head_branch='main', status='completed', repository=repository, head_repository=repository,
+                        actor=dict(id=BOT_ID, login=BOT, type='Bot'))
         env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='workflow_run', GITHUB_SHA=self.code,
                    GITHUB_WORKSPACE=str(self.repo), GORICAL_PACE_CLOSED_CHECK='true',
-                   RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+                   RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture', UPSTREAM_PACE_RUN_ID=str(RUN),
+                   UPSTREAM_PACE_RUN_ATTEMPT=str(upstream_attempt), UPSTREAM_PACE_HEAD_SHA=HEAD)
         with (TemporaryDirectory() as temp,
               patch.dict(os.environ, env, clear=True),
               patch.object(score, 'datetime') as date,
               patch.object(score.official, 'fetch_partial_head', return_value=self.index),
               patch.object(score, '_cmd', return_value=(0, self.code)),
-              patch.object(score, '_verify_future_review_trigger', side_effect=authorization_failure) as auth,
+              patch.object(retention.archive, '_cmd', return_value=(0, self.code)),
               patch.object(score, '_review_future_pace', return_value={'result': 'existing_pace'}) as pace,
               patch.object(score, '_review_ordered_mc_period', return_value={'result': 'existing_calibration'}),
               patch.object(score, '_review_matched_period', return_value={'result': 'matched'}) as matched,
               patch.object(score, 'plan_retained_pace_replay') as plan,
               redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO())):
+            event = Path(temp) / 'event.json'
+            event.write_text(json.dumps(dict(action='completed', repository=repository, workflow_run=producer)))
+            os.environ['GITHUB_EVENT_PATH'] = str(event)
             output = Path(temp) / 'github-output'
             os.environ['GITHUB_OUTPUT'] = str(output)
 
@@ -534,7 +544,6 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
             date.now.return_value = self.closed
             exit_code = score.main()
             output = output.read_text() if output.exists() else ''
-        auth.assert_called_once_with(self.repo)
         return exit_code, out.getvalue(), matched, plan, output
 
     def test_real_nightly_entry_requires_trusted_signal_for_automatic_review(self):
@@ -543,9 +552,11 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         self.assertEqual(output, '')
         plan.assert_called_once_with(self.repo, self.index, self.code, at=self.closed)
         matched.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
-        self.assertIn({'matched_comparison_review': {'result': 'matched'}},
-                      [json.loads(line) for line in out.splitlines()])
-        exit_code, _, matched, plan, output = self._run_nightly(ValueError('untrusted signal'))
+        self.assertEqual([json.loads(line) for line in out.splitlines()],
+                         [{'result': 'existing_pace'},
+                          {'ordered_mc_calibration_review': {'result': 'existing_calibration'}},
+                          {'matched_comparison_review': {'result': 'matched'}}])
+        exit_code, _, matched, plan, output = self._run_nightly(upstream_attempt=ATTEMPT + 1)
         self.assertEqual(exit_code, 2)
         self.assertEqual(output, '')
         plan.assert_not_called()
