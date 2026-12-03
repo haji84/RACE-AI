@@ -545,6 +545,7 @@ def _programmed_checkpoints(schedule, context):
 
 
 def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, final_lap_seconds=None,
+                  early_half_lap_seconds=None,
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
@@ -615,15 +616,17 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     homes = ()
     if programmed_checkpoints is not None:
         homes, targets = programmed_checkpoints
-    if half_lap_seconds is not None:
+    measure_back = half_lap_seconds is not None or early_half_lap_seconds is not None
+    measure_home = final_lap_seconds is not None or early_half_lap_seconds is not None
+    if measure_back:
         # Match the simulator's FINAL_BACK checkpoint exactly. It is
         # half a lap before the finish line.
         back_line = targets[2]
         back_times = np.full(shape, np.inf)
-    if final_lap_seconds is not None:
+    if measure_home:
         home_line = targets[1]
         home_times = np.full(shape, np.inf)
-    track_lap_times = half_lap_seconds is not None or final_lap_seconds is not None
+    track_lap_times = measure_home or measure_back
     if track_lap_times:
         phase_start = np.zeros((count, 1))
     pace = _PHASE_PACE[1:]
@@ -747,11 +750,11 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                     accumulated += np.bincount(action[np.broadcast_to(active, shape)], minlength=len(_ACTIONS))
                 fraction = crossing_fraction.min(axis=1, keepdims=True) * active
                 checkpoint_reached |= crossings.any(axis=1, keepdims=True)
-            if half_lap_seconds is not None and stage >= 2:
+            if measure_back and stage >= 2:
                 _record_first_crossing(back_times, line=back_line, distance=distance,
                                        advanced=advanced, step_fraction=fraction,
                                        elapsed=phase_start + elapsed, dt=dt)
-            if final_lap_seconds is not None and stage >= 1:
+            if measure_home and stage >= 1:
                 _record_first_crossing(home_times, line=home_line, distance=distance,
                                        advanced=advanced, step_fraction=fraction,
                                        elapsed=phase_start + elapsed, dt=dt)
@@ -781,6 +784,10 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             raise ValueError('GORICAL_HALF_LAP_CROSSING_UNAVAILABLE')
     if final_lap_seconds is not None:
         np.subtract(phase_start + finish_time, home_times, out=final_lap_seconds)
+    if early_half_lap_seconds is not None:
+        # Subtract paired crossing times before taking any distribution summaries.
+        early_half_lap_seconds.fill(np.inf)
+        np.subtract(back_times, home_times, out=early_half_lap_seconds, where=np.isfinite(back_times))
     return orders, phase_actions, phase_motion, line_trials
 
 
@@ -918,11 +925,12 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
-            allow_missing_final_lap_times=False):
+            allow_missing_final_lap_times=False, include_early_half_lap_times=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
-    An incomplete final-home observation can be dropped from the same simulation.
+    An incomplete full-lap observation can be dropped from the same simulation.
+    The early half-lap times require both individual home and back crossings.
     Non-unit pace scaling is limited to one fixed paired research batch.
     Research role corrections require one known lineup.
     Profile finishes require caller-authenticated official evidence.
@@ -967,8 +975,11 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_HALF_LAP_GEOMETRY_REQUIRED')
     if include_final_lap_times and 'lap_m' not in card['context']:
         raise ValueError('GORICAL_FINAL_LAP_GEOMETRY_REQUIRED')
+    if include_early_half_lap_times and 'lap_m' not in card['context']:
+        raise ValueError('GORICAL_EARLY_HALF_LAP_GEOMETRY_REQUIRED')
     half_lap_batches = [] if include_half_lap_times else None
     final_lap_batches = [] if include_final_lap_times else None
+    early_half_lap_batches = [] if include_early_half_lap_times else None
     admitted, excluded = _admit_history(history, card['race_id'], as_of)
     profile_samples = profile_metadata = None
     if profile_finish_evidence is not None:
@@ -1000,8 +1011,10 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         count = min(batch_size, next_probe - wanted)
         half_lap_seconds = np.empty((count, len(cars))) if half_lap_batches is not None else None
         final_lap_seconds = np.empty((count, len(cars))) if final_lap_batches is not None else None
+        early_half_lap_seconds = np.empty((count, len(cars))) if early_half_lap_batches is not None else None
         orders, action_counts, sums, trials = _motion_batch(
             card, states, config, rng, count, half_lap_seconds=half_lap_seconds, final_lap_seconds=final_lap_seconds,
+            early_half_lap_seconds=early_half_lap_seconds,
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets,
         )
@@ -1009,6 +1022,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             half_lap_batches.append(half_lap_seconds)
         if final_lap_batches is not None:
             final_lap_batches.append(final_lap_seconds)
+        if early_half_lap_batches is not None:
+            early_half_lap_batches.append(early_half_lap_seconds)
         wanted += count
         phase_order.append(orders)
         for tally, batch in zip(actions, action_counts):
@@ -1114,11 +1129,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
                                   profile_finish_riders=len(profile_samples))
     if final_pace_scale != 1.0:
         result['config']['final_pace_scale'] = final_pace_scale
-    for field, batches in (('half_lap_times', half_lap_batches), ('final_lap_times', final_lap_batches)):
+    for field, batches in (('half_lap_times', half_lap_batches), ('final_lap_times', final_lap_batches),
+                           ('early_half_lap_times', early_half_lap_batches)):
         if batches is None:
             continue
         seconds = np.concatenate(batches)
-        if field == 'final_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
+        if field != 'half_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
+            if field == 'early_half_lap_times':
+                raise ValueError('GORICAL_EARLY_HALF_LAP_CROSSING_UNAVAILABLE')
             if allow_missing_final_lap_times:
                 continue
             raise ValueError('GORICAL_FINAL_LAP_CROSSING_UNAVAILABLE')
