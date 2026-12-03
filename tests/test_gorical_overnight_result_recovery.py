@@ -135,6 +135,14 @@ class OvernightRecoveryTests(TestCase):
             recovery._dispatch(gh)
         self.assertEqual(gh.call_count, 2)
 
+    def test_report_binds_the_authenticated_capture_run(self):
+        payload = {'workflow_run': {'id': 100}}
+        with (patch.object(recovery, '_trigger', return_value=NOW),
+              patch.object(recovery, '_already_dispatched', return_value=True)):
+            result = recovery.run_recovery('.', Mock(), payload, 'workflow_run', CODE, '42', clock=lambda: NOW)
+        self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED', 'day_jst': DAY,
+                                  'capture_run_id': 100})
+
     def test_previous_day_or_other_modes_do_not_consume_the_night_gate(self):
         midnight = recovery._night_start(NOW)
         run = dict(id=100, path='.github/workflows/keirin-result-live.yml', head_branch='main', head_sha=CODE,

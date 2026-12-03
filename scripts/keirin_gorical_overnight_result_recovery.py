@@ -119,6 +119,8 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     day = (midnight.date() - timedelta(days=1)).isoformat()
     triggered = _trigger(gh, payload, event_name, checkout, now)
     context = dict(day_jst=day)
+    if event_name == 'workflow_run':
+        context['capture_run_id'] = payload['workflow_run']['id']
     if _already_dispatched(gh, midnight, now):
         return dict(context, state=ALREADY_DISPATCHED)
 
