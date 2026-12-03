@@ -21,10 +21,6 @@ OFFICIAL_PATH = '.github/workflows/keirin-nationwide-ab-auto.yml'
 PACE_PATH = '.github/workflows/keirin-gorical-pace.yml'
 WEATHER_PATH = '.github/workflows/keirin-gorical-research.yml'
 SCORE_PATH = '.github/workflows/keirin-gorical-score.yml'
-SCORE_TITLE = 'GORICAL protected official results'
-SCORE_RETENTION_TITLE = 'GORICAL humidity score retention'
-SCORE_PAIR_STEP = 'Score the earliest independent weather pair per official result'
-SCORE_UPLOAD_STEP = 'Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
 PACE_WORKFLOW = WORKFLOW.with_name('keirin-gorical-pace.yml')
 PACE_FIT_STEP = 'Fit a bounded pace coefficient on earlier official results'
 REPO_ID = 1416489937
@@ -75,11 +71,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                     source_repo=REPO_ID, head_repo=REPO_ID, repo=REPO_ID, branch='main',
                     status='completed', path=OFFICIAL_PATH, upstream='workflow_dispatch',
                     actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot',
-                    cron=MATCHED_REVIEW_CRON, conclusion='success', run_attempt=1,
-                    workflow_id=437415448, title=SCORE_TITLE):
+                    cron=MATCHED_REVIEW_CRON, conclusion='success', run_attempt=1):
             run = SimpleNamespace(path=path, event=upstream, head_branch=branch, status=status,
                                   conclusion=conclusion, run_attempt=run_attempt,
-                                  workflow_id=workflow_id, display_title=title,
                                   repository=SimpleNamespace(id=source_repo),
                                   head_repository=SimpleNamespace(id=head_repo),
                                   actor=SimpleNamespace(id=run_actor_id, login=run_actor, type=run_actor_type))
@@ -106,15 +100,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_dispatch'))
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_run'))
         self.assertTrue(allowed(path=WEATHER_PATH, conclusion='failure'))
-        self.assertTrue(allowed(path=SCORE_PATH, upstream='workflow_run'))
-        self.assertTrue(allowed(path=SCORE_PATH, upstream='repository_dispatch', title=EARLY_ACTION))
-        for changes in (dict(title=SCORE_RETENTION_TITLE), dict(upstream='schedule'),
-                        dict(upstream='workflow_dispatch'), dict(workflow_id=999), dict(head_repo=0),
-                        dict(conclusion='cancelled'), dict(status='in_progress')):
-            options = dict(path=SCORE_PATH, upstream='workflow_run')
-            self.assertFalse(allowed(**dict(options, **changes)))
-        self.assertFalse(allowed(path=SCORE_PATH, upstream='repository_dispatch', title=EARLY_ACTION,
-                                 run_actor_id=999))
+        self.assertFalse(allowed(path=SCORE_PATH, upstream='workflow_run'))
         for changes in (dict(conclusion='cancelled'), dict(conclusion='timed_out'),
                         dict(run_attempt=2), dict(upstream='schedule'),
                         dict(head_repo=0), dict(source_repo=0), dict(status='in_progress')):
@@ -366,8 +352,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
-                 conclusion='success', backfill='', score_backfill='', day='', comparison_from='', comparison_to='',
-                 upstream_title=SCORE_TITLE):
+                 conclusion='success', backfill='', score_backfill='', day='', comparison_from='', comparison_to=''):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
@@ -394,8 +379,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                        WEATHER_RETAIN_RUN=backfill, WEATHER_SCORE_RETAIN_RUN=score_backfill, SCORE_DAY=day,
                        COMPARISON_FROM=comparison_from, COMPARISON_TO=comparison_to,
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
-                       UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion,
-                       UPSTREAM_DISPLAY_TITLE=upstream_title)
+                       UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
             run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], env=env, capture_output=True,
                                  text=True, check=False)
             return (run.returncode, output.read_text() if output.exists() else '',
@@ -450,6 +434,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 for event, backfill, expected in (
                         ('workflow_dispatch', '47072646079', ['--backfill-run', '47072646079']),
                         ('workflow_run', '', ['--upstream-run', str(RUN), '--upstream-attempt', '1', '--upstream-sha', HEAD])):
+                    if variable == 'WEATHER_SCORE_RETAIN_RUN' and event == 'workflow_run':
+                        continue
                     with self.subTest(step=step, event=event):
                         run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)],
                                              env=dict(env, GITHUB_EVENT_NAME=event, **{variable: backfill}),
@@ -467,43 +453,35 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             with self.subTest(conflict=conflict):
                 self.assertEqual(self.run_gate(event='workflow_dispatch', score_backfill='42', **conflict), (1, '', ''))
 
-    def test_score_retention_run_title_marks_even_unadmitted_self_events(self):
-        text = WORKFLOW.read_text()
-        header = text.split('run-name: >-\n', 1)[1].split('\non:', 1)[0]
-        rule = ' '.join(header.split()).removeprefix('${{ ').removesuffix(' }}')
-        rule = rule.replace('&&', ' and ').replace('||', ' or ')
-        for event, path, backfill, title in (
-                ('workflow_run', SCORE_PATH, '', SCORE_RETENTION_TITLE),
-                ('workflow_run', WEATHER_PATH, '', ''),
-                ('workflow_dispatch', '', '47072646079', SCORE_RETENTION_TITLE),
-                ('workflow_dispatch', '', '', ''),
-                ('repository_dispatch', '', '', '')):
-            with self.subTest(event=event, path=path, backfill=backfill):
-                github = SimpleNamespace(event_name=event, event=SimpleNamespace(workflow_run=SimpleNamespace(path=path)))
-                inputs = SimpleNamespace(weather_score_retain_run=backfill)
-                self.assertEqual(eval(rule, {'__builtins__': {}}, dict(github=github, inputs=inputs)), title)
-
-    def test_weather_score_completion_requires_unique_successful_score_and_upload(self):
-        score, upload = (dict(name=name, status='completed', conclusion='success')
-                         for name in (SCORE_PAIR_STEP, SCORE_UPLOAD_STEP))
-        job = _unit(name='weather-result-score', steps=[score, upload])
-        options = dict(path=SCORE_PATH, upstream='workflow_run')
-        pages = [dict(total_count=2, jobs=[_unit(id=334)]), dict(total_count=2, jobs=[job])]
-        code, output, request = self.run_gate(**options, pages=pages)
-        self.assertEqual((code, output), (0, 'ready=true\n'))
-        self.assertIn(f'/actions/runs/{RUN}/attempts/{ATTEMPT}/jobs?per_page=100', request)
-        self.assertEqual(self.run_gate(path=SCORE_PATH, upstream='repository_dispatch', upstream_title=EARLY_ACTION,
-                                       jobs=[job], conclusion='failure')[:2], (0, 'ready=true\n'))
-        for jobs in ([], [dict(job, run_attempt=1)], [dict(job, conclusion='failure')],
-                     [dict(job, steps=[score])], [dict(job, steps=[score, dict(upload, conclusion='skipped')])],
-                     [dict(job, steps=[dict(score, conclusion='failure'), upload])],
-                     [dict(job, steps=[score, upload, upload])]):
-            with self.subTest(jobs=jobs):
-                self.assertEqual(self.run_gate(**options, jobs=jobs)[1], '')
-        for changes in (dict(upstream_title=SCORE_RETENTION_TITLE), dict(upstream='workflow_dispatch'),
-                        dict(upstream='schedule'), dict(conclusion='cancelled')):
-            with self.subTest(changes=changes):
-                self.assertEqual(self.run_gate(**dict(options, **changes), jobs=[job]), (0, '', ''))
+    def test_weather_score_recovery_is_bounded_and_uses_existing_events(self):
+        workflow = WORKFLOW.read_text()
+        name = workflow.splitlines()[0].removeprefix('name: ')
+        triggers = re.search(r'^    workflows: (.+)$', workflow, re.M).group(1)
+        self.assertNotIn(name, triggers)
+        score = workflow.split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
+        recovery = score.split('- name: Reconcile recent authenticated humidity scores\n', 1)[1]
+        recovery = recovery.split('      - name:', 1)[0]
+        self.assertIn('continue-on-error: true', recovery)
+        self.assertIn('timeout-minutes: 3', recovery)
+        self.assertIn('python -m scripts.keirin_gorical_retain_weather_score --repo "$GITHUB_WORKSPACE" --reconcile-recent',
+                      recovery)
+        rule = recovery.split('        if: >-\n', 1)[1].split('        continue-on-error:', 1)[0]
+        rule = ' '.join(rule.split()).removeprefix('${{ ').removesuffix(' }}')
+        rule = (rule.replace('!cancelled()', 'not cancelled').replace('&&', ' and ').replace('||', ' or ')
+                .replace('score-runtime', 'runtime'))
+        for event, plan, cancelled, outcome, expected in (
+                ('schedule', '', False, 'success', True),
+                ('workflow_run', 'plan', False, 'success', True),
+                ('repository_dispatch', 'plan', False, 'success', True),
+                ('workflow_run', '', False, 'success', False),
+                ('workflow_dispatch', 'plan', False, 'success', False),
+                ('schedule', '', True, 'success', False),
+                ('schedule', '', False, 'failure', False)):
+            with self.subTest(event=event, plan=plan, cancelled=cancelled, outcome=outcome):
+                steps = SimpleNamespace(runtime=SimpleNamespace(outcome=outcome),
+                                        score=SimpleNamespace(outputs=SimpleNamespace(weather_result_plan=plan)))
+                context = dict(github=SimpleNamespace(event_name=event), steps=steps, cancelled=cancelled)
+                self.assertEqual(eval(rule, {'__builtins__': {}}, context), expected)
 
     def test_weather_signal_authenticates_the_exact_first_attempt_attestation(self):
         attestation = _unit(name='weather-attest', run_attempt=1)

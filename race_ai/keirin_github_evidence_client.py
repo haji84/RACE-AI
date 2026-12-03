@@ -21,6 +21,10 @@ WEATHER_WORKFLOW_RUNS = re.compile(
     r'created=20[0-9]{2}-[0-9]{2}-[0-9]{2}T15%3A00%3A00Z\.\.20[0-9]{2}-[0-9]{2}-[0-9]{2}T14%3A59%3A59Z',
 )
 WEATHER_SCORE_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-weather-auto-scores-[0-9a-f]{64}')
+WEATHER_SCORE_RUNS = re.compile(
+    r'/actions/workflows/keirin-gorical-score\.yml/runs\?per_page=100&branch=main&status=completed'
+    r'&created=20[0-9]{2}-[0-9]{2}-[0-9]{2}&page=[12]',
+)
 CHECKPOINT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-checkpoint-metrics-[0-9a-f]{64}')
 LAP_SEGMENT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-lap-segment-result-[0-9a-f]{64}')
 
@@ -130,7 +134,8 @@ class GitHubEvidenceClient:
 
     def _read(self, path, *, archive=False):
         need(type(path) is str and (path == PACE_WORKFLOW_RUNS or WEATHER_WORKFLOW_RUNS.fullmatch(path) or
-            WEATHER_SCORE_ARTIFACTS.fullmatch(path) or CHECKPOINT_ARTIFACTS.fullmatch(path) or
+            WEATHER_SCORE_ARTIFACTS.fullmatch(path) or WEATHER_SCORE_RUNS.fullmatch(path) or
+            CHECKPOINT_ARTIFACTS.fullmatch(path) or
             LAP_SEGMENT_ARTIFACTS.fullmatch(path) or re.fullmatch(
             r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
             r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
