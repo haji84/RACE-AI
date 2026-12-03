@@ -326,7 +326,8 @@ def _checked_finish(raw, claim):
     return value
 
 
-def _check_run_namespace(repo, head, day, now, claim_path):
+def _check_run_namespace(repo, head, day, now, claim_path, *, expected_job=None):
+    need(expected_job is None or expected_job in SOURCE_JOBS, 'RUN_LEASE_JOB_INVALID')
     path = ROOT+'/leases/'+day
     entry = _entry(repo, head, path)
     if entry is None:
@@ -354,7 +355,7 @@ def _check_run_namespace(repo, head, day, now, claim_path):
         if finish_name in entries:
             finished = _checked_finish(archive.read_blob_bytes(repo, head, path+'/'+finish_name, max_bytes=8192), claim)
             need(finished['state'] != 'PROVIDER_STOPPED', 'PREVIOUS_RUN_PROVIDER_STOPPED')
-        elif claim['job'] == os.environ['GITHUB_JOB']:
+        elif claim['job'] == (expected_job or os.environ['GITHUB_JOB']):
             need(now >= _when(claim['expires_at']), 'ANOTHER_SOURCE_LEASE_ACTIVE')
 
 

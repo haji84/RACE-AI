@@ -1,5 +1,6 @@
 from datetime import datetime
 from types import SimpleNamespace
+import os
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -62,6 +63,19 @@ class RecoveryTests(TestCase):
         self.row['comparison']['sources'][0]['checked_at'] = '2026-12-03T03:03:59+00:00'
         self.assertEqual(self.slots(), ())
         self.verify.assert_not_called()
+
+    def test_read_only_watchdog_detects_an_unclosed_observer_claim(self):
+        continuation = recovery.continuation
+        path, _ = continuation._paths(DAY, '43', 'observe-results')
+        claimed = '42.observe-results.claim.json'
+        claim = {'job': 'observe-results', 'expires_at': '2026-12-03T03:25:00+00:00'}
+        with (patch.dict(os.environ, GITHUB_JOB='trusted-fallback'),
+              patch.object(continuation, '_entry', return_value=('040000 tree',)),
+              patch.object(continuation.archive, '_cmd', side_effect=[(0, '84'), (0, f"100644 blob {CODE}\t{claimed}\0")]),
+              patch.object(continuation.archive, 'read_blob_bytes', return_value=b'fixture'),
+              patch.object(continuation, '_checked_claim', return_value=claim)):
+            with self.assertRaisesRegex(ValueError, 'ANOTHER_SOURCE_LEASE_ACTIVE'):
+                continuation._check_run_namespace('.', PIN, DAY, NOW, path, expected_job='observe-results')
 
     def test_native_log_confirms_one_exact_publication_within_its_step(self):
         before, after = datetime.fromisoformat('2026-12-03T03:07:09+00:00'), datetime.fromisoformat(

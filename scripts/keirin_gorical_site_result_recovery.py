@@ -225,7 +225,8 @@ def _state_slots(repo, day, before, after, published_at):
     continuation.legacy._fixed_marker(repo, pin, sole=True)
     continuation._reconciliation_proof(repo, pin, datetime.now(timezone.utc))
     claim = continuation._paths(day, os.environ['GITHUB_RUN_ID'], 'observe-results')[0]
-    continuation._check_run_namespace(repo, pin, day, datetime.now(timezone.utc), claim)
+    continuation._check_run_namespace(repo, pin, day, datetime.now(timezone.utc), claim,
+                                      expected_job='observe-results')
     p1 = {row['slot_sha256']: row for row, _, _ in verify_day_records(repo, pin, day, slots=wanted)}
     client, producer_packets = GitHubEvidenceClient(token=os.environ.get('GH_TOKEN', '')), {}
     return plan_slots(day, rows, previous, rosters, store, published_at=published_at,
