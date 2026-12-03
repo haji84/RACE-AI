@@ -1,0 +1,159 @@
+from datetime import datetime
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from scripts import keirin_gorical_overnight_result_recovery as recovery
+
+
+NOW = datetime.fromisoformat('2026-12-04T00:25:00+09:00')
+DAY = '2026-12-03'
+TODAY = '2026-12-04'
+RACE = '202612038603'
+CUTOFF = '2026-12-03T20:25:00+09:00'
+SLOT = recovery.site._slot(DAY, RACE)
+PIN = 'a' * 40
+CODE = 'b' * 40
+SCHEDULE = {'schedule': '1-56/5 * * * *'}
+GITHUB_REPO = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
+
+
+class OvernightRecoveryTests(TestCase):
+    def test_exact_jst_window_and_previous_day_at_month_boundary(self):
+        for text, expected in (
+            ('2026-12-31T14:59:59Z', None),
+            ('2026-12-31T15:00:00Z', '2027-01-01'),
+            ('2026-12-31T22:59:59Z', '2027-01-01'),
+            ('2026-12-31T23:00:00Z', None),
+        ):
+            with self.subTest(text=text):
+                start = recovery._night_start(datetime.fromisoformat(text))
+                self.assertEqual(start.date().isoformat() if start else None, expected)
+        gh = Mock()
+        result = recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42',
+                                       clock=lambda: datetime.fromisoformat('2026-12-04T08:00:00+09:00'),
+                                       dispatch=True)
+        self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_OUTSIDE_WINDOW'})
+        gh.assert_not_called()
+
+    def test_scheduled_and_authenticated_capture_only(self):
+        self.assertIs(recovery._trigger(Mock(), SCHEDULE, 'schedule', CODE, NOW), NOW)
+        with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'):
+            recovery._trigger(Mock(), {'schedule': '* * * * *'}, 'schedule', CODE, NOW)
+        with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'):
+            recovery._trigger(Mock(), {}, 'pull_request', CODE, NOW)
+        run = dict(id=100, workflow_id=99, path=recovery.github.WORKFLOW_PATH,
+                   run_attempt=1, head_sha=CODE, head_branch='main', event='workflow_dispatch',
+                   status='completed', conclusion='success', repository=GITHUB_REPO, head_repository=GITHUB_REPO,
+                   created_at='2026-12-03T15:04:00Z', updated_at='2026-12-03T15:20:00Z')
+        payload = dict(action='completed', workflow_run=run)
+        started = datetime.fromisoformat('2026-12-04T00:05:00+09:00')
+        captured = datetime.fromisoformat('2026-12-04T00:17:00+09:00')
+        with (patch.object(recovery.github, 'active_workflow', return_value=99),
+              patch.object(recovery.github, 'metadata', return_value=run) as metadata,
+              patch.object(recovery.github, 'capture_times', return_value=(started, captured, None)) as capture):
+            self.assertEqual(recovery._trigger(Mock(), payload, 'workflow_run', CODE, NOW), captured)
+            self.assertTrue(metadata.call_args.args[1].endswith('/actions/runs/100/attempts/1'))
+            capture.return_value = None
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'):
+                recovery._trigger(Mock(), payload, 'workflow_run', CODE, NOW)
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'):
+                recovery._trigger(Mock(), dict(payload, workflow_run=dict(run, run_attempt=2)),
+                                  'workflow_run', CODE, NOW)
+
+    def test_witness_requires_authenticated_gorical_origin_and_missing_official_order(self):
+        meta = {'race_id': RACE, 'cutoff_at': CUTOFF, 'observed_at': '2026-12-03T18:00:00+09:00'}
+        p1 = {'slot_sha256': SLOT, 'cutoff_at': CUTOFF, 'archive_commit': PIN}
+        index = dict(originals={RACE: meta}, results={})
+        store = SimpleNamespace(day=DAY, index=index)
+        with (patch.object(recovery.site.records, 'RecordStore', return_value=store),
+              patch.object(recovery.site, 'frozen_slots', return_value={SLOT}),
+              patch.object(recovery.site, 'verify_day_records', return_value=iter(())) as proofs,
+              patch.object(recovery.site, '_official_check', return_value=True) as official):
+            self.assertFalse(recovery._witness('.', PIN, DAY, NOW))
+            official.assert_not_called()
+            proofs.return_value = iter(((p1, b'cipher', {}),))
+            self.assertTrue(recovery._witness('.', PIN, DAY, NOW))
+            self.assertEqual(official.call_args.args[:5], ('.', PIN, store, RACE, meta))
+            proofs.reset_mock()
+            index['results'][RACE] = [{'monetary_complete': False}]
+            self.assertFalse(recovery._witness('.', PIN, DAY, NOW))
+            proofs.assert_not_called()
+
+    def test_only_fresh_stable_night_dispatches_unscoped_observer(self):
+        with (patch.object(recovery, '_already_dispatched', return_value=False) as prior,
+              patch.object(recovery.site.records, 'fetch_partial_head', return_value=PIN) as pin,
+              patch.object(recovery, '_witness', return_value=True) as witness,
+              patch.object(recovery, '_lease_preflight') as lease,
+              patch.object(recovery.site, '_dispatch_guard') as guard,
+              patch.object(recovery.github, 'main_head', return_value=CODE),
+              patch.object(recovery, '_dispatch', return_value=100) as dispatch):
+            gh = Mock()
+            loaded = recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW)
+            self.assertEqual(loaded, {'state': 'OVERNIGHT_RESULT_RECOVERY_READY', 'day_jst': DAY})
+            dispatch.assert_not_called()
+            witness.assert_called_with('.', PIN, DAY, NOW)
+            lease.assert_called_with('.', PIN, TODAY, NOW, '42')
+            guard.assert_called_with(gh, CODE, TODAY, NOW, NOW)
+            pin.side_effect = [PIN, CODE]
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED'):
+                recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW, dispatch=True)
+            dispatch.assert_not_called()
+            pin.side_effect = None
+            prior.side_effect = [False, True]
+            self.assertEqual(recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42',
+                                                   clock=lambda: NOW, dispatch=True)['state'],
+                             'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED')
+            dispatch.assert_not_called()
+            prior.side_effect = None
+            finished = iter((NOW, datetime.fromisoformat('2026-12-04T08:00:00+09:00')))
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_WINDOW_CHANGED'):
+                recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42',
+                                      clock=lambda: next(finished), dispatch=True)
+            dispatch.assert_not_called()
+            stale = iter((NOW, NOW, datetime.fromisoformat('2026-12-04T00:55:01+09:00')))
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_WINDOW_CHANGED'):
+                recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42',
+                                      clock=lambda: next(stale), dispatch=True)
+            dispatch.assert_not_called()
+            result = recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW,
+                                           dispatch=True)
+            self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_DISPATCHED', 'day_jst': DAY,
+                                      'observer_run_id': 100})
+            dispatch.assert_called_once_with(gh)
+
+    def test_existing_protected_observer_receives_mode_only(self):
+        gh = Mock(return_value=b'{"workflow_run_id":100}')
+        self.assertEqual(recovery._dispatch(gh), 100)
+        args, = gh.call_args.args
+        self.assertEqual(args.count('POST'), 1)
+        self.assertIn('ref=main', args)
+        self.assertEqual([arg for arg in args if arg.startswith('inputs[')], ['inputs[mode]=observe'])
+        self.assertTrue(args[7].endswith('/actions/workflows/keirin-result-live.yml/dispatches'))
+        gh.return_value = b'{}'
+        with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_DISPATCH_UNCONFIRMED'):
+            recovery._dispatch(gh)
+        self.assertEqual(gh.call_count, 2)
+
+    def test_report_binds_the_authenticated_capture_run(self):
+        payload = {'workflow_run': {'id': 100}}
+        with (patch.object(recovery, '_trigger', return_value=NOW),
+              patch.object(recovery, '_already_dispatched', return_value=True)):
+            result = recovery.run_recovery('.', Mock(), payload, 'workflow_run', CODE, '42', clock=lambda: NOW)
+        self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED', 'day_jst': DAY,
+                                  'capture_run_id': 100})
+
+    def test_previous_day_or_other_modes_do_not_consume_the_night_gate(self):
+        midnight = recovery._night_start(NOW)
+        run = dict(id=100, path='.github/workflows/keirin-result-live.yml', head_branch='main', head_sha=CODE,
+                   repository=GITHUB_REPO, head_repository=GITHUB_REPO, run_attempt=1, event='workflow_dispatch',
+                   created_at='2026-12-03T15:09:00Z', display_title='KEIRIN registered result 2026-12-03')
+        with patch.object(recovery.github, 'metadata', return_value=dict(total_count=1, workflow_runs=[run])) as get:
+            self.assertFalse(recovery._already_dispatched(Mock(), midnight, NOW))
+            self.assertIn('event=workflow_dispatch', get.call_args.args[1])
+            self.assertIn('created=%3E%3D2026-12-03T15%3A00%3A00Z', get.call_args.args[1])
+            run['display_title'] = 'KEIRIN official result observation'
+            self.assertTrue(recovery._already_dispatched(Mock(), midnight, NOW))
+            run['created_at'] = '2026-12-03T14:59:59Z'
+            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_EVIDENCE'):
+                recovery._already_dispatched(Mock(), midnight, NOW)
