@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 from functools import partial
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -90,6 +91,13 @@ def _parser():
     checkpoints.add_argument('--result-set-sha256', help='The fixed result-set SHA-256 for an automatic audit.')
     checkpoints.add_argument('--sealed-metrics', type=Path, help='Write the owner-encrypted exact scores to this file.')
     checkpoints.add_argument('--checkpoint-receipt', type=Path, help='Write the protected automatic audit receipt.')
+    lap_segments = commands.add_parser('prospective-lap-segment-audit',
+                                       help='Score a retained independent lap study against official measurements.')
+    lap_segments.add_argument('--repo', type=Path, required=True)
+    lap_segments.add_argument('--day', required=True)
+    lap_segments.add_argument('--index-commit', required=True)
+    lap_segments.add_argument('--study-ref', required=True, help='Retained study run ID and attempt, RUN:ATTEMPT.')
+    lap_segments.add_argument('--sealed-metrics', type=Path, required=True)
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -190,18 +198,27 @@ def _checkpoint_report(args):
     return report
 
 
+def _seal_metrics_report(args, report, metrics, scope):
+    from race_ai.gorical.score_privacy import seal_score_metrics
+    from research.chatgpt_dt_r1.policy import digest
+
+    evidence = digest(report)
+    sealed = seal_score_metrics(args.repo, args.day, report_ref=evidence, scope=scope,
+                                observed_at=datetime.now(timezone.utc).isoformat(), metrics=metrics)
+    with args.sealed_metrics.open('xb') as output:
+        output.write(sealed)
+    return dict(report, evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
+
+
 def main(argv=None):
     args = _parser().parse_args(argv)
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
         if args.command in ('takeo-video-audit', 'komatsushima-video-audit'):
-            from hashlib import sha256
-
             from race_ai.gorical.score_privacy import (
-                KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE, seal_score_metrics,
+                KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE,
             )
-            from research.chatgpt_dt_r1.policy import digest
 
             if args.command == 'takeo-video-audit':
                 from race_ai.gorical.takeo_video import DAY, audit_approved_takeo_video as audit_video
@@ -215,12 +232,16 @@ def main(argv=None):
                 raise ValueError(f'GORICAL_{venue}_REPLAY_WRONG_DAY')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             report, metrics = audit_video(args.repo, args.index_commit, private)
-            evidence = digest(report)
-            sealed = seal_score_metrics(args.repo, DAY, report_ref=evidence, scope=scope,
-                                        observed_at=datetime.now(timezone.utc).isoformat(), metrics=metrics)
-            with args.sealed_metrics.open('xb') as output:
-                output.write(sealed)
-            report.update(evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
+            report = _seal_metrics_report(args, report, metrics, scope)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'prospective-lap-segment-audit':
+            from race_ai.gorical.lap_segment_audit import run_lap_segment_audit
+            from race_ai.gorical.score_privacy import LAP_SEGMENT_METRICS_SCOPE
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = run_lap_segment_audit(args.repo, args.day, args.index_commit, args.study_ref, private)
+            report = _seal_metrics_report(args, report, metrics, LAP_SEGMENT_METRICS_SCOPE)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'prospective-checkpoint-audit':
