@@ -3,6 +3,7 @@
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -129,6 +130,32 @@ class WeatherArchiveTests(TestCase):
 
 
 class WeatherArchiveSourceTests(TestCase):
+    def test_new_automatic_packets_require_the_run_clock_and_old_sealed_packets_restore(self):
+        identity = dict(id=1416489937, full_name='haji84/RACE-AI')
+        run = dict(id=654321, head_branch='main', head_sha=SOURCE_CODE, repository=identity,
+                   head_repository=identity, path=weather.weather.P1_WORKFLOW, status='completed',
+                   event='schedule', run_attempt=1, created_at='2026-12-03T22:52:49Z')
+        trigger = weather.weather._p1_binding(run, SOURCE_CODE, 'in_progress')
+        base = '/actions/runs/654321'
+        attempt_path = base + '/attempts/1'
+        legacy = {attempt_path: run}
+        server = {base: run, attempt_path: dict(run, created_at='2026-12-03T22:52:50Z')}
+        packet = dict(run=dict(id=int(RUN_ID), run_attempt=1, status='completed', conclusion='success'),
+                      job=dict(run_id=int(RUN_ID), run_attempt=1))
+        packets = dict(producer=packet, readback=packet)
+        with (patch.object(weather, '_source', return_value=('202612047401', trigger)),
+              patch.object(weather.weather, '_attest_packets') as attest):
+            client = SimpleNamespace(json=server.__getitem__)
+            self.assertEqual(weather.parent_evidence(client, packets), server)
+            weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, packets, server)
+            with self.assertRaisesRegex(ValueError, 'WEATHER_ARCHIVE_PARENT_EVIDENCE'):
+                weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, packets, legacy)
+            weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, packets, legacy, allow_legacy=True)
+            with self.assertRaisesRegex(ValueError, 'P1_SERVER_MISMATCH'):
+                weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, packets,
+                                              {attempt_path: server[attempt_path]}, allow_legacy=True)
+            self.assertEqual(attest.call_count, 2)
+
     def test_accepts_only_exact_completed_first_weather_source(self):
         identity = dict(id=1416489937, full_name='haji84/RACE-AI')
         source = dict(id=int(RUN_ID), head_branch='main', head_sha=SOURCE_CODE, repository=identity,

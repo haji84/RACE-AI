@@ -253,11 +253,20 @@ def _nearby_race(originals, selected_at, *, rule=None):
     return min(nearby)[1] if nearby else None
 
 
-def _p1_binding(run, head, action):
+def _p1_identity(run, head):
     _require(type(run) is dict and type(run.get('id')) is int and 0 < run['id'] < 10**17
-             and type(run.get('run_attempt')) is int and run['run_attempt'] == 1
              and run.get('head_sha') == head and run.get('head_branch') == 'main'
              and run.get('path') == P1_WORKFLOW, 'GORICAL_WEATHER_P1_EVENT')
+    for key in ('repository', 'head_repository'):
+        repo = run.get(key)
+        _require(type(repo) is dict and repo.get('id') == POLICY.repository_id and
+                 repo.get('full_name') == POLICY.repository_full_name, 'GORICAL_WEATHER_P1_REPOSITORY')
+    return {'run_id': run['id'], 'head_sha': head, 'event': run.get('event')}
+
+
+def _p1_binding(run, head, action):
+    binding = _p1_identity(run, head)
+    _require(type(run.get('run_attempt')) is int and run['run_attempt'] == 1, 'GORICAL_WEATHER_P1_EVENT')
     if action == 'in_progress':
         _require(run.get('event') == 'schedule' and run.get('status') in ('in_progress', 'completed'),
                  'GORICAL_WEATHER_P1_EVENT')
@@ -265,12 +274,7 @@ def _p1_binding(run, head, action):
         _require(action == 'completed' and run.get('event') == 'workflow_run'
                  and run.get('status') == 'completed' and run.get('conclusion') == 'success',
                  'GORICAL_WEATHER_P1_EVENT')
-    for key in ('repository', 'head_repository'):
-        repo = run.get(key)
-        _require(type(repo) is dict and repo.get('id') == POLICY.repository_id and
-                 repo.get('full_name') == POLICY.repository_full_name, 'GORICAL_WEATHER_P1_REPOSITORY')
-    return {'run_id': run['id'], 'head_sha': head, 'event': run['event'], 'action': action,
-            'created_at': clock(run.get('created_at')).isoformat()}
+    return dict(binding, action=action, created_at=clock(run.get('created_at')).isoformat())
 
 
 def _p1_trigger(path, head):
@@ -284,15 +288,24 @@ def _p1_trigger(path, head):
     return _p1_binding(run, head, action)
 
 
-def _verify_trigger(trigger, *, allow_source_not_ready=False, client=None):
+def _verify_trigger(trigger, *, allow_source_not_ready=False, client=None, legacy_attempt_clock=False):
     client = GitHubEvidenceClient() if client is None else client
-    run_path = f"/actions/runs/{trigger['run_id']}/attempts/1"
-    parent = client.json(run_path)
-    _require(_p1_binding(parent, trigger['head_sha'], trigger['action']) == trigger,
-             'GORICAL_WEATHER_P1_SERVER_MISMATCH')
+    run_path = f"/actions/runs/{trigger['run_id']}"
+    attempt_path = run_path + '/attempts/1'
+    parent = client.json(attempt_path)
+    attempt = _p1_binding(parent, trigger['head_sha'], trigger['action'])
+    if legacy_attempt_clock:
+        _require(attempt == trigger, 'GORICAL_WEATHER_P1_SERVER_MISMATCH')
+    else:
+        # The webhook uses the run creation time. GitHub can create attempt 1 a second later.
+        run = client.json(run_path)
+        identity = _p1_identity(run, trigger['head_sha'])
+        created_at = clock(run.get('created_at')).isoformat()
+        _require(dict(identity, action=trigger['action'], created_at=created_at) == trigger
+                 and dict(attempt, created_at=created_at) == trigger, 'GORICAL_WEATHER_P1_SERVER_MISMATCH')
     if trigger['action'] != 'completed':
         return True
-    inventory = client.json(run_path + '/jobs?per_page=100')
+    inventory = client.json(attempt_path + '/jobs?per_page=100')
     jobs, total = inventory.get('jobs'), inventory.get('total_count')
     _require(type(jobs) is list and type(total) is int and 0 < len(jobs) == total <= 100
              and all(type(job) is dict for job in jobs), 'GORICAL_WEATHER_P1_JOB_INVENTORY')
