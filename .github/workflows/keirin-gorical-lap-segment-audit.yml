@@ -1,0 +1,77 @@
+name: GORICAL prospective lap segment audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'JST race date (YYYY-MM-DD)'
+        type: string
+        required: true
+      index_commit:
+        description: 'Full Git SHA of the retained study and official results snapshot'
+        type: string
+        required: true
+      study_ref:
+        description: 'Archived study RUN:ATTEMPT'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-lap-segment-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+
+jobs:
+  audit:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive index and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Compare the verified lap study with the fixed official snapshot
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          STUDY_REF: ${{ inputs.study_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ &&
+             "$STUDY_REF" =~ ^[1-9][0-9]{0,16}:[1-9][0-9]{0,8}$ ]]
+          python -m scripts.keirin_gorical prospective-lap-segment-audit \
+            --repo . --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --study-ref "$STUDY_REF" \
+            --sealed-metrics "$RUNNER_TEMP/gorical-lap-segment.metrics.sealed.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-lap-segment-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-lap-segment.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21

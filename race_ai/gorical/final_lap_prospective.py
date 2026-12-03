@@ -18,7 +18,8 @@ from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_s
 from research.chatgpt_dt_r1.venues import VenueStore
 
 from .freeze import (ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card,
-                     checked_baseline_final_lap_times, checked_baseline_half_lap_times)
+                     checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
+                     checked_baseline_half_lap_times)
 from .model import SimulationConfig, predict
 from .official import T15, _source_bundle
 from .pace_trial import _without_telemetry, check_early_half_lap_times, check_final_lap_times
@@ -345,13 +346,85 @@ def restore_server_packets(retained):
     return packets
 
 
+def _study_path(day, run_id, attempt):
+    checked_day(day)
+    _require(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,16}', run_id)
+             and type(attempt) is int and 1 <= attempt < 10**9, 'RUN_IDENTITY')
+    return f'{PREFIX}/research/final-lap/{day}/{run_id}-{attempt}.github-origin.json'
+
+
+def _read_verified_case(private, certified, original, origin, *, include_early, sealed_at):
+    metadata = {key: original[key] for key in ('race_id', 'input_at', 'forecast_sha256', 'archive_commit',
+                                               'code_commit', 'source_record_sha256')}
+    timing_fields = {'final_lap_times', 'early_half_lap_times'} if include_early else {'final_lap_times'}
+    _require(private.keys() == certified.keys() | metadata.keys() | timing_fields
+             and all(private[key] == value for key, value in dict(certified, **metadata).items())
+             and original['cutoff_at'] == certified['cutoff_at']
+             and origin['evidence_sha256'] == certified['origin_evidence_sha256']
+             and clock(original['input_at']) <= clock(origin['latest_server_evidence_at']) <= sealed_at,
+             'ARCHIVED_CASE_BINDING')
+
+    late = checked_baseline_half_lap_times(original)
+    final, early = private['final_lap_times'], private.get('early_half_lap_times')
+    check_final_lap_times(final, late)
+    recorded_full = checked_baseline_final_lap_times(original)
+    _require(recorded_full is None or digest(recorded_full) == digest(final), 'ORIGINAL_FULL_LAP_CHANGED')
+    if include_early:
+        check_early_half_lap_times(early, final, late)
+        recorded_early = checked_baseline_early_half_lap_times(original)
+        _require(recorded_early is None or digest(recorded_early) == digest(early), 'ORIGINAL_EARLY_HALF_LAP_CHANGED')
+    return dict(payload=original, origin=origin, late=late, final=final, early=early)
+
+
+def read_verified_lap_study(repo, day, index_commit, run_id, attempt, private_pem):
+    """Read private clocks bound to the retained native certificate and exact P1 set."""
+    try:
+        _require(private_pem, 'OWNER_KEY_REQUIRED')
+        path = _study_path(day, run_id, attempt)
+        records._check_archive_commit(repo, index_commit)
+        raw = archive.read_blob_bytes(repo, index_commit, path, max_bytes=MAX_REPORT_BYTES)
+        _require(raw is not None, 'ARCHIVED_STUDY_MISSING')
+        retained = _json_report(raw)
+        packets = restore_server_packets(retained)
+        proof = retained['attestation']
+        selection, run = proof['selection'], proof['run']
+        _require(selection['day_jst'] == day and run['run_id'] == run_id and run['attempt'] == attempt,
+                 'ARCHIVED_STUDY_IDENTITY')
+        pin = selection['origin_sha']
+        status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, index_commit,
+                                 okay=True)
+        _require(status == 0, 'ARCHIVED_ORIGIN_ANCESTRY')
+        originals = sorted(verify_day_records(repo, pin, day, slots=selection['slots']),
+                           key=lambda record: record[0]['slot_sha256'])
+        _require([row['slot_sha256'] for row, _, _ in originals] == selection['slots'],
+                 'INDEPENDENT_ORIGINALS_MISSING')
+
+        producer = _bundle(packets['producer'], role='producer', policy=attempt_policy(attempt))
+        manifest = producer['report']
+        private = codec.decrypt_evidence(producer['members'][SEALED], private_pem)
+        saved, nonce = private['cases'], private['private_nonce']
+        _require(type(saved) is list and len(saved) == len(originals)
+                 and re.fullmatch(r'[0-9a-f]{32}', nonce)
+                 and private == _payload(selection, run, manifest['sealed_at'], saved, nonce),
+                 'ARCHIVED_PRIVATE_HEADER')
+        sealed_at = clock(manifest['sealed_at'])
+        include_early = 'early_half_lap_cases' in proof
+        cases = []
+        for actual, certified, (row, ciphertext, origin) in zip(saved, proof['cases'], originals, strict=True):
+            _, original = _verified_payload(row, ciphertext, origin, day, private_pem)
+            cases.append(_read_verified_case(actual, certified, original, origin, include_early=include_early,
+                                             sealed_at=sealed_at))
+        return proof, cases
+    except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        raise FinalLapStudyError('GORICAL_FINAL_LAP_ARCHIVED_STUDY_UNVERIFIED') from None
+
+
 def append_verified_study(repo, retained):
     """Create an immutable research record without touching P1 originals or scores."""
     restore_server_packets(retained)
     proof = retained['attestation']
     selection, run = proof['selection'], proof['run']
-    path = (f"{PREFIX}/research/final-lap/{selection['day_jst']}/"
-            f"{run['run_id']}-{run['attempt']}.github-origin.json")
+    path = _study_path(selection['day_jst'], run['run_id'], run['attempt'])
     content = json_bytes(retained)
     for _ in range(3):
         head = records.fetch_partial_head(repo, with_ancestry=True)

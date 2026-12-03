@@ -155,3 +155,57 @@ class ProspectiveFinalLapTests(TestCase):
             legacy['readback']['job']['completed_at'] = '2026-11-18T01:15:00Z'
             self.assertEqual(study.verify_completed_run(legacy, legacy_selection, legacy_run)
                              ['seconds_before_earliest_t15'], 0)
+
+    def _read_study_fixture(self, include_early, *, mutate=lambda _: None, lineage=0, runner_alias=False):
+        from copy import deepcopy
+
+        packets, selection, run = self.packets(early_half_lap_cases=1 if include_early else None)
+        with patch.object(study.codec, '_checked_cipher', return_value={'observed_at': SEALED_AT, 'day_jst': DAY}):
+            proof = study.verify_completed_run(packets, selection, run)
+            if runner_alias:
+                packets['readback']['job']['runner_id'] = packets['producer']['job']['runner_id']
+            retained = study.retain_server_packets(packets, proof)
+            original = deepcopy(self.original)
+            original.update(archive_commit='b' * 40, code_commit='c' * 40)
+            source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
+            times = study.reproduce_lap_times(original, source, include_early=include_early)
+            private_case = dict(proof['cases'][0], **times, **{name: original[name] for name in
+                ('race_id', 'input_at', 'forecast_sha256', 'archive_commit', 'code_commit', 'source_record_sha256')})
+            private = study._payload(selection, run, SEALED_AT, [private_case], 'b' * 32)
+            mutate(private)
+            origin = dict(evidence_sha256='f' * 64, latest_server_evidence_at='2026-11-18T00:58:59+00:00')
+            row = dict(slot_sha256=selection['slots'][0], cutoff_at=CUTOFF)
+            with (patch.object(study.records, '_check_archive_commit'),
+                  patch.object(study.archive, '_cmd', return_value=(lineage, '')),
+                  patch.object(study.archive, 'read_blob_bytes', return_value=study.json_bytes(retained)) as read,
+                  patch.object(study, 'verify_day_records', return_value=[(row, b'original', origin)]),
+                  patch.object(study, '_verified_payload', return_value=(row, original)) as original_reader,
+                  patch.object(study.codec, 'decrypt_evidence', return_value=private)):
+                received = study.read_verified_lap_study('.', DAY, 'd' * 40, str(RUN_ID), 1, b'fixture')
+            read.assert_called_once_with('.', 'd' * 40,
+                f'{study.PREFIX}/research/final-lap/{DAY}/{RUN_ID}-1.github-origin.json',
+                max_bytes=study.MAX_REPORT_BYTES)
+            original_reader.assert_called_once_with(row, b'original', origin, DAY, b'fixture')
+        return received, proof, original, origin, times
+
+    def test_read_durable_early_and_legacy_studies_binds_original(self):
+        for include_early in (True, False):
+            with self.subTest(include_early=include_early):
+                (attestation, cases), proof, payload, origin, times = self._read_study_fixture(include_early)
+                self.assertEqual(attestation, proof)
+                self.assertEqual(cases, [dict(payload=payload, origin=origin,
+                    late=payload['baseline_half_lap_times'], final=times['final_lap_times'],
+                    early=times.get('early_half_lap_times'))])
+
+    def test_read_study_holds_forged_private_case_or_server_evidence(self):
+        def tamper_source(private):
+            private['cases'][0]['source_record_sha256'] = '0' * 64
+
+        def tamper_clock(private):
+            private['cases'][0]['early_half_lap_times']['1']['mean_seconds'] += 1
+
+        for options in (dict(mutate=tamper_source), dict(mutate=tamper_clock),
+                        dict(lineage=1), dict(runner_alias=True)):
+            with (self.subTest(options=sorted(options)),
+                  self.assertRaisesRegex(ValueError, '^GORICAL_FINAL_LAP_ARCHIVED_STUDY_UNVERIFIED$')):
+                self._read_study_fixture(True, **options)
