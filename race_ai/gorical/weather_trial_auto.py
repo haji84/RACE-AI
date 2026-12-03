@@ -23,6 +23,7 @@ from .weather_trial import STUDY, _attest_trial, _save_score
 from .weather_trial_archive import read_day_trials
 from .weather_trial_inventory import find_candidate_runs
 from .weather_trial_receipts import find_retained_score
+from .weather_trial_score_archive import read_score
 from .weather_trial_scoring import score_trial
 
 
@@ -111,6 +112,10 @@ def _evaluate_pairs(repo, index, key, at, candidates, coverage):
     return evaluated
 
 
+def _retained_score(repo, client, expected, head, trial_pin, key):
+    return read_score(repo, trial_pin, head, expected, key) or find_retained_score(repo, client, expected, head)
+
+
 def score_plan(repo, plan, head, key, output, *, now, trial_index=None):
     _require(type(plan) is dict and plan.get('schema') == PLAN and len(plan['days']) in (1, 2), 'PLAN')
     at = clock(plan['as_of'])
@@ -153,15 +158,15 @@ def score_plan(repo, plan, head, key, output, *, now, trial_index=None):
         return report
     pairs = expected
     try:
-        retained = find_retained_score(repo, client, pairs, head)
+        retained = _retained_score(repo, client, pairs, head, trial_pin, key)
         if retained is None:
             evaluated = _evaluate_pairs(repo, index, key, at, candidates, coverage)
             pairs = [pair for _, _, pair, _ in evaluated]
             if not pairs:
                 return report
             if pairs != expected:
-                retained = find_retained_score(repo, client, pairs, head)
-    except _UNREADABLE_ORIGIN:
+                retained = _retained_score(repo, client, pairs, head, trial_pin, key)
+    except _UNREADABLE_ORIGIN + (ValueError,):
         coverage['retained_score_lookup_held'] += 1
         return report | dict(state='HELD_WEATHER_SCORE_SCOPE_UNAVAILABLE', scope_sha256=digest(pairs))
 

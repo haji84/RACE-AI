@@ -102,6 +102,8 @@ class WeatherTrialReceiptTests(TestCase):
     def read_json(self, path):
         if path == LIST_PATH:
             return dict(artifacts=[self.artifact], total_count=1)
+        if path == RUN_PATH + '/artifacts?per_page=100':
+            return dict(artifacts=[self.artifact], total_count=1)
         if path in (RUN_PATH, RUN_PATH + '/attempts/1'):
             return self.run if path == RUN_PATH else dict(self.run, run_attempt=1)
         if path.endswith('/jobs?per_page=100&filter=all'):
@@ -142,6 +144,7 @@ class WeatherTrialReceiptTests(TestCase):
         self.report['races'][0]['evaluation']['result_revision_sha256'] = '0' * 64
         self.zip()
         self.assertIsNone(self.find())
+
         self.report = previous
         self.zip(extra='secret.txt')
         self.assertIsNone(self.find())
@@ -154,6 +157,17 @@ class WeatherTrialReceiptTests(TestCase):
         self.report['races'][0]['evaluation']['encrypted_score_sha256'] = sha256(self.cipher).hexdigest()
         self.zip()
         self.assertIsNone(self.find())
+
+    def test_archive_source_discovers_pairs_and_pins_the_exact_uploaded_attempt(self):
+        self.zip()
+        with patch.object(receipts, '_cmd', return_value=(0, '')):
+            source = receipts.completed_score_packet('.', self.client, str(RUN), 1, HEAD, NEWER)
+            self.assertEqual(source['pairs'], [PAIR])
+            self.assertEqual(source['zip'], self.client._read.return_value)
+            self.assertEqual(source['result_archive_commit'], PIN)
+            self.assertEqual(source['receipt']['artifact_id'], ID)
+            with self.assertRaisesRegex(ValueError, 'RECEIPT_INVALID'):
+                receipts.completed_score_packet('.', self.client, str(RUN), 2, HEAD, NEWER)
 
     def test_expired_wrong_producer_and_unavailable_listing(self):
         self.zip()
@@ -177,6 +191,9 @@ class WeatherTrialReceiptTests(TestCase):
         self.run['run_attempt'] = 2
         self.jobs.append(dict(self.jobs[1], id=3, run_attempt=2))
         self.assertIsNotNone(self.find())
+        with patch.object(receipts, '_cmd', return_value=(0, '')):
+            self.assertEqual(receipts.completed_score_packet('.', self.client, str(RUN), None, HEAD, NEWER)
+                             ['run_attempt'], 1)
         self.jobs[1]['steps'][1]['conclusion'] = 'skipped'
         self.assertIsNone(self.find())
 

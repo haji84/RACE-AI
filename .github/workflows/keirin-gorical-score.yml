@@ -1,10 +1,17 @@
 name: GORICAL protected official results
+run-name: >-
+  ${{ ((github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-score.yml') ||
+  (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '')) && 'GORICAL humidity score retention' || '' }}
 
 on:
   schedule:
     - cron: '19 15 * * *'
   workflow_dispatch:
     inputs:
+      weather_score_retain_run:
+        description: 'One completed GORICAL humidity score run ID to retain, without other inputs'
+        required: false
+        type: string
       weather_retain_run:
         description: 'One completed GORICAL weather research run ID to retain, without day or comparison inputs'
         required: false
@@ -24,7 +31,7 @@ on:
   repository_dispatch:
     types: [keirin-official-sp-settled, keirin-official-sp-result-ready]
   workflow_run:
-    workflows: ['KEIRIN result updates', 'KEIRIN nationwide automated A and B research', 'GORICAL protected pace calibration', 'GORICAL research evidence']
+    workflows: ['KEIRIN result updates', 'KEIRIN nationwide automated A and B research', 'GORICAL protected pace calibration', 'GORICAL research evidence', 'GORICAL protected official results']
     branches: [main]
     types: [completed]
 
@@ -50,6 +57,17 @@ jobs:
            github.event.workflow_run.event == 'workflow_dispatch')) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
+         (github.event.workflow_run.path == '.github/workflows/keirin-gorical-score.yml' &&
+          github.event.workflow_run.workflow_id == 437415448 &&
+          (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
+          ((github.event.workflow_run.event == 'workflow_run' &&
+            github.event.workflow_run.display_title == 'GORICAL protected official results') ||
+           (github.event.workflow_run.event == 'repository_dispatch' &&
+            (github.event.workflow_run.display_title == 'keirin-official-sp-result-ready' ||
+             github.event.workflow_run.display_title == 'keirin-official-sp-settled') &&
+            github.event.workflow_run.actor.id == 41898282 &&
+            github.event.workflow_run.actor.login == 'github-actions[bot]' &&
+            github.event.workflow_run.actor.type == 'Bot'))) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' &&
           (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
           github.event.workflow_run.run_attempt == 1 &&
@@ -72,6 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WEATHER_RETAIN_RUN: ${{ inputs.weather_retain_run }}
+          WEATHER_SCORE_RETAIN_RUN: ${{ inputs.weather_score_retain_run }}
           SCORE_DAY: ${{ inputs.day }}
           COMPARISON_FROM: ${{ inputs.comparison_from }}
           COMPARISON_TO: ${{ inputs.comparison_to }}
@@ -81,8 +100,19 @@ jobs:
           UPSTREAM_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
           UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
           UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          UPSTREAM_DISPLAY_TITLE: ${{ github.event.workflow_run.display_title }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; then
+            if [[ ! "$WEATHER_SCORE_RETAIN_RUN" =~ ^[1-9][0-9]{0,16}$ ]]; then
+              printf '%s\n' 'weather_score_retain_run must be one positive numeric GitHub run ID.' >&2
+              exit 1
+            fi
+            if [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$SCORE_DAY" ] || [ -n "$COMPARISON_FROM" ] || [ -n "$COMPARISON_TO" ]; then
+              printf '%s\n' 'weather_score_retain_run cannot be combined with other inputs.' >&2
+              exit 1
+            fi
+          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$WEATHER_RETAIN_RUN" ]; then
             if [[ ! "$WEATHER_RETAIN_RUN" =~ ^[1-9][0-9]{0,16}$ ]]; then
               printf '%s\n' 'weather_retain_run must be one positive numeric GitHub run ID.' >&2
@@ -149,6 +179,16 @@ jobs:
                 expected_job=official-sp-settle ;;
               .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch|.github/workflows/keirin-gorical-pace.yml:repository_dispatch)
                 expected_job=fit; fallback_job=aggregate ;;
+              .github/workflows/keirin-gorical-score.yml:repository_dispatch|.github/workflows/keirin-gorical-score.yml:workflow_run)
+                case "$UPSTREAM_EVENT:$UPSTREAM_DISPLAY_TITLE" in
+                  'workflow_run:GORICAL protected official results'|repository_dispatch:keirin-official-sp-result-ready|repository_dispatch:keirin-official-sp-settled) ;;
+                  *) exit 0 ;;
+                esac
+                case "$UPSTREAM_CONCLUSION" in
+                  success|failure) ;;
+                  *) exit 0 ;;
+                esac
+                expected_job=weather-result-score ;;
               .github/workflows/keirin-gorical-research.yml:workflow_dispatch|.github/workflows/keirin-gorical-research.yml:workflow_run)
                 [ "$UPSTREAM_RUN_ATTEMPT" = 1 ] || exit 0
                 # A separate research job can fail after weather attestation succeeds.
@@ -174,6 +214,14 @@ jobs:
                 [.steps[] | objects | select(.name == "Fit a bounded pace coefficient on earlier official results")]
                 | length == 1 and (.[0] | .status == "completed" and .conclusion == "success")
               else false end;
+            def completed_step($step):
+              [.steps[] | objects | select(.name == $step)]
+              | length == 1 and (.[0] | .status == "completed" and .conclusion == "success");
+            def score_uploaded:
+              (.run_id | type) == "number" and (.run_attempt | type) == "number"
+              and (.steps | type) == "array"
+              and completed_step("Score the earliest independent weather pair per official result")
+              and completed_step("Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9");
             def writer_started:
               (.status == "in_progress" or .status == "completed") and (.steps | type == "array")
               and (writer_steps | length == 1 and (.[0]
@@ -194,6 +242,7 @@ jobs:
                         and ($name != "weather-attest" or ((.run_id | type) == "number" and .run_attempt == 1))
                         and (if $early then writer_started
                              else .status == "completed" and .conclusion == "success" and ($name != "fit" or fit_succeeded)
+                                  and ($name != "weather-result-score" or score_uploaded)
                              end))))))
             | [.[].jobs[] | select(.name == $job)][0] as $selected
             | if $early or ($job == "observe-results" and ($selected | writer_started)
@@ -218,6 +267,8 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'schedule' && 'gorical-matched-period-review' ||
+        ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-score.yml' ||
+          (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '')) && 'gorical-weather-score-retention') ||
         ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
           (github.event_name == 'workflow_dispatch' && inputs.weather_retain_run != '')) && 'gorical-weather-evidence') ||
         (github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 'gorical-pace-evidence' || 'gorical-official-score') }}
@@ -239,7 +290,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: "${{ (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' || (github.event_name == 'workflow_dispatch' && inputs.weather_retain_run != '')) && '0' || '1' }}"
+          fetch-depth: >-
+            ${{ (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
+                 github.event.workflow_run.path == '.github/workflows/keirin-gorical-score.yml' ||
+                 (github.event_name == 'workflow_dispatch' && (inputs.weather_retain_run != '' || inputs.weather_score_retain_run != ''))) && '0' || '1' }}
           persist-credentials: true
           filter: blob:none
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -247,6 +301,26 @@ jobs:
           python-version: '3.12'
       - id: score-runtime
         run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Retain authenticated humidity scores
+        if: >-
+          (github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-score.yml') ||
+          (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '')
+        env:
+          WEATHER_SCORE_RETAIN_RUN: ${{ inputs.weather_score_retain_run }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+          UPSTREAM_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          UPSTREAM_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python -m scripts.keirin_gorical_retain_weather_score --repo "$GITHUB_WORKSPACE" --backfill-run "$WEATHER_SCORE_RETAIN_RUN"
+          else
+            python -m scripts.keirin_gorical_retain_weather_score --repo "$GITHUB_WORKSPACE" \
+              --upstream-run "$UPSTREAM_RUN_ID" --upstream-attempt "$UPSTREAM_RUN_ATTEMPT" \
+              --upstream-sha "$UPSTREAM_HEAD_SHA"
+          fi
       - name: Retain authenticated weather research evidence
         if: >-
           (github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml') ||
@@ -284,7 +358,8 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.score-runtime.outcome == 'success' &&
           github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml' &&
-          (github.event_name != 'workflow_dispatch' || inputs.weather_retain_run == '') }}
+          github.event.workflow_run.path != '.github/workflows/keirin-gorical-score.yml' &&
+          (github.event_name != 'workflow_dispatch' || (inputs.weather_retain_run == '' && inputs.weather_score_retain_run == '')) }}
         env:
           GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
           GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
@@ -303,7 +378,8 @@ jobs:
         if: >-
           github.event_name == 'repository_dispatch' ||
           (github.event_name == 'workflow_run' && github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml' &&
-           github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml')
+           github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml' &&
+           github.event.workflow_run.path != '.github/workflows/keirin-gorical-score.yml')
         continue-on-error: true
         timeout-minutes: 2
         env:
