@@ -35,6 +35,7 @@ _ROLLING_PACE_MPS = 10.0
 _ROLLING_MAX_MPS = 40 / 3.6
 # The timing starts during the phase that reaches FINAL_BACK or a later one.
 MAX_HALF_LAP_SECONDS = (len(PHASES) - PHASES.index('FINAL_BACK')) * _MAX_MOTION_STEPS * _MAX_MOTION_STEP_SECONDS
+MAX_FINAL_LAP_SECONDS = (len(PHASES) - PHASES.index('FINAL_HOME')) * _MAX_MOTION_STEPS * _MAX_MOTION_STEP_SECONDS
 # The admitted official capture bounds each rider to 40 result rows and the
 # conditioned original to 128 distinct source pages.
 _MAX_PROFILE_RESULTS_PER_RIDER = 40
@@ -780,8 +781,6 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             raise ValueError('GORICAL_HALF_LAP_CROSSING_UNAVAILABLE')
     if final_lap_seconds is not None:
         np.subtract(phase_start + finish_time, home_times, out=final_lap_seconds)
-        if not np.isfinite(final_lap_seconds).all() or not (final_lap_seconds > 0).all():
-            raise ValueError('GORICAL_FINAL_LAP_CROSSING_UNAVAILABLE')
     return orders, phase_actions, phase_motion, line_trials
 
 
@@ -918,10 +917,12 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
 
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
-            rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False):
+            rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
+            allow_missing_final_lap_times=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
+    An incomplete final-home observation can be dropped from the same simulation.
     Non-unit pace scaling is limited to one fixed paired research batch.
     Research role corrections require one known lineup.
     Profile finishes require caller-authenticated official evidence.
@@ -1117,6 +1118,10 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         if batches is None:
             continue
         seconds = np.concatenate(batches)
+        if field == 'final_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
+            if allow_missing_final_lap_times:
+                continue
+            raise ValueError('GORICAL_FINAL_LAP_CROSSING_UNAVAILABLE')
         p10, p90 = np.quantile(seconds, (0.1, 0.9), axis=0)
         result[field] = {
             str(car): dict(mean_seconds=float(mean), p10_seconds=float(low), p90_seconds=float(high))

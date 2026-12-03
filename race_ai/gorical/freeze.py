@@ -17,7 +17,7 @@ from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_cal
 from .model import PROGRAMMED_MOTION_VERSION, RIDER_PACE_VERSION, SimulationConfig, _bounded
 from .official import OfficialInputs, T15, _source_bundle
 from .pace_archive import read_future_registration_with_budget
-from .pace_trial import check_half_lap_times, checked_pace_trial, make_pace_trial_with_budget
+from .pace_trial import check_final_lap_times, check_half_lap_times, checked_pace_trial, make_pace_trial_with_budget
 from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
 
@@ -31,6 +31,7 @@ _SHA40 = re.compile(r'[0-9a-f]{40}')
 _COMPARISON_RESERVE = timedelta(seconds=60)
 _AUTOMATIC_COMPARISON_RESERVE = timedelta(minutes=4)
 _PACE_TRIAL_RESERVE = timedelta(seconds=75)
+_FINAL_LAP_DEADLINE_RESERVE = timedelta(seconds=30)
 
 
 def _need(ok, code):
@@ -101,6 +102,15 @@ def checked_baseline_half_lap_times(payload):
         return None
     times = payload['baseline_half_lap_times']
     check_half_lap_times(times, payload['forecast']['marginals'].keys())
+    return times
+
+
+def checked_baseline_final_lap_times(payload):
+    """Read the optional full lap from the independently frozen forecast ciphertext."""
+    if 'baseline_final_lap_times' not in payload:
+        return None
+    times = payload['baseline_final_lap_times']
+    check_final_lap_times(times, checked_baseline_half_lap_times(payload))
     return times
 
 
@@ -194,8 +204,13 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             continue
         predict_args = dict(seed=seed_for(race_id), config=config)
         has_lap = _bounded((source.card.get('context') or {}).get('lap_m'), 200, 600) is not None
+        measure_final_lap = has_lap and cutoff - T15 - source_read_at >= _FINAL_LAP_DEADLINE_RESERVE
+        final_lap_options = dict(include_final_lap_times=True, allow_missing_final_lap_times=True) if measure_final_lap else {}
+        if has_lap and not measure_final_lap:
+            coverage['baseline_final_lap_deadline_reserve'] += 1
         try:
-            forecast = predict(source.card, source.history, include_half_lap_times=has_lap, **predict_args)
+            forecast = predict(source.card, source.history, include_half_lap_times=has_lap,
+                               **predict_args, **final_lap_options)
         except ValueError as exc:
             if not has_lap or str(exc) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE':
                 raise
@@ -203,7 +218,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             forecast = predict(source.card, source.history, **predict_args)
             has_lap = False
         telemetry = forecast.pop('half_lap_times', None)
-        half_lap = None
+        final_telemetry = forecast.pop('final_lap_times', None)
+        half_lap, final_lap = None, None
         if has_lap:
             try:
                 check_half_lap_times(telemetry, forecast['marginals'].keys())
@@ -211,6 +227,13 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
                 coverage['baseline_half_lap_held'] += 1
             else:
                 half_lap = telemetry
+        if measure_final_lap:
+            try:
+                check_final_lap_times(final_telemetry, half_lap)
+            except ValueError:
+                coverage['baseline_final_lap_held'] += 1
+            else:
+                final_lap = final_telemetry
         seal_at, timely = observe(cutoff)
         if not timely:
             coverage['outside_margin_after_prediction'] += 1
@@ -294,6 +317,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         )
         if half_lap is not None:
             payload['baseline_half_lap_times'] = half_lap
+        if final_lap is not None:
+            payload['baseline_final_lap_times'] = final_lap
         if models:
             try:
                 payload['matched_inputs'] = make_matched_inputs(
@@ -329,6 +354,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         coverage['new_ciphertexts'] += 1
         if half_lap is not None:
             coverage['baseline_half_lap_saved'] += 1
+        if final_lap is not None:
+            coverage['baseline_final_lap_saved'] += 1
         if 'pace_trial' in payload:
             coverage['pace_trial_saved'] += 1
         if 'ordered_mc_calibration_trial' in payload:
@@ -452,6 +479,12 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
             result['baseline_half_lap_read'] = True
         except (KeyError, TypeError, ValueError):
             result['baseline_half_lap_held'] = True
+    if independent_at is not None and 'baseline_final_lap_times' in payload:
+        try:
+            checked_baseline_final_lap_times(payload)
+            result['baseline_final_lap_read'] = True
+        except (KeyError, TypeError, ValueError):
+            result['baseline_final_lap_held'] = True
     if verify_ordered_mc_calibration and independent_at is not None and 'ordered_mc_calibration_trial' in payload:
         try:
             calibration_sha, _ = checked_ordered_mc_calibration_trial(payload)

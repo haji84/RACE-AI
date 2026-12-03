@@ -58,6 +58,26 @@ class FinalLapClockTests(unittest.TestCase):
         self.assertTrue(np.isfinite(observed[-1]).all())
         self.assertTrue((observed[-1][np.isinf(first)] > first.min()).all())
 
+    def test_incomplete_optional_final_home_leaves_the_same_forecast_and_half_lap(self):
+        race = programmed_card()
+        options = dict(seed=441, config=model.SimulationConfig(trials=4, max_trials=4),
+                       include_half_lap_times=True)
+        expected = model.predict(race, [], **options)
+        crossing = model._record_first_crossing
+
+        def omit_home(recorded, **segments):
+            if segments['line'] != 400:
+                crossing(recorded, **segments)
+
+        with patch.object(model, '_record_first_crossing', side_effect=omit_home):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_FINAL_LAP_CROSSING_UNAVAILABLE'):
+                model.predict(race, [], **options, include_final_lap_times=True)
+            retained = model.predict(race, [], **options, include_final_lap_times=True,
+                                     allow_missing_final_lap_times=True)
+        for forecast in (retained, expected):
+            del forecast['simulation']['elapsed_seconds']
+        self.assertEqual(retained, expected)
+
     def test_shared_step_landing_on_a_rounded_line_records_only_that_rider(self):
         recorded = np.full((2, 1), np.inf)
         distance = np.array([[399.], [399.]])

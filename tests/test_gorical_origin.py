@@ -19,7 +19,8 @@ ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
            cutoff_at='2026-11-18T01:30:00+00:00', archive_commit='b'*40)
 
 
-def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pace=None, readback_ordered=None):
+def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pace=None, readback_ordered=None,
+            readback_final_lap=None, other_row=None):
     producer, reader = evidence_fixture()
     for role, packet, values in (('producer', producer, row), ('readback', reader, readback_row or row)):
         packet['run']['path'] = getattr(POLICY, role + '_workflow_path')
@@ -28,8 +29,11 @@ def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pac
         extra = {'pace_trials': readback_pace} if role == 'readback' and readback_pace is not None else {}
         if role == 'readback' and readback_ordered is not None:
             extra['ordered_mc_calibration_trials'] = readback_ordered
+        if role == 'readback' and readback_final_lap is not None:
+            extra['final_lap_slots'] = readback_final_lap
+        rows = [values] if other_row is None else [values, other_row]
         packet['archive_bytes'] = archive_bytes(getattr(POLICY, role + '_report_member'),
-                                                report_bytes(evidence_report(role, [values], archive_revision, **extra)))
+                                                report_bytes(evidence_report(role, rows, archive_revision, **extra)))
         packet['artifact']['digest'] = 'sha256:' + sha256(packet['archive_bytes']).hexdigest()
     return producer, reader
 
@@ -69,6 +73,47 @@ class GoricalOriginTests(unittest.TestCase):
             evidence_report('readback', [ROW], WRITER, ordered_mc_calibration_trials={'9' * 64: '8' * 64})
         with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_ORDERED_MC_REPORT_INVALID'):
             evidence_report('producer', [ROW], WRITER, ordered_mc_calibration_trials=trials)
+
+    def test_independent_final_lap_marker_survives_origin_replay(self):
+        marked = [ROW['slot_sha256']]
+        first, second = packets(readback_final_lap=marked)
+        restored = restore_server_evidence(retain_server_evidence({'producer': first, 'readback': second}))
+        proof = self.verify(restored['producer'], restored['readback'])
+        self.assertIs(proof['baseline_final_lap_verified'], True)
+        self.assertEqual(proof, self.verify(first, second))
+        self.assertNotIn('baseline_final_lap_verified', self.verify(*packets()))
+
+        other = dict(ROW, slot_sha256='9' * 64)
+        first, second = packets(readback_final_lap=[other['slot_sha256']], other_row=other)
+        self.assertNotIn('baseline_final_lap_verified', self.verify(first, second))
+        self.assertIs(self.verify(first, second, expected=other)['baseline_final_lap_verified'], True)
+
+    def test_final_lap_report_requires_unique_members_of_the_readback_rows(self):
+        first = ROW['slot_sha256']
+        second = '9' * 64
+        rows = [ROW, dict(ROW, slot_sha256=second)]
+        for role, slots in (('producer', [first]), ('readback', []), ('readback', (first,)),
+                            ('readback', [first, first]), ('readback', ['0' * 64]),
+                            ('readback', ['A' * 64]), ('readback', [[]])):
+            with self.subTest(role=role, slots=slots):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_FINAL_LAP_REPORT_INVALID'):
+                    evidence_report(role, rows, WRITER, final_lap_slots=slots)
+
+        report = evidence_report('readback', rows, WRITER, final_lap_slots=[first, second])
+        self.assertEqual(report['final_lap_slots'], [second, first])
+        self.assertNotIn('final_lap_slots', evidence_report('readback', rows, WRITER))
+
+    def test_origin_rejects_noncanonical_final_lap_marker_in_readback_archive(self):
+        other = dict(ROW, slot_sha256='9' * 64)
+        rows = [ROW, other]
+        first, second = packets(other_row=other)
+        report = evidence_report('readback', rows, WRITER, final_lap_slots=[ROW['slot_sha256'], other['slot_sha256']])
+        report['final_lap_slots'].reverse()
+        second['archive_bytes'] = archive_bytes(POLICY.readback_report_member, report_bytes(report))
+        second['artifact']['digest'] = 'sha256:' + sha256(second['archive_bytes']).hexdigest()
+
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA'):
+            self.verify(first, second)
 
     def test_late_readback_cannot_be_promoted_to_pre_cutoff(self):
         changed = dict(ROW, cutoff_at='2026-11-18T01:18:59Z')

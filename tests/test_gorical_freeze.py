@@ -70,14 +70,16 @@ class GoricalFreezeTests(unittest.TestCase):
                                   config=config or SimulationConfig(trials=16, max_trials=16), now=now,
                                   compare=compare, **options)
 
-    def test_same_simulation_seals_private_baseline_half_lap_without_changing_forecast(self):
+    def test_same_simulation_seals_private_lap_timings_without_changing_forecast(self):
         config = SimulationConfig(trials=16, max_trials=16)
         report = self.freeze_day(config=config)
         self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
+        self.assertEqual(report['coverage'].get('baseline_final_lap_saved'), 1)
         path, = self.folder.iterdir()
         raw = path.read_bytes()
         payload = freeze.codec.decrypt_evidence(raw, self.private)
         self.assertEqual(payload['baseline_half_lap_times'].keys(), payload['forecast']['marginals'].keys())
+        self.assertEqual(payload['baseline_final_lap_times'].keys(), payload['forecast']['marginals'].keys())
         inputs = self.source(RACE, START.isoformat())
         reference = predict(inputs.card, inputs.history, seed=freeze.seed_for(RACE), config=config)
         self.assertEqual(payload['forecast_sha256'], freeze.digest(payload['forecast']))
@@ -87,7 +89,28 @@ class GoricalFreezeTests(unittest.TestCase):
         read = freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
                                              independent_at=START + timedelta(minutes=1))
         self.assertIs(read['baseline_half_lap_read'], True)
+        self.assertIs(read['baseline_final_lap_read'], True)
         self.assertNotIn('baseline_half_lap_times', read)
+        self.assertNotIn('baseline_final_lap_times', read)
+
+    def test_near_deadline_keeps_baseline_forecast_and_half_lap_without_full_lap(self):
+        report = self.freeze_day(now=lambda: CUTOFF - freeze.T15 - timedelta(seconds=15))
+        self.assertEqual(report['new_ciphertexts'], 1)
+        self.assertEqual(report['coverage'].get('baseline_final_lap_deadline_reserve'), 1)
+        self.assertEqual(report['coverage'].get('baseline_half_lap_saved'), 1)
+        self.assertNotIn('baseline_final_lap_saved', report['coverage'])
+
+    def test_malformed_optional_final_lap_is_held_without_holding_the_original(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        original = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        original['baseline_final_lap_times']['1']['mean_seconds'] = .25
+        cipher = freeze.codec.seal_evidence(original, self.public, DAY, original['seal_started_at'])
+        result = freeze.validate_shadow_cipher(cipher, private_pem=self.private,
+            expected_cipher_sha256=sha256(cipher).hexdigest(), independent_at=START + timedelta(minutes=1))
+        self.assertIs(result['baseline_half_lap_read'], True)
+        self.assertIs(result['baseline_final_lap_held'], True)
+        self.assertNotIn('baseline_final_lap_read', result)
 
     def test_missing_geometry_and_malformed_optional_timing_leave_primary_cipher_readable(self):
         def no_geometry(race_id, at):
