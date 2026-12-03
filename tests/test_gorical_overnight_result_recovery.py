@@ -83,6 +83,7 @@ class OvernightRecoveryTests(TestCase):
     def test_only_fresh_stable_night_dispatches_unscoped_observer(self):
         with (patch.object(recovery, '_already_dispatched', return_value=False) as prior,
               patch.object(recovery.site.records, 'fetch_partial_head', return_value=PIN) as pin,
+              patch.object(recovery.site.archive, '_cmd', return_value=(0, '')),
               patch.object(recovery, '_witness', return_value=True) as witness,
               patch.object(recovery, '_lease_preflight') as lease,
               patch.object(recovery.site, '_dispatch_guard') as guard,
@@ -95,9 +96,9 @@ class OvernightRecoveryTests(TestCase):
             witness.assert_called_with('.', PIN, DAY, NOW)
             lease.assert_called_with('.', PIN, TODAY, NOW, '42')
             guard.assert_called_with(gh, CODE, TODAY, NOW, NOW)
-            pin.side_effect = [PIN, CODE]
-            with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED'):
-                recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW, dispatch=True)
+            pin.side_effect = [PIN, CODE, 'c' * 40]
+            result = recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW, dispatch=True)
+            self.assertEqual(result, {'state': 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED', 'day_jst': DAY})
             dispatch.assert_not_called()
             pin.side_effect = None
             prior.side_effect = [False, True]
@@ -121,6 +122,36 @@ class OvernightRecoveryTests(TestCase):
             self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_DISPATCHED', 'day_jst': DAY,
                                       'observer_run_id': 100})
             dispatch.assert_called_once_with(gh)
+
+    def test_natural_archive_advance_rechecks_current_witness_and_lease(self):
+        with (patch.object(recovery, '_already_dispatched', return_value=False),
+              patch.object(recovery.site.records, 'fetch_partial_head') as fetch,
+              patch.object(recovery.site.archive, '_cmd', return_value=(0, '')) as lineage,
+              patch.object(recovery, '_witness', return_value=True) as witness,
+              patch.object(recovery, '_lease_preflight') as lease,
+              patch.object(recovery.site, '_dispatch_guard'),
+              patch.object(recovery.github, 'main_head', return_value=CODE),
+              patch.object(recovery, '_dispatch', return_value=100) as dispatch):
+            gh = Mock()
+
+            def advance():
+                fetch.side_effect = [PIN, CODE, CODE]
+                return recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW, dispatch=True)
+
+            self.assertEqual(advance()['state'], 'OVERNIGHT_RESULT_RECOVERY_DISPATCHED')
+            lineage.assert_called_once_with('.', '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                            PIN, CODE, okay=True)
+            self.assertEqual([call.args[1] for call in witness.call_args_list], [PIN, CODE])
+            self.assertEqual([call.args[1] for call in lease.call_args_list], [PIN, CODE])
+            dispatch.assert_called_once_with(gh)
+            dispatch.reset_mock()
+            witness.side_effect = [True, False]
+            self.assertEqual(advance()['state'], 'OVERNIGHT_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
+            dispatch.assert_not_called()
+            witness.side_effect = None
+            lineage.return_value = (1, '')
+            self.assertEqual(advance()['state'], 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED')
+            dispatch.assert_not_called()
 
     def test_existing_protected_observer_receives_mode_only(self):
         gh = Mock(return_value=b'{"workflow_run_id":100}')
