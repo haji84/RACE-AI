@@ -1,7 +1,10 @@
 """Check prospective off-track weather evidence and the protected runner boundary."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -196,6 +199,62 @@ class WeatherAutomaticCaptureTests(TestCase):
             reply.side_effect = [event, {'total_count': 1, 'jobs': [freeze]}]
             with self.assertRaisesRegex(ValueError, 'P1_FREEZE_NOT_VERIFIED'):
                 weather._verify_trigger(binding)
+
+    def test_verified_skipped_freeze_is_only_a_successful_capture_noop(self):
+        parent = self.parent(event='workflow_run', status='completed', conclusion='success')
+        steps = [
+            {'name': 'Confirm the triggering official capture job completed successfully',
+             'status': 'completed', 'conclusion': 'success'},
+            {'name': 'Freeze the earliest eligible GORICAL shadow cases',
+             'status': 'completed', 'conclusion': 'skipped'},
+        ]
+        freeze = {'name': 'freeze', 'run_id': 1234, 'run_attempt': 1, 'head_sha': 'c' * 40,
+                  'status': 'completed', 'conclusion': 'success', 'steps': steps}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = root / 'event.json'
+            event.write_text(json.dumps({'action': 'completed', 'workflow_run': parent}))
+            args = ['--repo', str(ROOT), '--race-id', '']
+            with (patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_run', 'GITHUB_EVENT_PATH': str(event),
+                                         'GITHUB_OUTPUT': str(root / 'outputs')}),
+                  patch.object(weather, '_trusted_job', return_value=('5555', 'c' * 40)),
+                  patch.object(weather.subprocess, 'check_output', return_value='c' * 40),
+                  patch.object(weather, 'GitHubEvidenceClient') as client,
+                  patch.object(weather, '_official_store') as official,
+                  patch.object(weather, '_http_read') as request,
+                  patch.object(weather, '_attest') as attest):
+                query = client.return_value.json
+                query.side_effect = [parent, {'total_count': 1, 'jobs': [freeze]}]
+                with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+                    self.assertEqual(weather.main(['capture', *args, '--output', str(root / 'artifact')]), 0)
+                self.assertEqual(json.loads(output.getvalue()), {'state': 'GORICAL_WEATHER_P1_SOURCE_NOT_READY'})
+                self.assertFalse((root / 'artifact').exists())
+                self.assertFalse((root / 'outputs').exists())
+                query.side_effect = [parent, {'total_count': 1, 'jobs': [freeze]}]
+                with redirect_stderr(StringIO()) as error:
+                    self.assertEqual(weather.main(['attest', *args]), 2)
+                self.assertEqual(json.loads(error.getvalue())['reason'], 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
+                attest.assert_not_called()
+                official.assert_not_called()
+                request.assert_not_called()
+
+    def test_capture_source_not_ready_does_not_admit_missing_failed_or_wrong_step_evidence(self):
+        parent = self.parent(event='workflow_run', status='completed', conclusion='success')
+        trigger = weather._p1_binding(parent, 'c' * 40, 'completed')
+        source = {'name': 'Confirm the triggering official capture job completed successfully',
+                  'status': 'completed', 'conclusion': 'success'}
+        skipped = {'name': 'Freeze the earliest eligible GORICAL shadow cases',
+                   'status': 'completed', 'conclusion': 'skipped'}
+        freeze = {'name': 'freeze', 'run_id': 1234, 'run_attempt': 1, 'head_sha': 'c' * 40,
+                  'status': 'completed', 'conclusion': 'success', 'steps': [source, skipped]}
+        for bad in (dict(freeze, steps=[skipped]), dict(freeze, steps=[dict(source, conclusion='failure'), skipped]),
+                    dict(freeze, steps=[source, dict(skipped, conclusion='failure')]),
+                    dict(freeze, steps=[source, skipped, skipped]), dict(freeze, run_attempt=2),
+                    dict(freeze, run_id=999), dict(freeze, head_sha='a' * 40)):
+            with self.subTest(bad=bad), patch.object(weather, 'GitHubEvidenceClient') as client:
+                client.return_value.json.side_effect = [parent, {'total_count': 1, 'jobs': [bad]}]
+                with self.assertRaisesRegex(ValueError, 'P1_FREEZE_NOT_VERIFIED'):
+                    weather._verify_trigger(trigger, allow_source_not_ready=True)
 
     def test_only_nearby_future_mapped_registered_races_are_selected(self):
         active = datetime.fromisoformat('2026-12-03T08:07:00+09:00')

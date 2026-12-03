@@ -266,26 +266,39 @@ def _p1_trigger(path, head):
     return _p1_binding(run, head, action)
 
 
-def _verify_trigger(trigger):
+def _verify_trigger(trigger, *, allow_source_not_ready=False):
     client = GitHubEvidenceClient()
     run_path = f"/actions/runs/{trigger['run_id']}/attempts/1"
     parent = client.json(run_path)
     _require(_p1_binding(parent, trigger['head_sha'], trigger['action']) == trigger,
              'GORICAL_WEATHER_P1_SERVER_MISMATCH')
-    if trigger['action'] == 'completed':
-        inventory = client.json(run_path + '/jobs?per_page=100')
-        jobs, total = inventory.get('jobs'), inventory.get('total_count')
-        _require(type(jobs) is list and type(total) is int and 0 < len(jobs) == total <= 100
-                 and all(type(job) is dict for job in jobs), 'GORICAL_WEATHER_P1_JOB_INVENTORY')
-        matching = [job for job in jobs if job.get('name') == 'freeze']
-        _require(len(matching) == 1, 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
-        (freeze,) = matching
-        _require(freeze.get('run_id') == trigger['run_id'] and freeze.get('run_attempt') == 1
-                 and freeze.get('head_sha') == trigger['head_sha'] and freeze.get('status') == 'completed'
-                 and freeze.get('conclusion') == 'success'
-                 and any(step.get('name') == 'Freeze the earliest eligible GORICAL shadow cases'
-                         and step.get('status') == 'completed' and step.get('conclusion') == 'success'
-                         for step in freeze.get('steps', ())), 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
+    if trigger['action'] != 'completed':
+        return True
+    inventory = client.json(run_path + '/jobs?per_page=100')
+    jobs, total = inventory.get('jobs'), inventory.get('total_count')
+    _require(type(jobs) is list and type(total) is int and 0 < len(jobs) == total <= 100
+             and all(type(job) is dict for job in jobs), 'GORICAL_WEATHER_P1_JOB_INVENTORY')
+    matching = [job for job in jobs if job.get('name') == 'freeze']
+    _require(len(matching) == 1, 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
+    (freeze,) = matching
+    steps = freeze.get('steps')
+    _require(type(freeze.get('run_id')) is int and freeze['run_id'] == trigger['run_id']
+             and type(freeze.get('run_attempt')) is int and freeze['run_attempt'] == 1
+             and freeze.get('head_sha') == trigger['head_sha'] and freeze.get('status') == 'completed'
+             and freeze.get('conclusion') == 'success'
+             and type(steps) is list and all(type(step) is dict for step in steps),
+             'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
+
+    def completed_step(name):
+        matching = [step for step in steps if step.get('name') == name]
+        return matching[0].get('conclusion') if len(matching) == 1 and matching[0].get('status') == 'completed' else None
+
+    conclusion = completed_step('Freeze the earliest eligible GORICAL shadow cases')
+    if (allow_source_not_ready and conclusion == 'skipped'
+            and completed_step('Confirm the triggering official capture job completed successfully') == 'success'):
+        return False
+    _require(conclusion == 'success', 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
+    return True
 
 
 def _trusted_job(operation, env, *, jobs=JOB_NAMES):
@@ -426,13 +439,15 @@ def main(argv=None):
         _require((args.output is not None) == (args.operation != 'attest') and
                  (args.input is not None) == (args.operation == 'readback'), 'GORICAL_WEATHER_OPERATION_PATHS')
         trigger = None
+        source_ready = True
         if os.environ['GITHUB_EVENT_NAME'] == 'workflow_run':
             trigger = _p1_trigger(os.environ['GITHUB_EVENT_PATH'], head)
             if args.operation != 'readback':
-                _verify_trigger(trigger)
+                source_ready = _verify_trigger(trigger, allow_source_not_ready=args.operation == 'capture')
         if args.operation == 'capture':
             _require(bool(args.race_id) == (trigger is None), 'GORICAL_WEATHER_MANUAL_OR_AUTOMATIC_RACE')
-            result = _capture(args.repo, args.race_id, args.output, trigger)
+            result = (_capture(args.repo, args.race_id, args.output, trigger) if source_ready
+                      else {'state': 'GORICAL_WEATHER_P1_SOURCE_NOT_READY'})
             if 'race' in result:
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                     print('ready=true', 'race_id=' + result['race']['race_id'], file=output, sep='\n')
