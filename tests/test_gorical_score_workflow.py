@@ -350,7 +350,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
-                 conclusion='success'):
+                 conclusion='success', backfill='', day='', comparison_from='', comparison_to=''):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
@@ -374,6 +374,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                        GITHUB_REF=ref, GITHUB_REF_PROTECTED=protected,
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
                        MOCK_RUN=str(run_file),
+                       WEATHER_RETAIN_RUN=backfill, SCORE_DAY=day,
+                       COMPARISON_FROM=comparison_from, COMPARISON_TO=comparison_to,
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
                        UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
             run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], env=env, capture_output=True,
@@ -400,6 +402,36 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_note_scores_do_not_query_job_inventory_or_unlock_official_scoring(self):
         self.assertEqual(self.run_gate(path=RESULT_PATH, upstream='workflow_run',
                                       jobs=[_unit(name='observe-results')]), (0, '', ''))
+
+    def test_manual_weather_backfill_admits_one_canonical_run_without_other_inputs(self):
+        self.assertEqual(self.run_gate(event='workflow_dispatch', backfill='47072646079'), (0, 'ready=true\n', ''))
+        for value in ('0', '01', '-1', '+1', '1.0', ' 42', '42 ', '1\n2', '1,2', '123456789012345678'):
+            with self.subTest(value=value):
+                self.assertEqual(self.run_gate(event='workflow_dispatch', backfill=value), (1, '', ''))
+        for conflict in (dict(day='2026-12-04'), dict(comparison_from='2026-12-03'), dict(comparison_to='2026-12-04')):
+            with self.subTest(conflict=conflict):
+                self.assertEqual(self.run_gate(event='workflow_dispatch', backfill='42', **conflict), (1, '', ''))
+                self.assertEqual(self.run_gate(event='workflow_dispatch', **conflict), (0, 'ready=true\n', ''))
+
+    def test_weather_writer_passes_exact_bound_run_arguments(self):
+        block = WORKFLOW.read_text().split('- name: Retain authenticated weather research evidence\n', 1)[1]
+        script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
+        with TemporaryDirectory() as folder:
+            fake_python = Path(folder) / 'python'
+            fake_python.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            fake_python.chmod(0o700)
+            env = dict(os.environ, PATH=folder + os.pathsep + os.environ['PATH'],
+                       GITHUB_WORKSPACE=folder, UPSTREAM_RUN_ID=str(RUN), UPSTREAM_RUN_ATTEMPT='1',
+                       UPSTREAM_HEAD_SHA=HEAD)
+            for event, backfill, expected in (
+                    ('workflow_dispatch', '47072646079', ['--backfill-run', '47072646079']),
+                    ('workflow_run', '', ['--upstream-run', str(RUN), '--upstream-attempt', '1', '--upstream-sha', HEAD])):
+                with self.subTest(event=event):
+                    run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)],
+                                         env=dict(env, GITHUB_EVENT_NAME=event, WEATHER_RETAIN_RUN=backfill),
+                                         check=True, text=True, capture_output=True)
+                    self.assertEqual(run.stdout.splitlines(),
+                                     ['-m', 'scripts.keirin_gorical_retain_weather', '--repo', folder] + expected)
 
     def test_weather_signal_authenticates_the_exact_first_attempt_attestation(self):
         attestation = _unit(name='weather-attest', run_attempt=1)

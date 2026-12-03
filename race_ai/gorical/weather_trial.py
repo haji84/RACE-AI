@@ -209,6 +209,10 @@ def verify_trial_clocks(manifest, producer, reader, packets):
 def _attest_trial(repo, run, head, private_pem, *, client=None):
     client = GitHubEvidenceClient() if client is None else client
     packets = client.read_run_bundle(run, policy=POLICY, attempt=1)
+    return _attest_trial_packets(repo, run, head, private_pem, packets)
+
+
+def _attest_trial_packets(repo, run, head, private_pem, packets):
     producer = _bundle(packets['producer'], role='producer', policy=POLICY)
     reader = _bundle(packets['readback'], role='readback', policy=POLICY)
     manifest = producer['report']
@@ -255,17 +259,21 @@ def main(argv=None):
         private_pem = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         _require(checked_head == head and private_pem, 'PROTECTED_CHECKOUT_OR_KEY')
         if args.operation == 'score':
+            from .weather_trial_archive import read_trial
             from .weather_trial_scoring import score_trial
 
             _require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and args.source_run_id
                      and re.fullmatch(r'[1-9][0-9]{0,16}', args.source_run_id)
                      and args.output and not (args.input or args.race_id), 'SCORE_ARGUMENTS')
             _require(not args.index_commit or COMMIT.fullmatch(args.index_commit), 'RESULT_ARCHIVE_PIN')
-            trial, proof = _attest_trial(args.repo, args.source_run_id, head, private_pem)
             tip = records.fetch_partial_head(args.repo, with_ancestry=True)
+            retained = read_trial(args.repo, tip, args.source_run_id, head, private_pem)
+            trial, proof = retained if retained is not None else _attest_trial(
+                args.repo, args.source_run_id, head, private_pem)
             score = score_trial(args.repo, trial, args.index_commit or tip, private_pem, at=weather._now())
             evaluation = _save_score(args.repo, _private_directory(args.output), trial['day_jst'], score, proof)
-            result = dict(origin=proof, evaluation=evaluation)
+            result = dict(origin=proof, evaluation=evaluation,
+                          trial_source='encrypted_git' if retained is not None else 'actions_artifacts')
         else:
             _require(args.output and args.race_id and not (args.source_run_id or args.index_commit)
                      and bool(args.input) == (args.operation == 'readback'),

@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_run_history as codec
 from race_ai.gorical import weather_archive as weather
+from race_ai.gorical import weather_trial_archive as humidity
 from scripts.keirin_gorical_retain_weather import checked_source
 from tests.test_keirin_nationwide_cipher_history import git
 
@@ -93,6 +94,38 @@ class WeatherArchiveTests(TestCase):
         elsewhere = git(self.writer, 'rev-parse', 'HEAD').strip()
         with self.assertRaisesRegex(ValueError, 'WEATHER_ARCHIVE_PIN_LINEAGE'):
             weather.read_observation(self.writer, elsewhere, DAY, RUN_ID, self.private_pem, synthetic_local=True)
+
+    def test_authenticated_humidity_pair_is_restored_from_git_and_is_immutable(self):
+        day = '2026-12-03'
+        race = '202612032806'
+        code = self.initial
+        self.packets['producer']['archive_bytes'] += b'c' * 800_000
+        trial = dict(day_jst=day, race_id=race, source_archive_commit=self.initial, payload='owner-only trial')
+        proof = dict(race_id=race, run_id=RUN_ID, code_sha=code,
+                     readback_completed_at='2026-12-03T05:02:00+00:00', weather_attestation_sha256='a' * 64)
+        with patch.object(humidity, '_verified_trial', return_value=(trial, proof)) as verify:
+            result = humidity.append_trial(self.writer, RUN_ID, code, self.packets, self.private_pem,
+                                           weather_attestation_sha256='a' * 64,
+                                           synthetic_local=True)
+            self.assertTrue(result['written'])
+            replayed = humidity.read_trial(self.reader, result['archive_commit'], RUN_ID, code,
+                                            self.private_pem, synthetic_local=True)
+            self.assertEqual(replayed, (trial, proof))
+            self.assertEqual(verify.call_args.args, (self.reader.resolve(), RUN_ID, code,
+                                                      self.packets, self.private_pem))
+            self.assertEqual(humidity.read_day_trials(self.reader, result['archive_commit'], day, code,
+                                                     self.private_pem, synthetic_local=True),
+                             {RUN_ID: (trial, proof)})
+            again = humidity.append_trial(self.writer, RUN_ID, code, self.packets, self.private_pem,
+                                          weather_attestation_sha256='a' * 64,
+                                          synthetic_local=True)
+            self.assertFalse(again['written'])
+            self.assertEqual(again['archive_commit'], result['archive_commit'])
+            with self.assertRaisesRegex(ValueError, 'TRIAL_WEATHER_BINDING'):
+                humidity.append_trial(self.writer, RUN_ID, code, self.packets, self.private_pem,
+                                      weather_attestation_sha256='b' * 64, synthetic_local=True)
+        for blob_path in humidity._paths(day, RUN_ID):
+            self.assertNotIn('owner-only trial', git(self.reader, 'show', f"{result['archive_commit']}:{blob_path}"))
 
 
 class WeatherArchiveSourceTests(TestCase):
