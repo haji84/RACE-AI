@@ -568,12 +568,19 @@ class GoricalSettlementTests(unittest.TestCase):
         [pace] = changed['pace_prospective']['cohorts']
         self.assertEqual(pace['paired_races'], 0)
 
-    def matched_record(self, *, point_mass=False):
+    def matched_record(self, *, point_mass=False, all_arms=False):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)
         arms = fixture.matched_arms(payload['forecast'])
         if point_mass:
             for market, ticket in (('trifecta', '1-2-3'), ('exacta', '1-2')):
                 arms['dt_r1'][market] = {key: int(key == ticket) for key in arms['dt_r1'][market]}
+        if all_arms:
+            from research.chatgpt_dt_r1 import gorione, public_shortlists
+
+            arms['dt_r1'].update(model_id=public_shortlists.MODEL, model_sha256=public_shortlists.MODEL_SHA)
+            arms['codex'] = dict(arms['dt_r1'], model_id='fixture-codex')
+            arms['gorione'] = dict(arms['dt_r1'], model_sha256=gorione.MODEL_SHA,
+                                   model_file_sha256=gorione.MODEL_FILE_SHA)
         payload['matched_inputs'] = freeze.make_matched_inputs(
             payload, fixture.matched_source_proof(), arms, payload['source_read_at'])
         raw = freeze.codec.seal_evidence(payload, self.public, fixture.DAY, payload['seal_started_at'])
@@ -605,6 +612,49 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(held['counts']['scored'], 1)
         self.assertEqual(held['comparison']['eligible_matches'], 0)
         self.assertEqual(held['comparison']['coverage']['official_input_proof_mismatch'], 1)
+
+    def test_common_period_counts_only_complete_same_race_arms(self):
+        from race_ai.gorical.pairing import ARMS
+        from research.chatgpt_dt_r1 import gorione
+
+        ready = dict(self.result, source_attestation_sha256='d' * 64, source_verified_at=fixture.START.isoformat())
+        mismatch = dict(ready, source_attestation_sha256='e' * 64)
+        with patch.object(gorione, 'FIRST_DAY', fixture.DAY):
+            full = self.matched_record(all_arms=True)
+            partial = self.matched_record()
+            for record, official, expected_prepared, expected_pairs in (
+                (partial, ready, 0, 0), (full, None, 1, 0), (full, mismatch, 1, 0), (full, ready, 1, 1),
+            ):
+                with self.subTest(all_arms=record is full, official=official is not None,
+                                  matches=official is ready):
+                    def lookup(_):
+                        return self.original, official, (() if official is None else ('2' * 64,))
+
+                    at = fixture.CUTOFF + timedelta(minutes=10)
+                    report_before = settlement.score_verified(fixture.DAY, [record], lookup,
+                        private_pem=self.private, at=at, matched_days={})
+                    matched, common = {}, {}
+                    report = settlement.score_verified(fixture.DAY, [record], lookup,
+                        private_pem=self.private, at=at, matched_days=matched, common_matched_days=common)
+                    self.assertEqual(report_before, report)
+                    common = common[fixture.DAY]
+                    self.assertEqual(common['prepared_races'], expected_prepared)
+                    self.assertEqual(len(common['pairs']), expected_pairs)
+                    if expected_pairs:
+                        (version, markets), = common['pairs']
+                        self.assertEqual({arm for arm, *_ in markets}, set(ARMS))
+                        for key, pairs in markets.items():
+                            self.assertEqual({market: [pair] for market, pair in pairs.items()},
+                                             matched[fixture.DAY][version, *key])
+
+    def test_common_period_requires_distinct_period_sinks_and_rejects_duplicate_day(self):
+        options = dict(private_pem=self.private, at=fixture.START)
+        same = {}
+        for kwargs in (dict(common_matched_days={}), dict(matched_days=same, common_matched_days=same),
+                       dict(matched_days={}, common_matched_days={fixture.DAY: {}}),
+                       dict(matched_days={fixture.DAY: {}}, common_matched_days={})):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                settlement.score_verified(fixture.DAY, (), Mock(), **options, **kwargs)
 
     def test_period_keeps_one_pair_and_rescores_a_corrected_official_order(self):
         record = self.matched_record(point_mass=True)

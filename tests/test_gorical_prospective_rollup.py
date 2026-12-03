@@ -4,6 +4,7 @@ from itertools import permutations
 from math import fsum
 import unittest
 
+from race_ai.gorical import prospective_rollup
 from race_ai.gorical.prospective_rollup import summarize_matched_days
 from race_ai.gorical.replay import _summarize, paired_day_interval, race_metrics
 
@@ -25,6 +26,46 @@ def _score(probability, *, hit=True, market='trifecta'):
 
 
 class GoricalProspectiveRollupTests(unittest.TestCase):
+    def test_common_races_share_each_denominator_and_keep_exact_model_versions(self):
+        gorione = ('gorione', DT[2], 'e' * 64, 'f' * 64)
+        version = DT[0]
+
+        def race(probability):
+            return {
+                identity: {
+                    market: (_score(probability, market=market), _score(other, market=market))
+                    for market in ('trifecta', 'exacta')
+                }
+                for identity, other in ((DT[1:], .4), (CODEX[1:], .5), (gorione, .6))
+            }
+
+        first, second, changed = race(.72), race(.50), race(.60)
+        changed[(*CODEX[1:4], 'f' * 64)] = changed.pop(CODEX[1:])
+        inputs = {
+            DAY_1: {'prepared_races': 3, 'pairs': [(version, first), (version, changed)]},
+            DAY_2: {'prepared_races': 2, 'pairs': [(version, second)]},
+        }
+        report = prospective_rollup.summarize_common_matched_days(inputs)
+        self.assertEqual((report['prepared_races'], report['paired_races'], report['paired_jst_days']), (5, 3, 2))
+        self.assertEqual([row['paired_races'] for row in report['days']], [2, 1])
+        first_group, other_group = sorted(report['cohorts'], key=lambda group: -group['paired_races'])
+        self.assertEqual((first_group['paired_races'], first_group['paired_jst_days']), (2, 2))
+        self.assertEqual((other_group['paired_races'], other_group['paired_jst_days']), (1, 1))
+        for market in ('trifecta', 'exacta'):
+            scores = [arm['scores'][market] for arm in first_group['model_comparisons']]
+            expected = _summarize([first[DT[1:]][market][0], second[DT[1:]][market][0]])
+            self.assertEqual([row['gorical'] for row in scores], [expected] * 3)
+            self.assertEqual({row['existing']['races'] for row in scores}, {2})
+        reverse = {day: dict(data, pairs=list(reversed(data['pairs'])))
+                   for day, data in reversed(list(inputs.items()))}
+        self.assertEqual(report, prospective_rollup.summarize_common_matched_days(reverse))
+
+    def test_common_summary_rejects_partial_cases_instead_of_assembling_a_cohort(self):
+        pair = _score(.6), _score(.55)
+        inputs = {DAY_1: {'prepared_races': 1, 'pairs': [(DT[0], {DT[1:]: {'trifecta': pair}})]}}
+        with self.assertRaisesRegex(ValueError, 'COMMON_MATCHED'):
+            prospective_rollup.summarize_common_matched_days(inputs)
+
     def test_one_day_or_no_pairs_leaves_interval_unavailable(self):
         pair = _score(.6), _score(.55)
         data = {

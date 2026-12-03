@@ -15,7 +15,7 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai import keirin_official_run_history as codec
 from race_ai.gorical import shadow_archive as shadow
 from race_ai.gorical import score_privacy
-from race_ai.gorical.prospective_rollup import summarize_matched_days
+from race_ai.gorical.prospective_rollup import summarize_common_matched_days, summarize_matched_days
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
 
@@ -44,6 +44,31 @@ def evaluation(pin, *, at='2026-12-09T15:00:01+00:00', version='gorical-motion-v
                   confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups)
     proof = dict(report=report, code_sha='b' * 40, official_index_commit=pin)
     return dict(proof, observed_at=at, evaluation_sha256=digest(proof))
+
+
+def evaluation_with_common_cohort(pin):
+    from race_ai.keirin_learned_order import MODEL_ID as codex_model
+
+    exact = evaluation(pin)
+    arms = [('dt_r1', 'chatgpt-dt-r1', 'a' * 64, 'b' * 64),
+            ('codex', codex_model, 'c' * 64, 'd' * 64),
+            ('gorione', 'chatgpt-dt-r1', 'e' * 64, 'f' * 64)]
+    trifecta = dict(hit1=0, hit4=1, log_loss=1., brier=.5, confidence=.6)
+    exacta = dict(hit1=1, hit2=1, log_loss=.7, brier=.3, confidence=.7)
+    matched = {
+        arm: {'trifecta': (trifecta, dict(trifecta, log_loss=1.2)),
+              'exacta': (exacta, dict(exacta, log_loss=.9))}
+        for arm in arms
+    }
+    for row in exact['report']['days'][:2]:
+        row['prepared_by_arm'] = {arm[0]: 1 for arm in arms}
+    exact['report']['common_cohort'] = summarize_common_matched_days({
+        day: dict(prepared_races=int(i < 2), pairs=[('gorical-motion-v3', matched)] if i < 2 else [])
+        for i, day in enumerate(DAYS)
+    })
+    exact['report']['model_comparisons'] = exact['report']['common_cohort']['cohorts'][0]['model_comparisons']
+    exact['evaluation_sha256'] = digest({key: exact[key] for key in ('report', 'code_sha', 'official_index_commit')})
+    return exact
 
 
 class MatchedPeriodArchiveTests(unittest.TestCase):
@@ -76,6 +101,48 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
         self.assertNotIn('log_loss', str(report))
         self.assertNotEqual(published['evaluation_sha256'], exact['evaluation_sha256'])
 
+    def test_common_coverage_is_public_and_its_metrics_stay_in_the_exact_report(self):
+        exact = evaluation_with_common_cohort(self.pin)
+        common_group = exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][0]
+        common_group['scores']['trifecta']['gorical']['log_loss'] = 0.925717
+        published = score_privacy.public_matched_evaluation(exact)
+        self.assertEqual(published['report']['common_cohort']['paired_races'], 2)
+        self.assertNotIn('cohorts', published['report']['common_cohort'])
+        self.assertNotIn('0.925717', json.dumps(published))
+        shadow._check_matched_evaluation(published, STUDY)
+
+        for malformed in ('model', 'eligible', 'private', 'missing_scored_arm'):
+            with self.subTest(malformed=malformed):
+                candidate = deepcopy(published)
+                common = candidate['report']['common_cohort']
+                if malformed == 'model':
+                    common['models'].remove('gorione')
+                elif malformed == 'eligible':
+                    common['days'][2]['prepared_races'] = 1
+                    common['days'][2]['paired_races'] = 1
+                    common.update(prepared_races=3, paired_races=3, paired_jst_days=3)
+                elif malformed == 'private':
+                    common['days'][0]['private_race_id'] = 'private'
+                else:
+                    candidate['report']['model_comparisons'].pop()
+                candidate['evaluation_sha256'] = digest({key: candidate[key] for key in
+                                                       ('report', 'code_sha', 'official_index_commit')})
+                with self.assertRaises(ValueError):
+                    shadow._check_matched_evaluation(candidate, STUDY)
+
+    def test_common_private_groups_require_the_same_frozen_pairwise_model_version(self):
+        exact = evaluation_with_common_cohort(self.pin)
+        shadow._check_matched_evaluation(exact, STUDY)
+        group = dict(exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][0])
+        group['model_file_sha256'] = 'e' * 64
+        exact['report']['common_cohort']['cohorts'][0]['model_comparisons'] = [
+            group, *exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][1:]
+        ]
+        exact['evaluation_sha256'] = digest({key: exact[key] for key in
+                                             ('report', 'code_sha', 'official_index_commit')})
+        with self.assertRaises(ValueError):
+            shadow._check_matched_evaluation(exact, STUDY)
+
     def test_owner_encrypted_metrics_pair_keeps_first_ciphertext_and_verifies_its_binding(self):
         from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
 
@@ -87,7 +154,8 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
         spki = sha256(public_key.public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
-        exact = evaluation(self.pin)
+        exact = evaluation_with_common_cohort(self.pin)
+        shadow._check_matched_evaluation(exact, STUDY)
         public = score_privacy.public_matched_evaluation(exact)
         scope = shadow.period_review_scope(self.writer, self.pin, STUDY)
         with patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', spki):
@@ -110,6 +178,8 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
             receipt = shadow.read_matched_period_review(self.reader, head, STUDY, scope)
             self.assertEqual(receipt['metrics_cipher_sha256'], sha256(first).hexdigest())
             self.assertNotIn('log_loss', json.dumps(receipt))
+            self.assertEqual(receipt['evaluation']['report']['common_cohort']['paired_races'], 2)
+            self.assertNotIn('cohorts', receipt['evaluation']['report']['common_cohort'])
             metrics_path = shadow._matched_path(STUDY, scope).removesuffix('.json') + '.metrics.sealed.json'
             self.assertEqual(archive.read_blob_bytes(self.reader, head, metrics_path, max_bytes=codec.MAX_CIPHER_BYTES),
                              first)
