@@ -25,6 +25,7 @@ from race_ai import keirin_official_nationwide_extension as extension
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_nationwide_sources as sources
 from race_ai import keirin_official_form_history as form
+from race_ai.keirin_official_source_continuation import ContinuationError
 from race_ai import keirin_form_fall_shadow as shadow
 from race_ai import keirin_official_run_history as history
 from scripts import keirin_official_day_pipeline as pipeline
@@ -35,6 +36,16 @@ CAPTURE_ARCHIVE_FETCH_HOLD = 'HOLD_OFFICIAL_SP_CAPTURE_ARCHIVE_FETCH_TIMEOUT'
 WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-nationwide-ab-auto.yml@refs/heads/main'
 WATCH_WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-result-live.yml@refs/heads/main'
 
+_RESULT_CONTINUATION_DIAGNOSTIC_CODES = frozenset({
+    'HOLD_OFFICIAL_CONTINUATION_ADMISSION_NOT_VERIFIED',
+    'HOLD_OFFICIAL_CONTINUATION_ANOTHER_SOURCE_LEASE_ACTIVE',
+    'HOLD_OFFICIAL_CONTINUATION_AUTHENTICATED_EVIDENCE_CHANGED',
+    'HOLD_OFFICIAL_CONTINUATION_DAILY_CLAIM_BUDGET_REACHED',
+    'HOLD_OFFICIAL_CONTINUATION_LEASE_EXPIRED_OR_CLOCK_CHANGED',
+    'HOLD_OFFICIAL_CONTINUATION_PREVIOUS_RUN_PROVIDER_STOPPED',
+    'HOLD_OFFICIAL_CONTINUATION_PUSH_NOT_ACKNOWLEDGED',
+    'HOLD_OFFICIAL_CONTINUATION_TRUSTED_SOURCE_JOB_REQUIRED',
+})
 _FINAL_RESULT_DIAGNOSTIC_CODES = frozenset({
     'OFFICIAL_FORM_EMBEDDED_RESULT_INVALID',
     'OFFICIAL_FORM_RESULT_NOT_FINAL_OR_UNAVAILABLE',
@@ -879,9 +890,11 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
         published_day_status=0,safe_diagnostics=[],safe_holds=[],updates=None)
     documents=[];before=context.session.count if context.session else 0
     recover=False;live_attempts=set()
+    stage='RESULT_ARCHIVE_DISCOVERY'
     try:
         known=_known_days(repo,clock,context,days)
         recover=slot_hashes is None
+        stage='RESULT_ORIGINAL_ADMISSION'
         pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,
                                        slot_hashes=slot_hashes,within_window=within_window)
         report['origin_held']+=held
@@ -892,10 +905,12 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             today=form._aware(clock()).astimezone(form.JST).date().isoformat()
             first_current=next((item for item in pending if item['store'].day==today),None)
             if first_current is None and not within_window():return report
+        stage='RESULT_SOURCE_LEASE'
         session=context.ensure(repo=repo,private_root=private_root,owner_private_pem=owner_private_pem,
                                clock=clock,commit=commit)
         report['no_provider_tick']=False;inventories={}
         for item in pending:
+            stage='DAY_RESULT_NAVIGATION'
             store,original=item['store'],item['original'];day=store.day;rid=original['race_id']
             if session.halted:break
             # Finish the first admitted current race even if admission or lease
@@ -985,7 +1000,11 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
         if isinstance(error, archive.GitCipherFetchTimeout):
             _hold(context, 'RESULT_ARCHIVE_FETCH', 'ENCRYPTED_ARCHIVE_FETCH_TIMEOUT')
         else:
-            _hold(context,'RESULT_GATE_OR_SOURCE','CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE')
+            code = 'CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE'
+            if (type(error) is ContinuationError and len(error.args) == 1 and type(error.args[0]) is str
+                    and error.args[0] in _RESULT_CONTINUATION_DIAGNOSTIC_CODES):
+                code = error.args[0]
+            _hold(context, stage, code)
         return report
     finally:
         if recover and (within_window is None or within_window()):

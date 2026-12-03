@@ -854,6 +854,45 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(report['no_provider_tick'])
         open_provider.assert_not_called()
 
+    def test_result_lease_hold_reports_only_recognized_fixed_codes(self):
+        from race_ai.keirin_official_source_continuation import ContinuationError
+
+        api = self.api()
+        observed = [
+            ('HOLD_OFFICIAL_CONTINUATION_PUSH_NOT_ACKNOWLEDGED',
+             'HOLD_OFFICIAL_CONTINUATION_PUSH_NOT_ACKNOWLEDGED'),
+            ('HOLD_OFFICIAL_CONTINUATION_UNREVIEWED_PRIVATE_VALUE',
+             'CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE'),
+        ]
+        for raised, expected in observed:
+            with self.subTest(expected=expected):
+                context = api.SettlementContext()
+                with (patch.object(api, '_pending_originals', return_value=([object()], 0)),
+                      patch.object(context, 'ensure', side_effect=ContinuationError(raised)),
+                      patch.object(api, '_recover_saved_originals'),
+                      patch.object(api, '_recover_saved_results')):
+                    report = api.settle_tick(repo='/synthetic', owner_private_pem=self.private,
+                        private_root='/synthetic', clock=lambda: AT, context=context, days=[DAY],
+                        source_commit='a'*40)
+                self.assertEqual(report['state'], 'HOLD_OFFICIAL_SP_RESULT_GATE_OR_SOURCE_FAILED')
+                self.assertEqual(report['safe_holds'], [{'stage': 'RESULT_SOURCE_LEASE', 'code': expected}])
+                self.assertEqual(report['source_requests'], 0)
+                self.assertTrue(report['no_provider_tick'])
+
+    def test_unrecognized_original_admission_failure_does_not_expose_details(self):
+        api = self.api()
+        context = api.SettlementContext()
+        with (patch.object(api, '_pending_originals', side_effect=KeyError('private-source-value')),
+              patch.object(context, 'ensure') as open_provider,
+              patch.object(api, '_recover_saved_originals'),
+              patch.object(api, '_recover_saved_results')):
+            report = api.settle_tick(repo='/synthetic', owner_private_pem=self.private,
+                private_root='/synthetic', clock=lambda: AT, context=context, days=[DAY],
+                source_commit='a'*40)
+        self.assertEqual(report['safe_holds'], [{'stage': 'RESULT_ORIGINAL_ADMISSION',
+                                                 'code': 'CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE'}])
+        open_provider.assert_not_called()
+
     def test_capture_archive_timeout_reports_an_explicit_pre_source_hold(self):
         api = self.api()
         timeout = api.archive.GitCipherFetchTimeout('GIT_COMMAND_OR_REMOTE_UNAVAILABLE')
