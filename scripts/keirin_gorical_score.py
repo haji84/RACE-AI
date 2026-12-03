@@ -240,7 +240,10 @@ def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_
                   confidence_interval_method='PAIRED_JST_DAY_BOOTSTRAP', model_comparisons=groups,
                   common_cohort=summarize_common_matched_days(common))
     proof = dict(report=report, code_sha=code_sha, official_index_commit=index)
-    return dict(proof, observed_at=at.isoformat(), evaluation_sha256=digest(proof))
+    evaluation = dict(proof, observed_at=at.isoformat(), evaluation_sha256=digest(proof))
+    _check_matched_evaluation(evaluation, dict(first_day=days[0], last_day=days[-1]),
+                              closed=strict_result_clock)
+    return evaluation
 
 
 def _review_matched_period(repo, index, code, private, at):

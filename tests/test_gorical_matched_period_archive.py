@@ -66,6 +66,7 @@ def evaluation_with_common_cohort(pin):
         day: dict(prepared_races=int(i < 2), pairs=[('gorical-motion-v3', matched)] if i < 2 else [])
         for i, day in enumerate(DAYS)
     })
+    exact['report']['model_comparisons'] = exact['report']['common_cohort']['cohorts'][0]['model_comparisons']
     exact['evaluation_sha256'] = digest({key: exact[key] for key in ('report', 'code_sha', 'official_index_commit')})
     return exact
 
@@ -101,24 +102,16 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
         self.assertNotEqual(published['evaluation_sha256'], exact['evaluation_sha256'])
 
     def test_common_coverage_is_public_and_its_metrics_stay_in_the_exact_report(self):
-        exact = evaluation(self.pin)
-        for row in exact['report']['days'][:2]:
-            row['prepared_by_arm'] = {'dt_r1': 1, 'codex': 1, 'gorione': 1}
-        exact['report']['common_cohort'] = dict(
-            scope='ALL_FOUR_MODELS_ON_IDENTICAL_OFFICIAL_RACES',
-            models=['gorical', 'dt_r1', 'codex', 'gorione'],
-            days=[dict(day_jst=day, prepared_races=int(i < 2), paired_races=int(i < 2))
-                  for i, day in enumerate(DAYS)],
-            prepared_races=2, paired_races=2, paired_jst_days=2,
-            cohorts=[{'private_example': 0.925717}],
-        )
+        exact = evaluation_with_common_cohort(self.pin)
+        common_group = exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][0]
+        common_group['scores']['trifecta']['gorical']['log_loss'] = 0.925717
         published = score_privacy.public_matched_evaluation(exact)
         self.assertEqual(published['report']['common_cohort']['paired_races'], 2)
         self.assertNotIn('cohorts', published['report']['common_cohort'])
         self.assertNotIn('0.925717', json.dumps(published))
         shadow._check_matched_evaluation(published, STUDY)
 
-        for malformed in ('model', 'eligible', 'private'):
+        for malformed in ('model', 'eligible', 'private', 'missing_scored_arm'):
             with self.subTest(malformed=malformed):
                 candidate = deepcopy(published)
                 common = candidate['report']['common_cohort']
@@ -128,12 +121,27 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
                     common['days'][2]['prepared_races'] = 1
                     common['days'][2]['paired_races'] = 1
                     common.update(prepared_races=3, paired_races=3, paired_jst_days=3)
-                else:
+                elif malformed == 'private':
                     common['days'][0]['private_race_id'] = 'private'
+                else:
+                    candidate['report']['model_comparisons'].pop()
                 candidate['evaluation_sha256'] = digest({key: candidate[key] for key in
                                                        ('report', 'code_sha', 'official_index_commit')})
                 with self.assertRaises(ValueError):
                     shadow._check_matched_evaluation(candidate, STUDY)
+
+    def test_common_private_groups_require_the_same_frozen_pairwise_model_version(self):
+        exact = evaluation_with_common_cohort(self.pin)
+        shadow._check_matched_evaluation(exact, STUDY)
+        group = dict(exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][0])
+        group['model_file_sha256'] = 'e' * 64
+        exact['report']['common_cohort']['cohorts'][0]['model_comparisons'] = [
+            group, *exact['report']['common_cohort']['cohorts'][0]['model_comparisons'][1:]
+        ]
+        exact['evaluation_sha256'] = digest({key: exact[key] for key in
+                                             ('report', 'code_sha', 'official_index_commit')})
+        with self.assertRaises(ValueError):
+            shadow._check_matched_evaluation(exact, STUDY)
 
     def test_owner_encrypted_metrics_pair_keeps_first_ciphertext_and_verifies_its_binding(self):
         from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY

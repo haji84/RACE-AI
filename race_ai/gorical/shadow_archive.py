@@ -1,5 +1,6 @@
 """Create-once storage of GORICAL encrypted P1 records in the existing Git archive."""
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -818,10 +819,38 @@ def _check_common_cohort_group(cohort, paired, paired_days):
                          and group['scores'][market]['gorical']['races'] == races
                          and group['scores'][market]['paired_days'] == days for group in groups),
                      _MATCHED_PERIOD_INVALID)
-    return tuple(sorted(identities))
+    return identities
 
 
-def _check_common_cohort(common, days, *, public):
+def _check_public_common_capacity(groups, paired, paired_days):
+    for arm in _MATCHED_ARMS:
+        by_model = [group['markets'] for group in groups if group['arm'] == arm]
+        for market in ('trifecta', 'exacta'):
+            markets = [model[market] for model in by_model if market in model]
+            archive.need(paired <= sum(row['paired_races'] for row in markets)
+                         and paired_days <= sum(row['paired_days'] for row in markets), _MATCHED_PERIOD_INVALID)
+
+
+def _check_private_common_capacity(cohorts, groups, paired, paired_days):
+    archive.need(type(cohorts) is list and len(cohorts) <= 128, _MATCHED_PERIOD_INVALID)
+    cohort_identities, totals = [], Counter()
+    for cohort in cohorts:
+        identities = _check_common_cohort_group(cohort, paired, paired_days)
+        cohort_identities.append(tuple(sorted(identities)))
+        for identity, group in zip(identities, cohort['model_comparisons'], strict=True):
+            archive.need(identity in groups, _MATCHED_PERIOD_INVALID)
+            for market, scores in group['scores'].items():
+                available = groups[identity]['scores'].get(market)
+                archive.need(available is not None and scores['paired_days'] <= available['paired_days'],
+                             _MATCHED_PERIOD_INVALID)
+                totals[identity, market] += scores['gorical']['races']
+    archive.need(len(set(cohort_identities)) == len(cohort_identities)
+                 and sum(cohort['paired_races'] for cohort in cohorts) == paired
+                 and all(total <= groups[identity]['scores'][market]['gorical']['races']
+                         for (identity, market), total in totals.items()), _MATCHED_PERIOD_INVALID)
+
+
+def _check_common_cohort(common, days, groups, *, public):
     from .prospective_rollup import FOUR_MODEL_COHORT_SCOPE
 
     _matched_fields(common, 'scope models days prepared_races paired_races paired_jst_days'
@@ -841,12 +870,10 @@ def _check_common_cohort(common, days, *, public):
     archive.need(all(type(common[key]) is int and common[key] == value for key, value in (
         ('prepared_races', prepared), ('paired_races', paired), ('paired_jst_days', paired_days))),
         _MATCHED_PERIOD_INVALID)
-    if not public:
-        cohorts = common['cohorts']
-        archive.need(type(cohorts) is list and len(cohorts) <= 128, _MATCHED_PERIOD_INVALID)
-        identities = [_check_common_cohort_group(cohort, paired, paired_days) for cohort in cohorts]
-        archive.need(len(set(identities)) == len(identities)
-                     and sum(cohort['paired_races'] for cohort in cohorts) == paired, _MATCHED_PERIOD_INVALID)
+    if public:
+        _check_public_common_capacity(groups.values(), paired, paired_days)
+    else:
+        _check_private_common_capacity(common['cohorts'], groups, paired, paired_days)
 
 
 def _check_matched_evaluation(evaluation, study, *, closed=True):
@@ -881,11 +908,12 @@ def _check_matched_evaluation(evaluation, study, *, closed=True):
         ('prepared_races', prepared), ('eligible_matches', paired), ('paired_jst_days', paired_days)))
         and bool(groups) == bool(paired) and report['status'] == (
             'MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS'), _MATCHED_PERIOD_INVALID)
-    if has_common:
-        _check_common_cohort(report['common_cohort'], days, public=public)
     identities = [_check_matched_group(group, paired, paired_days, public=public) for group in groups]
     archive.need(len(set(identities)) == len(identities) and checked_sha(evaluation['evaluation_sha256']) == digest({
         key: evaluation[key] for key in ('report', 'code_sha', 'official_index_commit')}), _MATCHED_PERIOD_INVALID)
+    if has_common:
+        by_model = dict(zip(identities, groups, strict=True))
+        _check_common_cohort(report['common_cohort'], days, by_model, public=public)
 
 
 def _matched_bytes(retained):
