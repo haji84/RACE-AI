@@ -4,6 +4,7 @@ from base64 import b64decode, b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from math import isclose
 import os
 import re
 
@@ -74,6 +75,41 @@ def trusted_run(repo, role, env):
     return run
 
 
+def _close_motion(left, right):
+    return (left.keys() == right.keys()
+            and all(values.keys() == right[car].keys()
+                    and all(isclose(value, right[car][name], rel_tol=0, abs_tol=1e-9)
+                            for name, value in values.items()) for car, values in left.items()))
+
+
+def _forecast_disagreement(original, replayed):
+    """Describe an exact replay hold using only predetermined component names."""
+    if original.keys() != replayed.keys():
+        return 'SCHEMA'
+    changed = {key for key, value in original.items() if digest(value) != digest(replayed[key])}
+    groups = [name for name, fields in (
+        ('INPUT', {'input_sha256'}),
+        ('TRAINING', {'training_sha256'}),
+        ('FIELD_OR_ORDER', {'scratch_cars', 'order', 'marginals', 'trifecta', 'exacta'}),
+        ('RIDER_STATE', {'rider_state'}),
+        ('COVERAGE', {'coverage'}),
+        ('SIMULATION', {'simulation'}),
+    ) if changed.intersection(fields)]
+    if 'phases' in changed:
+        before, after = original['phases'], replayed['phases']
+        if before.keys() == after.keys() and all(
+            digest({key: value for key, value in phase.items() if key != 'simulated_means'})
+            == digest({key: value for key, value in after[name].items() if key != 'simulated_means'})
+            for name, phase in before.items()
+        ):
+            close = all(_close_motion(phase['simulated_means'], after[name]['simulated_means'])
+                        for name, phase in before.items())
+            groups.append('MOTION_ROUNDOFF' if close else 'MOTION')
+        else:
+            groups.append('PHASE_LAW')
+    return '_'.join(groups) or 'METADATA'
+
+
 def reproduce_final_lap(original, source):
     """Reproduce the full lap supported by the original final-lap study."""
     return reproduce_lap_times(original, source, include_early=False)['final_lap_times']
@@ -95,7 +131,10 @@ def reproduce_lap_times(original, source, *, include_early):
         replayed['model_version'] += _ADAPTIVE_MODEL_SUFFIX
     final_lap = replayed.pop('final_lap_times')
     early = replayed.pop('early_half_lap_times', None)
-    _require(digest(_without_telemetry(replayed)) == digest(_without_telemetry(frozen)), 'ORIGINAL_FORECAST_CHANGED')
+    official_forecast, replay_forecast = _without_telemetry(frozen), _without_telemetry(replayed)
+    if digest(replay_forecast) != digest(official_forecast):
+        raise FinalLapStudyError('GORICAL_FINAL_LAP_ORIGINAL_FORECAST_CHANGED_' +
+                                 _forecast_disagreement(official_forecast, replay_forecast))
     _require(digest(replayed['half_lap_times']) == digest(half_lap), 'ORIGINAL_HALF_LAP_CHANGED')
     check_final_lap_times(final_lap, half_lap)
     recorded_full = checked_baseline_final_lap_times(original)
