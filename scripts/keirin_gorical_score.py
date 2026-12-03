@@ -366,6 +366,35 @@ def _review_ordered_mc_period(repo, index, code, private, at):
                 input_tree_sha256=scope, daily_readbacks=readbacks)
 
 
+def _log_ordered_mc_review(repo, index, code, private, at):
+    try:
+        ordered = _review_ordered_mc_period(repo, index, code, private, at)
+    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+        ordered = dict(state='HELD_ORDERED_MC_PERIOD_REVIEW', error_type=type(error).__name__)
+    print(json.dumps(dict(ordered_mc_calibration_review=ordered), sort_keys=True, allow_nan=False), flush=True)
+
+
+def _ordered_result_review_due(notice, at):
+    if notice is None:
+        return False
+    study = ordered_mc_calibration_study()
+    return (checked_day(study['first_day']) <= checked_day(notice['day']) <= checked_day(study['last_day'])
+            < at.astimezone(JST).date())
+
+
+def _publish_ordered_result_review(repo, index, private, notice, at):
+    if not _ordered_result_review_due(notice, at):
+        return
+    try:
+        study = ordered_mc_calibration_study()
+        scope = ordered_mc_review_scope(repo, index, study)
+        if read_ordered_mc_review(repo, index, study, scope, private_pem=private) is None:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('ordered_result_review=true', file=output)
+    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_ORDERED_RESULT_REVIEW_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _verify_future_review_trigger(repo):
     from scripts.keirin_gorical_retain_pace import _runtime
 
@@ -484,11 +513,14 @@ def _trajectory_evidence(day, index, code_sha, public_report, counts):
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
-        if (job not in ('official-score', 'comparison-period')
+        if (job not in ('official-score', 'comparison-period', 'ordered-result-review')
                 or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
         result_notice = _verify_event(at)
+        review_ordered_result = job == 'ordered-result-review'
+        if review_ordered_result and not _ordered_result_review_due(result_notice, at):
+            raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_ORDERED_RESULT_REVIEW')
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
@@ -523,12 +555,7 @@ def main():
                 print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
             finally:
                 if review_at.astimezone(JST).date() > checked_day(ordered_mc_calibration_study()['last_day']):
-                    try:
-                        ordered = _review_ordered_mc_period(repo, index, code_sha, private, review_at)
-                    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
-                        ordered = dict(state='HELD_ORDERED_MC_PERIOD_REVIEW', error_type=type(error).__name__)
-                    print(json.dumps(dict(ordered_mc_calibration_review=ordered), sort_keys=True, allow_nan=False),
-                          flush=True)
+                    _log_ordered_mc_review(repo, index, code_sha, private, review_at)
                 try:
                     matched = _review_matched_period(repo, index, code_sha, private, review_at)
                 except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
@@ -539,6 +566,9 @@ def main():
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
+            if review_ordered_result:
+                _log_ordered_mc_review(repo, index, code_sha, private, at)
+                return 0
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             evaluation = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
@@ -611,6 +641,7 @@ def main():
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
         _publish_lap_segment_audit(repo, index, days, private, followup_at)
         _publish_weather_result_plan(repo, index, days, followup_at)
+        _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2

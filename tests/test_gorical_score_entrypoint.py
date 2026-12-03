@@ -23,6 +23,73 @@ RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
+    def test_ordered_result_review_requires_an_enrolled_date_after_jst_close(self):
+        closes = datetime(2026, 12, 9, 15, tzinfo=timezone.utc)
+        enrolled = early_notice(day='2026-12-09')['client_payload']
+        for at, payload in ((closes - timedelta(seconds=1), enrolled), (closes, None),
+                            (closes, dict(enrolled, day='2026-12-10')),
+                            (closes, dict(enrolled, day='2026-12-02'))):
+            with self.subTest(at=at, payload=payload), patch.object(score, 'ordered_mc_review_scope') as scope:
+                score._publish_ordered_result_review('repo', 'index', b'private', payload, at)
+                scope.assert_not_called()
+
+        with (TemporaryDirectory() as temp, patch.object(score, 'ordered_mc_review_scope', return_value='scope'),
+              patch.object(score, 'read_ordered_mc_review', side_effect=(None, {'retained': True})) as readback):
+            path = Path(temp) / 'output'
+            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(path)}):
+                score._publish_ordered_result_review('repo', 'index', b'private', enrolled, closes)
+                score._publish_ordered_result_review('repo', 'index', b'private', enrolled, closes)
+            self.assertEqual(path.read_text(), 'ordered_result_review=true\n')
+            self.assertEqual(readback.call_count, 2)
+            self.assertEqual(readback.call_args.args[-1], 'scope')
+            self.assertEqual(readback.call_args.kwargs, {'private_pem': b'private'})
+
+    def test_closed_result_score_requests_review_and_child_verifies_exact_notice_again(self):
+        at = datetime(2026, 12, 9, 15, 12, tzinfo=timezone.utc)
+        day = '2026-12-09'
+        payload = early_notice(day=day)
+        receipt = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=(at - timedelta(minutes=2)).isoformat())
+        window = json.dumps(dict(started_at=(at - timedelta(minutes=5)).isoformat(), completed_at=None))
+        changes = dict(at=at, archive_day=day, archive_results={'slot': [receipt]},
+                       GORICAL_RESULT_WRITER_WINDOW=window)
+        review_job = dict(GITHUB_JOB='ordered-result-review')
+        with (patch.object(score, 'ordered_mc_review_scope', return_value='scope'),
+              patch.object(score, 'read_ordered_mc_review', return_value=None),
+              patch('race_ai.gorical.weather_trial_auto.result_plan', return_value=None),
+              patch.object(score, '_review_ordered_mc_period', return_value={'state': 'fixture-reviewed'}) as review):
+            daily = self.run_entrypoint(payload, **changes)
+            self.assertEqual(daily.result, 0, daily.error)
+            self.assertIn('ordered_result_review=true\n', daily.outputs)
+            daily.settle.assert_called_once()
+            review.assert_not_called()
+
+            denied = self.run_entrypoint(payload, **(changes | review_job | {'archive_results': {}}))
+            self.assertEqual(denied.result, 2)
+            denied.settle.assert_not_called()
+            review.assert_not_called()
+
+            child = self.run_entrypoint(payload, **changes, **review_job)
+            self.assertEqual(child.result, 0, child.error)
+            child.read_cipher.assert_called_once_with(receipt)
+            child.settle.assert_not_called()
+            child.append.assert_not_called()
+            self.assertEqual(child.outputs, '')
+            self.assertEqual(child.archive.call_args.kwargs['index_commit'], payload['client_payload']['archive_commit'])
+            self.assertEqual(review.call_args.args[1:], ('a' * 40, HEAD, b'fixture-private', at))
+            self.assertEqual(json.loads(child.output)['ordered_mc_calibration_review']['state'], 'fixture-reviewed')
+
+    def test_ordered_result_job_holds_unscoped_notices_before_accessing_private_state(self):
+        at = datetime(2026, 12, 9, 15, 12, tzinfo=timezone.utc)
+        for payload, flags in ((notice(), {}), (early_notice(day='2026-12-10'), {}),
+                               (early_notice(day='2026-12-09'), {'GORICAL_PACE_CLOSED_CHECK': 'true'})):
+            with self.subTest(payload=payload, flags=flags):
+                run = self.run_entrypoint(payload, at=at, GITHUB_JOB='ordered-result-review', **flags)
+                self.assertEqual(run.result, 2)
+                self.assertTrue(run.intact)
+                run.fetch.assert_not_called()
+                run.archive.assert_not_called()
+
     def test_ordered_mc_period_does_not_rescore_existing_immutable_scope(self):
         from race_ai.gorical.evolution import ordered_mc_calibration_study
 
@@ -212,7 +279,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
-                       score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', **changes):
+                       score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -251,7 +318,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(score, 'datetime', SimpleNamespace(now=lambda _: NOW)),
+                patch.object(score, 'datetime', SimpleNamespace(now=lambda _: at)),
                 patch.object(score, '_cmd', side_effect=git) as checkout,
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
                 patch.object(score.official, 'RecordStore', return_value=store, side_effect=archive_error) as archive,
