@@ -163,7 +163,15 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('prospective-checkpoint-audit', job)
         self.assertIn('--as-of "$as_of" --result-set-sha256 "$result_set"', job)
         self.assertNotIn('pages_refresh', job)
-        self.assertNotIn('upload-artifact', job)
+        self.assertIn('--sealed-metrics "$metrics"', job)
+        self.assertIn('GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2', job)
+        self.assertIn('path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json', job)
+        self.assertNotIn('contents: write', job)
+
+        manual = WORKFLOW.with_name('keirin-gorical-research.yml').read_text()
+        self.assertIn('args+=(--sealed-metrics "$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json")', manual)
+        self.assertIn('if: inputs.audit_prospective_checkpoints', manual)
+        self.assertIn('path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json', manual)
 
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
         score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]

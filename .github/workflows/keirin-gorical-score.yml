@@ -442,14 +442,23 @@ jobs:
 
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
+          metrics="$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json"
           evidence="$(python -m scripts.keirin_gorical prospective-checkpoint-audit --repo "$GITHUB_WORKSPACE" \
-            --day "$day" --index-commit "$pin" --as-of "$as_of" --result-set-sha256 "$result_set")"
+            --day "$day" --index-commit "$pin" --as-of "$as_of" --result-set-sha256 "$result_set" --sealed-metrics "$metrics")"
+          metrics_sha="$(sha256sum "$metrics" | cut -d ' ' -f 1)"
           proof="$(jq -ce --arg pin "$pin" --arg result_set "$result_set" --arg code "$GITHUB_SHA" \
-                            --arg run "$GITHUB_RUN_ID" '
-            select(.schema == "GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1" and .archive_commit == $pin
-                   and .result_set_sha256 == $result_set and .coverage.official_result_window_closed == true)
+                            --arg run "$GITHUB_RUN_ID" --arg metrics_sha "$metrics_sha" '
+            select(.schema == "GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2" and .archive_commit == $pin
+                   and .result_set_sha256 == $result_set and .coverage.official_result_window_closed == true
+                   and .metrics_cipher_sha256 == $metrics_sha)
             | . + {code_sha: $code, run_id: $run}' <<< "$evidence")"
           printf 'GORICAL_AUTOMATIC_CHECKPOINT_AUDIT %s\n' "$proof" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-checkpoint-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   retained-pace-replay:
     needs: official-score
