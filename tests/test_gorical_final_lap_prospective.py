@@ -1,6 +1,7 @@
 """Regression coverage for prospective telemetry tied to an unchanged P1."""
 
 from hashlib import sha256
+from math import nextafter, inf
 from io import BytesIO
 from unittest import TestCase
 from unittest.mock import patch
@@ -66,6 +67,21 @@ class ProspectiveFinalLapTests(TestCase):
             self.assertAlmostEqual(row['mean_seconds'] + self.original['baseline_half_lap_times'][car]['mean_seconds'],
                                    times['final_lap_times'][car]['mean_seconds'])
         self.assertEqual(digest(self.original), before)
+
+    def test_failed_replay_reports_only_safe_forecast_components(self):
+        source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
+        result = predict(self.card, [], seed=seed_for(RID), config=CONFIG,
+                         include_half_lap_times=True, include_final_lap_times=True)
+        goal = result['phases']['GOAL']
+        motion = goal['simulated_means']['1']
+        motion['speed_mps'] = nextafter(motion['speed_mps'], inf)
+        with patch.object(study, 'predict', return_value=result):
+            with self.assertRaisesRegex(ValueError, r'^GORICAL_FINAL_LAP_ORIGINAL_FORECAST_CHANGED_MOTION_ROUNDOFF$'):
+                study.reproduce_final_lap(self.original, source)
+
+        changed = dict(self.card, context=dict(self.card['context'], wind_mps=3))
+        with self.assertRaisesRegex(ValueError, r'^GORICAL_FINAL_LAP_ORIGINAL_FORECAST_CHANGED_INPUT'):
+            study.reproduce_final_lap(self.original, OfficialInputs(changed, [], source.comparison_args))
 
     def packets(self, *, early_half_lap_cases=None, readback_count=None):
         chosen = study.checked_selection(DAY, 'e' * 40, _slot(DAY, RID))
