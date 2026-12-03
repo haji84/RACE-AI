@@ -98,7 +98,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=PACE_PATH, upstream='repository_dispatch'))
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_dispatch'))
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_run'))
-        for changes in (dict(conclusion='failure'), dict(run_attempt=2), dict(upstream='schedule'),
+        self.assertTrue(allowed(path=WEATHER_PATH, conclusion='failure'))
+        for changes in (dict(conclusion='cancelled'), dict(conclusion='timed_out'),
+                        dict(run_attempt=2), dict(upstream='schedule'),
                         dict(head_repo=0), dict(source_repo=0), dict(status='in_progress')):
             self.assertFalse(allowed(path=WEATHER_PATH, **changes))
         for change in (dict(run_actor='different'), dict(run_actor_id=99), dict(run_actor_type='User')):
@@ -414,10 +416,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                      [attestation, dict(attestation, id=334)]):
             with self.subTest(jobs=jobs):
                 self.assertEqual(self.run_gate(path=WEATHER_PATH, attempt='1', jobs=jobs)[1], '')
-        for changes in (dict(attempt='2'), dict(conclusion='failure'), dict(upstream='schedule')):
+        for changes in (dict(attempt='2'), dict(conclusion='cancelled'), dict(conclusion='timed_out'),
+                        dict(upstream='schedule')):
             with self.subTest(changes=changes):
                 options = dict(path=WEATHER_PATH, attempt='1', jobs=[attestation])
                 self.assertEqual(self.run_gate(**dict(options, **changes)), (0, '', ''))
+
+    def test_failed_weather_run_requires_its_attestation_to_have_succeeded(self):
+        attestation = _unit(name='weather-attest', run_attempt=1)
+        failed_sidecar = _unit(id=334, name='weather-trial-producer', run_attempt=1, conclusion='failure')
+        options = dict(path=WEATHER_PATH, attempt='1', conclusion='failure')
+        self.assertEqual(self.run_gate(**options, jobs=[attestation, failed_sidecar])[:2], (0, 'ready=true\n'))
+        for jobs in ([failed_sidecar], [dict(attestation, conclusion='failure'), failed_sidecar]):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.run_gate(**options, jobs=jobs)[:2], (0, ''))
 
     def test_non_successful_ambiguous_or_other_attempt_never_unlocks_secrets(self):
         for jobs in ([_unit(name='official-sp-capture')], [_unit(conclusion='failure')],

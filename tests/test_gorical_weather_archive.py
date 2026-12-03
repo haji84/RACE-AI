@@ -96,15 +96,16 @@ class WeatherArchiveTests(TestCase):
 
 
 class WeatherArchiveSourceTests(TestCase):
-    def test_accepts_only_exact_successful_first_weather_source(self):
+    def test_accepts_only_exact_completed_first_weather_source(self):
         identity = dict(id=1416489937, full_name='haji84/RACE-AI')
         source = dict(id=int(RUN_ID), head_branch='main', head_sha=SOURCE_CODE, repository=identity,
                       head_repository=identity, path='.github/workflows/keirin-gorical-research.yml',
                       status='completed', conclusion='success', event='workflow_run', run_attempt=1)
         event = dict(action='completed', repository=identity, workflow_run=source)
         checked_source(event, RUN_ID, '1', SOURCE_CODE)
+        checked_source(dict(event, workflow_run=dict(source, conclusion='failure')), RUN_ID, '1', SOURCE_CODE)
         for changes in (
-            {'event': 'pull_request'}, {'conclusion': 'failure'}, {'run_attempt': True},
+            {'event': 'pull_request'}, {'conclusion': 'cancelled'}, {'conclusion': 'timed_out'}, {'run_attempt': True},
             {'id': int(RUN_ID) + 1}, {'head_sha': 'c' * 40}, {'head_branch': 'topic'},
             {'head_repository': dict(identity, id=0)}, {'path': '.github/workflows/other.yml'},
         ):
@@ -118,6 +119,8 @@ class WeatherArchiveSourceTests(TestCase):
         with (patch.object(weather, '_source', return_value=('202612047401', None)),
               patch.object(weather.weather, '_attest_packets') as verify):
             weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, packets, {})
+            failed = dict(packet, run=dict(packet['run'], conclusion='failure'))
+            weather._verified_observation(Path('.'), RUN_ID, SOURCE_CODE, dict(producer=failed, readback=failed), {})
             verify.reset_mock()
             for changed in (dict(packet, job=dict(packet['job'], run_attempt=2)),
                             dict(packet, run=dict(packet['run'], id=int(RUN_ID) + 1)),

@@ -17,6 +17,7 @@ from .shadow_archive import PREFIX as GORICAL_PREFIX
 
 PREFIX = f'{GORICAL_PREFIX}/weather-observations'
 SCHEMA = 'GORICAL_OFF_TRACK_WEATHER_ARCHIVED_V1'
+SOURCE_CONCLUSIONS = ('success', 'failure')
 MAX_CIPHER_BYTES = 1024 * 1024
 _ROLES = {'producer', 'readback'}
 _PUBLIC_FIELDS = {'schema', 'day_jst', 'race_id', 'run_id', 'code_sha',
@@ -63,7 +64,7 @@ def _verified_observation(repo, run_id, source_code, packets, parent):
         _need(all(type(row.get(key)) is int and row[key] == value
                   for row, key, value in ((run, 'id', int(run_id)), (run, 'run_attempt', 1),
                                           (job, 'run_id', int(run_id)), (job, 'run_attempt', 1)))
-              and run.get('status') == 'completed' and run.get('conclusion') == 'success',
+              and run.get('status') == 'completed' and run.get('conclusion') in SOURCE_CONCLUSIONS,
               'SERVER_RUN')
     _need(type(parent) is dict and parent.keys() == set(_parent_paths(trigger)), 'PARENT_EVIDENCE')
     if trigger is not None:

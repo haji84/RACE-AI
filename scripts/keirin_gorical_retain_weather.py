@@ -30,7 +30,7 @@ def checked_source(event, run_id, attempt, head):
           and upstream.get('head_sha') == head and upstream.get('path') == weather.WORKFLOW
           and upstream.get('event') in weather.POLICY.allowed_events
           and upstream.get('head_branch') == 'main' and upstream.get('status') == 'completed'
-          and upstream.get('conclusion') == 'success'
+          and upstream.get('conclusion') in weather_archive.SOURCE_CONCLUSIONS
           and all(is_repository(upstream.get(field)) for field in ('repository', 'head_repository')), 'SOURCE')
 
 

@@ -47,7 +47,8 @@ jobs:
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' &&
-          github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.run_attempt == 1 &&
+          (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
+          github.event.workflow_run.run_attempt == 1 &&
           (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run')) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' &&
           (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch' ||
@@ -131,7 +132,12 @@ jobs:
               .github/workflows/keirin-gorical-pace.yml:schedule|.github/workflows/keirin-gorical-pace.yml:workflow_dispatch|.github/workflows/keirin-gorical-pace.yml:repository_dispatch)
                 expected_job=fit; fallback_job=aggregate ;;
               .github/workflows/keirin-gorical-research.yml:workflow_dispatch|.github/workflows/keirin-gorical-research.yml:workflow_run)
-                [ "$UPSTREAM_RUN_ATTEMPT" = 1 ] && [ "$UPSTREAM_CONCLUSION" = success ] || exit 0
+                [ "$UPSTREAM_RUN_ATTEMPT" = 1 ] || exit 0
+                # A separate research job can fail after weather attestation succeeds.
+                case "$UPSTREAM_CONCLUSION" in
+                  success|failure) ;;
+                  *) exit 0 ;;
+                esac
                 expected_job=weather-attest ;;
               *) exit 0 ;;
             esac
