@@ -20,6 +20,7 @@ from scripts.keirin_capture_official_form_history import _private_directory
 from . import weather_capture as weather
 from .replay import JST
 from .weather_trial import STUDY, _attest_trial, _save_score
+from .weather_trial_archive import read_day_trials
 from .weather_trial_inventory import find_candidate_runs
 from .weather_trial_receipts import find_retained_score
 from .weather_trial_scoring import score_trial
@@ -64,11 +65,14 @@ def result_plan(repo, days, index, *, at):
     return (dict(schema=PLAN, archive_commit=index, as_of=clock(at.isoformat()).isoformat(), days=out) if out else None)
 
 
-def _select_pairs(repo, day, originals, head, key, client, run_ids, coverage):
+def _select_pairs(repo, day, originals, head, key, client, run_ids, stored, coverage):
     selected = {}
     for run_id in run_ids:
         try:
-            trial, proof = _attest_trial(repo, run_id, head, key, client=client)
+            if run_id in stored:
+                trial, proof = stored[run_id]
+            else:
+                trial, proof = _attest_trial(repo, run_id, head, key, client=client)
             race = trial['race_id']
             if race not in originals or trial['day_jst'] != day:
                 continue
@@ -107,7 +111,7 @@ def _evaluate_pairs(repo, index, key, at, candidates, coverage):
     return evaluated
 
 
-def score_plan(repo, plan, head, key, output, *, now):
+def score_plan(repo, plan, head, key, output, *, now, trial_index=None):
     _require(type(plan) is dict and plan.get('schema') == PLAN and len(plan['days']) in (1, 2), 'PLAN')
     at = clock(plan['as_of'])
     planned_day = at.astimezone(JST).date()
@@ -117,6 +121,7 @@ def score_plan(repo, plan, head, key, output, *, now):
     _require(at <= now and live_day - planned_day <= timedelta(days=1)
              and all(checked_day(day) in allowed for day in days), 'PLAN_CLOCK')
     index = plan['archive_commit']
+    trial_pin = trial_index if trial_index is not None else index
     _require(result_plan(repo, days, index, at=at) == plan, 'PLAN_RESULT_BINDING')
     coverage = Counter(result_candidates=0, scored_races=0, later_paired_origins_skipped=0)
     candidates = []
@@ -127,12 +132,13 @@ def score_plan(repo, plan, head, key, output, *, now):
         originals = {race: store.index['originals'][race] for race in slots}
         coverage['result_candidates'] += len(slots)
         try:
-            run_ids = find_candidate_runs(client, day=day)
+            stored = read_day_trials(repo, trial_pin, day, head, key)
+            run_ids = sorted(set(find_candidate_runs(client, day=day)) | stored.keys(), key=int)
         except _HELD:
             coverage['inventory_held'] += 1
             continue
         try:
-            selected = _select_pairs(repo, day, originals, head, key, client, run_ids, coverage)
+            selected = _select_pairs(repo, day, originals, head, key, client, run_ids, stored, coverage)
         except _UNREADABLE_ORIGIN:
             coverage['origin_availability_held'] += 1
             continue
@@ -193,9 +199,11 @@ def main(argv=None):
         raw = os.environ['GORICAL_WEATHER_RESULT_PLAN']
         _require(key and 0 < len(raw) <= 8192, 'PLAN_OR_KEY')
         plan = json.loads(raw)
-        records.fetch_partial_head(args.repo, with_ancestry=True)
+        trial_pin = records.fetch_partial_head(args.repo, with_ancestry=True)
         output = _private_directory(args.output)
-        report = score_plan(args.repo, plan, head, key, output, now=now)
+        report = score_plan(args.repo, plan, head, key, output, now=now, trial_index=trial_pin)
+        print(json.dumps(dict(scope='GORICAL_WEATHER_SCORE_INPUT_PINS', trial_archive_commit=trial_pin,
+                              result_archive_commit=plan['archive_commit']), sort_keys=True))
         report.update(code_sha=head, run_id=os.environ['GITHUB_RUN_ID'])
         if report['state'] == 'SCORED':
             weather._write(output, 'evidence.json', weather._json_bytes(report))
