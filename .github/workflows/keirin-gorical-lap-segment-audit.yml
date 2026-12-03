@@ -87,7 +87,6 @@ jobs:
           mkdir "$evidence_dir"
           sealed="$evidence_dir/gorical-lap-segment.metrics.sealed.json"
           artifact_name="gorical-lap-segment-metrics-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          audit_args=()
           if [[ -n "$OFFICIAL_REQUEST" ]]; then
             params="$(jq -er '
               select(keys == ["as_of", "day", "index_commit", "result_set_sha256", "study_ref"])
@@ -95,14 +94,16 @@ jobs:
                        and (.result_set_sha256 | test("^[a-f0-9]{64}$")))
               | [.day, .index_commit, .study_ref, .as_of, .result_set_sha256] | @tsv' <<< "$OFFICIAL_REQUEST")"
             IFS=$'\t' read -r JST_DAY INDEX_COMMIT STUDY_REF as_of result_set <<< "$params"
-            audit_args=(--as-of "$as_of" --result-set-sha256 "$result_set"
-                        --lap-receipt "$evidence_dir/lap-segment-receipt.json")
           fi
           [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ &&
              "$STUDY_REF" =~ ^[1-9][0-9]{0,16}:[1-9][0-9]{0,8}$ ]]
-          evidence="$(python -m scripts.keirin_gorical prospective-lap-segment-audit \
-            --repo . --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --study-ref "$STUDY_REF" \
-            --sealed-metrics "$sealed" "${audit_args[@]}")"
+          audit_args=(--repo . --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --study-ref "$STUDY_REF"
+                      --sealed-metrics "$sealed")
+          if [[ -n "$OFFICIAL_REQUEST" ]]; then
+            audit_args+=(--as-of "$as_of" --result-set-sha256 "$result_set"
+                         --lap-receipt "$evidence_dir/lap-segment-receipt.json")
+          fi
+          evidence="$(python -m scripts.keirin_gorical prospective-lap-segment-audit "${audit_args[@]}")"
           printf '%s\n' "$evidence" | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ -n "$OFFICIAL_REQUEST" ]]; then
             scope="$(jq -er --arg pin "$INDEX_COMMIT" --arg result_set "$result_set" --arg code "$GITHUB_SHA" \
