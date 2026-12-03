@@ -14,6 +14,7 @@ from .freeze import _slot, checked_baseline_half_lap_times
 from .model import PHASES
 from .official import T15, _half_lap_report
 from .replay import _summarize, race_metrics
+from .score_privacy import CHECKPOINT_METRICS_SCOPE, open_score_metrics, seal_score_metrics
 from .settlement import (
     OfficialResultClockPending, _baseline_timing_score, _bound_timing_result, _now,
     _official_finish, _official_lookups, _utc, _verified_payload,
@@ -21,10 +22,45 @@ from .settlement import (
 from .shadow_archive import verify_day_records
 
 SCHEMA = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1'
+PUBLIC_SCHEMA = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2'
 CHECKPOINT_DAY = '2026-12-03'
 _REGISTRATION = 'docs/evidence/gorical-611/dec3-beppu-prospective-checkpoint.registration.json'
 _REGISTRATION_FILE_SHA = '61ed1cec82a95a7abbdba2b8dfbac7b76a54dfaa907717316fa0fdb3a1d833b1'
 _PLAN_SHA = '9f5ead6b1e2439a33b469431079c1a7bb548985b4c1da52bdaa992990c222e87'
+
+
+def _counts(values):
+    return {key: count for key, count in values.items() if type(count) is int and count >= 0}
+
+
+def seal_checkpoint_audit(repo, report, private_pem):
+    """Keep exact checkpoint and half-lap scores inside the authenticated owner envelope."""
+    evidence = {key: report[key] for key in (
+        'scope', 'day', 'archive_commit', 'as_of', 'registration_sha256', 'registration_archive',
+        'forecast_and_result_binding_sha256', 'annotation_set_sha256',
+    )}
+    if 'result_set_sha256' in report:
+        evidence['result_set_sha256'] = report['result_set_sha256']
+    evidence.update(
+        schema=PUBLIC_SCHEMA, holds=_counts(report['holds']), archive_origin_holds=_counts(report['archive_origin_holds']),
+        coverage=_counts(report['coverage']) | {
+            'official_result_window_closed': report['coverage']['official_result_window_closed']},
+        phases={phase: {
+            'missing_reference': row['missing_reference'],
+            'unassessed_without_authenticated_pair': row['unassessed_without_authenticated_pair'],
+            'sources': {source: {'references': counts['references'], 'scored': counts['scored']}
+                        for source, counts in row['sources'].items()},
+        } for phase, row in report['phases'].items()},
+        half_lap={key: report['half_lap'][key] for key in ('state', 'measurement_source', 'interval')}
+        | {'coverage': _counts(report['half_lap']['coverage'])},
+    )
+    report_ref = digest(evidence)
+    sealed = seal_score_metrics(repo, report['day'], report_ref=report_ref, scope=CHECKPOINT_METRICS_SCOPE,
+                               observed_at=report['as_of'], metrics=report)
+    if open_score_metrics(sealed, private_pem, report['day'], report_ref=report_ref,
+                          scope=CHECKPOINT_METRICS_SCOPE) != report:
+        raise ValueError('GORICAL_CHECKPOINT_METRICS_READBACK')
+    return evidence | {'evidence_sha256': report_ref, 'metrics_cipher_sha256': sha256(sealed).hexdigest()}, sealed
 
 
 def read_registration(repo, day):
@@ -278,8 +314,8 @@ def run_checkpoint_audit(repo, day, index_commit, private_pem, *, now=_now, as_o
     report = score_checkpoint_cohort(
         registration, base.index['originals'], retained, lookup, private_pem=private_pem, at=at,
         annotations=annotations, timing_lookup=timing_lookup)
-    report.update(archive_commit=child, archive_origin_holds=dict(sorted(archive_holds.items())),
+    report.update(archive_commit=child, as_of=at.isoformat(), archive_origin_holds=dict(sorted(archive_holds.items())),
                   annotation_set_sha256=digest(annotations))
     if expected_result_set_sha256 is not None:
-        report.update(result_set_sha256=expected_result_set_sha256, as_of=at.isoformat())
+        report['result_set_sha256'] = expected_result_set_sha256
     return report | {'evidence_sha256': digest(report)}

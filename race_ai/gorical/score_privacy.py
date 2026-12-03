@@ -12,6 +12,7 @@ DAY_METRICS_SCOPE = 'GORICAL_DAILY_SCORE_METRICS'
 PERIOD_METRICS_SCOPE = 'GORICAL_MATCHED_PERIOD_METRICS'
 PACE_REVIEW_SCOPE = 'GORICAL_PACE_RESEARCH_METRICS'
 ORDERED_REVIEW_SCOPE = 'GORICAL_ORDERED_MC_RESEARCH_METRICS'
+CHECKPOINT_METRICS_SCOPE = 'GORICAL_PROSPECTIVE_CHECKPOINT_METRICS'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -24,7 +25,8 @@ PERIOD_GROUP_FIELDS = (
 
 
 def _binding(day, report_ref, scope):
-    scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE)
+    scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE,
+              CHECKPOINT_METRICS_SCOPE)
     if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))

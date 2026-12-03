@@ -1,8 +1,13 @@
 """Regression coverage for the read-only audit of registered frozen forecasts."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
+from hashlib import sha256
+from io import StringIO
 import json
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -11,6 +16,7 @@ from race_ai.gorical.freeze import _slot
 from race_ai.gorical.model import PHASES
 from race_ai.gorical import prospective_checkpoints as audit
 from research.chatgpt_dt_r1.policy import digest
+from scripts import keirin_gorical
 
 
 DAY = '2026-12-03'
@@ -81,6 +87,39 @@ class CheckpointCohortTests(TestCase):
         public = json.dumps(report)
         for value in (*RACES, 'fixture private original', 'fixture confidential rider', 'fixture key'):
             self.assertNotIn(value, public)
+
+    def test_protected_audit_publishes_coverage_and_writes_only_authenticated_cipher(self):
+        exact, _ = self.evaluate()
+        exact.update(as_of=CLOSED.isoformat(), archive_commit='c' * 40, result_set_sha256='e' * 64,
+                     archive_origin_holds={}, annotation_set_sha256='f' * 64, evidence_sha256='1' * 64)
+        exact['half_lap']['mean_absolute_error_seconds'] = .1234
+        args = ['prospective-checkpoint-audit', '--repo', '.', '--day', DAY, '--index-commit', 'c' * 40]
+        with (TemporaryDirectory() as folder, patch.dict(os.environ, GITHUB_ACTIONS='true'),
+              patch.object(audit, 'run_checkpoint_audit', return_value=exact) as run,
+              patch.object(audit, 'seal_score_metrics', return_value=b'fixture-cipher') as seal,
+              patch.object(audit, 'open_score_metrics', return_value=exact) as decrypt,
+              redirect_stderr(StringIO()), redirect_stdout(StringIO()) as output):
+            self.assertEqual(keirin_gorical.main(args), 2)
+            run.assert_not_called()
+            self.assertEqual(output.getvalue(), '')
+            target = Path(folder) / 'metrics.sealed.json'
+            os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'] = 'fixture'
+            self.assertEqual(keirin_gorical.main(args + ['--sealed-metrics', str(target)]), 0)
+            self.assertEqual(target.read_bytes(), b'fixture-cipher')
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['schema'], audit.PUBLIC_SCHEMA)
+        self.assertEqual(public['phases']['FINAL_BACK']['sources']['official_result'], {'references': 2, 'scored': 2})
+        self.assertEqual(public['half_lap']['coverage'], exact['half_lap']['coverage'])
+        self.assertEqual(public['metrics_cipher_sha256'], sha256(b'fixture-cipher').hexdigest())
+        ref = public['evidence_sha256']
+        self.assertEqual(ref, digest({key: value for key, value in public.items()
+                                     if key not in ('metrics_cipher_sha256', 'evidence_sha256')}))
+        for metric in ('scores', 'log_loss', 'brier', 'mean_absolute_error_seconds', '.1234', '1' * 64):
+            self.assertNotIn(metric, output.getvalue())
+        self.assertIs(seal.call_args.kwargs['metrics'], exact)
+        self.assertEqual(seal.call_args.kwargs['report_ref'], ref)
+        decrypt.assert_called_once_with(b'fixture-cipher', b'fixture', DAY, report_ref=ref,
+                                        scope=audit.CHECKPOINT_METRICS_SCOPE)
 
     def test_open_window_and_missing_forecast_keep_the_fixed_denominator(self):
         def partial(race):

@@ -397,6 +397,7 @@ jobs:
             elif [ "$AUDIT_PROSPECTIVE_CHECKPOINTS" = true ]; then
               [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
               command=prospective-checkpoint-audit
+              args+=(--sealed-metrics "$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json")
             elif [ "$AUDIT_EDITORIAL_PHASE" = true ]; then
               [[ "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
               command=editorial-phase-audit
@@ -461,7 +462,7 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT ', 'GORICAL official editorial phase audit'
           elif report['schema'] == 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT ', 'GORICAL retained visual phase-leader audit'
-          elif report['schema'] == 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1':
+          elif report['schema'] == 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2':
               prefix, title = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT ', 'GORICAL prospective checkpoint audit'
           elif 'research_pace_selection' in report:
               prefix, title = 'GORICAL_RETAINED_PACE_REPLAY ', 'GORICAL retained pace research selection replay'
@@ -473,6 +474,13 @@ jobs:
                     json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
           PYBLOCK
           exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.audit_prospective_checkpoints
+        with:
+          name: gorical-checkpoint-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   weather-observation:
     name: weather-observation
