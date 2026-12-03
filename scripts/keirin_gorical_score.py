@@ -14,7 +14,9 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
 from race_ai.gorical import score_privacy
 from race_ai.gorical.evolution import ordered_mc_calibration_study
-from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review, plan_retained_pace_replay
+from race_ai.gorical.pace_archive import (
+    append_future_review, next_closed_future_review, plan_retained_pace_replay, public_future_review_report,
+)
 from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
 from race_ai.gorical.prospective_rollup import matched_comparison_study
 from race_ai.gorical.replay import JST
@@ -27,6 +29,8 @@ from race_ai.gorical.shadow_archive import (
     append_score_revision,
     ordered_mc_review_scope,
     period_review_scope,
+    public_ordered_review_evidence,
+    public_ordered_review_report,
     read_matched_period_review,
     read_ordered_mc_review,
     verify_day_records,
@@ -300,12 +304,13 @@ def _review_future_pace(repo, index, code, private, at):
                         if reason in _RETRY_PACE_RESULT_HOLDS}
         if not holds and not result_holds and not (pace_holds.keys() - {'pace_independent_readback_held'}):
             days.append(found[0] if found else summarize_pace_day(registration, day, []))
-        readbacks.append(dict(day=day, evaluation_sha256=scored['evaluation_sha256'],
-                              origin_holds=dict(holds), result_holds=result_holds, pace_holds=pace_holds))
+        readbacks.append(dict(day=day, origin_holds=dict(holds), result_holds=result_holds, pace_holds=pace_holds))
     report = combine_future_pace(registration, days, observed_at=at)
-    saved = (append_future_review(repo, index, code, registration, scope, report) if not report['missing_days']
+    saved = (append_future_review(repo, index, code, registration, scope, report, private_pem=private)
+             if not report['missing_days']
              else dict(written=False))
-    return dict(report=report, saved=saved, official_index_commit=index, input_tree_sha256=scope, daily_readbacks=readbacks)
+    return dict(report=public_future_review_report(report), saved=saved, official_index_commit=index,
+                input_tree_sha256=scope, daily_readbacks=readbacks)
 
 
 def _review_ordered_mc_period(repo, index, code, private, at):
@@ -316,10 +321,10 @@ def _review_ordered_mc_period(repo, index, code, private, at):
     if at.astimezone(JST).date() <= last:
         return dict(state='HELD_FUTURE_WINDOW_OPEN')
     scope = ordered_mc_review_scope(repo, index, study)
-    existing = read_ordered_mc_review(repo, index, study, scope)
+    existing = read_ordered_mc_review(repo, index, study, scope, private_pem=private)
     if existing is not None:
         return dict(state='ORDERED_MC_PERIOD_ALREADY_REVIEWED', official_index_commit=index, input_tree_sha256=scope,
-                    retained_evidence_sha256=existing['evidence_sha256'])
+                    public_review_sha256=public_ordered_review_evidence(existing))
 
     days, readbacks = {}, []
     for offset in range((last - first).days + 1):
@@ -337,13 +342,13 @@ def _review_ordered_mc_period(repo, index, code, private, at):
         coverage = daily['coverage'] if daily is not None else {}
         if not origin_holds and not result_holds and not coverage.get('pending', 0):
             days[day] = daily
-        readbacks.append(dict(day=day, evaluation_sha256=scored['evaluation_sha256'],
-                              origin_holds=dict(origin_holds), result_holds=result_holds, coverage=coverage))
+        readbacks.append(dict(day=day, origin_holds=dict(origin_holds), result_holds=result_holds, coverage=coverage))
 
     report = combine_ordered_mc_period(days, observed_at=at)
-    saved = (append_ordered_mc_review(repo, index, code, study, scope, report)
+    saved = (append_ordered_mc_review(repo, index, code, study, scope, report, private_pem=private)
              if not report['missing_days'] else dict(written=False))
-    return dict(report=report, saved=saved, official_index_commit=index, input_tree_sha256=scope, daily_readbacks=readbacks)
+    return dict(report=public_ordered_review_report(report), saved=saved, official_index_commit=index,
+                input_tree_sha256=scope, daily_readbacks=readbacks)
 
 
 def _verify_future_review_trigger(repo):
@@ -354,9 +359,9 @@ def _verify_future_review_trigger(repo):
                              upstream_sha=os.environ['UPSTREAM_PACE_HEAD_SHA']))
 
 
-def _publish_retained_pace_replay(repo, index, code, at):
+def _publish_retained_pace_replay(repo, index, code, private, at):
     try:
-        plan = plan_retained_pace_replay(repo, index, code, at=at)
+        plan = plan_retained_pace_replay(repo, index, code, at=at, private_pem=private)
         if plan is not None:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('retained_pace_replay=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
@@ -463,7 +468,7 @@ def main():
                     matched = dict(state='HELD_MATCHED_COMPARISON_PERIOD_REVIEW', error_type=type(error).__name__)
                 print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False),
                       flush=True)
-            _publish_retained_pace_replay(repo, index, code_sha, review_at)
+            _publish_retained_pace_replay(repo, index, code_sha, private, review_at)
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)

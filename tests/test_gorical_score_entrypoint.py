@@ -33,6 +33,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         with (
             patch.object(score, 'ordered_mc_review_scope', return_value='c' * 64) as scope,
             patch.object(score, 'read_ordered_mc_review', return_value={'evidence_sha256': 'd' * 64}) as saved,
+            patch.object(score, 'public_ordered_review_evidence', return_value='e' * 64) as public,
             patch.object(score, 'run_settlement') as settle,
         ):
             open_window = review(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', NOW)
@@ -40,9 +41,10 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             scope.assert_not_called()
             result = review(Path('.'), 'a' * 40, 'b' * 40, b'fixture-private', at)
         scope.assert_called_once_with(Path('.'), 'a' * 40, study)
-        saved.assert_called_once_with(Path('.'), 'a' * 40, study, 'c' * 64)
+        saved.assert_called_once_with(Path('.'), 'a' * 40, study, 'c' * 64, private_pem=b'fixture-private')
+        public.assert_called_once_with({'evidence_sha256': 'd' * 64})
         settle.assert_not_called()
-        self.assertEqual(result['retained_evidence_sha256'], 'd' * 64)
+        self.assertEqual(result['public_review_sha256'], 'e' * 64)
 
     def test_ordered_mc_period_uses_all_frozen_dates_and_holds_pending_result_revision(self):
         from race_ai.gorical.evolution import ordered_mc_calibration_study
@@ -71,6 +73,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                          [f'2026-12-{day:02d}' for day in range(3, 10)])
         self.assertEqual(checked['report']['state'], 'HELD_FUTURE_EVALUATION_DAYS')
         self.assertEqual(checked['report']['missing_days'], [pending_day])
+        self.assertNotIn('day_reports', checked['report'])
+        self.assertNotIn('evaluation_sha256', checked['daily_readbacks'][0])
         write.assert_not_called()
 
     def test_future_pace_review_reads_only_the_fixed_official_window(self):
@@ -93,6 +97,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(result['report']['missing_days'], [])
         self.assertEqual(result['report']['paired_races'], 0)
         self.assertEqual(write.call_args.args[1:5], ('a' * 40, 'b' * 40, registration, proof['input_tree_sha256']))
+        self.assertEqual(write.call_args.kwargs, {'private_pem': b'fixture-private'})
+        self.assertNotIn('arms', result['report'])
+        self.assertNotIn('evidence_sha256', result['report']['by_day'][0])
 
     def test_closed_window_can_retry_a_transient_independent_readback_hold(self):
         registration = dict(REGISTERED, minimum_paired_jst_days=FUTURE_MIN_DAYS,

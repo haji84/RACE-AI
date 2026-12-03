@@ -19,6 +19,8 @@ from .replay import JST
 PREFIX = 'state/keirin/gorical/v1'
 RECEIPT = 'GORICAL_SHADOW_GIT_RECEIPT_V1'
 _ORDERED_MC_REVIEW_SCHEMA = 'GORICAL_ORDERED_MC_PROSPECTIVE_RETAINED_V1'
+_ORDERED_MC_PRIVATE_REVIEW_SCHEMA = 'GORICAL_ORDERED_MC_PROSPECTIVE_RETAINED_V2'
+_ORDERED_MC_PUBLIC_REPORT_SCHEMA = 'GORICAL_ORDERED_MC_PROSPECTIVE_PUBLIC_V2'
 _ORDERED_MC_REVIEW_BYTES = 32_768
 _MATCHED_REVIEW_SCHEMA = 'GORICAL_MATCHED_PERIOD_RETAINED_V1'
 _MATCHED_REVIEW_BYTES = 32_768
@@ -509,25 +511,101 @@ def _check_ordered_mc_research_decision(retained, study):
                  and decision['operational_model_changed'] is False, 'GORICAL_ORDERED_MC_REVIEW_DECISION')
 
 
-def read_ordered_mc_review(repo, pin, study, scope):
-    raw = archive.read_blob_bytes(repo, pin, _ordered_mc_review_path(study, scope), max_bytes=_ORDERED_MC_REVIEW_BYTES)
+def public_ordered_review_report(report):
+    """Expose outcome availability and decision status without prediction metrics."""
+    fields = ('study_sha256', 'first_day', 'last_day', 'observed_at', 'state', 'missing_days',
+              'pending_days', 'paired_races', 'paired_jst_days', 'back_leader_paired_races',
+              'operational_model_changed')
+    public = {key: report[key] for key in fields}
+    first, last = (checked_day(public[key]) for key in ('first_day', 'last_day'))
+    checked_sha(public['study_sha256'])
+    clock(public['observed_at'])
+    archive.need((last - first).days == 6 and public['state'] in (
+        'HELD_FUTURE_WINDOW_OPEN', 'HELD_FUTURE_EVALUATION_DAYS', 'HELD_FUTURE_PAIRED_COVERAGE',
+        'FUTURE_REJECTED', 'FUTURE_VALIDATED_SHADOW_ONLY')
+        and public['operational_model_changed'] is False, 'GORICAL_ORDERED_MC_PUBLIC_REPORT')
+    for name in ('missing_days', 'pending_days'):
+        days = public[name]
+        archive.need(type(days) is list and len(days) <= 7 and days == sorted(set(days))
+                     and all(first <= checked_day(day) <= last for day in days), 'GORICAL_ORDERED_MC_PUBLIC_DAYS')
+    counts = {key: public[key] for key in ('paired_races', 'paired_jst_days', 'back_leader_paired_races')}
+    coverage = report['coverage']
+    archive.need(type(coverage) is dict and coverage.keys() == {'encountered', 'admitted', 'pending', 'held', 'scored'}
+                 and all(type(value) is int and 0 <= value <= 7 * 99 * 12
+                         for value in (*counts.values(), *coverage.values()))
+                 and counts['paired_jst_days'] <= min(7, counts['paired_races'])
+                 and counts['paired_races'] == coverage['scored']
+                 and counts['back_leader_paired_races'] <= counts['paired_races'], 'GORICAL_ORDERED_MC_PUBLIC_COUNTS')
+    return dict(public, schema=_ORDERED_MC_PUBLIC_REPORT_SCHEMA, coverage=dict(coverage))
+
+
+def _public_ordered_decision(decision):
+    return {key: decision[key] for key in ('state', 'selected_candidate_parameter_sha256',
+                                          'operational_model_changed')}
+
+
+def _ordered_public_receipt(retained):
+    provenance = {key: retained[key] for key in ('official_index_commit', 'scoring_code_commit', 'input_tree_sha256')}
+    return dict(provenance, schema=_ORDERED_MC_PRIVATE_REVIEW_SCHEMA,
+                report=public_ordered_review_report(retained['report']),
+                research_decision=_public_ordered_decision(retained['research_decision']))
+
+
+def public_ordered_review_evidence(retained):
+    """Keep a public lookup handle for both new and historical reviews."""
+    if retained['schema'] == _ORDERED_MC_PRIVATE_REVIEW_SCHEMA:
+        return checked_sha(retained['evidence_sha256'])
+    return digest(_ordered_public_receipt(retained))
+
+
+def _ordered_review_bytes(retained):
+    return (json.dumps(retained, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+
+
+def read_ordered_mc_review(repo, pin, study, scope, *, private_pem=None):
+    path = _ordered_mc_review_path(study, scope)
+    metrics_path = _metrics_path(path)
+    raw = archive.read_blob_bytes(repo, pin, path, max_bytes=_ORDERED_MC_REVIEW_BYTES)
     if raw is None:
+        archive.need(archive.read_blob_bytes(repo, pin, metrics_path, max_bytes=MAX_CIPHER_BYTES) is None,
+                     'GORICAL_ORDERED_MC_REVIEW_METRICS_PAIR')
         return None
     retained = json.loads(raw)
+    archive.need(type(retained) is dict, 'GORICAL_ORDERED_MC_REVIEW_RECEIPT')
     sealed = {key: value for key, value in retained.items() if key != 'evidence_sha256'}
-    archive.need(retained.keys() == {'schema', 'official_index_commit', 'scoring_code_commit', 'input_tree_sha256',
-                                     'report', 'research_decision', 'evidence_sha256'}
-                 and retained['schema'] == _ORDERED_MC_REVIEW_SCHEMA
+    keys = {'schema', 'official_index_commit', 'scoring_code_commit', 'input_tree_sha256', 'report',
+            'research_decision', 'evidence_sha256'}
+    encrypted_review = retained.get('schema') == _ORDERED_MC_PRIVATE_REVIEW_SCHEMA
+    archive.need(retained.keys() == (keys | {'metrics_cipher_sha256'} if encrypted_review else keys)
+                 and retained['schema'] in (_ORDERED_MC_REVIEW_SCHEMA, _ORDERED_MC_PRIVATE_REVIEW_SCHEMA)
                  and retained['evidence_sha256'] == digest(sealed) and retained['input_tree_sha256'] == scope
                  and all(type(retained[key]) is str and archive.COMMIT.fullmatch(retained[key])
                          for key in ('official_index_commit', 'scoring_code_commit')),
                  'GORICAL_ORDERED_MC_REVIEW_RECEIPT')
-    _check_ordered_mc_period(retained['report'], study)
-    _check_ordered_mc_research_decision(retained, study)
     official_pin = retained['official_index_commit']
     ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', official_pin, pin, okay=True)
     archive.need(ancestry == 0 and ordered_mc_review_scope(repo, official_pin, study) == scope,
                  'GORICAL_ORDERED_MC_REVIEW_RECEIPT_SCOPE')
+    if encrypted_review:
+        from .score_privacy import ORDERED_REVIEW_SCOPE, open_score_metrics
+
+        archive.need(bool(private_pem), 'GORICAL_ORDERED_MC_REVIEW_OWNER_KEY_REQUIRED')
+        archive.need(raw == _ordered_review_bytes(retained), 'GORICAL_ORDERED_MC_REVIEW_RECEIPT')
+        metrics = archive.read_blob_bytes(repo, pin, metrics_path, max_bytes=MAX_CIPHER_BYTES)
+        archive.need(metrics is not None and sha256(metrics).hexdigest() == retained['metrics_cipher_sha256'],
+                     'GORICAL_ORDERED_MC_REVIEW_METRICS_PAIR')
+        public = {key: value for key, value in sealed.items() if key != 'metrics_cipher_sha256'}
+        private = open_score_metrics(metrics, private_pem, study['last_day'],
+                                     report_ref=digest(public), scope=ORDERED_REVIEW_SCOPE)
+        archive.need(type(private) is dict and private.keys() == {'report', 'research_decision'},
+                     'GORICAL_ORDERED_MC_REVIEW_METRICS_PAIR')
+        retained = retained | private
+        archive.need(_ordered_public_receipt(retained) == public, 'GORICAL_ORDERED_MC_REVIEW_PUBLIC_BINDING')
+    _check_ordered_mc_period(retained['report'], study)
+    _check_ordered_mc_research_decision(retained, study)
+    if not encrypted_review:
+        archive.need(archive.read_blob_bytes(repo, pin, metrics_path, max_bytes=MAX_CIPHER_BYTES) is None,
+                     'GORICAL_ORDERED_MC_REVIEW_METRICS_PAIR')
     return retained
 
 
@@ -549,49 +627,75 @@ def _ordered_mc_research_decision(report, study, previous):
                 operational_model_changed=False)
 
 
-def append_ordered_mc_review(repo, pin, code, study, scope, report, *, synthetic_local=False):
-    """Retain a closed aggregate and recompute the research decision on official corrections."""
+def append_ordered_mc_review(repo, pin, code, study, scope, report, *, private_pem=None, synthetic_local=False):
+    """Retain the closed evaluation and recompute the research decision on corrections."""
+    from .score_privacy import ORDERED_REVIEW_SCOPE, open_score_metrics, seal_score_metrics
+
     _check_ordered_mc_period(report, study)
+    archive.need(bool(private_pem) or synthetic_local, 'GORICAL_ORDERED_MC_REVIEW_OWNER_KEY_REQUIRED')
     archive.need(all(type(value) is str and archive.COMMIT.fullmatch(value) for value in (pin, code)),
                  'GORICAL_ORDERED_MC_REVIEW_PROVENANCE')
     path = _ordered_mc_review_path(study, scope)
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     archive.need(ordered_mc_review_scope(repo, pin, study) == scope, 'GORICAL_ORDERED_MC_REVIEW_SCOPE')
+
+    def result(written, head, retained):
+        if private_pem:
+            proof = public_ordered_review_evidence(retained)
+            decision = _public_ordered_decision(retained['research_decision'])
+        else:
+            proof, decision = retained['evidence_sha256'], retained['research_decision']
+        return dict(written=written, archive_commit=head, retained_evidence_sha256=proof, research_decision=decision)
+
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
         lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
         archive.need(lineage == 0, 'GORICAL_ORDERED_MC_REVIEW_LINEAGE')
         if ordered_mc_review_scope(repo, head, study) != scope:
             return dict(written=False, state='HELD_ORDERED_MC_REVIEW_SCOPE_CHANGED')
-        existing = read_ordered_mc_review(repo, head, study, scope)
+        existing = read_ordered_mc_review(repo, head, study, scope, private_pem=private_pem)
         if existing is not None:
-            return dict(written=False, archive_commit=head, retained_evidence_sha256=existing['evidence_sha256'],
-                        research_decision=existing['research_decision'])
+            return result(False, head, existing)
         _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
                                   '--diff-filter=A', '-1', '--format=', '--name-only', head, '--', path.rsplit('/', 1)[0])
-        previous_paths = listing.splitlines()
-        archive.need(len(previous_paths) <= 1, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+        entries = listing.splitlines()
+        previous_paths = [entry for entry in entries if not entry.endswith('.metrics.sealed.json')]
+        archive.need(len(previous_paths) <= 1 and (not entries or len(previous_paths) == 1)
+                     and (not entries or set(entries) <= {previous_paths[0], _metrics_path(previous_paths[0])}),
+                     'GORICAL_ORDERED_MC_PRIOR_REVIEW')
         previous = None
         if previous_paths:
             prior_scope = previous_paths[0].rsplit('/', 1)[-1].removesuffix('.json')
-            previous = read_ordered_mc_review(repo, head, study, prior_scope)
+            previous = read_ordered_mc_review(repo, head, study, prior_scope, private_pem=private_pem)
             archive.need(previous is not None, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
             lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
                                       previous['official_index_commit'], pin, okay=True)
             archive.need(lineage == 0, 'GORICAL_ORDERED_MC_REVIEW_PIN_OUTDATED')
         decision = _ordered_mc_research_decision(report, study, previous)
+        private = dict(report=report, research_decision=decision)
         retained = dict(schema=_ORDERED_MC_REVIEW_SCHEMA, official_index_commit=pin, scoring_code_commit=code,
-                        input_tree_sha256=scope, report=report, research_decision=decision)
+                        input_tree_sha256=scope, **private)
+        files = {}
+        if private_pem:
+            retained = _ordered_public_receipt(retained)
+            report_ref = digest(retained)
+            cipher = seal_score_metrics(repo, study['last_day'], report_ref=report_ref,
+                                        scope=ORDERED_REVIEW_SCOPE, observed_at=report['observed_at'], metrics=private)
+            archive.need(open_score_metrics(cipher, private_pem, study['last_day'], report_ref=report_ref,
+                                            scope=ORDERED_REVIEW_SCOPE) == private,
+                         'GORICAL_ORDERED_MC_REVIEW_METRICS_READBACK')
+            retained['metrics_cipher_sha256'] = sha256(cipher).hexdigest()
+            files[_metrics_path(path)] = cipher
         retained['evidence_sha256'] = digest(retained)
-        raw = (json.dumps(retained, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
-        archive.need(len(raw) <= _ORDERED_MC_REVIEW_BYTES, 'GORICAL_ORDERED_MC_REVIEW_BYTES')
-        result, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL ordered calibration review')
-        if result == 0:
+        raw = _ordered_review_bytes(retained)
+        archive.need(len(raw) < _ORDERED_MC_REVIEW_BYTES, 'GORICAL_ORDERED_MC_REVIEW_BYTES')
+        files[path] = raw
+        status, after = archive._push_archive_files(repo, head, files, 'archive(keirin): GORICAL ordered calibration review')
+        if status == 0:
             latest = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
-            archive.need(read_ordered_mc_review(repo, latest, study, scope) == retained,
-                         'GORICAL_ORDERED_MC_REVIEW_READBACK')
-            return dict(written=True, archive_commit=after, retained_evidence_sha256=retained['evidence_sha256'],
-                        research_decision=decision)
+            opened = read_ordered_mc_review(repo, latest, study, scope, private_pem=private_pem)
+            archive.need(opened == retained | private, 'GORICAL_ORDERED_MC_REVIEW_READBACK')
+            return result(True, after, opened)
     raise archive.GitCipherArchiveError('GORICAL_ORDERED_MC_REVIEW_CONCURRENT_WRITE_EXHAUSTED')
 
 

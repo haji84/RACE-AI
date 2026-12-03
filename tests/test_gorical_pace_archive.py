@@ -134,26 +134,26 @@ class PaceArchiveTests(TestCase):
                 select.reset_mock()
                 select.return_value = dict(state=state, review_evidence_sha256='9' * 64)
                 self.assertEqual(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at), plan)
-                select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+                select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD, private_pem=None)
             self.assertTrue(all(call.args == ('.', '2026-12-14') and call.kwargs == {'index_commit': PIN}
                                 for call in store.call_args_list))
             select.reset_mock()
             select.return_value = dict(state='RESEARCH_PACE_REJECTED')
             self.assertIsNone(pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at))
-            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD, private_pem=None)
 
             select.reset_mock()
             select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_SCOPE')
             with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
                 pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
-            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD)
+            select.assert_called_once_with('.', PIN, '2026-12-06', '2026-12-14', HEAD, private_pem=None)
 
             paths.add(f'{pace_archive.FUTURE_PREFIX}/2026-12-08.json')
             select.reset_mock()
             select.side_effect = ValueError('FUTURE_RESEARCH_SELECTION_CLOCK')
             with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
                 pace_archive.plan_retained_pace_replay('.', PIN, HEAD, at=at)
-            select.assert_called_once_with('.', PIN, '2026-12-08', '2026-12-14', HEAD)
+            select.assert_called_once_with('.', PIN, '2026-12-08', '2026-12-14', HEAD, private_pem=None)
 
             select.reset_mock()
             prior = {'observed_at': '2026-12-14T14:55:00Z'}
@@ -402,9 +402,11 @@ class PaceArchiveTests(TestCase):
             self.assertEqual(latest, saved_review['archive_commit'])
             self.assertIsNone(pace_archive.next_closed_future_review(writer, latest, closed))
             study_first, later_day = active['first_day'], '2026-12-12'
+            private_pem = None
 
             def read_selection(pin, day=later_day):
-                return pace_archive.read_research_pace_selection(reader, pin, study_first, day, HEAD)
+                return pace_archive.read_research_pace_selection(reader, pin, study_first, day, HEAD,
+                                                                  private_pem=private_pem)
 
             def replay_report(pin, *, selected=True):
                 from scripts import keirin_gorical as replay
@@ -419,7 +421,8 @@ class PaceArchiveTests(TestCase):
                 if selected:
                     command.extend(['--retained-pace-study-first', study_first])
                 stdout, stderr = StringIO(), StringIO()
-                with (patch.dict(os.environ, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only', GITHUB_SHA=HEAD),
+                test_key = private_pem.decode() if private_pem else 'fixture-only'
+                with (patch.dict(os.environ, RACE_AI_KEIRIN_PRIVATE_RSA_PEM=test_key, GITHUB_SHA=HEAD),
                       patch.object(replay, 'check_output', return_value=HEAD),
                       patch('race_ai.gorical.official.run_official_replay', side_effect=replay_fixture),
                       redirect_stdout(stdout), redirect_stderr(stderr)):
@@ -458,11 +461,38 @@ class PaceArchiveTests(TestCase):
             ], observed_at=closed)
             with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_SCOPE'):
                 read_selection(changed_index)
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+            from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+            key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+            private_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption())
+            public = key.public_key()
+            owner_key = reader / OWNER_PUBLIC_KEY
+            owner_key.parent.mkdir(parents=True, exist_ok=True)
+            owner_key.write_bytes(public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+            key_pin = sha256(public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+            pinning = patch.object(pace_archive.score_privacy.codec.storage, 'PINNED_OWNER_SPKI_SHA256', key_pin.hexdigest())
+            pinning.start()
+            self.addCleanup(pinning.stop)
+            with (patch.object(archive, '_push_archive_files') as push,
+                  self.assertRaisesRegex(ValueError, 'EVIDENCE_OWNER_PRIVATE_PEM')):
+                pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
+                                                  private_pem=b'invalid', synthetic_local=True)
+            push.assert_not_called()
             with patch.dict(os.environ, GIT_COMMITTER_DATE=closed.isoformat()):
                 chosen = pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
-                                                           synthetic_local=True)
+                                                           private_pem=private_pem, synthetic_local=True)
             self.assertEqual(chosen['research_decision']['state'], 'RESEARCH_PACE_ADOPTED')
             self.assertEqual(chosen['research_decision']['selected_final_pace_scale'], active['final_pace_scale'])
+            chosen_path = pace_archive._future_review_path(active, amended_scope)
+            public_result = json.loads(archive.read_blob_bytes(reader, chosen['archive_commit'], chosen_path))
+            self.assertEqual(public_result['report'], pace_archive.public_future_review_report(accepted))
+            self.assertNotIn('arms', public_result['report'])
+            self.assertNotIn(accepted['evidence_sha256'], str(public_result))
+            with self.assertRaisesRegex(ValueError, 'FUTURE_REVIEW_METRICS_PAIR'):
+                pace_archive.read_research_pace_selection(reader, chosen['archive_commit'], study_first, later_day, HEAD)
             adopted = replay_report(chosen['archive_commit'])
             self.assertEqual(adopted['predictor_config']['final_pace_scale'], active['final_pace_scale'])
             self.assertNotEqual(adopted['distribution_sha256'], baseline['distribution_sha256'])
@@ -473,6 +503,11 @@ class PaceArchiveTests(TestCase):
                 writer, parent, {amended: b'{"corrected":true}\n'}, 'Invented source correction', replace_path=amended)
             self.assertEqual(status, 0)
             pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
+            with patch.object(archive, '_push_archive_files') as push:
+                missed = pace_archive.append_future_review(reader, changed_index, HEAD, active, amended_scope, accepted,
+                                                           private_pem=private_pem, synthetic_local=True)
+            self.assertEqual(missed['state'], 'HELD_FUTURE_REVIEW_SCOPE_CHANGED')
+            push.assert_not_called()
             _, corrected_scope = pace_archive.next_closed_future_review(reader, corrected_index, closed)
             regressed = combine_future_pace(active, [
                 summarize_pace_day(active, day, [sample(.9)] * 25 if i < 4 else [])
@@ -482,7 +517,7 @@ class PaceArchiveTests(TestCase):
                 read_selection(corrected_index)
             with patch.dict(os.environ, GIT_COMMITTER_DATE='2026-12-10T23:59:50+09:00'):
                 restored = pace_archive.append_future_review(reader, corrected_index, HEAD, active, corrected_scope,
-                                                             regressed, synthetic_local=True)
+                                                             regressed, private_pem=private_pem, synthetic_local=True)
             with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_CLOCK'):
                 read_selection(restored['archive_commit'], '2026-12-11')
             decision = restored['research_decision']
@@ -503,7 +538,7 @@ class PaceArchiveTests(TestCase):
                 'Invented invalid research selection replacement', replace_path=review_path)
             self.assertEqual(status, 0)
             pace_archive.official.fetch_partial_head(reader, synthetic_local=True, with_ancestry=True)
-            with self.assertRaisesRegex(ValueError, 'FUTURE_RESEARCH_SELECTION_IMMUTABILITY'):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_SCORE_METRICS_BINDING'):
                 read_selection(replaced)
 
             path = f"{pace_archive.FUTURE_PREFIX}/{active['first_day']}.json"

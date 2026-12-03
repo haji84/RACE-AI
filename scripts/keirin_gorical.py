@@ -194,7 +194,7 @@ def main(argv=None):
                 if os.environ.get('GITHUB_SHA', head) != head:
                     raise ValueError('GORICAL_PACE_CHECKOUT_CHANGED')
                 selection = read_research_pace_selection(args.repo, args.index_commit, args.retained_pace_study_first,
-                                                        args.day, head)
+                                                        args.day, head, private_pem=private)
                 predict = partial(predict, final_pace_scale=selection['final_pace_scale'])
             report = run_official_replay(repo=args.repo, day=args.day, index_commit=args.index_commit,
                 private_pem=private, count=args.count, predict=predict, config=config,
