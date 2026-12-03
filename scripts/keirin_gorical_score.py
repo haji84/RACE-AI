@@ -384,14 +384,19 @@ def _ordered_result_review_due(notice, at, *, scheduled=False):
 
 
 def _publish_ordered_result_review(repo, index, private, notice, at, *, scheduled=False):
-    if not _ordered_result_review_due(notice, at, scheduled=scheduled):
+    due = _ordered_result_review_due(notice, at, scheduled=scheduled)
+    if not due and not scheduled:
         return
     try:
-        study = ordered_mc_calibration_study()
-        scope = ordered_mc_review_scope(repo, index, study)
-        if read_ordered_mc_review(repo, index, study, scope, private_pem=private) is None:
+        pending = False
+        if due:
+            study = ordered_mc_calibration_study()
+            scope = ordered_mc_review_scope(repo, index, study)
+            pending = read_ordered_mc_review(repo, index, study, scope, private_pem=private) is None
+        if pending or scheduled:
+            # The scheduled job retries a missing plan and skips a definitive hold.
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-                print('ordered_result_review=true', file=output)
+                print('ordered_result_review=' + ('true' if pending else 'false'), file=output)
     except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
         print(json.dumps(dict(state='HELD_ORDERED_RESULT_REVIEW_PLAN', error_type=type(error).__name__)), flush=True)
 
@@ -521,8 +526,6 @@ def main():
         result_notice = _verify_event(at)
         scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
         review_ordered_result = job == 'ordered-result-review'
-        if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
-            raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_ORDERED_RESULT_REVIEW')
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
@@ -535,6 +538,12 @@ def main():
         if scheduled and (job not in ('official-score', 'ordered-result-review')
                           or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
+        if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
+            if scheduled:
+                print(json.dumps(dict(ordered_mc_calibration_review=dict(state='HELD_FUTURE_WINDOW_OPEN'))),
+                      flush=True)
+                return 0
+            raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_ORDERED_RESULT_REVIEW')
         if review_future:
             if job != 'official-score' or result_notice is not None or os.environ.get('GORICAL_SCORE_DAY'):
                 raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_FUTURE_PACE')
@@ -551,10 +560,10 @@ def main():
             _log_ordered_mc_review(repo, index, code_sha, private, at)
             return 0
         if scheduled:
+            _publish_ordered_result_review(repo, index, private, None, at, scheduled=True)
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
-            _publish_ordered_result_review(repo, index, private, None, at, scheduled=True)
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)

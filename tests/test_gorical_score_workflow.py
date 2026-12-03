@@ -171,7 +171,6 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected", job)
         self.assertIn("github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready'", job)
         self.assertIn(f"github.event_name == 'schedule' && github.event.schedule == '{MATCHED_REVIEW_CRON}'", job)
-        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.ordered_result_review == 'true'", job)
         self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', job)
         self.assertIn('permissions:\n      contents: write\n      actions: read', job)
         self.assertIn('concurrency:\n      group: gorical-pace-evidence\n      cancel-in-progress: false', job)
@@ -180,6 +179,28 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         pages = text.split('  pages-refresh:\n', 1)[1].split('  ordered-result-review:\n', 1)[0]
         self.assertIn('needs: official-score', pages)
         self.assertNotIn('ordered_result_review', pages)
+        guard = job.split('${{ !cancelled()', 1)[1].split(' }}', 1)[0]
+        guard = ('not cancelled' + ' '.join(guard.split())).replace('&&', ' and ').replace('||', ' or ')
+        guard = guard.replace('needs.official-score', 'needs.score')
+
+        def allowed(*, kind='schedule', cron=MATCHED_REVIEW_CRON, ready='true', parent='failure', plan='',
+                    action=EARLY_ACTION, protected=True, cancelled=False):
+            github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                     event_name=kind, event=SimpleNamespace(schedule=cron, action=action))
+            needs = SimpleNamespace(signal=SimpleNamespace(result='success', outputs=SimpleNamespace(ready=ready)),
+                                    score=SimpleNamespace(result=parent, outputs=SimpleNamespace(ordered_result_review=plan)))
+            return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs, cancelled=cancelled))
+
+        self.assertTrue(allowed())
+        self.assertTrue(allowed(plan='true'))
+        self.assertFalse(allowed(plan='false'))
+        self.assertFalse(allowed(cron='0 0 * * *'))
+        self.assertFalse(allowed(ready='false'))
+        self.assertFalse(allowed(protected=False))
+        self.assertFalse(allowed(cancelled=True))
+        self.assertFalse(allowed(kind='repository_dispatch', plan='true'))
+        self.assertFalse(allowed(kind='repository_dispatch', parent='success', plan='true', action=ACTION))
+        self.assertTrue(allowed(kind='repository_dispatch', parent='success', plan='true'))
 
     def test_checkpoint_audit_is_an_independent_read_only_consumer(self):
         text = WORKFLOW.read_text()
@@ -837,6 +858,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
             event = Path(temp) / 'event.json'
             event.write_text(json.dumps({'schedule': cron}))
             os.environ['GITHUB_EVENT_PATH'] = str(event)
+            os.environ['GITHUB_OUTPUT'] = str(Path(temp) / 'github-output')
             date.now.return_value = self.closed
             exit_code = score.main()
             daily.assert_not_called()

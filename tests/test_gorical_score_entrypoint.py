@@ -100,15 +100,18 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
               patch.object(score, 'ordered_mc_review_scope', side_effect=['a' * 64, 'a' * 64, 'b' * 64]) as scope,
               patch.object(score, 'read_ordered_mc_review', side_effect=[None, {'retained': True}, None]) as saved,
               patch.object(score, '_review_ordered_mc_period', return_value={'state': 'fixture-reviewed'}) as review):
-            closed_early = self.run_entrypoint(payload, at=previous, **env)
-            self.assertEqual(closed_early.outputs, '')
+            open_parent = self.run_entrypoint(payload, at=previous, **env)
+            self.assertEqual(open_parent.outputs, 'ordered_result_review=false\n')
             scope.assert_not_called()
             saved.assert_not_called()
-            blocked = self.run_entrypoint(payload, at=previous, **child)
-            self.assertEqual(blocked.result, 2)
-            blocked.fetch.assert_not_called()
+            unopened = self.run_entrypoint(payload, at=previous, **child)
+            self.assertEqual(unopened.result, 0, unopened.error)
+            self.assertTrue(unopened.intact)
+            unopened.fetch.assert_not_called()
+            self.assertEqual(json.loads(unopened.output)['ordered_mc_calibration_review']['state'],
+                             'HELD_FUTURE_WINDOW_OPEN')
 
-            for expected in ('ordered_result_review=true\n', '', 'ordered_result_review=true\n'):
+            for expected in ('ordered_result_review=true\n', 'ordered_result_review=false\n', 'ordered_result_review=true\n'):
                 parent = self.run_entrypoint(payload, at=scheduled, **env)
                 self.assertEqual(parent.result, 0, parent.error)
                 self.assertEqual(parent.outputs, expected)
@@ -133,6 +136,22 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertEqual(reread.outputs, '')
             review.assert_called_once_with(repo, 'a' * 40, HEAD, b'fixture-private', scheduled)
             self.assertEqual(json.loads(reread.output)['ordered_mc_calibration_review']['state'], 'fixture-reviewed')
+
+    def test_schedule_plans_ordered_review_before_unrelated_matched_review_fails(self):
+        scheduled = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
+        payload = {'schedule': MATCHED_REVIEW_CRON}
+        with (patch.object(score, '_review_matched_period', side_effect=OSError('private-matched-readback')),
+              patch.object(score, 'ordered_mc_review_scope', return_value='a' * 64),
+              patch.object(score, 'read_ordered_mc_review', return_value=None),
+              patch.object(score, '_review_ordered_mc_period', return_value={'state': 'fixture-reviewed'}) as review):
+            parent = self.run_entrypoint(payload, at=scheduled, GITHUB_EVENT_NAME='schedule')
+            self.assertEqual(parent.result, 2)
+            self.assertEqual(parent.outputs, 'ordered_result_review=true\n')
+            self.assertNotIn('private-matched-readback', parent.error)
+            child = self.run_entrypoint(payload, at=scheduled, GITHUB_EVENT_NAME='schedule',
+                                        GITHUB_JOB='ordered-result-review')
+        self.assertEqual(child.result, 0, child.error)
+        review.assert_called_once()
 
     def test_ordered_mc_period_does_not_rescore_existing_immutable_scope(self):
         from race_ai.gorical.evolution import ordered_mc_calibration_study
