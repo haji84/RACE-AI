@@ -91,6 +91,11 @@ on:
         type: boolean
         required: false
         default: false
+      audit_takeo_video:
+        description: 'Verify approved Takeo video against the fixed official historical race'
+        type: boolean
+        required: false
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -140,7 +145,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_takeo_video && '-takeo-video' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
@@ -360,6 +365,7 @@ jobs:
           COMPARE_PROGRAMMED_MOTION: ${{ inputs.compare_programmed_motion }}
           COMPARE_RIDER_PACE: ${{ inputs.compare_rider_pace }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
+          AUDIT_TAKEO_VIDEO: ${{ inputs.audit_takeo_video }}
           AUDIT_RACE_DISTANCE: ${{ inputs.audit_race_distance }}
           AUDIT_EDITORIAL_PHASE: ${{ inputs.audit_editorial_phase }}
           AUDIT_RETAINED_PHASE: ${{ inputs.audit_retained_phase }}
@@ -379,7 +385,7 @@ jobs:
           status=0
           args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
           if [ "$AUDIT_WEATHER" = true ] || [ "$AUDIT_RACE_DISTANCE" = true ] ||
-             [ "$AUDIT_RETAINED_PHASE" = true ] ||
+             [ "$AUDIT_RETAINED_PHASE" = true ] || [ "$AUDIT_TAKEO_VIDEO" = true ] ||
              [ "$AUDIT_EDITORIAL_PHASE" = true ] || [ "$AUDIT_PROSPECTIVE_CHECKPOINTS" = true ]; then
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
                [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ] ||
@@ -391,7 +397,13 @@ jobs:
               exit 2
             fi
             command=weather-audit
-            if [ "$AUDIT_RETAINED_PHASE" = true ]; then
+            if [ "$AUDIT_TAKEO_VIDEO" = true ]; then
+              [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_PROSPECTIVE_CHECKPOINTS" != true &&
+                 "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true &&
+                 "$AUDIT_RETAINED_PHASE" != true ]] || exit 2
+              command=takeo-video-audit
+              args+=(--sealed-metrics "$RUNNER_TEMP/gorical-takeo-video.metrics.sealed.json")
+            elif [ "$AUDIT_RETAINED_PHASE" = true ]; then
               [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_PROSPECTIVE_CHECKPOINTS" != true &&
                  "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
               observations="$private/public-race-observations.json"
@@ -477,6 +489,8 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
           elif report['schema'] == 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT ', 'GORICAL official editorial phase audit'
+          elif report['schema'] == 'GORICAL_APPROVED_TAKEO_VIDEO_REPLAY_V1':
+              prefix, title = 'GORICAL_APPROVED_TAKEO_VIDEO ', 'GORICAL approved Takeo video replay'
           elif report['schema'] == 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT ', 'GORICAL retained visual phase-leader audit'
           elif report['schema'] == 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2':
@@ -504,6 +518,14 @@ jobs:
         with:
           name: gorical-rider-pace-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-rider-pace.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.audit_takeo_video
+        with:
+          name: gorical-takeo-video-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-takeo-video.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 
