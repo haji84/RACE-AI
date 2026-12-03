@@ -14,7 +14,7 @@ from race_ai.gorical.pace_archive import FUTURE_MIN_DAYS
 from race_ai.gorical.pace_calibration import EVALUATION_MIN_RACES
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_gorical_pace_trial import REGISTERED
-from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, RUN, early_notice, notice
+from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, MATCHED_REVIEW_CRON, RUN, early_notice, notice
 
 
 NOW = datetime(2026, 12, 2, 4, tzinfo=timezone.utc)
@@ -89,6 +89,50 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 self.assertTrue(run.intact)
                 run.fetch.assert_not_called()
                 run.archive.assert_not_called()
+
+    def test_exact_schedule_plans_and_rechecks_the_closed_study_without_a_result_notice(self):
+        previous = datetime(2026, 12, 9, 14, 59, tzinfo=timezone.utc)
+        scheduled = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
+        payload = {'schedule': MATCHED_REVIEW_CRON}
+        env = dict(GITHUB_EVENT_NAME='schedule')
+        child = env | dict(GITHUB_JOB='ordered-result-review')
+        with (patch.object(score, '_review_matched_period', return_value={'state': 'held-fixture'}) as matched,
+              patch.object(score, 'ordered_mc_review_scope', side_effect=['a' * 64, 'a' * 64, 'b' * 64]) as scope,
+              patch.object(score, 'read_ordered_mc_review', side_effect=[None, {'retained': True}, None]) as saved,
+              patch.object(score, '_review_ordered_mc_period', return_value={'state': 'fixture-reviewed'}) as review):
+            closed_early = self.run_entrypoint(payload, at=previous, **env)
+            self.assertEqual(closed_early.outputs, '')
+            scope.assert_not_called()
+            saved.assert_not_called()
+            blocked = self.run_entrypoint(payload, at=previous, **child)
+            self.assertEqual(blocked.result, 2)
+            blocked.fetch.assert_not_called()
+
+            for expected in ('ordered_result_review=true\n', '', 'ordered_result_review=true\n'):
+                parent = self.run_entrypoint(payload, at=scheduled, **env)
+                self.assertEqual(parent.result, 0, parent.error)
+                self.assertEqual(parent.outputs, expected)
+                parent.settle.assert_not_called()
+                parent.append.assert_not_called()
+            self.assertEqual([call.args[-1] for call in saved.call_args_list], ['a' * 64, 'a' * 64, 'b' * 64])
+            self.assertEqual(matched.call_count, 4)
+
+            for invalid in ({'schedule': '0 15 * * *'}, payload):
+                settings = child | ({'GORICAL_SCORE_DAY': '2026-12-09'} if invalid == payload else {})
+                rejected = self.run_entrypoint(invalid, at=scheduled, **settings)
+                self.assertEqual(rejected.result, 2)
+                rejected.fetch.assert_not_called()
+            review.assert_not_called()
+            reread = self.run_entrypoint(payload, at=scheduled, **child)
+            self.assertEqual(reread.result, 0, reread.error)
+            reread.fetch.assert_called_once()
+            self.assertEqual(reread.fetch.call_args.kwargs, {'with_ancestry': True})
+            (repo,) = reread.fetch.call_args.args
+            reread.settle.assert_not_called()
+            reread.append.assert_not_called()
+            self.assertEqual(reread.outputs, '')
+            review.assert_called_once_with(repo, 'a' * 40, HEAD, b'fixture-private', scheduled)
+            self.assertEqual(json.loads(reread.output)['ordered_mc_calibration_review']['state'], 'fixture-reviewed')
 
     def test_ordered_mc_period_does_not_rescore_existing_immutable_scope(self):
         from race_ai.gorical.evolution import ordered_mc_calibration_study

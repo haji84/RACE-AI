@@ -403,7 +403,8 @@ jobs:
     needs: [signal, official-score]
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+      ((github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready') ||
+       (github.event_name == 'schedule' && github.event.schedule == '19 15 * * *')) &&
       needs.official-score.result == 'success' && needs.official-score.outputs.ordered_result_review == 'true'
     permissions:
       contents: write

@@ -374,16 +374,17 @@ def _log_ordered_mc_review(repo, index, code, private, at):
     print(json.dumps(dict(ordered_mc_calibration_review=ordered), sort_keys=True, allow_nan=False), flush=True)
 
 
-def _ordered_result_review_due(notice, at):
-    if notice is None:
+def _ordered_result_review_due(notice, at, *, scheduled=False):
+    if notice is None and not scheduled:
         return False
     study = ordered_mc_calibration_study()
-    return (checked_day(study['first_day']) <= checked_day(notice['day']) <= checked_day(study['last_day'])
-            < at.astimezone(JST).date())
+    last = checked_day(study['last_day'])
+    return last < at.astimezone(JST).date() and (
+        scheduled or checked_day(study['first_day']) <= checked_day(notice['day']) <= last)
 
 
-def _publish_ordered_result_review(repo, index, private, notice, at):
-    if not _ordered_result_review_due(notice, at):
+def _publish_ordered_result_review(repo, index, private, notice, at, *, scheduled=False):
+    if not _ordered_result_review_due(notice, at, scheduled=scheduled):
         return
     try:
         study = ordered_mc_calibration_study()
@@ -518,8 +519,9 @@ def main():
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
         result_notice = _verify_event(at)
+        scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
         review_ordered_result = job == 'ordered-result-review'
-        if review_ordered_result and not _ordered_result_review_due(result_notice, at):
+        if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_ORDERED_RESULT_REVIEW')
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
@@ -530,8 +532,8 @@ def main():
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         review_future = os.getenv('GORICAL_PACE_CLOSED_CHECK') == 'true'
-        review_matched = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
-        if review_matched and (job != 'official-score' or os.environ.get('GORICAL_SCORE_DAY') or review_future):
+        if scheduled and (job not in ('official-score', 'ordered-result-review')
+                          or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
         if review_future:
             if job != 'official-score' or result_notice is not None or os.environ.get('GORICAL_SCORE_DAY'):
@@ -543,10 +545,16 @@ def main():
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
-        if review_matched:
+        if review_ordered_result:
+            if result_notice is not None:
+                _verify_result_notice(repo, result_notice, at)
+            _log_ordered_mc_review(repo, index, code_sha, private, at)
+            return 0
+        if scheduled:
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
+            _publish_ordered_result_review(repo, index, private, None, at, scheduled=True)
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
@@ -566,9 +574,6 @@ def main():
             return 0
         if result_notice is not None:
             _verify_result_notice(repo, result_notice, at)
-            if review_ordered_result:
-                _log_ordered_mc_review(repo, index, code_sha, private, at)
-                return 0
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             evaluation = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))

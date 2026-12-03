@@ -163,13 +163,14 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
 
-    def test_ordered_calibration_review_requires_a_protected_exact_result_notice(self):
+    def test_ordered_calibration_review_requires_a_protected_exact_result_notice_or_cron(self):
         text = WORKFLOW.read_text()
         self.assertIn('ordered_result_review: ${{ steps.score.outputs.ordered_result_review }}', text)
         job = text.split('  ordered-result-review:\n', 1)[1].split('  comparison-period:\n', 1)[0]
         self.assertIn('needs: [signal, official-score]', job)
         self.assertIn("github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected", job)
         self.assertIn("github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready'", job)
+        self.assertIn(f"github.event_name == 'schedule' && github.event.schedule == '{MATCHED_REVIEW_CRON}'", job)
         self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.ordered_result_review == 'true'", job)
         self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', job)
         self.assertIn('permissions:\n      contents: write\n      actions: read', job)
@@ -830,6 +831,8 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
               patch.object(score, '_review_matched_period', return_value={'state': 'fixture-saved'}) as review,
               patch.object(score, 'verify_day_records') as daily,
               patch.object(score, '_verify_future_review_trigger') as nightly,
+              patch.object(score, 'ordered_mc_review_scope', return_value=self.scope),
+              patch.object(score, 'read_ordered_mc_review', return_value={'retained': True}),
               redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as error):
             event = Path(temp) / 'event.json'
             event.write_text(json.dumps({'schedule': cron}))
