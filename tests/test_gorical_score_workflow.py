@@ -154,7 +154,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_checkpoint_audit_is_an_independent_read_only_consumer(self):
         text = WORKFLOW.read_text()
         self.assertIn('checkpoint_audit: ${{ steps.score.outputs.checkpoint_audit }}', text)
-        job = text.split('  checkpoint-audit:\n', 1)[1].split('  retained-pace-replay:\n', 1)[0]
+        job = text.split('  checkpoint-audit:\n', 1)[1].split('  lap-segment-audit:\n', 1)[0]
         self.assertIn('needs: official-score', job)
         self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", job)
         self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.checkpoint_audit != ''", job)
@@ -175,6 +175,26 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('args+=(--sealed-metrics "$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json")', manual)
         self.assertIn('if: inputs.audit_prospective_checkpoints', manual)
         self.assertIn('path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json', manual)
+
+    def test_lap_audit_reuses_the_read_only_workflow_only_with_an_authentic_result_plan(self):
+        caller = WORKFLOW.read_text()
+        self.assertIn('lap_segment_audit: ${{ steps.score.outputs.lap_segment_audit }}', caller)
+        job = caller.split('  lap-segment-audit:\n', 1)[1].split('  retained-pace-replay:\n', 1)[0]
+        self.assertIn('needs: official-score', job)
+        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.lap_segment_audit != ''", job)
+        self.assertIn('permissions:\n      contents: read\n      actions: read', job)
+        self.assertIn('official_request: ${{ needs.official-score.outputs.lap_segment_audit }}', job)
+        self.assertNotIn('workflow_dispatch', job)
+        self.assertNotIn('secrets: inherit', job)
+        workflow = WORKFLOW.with_name('keirin-gorical-lap-segment-audit.yml').read_text()
+        self.assertIn('uses: ./.github/workflows/keirin-gorical-lap-segment-audit.yml', job)
+        self.assertIn('workflow_call:', workflow)
+        self.assertIn('workflow_dispatch:', workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
+        self.assertIn("github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-score.yml@refs/heads/main'", workflow)
+        self.assertIn('--as-of "$as_of" --result-set-sha256 "$result_set"', workflow)
+        self.assertIn('if: steps.segment.outputs.artifact_name !=', workflow)
+        self.assertNotIn('contents: write', workflow)
 
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
         score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]

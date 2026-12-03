@@ -15,6 +15,15 @@ on:
         description: 'Archived study RUN:ATTEMPT'
         type: string
         required: true
+  workflow_call:
+    inputs:
+      official_request:
+        description: 'Audit request emitted by the protected official scorer at a fixed result revision'
+        type: string
+        required: true
+    secrets:
+      RACE_AI_KEIRIN_PRIVATE_RSA_PEM:
+        required: true
 
 permissions:
   contents: read
@@ -23,6 +32,7 @@ permissions:
 concurrency:
   group: gorical-lap-segment-audit-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 env:
   OPENBLAS_NUM_THREADS: '1'
@@ -32,13 +42,19 @@ env:
 jobs:
   audit:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
-      github.ref == 'refs/heads/main' && github.ref_protected
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((github.event_name == 'workflow_dispatch' && inputs.official_request == '' &&
+        github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-lap-segment-audit.yml@refs/heads/main') ||
+       ((github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule') &&
+        inputs.official_request != '' &&
+        github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-score.yml@refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    continue-on-error: ${{ inputs.official_request != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           filter: blob:none
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -54,24 +70,61 @@ jobs:
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
       - name: Compare the verified lap study with the fixed official snapshot
+        id: segment
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           STUDY_REF: ${{ inputs.study_ref }}
+          OFFICIAL_REQUEST: ${{ inputs.official_request }}
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)" == "$GITHUB_SHA" ]]
+          evidence_dir="$RUNNER_TEMP/gorical-lap-segment-audit"
+          mkdir "$evidence_dir"
+          sealed="$evidence_dir/gorical-lap-segment.metrics.sealed.json"
+          artifact_name="gorical-lap-segment-metrics-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          audit_args=()
+          if [[ -n "$OFFICIAL_REQUEST" ]]; then
+            params="$(jq -er '
+              select(keys == ["as_of", "day", "index_commit", "result_set_sha256", "study_ref"])
+              | select((.as_of | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+Z-]+$"))
+                       and (.result_set_sha256 | test("^[a-f0-9]{64}$")))
+              | [.day, .index_commit, .study_ref, .as_of, .result_set_sha256] | @tsv' <<< "$OFFICIAL_REQUEST")"
+            IFS=$'\t' read -r JST_DAY INDEX_COMMIT STUDY_REF as_of result_set <<< "$params"
+            audit_args=(--as-of "$as_of" --result-set-sha256 "$result_set"
+                        --lap-receipt "$evidence_dir/lap-segment-receipt.json")
+          fi
           [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ &&
              "$STUDY_REF" =~ ^[1-9][0-9]{0,16}:[1-9][0-9]{0,8}$ ]]
-          python -m scripts.keirin_gorical prospective-lap-segment-audit \
+          evidence="$(python -m scripts.keirin_gorical prospective-lap-segment-audit \
             --repo . --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --study-ref "$STUDY_REF" \
-            --sealed-metrics "$RUNNER_TEMP/gorical-lap-segment.metrics.sealed.json" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            --sealed-metrics "$sealed" "${audit_args[@]}")"
+          printf '%s\n' "$evidence" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$OFFICIAL_REQUEST" ]]; then
+            scope="$(jq -er --arg pin "$INDEX_COMMIT" --arg result_set "$result_set" --arg code "$GITHUB_SHA" \
+                            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              select(.archive_commit == $pin and .result_set_sha256 == $result_set and .code_sha == $code
+                     and .run_id == $run and .run_attempt == $attempt
+                     and (.lap_scope_sha256 | test("^[a-f0-9]{64}$"))) | .lap_scope_sha256' <<< "$evidence")"
+            if jq -e '.schema == "GORICAL_PROSPECTIVE_LAP_SEGMENT_REUSED_V1"' <<< "$evidence" >/dev/null; then
+              exit 0
+            fi
+            metrics_sha="$(sha256sum "$sealed" | cut -d ' ' -f 1)"
+            jq -e --arg sha "$metrics_sha" '.schema == "GORICAL_PROSPECTIVE_LAP_SEGMENT_AUDIT_PUBLIC_V1"
+                and .metrics_cipher_sha256 == $sha' <<< "$evidence" >/dev/null
+            if jq -e '.state == "SCORED_OFFICIAL_LATE_SEGMENT"' <<< "$evidence" >/dev/null; then
+              artifact_name="gorical-lap-segment-result-$scope"
+            fi
+          fi
+          printf 'artifact_name=%s\n' "$artifact_name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9
+        if: steps.segment.outputs.artifact_name != ''
         with:
-          name: gorical-lap-segment-metrics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gorical-lap-segment.metrics.sealed.json
+          name: ${{ steps.segment.outputs.artifact_name }}
+          path: ${{ runner.temp }}/gorical-lap-segment-audit
           if-no-files-found: error
           retention-days: 21

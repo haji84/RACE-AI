@@ -22,6 +22,7 @@ WEATHER_WORKFLOW_RUNS = re.compile(
 )
 WEATHER_SCORE_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-weather-auto-scores-[0-9a-f]{64}')
 CHECKPOINT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-checkpoint-metrics-[0-9a-f]{64}')
+LAP_SEGMENT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-lap-segment-result-[0-9a-f]{64}')
 
 
 class GitHubEvidenceError(ValueError):
@@ -129,7 +130,8 @@ class GitHubEvidenceClient:
 
     def _read(self, path, *, archive=False):
         need(type(path) is str and (path == PACE_WORKFLOW_RUNS or WEATHER_WORKFLOW_RUNS.fullmatch(path) or
-            WEATHER_SCORE_ARTIFACTS.fullmatch(path) or CHECKPOINT_ARTIFACTS.fullmatch(path) or re.fullmatch(
+            WEATHER_SCORE_ARTIFACTS.fullmatch(path) or CHECKPOINT_ARTIFACTS.fullmatch(path) or
+            LAP_SEGMENT_ARTIFACTS.fullmatch(path) or re.fullmatch(
             r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
             r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
             r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),

@@ -97,7 +97,10 @@ def _parser():
     lap_segments.add_argument('--day', required=True)
     lap_segments.add_argument('--index-commit', required=True)
     lap_segments.add_argument('--study-ref', required=True, help='Retained study run ID and attempt, RUN:ATTEMPT.')
+    lap_segments.add_argument('--as-of', help='Fixed request clock used by the protected official scorer.')
+    lap_segments.add_argument('--result-set-sha256', help='Exact closed official result set from the scorer.')
     lap_segments.add_argument('--sealed-metrics', type=Path, required=True)
+    lap_segments.add_argument('--lap-receipt', type=Path, help='Write the protected automatic audit receipt.')
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -210,6 +213,48 @@ def _seal_metrics_report(args, report, metrics, scope):
     return dict(report, evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
 
 
+def _lap_segment_report(args):
+    from race_ai.gorical.lap_segment_audit import run_lap_segment_audit
+    from race_ai.gorical.score_privacy import LAP_SEGMENT_METRICS_SCOPE
+
+    private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+    runtime = {}
+    if args.lap_receipt is not None:
+        from race_ai import keirin_nationwide_cipher_history as archive
+        from race_ai.gorical.lap_segment_receipts import EVENTS, REUSED_SCHEMA, find_retained_lap_score, lap_scope
+        from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+        from scripts.keirin_gorical_score import GENUINE_RUNTIME
+
+        runtime = {key: os.environ.get('GITHUB_' + env, '') for key, env in (
+            ('code_sha', 'SHA'), ('run_id', 'RUN_ID'), ('run_attempt', 'RUN_ATTEMPT'))}
+        if (not all(os.getenv(key) == value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')
+                or os.getenv('GITHUB_EVENT_NAME') not in EVENTS
+                or not (args.as_of and args.result_set_sha256)
+                or not archive.RUN.fullmatch(runtime['run_id']) or not archive.RUN.fullmatch(runtime['run_attempt'])
+                or archive._cmd(args.repo, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD')[1] != runtime['code_sha']):
+            raise ValueError('GORICAL_LAP_SEGMENT_RECEIPT_RUNTIME')
+
+    report, metrics = run_lap_segment_audit(args.repo, args.day, args.index_commit, args.study_ref, private,
+                                            as_of=args.as_of, expected_result_set_sha256=args.result_set_sha256)
+    if runtime:
+        scope = lap_scope(report, runtime['code_sha'])
+        report['lap_scope_sha256'] = scope
+        previous = find_retained_lap_score(GitHubEvidenceClient(), report, runtime['code_sha'])
+        if previous is not None:
+            ancestor, _ = archive._cmd(args.repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                       previous['archive_commit'], args.index_commit, okay=True)
+            if ancestor == 0:
+                return dict(schema=REUSED_SCHEMA, day=args.day, archive_commit=args.index_commit,
+                            result_set_sha256=args.result_set_sha256, lap_scope_sha256=scope,
+                            **{'retained_' + key: value for key, value in previous.items()}, **runtime)
+    report = _seal_metrics_report(args, report, metrics, LAP_SEGMENT_METRICS_SCOPE)
+    if runtime:
+        report.update(runtime)
+        with args.lap_receipt.open('x', encoding='utf-8') as output:
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False), file=output)
+    return report
+
+
 def main(argv=None):
     args = _parser().parse_args(argv)
     from race_ai.gorical.model import SimulationConfig, predict
@@ -236,12 +281,7 @@ def main(argv=None):
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'prospective-lap-segment-audit':
-            from race_ai.gorical.lap_segment_audit import run_lap_segment_audit
-            from race_ai.gorical.score_privacy import LAP_SEGMENT_METRICS_SCOPE
-
-            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report, metrics = run_lap_segment_audit(args.repo, args.day, args.index_commit, args.study_ref, private)
-            report = _seal_metrics_report(args, report, metrics, LAP_SEGMENT_METRICS_SCOPE)
+            report = _lap_segment_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'prospective-checkpoint-audit':

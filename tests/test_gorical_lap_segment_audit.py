@@ -110,6 +110,39 @@ class LapSegmentAuditTests(unittest.TestCase):
             settled, _ = run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT)
             self.assertEqual(settled['state'], 'SCORED_OFFICIAL_LATE_SEGMENT')
 
+    def test_automatic_request_checks_registration_and_exact_pinned_result_set(self):
+        result_set = '8' * 64
+        study_ref = '47072646079:1'
+        store = SimpleNamespace(head=INDEX, index={'results': {}})
+        with (patch('race_ai.gorical.lap_segment_audit.read_verified_lap_study',
+                    return_value=(ATTESTATION, self.cases)),
+              patch('race_ai.gorical.lap_segment_audit.records.RecordStore', return_value=store),
+              patch('race_ai.gorical.lap_segment_registration.check_registered_study') as registration,
+              patch('race_ai.gorical.lap_segment_registration.lap_result_set_sha256',
+                    return_value=result_set) as bound_results,
+              patch('race_ai.gorical.lap_segment_audit._official_lookups',
+                    return_value=(None, self.timed.__getitem__, self.official.__getitem__)) as lookups):
+            options = dict(now=lambda: AT, as_of=AT.isoformat(), expected_result_set_sha256=result_set)
+            report, _ = run_lap_segment_audit('.', DAY, INDEX, study_ref, b'fixture', **options)
+            self.assertEqual(report['result_set_sha256'], result_set)
+            self.assertEqual(report['as_of'], AT.isoformat())
+            registration.assert_called_once_with(DAY, study_ref, ATTESTATION, self.cases)
+            bound_results.assert_called_once_with(store.index, DAY, AT)
+            lookups.reset_mock()
+            for conflicting in (None, '9' * 64):
+                bound_results.return_value = conflicting
+                with self.assertRaisesRegex(ValueError, 'RESULT_SET'):
+                    run_lap_segment_audit('.', DAY, INDEX, study_ref, b'fixture', **options)
+            lookups.assert_not_called()
+
+    def test_automatic_request_rejects_incomplete_or_future_clock_before_reading_data(self):
+        with patch('race_ai.gorical.lap_segment_audit.read_verified_lap_study') as read:
+            for invalid in ({'as_of': AT.isoformat()}, {'expected_result_set_sha256': '8' * 64},
+                            {'as_of': '2026-12-03T11:50:01Z', 'expected_result_set_sha256': '8' * 64}):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT, **invalid)
+            read.assert_not_called()
+
     def test_research_entrypoint_seals_scores_before_public_output(self):
         report, metrics = self.score()
         out = StringIO()
