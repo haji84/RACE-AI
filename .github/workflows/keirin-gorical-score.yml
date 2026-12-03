@@ -1,6 +1,8 @@
 name: GORICAL protected official results
 
 on:
+  schedule:
+    - cron: '19 15 * * *'
   workflow_dispatch:
     inputs:
       day:
@@ -31,6 +33,7 @@ jobs:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'schedule' && github.event.schedule == '19 15 * * *') ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
@@ -67,7 +70,7 @@ jobs:
           UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -181,7 +184,9 @@ jobs:
       contents: write
       actions: read
     concurrency:
-      group: ${{ github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 'gorical-pace-evidence' || 'gorical-official-score' }}
+      group: >-
+        ${{ github.event_name == 'schedule' && 'gorical-matched-period-review' ||
+        (github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 'gorical-pace-evidence' || 'gorical-official-score') }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04
