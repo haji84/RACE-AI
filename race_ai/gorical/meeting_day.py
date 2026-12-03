@@ -37,27 +37,33 @@ def _need(condition):
         raise ValueError(_ERROR)
 
 
+def _check_race_documents(args, day, rid, cutoff):
+    aware = records.form._aware
+    cal = args['calendar_receipt']
+    _need(type(cal) is dict)
+    # The archive preserves timestamps as ISO text, while the parsers take
+    # a zoned datetime, as in the official starter replay.
+    cal = dict(cal, observed_at=aware(cal['observed_at']))
+    venue = args['venue_code']
+    list_at, detail_at = (aware(args[key]) for key in ('list_observed_at', 'detail_observed_at'))
+    common = dict(expected_day=day, expected_venue_code=venue, calendar_receipt=cal)
+    listing = receipt.parse_race_list(args['list_raw'], observed_at=list_at,
+                                     expected_sha256=args['list_sha256'], **common)
+    detail = receipt.parse_race_detail(args['detail_raw'], observed_at=detail_at,
+        expected_sha256=args['detail_sha256'], expected_race_number=args['race_number'], **common)
+    _need(detail['race_id'] == rid and aware(detail['official_cutoff_at']) == cutoff
+          and detail['race_cancelled'] is False
+          and any(row['race_id'] == rid for row in listing['day_roster_manifest']['races'])
+          and any(row['race_no'] == args['race_number'] and row['link_kind'] == '1'
+                  for row in listing['race_references']))
+    return cal, venue, list_at
+
+
 def _scheduled_day(args, day, rid, cutoff):
     stage = 'OFFICIAL_LIST_OR_DETAIL'
     try:
-        aware = records.form._aware
-        cal = args['calendar_receipt']
-        _need(type(cal) is dict)
-        # The archive preserves timestamps as ISO text; the parser takes a
-        # zoned datetime, as in the official starter replay.
-        cal = dict(cal, observed_at=aware(cal['observed_at']))
-        venue = args['venue_code']
-        list_at, detail_at = (aware(args[key]) for key in ('list_observed_at', 'detail_observed_at'))
-        common = dict(expected_day=day, expected_venue_code=venue, calendar_receipt=cal)
+        cal, venue, list_at = _check_race_documents(args, day, rid, cutoff)
         raw_list, list_sha = args['list_raw'], args['list_sha256']
-        listing = receipt.parse_race_list(raw_list, observed_at=list_at, expected_sha256=list_sha, **common)
-        detail = receipt.parse_race_detail(args['detail_raw'], observed_at=detail_at,
-            expected_sha256=args['detail_sha256'], expected_race_number=args['race_number'], **common)
-        _need(detail['race_id'] == rid and aware(detail['official_cutoff_at']) == cutoff
-              and detail['race_cancelled'] is False
-              and any(row['race_id'] == rid for row in listing['day_roster_manifest']['races'])
-              and any(row['race_no'] == args['race_number'] and row['link_kind'] == '1'
-                      for row in listing['race_references']))
         stage = 'CALENDAR_RANGE_OR_DAY_LABEL'
         _, meeting = receipt._calendar_binding(cal, day, venue, list_at)
         start, end, event_day = map(checked_day, (meeting['start_date_jst'], meeting['end_date_jst'], day))
@@ -76,8 +82,8 @@ def _scheduled_day(args, day, rid, cutoff):
         raise MeetingDayEvidenceHold(stage) from None
 
 
-def verified_scheduled_meeting_day(payload, meta, producer_packet) -> int:
-    """Read a re-admitted original wrapper and its prior protected producer commitment.
+def _verified_card_arguments(payload, meta, producer_packet):
+    """Bind a re-admitted wrapper to the exact protected producer commitment.
 
     The caller independently verifies the same archive envelope and the
     original's baseline readback. This function ties the calendar/list bytes to
@@ -121,8 +127,11 @@ def verified_scheduled_meeting_day(payload, meta, producer_packet) -> int:
               <= detail_at <= aware(snapshot['as_of']) <= aware(baseline['generated_at'])
               <= aware(payload['baseline_sealed_at']) <= archive_at
               and proof['started_at'] <= archive_at <= published_at <= proof['completed_at'] <= cutoff - _T15)
-        return _scheduled_day(args, day, rid, cutoff)
-    except MeetingDayEvidenceHold:
-        raise
+        return args, day, rid, cutoff
     except _SOURCE_ERRORS:
         raise MeetingDayEvidenceHold(stage) from None
+
+
+def verified_scheduled_meeting_day(payload, meta, producer_packet) -> int:
+    """Read the scheduled meeting ordinal from the verified race documents."""
+    return _scheduled_day(*_verified_card_arguments(payload, meta, producer_packet))

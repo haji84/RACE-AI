@@ -1,7 +1,11 @@
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from hashlib import sha256
+from io import StringIO
 from itertools import permutations
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -644,6 +648,82 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             self.assertEqual(comparison['coverage']['meeting_day_provenance_held'], 1)
             self.assertEqual(len(forecasts), 1)
             self.assertNotIn('private fixture detail', str(report))
+
+    def test_round_stage_replay_pairs_the_same_target_and_seed_only_with_same_round_support(self):
+        history = [dict(self.inputs.history[0], context=dict(self.inputs.history[0]['context'], round_type='予選'))]
+        for supported in (0, 3):
+            with self.subTest(supported=supported), patch.object(
+                official, '_with_round_stage_form',
+                return_value=(history, '予選', {'target_rider_starts_with_same_round_stage': supported}),
+            ):
+                report, predictions, outcomes, _ = self._run(compare=False, compare_round_stage_form=True)
+            result = report['round_stage_form_comparison']
+            self.assertEqual(result['target_input_races_by_round_stage'], {'予選': 1})
+            self.assertEqual(result['coverage']['paired_official_results'], bool(supported))
+            self.assertEqual(len(predictions), 1 + bool(supported))
+            if supported:
+                self.assertEqual(predictions[0][0], predictions[1][0])
+                self.assertEqual(predictions[0][2:], predictions[1][2:])
+                self.assertEqual(predictions[1][1], history)
+                self.assertEqual(outcomes[0], outcomes[1])
+
+    def test_round_stage_form_supplements_only_strict_prior_rounds_available_by_their_own_t15(self):
+        target_payload = {'producer_run_id': '42'}
+        prior = dict(self.history_row, race_type=None, source_verified_at='2026-11-30T00:33:00+00:00')
+        history = [official_history_record(prior, self.as_of)]
+        options = dict(reader=Mock(), private_pem=b'fixture', cache={}, producer_packets={'42': {'producer': 'target'}})
+        inputs = official.OfficialInputs(self.inputs.card, history,
+            dict(target=self.row, payload=target_payload, history_args=dict(history_records=[prior])))
+        before = deepcopy(inputs)
+        with (patch('race_ai.gorical.round_stage.verified_scheduled_round_stage', return_value='予選') as target,
+              patch.object(official, '_prior_scheduled_feature', return_value='予選') as previous):
+            enriched, stage, counts = official._with_round_stage_form(inputs, self.meta, **options)
+            self.assertEqual(stage, '予選')
+            self.assertEqual(enriched[0]['context'], dict(history[0]['context'], round_type='予選'))
+            self.assertEqual(counts['target_rider_starts_with_same_round_stage'], 3)
+            previous.assert_called_once()
+            self.assertEqual(inputs, before)
+            prior['source_verified_at'] = '2026-11-30T00:33:00.000001+00:00'
+            not_admitted, _, counts = official._with_round_stage_form(inputs, self.meta, **options)
+            self.assertEqual(not_admitted, history)
+            self.assertEqual(counts['target_rider_starts_with_same_round_stage'], 0)
+            previous.assert_called_once()
+            target.return_value = '決勝'
+            with self.assertRaisesRegex(ValueError, 'ROUND_STAGE_TARGET'):
+                official._with_round_stage_form(inputs, self.meta, **options)
+
+    def test_round_stage_cli_seals_even_single_race_scores_before_exposing_coverage(self):
+        from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, check_score_metrics
+        from scripts import keirin_gorical
+
+        pin = 'a' * 40
+        exact = dict(scope=official.OFFICIAL_REPLAY, day='2026-12-01', archive_commit=pin, model_version='fixture',
+                     attempted=1, replayed_inputs=1, scores={'goal': {'log_loss': 8.7654}},
+                     round_stage_form_comparison=dict(state='PAIRED_RETROSPECTIVE_RESULTS',
+                         feature_rule='OFFICIAL_PRIOR_ROUND_STAGE_OWN_T15_V1', independent_future_races=0,
+                         coverage={'paired_official_results': 1, 'private_result_weight': 9831},
+                         scores={'candidate': {'goal': {'log_loss': 7.6543}}}))
+        args = ['official-replay', '--repo', str(Path(__file__).resolve().parents[1]),
+                '--day', exact['day'], '--index-commit', pin, '--compare-round-stage-form']
+        with (TemporaryDirectory() as temp, patch.object(official, 'run_official_replay', return_value=exact) as replay,
+              patch.dict('os.environ', {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'test-key'})):
+            with redirect_stderr(StringIO()):
+                self.assertEqual(keirin_gorical.main(args), 2)
+            replay.assert_not_called()
+            path, output = Path(temp) / 'round-form.sealed.json', StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(keirin_gorical.main(args + ['--sealed-round-stage-metrics', str(path)]), 0)
+            replay.assert_called_once()
+            self.assertTrue(replay.call_args.kwargs['compare_round_stage_form'])
+            public = json.loads(output.getvalue())
+            self.assertEqual(public['coverage']['paired_official_results'], 1)
+            self.assertEqual(sha256(path.read_bytes()).hexdigest(), public['metrics_cipher_sha256'])
+            check_score_metrics(path.read_bytes(), exact['day'], report_ref=public['evidence_sha256'],
+                                scope=ROUND_STAGE_METRICS_SCOPE)
+        self.assertNotIn('scores', public)
+        self.assertNotIn('private_result_weight', str(public))
+        self.assertNotIn('7.6543', str(public))
+        self.assertNotIn('8.7654', str(public))
 
     def test_meeting_day_history_uses_the_saved_result_original_not_a_different_retained_result(self):
         original_sha, revision_sha = 'b' * 64, 'c' * 64

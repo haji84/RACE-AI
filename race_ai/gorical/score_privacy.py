@@ -17,6 +17,8 @@ TAKEO_VIDEO_REVIEW_SCOPE = 'GORICAL_TAKEO_VIDEO_RESEARCH_METRICS'
 KOMATSUSHIMA_VIDEO_REVIEW_SCOPE = 'GORICAL_KOMATSUSHIMA_VIDEO_RESEARCH_METRICS'
 CHECKPOINT_METRICS_SCOPE = 'GORICAL_PROSPECTIVE_CHECKPOINT_METRICS'
 LAP_SEGMENT_METRICS_SCOPE = 'GORICAL_PROSPECTIVE_LAP_SEGMENT_METRICS'
+ROUND_STAGE_METRICS_SCOPE = 'GORICAL_HISTORICAL_ROUND_STAGE_METRICS'
+ROUND_STAGE_PUBLIC_SCHEMA = 'GORICAL_HISTORICAL_ROUND_STAGE_PUBLIC_V1'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -26,12 +28,18 @@ PERIOD_GROUP_FIELDS = (
     'gorical_model_version', 'arm', 'model_id', 'model_sha256', 'model_file_sha256',
     'paired_races', 'paired_days', 'information_clock_shared', 'previous_results_replayed_for_existing',
 )
+_ROUND_STAGE_COUNTS = (
+    'candidate_inputs', 'candidate_forecasts', 'paired_official_results', 'round_stage_provenance_held',
+    'target_races_with_verified_round_stage', 'history_race_references', 'history_race_references_with_matching_riders',
+    'history_race_references_with_round_source_by_t15', 'history_race_references_with_verified_round_stage',
+    'target_rider_starts_with_prior_round_stage', 'target_rider_starts_with_same_round_stage',
+)
 
 
 def _binding(day, report_ref, scope):
     scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE,
               CHECKPOINT_METRICS_SCOPE, RIDER_PACE_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE,
-              KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE)
+              KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE, ROUND_STAGE_METRICS_SCOPE)
     if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))
@@ -60,6 +68,22 @@ def open_score_metrics(raw, owner_private_pem, day, *, report_ref, scope):
             or type(payload.get('metrics')) is not dict):
         raise ValueError('GORICAL_SCORE_METRICS_BINDING')
     return payload['metrics']
+
+
+def public_round_stage_comparison(replay):
+    """Expose coverage without publishing scores from a potentially small cohort."""
+    comparison = replay['round_stage_form_comparison']
+    coverage = {}
+    for field in _ROUND_STAGE_COUNTS:
+        value = comparison['coverage'].get(field, 0)
+        if type(value) is not int or value < 0:
+            raise ValueError('GORICAL_ROUND_STAGE_PUBLIC_COVERAGE')
+        coverage[field] = value
+    return dict(schema=ROUND_STAGE_PUBLIC_SCHEMA, scope=replay['scope'], day=replay['day'],
+                archive_commit=replay['archive_commit'], model_version=replay['model_version'],
+                attempted=replay['attempted'], replayed_inputs=replay['replayed_inputs'],
+                state=comparison['state'], feature_rule=comparison['feature_rule'], coverage=coverage,
+                independent_future_races=comparison['independent_future_races'])
 
 
 def public_matched_evaluation(evaluation):
