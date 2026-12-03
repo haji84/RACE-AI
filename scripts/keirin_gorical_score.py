@@ -44,6 +44,14 @@ MATCHED_REVIEW_CRON = '19 15 * * *'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
+_TRAJECTORY_COUNTS = frozenset((
+    'verified_originals',
+    'late_half_lap_forecast_races',
+    'independent_final_lap_forecast_races',
+    'independent_early_half_lap_forecast_races',
+    'official_late_half_lap_scored_races',
+    'official_late_half_lap_scored_rider_starts',
+))
 _RETRY_PACE_RESULT_HOLDS = {
     'origin_or_cipher_held', 'conflicting_verified_slot', 'official_original_mismatch',
     'official_result_archive_or_admission_held', 'official_revision_mismatch', 'forecast_distribution_held',
@@ -444,6 +452,35 @@ def _publish_weather_result_plan(repo, index, days, at):
         print(json.dumps(dict(state='HELD_WEATHER_RESULT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _trajectory_evidence(day, index, code_sha, public_report, counts):
+    """Bind safe trajectory denominators to the daily public score revision."""
+    if type(counts) is not dict or counts.keys() != _TRAJECTORY_COUNTS or any(
+        type(value) is not int or value < 0 for value in counts.values()
+    ):
+        return None
+    verified = counts['verified_originals']
+    late = counts['late_half_lap_forecast_races']
+    final = counts['independent_final_lap_forecast_races']
+    early = counts['independent_early_half_lap_forecast_races']
+    timing_scored = counts['official_late_half_lap_scored_races']
+    rider_starts = counts['official_late_half_lap_scored_rider_starts']
+    denominators = public_report['counts']
+    scored = denominators.get('scored')
+    evaluation = public_report['evaluation_sha256']
+    inputs = public_report['input_binding_sha256']
+    if (public_report['day_jst'] != day or verified != denominators.get('verified_originals')
+            or type(scored) is not int or not 0 <= scored <= verified
+            or not early <= final <= late <= verified
+            or timing_scored > min(late, scored) or not timing_scored <= rider_starts <= 9 * timing_scored
+            or any(not re.fullmatch(r'[a-f0-9]{40}', commit) for commit in (index, code_sha))
+            or any(not re.fullmatch(r'[a-f0-9]{64}', value) for value in (evaluation, inputs))):
+        return None
+    body = dict(schema='GORICAL_DAILY_TRAJECTORY_COVERAGE_V1', day_jst=day,
+                official_index_commit=index, scoring_code_commit=code_sha,
+                scoring_evaluation_sha256=evaluation, input_binding_sha256=inputs, counts=dict(counts))
+    return dict(body, evidence_sha256=digest(body))
+
+
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
@@ -533,10 +570,10 @@ def main():
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
-            error_hypotheses, preservation_coverage, publication_binding = {}, {}, {}
+            error_hypotheses, preservation_coverage, publication_binding, trajectory_coverage = {}, {}, {}, {}
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
-                                    publication_binding=publication_binding)
+                                    publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
             public_report = public_score_report(day, report, publication_binding)
             revision = public_report['evaluation_sha256']
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
@@ -561,10 +598,12 @@ def main():
                     scoring_evaluation_sha256=revision,
                     counts={key: count for key, count in preservation_coverage.get('counts', {}).items()
                             if key in preservation_counts and type(count) is int and count >= 0})
-            print(json.dumps(dict(report=public_report, origin_holds=dict(holds),
-                                  preservation_coverage=public_preservation,
-                                  saved=saved, code_sha=code_sha, official_index_commit=index),
-                             sort_keys=True, allow_nan=False), flush=True)
+            logged = dict(report=public_report, origin_holds=dict(holds), preservation_coverage=public_preservation,
+                          saved=saved, code_sha=code_sha, official_index_commit=index)
+            trajectory = _trajectory_evidence(day, index, code_sha, public_report, trajectory_coverage)
+            if trajectory is not None:
+                logged['trajectory_coverage'] = trajectory
+            print(json.dumps(logged, sort_keys=True, allow_nan=False), flush=True)
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)

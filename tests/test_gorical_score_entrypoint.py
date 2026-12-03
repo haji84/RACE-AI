@@ -212,7 +212,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
-                       score_diagnostics=None, archive_day='2026-12-02', **changes):
+                       score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -243,6 +243,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                     kwargs['publication_binding']['input_binding_sha256'] = 'b' * 64
                 if score_diagnostics is not None and 'error_hypotheses' in kwargs:
                     kwargs['error_hypotheses'].update(score_diagnostics)
+                if trajectory_counts is not None:
+                    kwargs.get('trajectory_coverage', {}).update(trajectory_counts)
                 comparison = dict(eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED')
                 return dict(counts=counts, comparison=comparison, coverage=score_coverage or {},
                             evaluation_sha256='c' * 64, scores={'winner': {'log_loss': 0.7654321}})
@@ -319,6 +321,63 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(sealed['report_ref'], evidence['report']['evaluation_sha256'])
         self.assertEqual(sealed['metrics']['error_hypotheses'], diagnostics)
         self.assertEqual(sealed['metrics']['report']['scores']['winner']['log_loss'], 0.7654321)
+
+    def test_daily_trajectory_log_binds_public_revision_and_never_enters_score_archive(self):
+        counts = dict(verified_originals=4, late_half_lap_forecast_races=3, independent_final_lap_forecast_races=2,
+                      independent_early_half_lap_forecast_races=1, official_late_half_lap_scored_races=2,
+                      official_late_half_lap_scored_rider_starts=14)
+        inputs = dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                      score_counts=dict(verified_originals=4, scored=2, result_revisions_in_index=2))
+        run = self.run_entrypoint({}, trajectory_counts=counts, **inputs)
+        legacy = self.run_entrypoint({}, **inputs)
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual(legacy.result, 0, legacy.error)
+        log = json.loads(run.output)
+        old = json.loads(legacy.output)
+        coverage = log.pop('trajectory_coverage')
+        self.assertEqual(log, old)
+        report = log['report']
+        expected = dict(schema='GORICAL_DAILY_TRAJECTORY_COVERAGE_V1', day_jst='2026-12-02',
+                        official_index_commit='a' * 40, scoring_code_commit='b' * 40,
+                        scoring_evaluation_sha256=report['evaluation_sha256'],
+                        input_binding_sha256=report['input_binding_sha256'], counts=counts)
+        self.assertEqual(coverage, dict(expected, evidence_sha256=digest(expected)))
+        for actual, previous in ((run.append, legacy.append), (run.seal, legacy.seal)):
+            self.assertEqual(actual.call_args.args[1:], previous.call_args.args[1:])
+            self.assertEqual(actual.call_args.kwargs, previous.call_args.kwargs)
+        self.assertNotIn('0.7654321', run.output)
+        self.assertNotIn('fixture-private', run.output)
+
+    def test_malformed_or_inconsistent_trajectory_never_breaks_daily_scores(self):
+        counts = dict(verified_originals=3, late_half_lap_forecast_races=2, independent_final_lap_forecast_races=1,
+                      independent_early_half_lap_forecast_races=1, official_late_half_lap_scored_races=1,
+                      official_late_half_lap_scored_rider_starts=7)
+        wrong = (
+            dict(verified_originals=True), dict(verified_originals=2), dict(late_half_lap_forecast_races=4),
+            dict(independent_final_lap_forecast_races=3), dict(independent_early_half_lap_forecast_races=2),
+            dict(official_late_half_lap_scored_races=2), dict(official_late_half_lap_scored_rider_starts=10),
+            dict(official_late_half_lap_scored_rider_starts=0), dict(independent_final_lap_forecast_races=-1),
+            dict(raw_forecast='must-not-escape'),
+        )
+        inputs = dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                      score_counts=dict(verified_originals=3, scored=1, result_revisions_in_index=1))
+        for correction in wrong:
+            with self.subTest(correction=correction):
+                run = self.run_entrypoint({}, trajectory_counts=dict(counts, **correction), **inputs)
+                self.assertEqual(run.result, 0, run.error)
+                self.assertNotIn('trajectory_coverage', json.loads(run.output))
+                self.assertNotIn('must-not-escape', run.output)
+                run.append.assert_called_once()
+
+    def test_daily_trajectory_allows_zero_verified_or_scored_races(self):
+        counts = dict.fromkeys(('verified_originals', 'late_half_lap_forecast_races',
+                                'independent_final_lap_forecast_races', 'independent_early_half_lap_forecast_races',
+                                'official_late_half_lap_scored_races', 'official_late_half_lap_scored_rider_starts'), 0)
+        run = self.run_entrypoint({}, trajectory_counts=counts, score_counts=dict(scored=0),
+                                  GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02')
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual(json.loads(run.output)['trajectory_coverage']['counts'], counts)
+        run.append.assert_not_called()
 
     def test_early_result_verifies_exact_pinned_archive_then_scores_latest_trusted_day(self):
         payload = early_notice(day='2026-12-02')

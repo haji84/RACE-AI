@@ -239,12 +239,21 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(previous['counts']['scored'], 0)
         self.assertEqual(previous['coverage']['official_revision_mismatch'], 1)
 
-    def baseline_timing_record(self, *, malformed=False, matched=False, extreme_seconds=None):
+    def baseline_timing_record(self, *, malformed=False, matched=False, extreme_seconds=None, all_laps=False):
         payload = freeze.codec.decrypt_evidence(self.raw, self.private)
         payload['baseline_half_lap_times'] = {
             car: dict(p10_seconds=12.0, mean_seconds=13.0, p90_seconds=14.0)
             for car in payload['forecast']['marginals']
         }
+        if all_laps:
+            payload['baseline_final_lap_times'] = {
+                car: dict(p10_seconds=22.0, mean_seconds=24.0, p90_seconds=26.0)
+                for car in payload['forecast']['marginals']
+            }
+            payload['baseline_early_half_lap_times'] = {
+                car: dict(p10_seconds=10.0, mean_seconds=11.0, p90_seconds=12.0)
+                for car in payload['forecast']['marginals']
+            }
         if malformed:
             payload['baseline_half_lap_times']['1']['p90_seconds'] = 0
         if extreme_seconds is not None:
@@ -403,20 +412,25 @@ class GoricalSettlementTests(unittest.TestCase):
         timed = dict(self.result, result_rows=[dict(item, half_lap_seconds=13.5)
                      if item['car'] <= 2 else dict(item, half_lap_seconds=None)
                      for item in self.result['result_rows']])
-        error_hypotheses = {}
+        error_hypotheses, trajectory = {}, {}
 
         def score(result, timed_revisions=(revision,)):
             lookup = Mock(return_value=(self.original, result, timed_revisions))
             report = settlement.score_verified(fixture.DAY, [self.baseline_timing_record()],
                 lambda _: (self.original, self.result, [revision]), private_pem=self.private,
                 at=fixture.CUTOFF + timedelta(minutes=10), official_timing_lookup=lookup,
-                error_hypotheses=error_hypotheses)
+                error_hypotheses=error_hypotheses, trajectory_coverage=trajectory)
             lookup.assert_called_once_with(fixture.RACE)
             self.assertEqual(report['scores'], self.score()['scores'])
             return report
 
         report = score(timed)
         half = report['official_half_lap_verification']
+        self.assertEqual(trajectory, dict(verified_originals=1, late_half_lap_forecast_races=1,
+                                         independent_final_lap_forecast_races=0,
+                                         independent_early_half_lap_forecast_races=0,
+                                         official_late_half_lap_scored_races=1,
+                                         official_late_half_lap_scored_rider_starts=2))
         self.assertEqual(half['coverage'], dict(predicted_races=1, predicted_rider_starts=7,
                                                matched_races=1, matched_rider_starts=2,
                                                missing_official_rider_times=5))
@@ -441,6 +455,55 @@ class GoricalSettlementTests(unittest.TestCase):
                 self.assertEqual(rejected['coverage']['official_timing_binding_held'], 1)
                 self.assertEqual(rejected['coverage']['matched_rider_starts'], 0)
                 self.assertIsNone(rejected['mean_absolute_error_seconds'])
+                self.assertEqual(trajectory['official_late_half_lap_scored_races'], 0)
+                self.assertEqual(trajectory['official_late_half_lap_scored_rider_starts'], 0)
+
+    def test_trajectory_counts_authenticate_clock_readbacks_without_result_and_hold_conflicts(self):
+        row, raw, proof = self.baseline_timing_record(all_laps=True)
+
+        def with_readback(record, **readbacks):
+            metadata, cipher, origin = record
+            body = {key: value for key, value in origin.items() if key != 'evidence_sha256'} | readbacks
+            return metadata, cipher, dict(body, evidence_sha256=digest(body))
+
+        frozen = (row, raw, proof)
+        verified = with_readback(frozen, baseline_final_lap_verified=True, baseline_early_half_lap_verified=True)
+        final_only = with_readback(frozen, baseline_final_lap_verified=True)
+        early_only = with_readback(frozen, baseline_early_half_lap_verified=True)
+        short = with_readback(self.baseline_timing_record(), baseline_final_lap_verified=True,
+                              baseline_early_half_lap_verified=True)
+        forged = (row, raw, dict(verified[2], evidence_sha256='0' * 64))
+        for records, expected in [
+            ([verified, verified], (1, 1, 1, 1)),
+            ([final_only], (1, 1, 1, 0)),
+            ([early_only], (1, 1, 0, 0)),
+            ([frozen], (1, 1, 0, 0)),
+            ([short], (1, 1, 0, 0)),
+            ([forged], (0, 0, 0, 0)),
+            ([verified, final_only], (0, 0, 0, 0)),
+        ]:
+            with self.subTest(expected=expected):
+                trajectory = {}
+                options = dict(private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10))
+                lookup = lambda _: (self.original, None, [])
+                report = settlement.score_verified(fixture.DAY, records, lookup, **options,
+                                                   trajectory_coverage=trajectory)
+                self.assertEqual(report, settlement.score_verified(fixture.DAY, records, lookup, **options))
+                self.assertEqual(trajectory, dict(zip((
+                    'verified_originals', 'late_half_lap_forecast_races', 'independent_final_lap_forecast_races',
+                    'independent_early_half_lap_forecast_races', 'official_late_half_lap_scored_races',
+                    'official_late_half_lap_scored_rider_starts',
+                ), (*expected, 0, 0), strict=True)))
+
+        for minute, expected_count in ((3, 0), (4, 1)):
+            with self.subTest(minute=minute):
+                trajectory = {}
+                settlement.score_verified(fixture.DAY, [verified], lambda _: (self.original, None, []),
+                    private_pem=self.private, at=fixture.START + timedelta(minutes=minute),
+                    trajectory_coverage=trajectory)
+                self.assertEqual(trajectory['late_half_lap_forecast_races'], expected_count)
+                self.assertEqual(trajectory['independent_final_lap_forecast_races'], expected_count)
+                self.assertEqual(trajectory['independent_early_half_lap_forecast_races'], expected_count)
 
     def test_live_timing_and_rank_share_one_authenticated_result_replay(self):
         verified = dict(self.result, source_verified_at=fixture.START.isoformat())
