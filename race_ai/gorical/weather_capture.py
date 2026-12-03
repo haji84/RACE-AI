@@ -284,8 +284,8 @@ def _p1_trigger(path, head):
     return _p1_binding(run, head, action)
 
 
-def _verify_trigger(trigger, *, allow_source_not_ready=False):
-    client = GitHubEvidenceClient()
+def _verify_trigger(trigger, *, allow_source_not_ready=False, client=None):
+    client = GitHubEvidenceClient() if client is None else client
     run_path = f"/actions/runs/{trigger['run_id']}/attempts/1"
     parent = client.json(run_path)
     _require(_p1_binding(parent, trigger['head_sha'], trigger['action']) == trigger,
@@ -413,7 +413,10 @@ def _server_packets(run_id):
 
 
 def _attest(repo, race_id, run_id, head, trigger=None):
-    packets = _server_packets(run_id)
+    return _attest_packets(repo, race_id, run_id, head, trigger, _server_packets(run_id))
+
+
+def _attest_packets(repo, race_id, run_id, head, trigger, packets):
     event = 'workflow_run' if trigger is not None else 'workflow_dispatch'
     _require(all(packet['run']['event'] == event for packet in packets.values()), 'GORICAL_WEATHER_SERVER_EVENT_MISMATCH')
     producer = _bundle(packets['producer'], role='producer', policy=POLICY)
