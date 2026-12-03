@@ -86,6 +86,11 @@ on:
         required: false
         type: boolean
         default: false
+      compare_rider_pace:
+        description: 'Compare late speed learned from prior official half-laps'
+        type: boolean
+        required: false
+        default: false
       audit_weather:
         description: 'Audit weather field availability in official originals retained by T-15'
         required: false
@@ -135,7 +140,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
@@ -353,6 +358,7 @@ jobs:
           COMPARE_LINE_FORMATION_SENSITIVITY: ${{ inputs.compare_line_formation_sensitivity }}
           COMPARE_HISTORICAL_BACK_TACTICS: ${{ inputs.compare_historical_back_tactics }}
           COMPARE_PROGRAMMED_MOTION: ${{ inputs.compare_programmed_motion }}
+          COMPARE_RIDER_PACE: ${{ inputs.compare_rider_pace }}
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           AUDIT_RACE_DISTANCE: ${{ inputs.audit_race_distance }}
           AUDIT_EDITORIAL_PHASE: ${{ inputs.audit_editorial_phase }}
@@ -380,7 +386,8 @@ jobs:
                [ "$COMPARE_MEETING_DAY_FORM" = true ] || [ "$COMPARE_PROFILE_FINISH_FORM" = true ] ||
                [ "$COMPARE_HISTORICAL_GEOMETRY" = true ] || [ "$COMPARE_ORDERED_MC_CALIBRATION" = true ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = true ] || [ "$COMPARE_HISTORICAL_BACK_TACTICS" = true ] ||
-               [ "$COMPARE_PROGRAMMED_MOTION" = true ] || [ -n "$RETAINED_PACE_STUDY_FIRST" ]; then
+               [ "$COMPARE_PROGRAMMED_MOTION" = true ] || [ "$COMPARE_RIDER_PACE" = true ] ||
+               [ -n "$RETAINED_PACE_STUDY_FIRST" ]; then
               exit 2
             fi
             command=weather-audit
@@ -444,17 +451,27 @@ jobs:
             if [ "$COMPARE_PROGRAMMED_MOTION" = true ]; then
               args+=(--compare-programmed-motion)
             fi
+            if [ "$COMPARE_RIDER_PACE" = true ]; then
+              args+=(--compare-rider-pace)
+            fi
           fi
           python -m scripts.keirin_gorical "$command" "${args[@]}" > "$private/report.json" || status=$?
           unset RACE_AI_KEIRIN_PRIVATE_RSA_PEM GITHUB_TOKEN
           if [ ! -s "$private/report.json" ]; then exit "$status"; fi
-          python - "$private/report.json" <<'PYBLOCK'
+          python - "$private/report.json" "$RUNNER_TEMP/gorical-rider-pace.metrics.sealed.json" <<'PYBLOCK'
           import json, os, sys
+          from datetime import datetime, timezone
           from pathlib import Path
 
           report = json.loads(Path(sys.argv[1]).read_bytes())
           report.update(code_sha=os.environ['GITHUB_SHA'], run_id=os.environ['GITHUB_RUN_ID'])
-          if 'programmed_distance' in report:
+          if 'rider_pace_comparison' in report:
+              from race_ai.gorical.rider_pace import seal_rider_pace_replay
+              report, ciphertext = seal_rider_pace_replay(
+                  Path(os.environ['GITHUB_WORKSPACE']), report, datetime.now(timezone.utc).isoformat())
+              Path(sys.argv[2]).write_bytes(ciphertext)
+              prefix, title = 'GORICAL_RIDER_PACE_REPLAY ', 'GORICAL rider pace research'
+          elif 'programmed_distance' in report:
               prefix, title = 'GORICAL_OFFICIAL_DISTANCE_AUDIT ', 'GORICAL official race distance audit'
           elif report['schema'] == 'GORICAL_OFFICIAL_WEATHER_SOURCE_AUDIT_V1':
               prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
@@ -479,6 +496,14 @@ jobs:
         with:
           name: gorical-checkpoint-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.compare_rider_pace
+        with:
+          name: gorical-rider-pace-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-rider-pace.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 

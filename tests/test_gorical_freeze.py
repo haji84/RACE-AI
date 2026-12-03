@@ -231,6 +231,24 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertEqual(held['slot_sha256'], readback['slot_sha256'])
         self.assertNotIn('pace_trial_sha256', held)
 
+    def test_research_rider_pace_cannot_be_read_as_primary_p1(self):
+        from race_ai.gorical.model import RIDER_PACE_VERSION
+
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        for field in ('config', 'model_version'):
+            with self.subTest(field=field):
+                payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+                if field == 'config':
+                    payload['forecast']['config']['rider_final_speed_mps_sha256'] = 'f' * 64
+                else:
+                    payload['forecast']['model_version'] = RIDER_PACE_VERSION
+                payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+                raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+                with self.assertRaisesRegex(ValueError, 'RESEARCH_RIDER_PACE_NOT_ADMITTED_FOR_P1'):
+                    freeze.validate_shadow_cipher(raw, private_pem=self.private,
+                                                  expected_cipher_sha256=sha256(raw).hexdigest())
+
     def test_research_pace_scale_cannot_be_read_as_primary_p1(self):
         self.freeze_day()
         path, = self.folder.iterdir()

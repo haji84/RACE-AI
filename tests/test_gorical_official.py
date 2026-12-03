@@ -101,13 +101,14 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         result_opened = False
 
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
-                    profile_finish_evidence=None, programmed_distance=None):
+                    profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None
-                         or programmed_distance is not None or (ablation_fixture and 'lines' not in card))
+                         or programmed_distance is not None or rider_final_speed_mps is not None
+                         or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
             trifecta = {'-'.join(map(str, order)): main if order == orders[0] else (1 - main) / 5
@@ -119,6 +120,14 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             if programmed_distance is not None:
                 self.assertEqual(programmed_distance, (2025, 5))
                 prediction['model_version'] = 'gorical-programmed-motion-v1'
+            if options.get('compare_rider_pace'):
+                from race_ai.gorical.model import RIDER_PACE_VERSION
+
+                prediction.update(seed=seed, training_sha256='a' * 64)
+                prediction['phases'].update({name: {} for name in ('INITIAL', 'BELL', 'FINAL_HOME')})
+                if rider_final_speed_mps is not None:
+                    self.assertEqual(rider_final_speed_mps, {1: .25})
+                    prediction['model_version'] = RIDER_PACE_VERSION
             if zero_true:
                 prediction['simulation'] = {'trials': 1000}
                 prediction['phases']['GOAL']['leader'] = {'1': .2, '2': .4, '3': .4}
@@ -128,7 +137,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             if include_half_lap_times:
                 self.assertEqual(card['context']['lap_m'], 400)
                 forecast = dict(mean_seconds=12, p10_seconds=11, p90_seconds=13)
-                if programmed_distance is not None:
+                if programmed_distance is not None or rider_final_speed_mps is not None:
                     forecast = dict(mean_seconds=14.5, p10_seconds=13, p90_seconds=15)
                 prediction['half_lap_times'] = {str(car): forecast for car in (1, 2, 3)}
             return prediction
@@ -142,7 +151,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             return baseline_row if result else None
 
         def admit_timing(_):
-            self.assertTrue(observed)
+            self.assertEqual(bool(observed), not options.get('compare_rider_pace'))
             return timed_reader
 
         def official_timing(*args):
@@ -172,7 +181,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
-        if not verify_half_lap and not options.get('compare_programmed_motion'):
+        if not (verify_half_lap or options.get('compare_programmed_motion') or options.get('compare_rider_pace')):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
@@ -199,6 +208,30 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         inputs = official.OfficialInputs(card, [official_history_record(prior, self.as_of)],
             dict(target=self.row, history_args=dict(history_records=[prior])))
         return venues, inputs, prior
+
+    def test_rider_pace_scores_both_arms_on_the_same_official_timing_revision(self):
+        from race_ai.gorical import rider_pace
+        from race_ai.gorical.model import RIDER_PACE_VERSION
+
+        _, inputs, _ = self.geometry_fixture()
+        for corrected in (False, True):
+            with self.subTest(corrected=corrected), patch.object(
+                rider_pace, 'learn_rider_final_speed',
+                return_value=({1: .25}, {'adjusted_rider_starts': 1}),
+            ) as learn:
+                report, observed, scores, _ = self._run(
+                    compare=False, inputs=inputs, corrected=corrected, compare_rider_pace=True,
+                )
+            learn.assert_called_once()
+            self.assertEqual(observed, [observed[0], observed[0]])
+            self.assertEqual(len(scores), 2)
+            comparison = report['rider_pace_comparison']
+            self.assertEqual(comparison['model_version'], RIDER_PACE_VERSION)
+            self.assertEqual(comparison['coverage']['through_final_back_invariance_verified'], 1)
+            self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+            self.assertEqual(comparison['coverage']['matched_time_held'], int(corrected))
+            self.assertEqual(comparison['timings']['current']['starts'], 0 if corrected else 2)
+            self.assertEqual(comparison['timings']['candidate']['starts'], 0 if corrected else 2)
 
     def test_ordered_mc_calibration_uses_one_baseline_simulation_and_paired_sufficient_totals(self):
         from race_ai.gorical import evolution, pace_calibration
