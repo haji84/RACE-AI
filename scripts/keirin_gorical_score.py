@@ -328,6 +328,20 @@ def _publish_checkpoint_audit(repo, index, days, at, result_notice):
         print(json.dumps(dict(state='HELD_CHECKPOINT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_weather_result_plan(repo, index, days, at):
+    if os.environ['GITHUB_EVENT_NAME'] not in ('repository_dispatch', 'workflow_run'):
+        return
+    try:
+        from race_ai.gorical.weather_trial_auto import result_plan
+
+        plan = result_plan(repo, days, index, at=at)
+        if plan is not None:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('weather_result_plan=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
+    except (GitCipherArchiveError, ImportError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_WEATHER_RESULT_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
@@ -406,7 +420,9 @@ def main():
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)
-        _publish_checkpoint_audit(repo, index, days, datetime.now(timezone.utc), result_notice)
+        followup_at = datetime.now(timezone.utc)
+        _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
+        _publish_weather_result_plan(repo, index, days, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2
