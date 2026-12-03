@@ -125,16 +125,16 @@ def _workflow_run_event():
     return json.loads(raw)
 
 
-def _completed_source_comparison(day):
-    proof = os.getenv('GORICAL_COMPLETED_SOURCE_COMPARISON', '')
+def _completed_source_binding(day, environment_key):
+    proof = os.getenv(environment_key, '')
     if os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or not 0 < len(proof) <= 512:
-        return False
+        return None
     try:
         binding = json.loads(proof)
         event = _workflow_run_event()
         upstream = event['workflow_run']
         identity = dict(id=POLICY.repository_id, full_name=POLICY.repository_full_name)
-        return (
+        matches = (
             type(binding) is dict and type(binding['run_id']) is int and type(binding['run_attempt']) is int
             and type(upstream['id']) is int and 1 <= upstream['id'] < 10**15
             and type(upstream['run_attempt']) is int and 1 <= upstream['run_attempt'] < 10**9
@@ -147,8 +147,9 @@ def _completed_source_comparison(day):
             and all(all(item.get(key) == value for key, value in identity.items())
                     for item in (event['repository'], upstream['repository'], upstream['head_repository']))
         )
+        return binding if matches else None
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
-        return False
+        return None
 
 
 def _result_wakeup_retained(repo, pin, day):
@@ -214,7 +215,9 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
         return dict(scope='GORICAL_SHADOW_RESUMED_FIRST_CIPHERTEXT', archived_count=len(recovered),
                     archive_revision=index, genuine_gorical_pre_cutoff_originals=0)
     config = ADAPTIVE_P1_CONFIG if adaptive_monte_carlo else SimulationConfig()
-    source_ready_comparison = source_ready_comparison or (automatic_comparison and _completed_source_comparison(day))
+    source_ready_comparison = source_ready_comparison or (
+        automatic_comparison and _completed_source_binding(day, 'GORICAL_COMPLETED_SOURCE_COMPARISON') is not None
+    )
     with TemporaryDirectory(dir=folder, prefix='encrypted-') as staging:
         staging = Path(staging)
         report = freeze_official_day(repo=repo, day=day, index_commit=index, private_pem=private,
@@ -371,9 +374,9 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepa
     extra = None
     if prepare_supplement and verified and os.getenv('GITHUB_RUN_ATTEMPT') == '1':
         at = _now()
-        if _completed_source_comparison(at.astimezone(JST).date().isoformat()):
+        source = _completed_source_binding(at.astimezone(JST).date().isoformat(), 'GORICAL_COMPLETED_SOURCE_SUPPLEMENT')
+        if source is not None:
             try:
-                source = json.loads(os.environ['GORICAL_COMPLETED_SOURCE_COMPARISON'])
                 extra = supplement.plan(repo, pin, source, verified, at=at)
             except (KeyError, OSError, TypeError, ValueError):
                 print('GORICAL_SUPPLEMENT_PLAN_HELD', file=sys.stderr, flush=True)

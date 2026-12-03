@@ -217,6 +217,42 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
         verify.assert_not_called()
         append.assert_not_called()
 
+    def test_retained_source_supplement_is_planned_after_independent_origin_verification(self):
+        at = datetime.fromisoformat('2026-12-03T08:50:00+09:00')
+        day, run, repo, pin, code = '2026-12-03', '19', Path('.'), 'b' * 40, 'a' * 40
+        identity = dict(id=shadow.POLICY.repository_id, full_name=shadow.POLICY.repository_full_name)
+        upstream = dict(id=42, run_attempt=1, head_sha=code, head_branch='main', event='schedule',
+                        status='completed', path='.github/workflows/keirin-nationwide-ab-auto.yml',
+                        repository=identity, head_repository=identity)
+        binding = dict(day=day, run_id=42, run_attempt=1, head_sha=code)
+        bundle = {'producer': {}, 'readback': {}}
+        proof = dict(evidence_sha256='c' * 64, run_id=run, code_sha=code, slot_sha256='d' * 64)
+        with (TemporaryDirectory() as directory,
+              patch.object(shadow, '_now', return_value=at),
+              patch('race_ai.gorical.origin._shadow_bundle'),
+              patch('race_ai.gorical.origin._verified_rows', return_value={}),
+              patch.object(shadow, 'retain_server_evidence', return_value={}),
+              patch.object(shadow, 'read_first', return_value=[({}, b'original')]),
+              patch.object(shadow, 'verify_shadow_origin', side_effect=lambda *args, **kwargs: proof.copy()),
+              patch.object(shadow.supplement, 'plan', return_value={'source': binding}) as plan,
+              patch.object(shadow, 'append_verified_origins', return_value='e' * 40) as append):
+            event = Path(directory) / 'event.json'
+            event.write_text(json.dumps(dict(action='completed', repository=identity, workflow_run=upstream)))
+            env = dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT='1',
+                       GORICAL_COMPLETED_SOURCE_SUPPLEMENT=json.dumps(binding))
+            for changes, eligible in (({}, True), ({'GITHUB_RUN_ATTEMPT': '2'}, False),
+                                      ({'GORICAL_COMPLETED_SOURCE_SUPPLEMENT': json.dumps(dict(binding, day='2026-12-02'))}, False)):
+                with self.subTest(changes=changes), patch.dict(os.environ, dict(env, **changes), clear=True):
+                    report = shadow._preserve_origins(repo, pin, run, code, bundle, prepare_supplement=True)
+                self.assertEqual(report['genuine_gorical_pre_cutoff_originals'], 1)
+                self.assertEqual('supplement_notice' in report, eligible)
+                self.assertEqual(plan.called, eligible)
+                self.assertEqual('supplement_plan' in append.call_args.kwargs, eligible)
+                if eligible:
+                    self.assertEqual(plan.call_args.args[:3], (repo, pin, binding))
+                    self.assertEqual(plan.call_args.args[3][0]['slot_sha256'], proof['slot_sha256'])
+                plan.reset_mock()
+
     def test_attestation_retries_only_delayed_job_visibility_using_the_same_run(self):
         from race_ai.keirin_github_evidence_client import GitHubEvidenceError
 
