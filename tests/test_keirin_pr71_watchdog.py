@@ -259,6 +259,24 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_run'", original)
         self.assertNotIn("github.event_name != 'workflow_run'", original)
 
+    def test_overnight_result_recovery_reuses_existing_main_dispatch_lane(self):
+        name = "Recover previous-day GORICAL official result gaps"
+        step = self.privileged.split(name, 1)[1].split("      - name:", 1)[0]
+        for gate in (
+            "github.ref_protected",
+            "github.run_attempt == '1'",
+            "github.event.schedule == '1-56/5 * * * *'",
+            "github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'",
+        ):
+            self.assertIn(gate, step)
+        self.assertNotIn("repository_dispatch", step)
+        self.assertNotIn("workflow_dispatch", step)
+        self.assertIn('TZ=Asia/Tokyo date', step)
+        self.assertIn('continue-on-error: true', step)
+        self.assertIn("scripts.keirin_gorical_overnight_result_recovery", step)
+        self.assertIn("tests.test_gorical_overnight_result_recovery", self.public_job)
+        self.assertEqual(self.workflow.count("actions: write"), 1)
+
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)
         self.assertNotIn("self-hosted", self.workflow)

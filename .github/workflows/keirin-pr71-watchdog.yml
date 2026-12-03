@@ -29,6 +29,7 @@ on:
       - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorical_site_result_recovery.py'
+      - 'scripts/keirin_gorical_overnight_result_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
   pull_request:
     paths:
@@ -41,6 +42,7 @@ on:
       - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorical_site_result_recovery.py'
+      - 'scripts/keirin_gorical_overnight_result_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
       - 'tests/test_keirin_pr71_watchdog.py'
       - 'tests/test_keirin_dt_r1_actions_followup.py'
@@ -48,6 +50,7 @@ on:
       - 'tests/test_keirin_official_sp_watchdog.py'
       - 'tests/test_keirin_dt_r1_registered_results.py'
       - 'tests/test_gorical_site_result_recovery.py'
+      - 'tests/test_gorical_overnight_result_recovery.py'
 
 permissions:
   contents: read
@@ -83,6 +86,7 @@ jobs:
           tests.test_keirin_dt_r1_registered_results
           tests.test_keirin_official_sp_watchdog
           tests.test_gorical_site_result_recovery
+          tests.test_gorical_overnight_result_recovery
 
   official-sp-hosted-shadow:
     if: >-
@@ -401,3 +405,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DT_R1_RESULT_CLAIM_ID: ${{ steps.registered-result-claim.outputs.artifact-id }}
         run: python -m scripts.keirin_dt_r1_registered_results --plan "$RUNNER_TEMP/dt-r1-registered-result.json" --dispatch
+
+      - name: Recover previous-day GORICAL official result gaps
+        if: >-
+          !cancelled() && github.ref_protected && github.run_attempt == '1' &&
+          vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
+          ((github.event_name == 'schedule' && github.event.schedule == '1-56/5 * * * *') ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'))
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(TZ=Asia/Tokyo date +%H)" -lt 8 ] || exit 0
+          python -m pip install --disable-pip-version-check numpy==2.3.5 cryptography==50.0.0
+          python -m scripts.keirin_gorical_overnight_result_recovery --repo "$GITHUB_WORKSPACE" --dispatch | tee -a "$GITHUB_STEP_SUMMARY"
