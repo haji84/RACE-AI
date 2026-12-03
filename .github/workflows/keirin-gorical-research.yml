@@ -101,6 +101,11 @@ on:
         required: false
         type: boolean
         default: false
+      audit_retained_phase:
+        description: 'Score the fixed November 21 and 23 Kokura visual phase-leader observations'
+        required: false
+        type: boolean
+        default: false
       audit_prospective_checkpoints:
         description: 'Audit the registered Beppu checkpoint forecasts against the pinned official index'
         required: false
@@ -130,7 +135,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
@@ -265,7 +270,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
         github.ref == 'refs/heads/main' && github.ref_protected && inputs.screen_archive &&
         inputs.weather_race_id == '' && inputs.weather_trial_run_id == '' &&
-        !inputs.audit_editorial_phase && !inputs.audit_prospective_checkpoints))
+        !inputs.audit_editorial_phase && !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -351,18 +356,24 @@ jobs:
           AUDIT_WEATHER: ${{ inputs.audit_weather }}
           AUDIT_RACE_DISTANCE: ${{ inputs.audit_race_distance }}
           AUDIT_EDITORIAL_PHASE: ${{ inputs.audit_editorial_phase }}
+          AUDIT_RETAINED_PHASE: ${{ inputs.audit_retained_phase }}
           AUDIT_PROSPECTIVE_CHECKPOINTS: ${{ inputs.audit_prospective_checkpoints }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
-          [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          if [ "$AUDIT_RETAINED_PHASE" = true ]; then
+            [[ -z "$JST_DAY" && -z "$INDEX_COMMIT" ]]
+          else
+            [[ "$JST_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$INDEX_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
           private="$(mktemp -d "$RUNNER_TEMP/gorical.XXXXXXXX")"
           trap 'rm -rf -- "$private"' EXIT
           status=0
           args=(--repo "$GITHUB_WORKSPACE" --day "$JST_DAY" --index-commit "$INDEX_COMMIT")
           if [ "$AUDIT_WEATHER" = true ] || [ "$AUDIT_RACE_DISTANCE" = true ] ||
+             [ "$AUDIT_RETAINED_PHASE" = true ] ||
              [ "$AUDIT_EDITORIAL_PHASE" = true ] || [ "$AUDIT_PROSPECTIVE_CHECKPOINTS" = true ]; then
             if [ "$COMPARE_CUTOFF_TIME_BAND" = true ] || [ "$VERIFY_HALF_LAP_TIME" = true ] ||
                [ "$VERIFY_LINE_EVIDENCE" = true ] || [ "$COMPARE_LINE_ROLE_FORM" = true ] ||
@@ -373,7 +384,17 @@ jobs:
               exit 2
             fi
             command=weather-audit
-            if [ "$AUDIT_PROSPECTIVE_CHECKPOINTS" = true ]; then
+            if [ "$AUDIT_RETAINED_PHASE" = true ]; then
+              [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_PROSPECTIVE_CHECKPOINTS" != true &&
+                 "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
+              observations="$private/public-race-observations.json"
+              env -u RACE_AI_KEIRIN_PRIVATE_RSA_PEM -u GITHUB_TOKEN \
+                curl --fail --silent --show-error --proto '=https' --connect-timeout 10 \
+                  --max-time 35 --max-filesize 262144 -o "$observations" \
+                  'https://raw.githubusercontent.com/haji84/RACE-AI/355295507c363d78b6f67583469fb6060ddef07a/docs/evidence/keirin-video-corpus-20261124/public-race-observations.json'
+              command=retained-phase-audit
+              args=(--repo "$GITHUB_WORKSPACE" --observations "$observations")
+            elif [ "$AUDIT_PROSPECTIVE_CHECKPOINTS" = true ]; then
               [[ "$AUDIT_EDITORIAL_PHASE" != true && "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
               command=prospective-checkpoint-audit
             elif [ "$AUDIT_EDITORIAL_PHASE" = true ]; then
@@ -438,6 +459,8 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
           elif report['schema'] == 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT ', 'GORICAL official editorial phase audit'
+          elif report['schema'] == 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT_V1':
+              prefix, title = 'GORICAL_RETAINED_VISUAL_PHASE_AUDIT ', 'GORICAL retained visual phase-leader audit'
           elif report['schema'] == 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1':
               prefix, title = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT ', 'GORICAL prospective checkpoint audit'
           elif 'research_pace_selection' in report:
@@ -457,7 +480,8 @@ jobs:
       github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
       ((github.event_name == 'workflow_dispatch' && inputs.weather_race_id != '' &&
-        inputs.weather_trial_run_id == '' && !inputs.audit_editorial_phase && !inputs.audit_prospective_checkpoints) ||
+        inputs.weather_trial_run_id == '' && !inputs.audit_editorial_phase &&
+        !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints) ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.path == '.github/workflows/keirin-gorical-shadow.yml' &&
         github.event.workflow_run.run_attempt == 1 &&
@@ -681,7 +705,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
       inputs.weather_trial_run_id != '' && inputs.weather_race_id == '' && !inputs.screen_archive &&
-      !inputs.audit_editorial_phase && !inputs.audit_prospective_checkpoints
+      !inputs.audit_editorial_phase && !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints
     permissions:
       contents: read
       actions: read

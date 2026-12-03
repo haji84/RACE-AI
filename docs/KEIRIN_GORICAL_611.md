@@ -116,7 +116,13 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 - 公式採点は両原本を復元し、公式結果が届くまで2件とも保留した。集計の追記は0件。次に08:57・09:17 JSTの締切が過ぎて公式結果が到着した時点で、確定版と同じ原本の採点を確認する。 [保護採点の復元](https://github.com/haji84/RACE-AI/actions/runs/46727487891/job/142929396890)
 - 既存の結果確認 `46727322006` の完了を受け、main `4b7b80952b9f9d197f54baaef1f543e0d0f753f3` でGORICAL採点も自動起動した。通知判定と採点が別ジョブで成功し、先行の手動確認と同じ2原本・公式結果待ち2件・同じ評価SHAになった。 [上流の結果確認](https://github.com/haji84/RACE-AI/actions/runs/46727322006)・[後続自動採点](https://github.com/haji84/RACE-AI/actions/runs/46731161109)
 - 同じ12月1日の公式索引・12レース・1,000回固定で、11入力・10採点・延べ20履歴参照と全採点値が一致した。読取から集計までのランナー実測は613.064秒から228.378秒に短縮した。 [従来の実行](https://github.com/haji84/RACE-AI/actions/runs/46717956831/job/142895166731)・[変更後の実行](https://github.com/haji84/RACE-AI/actions/runs/46726777516/job/142926863972)・[変更後の集計](evidence/gorical-611/official-replay-optimized.json)
-- 許諾済み1レース6件の映像観測には公式出走原本と結果版が揃っている。既存の観測は追走・仕掛けの分類で、照合可能な局面先頭と速度の測定は0件。別の3レース6局面には同一レースの入力と結果を固定できる資料が見つかっていない。 [許諾済み観測の再現](https://github.com/haji84/RACE-AI/actions/runs/46655190592/job/142671234746)・[続行記録](https://github.com/haji84/RACE-AI/issues/611#issuecomment-7323033163)
+- 許諾済み1レース6件の映像観測には公式出走原本と結果版が揃っている。既存の観測は追走・仕掛けの分類で、局面先頭と速度の測定は0件。 [許諾済み観測の再現](https://github.com/haji84/RACE-AI/actions/runs/46655190592/job/142671234746)・[続行記録](https://github.com/haji84/RACE-AI/issues/611#issuecomment-7323033163)
+
+### 小倉の保存済み観測による回顧採点
+
+保護mainの「GORICAL research evidence」を audit_retained_phase で起動する。PR #409の固定観測表から11月21日4・8Rと11月23日8Rの3件を取り、公式出走原本・結果版・公式登録番号に結び付ける。T−15時点の資料で擬似レースを再計算し、最終バックの公式確認付き先頭、4角付近の観測先頭、該当資料がある最終ホーム付近の観測先頭を局面別に集計する。比較基準は各車が等確率で先頭になる分布。 [固定観測表](https://github.com/haji84/RACE-AI/blob/355295507c363d78b6f67583469fb6060ddef07a/docs/evidence/keirin-video-corpus-20261124/public-race-observations.json)
+
+観測表の秒数はダイジェスト内の参照位置として扱う。実際の通過時刻と速度の検証には、連続レース時計と距離の校正を含む独立計測を使う。公開実行は局面別の件数と証跡ハッシュを出し、公式に認証した対象が揃った場合にのみ複数レースの集計指標を出す。
 
 ## 締切前の場外気象を確認する研究実行
 

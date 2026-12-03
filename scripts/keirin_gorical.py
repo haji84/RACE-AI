@@ -68,6 +68,10 @@ def _parser():
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
     editorial.add_argument('--index-commit', required=True)
+    retained_phase = commands.add_parser('retained-phase-audit',
+                                         help='Audit the fixed archived Kokura phase-leader observations.')
+    retained_phase.add_argument('--repo', type=Path, required=True)
+    retained_phase.add_argument('--observations', type=Path, required=True)
     checkpoints = commands.add_parser('prospective-checkpoint-audit',
                                       help='Audit the registered Beppu forecasts against frozen evidence.')
     checkpoints.add_argument('--repo', type=Path, required=True)
@@ -143,6 +147,13 @@ def main(argv=None):
             report = run_editorial_phase_audit(args.repo, args.day, args.index_commit, private)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0 if report['scores'] is not None else 2
+        if args.command == 'retained-phase-audit':
+            from race_ai.gorical.retained_phase_audit import INDEX, run_retained_phase_audit
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_retained_phase_audit(args.repo, INDEX, private, args.observations)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0 if report['state'] == 'SCORED' else 2
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
 
