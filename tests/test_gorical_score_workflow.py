@@ -242,8 +242,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json', workflow)
         uses = re.compile(r'^\s*-\s+uses:\s+(actions/\S+@[0-9a-f]{40})$', re.MULTILINE)
         actions = uses.findall(workflow)
-        self.assertEqual(len(actions), 3)
+        self.assertEqual(len(set(actions)), 3)
         self.assertTrue(set(actions) <= set(uses.findall(WORKFLOW.read_text())))
+
+    def test_recent_race_load_replay_only_uploads_the_bound_encrypted_metrics(self):
+        workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
+        self.assertIn("options: ['round-form', 'recent-race-load']", workflow)
+        self.assertIn("default: 'round-form'", workflow)
+        self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load'"), 2)
+        trial = workflow.split('      - name: Measure pre-cutoff recent race load', 1)[1]
+        self.assertIn('--compare-recent-race-load --sealed-recent-race-load-metrics "$sealed"', trial)
+        self.assertIn('and .metrics_cipher_sha256 == $sha', trial)
+        self.assertIn('and .independent_future_races == 0', trial)
+        self.assertIn('path: ${{ runner.temp }}/gorical-recent-race-load.metrics.sealed.json', trial)
+        self.assertNotIn('contents: write', workflow)
 
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
         score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]

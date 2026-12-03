@@ -281,6 +281,62 @@ class GoricalModelTests(unittest.TestCase):
                     ValueError, 'GORICAL_LATE_LINE_FOLLOWING_REQUIRES_SINGLE_UNPERTURBED_BATCH'):
                 predict(normal, [], seed=441, weaken_late_line_following=True, **(dict(config=self.config) | options))
 
+    def test_recent_race_load_ablation_changes_reserve_for_admitted_activity(self):
+        options = dict(seed=441, config=self.config, include_half_lap_times=True)
+        target = card()
+        history = [completed()]
+        baseline = predict(target, history, **options)
+        candidate = predict(target, history, **options, omit_recent_race_load=True)
+        explicit_default = predict(target, history, **options, omit_recent_race_load=False)
+        for forecast in (baseline, explicit_default):
+            forecast['simulation'].pop('elapsed_seconds')
+        self.assertEqual(baseline, explicit_default)
+        self.assertEqual(candidate['model_version'], model.MODEL_VERSION + '-no-recent-race-load')
+        self.assertEqual(candidate['model_version'], model.RECENT_RACE_LOAD_ABLATION_VERSION)
+        self.assertEqual(candidate['config'], dict(baseline['config'], recent_race_load_scale=0.0))
+        self.assertEqual(candidate['coverage'], dict(baseline['coverage'], riders_with_recent_race_load=7))
+        for key in ('seed', 'input_sha256', 'training_sha256', 'rider_state'):
+            self.assertEqual(candidate[key], baseline[key])
+        current_start, candidate_start = (forecast['phases']['INITIAL'] for forecast in (baseline, candidate))
+        self.assertEqual(candidate_start['order'], current_start['order'])
+        for car, actual in candidate_start['simulated_means'].items():
+            current = current_start['simulated_means'][car]
+            self.assertEqual(actual['speed_mps'], current['speed_mps'])
+            self.assertEqual(actual['progress_m'], current['progress_m'])
+            self.assertGreater(actual['reserve'], current['reserve'])
+            self.assertLessEqual(actual['reserve'] - current['reserve'],
+                                 .035 * baseline['rider_state'][car]['recent_load'] + 1e-12)
+        self.assertNotEqual(candidate['trifecta'], baseline['trifecta'])
+
+    def test_recent_race_load_ablation_without_admitted_load_preserves_the_forecast(self):
+        dated = completed(available_at='2026-10-08T01:10:00Z')
+        options = dict(seed=441, config=self.config, include_half_lap_times=True)
+        baseline = predict(card(), [dated], **options)
+        candidate = predict(card(), [dated], **options, omit_recent_race_load=True)
+        self.assertEqual(candidate['coverage'].pop('riders_with_recent_race_load'), 0)
+        self.assertEqual(candidate['config'].pop('recent_race_load_scale'), 0.0)
+        candidate['model_version'] = baseline['model_version']
+        for forecast in (baseline, candidate):
+            forecast['simulation'].pop('elapsed_seconds')
+        self.assertEqual(candidate, baseline)
+
+    def test_recent_race_load_ablation_requires_a_single_unperturbed_batch(self):
+        for invalid in (0, 1, None, 'true'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'GORICAL_RECENT_RACE_LOAD_FLAG'):
+                predict(card(), [], seed=441, config=self.config, omit_recent_race_load=invalid)
+        for variant in (
+            dict(config=replace(self.config, tolerance=.1)), dict(config=replace(self.config, max_trials=200)),
+            dict(config=SimulationConfig(trials=4097, max_trials=4097)),
+            dict(config=replace(self.config, form_estimator='mean_reverting')),
+            dict(config=replace(self.config, draft_strength=.1)), dict(config=replace(self.config, ability_trend=True)),
+            dict(final_pace_scale=.98), dict(line_role_form={1: .05}), dict(profile_finish_evidence={}),
+            dict(programmed_distance=(1625, 4)), dict(rider_final_speed_mps={1: .1}),
+            dict(weaken_late_line_following=True),
+        ):
+            with self.subTest(variant=variant), self.assertRaisesRegex(
+                    ValueError, 'GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH'):
+                predict(card(), [], seed=441, omit_recent_race_load=True, **(dict(config=self.config) | variant))
+
     def test_half_lap_telemetry_requires_an_explicit_valid_lap_length(self):
         race = card()
         del race['context']['lap_m']

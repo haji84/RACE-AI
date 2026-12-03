@@ -20,6 +20,7 @@ import numpy as np
 
 MODEL_VERSION = 'gorical-motion-v3'
 LATE_LINE_FOLLOWING_VERSION = MODEL_VERSION + '-late-line-following'
+RECENT_RACE_LOAD_ABLATION_VERSION = MODEL_VERSION + '-no-recent-race-load'
 _LATE_LINE_FOLLOWING_SCALE = 0.5
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
@@ -550,7 +551,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                   early_half_lap_seconds=None,
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None,
-                  weaken_late_line_following=False):
+                  weaken_late_line_following=False, omit_recent_race_load=False):
     cars = np.array(list(card['cars']), dtype=np.int8)
     rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
                    if rider_final_speed_offsets is not None else None)
@@ -571,7 +572,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
     # an unresolved race-day component. They do not assert injuries or physiology.
     age = np.array([rider['age'] or 28 for rider in card['cars'].values()])
     age_curve = (np.maximum(age - 31, 0) + np.maximum(23 - age, 0)) / 40
-    load = riders['recent_load']
+    load_cost = 0.0 if omit_recent_race_load else 0.035 * np.minimum(riders['recent_load'], 4)
     travel = min(context.get('travel_km', 0), 1200) / 1200
     readiness_uncertainty = np.array([
         0.08 if state['last_race_days'] is None else
@@ -579,7 +580,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
         for state in states.values()
     ])
     condition = rng.normal(size=shape) * readiness_uncertainty
-    energy = np.clip(0.93 + 0.08 * form - 0.035 * np.minimum(load, 4)
+    energy = np.clip(0.93 + 0.08 * form - load_cost
                      - 0.04 * travel * config.travel_weight - 0.06 * age_curve + condition, 0.52, 1.10)
     endurance = np.clip(0.90 + 0.08 * base + 0.08 * form, 0.64, 1.22)
     speed_adjustment, acceleration_adjustment = (
@@ -931,7 +932,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
-            allow_missing_early_half_lap_times=False, weaken_late_line_following=False):
+            allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
+            omit_recent_race_load=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -942,6 +944,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Profile finishes require caller-authenticated official evidence.
     Programmed distance extends a rolling pack using caller-authenticated nominal geometry.
     Research rider speed offsets and optional line-following utility apply after FINAL_BACK.
+    The research load ablation removes only the initial energy cost of dated recent starts.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -958,6 +961,15 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     if type(weaken_late_line_following) is not bool:
         raise ValueError('GORICAL_LATE_LINE_FOLLOWING_FLAG')
+    if type(omit_recent_race_load) is not bool:
+        raise ValueError('GORICAL_RECENT_RACE_LOAD_FLAG')
+    if omit_recent_race_load and (
+        config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+        or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
+        or line_role_form is not None or profile_finish_evidence is not None or rider_final_speed_mps is not None
+        or weaken_late_line_following
+    ):
+        raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
     if weaken_late_line_following:
         if card['line_source'] != 'supplied_lines' or not any(len(line) > 1 for line in card['line_hypotheses'][0][0]):
@@ -1032,6 +1044,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             early_half_lap_seconds=early_half_lap_seconds,
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets, weaken_late_line_following=weaken_late_line_following,
+            omit_recent_race_load=omit_recent_race_load,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1101,6 +1114,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if weaken_late_line_following:
         forecast_config['late_line_following_scale'] = _LATE_LINE_FOLLOWING_SCALE
         model_version = LATE_LINE_FOLLOWING_VERSION
+    if omit_recent_race_load:
+        forecast_config['recent_race_load_scale'] = 0.0
+        model_version = RECENT_RACE_LOAD_ABLATION_VERSION
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,
@@ -1142,6 +1158,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             ability_trend_eligible_rider_starts=sum(value is not None for value in adjustments),
             ability_trend_adjusted_rider_starts=sum(bool(value) for value in adjustments),
         )
+    if omit_recent_race_load:
+        result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
     if profile_metadata is not None:
         result['coverage'].update(profile_finish_exposures=sum(map(len, profile_samples.values())),
                                   profile_finish_riders=len(profile_samples))

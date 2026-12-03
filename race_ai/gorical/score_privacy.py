@@ -22,6 +22,8 @@ ROUND_STAGE_METRICS_SCOPE = 'GORICAL_HISTORICAL_ROUND_STAGE_METRICS'
 ROUND_STAGE_PUBLIC_SCHEMA = 'GORICAL_HISTORICAL_ROUND_STAGE_PUBLIC_V1'
 LATE_LINE_FOLLOWING_METRICS_SCOPE = 'GORICAL_LATE_LINE_FOLLOWING_RESEARCH_METRICS'
 LATE_LINE_FOLLOWING_PUBLIC_SCHEMA = 'GORICAL_LATE_LINE_FOLLOWING_REPLAY_PUBLIC_V1'
+RECENT_RACE_LOAD_METRICS_SCOPE = 'GORICAL_RECENT_RACE_LOAD_RESEARCH_METRICS'
+RECENT_RACE_LOAD_PUBLIC_SCHEMA = 'GORICAL_RECENT_RACE_LOAD_REPLAY_PUBLIC_V1'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -50,13 +52,18 @@ _LATE_LINE_HISTORY_COUNTS = (
     'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
     'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
 )
+_RECENT_RACE_LOAD_COUNTS = (
+    'candidate_inputs', 'candidate_forecasts', 'paired_official_results', 'paired_rider_starts_with_recent_race_load',
+    'no_recent_race_load_held', 'candidate_forecast_held', 'candidate_official_result_held', 'candidate_scoring_held',
+    'timed_races', 'baseline_half_lap_held', 'candidate_half_lap_held', 'matched_time_held',
+)
 
 
 def _binding(day, report_ref, scope):
     scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE,
               CHECKPOINT_METRICS_SCOPE, RIDER_PACE_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE,
               KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE, ROUND_STAGE_METRICS_SCOPE,
-              LATE_LINE_FOLLOWING_METRICS_SCOPE)
+              LATE_LINE_FOLLOWING_METRICS_SCOPE, RECENT_RACE_LOAD_METRICS_SCOPE)
     if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))
@@ -153,6 +160,38 @@ def public_late_line_following_replay(replay):
     })
     if 'line_evidence' in replay:
         public['line_evidence'] = _late_line_counts(replay['line_evidence'], _LATE_LINE_HISTORY_COUNTS)
+    return public
+
+
+def public_recent_race_load_replay(replay):
+    """Expose aggregate coverage and directions while sealing exact research scores."""
+    comparison = replay['recent_race_load_comparison']
+    counts = {field: comparison['coverage'].get(field, 0) for field in _RECENT_RACE_LOAD_COUNTS}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError('GORICAL_RECENT_RACE_LOAD_PUBLIC_COVERAGE')
+    paired, timed = (counts[key] for key in ('paired_official_results', 'timed_races'))
+    current, candidate = (comparison['timings'][arm] for arm in ('current', 'candidate'))
+    timed_starts = current['starts']
+    if (not timed <= paired <= counts['candidate_forecasts'] <= counts['candidate_inputs'] <= replay['replayed_inputs']
+            or not paired <= counts['paired_rider_starts_with_recent_race_load'] <= 9 * paired
+            or type(timed_starts) is not int or timed_starts != candidate['starts']
+            or not timed <= timed_starts <= 9 * timed
+            or comparison['independent_future_races'] != 0):
+        raise ValueError('GORICAL_RECENT_RACE_LOAD_PUBLIC_COVERAGE')
+    left, right = (comparison['scores'][arm] for arm in ('current', 'candidate'))
+    directions = {}
+    for outcome in ('winner', 'trifecta', 'back_leader'):
+        if left.get(outcome, {}).get('races', 0) >= 2:
+            if left[outcome]['races'] != right[outcome]['races']:
+                raise ValueError('GORICAL_RECENT_RACE_LOAD_PUBLIC_COVERAGE')
+            directions[f'{outcome}_log_loss'] = _metric_direction(left[outcome]['log_loss'], right[outcome]['log_loss'])
+    if timed >= 2:
+        directions['official_half_lap_mae'] = _metric_direction(current['absolute_error'], candidate['absolute_error'])
+    public = {key: replay[key] for key in ('scope', 'day', 'archive_commit', 'model_version', 'attempted', 'replayed_inputs')}
+    public.update(schema=RECENT_RACE_LOAD_PUBLIC_SCHEMA, recent_race_load_comparison={
+        **{key: comparison[key] for key in ('state', 'model_version', 'feature_rule', 'independent_future_races')},
+        'coverage': counts, 'timed_rider_starts': timed_starts, 'directions': directions,
+    })
     return public
 
 

@@ -14,8 +14,8 @@ from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_s
 from scripts.keirin_capture_official_form_history import _private_directory
 
 from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_calibration_trial
-from .model import (LATE_LINE_FOLLOWING_VERSION, PROGRAMMED_MOTION_VERSION, RIDER_PACE_VERSION,
-                    SimulationConfig, _bounded)
+from .model import (LATE_LINE_FOLLOWING_VERSION, PROGRAMMED_MOTION_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
+                    RIDER_PACE_VERSION, SimulationConfig, _bounded)
 from .official import OfficialInputs, T15, _source_bundle
 from .pace_archive import read_future_registration_with_budget
 from .pace_trial import (check_early_half_lap_times, check_final_lap_times, check_half_lap_times, checked_pace_trial,
@@ -96,6 +96,9 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           'RESEARCH_RIDER_PACE_NOT_ADMITTED_FOR_P1')
     _need('late_line_following_scale' not in forecast['config'] and forecast['model_version'] != LATE_LINE_FOLLOWING_VERSION,
           'RESEARCH_LATE_LINE_FOLLOWING_NOT_ADMITTED_FOR_P1')
+    _need('recent_race_load_scale' not in forecast['config']
+          and forecast['model_version'] != RECENT_RACE_LOAD_ABLATION_VERSION,
+          'RESEARCH_RECENT_RACE_LOAD_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
