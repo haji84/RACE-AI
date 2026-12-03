@@ -17,9 +17,9 @@ from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_s
 from research.chatgpt_dt_r1.venues import VenueStore
 
 from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, checked_baseline_half_lap_times
-from .model import MAX_HALF_LAP_SECONDS, SimulationConfig, predict
+from .model import SimulationConfig, predict
 from .official import T15, _source_bundle
-from .pace_trial import _without_telemetry
+from .pace_trial import _without_telemetry, check_final_lap_times
 from .replay import JST
 from .settlement import _verified_payload
 from .shadow_archive import PREFIX, verify_day_records
@@ -90,11 +90,7 @@ def reproduce_final_lap(original, source):
     final_lap = replayed.pop('final_lap_times')
     _require(digest(_without_telemetry(replayed)) == digest(_without_telemetry(frozen)), 'ORIGINAL_FORECAST_CHANGED')
     _require(digest(replayed['half_lap_times']) == digest(half_lap), 'ORIGINAL_HALF_LAP_CHANGED')
-    _require(final_lap.keys() == frozen['marginals'].keys(), 'TIMING_FIELD_CHANGED')
-    for row in final_lap.values():
-        _require(row.keys() == {'mean_seconds', 'p10_seconds', 'p90_seconds'}
-                 and all(type(value) is float and 0 < value <= 2 * MAX_HALF_LAP_SECONDS for value in row.values())
-                 and row['p10_seconds'] <= row['p90_seconds'], 'INVALID_FINAL_LAP_TIMING')
+    check_final_lap_times(final_lap, half_lap)
     return final_lap
 
 

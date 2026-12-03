@@ -70,7 +70,8 @@ def _read_manifest(path, pin, role='producer'):
         raise ValueError('GORICAL_SAFE_MANIFEST_TOO_LARGE')
     report = json.loads(raw)
     if evidence_report(role, report.get('rows'), pin, pace_trials=report.get('pace_trials'),
-                       ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials')) != report:
+                       ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
+                       final_lap_slots=report.get('final_lap_slots')) != report:
         raise ValueError('GORICAL_SAFE_MANIFEST_INVALID')
     return report['rows']
 
@@ -202,6 +203,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     ordered_calibration = Counter()
     ordered_calibration_digests = {}
     baseline_half_lap = Counter()
+    final_lap_slots = []
+    final_lap_held = 0
 
     @lru_cache(maxsize=4)
     def load_pace_registration(index, day, code):
@@ -238,16 +241,23 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
             baseline_half_lap['read'] += 1
         if check.get('baseline_half_lap_held'):
             baseline_half_lap['held'] += 1
+        if check.get('baseline_final_lap_read'):
+            final_lap_slots.append(row['slot_sha256'])
+        if check.get('baseline_final_lap_held'):
+            final_lap_held += 1
     if checked:
         _file(folder / POLICY.readback_report_member,
               evidence_report('readback', checked, pin, pace_trials=pace_digests or None,
-                              ordered_mc_calibration_trials=ordered_calibration_digests or None))
+                              ordered_mc_calibration_trials=ordered_calibration_digests or None,
+                              final_lap_slots=final_lap_slots or None))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
                   held=held, archive_revision=pin, matched_models_read=dict(matched_models))
     if baseline_half_lap:
         report['baseline_half_lap'] = dict(baseline_half_lap)
+    if final_lap_slots or final_lap_held:
+        report['baseline_final_lap'] = dict(read=len(final_lap_slots), held=final_lap_held)
     if pace:
         report['pace_trials'] = dict(pace)
     if ordered_calibration:
@@ -297,9 +307,13 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None):
             held += 1
     receipt_pin = (append_verified_origins(repo, pin, verified, run_id=run, code_commit=commit,
                                           server_evidence=evidence) if verified else None)
-    return dict(scope='GORICAL_T15_SHADOW_ORIGIN_VERIFICATION', genuine_gorical_pre_cutoff_originals=len(verified),
-                origin_evidence_hashes=[proof['evidence_sha256'] for proof in verified], held=held,
-                archive_revision=pin, verified_origin_revision=receipt_pin)
+    report = dict(scope='GORICAL_T15_SHADOW_ORIGIN_VERIFICATION', genuine_gorical_pre_cutoff_originals=len(verified),
+                  origin_evidence_hashes=[proof['evidence_sha256'] for proof in verified], held=held,
+                  archive_revision=pin, verified_origin_revision=receipt_pin)
+    final_lap_count = sum(proof.get('baseline_final_lap_verified') is True for proof in verified)
+    if final_lap_count:
+        report['baseline_final_lap_verified'] = final_lap_count
+    return report
 
 
 def _attest(repo, pin, run, commit):

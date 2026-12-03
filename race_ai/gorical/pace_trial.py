@@ -7,7 +7,8 @@ import re
 
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
-from .model import MAX_FINAL_PACE_SCALE, MAX_HALF_LAP_SECONDS, MIN_FINAL_PACE_SCALE, MODEL_VERSION, SimulationConfig, _bounded
+from .model import (MAX_FINAL_LAP_SECONDS, MAX_FINAL_PACE_SCALE, MAX_HALF_LAP_SECONDS, MIN_FINAL_PACE_SCALE,
+                    MODEL_VERSION, SimulationConfig, _bounded)
 from .official import OfficialInputs, T15
 from .pace_archive import FUTURE_SCHEMA, FUTURE_WINDOW_DAYS
 from .pairing import _complete_market
@@ -74,10 +75,21 @@ def _primary(forecast, race_id, cutoff, input_at):
 
 def check_half_lap_times(times, cars):
     """Validate private per-rider timing summaries for a complete field."""
+    _check_lap_times(times, cars, MAX_HALF_LAP_SECONDS)
+
+
+def check_final_lap_times(times, half_lap):
+    """Validate a full lap measured in the same trials as the final half lap."""
+    _need(type(half_lap) is dict and bool(half_lap))
+    _check_lap_times(times, half_lap.keys(), MAX_FINAL_LAP_SECONDS)
+    _need(all(row[field] > half_lap[car][field] for car, row in times.items() for field in _TIMES))
+
+
+def _check_lap_times(times, cars, maximum):
     _need(type(times) is dict and times.keys() == cars)
     for row in times.values():
         _need(type(row) is dict and row.keys() == set(_TIMES))
-        _need(all(type(value) in (int, float) and 0 < value <= MAX_HALF_LAP_SECONDS
+        _need(all(type(value) in (int, float) and 0 < value <= maximum
                   for value in row.values()) and row['p10_seconds'] <= row['p90_seconds'])
 
 

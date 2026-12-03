@@ -228,3 +228,24 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
         self.assertTrue({'GITHUB_TOKEN', 'GH_TOKEN', 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'}.isdisjoint(
             run.call_args.kwargs['env']))
         self.assertIn('GORICAL_AUTOMATIC_COMPARISON_CODEX_RUNTIME_HELD', stderr.getvalue())
+
+    def test_readback_only_attests_slots_with_verified_final_lap(self):
+        pin, code = 'a' * 40, 'b' * 40
+        rows = [dict(slot_sha256=letter * 64, cipher_sha256='f' * 64,
+                     cutoff_at='2026-12-03T02:00:00+00:00', archive_commit=pin)
+                for letter in ('a', 'b')]
+        verified, held = (dict(row, code_commit=code, matched_models=[]) for row in rows)
+        verified['baseline_final_lap_read'] = True
+        held['baseline_final_lap_held'] = True
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            producer = folder / 'producer.json'
+            shadow._file(producer, shadow.evidence_report('producer', rows, pin))
+            with (patch.dict(os.environ, {'GITHUB_OUTPUT': str(folder / 'outputs')}),
+                  patch.object(shadow, 'read_first', return_value=[(row, b'fixture') for row in rows]),
+                  patch.object(shadow, 'validate_shadow_cipher', side_effect=[verified, held])):
+                summary = shadow._readback(Path('.'), folder, pin, producer, '42', code, b'owner')
+            received = folder / shadow.POLICY.readback_report_member
+            self.assertEqual(shadow._read_manifest(received, pin, role='readback'), rows)
+            self.assertEqual(json.loads(received.read_bytes())['final_lap_slots'], [rows[0]['slot_sha256']])
+        self.assertEqual(summary['baseline_final_lap'], {'read': 1, 'held': 1})

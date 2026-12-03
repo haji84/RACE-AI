@@ -55,7 +55,8 @@ def checked_row(row):
     return dict(row, cutoff_at=_time(row['cutoff_at']).isoformat())
 
 
-def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None):
+def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None,
+                    final_lap_slots=None):
     """Limit the uploaded job report to provenance and the official cutoff."""
     _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
           and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
@@ -75,6 +76,12 @@ def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_m
                   and trials.keys() <= by_slot.keys()
                   and all(type(marker) is str and SHA.fullmatch(marker) for marker in trials.values()), error)
             report[key] = dict(sorted(trials.items()))
+    if final_lap_slots is not None:
+        _need(role == 'readback' and type(final_lap_slots) is list
+              and 1 <= len(final_lap_slots) <= len(by_slot)
+              and all(type(slot) is str and slot in by_slot for slot in final_lap_slots)
+              and len(set(final_lap_slots)) == len(final_lap_slots), 'GORICAL_ORIGIN_FINAL_LAP_REPORT_INVALID')
+        report['final_lap_slots'] = sorted(final_lap_slots)
     return report
 
 
@@ -82,7 +89,8 @@ def _verified_rows(bundle, role):
     report = bundle['report']
     _need(isinstance(report, dict) and report == evidence_report(
         role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials'),
-        ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials')),
+        ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
+        final_lap_slots=report.get('final_lap_slots')),
           'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
     return {row['slot_sha256']: row for row in report['rows']}
 
@@ -132,6 +140,8 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
     ordered_trial_sha = second['report'].get('ordered_mc_calibration_trials', {}).get(expected['slot_sha256'])
     if ordered_trial_sha is not None:
         receipt['ordered_mc_calibration_sha256'] = ordered_trial_sha
+    if expected['slot_sha256'] in second['report'].get('final_lap_slots', ()):
+        receipt['baseline_final_lap_verified'] = True
     return dict(receipt, evidence_sha256=digest(receipt))
 
 
