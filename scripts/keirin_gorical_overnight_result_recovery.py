@@ -19,7 +19,20 @@ BAD_TRIGGER = 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'
 WINDOW_CHANGED = 'HOLD_OVERNIGHT_RESULT_RECOVERY_WINDOW_CHANGED'
 ARCHIVE_CHANGED = 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED'
 ALREADY_DISPATCHED = 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED'
+DISPATCHED = 'OVERNIGHT_RESULT_RECOVERY_DISPATCHED'
+RETRY_EVIDENCE = 'HOLD_OVERNIGHT_RESULT_RECOVERY_RETRY_EVIDENCE'
+OBSERVER_PATH = '.github/workflows/' + site.OBSERVER
 OBSERVER_RUNS = f'{site.API}/actions/workflows/{site.OBSERVER}/runs'
+WATCHDOG_PATH = '.github/workflows/keirin-pr71-watchdog.yml'
+WATCHDOG_RUNS = f'{site.API}/actions/workflows/keirin-pr71-watchdog.yml/runs'
+RETRY_HOLDS = frozenset({
+    ('RESULT_ARCHIVE_FETCH', 'ENCRYPTED_ARCHIVE_FETCH_TIMEOUT'),
+    # Older observers reported a single pre-source stage. Their immutable
+    # receipt and the missing lease are both checked before retrying.
+    ('RESULT_GATE_OR_SOURCE', 'CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE'),
+    ('RESULT_SOURCE_LEASE', 'HOLD_OFFICIAL_CONTINUATION_PUSH_NOT_ACKNOWLEDGED'),
+    ('RESULT_SOURCE_LEASE', 'HOLD_OFFICIAL_CONTINUATION_ANOTHER_SOURCE_LEASE_ACTIVE'),
+})
 RUNTIME = {key: value for key, value in site.RUNTIME.items() if key != 'GITHUB_EVENT_NAME'}
 
 
@@ -55,16 +68,127 @@ def _trigger(gh, payload, event_name, checkout, now):
     return capture[1]
 
 
-def _already_dispatched(gh, midnight, now):
+def _observer_dispatches(gh, midnight, now):
     since = midnight.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     params = urlencode(dict(branch='main', event='workflow_dispatch', per_page=100, created='>=' + since))
     runs, total = github.listing(github.metadata(gh, OBSERVER_RUNS + '?' + params), 'workflow_runs', 100, INVALID)
     github.require(len(runs) == total, INVALID)
     for run in runs:
-        github.require(site._repo_run(run, '.github/workflows/' + site.OBSERVER)
+        github.require(site._repo_run(run, OBSERVER_PATH)
                        and run.get('event') == 'workflow_dispatch'
                        and github.utc(run.get('created_at'), now, INVALID) >= midnight, INVALID)
-    return any(site._observer(run) for run in runs)
+    return tuple(run for run in runs if site._observer(run))
+
+
+def _completed_job(gh, run, name, conclusion, now):
+    endpoint = f"{site.API}/actions/runs/{run['id']}/attempts/1/jobs?per_page=100"
+    jobs, total = github.listing(github.metadata(gh, endpoint), 'jobs', 100, RETRY_EVIDENCE)
+    selected = [job for job in jobs if job.get('name') == name]
+    github.require(total == len(jobs) and len(selected) == 1, RETRY_EVIDENCE)
+    job = selected[0]
+    github.require(github.positive_id(job.get('id')) and job.get('run_id') == run['id']
+                   and job.get('run_attempt') == 1 and job.get('head_sha') == run['head_sha']
+                   and job.get('status') == 'completed' and job.get('conclusion') == conclusion, RETRY_EVIDENCE)
+    created, updated = (github.utc(run.get(key), now, RETRY_EVIDENCE) for key in ('created_at', 'updated_at'))
+    return job, github.job_window(job, now, created, updated)
+
+
+def _step_window(job, name, conclusion, now, bounds):
+    steps = job.get('steps')
+    github.require(type(steps) is list and all(type(step) is dict for step in steps), RETRY_EVIDENCE)
+    selected = [step for step in steps if step.get('name') == name]
+    github.require(len(selected) == 1 and selected[0].get('status') == 'completed'
+                   and selected[0].get('conclusion') == conclusion, RETRY_EVIDENCE)
+    return github.job_window(selected[0], now, *bounds)
+
+
+def _dispatch_receipt_matches(raw, observer_id, day, created, started, finished):
+    github.require(type(raw) is bytes and len(raw) <= 2_000_000, RETRY_EVIDENCE)
+    matches = []
+    for line in raw.splitlines():
+        if DISPATCHED.encode() not in line:
+            continue
+        stamp, _, body = line.partition(b' ')
+        if not body.startswith(b'{'):
+            continue
+        row = github.decode(body, 4096, RETRY_EVIDENCE)
+        if row.get('observer_run_id') != observer_id or row.get('state') != DISPATCHED:
+            continue
+        if (type(row['observer_run_id']) is not int or row.get('day_jst') != day
+                or 'retry_of_observer_run_id' in row):
+            return False
+        at = site.timestamp(stamp.decode('ascii'))
+        if not (started <= at < finished + timedelta(seconds=1) and at.replace(microsecond=0) == created):
+            return False
+        matches.append(at)
+    return len(matches) == 1
+
+
+def _overnight_launch_proven(gh, observer, day, now):
+    created = github.utc(observer.get('created_at'), now, RETRY_EVIDENCE)
+    from_time = (created - site.LOOKBACK).strftime('%Y-%m-%dT%H:%M:%SZ')
+    to_time = created.strftime('%Y-%m-%dT%H:%M:%SZ')
+    query = urlencode(dict(branch='main', per_page=100, created=f'{from_time}..{to_time}'))
+    runs, total = github.listing(github.metadata(gh, WATCHDOG_RUNS + '?' + query),
+                                 'workflow_runs', 100, RETRY_EVIDENCE)
+    github.require(len(runs) == total and all(site._repo_run(run, WATCHDOG_PATH) for run in runs),
+                   RETRY_EVIDENCE)
+    candidates = [run for run in runs
+                  if site._completed(run) and run.get('event') in ('schedule', 'workflow_run')
+                  and run['run_attempt'] == 1 and run['head_sha'] == observer['head_sha']
+                  and github.utc(run['created_at'], now, RETRY_EVIDENCE) <= created
+                  <= github.utc(run['updated_at'], now, RETRY_EVIDENCE)]
+    if len(candidates) != 1:
+        return False
+    job, bounds = _completed_job(gh, candidates[0], 'trusted-fallback', 'success', now)
+    started, finished = _step_window(job, 'Recover previous-day GORICAL official result gaps',
+                                     'success', now, bounds)
+    if not started <= created <= finished:
+        return False
+    endpoint = f"{site.API}/actions/jobs/{job['id']}/logs"
+    raw = gh(('api', '--hostname', 'github.com', '--allow-escape-sequences', endpoint))
+    return _dispatch_receipt_matches(raw, observer['id'], day, created, started, finished)
+
+
+def _observer_receipt(gh, run, now):
+    job, bounds = _completed_job(gh, run, 'observe-results', 'failure', now)
+    _, failed_at = _step_window(job, 'Observe admitted results and publish each encrypted update',
+                                'failure', now, bounds)
+    first, last = _step_window(job, 'Retain only bounded safe result observer receipts', 'success', now, bounds)
+    github.require(failed_at <= first, RETRY_EVIDENCE)
+    return github.safe_job_report(gh, run, now, 'receipt', 'summary.json', first, last,
+                                  artifact_prefix='keirin-result-live')
+
+
+def _retryable_observer(gh, run, day, today, now):
+    actor = run.get('actor')
+    if (run.get('run_attempt') != 1 or run.get('status') != 'completed' or run.get('conclusion') != 'failure'
+            or type(actor) is not dict or (actor.get('id'), actor.get('login'), actor.get('type'))
+            != (41898282, 'github-actions[bot]', 'Bot')):
+        return False
+    if not _overnight_launch_proven(gh, run, day, now):
+        return False
+    receipt = _observer_receipt(gh, run, now)
+    expected = dict(schema='RACE_AI_KEIRIN_RESULT_WATCH_V1', day_jst=today, mode='observe',
+                    state='HOLD_OFFICIAL_SP_RESULT_GATE_OR_SOURCE_FAILED',
+                    source_route='OFFICIAL_SP_VERIFIED_CONTINUATION', no_provider_tick=True,
+                    provider_denied=False, source_lease_finish_failed=False, stop_check_failed=False,
+                    source_unavailable=True, safe_diagnostics=[])
+    counts = ('provider_requests', 'published_races', 'published_snapshots', 'publication_acks',
+              'result_ready_notices_sent', 'result_ready_notices_held')
+    holds = receipt.get('safe_holds')
+    return ('requested_slot_count' not in receipt
+            and all(type(receipt.get(key)) is type(value) and receipt[key] == value
+                    for key, value in expected.items())
+            and all(type(receipt.get(key)) is int and receipt[key] == 0 for key in counts)
+            and type(holds) is list and len(holds) == 1 and type(holds[0]) is dict
+            and set(holds[0]) == {'stage', 'code'} and all(type(value) is str for value in holds[0].values())
+            and (holds[0]['stage'], holds[0]['code']) in RETRY_HOLDS)
+
+
+def _previous_observer_unused(repo, pin, today, retry_id):
+    paths = site.continuation._paths(today, str(retry_id), 'observe-results')
+    return all(site.continuation._entry(repo, pin, path) is None for path in paths)
 
 
 def _witness(repo, pin, day, now):
@@ -129,10 +253,17 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     context = dict(day_jst=day)
     if event_name == 'workflow_run':
         context['capture_run_id'] = payload['workflow_run']['id']
-    if _already_dispatched(gh, midnight, now):
-        return dict(context, state=ALREADY_DISPATCHED)
+    dispatches = _observer_dispatches(gh, midnight, now)
+    retry_id = None
+    if dispatches:
+        if len(dispatches) != 1 or not _retryable_observer(gh, dispatches[0], day, today, now):
+            return dict(context, state=ALREADY_DISPATCHED)
+        retry_id = dispatches[0]['id']
+        context['retry_of_observer_run_id'] = retry_id
 
     pin = site.records.fetch_partial_head(repo, with_ancestry=True)
+    if retry_id is not None and not _previous_observer_unused(repo, pin, today, retry_id):
+        return dict(context, state=ALREADY_DISPATCHED)
     if not _verified_gap(repo, pin, day, today, now, run_id):
         return dict(context, state='OVERNIGHT_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
 
@@ -142,7 +273,7 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     site._dispatch_guard(gh, checkout, today, triggered, now)
     if not dispatch:
         return dict(context, state='OVERNIGHT_RESULT_RECOVERY_READY')
-    if _already_dispatched(gh, midnight, now):
+    if _observer_dispatches(gh, midnight, now) != dispatches:
         return dict(context, state=ALREADY_DISPATCHED)
     github.require(github.main_head(gh) == checkout, 'HOLD_OVERNIGHT_RESULT_RECOVERY_MAIN_CHANGED')
     current = site.records.fetch_partial_head(repo, with_ancestry=True)
@@ -154,10 +285,12 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
         now = clock()
         github.require(_night_start(now) == midnight and timedelta(0) <= now - triggered <= site.LOOKBACK,
                        WINDOW_CHANGED)
+        if retry_id is not None and not _previous_observer_unused(repo, current, today, retry_id):
+            return dict(context, state=ALREADY_DISPATCHED)
         if not _verified_gap(repo, current, day, today, now, run_id):
             return dict(context, state='OVERNIGHT_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
         site._dispatch_guard(gh, checkout, today, triggered, clock())
-        if _already_dispatched(gh, midnight, clock()):
+        if _observer_dispatches(gh, midnight, clock()) != dispatches:
             return dict(context, state=ALREADY_DISPATCHED)
         github.require(github.main_head(gh) == checkout, 'HOLD_OVERNIGHT_RESULT_RECOVERY_MAIN_CHANGED')
         if site.records.fetch_partial_head(repo, with_ancestry=True) != current:
@@ -165,7 +298,7 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     final = clock()
     github.require(_night_start(final) == midnight and timedelta(0) <= final - triggered <= site.LOOKBACK,
                    WINDOW_CHANGED)
-    return dict(context, state='OVERNIGHT_RESULT_RECOVERY_DISPATCHED', observer_run_id=_dispatch(gh))
+    return dict(context, state=DISPATCHED, observer_run_id=_dispatch(gh))
 
 
 def main(argv=None):

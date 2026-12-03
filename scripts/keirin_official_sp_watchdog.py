@@ -303,8 +303,9 @@ def latest_capture(gh, workflow_id, now, recovery_run_id=None):
     return latest
 
 
-def safe_job_report(gh, run, now, artifact, member, first_upload, last_upload=None):
-    receipt_name = f"keirin-official-sp-{artifact}-{run['id']}"
+def safe_job_report(gh, run, now, artifact, member, first_upload, last_upload=None,
+                    *, artifact_prefix="keirin-official-sp"):
+    receipt_name = f"{artifact_prefix}-{artifact}-{run['id']}"
     path = f"{REPO_API}/actions/runs/{run['id']}/artifacts?name={receipt_name}&per_page=1"
     receipts, total = listing(metadata(gh, path), "artifacts", 1, OUTCOME_HOLD)
     require(total == 1, OUTCOME_HOLD)
