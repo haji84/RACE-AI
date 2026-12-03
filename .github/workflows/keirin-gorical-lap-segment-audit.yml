@@ -117,7 +117,10 @@ jobs:
             metrics_sha="$(sha256sum "$sealed" | cut -d ' ' -f 1)"
             jq -e --arg sha "$metrics_sha" '.schema == "GORICAL_PROSPECTIVE_LAP_SEGMENT_AUDIT_PUBLIC_V1"
                 and .metrics_cipher_sha256 == $sha' <<< "$evidence" >/dev/null
-            if jq -e '.state == "SCORED_OFFICIAL_LATE_SEGMENT"' <<< "$evidence" >/dev/null; then
+            if jq -e '.state == "SCORED_OFFICIAL_LATE_SEGMENT" or
+                       (has("video_review_set_sha256")
+                        and any(.segments[]; .state == "SCORED_INDEPENDENT_VIDEO_SEGMENT"))' \
+                <<< "$evidence" >/dev/null; then
               artifact_name="gorical-lap-segment-result-$scope"
             fi
           fi
