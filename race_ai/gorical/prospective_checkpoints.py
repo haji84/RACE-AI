@@ -19,7 +19,7 @@ from .settlement import (
     OfficialResultClockPending, _baseline_timing_score, _bound_timing_result, _now,
     _official_finish, _official_lookups, _utc, _verified_payload,
 )
-from .shadow_archive import verify_day_records
+from .shadow_archive import _paths as forecast_paths, verify_day_records
 
 SCHEMA = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_V1'
 PUBLIC_SCHEMA = 'GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2'
@@ -33,7 +33,7 @@ def _counts(values):
     return {key: count for key, count in values.items() if type(count) is int and count >= 0}
 
 
-def seal_checkpoint_audit(repo, report, private_pem):
+def seal_checkpoint_audit(repo, report, private_pem, *, checkpoint_scope=None):
     """Keep exact checkpoint and half-lap scores inside the authenticated owner envelope."""
     evidence = {key: report[key] for key in (
         'scope', 'day', 'archive_commit', 'as_of', 'registration_sha256', 'registration_archive',
@@ -41,6 +41,8 @@ def seal_checkpoint_audit(repo, report, private_pem):
     )}
     if 'result_set_sha256' in report:
         evidence['result_set_sha256'] = report['result_set_sha256']
+    if checkpoint_scope is not None:
+        evidence['checkpoint_scope_sha256'] = checked_sha(checkpoint_scope)
     evidence.update(
         schema=PUBLIC_SCHEMA, holds=_counts(report['holds']), archive_origin_holds=_counts(report['archive_origin_holds']),
         coverage=_counts(report['coverage']) | {
@@ -99,6 +101,49 @@ def _closed_result_revisions(registration, index, at):
 def _result_set_digest(registration, revisions):
     return digest(dict(registration_sha256=registration['plan_sha256'],
                        results={race: checked_sha(row['evidence_sha256']) for race, row in revisions.items()}))
+
+
+def checkpoint_input_scope(repo, day, index_commit, *, as_of, expected_result_set, code_sha, now=_now):
+    """Identify the closed study inputs independently of later unrelated archive updates."""
+    from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+    at = clock(as_of)
+    if at > _utc(now()):
+        raise OfficialResultClockPending('GORICAL_CHECKPOINT_AUTOMATIC_CLOCK_PENDING')
+    if not archive.COMMIT.fullmatch(code_sha):
+        raise ValueError('GORICAL_CHECKPOINT_SCOPE_CODE')
+    registration = read_registration(repo, day)
+    store = records.RecordStore(repo, day, index_commit=index_commit)
+    base = registration['archive_commit']
+    status, _ = archive._cmd(store.repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                             base, store.head, okay=True)
+    if status != 0:
+        raise ValueError('GORICAL_CHECKPOINT_RESULT_INDEX_NOT_DESCENDED')
+    revisions = _closed_result_revisions(registration, store.index, at)
+    if revisions is None or _result_set_digest(registration, revisions) != checked_sha(expected_result_set):
+        raise ValueError('GORICAL_CHECKPOINT_AUTOMATIC_RESULT_SET_MISMATCH')
+
+    cases, paths, slots = {}, [], set()
+    for race in sorted(revisions):
+        original = store.index['originals'][race]
+        versions = store.index['results'][race]
+        cases[race] = dict(original=original, results=versions)
+        paths.extend(archive._refs(race) + archive._form_refs(race))
+        paths.extend(f"{records.ROOT}/{day}/{meta['evidence_sha256']}.sealed.json"
+                     for meta in [original, *versions])
+        slot = _slot(day, race)
+        slots.add(slot)
+        paths.extend(forecast_paths(slot, day))
+    _, tree = archive._cmd(store.repo, '--no-replace-objects', 'ls-tree', '-r', '--full-tree', store.head,
+                            '--', *sorted(set(paths)))
+    origin_holds = Counter()
+    origins = [proof['evidence_sha256'] for _, _, proof in verify_day_records(
+        repo, store.head, day, slots=slots, holds=origin_holds)]
+    annotations = load_annotations(repo, registration, as_of=at)
+    return digest(dict(day=day, registration_sha256=registration['plan_sha256'], case_records=cases,
+                       input_blobs=tree.splitlines(), origins=sorted(origins), origin_holds=dict(origin_holds),
+                       annotation_set_sha256=digest(annotations), code_sha=code_sha,
+                       owner_public_sha256=sha256((Path(repo) / OWNER_PUBLIC_KEY).read_bytes()).hexdigest()))
 
 
 def plan_checkpoint_audit(repo, day, index_commit, *, at, result_notice=None, completion=None,

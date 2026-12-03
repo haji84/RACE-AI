@@ -420,6 +420,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Audit the registered checkpoint forecasts at the authenticated result pin
+        id: checkpoint
         env:
           CHECKPOINT_REQUEST: ${{ needs.official-score.outputs.checkpoint_audit }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -442,21 +443,35 @@ jobs:
 
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
-          metrics="$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json"
+          evidence_dir="$RUNNER_TEMP/gorical-checkpoint-evidence"
+          mkdir "$evidence_dir"
+          metrics="$evidence_dir/gorical-checkpoint.metrics.sealed.json"
           evidence="$(python -m scripts.keirin_gorical prospective-checkpoint-audit --repo "$GITHUB_WORKSPACE" \
-            --day "$day" --index-commit "$pin" --as-of "$as_of" --result-set-sha256 "$result_set" --sealed-metrics "$metrics")"
-          metrics_sha="$(sha256sum "$metrics" | cut -d ' ' -f 1)"
+            --day "$day" --index-commit "$pin" --as-of "$as_of" --result-set-sha256 "$result_set" \
+            --sealed-metrics "$metrics" --checkpoint-receipt "$evidence_dir/checkpoint-receipt.json")"
           proof="$(jq -ce --arg pin "$pin" --arg result_set "$result_set" --arg code "$GITHUB_SHA" \
-                            --arg run "$GITHUB_RUN_ID" --arg metrics_sha "$metrics_sha" '
-            select(.schema == "GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2" and .archive_commit == $pin
-                   and .result_set_sha256 == $result_set and .coverage.official_result_window_closed == true
-                   and .metrics_cipher_sha256 == $metrics_sha)
-            | . + {code_sha: $code, run_id: $run}' <<< "$evidence")"
+                            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            select(.archive_commit == $pin and .result_set_sha256 == $result_set and .code_sha == $code
+                   and .run_id == $run and .run_attempt == $attempt
+                   and (.checkpoint_scope_sha256 | test("^[a-f0-9]{64}$")))' <<< "$evidence")"
+          if jq -e '.schema == "GORICAL_PROSPECTIVE_CHECKPOINT_REUSED_V1"' <<< "$proof" >/dev/null; then
+            printf 'GORICAL_AUTOMATIC_CHECKPOINT_REUSED %s\n' "$proof" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          metrics_sha="$(sha256sum "$metrics" | cut -d ' ' -f 1)"
+          scope="$(jq -er --arg metrics_sha "$metrics_sha" '
+            select(.schema == "GORICAL_PROSPECTIVE_CHECKPOINT_AUDIT_PUBLIC_V2"
+                   and .coverage.official_result_window_closed == true and .metrics_cipher_sha256 == $metrics_sha)
+            | .checkpoint_scope_sha256' <<< "$proof")"
+          printf 'artifact_scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
           printf 'GORICAL_AUTOMATIC_CHECKPOINT_AUDIT %s\n' "$proof" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.checkpoint.outputs.artifact_scope != ''
         with:
-          name: gorical-checkpoint-metrics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gorical-checkpoint.metrics.sealed.json
+          name: gorical-checkpoint-metrics-${{ steps.checkpoint.outputs.artifact_scope }}
+          path: |
+            ${{ runner.temp }}/gorical-checkpoint-evidence/checkpoint-receipt.json
+            ${{ runner.temp }}/gorical-checkpoint-evidence/gorical-checkpoint.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 

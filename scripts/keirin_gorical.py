@@ -80,6 +80,7 @@ def _parser():
     checkpoints.add_argument('--as-of', help='The authenticated scorer request clock.')
     checkpoints.add_argument('--result-set-sha256', help='The fixed result-set SHA-256 for an automatic audit.')
     checkpoints.add_argument('--sealed-metrics', type=Path, help='Write the owner-encrypted exact scores to this file.')
+    checkpoints.add_argument('--checkpoint-receipt', type=Path, help='Write the protected automatic audit receipt.')
     fit = commands.add_parser('pace-fit', help='Fit one bounded pace candidate on earlier official results.')
     fit.add_argument('--repo', type=Path, required=True)
     fit.add_argument('--day', required=True)
@@ -128,23 +129,65 @@ def _pace_report(args):
     return study.run_evaluation(args.repo, profile, args.day, private, code_sha=head)
 
 
+def _checkpoint_report(args):
+    from race_ai.gorical.prospective_checkpoints import run_checkpoint_audit, seal_checkpoint_audit
+
+    if os.getenv('GITHUB_ACTIONS') == 'true' and args.sealed_metrics is None:
+        raise ValueError('GORICAL_CHECKPOINT_METRICS_OUTPUT_REQUIRED')
+    private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+    scope, runtime = None, {}
+    if args.checkpoint_receipt is not None:
+        from race_ai import keirin_nationwide_cipher_history as archive
+        from race_ai.gorical.checkpoint_receipts import find_retained_checkpoint
+        from race_ai.gorical.prospective_checkpoints import checkpoint_input_scope
+        from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+        from scripts.keirin_gorical_score import GENUINE_RUNTIME
+
+        expected = GENUINE_RUNTIME | {'GITHUB_JOB': 'checkpoint-audit'}
+        runtime = {key: os.environ.get('GITHUB_' + env, '') for key, env in (
+            ('code_sha', 'SHA'), ('run_id', 'RUN_ID'), ('run_attempt', 'RUN_ATTEMPT'))}
+        if (not all(os.getenv(key) == value for key, value in expected.items())
+                or os.getenv('GITHUB_EVENT_NAME') not in ('repository_dispatch', 'workflow_run')
+                or not (args.sealed_metrics and args.as_of and args.result_set_sha256)
+                or not archive.RUN.fullmatch(runtime['run_id']) or not archive.RUN.fullmatch(runtime['run_attempt'])
+                or archive._cmd(args.repo, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD')[1] != runtime['code_sha']):
+            raise ValueError('GORICAL_CHECKPOINT_RECEIPT_RUNTIME')
+        scope = checkpoint_input_scope(args.repo, args.day, args.index_commit, as_of=args.as_of,
+                                       expected_result_set=args.result_set_sha256, code_sha=runtime['code_sha'])
+        previous = find_retained_checkpoint(GitHubEvidenceClient(), scope, day=args.day, code_sha=runtime['code_sha'],
+                                            as_of=args.as_of, result_set_sha256=args.result_set_sha256)
+        if previous is not None:
+            retained = previous['receipt']
+            lineage, _ = archive._cmd(args.repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                      retained['archive_commit'], args.index_commit, okay=True)
+            if lineage == 0:
+                return dict(schema='GORICAL_PROSPECTIVE_CHECKPOINT_REUSED_V1', day=args.day,
+                            archive_commit=args.index_commit, result_set_sha256=args.result_set_sha256,
+                            checkpoint_scope_sha256=scope, retained_artifact_id=previous['artifact_id'],
+                            retained_archive_commit=retained['archive_commit'], retained_run_id=retained['run_id'],
+                            retained_evidence_sha256=retained['evidence_sha256'],
+                            retained_artifact_zip_sha256=previous['artifact_zip_sha256'], **runtime)
+
+    report = run_checkpoint_audit(args.repo, args.day, args.index_commit, private, as_of=args.as_of,
+                                  expected_result_set_sha256=args.result_set_sha256)
+    if args.sealed_metrics is not None:
+        report, sealed = seal_checkpoint_audit(args.repo, report, private, checkpoint_scope=scope)
+        with args.sealed_metrics.open('xb') as output:
+            output.write(sealed)
+    if args.checkpoint_receipt is not None:
+        report.update(runtime)
+        with args.checkpoint_receipt.open('x', encoding='utf-8') as output:
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False), file=output)
+    return report
+
+
 def main(argv=None):
     args = _parser().parse_args(argv)
     from race_ai.gorical.model import SimulationConfig, predict
 
     try:
         if args.command == 'prospective-checkpoint-audit':
-            from race_ai.gorical.prospective_checkpoints import run_checkpoint_audit, seal_checkpoint_audit
-
-            if os.getenv('GITHUB_ACTIONS') == 'true' and args.sealed_metrics is None:
-                raise ValueError('GORICAL_CHECKPOINT_METRICS_OUTPUT_REQUIRED')
-            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report = run_checkpoint_audit(args.repo, args.day, args.index_commit, private, as_of=args.as_of,
-                                          expected_result_set_sha256=args.result_set_sha256)
-            if args.sealed_metrics is not None:
-                report, sealed = seal_checkpoint_audit(args.repo, report, private)
-                with args.sealed_metrics.open('xb') as output:
-                    output.write(sealed)
+            report = _checkpoint_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'editorial-phase-audit':
