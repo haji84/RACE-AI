@@ -280,15 +280,27 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def test_recent_race_load_replay_only_uploads_the_bound_encrypted_metrics(self):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
-        self.assertIn("options: ['round-form', 'recent-race-load']", workflow)
+        self.assertIn("options: ['round-form', 'recent-race-load', 'acceleration-crossings']", workflow)
         self.assertIn("default: 'round-form'", workflow)
-        self.assertIn("inputs.study == 'recent-race-load' && '-recent-race-load' || ''", workflow)
+        self.assertIn("inputs.study != 'round-form' && format('-{0}', inputs.study) || ''", workflow)
         self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load'"), 2)
         trial = workflow.split('      - name: Measure pre-cutoff recent race load', 1)[1]
         self.assertIn('--compare-recent-race-load --sealed-recent-race-load-metrics "$sealed"', trial)
         self.assertIn('and .metrics_cipher_sha256 == $sha', trial)
         self.assertIn('and .independent_future_races == 0', trial)
         self.assertIn('path: ${{ runner.temp }}/gorical-recent-race-load.metrics.sealed.json', trial)
+        self.assertNotIn('contents: write', workflow)
+
+    def test_acceleration_crossings_replay_checks_the_fixed_cohort_and_only_uploads_sealed_metrics(self):
+        workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
+        self.assertEqual(workflow.count("if: inputs.study == 'acceleration-crossings'"), 2)
+        trial = workflow.split('      - name: Compare acceleration-aware checkpoint crossings', 1)[1]
+        self.assertIn('dc9dd255ff5d2f595977f4b242ce97768ab5538a', trial)
+        self.assertIn('"$REPLAY_COUNT" == 96 && "$HISTORY_DAYS" == 7', trial)
+        self.assertIn('--compare-acceleration-crossings --sealed-acceleration-crossings-metrics "$sealed"', trial)
+        self.assertIn('and .metrics_cipher_sha256 == $sha', trial)
+        self.assertIn('and .independent_future_races == 0', trial)
+        self.assertIn('path: ${{ runner.temp }}/gorical-acceleration-crossings.metrics.sealed.json', trial)
         self.assertNotIn('contents: write', workflow)
 
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):

@@ -21,6 +21,7 @@ import numpy as np
 MODEL_VERSION = 'gorical-motion-v3'
 LATE_LINE_FOLLOWING_VERSION = MODEL_VERSION + '-late-line-following'
 RECENT_RACE_LOAD_ABLATION_VERSION = MODEL_VERSION + '-no-recent-race-load'
+ACCELERATION_CROSSINGS_VERSION = MODEL_VERSION + '-acceleration-crossings'
 _LATE_LINE_FOLLOWING_SCALE = 0.5
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
@@ -34,6 +35,7 @@ _PHASE_PACE = (12.8, 13.8, 15.0, 16.0, 16.2, 16.6)
 _MAX_MOTION_BATCH = 4096
 _MAX_MOTION_STEPS = 32
 _MAX_MOTION_STEP_SECONDS = 20
+_MIN_SAME_LANE_GAP_M = 2.0
 _ROLLING_PACE_MPS = 10.0
 _ROLLING_MAX_MPS = 40 / 3.6
 # The timing starts during the phase that reaches FINAL_BACK or a later one.
@@ -515,16 +517,52 @@ def _line_state(card, riders, rng, count):
     return start, teammate, np.bincount(choice, minlength=len(hypotheses))
 
 
-def _record_first_crossing(recorded, *, line, distance, advanced, step_fraction, elapsed, dt):
+def _step_progress(travel, curvature, fraction):
+    if curvature is None:
+        return travel * fraction
+    return (travel - curvature * (1 - fraction)) * fraction
+
+
+def _crossing_fraction(remaining, travel, curvature, crossings):
+    fraction = np.divide(remaining, travel, out=np.ones_like(travel), where=crossings)
+    if curvature is not None:
+        curved = crossings & (curvature != 0)
+        initial = travel[curved] - curvature[curved]
+        discriminant = initial ** 2 + 4 * curvature[curved] * remaining[curved]
+        # The rationalized root remains stable for nearly constant speed.
+        ratio = 2 * remaining[curved] / (initial + np.sqrt(np.maximum(discriminant, 0)))
+        fraction[curved] = np.where(remaining[curved] == travel[curved], 1.0, np.clip(ratio, 0., 1.))
+    return fraction
+
+
+def _safe_step_curvature(distance, travel, curvature, lane, limited):
+    """Preserve the linear path within a lane if any rider's curve is constrained."""
+    same_lane = lane[:, :, None] == lane[:, None, :]
+    gap = distance[:, None, :] - distance[:, :, None]
+    end_gap = gap + (travel[:, None, :] - travel[:, :, None])
+    gap_curve = curvature[:, None, :] - curvature[:, :, None]
+    slope = end_gap - gap - gap_curve
+    minimum_at = np.divide(-slope, 2 * gap_curve, out=np.zeros_like(gap), where=gap_curve > 0)
+    inner_minimum = gap + _step_progress(end_gap - gap, gap_curve, np.clip(minimum_at, 0, 1))
+    within_step = (minimum_at > 0) & (minimum_at < 1)
+    other = ~np.eye(distance.shape[1], dtype=bool)
+    conflict = same_lane & other & (gap >= 0) & (
+        (gap < _MIN_SAME_LANE_GAP_M) | (end_gap < _MIN_SAME_LANE_GAP_M)
+        | (within_step & (inner_minimum < _MIN_SAME_LANE_GAP_M)))
+    unsafe = limited | conflict.any(axis=2) | conflict.any(axis=1)
+    return np.where((same_lane & unsafe[:, None, :]).any(axis=2), 0., curvature)
+
+
+def _record_first_crossing(recorded, *, line, distance, advanced, step_fraction, elapsed, dt, curvature=None):
     candidates = np.isinf(recorded) & (distance < line) & (advanced >= line)
     if not candidates.any():
         return
-    crossing_fraction = np.divide(line - distance, advanced - distance,
-                                  out=np.ones_like(distance), where=candidates)
+    travel = advanced - distance
+    crossing_fraction = _crossing_fraction(line - distance, travel, curvature, candidates)
     # Compare against the exact position update used by the shared step.
     # A truncated step can round onto the line even when its fraction is
     # slightly smaller than the unrounded crossing fraction.
-    step_end = distance + (advanced - distance) * step_fraction
+    step_end = distance + _step_progress(travel, curvature, step_fraction)
     crossed = candidates & ((crossing_fraction <= step_fraction) | (step_end >= line))
     arrival_fraction = np.minimum(crossing_fraction, step_fraction)
     recorded[crossed] = (elapsed + dt * arrival_fraction)[crossed]
@@ -551,7 +589,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                   early_half_lap_seconds=None,
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None,
-                  weaken_late_line_following=False, omit_recent_race_load=False):
+                  weaken_late_line_following=False, omit_recent_race_load=False, acceleration_diagnostics=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
     rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
                    if rider_final_speed_offsets is not None else None)
@@ -716,6 +754,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             if stage in (2, 3):
                 effective_speed -= lane * (0.52 + max(0, 30 - banking) * 0.012)
             advanced = distance + effective_speed * dt
+            if acceleration_diagnostics is not None:
+                free_advance = advanced.copy()
             # Riders cannot overtake through another body in the same lane.
             # Cars move to a clear neighboring lane before overtaking.
             previous_order = np.argsort(-distance, axis=1)
@@ -724,19 +764,32 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             for rank in range(size):
                 car_index = previous_order[:, rank]
                 own_lane = lane[each_row, car_index]
-                bound = front_per_lane[each_row, own_lane] - 2.0
+                bound = front_per_lane[each_row, own_lane] - _MIN_SAME_LANE_GAP_M
                 progress = np.minimum(advanced[each_row, car_index], bound)
                 advanced[each_row, car_index] = progress
                 front_per_lane[each_row, own_lane] = progress
-            actual_speed = np.maximum((advanced - distance) / dt, 0)
+            travel = advanced - distance
+            actual_speed = np.maximum(travel / dt, 0)
             effort = (0.00035 * actual_speed + 0.0026 * (impulse + np.maximum(next_speed - speed, 0))
                       + 0.0018 * drag + 0.0008 * lane) * weather_cost / endurance
             recovery = 0.003 * drafting * np.isin(action, (0, 3))
             next_energy = np.clip(energy - (effort - recovery) * dt, 0.02, 1.15)
             stepped_speed = np.clip(actual_speed, 5.0, 22.5)
+            curvature = None
+            speed_start, speed_change = speed, stepped_speed - speed
+            if acceleration_diagnostics is not None:
+                proposed = (next_speed - speed) * dt / 2
+                curvature = _safe_step_curvature(distance, travel, proposed, lane, advanced < free_advance)
+                curved = curvature != 0
+                acceleration_diagnostics['acceleration_eligible_rider_steps'] += int(np.count_nonzero(
+                    active & (proposed != 0)))
+                acceleration_diagnostics['acceleration_aware_rider_steps'] += int(np.count_nonzero(active & curved))
+                # The derivative of the same distance curve is the speed at
+                # the selected clock, including the lane's progress penalty.
+                speed_start = np.where(curved, (travel - curvature) / dt, speed)
+                speed_change = np.where(curved, 2 * curvature / dt, speed_change)
             crossings = (distance < target) & (advanced >= target) & active
-            crossing_fraction = np.divide(target - distance, advanced - distance,
-                                          out=np.ones_like(distance), where=crossings)
+            crossing_fraction = _crossing_fraction(target - distance, travel, curvature, crossings)
             if final:
                 # Use the first integrated segment on which each rider reaches
                 # the line. Continue to move earlier finishers out of the way.
@@ -745,7 +798,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                 newly_finished = crossings & pending
                 finish_time[newly_finished] = (elapsed + dt * crossing_fraction)[newly_finished]
                 finish_motion[newly_finished] = np.stack((
-                    speed + (stepped_speed - speed) * crossing_fraction,
+                    speed_start + speed_change * crossing_fraction,
                     np.full(shape, target),
                     energy + (next_energy - energy) * crossing_fraction,
                 ), axis=2)[newly_finished]
@@ -759,15 +812,20 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             if measure_back and stage >= 2:
                 _record_first_crossing(back_times, line=back_line, distance=distance,
                                        advanced=advanced, step_fraction=fraction,
-                                       elapsed=phase_start + elapsed, dt=dt)
+                                       elapsed=phase_start + elapsed, dt=dt, curvature=curvature)
             if measure_home and stage >= 1:
                 _record_first_crossing(home_times, line=home_line, distance=distance,
                                        advanced=advanced, step_fraction=fraction,
-                                       elapsed=phase_start + elapsed, dt=dt)
+                                       elapsed=phase_start + elapsed, dt=dt, curvature=curvature)
             elapsed += dt * fraction
-            speed += (stepped_speed - speed) * fraction
+            if curvature is None:
+                speed += speed_change * fraction
+            else:
+                speed[:] = np.where(active, speed_start + speed_change * fraction, speed)
             energy += (next_energy - energy) * fraction
-            distance += (advanced - distance) * fraction
+            distance += _step_progress(travel, curvature, fraction)
+            if curvature is not None and not final:
+                distance[crossings & (crossing_fraction == fraction)] = target
         if not checkpoint_reached.all():
             raise ValueError('GORICAL_MOTION_CHECKPOINT_UNREACHABLE_WITHIN_STEP_BUDGET')
         if not final and track_lap_times:
@@ -933,7 +991,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
-            omit_recent_race_load=False):
+            omit_recent_race_load=False, acceleration_aware_crossings=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -945,6 +1003,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Programmed distance extends a rolling pack using caller-authenticated nominal geometry.
     Research rider speed offsets and optional line-following utility apply after FINAL_BACK.
     The research load ablation removes only the initial energy cost of dated recent starts.
+    Research acceleration-aware crossings use the same curve for position, speed and the clock.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -963,6 +1022,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_LATE_LINE_FOLLOWING_FLAG')
     if type(omit_recent_race_load) is not bool:
         raise ValueError('GORICAL_RECENT_RACE_LOAD_FLAG')
+    if type(acceleration_aware_crossings) is not bool:
+        raise ValueError('GORICAL_ACCELERATION_CROSSINGS_FLAG')
     if omit_recent_race_load and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
@@ -971,6 +1032,13 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
+    if acceleration_aware_crossings and (
+        config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+        or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
+        or line_role_form is not None or profile_finish_evidence is not None or rider_final_speed_mps is not None
+        or weaken_late_line_following or omit_recent_race_load or 'lap_m' not in card['context']
+    ):
+        raise ValueError('GORICAL_ACCELERATION_CROSSINGS_REQUIRES_FIXED_OFFICIAL_GEOMETRY')
     if weaken_late_line_following:
         if card['line_source'] != 'supplied_lines' or not any(len(line) > 1 for line in card['line_hypotheses'][0][0]):
             raise ValueError('GORICAL_LATE_LINE_FOLLOWING_REQUIRES_LINES')
@@ -1034,6 +1102,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     wanted = 0
     next_probe = config.trials
     precision_met = False
+    acceleration_diagnostics = Counter() if acceleration_aware_crossings else None
     while wanted < budget:
         count = min(batch_size, next_probe - wanted)
         half_lap_seconds = np.empty((count, len(cars))) if half_lap_batches is not None else None
@@ -1044,7 +1113,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             early_half_lap_seconds=early_half_lap_seconds,
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets, weaken_late_line_following=weaken_late_line_following,
-            omit_recent_race_load=omit_recent_race_load,
+            omit_recent_race_load=omit_recent_race_load, acceleration_diagnostics=acceleration_diagnostics,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1117,6 +1186,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if omit_recent_race_load:
         forecast_config['recent_race_load_scale'] = 0.0
         model_version = RECENT_RACE_LOAD_ABLATION_VERSION
+    if acceleration_aware_crossings:
+        forecast_config['acceleration_aware_crossings'] = True
+        model_version = ACCELERATION_CROSSINGS_VERSION
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,
@@ -1160,6 +1232,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         )
     if omit_recent_race_load:
         result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
+    if acceleration_diagnostics is not None:
+        result['coverage'].update(acceleration_diagnostics)
     if profile_metadata is not None:
         result['coverage'].update(profile_finish_exposures=sum(map(len, profile_samples.values())),
                                   profile_finish_riders=len(profile_samples))

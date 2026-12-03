@@ -24,6 +24,8 @@ LATE_LINE_FOLLOWING_METRICS_SCOPE = 'GORICAL_LATE_LINE_FOLLOWING_RESEARCH_METRIC
 LATE_LINE_FOLLOWING_PUBLIC_SCHEMA = 'GORICAL_LATE_LINE_FOLLOWING_REPLAY_PUBLIC_V1'
 RECENT_RACE_LOAD_METRICS_SCOPE = 'GORICAL_RECENT_RACE_LOAD_RESEARCH_METRICS'
 RECENT_RACE_LOAD_PUBLIC_SCHEMA = 'GORICAL_RECENT_RACE_LOAD_REPLAY_PUBLIC_V1'
+ACCELERATION_CROSSINGS_METRICS_SCOPE = 'GORICAL_ACCELERATION_CROSSINGS_RESEARCH_METRICS'
+ACCELERATION_CROSSINGS_PUBLIC_SCHEMA = 'GORICAL_ACCELERATION_CROSSINGS_REPLAY_PUBLIC_V1'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -57,13 +59,19 @@ _RECENT_RACE_LOAD_COUNTS = (
     'no_recent_race_load_held', 'candidate_forecast_held', 'candidate_official_result_held', 'candidate_scoring_held',
     'timed_races', 'baseline_half_lap_held', 'candidate_half_lap_held', 'matched_time_held',
 )
+_ACCELERATION_CROSSINGS_COUNTS = (
+    'candidate_inputs', 'candidate_forecasts', 'paired_official_results', 'timed_races',
+    'geometry_missing_held', 'baseline_half_lap_held', 'candidate_half_lap_held', 'matched_time_held',
+    'candidate_forecast_held', 'candidate_official_result_held', 'candidate_scoring_held',
+    'acceleration_aware_rider_steps', 'acceleration_eligible_rider_steps', 'races_with_acceleration_aware_crossings',
+)
 
 
 def _binding(day, report_ref, scope):
     scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE,
               CHECKPOINT_METRICS_SCOPE, RIDER_PACE_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE,
               KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE, ROUND_STAGE_METRICS_SCOPE,
-              LATE_LINE_FOLLOWING_METRICS_SCOPE, RECENT_RACE_LOAD_METRICS_SCOPE)
+              LATE_LINE_FOLLOWING_METRICS_SCOPE, RECENT_RACE_LOAD_METRICS_SCOPE, ACCELERATION_CROSSINGS_METRICS_SCOPE)
     if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))
@@ -191,6 +199,69 @@ def public_recent_race_load_replay(replay):
     public.update(schema=RECENT_RACE_LOAD_PUBLIC_SCHEMA, recent_race_load_comparison={
         **{key: comparison[key] for key in ('state', 'model_version', 'feature_rule', 'independent_future_races')},
         'coverage': counts, 'timed_rider_starts': timed_starts, 'directions': directions,
+    })
+    return public
+
+
+def public_acceleration_crossings_replay(replay):
+    """Expose day-level support and direction from the sealed physical study."""
+    from .model import ACCELERATION_CROSSINGS_VERSION, MODEL_VERSION
+    from .official import (
+        ACCELERATION_CROSSINGS_ARCHIVE, ACCELERATION_CROSSINGS_DAYS, ACCELERATION_CROSSINGS_RULE, OFFICIAL_REPLAY,
+    )
+
+    comparison = replay['acceleration_crossings_comparison']
+    counts = {key: comparison['coverage'].get(key, 0) for key in _ACCELERATION_CROSSINGS_COUNTS}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError('GORICAL_ACCELERATION_CROSSINGS_PUBLIC_COVERAGE')
+    paired, timed = (counts[key] for key in ('paired_official_results', 'timed_races'))
+    used, eligible = (counts[key] for key in ('acceleration_aware_rider_steps', 'acceleration_eligible_rider_steps'))
+    affected = counts['races_with_acceleration_aware_crossings']
+    current, candidate = (comparison['timings'][arm] for arm in ('current', 'candidate'))
+    starts = current['starts']
+    attempted, replayed = replay['attempted'], replay['replayed_inputs']
+    if (replay['scope'] != OFFICIAL_REPLAY or replay['day'] not in ACCELERATION_CROSSINGS_DAYS
+            or replay['archive_commit'] != ACCELERATION_CROSSINGS_ARCHIVE
+            or replay['model_version'] != (MODEL_VERSION if replayed else None)
+            or any(type(value) is not int for value in (attempted, replayed))
+            or not 0 <= replayed <= attempted <= 96
+            or comparison['model_version'] != ACCELERATION_CROSSINGS_VERSION
+            or comparison['feature_rule'] != ACCELERATION_CROSSINGS_RULE or comparison['independent_future_races'] != 0
+            or not timed == paired <= counts['candidate_forecasts'] <= counts['candidate_inputs'] <= replayed
+            or not bool(used) == bool(affected) or not affected <= min(paired, used) or used > eligible
+            or (not paired and eligible)
+            or any(type(arm['starts']) is not int or arm['starts'] != starts
+                   or type(arm['inside_80']) is not int or not 0 <= arm['inside_80'] <= starts
+                   for arm in (current, candidate))
+            or not timed <= starts <= 9 * timed):
+        raise ValueError('GORICAL_ACCELERATION_CROSSINGS_PUBLIC_COVERAGE')
+    counts['official_source_or_history_held'] = attempted - replayed
+    expected_state = ('PAIRED_RETROSPECTIVE_RESULTS' if paired else
+                      'HOLD_NO_PAIRED_OFFICIAL_RESULTS' if counts['candidate_forecasts'] else
+                      'HOLD_NO_CANDIDATE_FORECASTS' if counts['candidate_inputs'] else
+                      'HOLD_NO_VALIDATED_CANDIDATE_INPUTS')
+    if comparison['state'] != expected_state:
+        raise ValueError('GORICAL_ACCELERATION_CROSSINGS_PUBLIC_COVERAGE')
+    left, right = (comparison['scores'][arm] for arm in ('current', 'candidate'))
+    directions = {}
+    for market in ('winner', 'trifecta', 'back_leader'):
+        size = left.get(market, {}).get('races', 0)
+        if size != right.get(market, {}).get('races', 0) or not 0 <= size <= paired:
+            raise ValueError('GORICAL_ACCELERATION_CROSSINGS_PUBLIC_COVERAGE')
+        if size >= 2:
+            directions[f'{market}_log_loss'] = _metric_direction(left[market]['log_loss'], right[market]['log_loss'])
+    if timed >= 2:
+        # Both arms share a denominator, so the sums give the same direction as MAE and RMSE.
+        directions.update(
+            official_half_lap_mae=_metric_direction(current['absolute_error'], candidate['absolute_error']),
+            official_half_lap_rmse=_metric_direction(current['squared_error'], candidate['squared_error']),
+            official_half_lap_interval_80_gap=_metric_direction(
+                abs(5 * current['inside_80'] - 4 * starts), abs(5 * candidate['inside_80'] - 4 * starts)),
+        )
+    public = {key: replay[key] for key in ('scope', 'day', 'archive_commit', 'model_version', 'attempted', 'replayed_inputs')}
+    public.update(schema=ACCELERATION_CROSSINGS_PUBLIC_SCHEMA, acceleration_crossings_comparison={
+        **{key: comparison[key] for key in ('state', 'model_version', 'feature_rule', 'independent_future_races')},
+        'coverage': counts, 'timed_rider_starts': starts, 'directions': directions,
     })
     return public
 
