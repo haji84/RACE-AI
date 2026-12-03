@@ -42,13 +42,17 @@ def _source(packets):
     return capture['race']['race_id'], selection['p1'] if selection is not None else None
 
 
-def _parent_paths(trigger):
+def _parent_paths(trigger, *, legacy=False):
     if trigger is None:
         return []
     run, action = trigger['run_id'], trigger['action']
     _need(type(run) is int and 0 < run < 10**17 and action in ('in_progress', 'completed'), 'PARENT_RUN')
-    base = f'/actions/runs/{run}/attempts/1'
-    return [base, base + '/jobs?per_page=100'] if action == 'completed' else [base]
+    base = f'/actions/runs/{run}'
+    attempt = base + '/attempts/1'
+    paths = [attempt] if legacy else [base, attempt]
+    if action == 'completed':
+        paths.append(attempt + '/jobs?per_page=100')
+    return paths
 
 
 def parent_evidence(client, packets):
@@ -69,13 +73,15 @@ def _check_packets_run(packets, run_id):
               'SERVER_RUN')
 
 
-def _verified_observation(repo, run_id, source_code, packets, parent):
+def _verified_observation(repo, run_id, source_code, packets, parent, *, allow_legacy=False):
     _check_packets_run(packets, run_id)
     race_id, trigger = _source(packets)
-    _need(type(parent) is dict and parent.keys() == set(_parent_paths(trigger)), 'PARENT_EVIDENCE')
+    _need(type(parent) is dict, 'PARENT_EVIDENCE')
+    legacy = allow_legacy and trigger is not None and parent.keys() == set(_parent_paths(trigger, legacy=True))
+    _need(legacy or parent.keys() == set(_parent_paths(trigger)), 'PARENT_EVIDENCE')
     if trigger is not None:
         _need(trigger['head_sha'] == source_code, 'PARENT_HEAD')
-        weather._verify_trigger(trigger, client=SimpleNamespace(json=parent.__getitem__))
+        weather._verify_trigger(trigger, client=SimpleNamespace(json=parent.__getitem__), legacy_attempt_clock=legacy)
     return weather._attest_packets(repo, race_id, run_id, source_code, trigger, packets)
 
 
@@ -130,7 +136,7 @@ def _read_at(repo, pin, day, run_id, private_pem):
     if payload is None:
         return None
     checked = _verified_observation(repo, run_id, payload['safe_report']['code_sha'], _decode(payload['packets']),
-                                    payload['parent'])
+                                    payload['parent'], allow_legacy=True)
     _need(_public(checked) == payload['safe_report'], 'ATTESTATION_BINDING')
     return checked
 

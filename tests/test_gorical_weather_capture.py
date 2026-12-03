@@ -171,10 +171,40 @@ class WeatherAutomaticCaptureTests(TestCase):
             reply = client.return_value.json
             reply.return_value = self.parent(status='completed')
             weather._verify_trigger(binding)
-            reply.assert_called_once_with('/actions/runs/1234/attempts/1')
+            self.assertEqual([call.args[0] for call in reply.call_args_list],
+                             ['/actions/runs/1234/attempts/1', '/actions/runs/1234'])
             reply.return_value = self.parent(created_at='2026-12-02T23:11:00Z')
             with self.assertRaises(ValueError):
                 weather._verify_trigger(binding)
+
+    def test_p1_creation_uses_the_run_clock_and_preserves_exact_attempt_trust(self):
+        run = self.parent(created_at='2026-12-03T22:52:49Z')
+        attempt = dict(run, created_at='2026-12-03T22:52:50Z')
+        binding = weather._p1_binding(run, 'c' * 40, 'in_progress')
+        run_path = '/actions/runs/1234'
+        with patch.object(weather, 'GitHubEvidenceClient') as client:
+            reply = client.return_value.json
+            reply.side_effect = {run_path: run, run_path + '/attempts/1': attempt}.__getitem__
+            self.assertTrue(weather._verify_trigger(binding))
+            with self.assertRaisesRegex(ValueError, 'P1_SERVER_MISMATCH'):
+                weather._verify_trigger(dict(binding, created_at='2026-12-03T22:52:50+00:00'))
+            for invalid in (dict(attempt, run_attempt=2), dict(attempt, id=4321),
+                            dict(attempt, head_sha='d' * 40), dict(attempt, status='queued')):
+                reply.side_effect = {run_path: run, run_path + '/attempts/1': invalid}.__getitem__
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    weather._verify_trigger(binding)
+
+    def test_legacy_sealed_capture_keeps_its_exact_attempt_clock(self):
+        run = self.parent()
+        binding = weather._p1_binding(run, 'c' * 40, 'in_progress')
+        with patch.object(weather, 'GitHubEvidenceClient') as client:
+            reply = client.return_value.json
+            reply.return_value = run
+            self.assertTrue(weather._verify_trigger(binding, legacy_attempt_clock=True))
+            reply.assert_called_once_with('/actions/runs/1234/attempts/1')
+            with self.assertRaisesRegex(ValueError, 'P1_SERVER_MISMATCH'):
+                weather._verify_trigger(dict(binding, created_at='2026-12-02T23:07:01+00:00'),
+                                        legacy_attempt_clock=True)
 
     def test_completed_automatic_p1_requires_the_executed_freeze_step(self):
         event = self.parent(event='workflow_run', status='completed', conclusion='success')
@@ -192,11 +222,11 @@ class WeatherAutomaticCaptureTests(TestCase):
                   'status': 'completed', 'conclusion': 'success', 'steps': [step]}
         with patch.object(weather, 'GitHubEvidenceClient') as client:
             reply = client.return_value.json
-            reply.side_effect = [event, {'total_count': 1, 'jobs': [freeze]}]
+            reply.side_effect = [event, event, {'total_count': 1, 'jobs': [freeze]}]
             weather._verify_trigger(binding)
             self.assertEqual(reply.call_args_list[-1].args[0], '/actions/runs/1234/attempts/1/jobs?per_page=100')
             step['conclusion'] = 'skipped'
-            reply.side_effect = [event, {'total_count': 1, 'jobs': [freeze]}]
+            reply.side_effect = [event, event, {'total_count': 1, 'jobs': [freeze]}]
             with self.assertRaisesRegex(ValueError, 'P1_FREEZE_NOT_VERIFIED'):
                 weather._verify_trigger(binding)
 
@@ -224,13 +254,13 @@ class WeatherAutomaticCaptureTests(TestCase):
                   patch.object(weather, '_http_read') as request,
                   patch.object(weather, '_attest') as attest):
                 query = client.return_value.json
-                query.side_effect = [parent, {'total_count': 1, 'jobs': [freeze]}]
+                query.side_effect = [parent, parent, {'total_count': 1, 'jobs': [freeze]}]
                 with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
                     self.assertEqual(weather.main(['capture', *args, '--output', str(root / 'artifact')]), 0)
                 self.assertEqual(json.loads(output.getvalue()), {'state': 'GORICAL_WEATHER_P1_SOURCE_NOT_READY'})
                 self.assertFalse((root / 'artifact').exists())
                 self.assertFalse((root / 'outputs').exists())
-                query.side_effect = [parent, {'total_count': 1, 'jobs': [freeze]}]
+                query.side_effect = [parent, parent, {'total_count': 1, 'jobs': [freeze]}]
                 with redirect_stderr(StringIO()) as error:
                     self.assertEqual(weather.main(['attest', *args]), 2)
                 self.assertEqual(json.loads(error.getvalue())['reason'], 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
@@ -252,7 +282,7 @@ class WeatherAutomaticCaptureTests(TestCase):
                     dict(freeze, steps=[source, skipped, skipped]), dict(freeze, run_attempt=2),
                     dict(freeze, run_id=999), dict(freeze, head_sha='a' * 40)):
             with self.subTest(bad=bad), patch.object(weather, 'GitHubEvidenceClient') as client:
-                client.return_value.json.side_effect = [parent, {'total_count': 1, 'jobs': [bad]}]
+                client.return_value.json.side_effect = [parent, parent, {'total_count': 1, 'jobs': [bad]}]
                 with self.assertRaisesRegex(ValueError, 'P1_FREEZE_NOT_VERIFIED'):
                     weather._verify_trigger(trigger, allow_source_not_ready=True)
 
