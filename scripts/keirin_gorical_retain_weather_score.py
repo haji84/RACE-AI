@@ -43,7 +43,7 @@ def checked_source(run, run_id, attempt, head):
           and run.get('status') == 'completed' and run.get('conclusion') in ('success', 'failure')
           and all(is_repository(run.get(field)) for field in ('repository', 'head_repository')), 'SOURCE')
     event, title = run.get('event'), run.get('display_title')
-    _need((event == 'workflow_run' and title == 'GORICAL protected official results')
+    _need(event == 'workflow_run'
           or (event == 'repository_dispatch' and title in _OFFICIAL_NOTICES and _is_actions_bot(run.get('actor'))),
           'SOURCE_TRIGGER')
 

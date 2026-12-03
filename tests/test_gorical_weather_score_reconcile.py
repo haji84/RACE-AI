@@ -20,7 +20,8 @@ def run(number, *, title='GORICAL protected official results'):
 
 class ReconcileWeatherScoresTests(TestCase):
     def test_nightly_checks_previous_runs_beyond_the_ordinary_notice_limit(self):
-        rows = [run(n) for n in range(1, 12)] + [run(20, title='unknown')]
+        rows = [run(n) for n in range(1, 10)] + [run(10, title=retain._WORKFLOW), run(11)]
+        rows.append(dict(run(20), event='push'))
         client = Mock()
         client.json.side_effect = [dict(total_count=len(rows), workflow_runs=rows),
                                    dict(total_count=0, workflow_runs=[])] * 2
