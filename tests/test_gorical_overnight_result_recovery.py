@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from scripts import keirin_gorical_overnight_result_recovery as recovery
 
@@ -16,6 +16,28 @@ PIN = 'a' * 40
 CODE = 'b' * 40
 SCHEDULE = {'schedule': '1-56/5 * * * *'}
 GITHUB_REPO = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
+BOT = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
+
+
+def official_observer(**overrides):
+    return dict(dict(id=100, path='.github/workflows/keirin-result-live.yml', head_branch='main', head_sha=CODE,
+                     repository=GITHUB_REPO, head_repository=GITHUB_REPO, run_attempt=1,
+                     event='workflow_dispatch', display_title='KEIRIN official result observation',
+                     actor=BOT, status='completed', conclusion='failure', created_at='2026-12-03T15:09:00Z',
+                     updated_at='2026-12-03T15:23:00Z'), **overrides)
+
+
+def source_free_receipt(**overrides):
+    return dict(dict(schema='RACE_AI_KEIRIN_RESULT_WATCH_V1', mode='observe', day_jst=TODAY,
+                     state='HOLD_OFFICIAL_SP_RESULT_GATE_OR_SOURCE_FAILED',
+                     source_route='OFFICIAL_SP_VERIFIED_CONTINUATION',
+                     source_unavailable=True, no_provider_tick=True, provider_denied=False,
+                     source_lease_finish_failed=False, stop_check_failed=False, provider_requests=0,
+                     published_races=0, published_snapshots=0, publication_acks=0,
+                     result_ready_notices_sent=0, result_ready_notices_held=0, safe_diagnostics=[],
+                     safe_holds=[{'stage': 'RESULT_GATE_OR_SOURCE',
+                                  'code': 'CONTINUATION_OR_SAVED_ARCHIVE_UNAVAILABLE'}],
+                     published_originals=5), **overrides)
 
 
 class OvernightRecoveryTests(TestCase):
@@ -81,7 +103,7 @@ class OvernightRecoveryTests(TestCase):
             proofs.assert_not_called()
 
     def test_only_fresh_stable_night_dispatches_unscoped_observer(self):
-        with (patch.object(recovery, '_already_dispatched', return_value=False) as prior,
+        with (patch.object(recovery, '_observer_dispatches', return_value=()) as prior,
               patch.object(recovery.site.records, 'fetch_partial_head', return_value=PIN) as pin,
               patch.object(recovery.site.archive, '_cmd', return_value=(0, '')),
               patch.object(recovery, '_witness', return_value=True) as witness,
@@ -101,7 +123,7 @@ class OvernightRecoveryTests(TestCase):
             self.assertEqual(result, {'state': 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED', 'day_jst': DAY})
             dispatch.assert_not_called()
             pin.side_effect = None
-            prior.side_effect = [False, True]
+            prior.side_effect = [(), (official_observer(conclusion='success'),)]
             self.assertEqual(recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42',
                                                    clock=lambda: NOW, dispatch=True)['state'],
                              'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED')
@@ -124,7 +146,7 @@ class OvernightRecoveryTests(TestCase):
             dispatch.assert_called_once_with(gh)
 
     def test_natural_archive_advance_rechecks_current_witness_and_lease(self):
-        with (patch.object(recovery, '_already_dispatched', return_value=False),
+        with (patch.object(recovery, '_observer_dispatches', return_value=()),
               patch.object(recovery.site.records, 'fetch_partial_head') as fetch,
               patch.object(recovery.site.archive, '_cmd', return_value=(0, '')) as lineage,
               patch.object(recovery, '_witness', return_value=True) as witness,
@@ -166,10 +188,74 @@ class OvernightRecoveryTests(TestCase):
             recovery._dispatch(gh)
         self.assertEqual(gh.call_count, 2)
 
+    def test_one_authenticated_source_free_failure_is_retried_at_most_once(self):
+        before = official_observer()
+        after = official_observer(id=101, status='queued', conclusion=None)
+        with (patch.object(recovery, '_observer_dispatches', return_value=(before,)) as listed,
+              patch.object(recovery, '_overnight_launch_proven', return_value=True),
+              patch.object(recovery, '_observer_receipt', return_value=source_free_receipt()),
+              patch.object(recovery.site.records, 'fetch_partial_head', return_value=PIN) as fetch,
+              patch.object(recovery.site.archive, '_cmd', return_value=(0, '')),
+              patch.object(recovery.site.continuation, '_entry', return_value=None) as entry,
+              patch.object(recovery, '_witness', return_value=True),
+              patch.object(recovery, '_lease_preflight'),
+              patch.object(recovery.site, '_dispatch_guard'),
+              patch.object(recovery.github, 'main_head', return_value=CODE),
+              patch.object(recovery, '_dispatch', return_value=101) as dispatch):
+            gh = Mock()
+
+            def run():
+                return recovery.run_recovery('.', gh, SCHEDULE, 'schedule', CODE, '42', clock=lambda: NOW,
+                                             dispatch=True)
+
+            self.assertEqual(run(), dict(state='OVERNIGHT_RESULT_RECOVERY_DISPATCHED', day_jst=DAY,
+                                         observer_run_id=101, retry_of_observer_run_id=100))
+            claim, finish = recovery.site.continuation._paths(TODAY, '100', 'observe-results')
+            entry.assert_has_calls([call('.', PIN, claim), call('.', PIN, finish)])
+            dispatch.assert_called_once_with(gh)
+            dispatch.reset_mock()
+            listed.return_value = (before, after)
+            self.assertEqual(run()['state'], recovery.ALREADY_DISPATCHED)
+            listed.return_value = (before,)
+            entry.return_value = ('100644 blob', CODE)
+            self.assertEqual(run()['state'], recovery.ALREADY_DISPATCHED)
+            entry.return_value = None
+            listed.side_effect = [(before,), (before, after)]
+            self.assertEqual(run()['state'], recovery.ALREADY_DISPATCHED)
+            listed.side_effect = None
+            fetch.side_effect = [PIN, CODE]
+            entry.side_effect = [None, None, ('100644 blob', CODE)]
+            self.assertEqual(run()['state'], recovery.ALREADY_DISPATCHED)
+            dispatch.assert_not_called()
+
+    def test_retry_rejects_user_runs_and_results_or_access_activity(self):
+        run = official_observer()
+        with (patch.object(recovery, '_overnight_launch_proven', return_value=True) as launch,
+              patch.object(recovery, '_observer_receipt', return_value=source_free_receipt()) as receipt):
+            self.assertTrue(recovery._retryable_observer(Mock(), run, DAY, TODAY, NOW))
+            launch.reset_mock()
+            self.assertFalse(recovery._retryable_observer(Mock(), official_observer(actor={'id': 23}),
+                                                          DAY, TODAY, NOW))
+            self.assertFalse(recovery._retryable_observer(Mock(), official_observer(conclusion='success'),
+                                                          DAY, TODAY, NOW))
+            launch.assert_not_called()
+            for forbidden in ({'provider_requests': 1}, {'provider_requests': False}, {'provider_denied': True},
+                              {'published_races': 1}, {'result_ready_notices_sent': 1}, {'requested_slot_count': 1},
+                              {'stop_check_failed': True}, {'source_lease_finish_failed': True},
+                              {'safe_holds': [{'stage': 'RESULT_SOURCE_LEASE',
+                                               'code': 'HOLD_OFFICIAL_CONTINUATION_PREVIOUS_RUN_PROVIDER_STOPPED'}]}):
+                with self.subTest(forbidden=forbidden):
+                    receipt.return_value = source_free_receipt(**forbidden)
+                    self.assertFalse(recovery._retryable_observer(Mock(), run, DAY, TODAY, NOW))
+            launch.return_value = False
+            receipt.return_value = source_free_receipt()
+            self.assertFalse(recovery._retryable_observer(Mock(), run, DAY, TODAY, NOW))
+
     def test_report_binds_the_authenticated_capture_run(self):
         payload = {'workflow_run': {'id': 100}}
         with (patch.object(recovery, '_trigger', return_value=NOW),
-              patch.object(recovery, '_already_dispatched', return_value=True)):
+              patch.object(recovery, '_observer_dispatches',
+                           return_value=(official_observer(conclusion='success'),))):
             result = recovery.run_recovery('.', Mock(), payload, 'workflow_run', CODE, '42', clock=lambda: NOW)
         self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED', 'day_jst': DAY,
                                   'capture_run_id': 100})
@@ -180,11 +266,27 @@ class OvernightRecoveryTests(TestCase):
                    repository=GITHUB_REPO, head_repository=GITHUB_REPO, run_attempt=1, event='workflow_dispatch',
                    created_at='2026-12-03T15:09:00Z', display_title='KEIRIN registered result 2026-12-03')
         with patch.object(recovery.github, 'metadata', return_value=dict(total_count=1, workflow_runs=[run])) as get:
-            self.assertFalse(recovery._already_dispatched(Mock(), midnight, NOW))
+            self.assertEqual(recovery._observer_dispatches(Mock(), midnight, NOW), ())
             self.assertIn('event=workflow_dispatch', get.call_args.args[1])
             self.assertIn('created=%3E%3D2026-12-03T15%3A00%3A00Z', get.call_args.args[1])
             run['display_title'] = 'KEIRIN official result observation'
-            self.assertTrue(recovery._already_dispatched(Mock(), midnight, NOW))
+            self.assertEqual(recovery._observer_dispatches(Mock(), midnight, NOW), (run,))
             run['created_at'] = '2026-12-03T14:59:59Z'
             with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_EVIDENCE'):
-                recovery._already_dispatched(Mock(), midnight, NOW)
+                recovery._observer_dispatches(Mock(), midnight, NOW)
+
+    def test_launch_receipt_requires_one_log_line_in_the_exact_observer_creation_second(self):
+        created = datetime.fromisoformat('2026-12-03T15:09:00Z')
+        start = created - timedelta(seconds=16)
+        line = (b'2026-12-03T15:09:00.9104195Z {"capture_run_id":75,"day_jst":"2026-12-03","observer_run_id":100,'
+                b'"state":"OVERNIGHT_RESULT_RECOVERY_DISPATCHED"}\n')
+
+        def verified(raw):
+            return recovery._dispatch_receipt_matches(raw, 100, DAY, created, start, created)
+
+        self.assertTrue(verified(line))
+        self.assertFalse(verified(line * 2))
+        self.assertFalse(verified(line.replace(b'15:09:00.9104195Z', b'15:08:59.9104195Z')))
+        self.assertFalse(verified(line.replace(b'2026-12-03"', b'2026-12-04"')))
+        self.assertFalse(verified(line.replace(b'"observer_run_id":100,',
+                                               b'"observer_run_id":100,"retry_of_observer_run_id":42,')))
