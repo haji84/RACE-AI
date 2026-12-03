@@ -17,6 +17,7 @@ SCHEDULE = '1-56/5 * * * *'
 INVALID = 'HOLD_OVERNIGHT_RESULT_RECOVERY_EVIDENCE'
 BAD_TRIGGER = 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'
 WINDOW_CHANGED = 'HOLD_OVERNIGHT_RESULT_RECOVERY_WINDOW_CHANGED'
+ARCHIVE_CHANGED = 'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED'
 ALREADY_DISPATCHED = 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED'
 OBSERVER_RUNS = f'{site.API}/actions/workflows/{site.OBSERVER}/runs'
 RUNTIME = {key: value for key, value in site.RUNTIME.items() if key != 'GITHUB_EVENT_NAME'}
@@ -99,6 +100,13 @@ def _lease_preflight(repo, pin, today, now, run_id):
     continuation._check_run_namespace(repo, pin, today, now, claim, expected_job='observe-results')
 
 
+def _verified_gap(repo, pin, day, today, now, run_id):
+    if not _witness(repo, pin, day, now):
+        return False
+    _lease_preflight(repo, pin, today, now, run_id)
+    return True
+
+
 def _dispatch(gh):
     endpoint = f'{site.API}/actions/workflows/{site.OBSERVER}/dispatches'
     response = gh(('api', '--hostname', 'github.com', '-H', 'X-GitHub-Api-Version: 2022-11-28',
@@ -125,9 +133,8 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
         return dict(context, state=ALREADY_DISPATCHED)
 
     pin = site.records.fetch_partial_head(repo, with_ancestry=True)
-    if not _witness(repo, pin, day, now):
+    if not _verified_gap(repo, pin, day, today, now, run_id):
         return dict(context, state='OVERNIGHT_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
-    _lease_preflight(repo, pin, today, now, run_id)
 
     if dispatch:
         now = clock()
@@ -138,8 +145,23 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     if _already_dispatched(gh, midnight, now):
         return dict(context, state=ALREADY_DISPATCHED)
     github.require(github.main_head(gh) == checkout, 'HOLD_OVERNIGHT_RESULT_RECOVERY_MAIN_CHANGED')
-    github.require(site.records.fetch_partial_head(repo, with_ancestry=True) == pin,
-                   'HOLD_OVERNIGHT_RESULT_RECOVERY_ARCHIVE_CHANGED')
+    current = site.records.fetch_partial_head(repo, with_ancestry=True)
+    if current != pin:
+        status, _ = site.archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, current,
+                                      okay=True)
+        if status != 0:
+            return dict(context, state=ARCHIVE_CHANGED)
+        now = clock()
+        github.require(_night_start(now) == midnight and timedelta(0) <= now - triggered <= site.LOOKBACK,
+                       WINDOW_CHANGED)
+        if not _verified_gap(repo, current, day, today, now, run_id):
+            return dict(context, state='OVERNIGHT_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
+        site._dispatch_guard(gh, checkout, today, triggered, clock())
+        if _already_dispatched(gh, midnight, clock()):
+            return dict(context, state=ALREADY_DISPATCHED)
+        github.require(github.main_head(gh) == checkout, 'HOLD_OVERNIGHT_RESULT_RECOVERY_MAIN_CHANGED')
+        if site.records.fetch_partial_head(repo, with_ancestry=True) != current:
+            return dict(context, state=ARCHIVE_CHANGED)
     final = clock()
     github.require(_night_start(final) == midnight and timedelta(0) <= final - triggered <= site.LOOKBACK,
                    WINDOW_CHANGED)
