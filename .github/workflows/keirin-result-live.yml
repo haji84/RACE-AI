@@ -1399,6 +1399,11 @@ jobs:
         inputs.mode == 'rider-dossiers'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # A scheduled run and the notification it emits share this publisher.
+    concurrency:
+      group: keirin-public-rider-history
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:

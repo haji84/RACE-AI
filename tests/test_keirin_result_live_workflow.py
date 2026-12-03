@@ -514,6 +514,13 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('dossier-context', options)
         self.assertIn('needs: [tests, observe-results]', job)
         self.assertIn('scripts.keirin_daily_rider_update', job)
+        self.assertIn(
+            '    concurrency:\n'
+            '      group: keirin-public-rider-history\n'
+            '      cancel-in-progress: false\n'
+            '      queue: max\n',
+            job,
+        )
         self.assertIn("repository_dispatch:\n    types: [keirin-official-sp-settled]", text)
         self.assertIn("github.event.action == 'keirin-official-sp-settled'", job)
         self.assertIn("github.actor == 'github-actions[bot]'", job)
