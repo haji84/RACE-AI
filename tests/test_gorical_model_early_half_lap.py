@@ -71,3 +71,23 @@ class EarlyHalfLapClockTests(unittest.TestCase):
                   patch.object(model, '_record_first_crossing', side_effect=omit_crossing),
                   self.assertRaisesRegex(ValueError, '^GORICAL_EARLY_HALF_LAP_CROSSING_UNAVAILABLE$')):
                 model.predict(race, [], **options, allow_missing_final_lap_times=True)
+
+    def test_optional_early_failure_keeps_other_results_from_same_motion(self):
+        race = programmed_card()
+        kwargs = dict(seed=441, config=model.SimulationConfig(trials=4, max_trials=4),
+                      include_half_lap_times=True, include_final_lap_times=True)
+        expected = model.predict(race, [], **kwargs)
+        real_motion = model._motion_batch
+
+        def fail_early_only(*args, **options):
+            result = real_motion(*args, **options)
+            options['early_half_lap_seconds'][0, 0] = np.inf
+            return result
+
+        with patch.object(model, '_motion_batch', side_effect=fail_early_only) as motion:
+            actual = model.predict(race, [], **kwargs, include_early_half_lap_times=True,
+                                   allow_missing_early_half_lap_times=True)
+        self.assertEqual(motion.call_count, 1)
+        for forecast in (expected, actual):
+            del forecast['simulation']['elapsed_seconds']
+        self.assertEqual(actual, expected)

@@ -20,7 +20,7 @@ ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
 
 
 def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pace=None, readback_ordered=None,
-            readback_final_lap=None, other_row=None):
+            readback_final_lap=None, readback_early_half_lap=None, other_row=None):
     producer, reader = evidence_fixture()
     for role, packet, values in (('producer', producer, row), ('readback', reader, readback_row or row)):
         packet['run']['path'] = getattr(POLICY, role + '_workflow_path')
@@ -31,6 +31,8 @@ def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pac
             extra['ordered_mc_calibration_trials'] = readback_ordered
         if role == 'readback' and readback_final_lap is not None:
             extra['final_lap_slots'] = readback_final_lap
+        if role == 'readback' and readback_early_half_lap is not None:
+            extra['early_half_lap_slots'] = readback_early_half_lap
         rows = [values] if other_row is None else [values, other_row]
         packet['archive_bytes'] = archive_bytes(getattr(POLICY, role + '_report_member'),
                                                 report_bytes(evidence_report(role, rows, archive_revision, **extra)))
@@ -102,6 +104,45 @@ class GoricalOriginTests(unittest.TestCase):
         report = evidence_report('readback', rows, WRITER, final_lap_slots=[first, second])
         self.assertEqual(report['final_lap_slots'], [second, first])
         self.assertNotIn('final_lap_slots', evidence_report('readback', rows, WRITER))
+
+    def test_early_half_lap_requires_same_slot_with_a_verified_full_lap(self):
+        first, second = ROW['slot_sha256'], '9' * 64
+        other = dict(ROW, slot_sha256=second)
+        for role, full, early in (
+            ('producer', None, [first]),
+            ('readback', None, [first]),
+            ('readback', [first], [second]),
+            ('readback', [first], [first, first]),
+            ('readback', [first], {'slot': first}),
+        ):
+            with self.subTest(role=role, full=full, early=early):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_EARLY_HALF_LAP_REPORT_INVALID'):
+                    evidence_report(role, [ROW, other], WRITER, final_lap_slots=full, early_half_lap_slots=early)
+
+        producer, independent = packets(readback_final_lap=[first, second],
+                                        readback_early_half_lap=[first], other_row=other)
+        restored = restore_server_evidence(retain_server_evidence({'producer': producer, 'readback': independent}))
+        proof = self.verify(restored['producer'], restored['readback'])
+        self.assertIs(proof['baseline_early_half_lap_verified'], True)
+        self.assertIs(proof['baseline_final_lap_verified'], True)
+        full_only = self.verify(restored['producer'], restored['readback'], expected=other)
+        self.assertIs(full_only['baseline_final_lap_verified'], True)
+        self.assertNotIn('baseline_early_half_lap_verified', full_only)
+        self.assertNotIn('baseline_early_half_lap_verified', self.verify(*packets()))
+
+    def test_early_half_lap_proof_requires_distinct_runner_metadata_and_strict_margin(self):
+        marked = [ROW['slot_sha256']]
+        producer, independent = packets(readback_final_lap=marked, readback_early_half_lap=marked)
+        independent['job'].pop('runner_id')
+        legacy = self.verify(producer, independent)
+        self.assertIs(legacy['baseline_final_lap_verified'], True)
+        self.assertNotIn('baseline_early_half_lap_verified', legacy)
+
+        boundary = dict(ROW, cutoff_at='2026-11-18T01:19:00+00:00')
+        proof = self.verify(*packets(row=boundary, readback_final_lap=marked, readback_early_half_lap=marked),
+                            expected=boundary)
+        self.assertIs(proof['baseline_final_lap_verified'], True)
+        self.assertNotIn('baseline_early_half_lap_verified', proof)
 
     def test_origin_rejects_noncanonical_final_lap_marker_in_readback_archive(self):
         other = dict(ROW, slot_sha256='9' * 64)

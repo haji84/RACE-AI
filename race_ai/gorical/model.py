@@ -925,11 +925,12 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
-            allow_missing_final_lap_times=False, include_early_half_lap_times=False):
+            allow_missing_final_lap_times=False, include_early_half_lap_times=False,
+            allow_missing_early_half_lap_times=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
-    An incomplete full-lap observation can be dropped from the same simulation.
+    An incomplete full-lap or early half-lap observation can be dropped from the same simulation.
     The early half-lap times require both individual home and back crossings.
     Non-unit pace scaling is limited to one fixed paired research batch.
     Research role corrections require one known lineup.
@@ -1136,6 +1137,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         seconds = np.concatenate(batches)
         if field != 'half_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
             if field == 'early_half_lap_times':
+                if allow_missing_early_half_lap_times:
+                    continue
                 raise ValueError('GORICAL_EARLY_HALF_LAP_CROSSING_UNAVAILABLE')
             if allow_missing_final_lap_times:
                 continue

@@ -85,6 +85,21 @@ def check_final_lap_times(times, half_lap):
     _need(all(row[field] > half_lap[car][field] for car, row in times.items() for field in _TIMES))
 
 
+def check_early_half_lap_times(early, final_lap, half_lap):
+    """Validate HOME-to-BACK summaries against both companion clocks."""
+    _need(type(half_lap) is dict and bool(half_lap))
+    check_half_lap_times(half_lap, half_lap.keys())
+    check_final_lap_times(final_lap, half_lap)
+    _check_lap_times(early, final_lap.keys(), MAX_FINAL_LAP_SECONDS)
+    for car, segment in early.items():
+        whole = final_lap[car]
+        # Same-trial means are additive. Percentiles are not, although the
+        # positive component cannot exceed the full lap at the same percentile.
+        _need(isclose(segment['mean_seconds'] + half_lap[car]['mean_seconds'],
+                      whole['mean_seconds'], rel_tol=0, abs_tol=1e-9)
+              and all(segment[key] <= whole[key] for key in ('p10_seconds', 'p90_seconds')))
+
+
 def _check_lap_times(times, cars, maximum):
     _need(type(times) is dict and times.keys() == cars)
     for row in times.values():

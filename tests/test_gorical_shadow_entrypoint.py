@@ -236,7 +236,9 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                 for letter in ('a', 'b')]
         verified, held = (dict(row, code_commit=code, matched_models=[]) for row in rows)
         verified['baseline_final_lap_read'] = True
+        verified['baseline_early_half_lap_read'] = True
         held['baseline_final_lap_held'] = True
+        held['baseline_early_half_lap_held'] = True
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             producer = folder / 'producer.json'
@@ -248,4 +250,7 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
             received = folder / shadow.POLICY.readback_report_member
             self.assertEqual(shadow._read_manifest(received, pin, role='readback'), rows)
             self.assertEqual(json.loads(received.read_bytes())['final_lap_slots'], [rows[0]['slot_sha256']])
+            self.assertEqual(json.loads(received.read_bytes())['early_half_lap_slots'],
+                             [rows[0]['slot_sha256']])
         self.assertEqual(summary['baseline_final_lap'], {'read': 1, 'held': 1})
+        self.assertEqual(summary['baseline_early_half_lap'], {'read': 1, 'held': 1})
