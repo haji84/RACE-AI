@@ -11,7 +11,10 @@ from race_ai.keirin_form_fall_blind_pdca import _tickets
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .error_hypotheses import forecast_groups, summarize_error_hypotheses
-from .freeze import _git_pin, _utc, checked_baseline_half_lap_times, codec, validate_shadow_cipher
+from .freeze import (
+    _git_pin, _utc, checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
+    checked_baseline_half_lap_times, codec, validate_shadow_cipher,
+)
 from .official import T15, _half_lap_report, _match_half_lap_times, official_history_record
 from .origin import checked_row
 from .pace_archive import read_compatible_future_registration
@@ -208,6 +211,23 @@ def _baseline_timing_score(predicted, result, timed_result):
     return pairs, 'official_timing_measurements_held' if pairs is None else None
 
 
+def _forecast_lap_readbacks(payload, proof):
+    if proof.get('baseline_final_lap_verified') is not True:
+        return False, False
+    try:
+        final_lap = checked_baseline_final_lap_times(payload)
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return False, False
+    if final_lap is None:
+        return False, False
+    if proof.get('baseline_early_half_lap_verified') is not True:
+        return True, False
+    try:
+        return True, checked_baseline_early_half_lap_times(payload) is not None
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return True, False
+
+
 def _official_pace_sample(payload, truth, independent_trial_sha, registration_lookup, timed_result):
     from .pace_prospective import score_pace_trial
 
@@ -288,7 +308,8 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
                    matched_days=None, common_matched_days=None, pace_registration_lookup=None,
                    official_timing_lookup=None, official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
-                   error_hypotheses=None, preservation_evidence=None, publication_binding=None):
+                   error_hypotheses=None, preservation_evidence=None, publication_binding=None,
+                   trajectory_coverage=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -299,6 +320,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     The optional common_matched_days sink keeps only races with all comparator arms.
     An optional daily error_hypotheses output binds separate diagnostics to
     the score digest without changing the archived score.
+    The daily trajectory output counts pre-cutoff clock readbacks and scored
+    official timing observations using the same admitted slots.
     """
     day = checked_day(day).isoformat()
     at = _utc(at)
@@ -330,7 +353,10 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             raise ValueError('GORICAL_PRESERVATION_REQUIRES_DAILY_SCORE')
         if publication_binding is not None:
             raise ValueError('GORICAL_PUBLICATION_BINDING_REQUIRES_DAILY_SCORE')
+        if trajectory_coverage is not None:
+            raise ValueError('GORICAL_TRAJECTORY_COVERAGE_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
+    lap_readbacks = {} if trajectory_coverage is not None else None
     for item in verified_records:
         counts['records_read'] += 1
         try:
@@ -365,6 +391,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 baseline_times = checked_baseline_half_lap_times(payload)
             except ValueError:
                 baseline_hold = True
+        if lap_readbacks is not None and baseline_times and clock(proof['latest_server_evidence_at']) <= at:
+            lap_readbacks[slot] = _forecast_lap_readbacks(payload, proof)
         trial, trial_sha = payload.get('pace_trial'), proof.get('pace_trial_sha256')
         timed_trial = (pace_registration_lookup is not None and trial_sha is not None
                        and isinstance(trial, dict) and trial.get('trial_sha256') == trial_sha)
@@ -561,6 +589,16 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         # The optional comparator proof and score arithmetic are private.
         publication_binding['input_binding_sha256'] = digest(dict(
             day_jst=day, verified_inputs=[entry[:6] for entry in fingerprint]))
+    if trajectory_coverage is not None:
+        accepted_readbacks = [lap_readbacks[slot] for slot in decisions.keys() & lap_readbacks.keys()]
+        trajectory_coverage.update(
+            verified_originals=counts['verified_originals'],
+            late_half_lap_forecast_races=len(accepted_readbacks),
+            independent_final_lap_forecast_races=sum(final for final, _ in accepted_readbacks),
+            independent_early_half_lap_forecast_races=sum(early for _, early in accepted_readbacks),
+            official_late_half_lap_scored_races=timing_coverage['matched_races'],
+            official_late_half_lap_scored_rider_starts=len(time_pairs),
+        )
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     if error_hypotheses is not None:
         error_hypotheses.update(summarize_error_hypotheses(
@@ -605,7 +643,8 @@ def _official_lookups(store, private_pem, at):
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
                    common_matched_days=None, pace_only=False, ordered_mc_only=False, error_hypotheses=None,
-                   strict_result_clock=False, preservation_coverage=None, publication_binding=None):
+                   strict_result_clock=False, preservation_coverage=None, publication_binding=None,
+                   trajectory_coverage=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
 
@@ -642,7 +681,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                           matched_days=matched_days, common_matched_days=common_matched_days,
                           pace_only=pace_only, ordered_mc_only=ordered_mc_only,
                           error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
-                          publication_binding=publication_binding,
+                          publication_binding=publication_binding, trajectory_coverage=trajectory_coverage,
                           **(pace if matched_days is None and not ordered_mc_only else {}))
     if preservation_coverage is not None:
         from .preservation import summarize_preservation
