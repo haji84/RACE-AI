@@ -33,7 +33,15 @@ HUMIDITY_STUDY_FIRST_DAY = '2026-12-03'
 HUMIDITY_STUDY_LAST_DAY = '2026-12-09'
 _STUDY_RESERVE = timedelta(minutes=12)
 _STUDY_SELECTION_RULE = 'prefer_12_min_before_t15_v1'
-VENUE_STATIONS = {'28': '44116'}  # Tachikawa: Fuchu, an off-track observation.
+_MAPPED_VENUE_FALLBACK_RULE = 'mapped_venue_fallback_v1'
+_LEGACY_VENUE_STATIONS = {'28': '44116'}  # Tachikawa: Fuchu.
+VENUE_STATIONS = _LEGACY_VENUE_STATIONS | {
+    '26': '43266',  # Seibuen: Tokorozawa.
+    '34': '46106',  # Kawasaki: Yokohama.
+    '38': '50331',  # Shizuoka: Shizuoka.
+    '74': '74182',  # Kochi: Kochi.
+    '86': '83121',  # Beppu: Kitsuki.
+}
 WEATHER_FIELDS = {
     'temp': ('temperature_c', -80, 65), 'humidity': ('humidity_pct', 0, 100),
     'wind': ('wind_mps', 0, 100), 'windDirection': ('wind_direction_code', 0, 16),
@@ -190,6 +198,11 @@ def _race_day(race_id):
     return datetime.strptime(race_id[:8], '%Y%m%d').date().isoformat()
 
 
+def _is_humidity_study_race(race_id):
+    return (race_id[8:10] == '28' and 1 <= int(race_id[10:]) <= 12
+            and HUMIDITY_STUDY_FIRST_DAY <= _race_day(race_id) <= HUMIDITY_STUDY_LAST_DAY)
+
+
 def _bound_race(store, race_id):
     station = _station_for(race_id)
     record = store.index['originals'].get(race_id)
@@ -216,15 +229,17 @@ def _checked_selection(selection):
     selected = clock(selection['selected_at'])
     rule = selection.get('rule')
     if 'rule' in selection:
-        _require(rule == _STUDY_SELECTION_RULE == _selection_rule(selected), 'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
+        _require(rule == _MAPPED_VENUE_FALLBACK_RULE or rule == _STUDY_SELECTION_RULE == _selection_rule(selected),
+                 'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
     return selected, rule
 
 
 def _nearby_race(originals, selected_at, *, rule=None):
     day = selected_at.astimezone(JST).strftime('%Y%m%d')
+    stations = VENUE_STATIONS if rule == _MAPPED_VENUE_FALLBACK_RULE else _LEGACY_VENUE_STATIONS
     nearby = []
     for race_id, original in originals.items():
-        if not race_id.startswith(day) or race_id[8:10] not in VENUE_STATIONS:
+        if not race_id.startswith(day) or race_id[8:10] not in stations:
             continue
         gate = _gate(original['cutoff_at'])
         if clock(original['observed_at']) <= selected_at and timedelta(0) < gate - selected_at <= NEAR_T15:
@@ -232,6 +247,9 @@ def _nearby_race(originals, selected_at, *, rule=None):
     if rule == _STUDY_SELECTION_RULE:
         preferred = [row for row in nearby if row[0] - selected_at >= _STUDY_RESERVE]
         nearby = preferred or nearby
+    if rule == _MAPPED_VENUE_FALLBACK_RULE and any(
+            race_id[8:10] in _LEGACY_VENUE_STATIONS for _, race_id in nearby):
+        return None
     return min(nearby)[1] if nearby else None
 
 
@@ -345,6 +363,9 @@ def _capture(repo, race_id, output, trigger=None):
         rule = _selection_rule(selected_at)
         race_id = _nearby_race(store.index['originals'], selected_at, rule=rule)
         if race_id is None:
+            rule = _MAPPED_VENUE_FALLBACK_RULE
+            race_id = _nearby_race(store.index['originals'], selected_at, rule=rule)
+        if race_id is None:
             return {'state': 'GORICAL_WEATHER_NO_NEARBY_OFFICIAL_RACE', 'p1': trigger}
         race = _bound_race(store, race_id)
         selection = {'p1': trigger, 'selected_at': selected_at.isoformat()}
@@ -449,8 +470,11 @@ def main(argv=None):
             result = (_capture(args.repo, args.race_id, args.output, trigger) if source_ready
                       else {'state': 'GORICAL_WEATHER_P1_SOURCE_NOT_READY'})
             if 'race' in result:
+                race_id = result['race']['race_id']
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-                    print('ready=true', 'race_id=' + result['race']['race_id'], file=output, sep='\n')
+                    print('ready=true', 'race_id=' + race_id, file=output, sep='\n')
+                    if _is_humidity_study_race(race_id):
+                        print('humidity_study=true', file=output)
         elif args.operation == 'readback':
             result = _verify_readback(args.repo, args.race_id, _json_report(_read(args.input, RECEIPT)),
                                       _read(args.input, POINTER), _read(args.input, STATION_DATA), trigger)
