@@ -180,8 +180,11 @@ class ResultWatchTests(unittest.TestCase):
                              ('GITHUB_SHA', 'd' * 40), ('GITHUB_REPOSITORY', 'other/repo')):
                 with patch.dict('os.environ', {key: bad}):
                     self.assertFalse(send())
-            self.assertFalse(send('2026-01-01'))
-            self.assertEqual(execute.call_count, 1)
+            self.assertTrue(send('2026-01-01'))
+            self.assertEqual(json.loads(execute.call_args.kwargs['input'])['client_payload']['day'], '2026-01-01')
+            for bad_day in ('2100-01-01', '2026-02-30', '20260101', '2026-W01-4', None):
+                self.assertFalse(send(bad_day))
+            self.assertEqual(execute.call_count, 2)
             execute.side_effect = subprocess.TimeoutExpired(args[0], 5, stderr='private API detail')
             self.assertFalse(send())
             self.assertIn('GORICAL_OFFICIAL_SP_RESULT_NOTICE_HELD ', out.getvalue())
@@ -244,6 +247,37 @@ class ResultWatchTests(unittest.TestCase):
             out = self.run_case(max_ticks=1)
         self.assertEqual(out['result_ready_notices_sent'], 2)
         self.assertEqual(dispatch.call_args.args[1], ready[-1]['archive_commit'])
+
+    def test_official_observer_keeps_last_result_per_touched_day_without_resending_first(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        # First day has exactly one result. Another day has two, and the
+        # final day also needs a wake despite the later same-day correction.
+        days = (DAY, '2026-01-02', '2026-01-03', '2026-01-02')
+        ready = [dict(day=day, archive_commit=key * 40, result_sha256=key * 64)
+                 for day, key in zip(days, '1234', strict=True)]
+        next_revision = dict(day='2026-01-02', archive_commit='5' * 40, result_sha256='5' * 64)
+        batches = iter((ready, [next_revision]))
+
+        def settle(**kwargs):
+            before = dispatch.call_count
+            for payload in next(batches):
+                kwargs['on_result_ready'](**payload)
+                self.assertEqual(dispatch.call_count, before + 1)
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=0,
+                        provider_denied=False, source_unavailable=False, publication_acks=0,
+                        published_races=0, safe_diagnostics=[])
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', side_effect=settle),
+              patch.object(watch, '_dispatch_official_result_ready', return_value=True) as dispatch):
+            out = self.run_case(max_ticks=2)
+        sent = [call.args[:2] for call in dispatch.call_args_list]
+        self.assertEqual(sent[0], (DAY, '1' * 40))
+        self.assertCountEqual(sent[1:3], [('2026-01-02', '4' * 40), ('2026-01-03', '3' * 40)])
+        self.assertEqual(sent[3:], [('2026-01-02', '5' * 40)])
+        self.assertEqual(out['result_ready_notices_sent'], 4)
 
     def test_manual_saved_slots_use_the_official_guard_and_hide_slot_identity(self):
         from scripts import keirin_official_nationwide_continuation as continuation

@@ -90,11 +90,14 @@ jobs:
             if ! binding="$(jq -er '
               def hex($size): type == "string" and length == $size and (test("[^0-9a-f]") | not);
               def positive($max): type == "number" and . >= 1 and . <= $max and floor == .;
+              def iso_day:
+                type == "string" and length == 10 and test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
+                and (. as $value | (try (strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) catch null) == $value);
               (now + 32400) as $jst | .client_payload
               | select(type == "object" and keys == ["archive_commit", "day", "head_sha", "result_sha256", "run_attempt", "run_id"])
               | select((.archive_commit | hex(40)) and (.head_sha | hex(40)) and (.result_sha256 | hex(64))
                   and (.run_id | positive(999999999999999)) and (.run_attempt | positive(999))
-                  and (.day == ($jst | strftime("%Y-%m-%d")) or .day == ($jst - 86400 | strftime("%Y-%m-%d"))))
+                  and (.day | iso_day) and .day <= ($jst | strftime("%Y-%m-%d")))
               | [.run_id, .run_attempt, .head_sha] | @tsv' "$GITHUB_EVENT_PATH")"; then
               exit 0
             fi
@@ -157,11 +160,13 @@ jobs:
                         and (if $early then writer_started
                              else .status == "completed" and .conclusion == "success" and ($name != "fit" or fit_succeeded)
                              end))))))
-            | if $early then
-                [.[].jobs[] | select(.name == $job)][0] | writer_steps[0]
+            | [.[].jobs[] | select(.name == $job)][0] as $selected
+            | if $early or ($job == "observe-results" and ($selected | writer_started)
+                and ($selected | writer_steps[0] | .status == "completed" and .conclusion == "success")) then
+                $selected | writer_steps[0]
                 | {started_at, completed_at: (if .status == "completed" then .completed_at else null end)}
               else true end' <<< "$inventory")"; then
-            if [ "$early_result" = true ]; then
+            if [ "$evidence" != true ]; then
               printf 'writer_window=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
             fi
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"

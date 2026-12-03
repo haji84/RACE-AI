@@ -965,9 +965,9 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(report['safe_holds'], [
                     dict(stage='OFFICIAL_FINAL_RESULT', code=expected, race_id=race_id)])
 
-    def test_live_readback_precedes_display_recovery_and_failed_publication_retries_next_tick(self):
+    def test_late_live_readback_precedes_display_recovery_and_retries_failed_publication_without_notice(self):
         api=self.api();day='2030-01-15';rid='203001159801';older='203001159802'
-        clock=lambda:datetime.fromisoformat(day+'T15:00:00+09:00')
+        clock=lambda:datetime.fromisoformat('2030-01-17T15:00:00+09:00')
         store=FakeStore('/synthetic',day)
         for race in (rid,older):
             store.index['originals'][race]=dict(

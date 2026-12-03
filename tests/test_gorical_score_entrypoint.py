@@ -176,7 +176,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
-                       score_diagnostics=None, **changes):
+                       score_diagnostics=None, archive_day='2026-12-02', **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -191,7 +191,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             counts = dict(verified_originals=0, result_revisions_in_index=0,
                           records_read=0, verified_unmatched_skipped=0)
             counts.update(score_counts or {})
-            path = f'{score.official.ROOT}/2026-12-02'
+            path = f'{score.official.ROOT}/{archive_day}'
             store = SimpleNamespace(index={'results': archive_results or {}}, path=f'{path}/index.json',
                                     read_cipher=Mock(return_value=b'fixture', side_effect=cipher_error))
             if archive_delta is None:
@@ -306,8 +306,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 run.settle.assert_not_called()
                 run.append.assert_not_called()
 
-    def test_early_result_payload_must_be_exact_and_recent(self):
-        for payload in (early_notice(day='2000-01-01'), early_notice(day='2026-12-03'),
+    def test_early_result_payload_requires_a_canonical_day_at_or_before_today(self):
+        for payload in (early_notice(day='2026-11-31'), early_notice(day='2026-12-03'),
+                        early_notice(day='2026-11-30\n'),
                         early_notice(day='2026-12-02', run_id=str(RUN)),
                         early_notice(day='2026-12-02', archive_commit='a' * 40 + '\n'),
                         early_notice(day='2026-12-02', extra='ignored field')):
@@ -317,6 +318,81 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 self.assertTrue(run.intact)
                 run.checkout.assert_not_called()
                 run.fetch.assert_not_called()
+
+    def test_fresh_late_result_uses_the_exact_old_day_and_preserves_the_latest_archive(self):
+        day = '2026-11-30'
+        payload = early_notice(day=day)
+        record = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
+                      observed_at=RESULT_OBSERVED.isoformat())
+        archive_days = ['2026-12-03', '2026-12-02', '2026-12-01', day]
+        with patch.object(score.official, 'discover_days_at', return_value=archive_days) as discover:
+            run = self.run_entrypoint(payload, archive_day=day, archive_results={'slot': [record]},
+                                      score_counts=dict(verified_originals=1, result_revisions_in_index=1, scored=1),
+                                      saved=dict(written=True, preview=True, revision='d' * 40))
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual(discover.call_args.args[1], 'f' * 40)
+        run.read_cipher.assert_called_once_with(record)
+        self.assertEqual([call.args[1:3] for call in run.settle.call_args_list], [(day, 'a' * 40)])
+        self.assertNotIn('refresh', run.append.call_args.kwargs)
+        self.assertEqual(run.outputs, '')
+
+    def test_stale_late_result_and_day_outside_archive_backlog_never_read_cipher(self):
+        day = '2026-11-20'
+        payload = early_notice(day=day)
+        record = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
+                      observed_at=RESULT_OBSERVED.isoformat())
+        current = NOW.astimezone(score.JST).date()
+        recent = [(current - timedelta(days=offset)).isoformat() for offset in range(11)]
+        with patch.object(score.official, 'discover_days_at', return_value=recent + [day]):
+            outside = self.run_entrypoint(payload, archive_day=day, archive_results={'slot': [record]})
+        stale = dict(record, observed_at=(RESULT_OBSERVED - timedelta(days=2)).isoformat())
+        writer = json.dumps(dict(started_at=(WRITER_STARTED - timedelta(days=2)).isoformat(),
+                                 completed_at=(RESULT_OBSERVED - timedelta(days=2) + timedelta(minutes=1)).isoformat()))
+        with patch.object(score.official, 'discover_days_at', return_value=[day]):
+            replay = self.run_entrypoint(payload, archive_day=day, archive_results={'slot': [stale]},
+                                         GORICAL_RESULT_WRITER_WINDOW=writer)
+        for invalid in (outside, replay):
+            self.assertEqual(invalid.result, 2)
+            invalid.read_cipher.assert_not_called()
+            invalid.settle.assert_not_called()
+
+    def test_completion_recovers_only_late_results_written_inside_that_observer_step(self):
+        current = NOW.astimezone(score.JST).date()
+        days = [(current - timedelta(days=offset)).isoformat() for offset in range(12)]
+        anchored = dict(producer_run_id=str(RUN), producer_commit=HEAD, observed_at=RESULT_OBSERVED.isoformat())
+        unrelated = dict(anchored, producer_run_id=str(RUN - 1))
+        stale = dict(anchored, observed_at=(WRITER_STARTED - timedelta(seconds=1)).isoformat())
+        entries = {days[3]: [anchored], days[4]: [unrelated], days[5]: [stale],
+                   days[10]: [anchored], days[11]: [anchored]}
+
+        def read_day(_repo, day, *, index_commit):
+            self.assertEqual(index_commit, 'a' * 40)
+            return SimpleNamespace(index={'results': {'slot': entries.get(day, [])}}, read_cipher=cipher)
+
+        cipher = Mock()
+        env = dict(GITHUB_EVENT_NAME='workflow_run', GORICAL_RESULT_COMPLETION_RUN_ID=str(RUN),
+                   GORICAL_RESULT_COMPLETION_HEAD_SHA=HEAD, GORICAL_RESULT_WRITER_WINDOW=json.dumps(dict(
+                       started_at=WRITER_STARTED.isoformat(), completed_at=NOW.isoformat())))
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(score.official, 'discover_days_at', return_value=days),
+              patch.object(score.official, 'RecordStore', side_effect=read_day)):
+            late = score._late_completed_observer_days(Path('.'), 'a' * 40, NOW)
+        self.assertEqual(late, (days[10], days[3]))
+        self.assertEqual(cipher.call_count, 2)
+
+    def test_recovered_late_day_is_scored_without_expanding_the_two_day_preview(self):
+        late_day = '2026-11-29'
+        counts = dict(verified_originals=1, result_revisions_in_index=1, scored=1)
+        saved = dict(written=True, preview=True, revision='d' * 40)
+        with patch.object(score, '_late_completed_observer_days', return_value=(late_day,)):
+            run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run', score_counts=counts, saved=saved)
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual([call.args[1] for call in run.settle.call_args_list],
+                         ['2026-12-01', '2026-12-02', late_day])
+        self.assertNotIn('refresh', run.append.call_args.kwargs)
+        key, _, payload = run.outputs.strip().partition('=')
+        self.assertEqual(key, 'pages_refresh')
+        self.assertEqual([row['day'] for row in json.loads(payload)], ['2026-12-01', '2026-12-02'])
 
     def test_only_automatic_new_or_same_run_verified_scores_signal_pages(self):
         counts = dict(verified_originals=1, result_revisions_in_index=1, scored=1)
