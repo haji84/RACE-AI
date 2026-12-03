@@ -1,6 +1,7 @@
 """Bind owner-encrypted score metrics to their public evidence revision."""
 
 from hashlib import sha256
+from math import isfinite
 import os
 from pathlib import Path
 
@@ -19,6 +20,8 @@ CHECKPOINT_METRICS_SCOPE = 'GORICAL_PROSPECTIVE_CHECKPOINT_METRICS'
 LAP_SEGMENT_METRICS_SCOPE = 'GORICAL_PROSPECTIVE_LAP_SEGMENT_METRICS'
 ROUND_STAGE_METRICS_SCOPE = 'GORICAL_HISTORICAL_ROUND_STAGE_METRICS'
 ROUND_STAGE_PUBLIC_SCHEMA = 'GORICAL_HISTORICAL_ROUND_STAGE_PUBLIC_V1'
+LATE_LINE_FOLLOWING_METRICS_SCOPE = 'GORICAL_LATE_LINE_FOLLOWING_RESEARCH_METRICS'
+LATE_LINE_FOLLOWING_PUBLIC_SCHEMA = 'GORICAL_LATE_LINE_FOLLOWING_REPLAY_PUBLIC_V1'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -36,12 +39,24 @@ _ROUND_STAGE_COUNTS = (
     'target_rider_starts_with_same_round_stage', 'target_rider_starts_with_same_round_stage_only_beyond_default',
     'candidate_races_supported_only_beyond_default',
 )
+_LATE_LINE_COUNTS = (
+    'candidate_inputs', 'candidate_forecasts', 'paired_official_results', 'candidate_forecast_held',
+    'candidate_official_result_held', 'candidate_scoring_held', 'authenticated_line_races',
+    'authenticated_adjacent_pairs', 'line_provenance_or_unknown_held', 'line_card_binding_held',
+    'all_singleton_line_held', 'through_final_back_invariance_verified', 'changed_post_back_races',
+    'timed_races', 'baseline_half_lap_held', 'matched_time_held',
+)
+_LATE_LINE_HISTORY_COUNTS = (
+    'target_races', 'target_races_with_known_lineup', 'target_adjacent_pairs',
+    'target_pairs_with_1plus_prior_days', 'target_pairs_with_2plus_prior_days',
+)
 
 
 def _binding(day, report_ref, scope):
     scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE,
               CHECKPOINT_METRICS_SCOPE, RIDER_PACE_REVIEW_SCOPE, TAKEO_VIDEO_REVIEW_SCOPE,
-              KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE, ROUND_STAGE_METRICS_SCOPE)
+              KOMATSUSHIMA_VIDEO_REVIEW_SCOPE, LAP_SEGMENT_METRICS_SCOPE, ROUND_STAGE_METRICS_SCOPE,
+              LATE_LINE_FOLLOWING_METRICS_SCOPE)
     if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))
@@ -87,6 +102,58 @@ def public_round_stage_comparison(replay):
                 state=comparison['state'], feature_rule=comparison['feature_rule'], coverage=coverage,
                 history_lookback_days=comparison['history_lookback_days'],
                 independent_future_races=comparison['independent_future_races'])
+
+
+def _late_line_counts(source, fields):
+    counts = {field: source.get(field, 0) for field in fields}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError('GORICAL_LATE_LINE_FOLLOWING_PUBLIC_COVERAGE')
+    return counts
+
+
+def _metric_direction(current, candidate):
+    if any(type(value) not in (int, float) or not isfinite(value) for value in (current, candidate)):
+        raise ValueError('GORICAL_LATE_LINE_FOLLOWING_PUBLIC_METRICS')
+    if candidate < current:
+        return 'LOWER'
+    return 'HIGHER' if candidate > current else 'UNCHANGED'
+
+
+def public_late_line_following_replay(replay):
+    """Expose evidence coverage and metric directions from a sealed paired replay."""
+    exact = replay['late_line_following_comparison']
+    counts = _late_line_counts(exact['coverage'], _LATE_LINE_COUNTS)
+    paired, timed = counts['paired_official_results'], counts['timed_races']
+    forecasts = counts['candidate_forecasts']
+    current, candidate = (exact['timings'][arm] for arm in ('current', 'candidate'))
+    timed_starts = current['starts']
+    if (counts['through_final_back_invariance_verified'] != forecasts
+            or not timed <= paired <= forecasts <= counts['candidate_inputs'] <= counts['authenticated_line_races']
+            or counts['changed_post_back_races'] > forecasts
+            or type(timed_starts) is not int or timed_starts != candidate['starts']
+            or not timed <= timed_starts <= 9 * timed):
+        raise ValueError('GORICAL_LATE_LINE_FOLLOWING_PUBLIC_COVERAGE')
+    left, right = (exact['scores'][arm] for arm in ('current', 'candidate'))
+    if left.get('back_leader') != right.get('back_leader'):
+        raise ValueError('GORICAL_LATE_LINE_FOLLOWING_PUBLIC_PREFIX')
+    directions = {}
+    if paired >= 2:
+        if left['trifecta']['races'] != paired or right['trifecta']['races'] != paired:
+            raise ValueError('GORICAL_LATE_LINE_FOLLOWING_PUBLIC_COVERAGE')
+        fields = {'trifecta_log_loss': 'log_loss', 'trifecta_brier': 'brier',
+                  'trifecta_ece': 'ece_10_equal_width', 'trifecta_top4': 'hit4'}
+        directions = {key: _metric_direction(left['trifecta'][metric], right['trifecta'][metric])
+                      for key, metric in fields.items()}
+    if timed >= 2:
+        directions['official_half_lap_mae'] = _metric_direction(current['absolute_error'], candidate['absolute_error'])
+    public = {key: replay[key] for key in ('scope', 'day', 'archive_commit', 'model_version', 'attempted', 'replayed_inputs')}
+    public.update(schema=LATE_LINE_FOLLOWING_PUBLIC_SCHEMA, late_line_following_comparison={
+        **{key: exact[key] for key in ('state', 'model_version', 'feature_rule', 'independent_future_races')},
+        'coverage': counts, 'timed_rider_starts': timed_starts, 'directions': directions,
+    })
+    if 'line_evidence' in replay:
+        public['line_evidence'] = _late_line_counts(replay['line_evidence'], _LATE_LINE_HISTORY_COUNTS)
+    return public
 
 
 def public_matched_evaluation(evaluation):

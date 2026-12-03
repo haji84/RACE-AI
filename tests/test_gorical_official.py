@@ -91,7 +91,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
              profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
-             **options):
+             late_line_prefix_changed=False, **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
@@ -102,16 +102,22 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         reader = Mock()
         timed_reader = Mock()
         config, observed = SimpleNamespace(trials=1000, max_trials=1000, tolerance=None), []
+        if options.get('compare_late_line_following'):
+            from race_ai.gorical.model import SimulationConfig
+
+            config = SimulationConfig()
         result_opened = False
 
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
-                    profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None):
+                    profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None,
+                    weaken_late_line_following=False):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None
                          or programmed_distance is not None or rider_final_speed_mps is not None
+                         or weaken_late_line_following
                          or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
@@ -132,6 +138,16 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 if rider_final_speed_mps is not None:
                     self.assertEqual(rider_final_speed_mps, {1: .25})
                     prediction['model_version'] = RIDER_PACE_VERSION
+            if options.get('compare_late_line_following'):
+                from race_ai.gorical.model import LATE_LINE_FOLLOWING_VERSION
+
+                prediction.update(seed=seed, input_sha256='b' * 64, training_sha256='a' * 64)
+                prediction['phases'].update({name: {} for name in ('INITIAL', 'BELL', 'FINAL_HOME', 'FOURTH_CORNER')})
+                if weaken_late_line_following:
+                    prediction['model_version'] = LATE_LINE_FOLLOWING_VERSION
+                    prediction['phases']['FOURTH_CORNER']['changed'] = True
+                    if late_line_prefix_changed:
+                        prediction['phases']['FINAL_HOME']['changed'] = True
             if zero_true:
                 prediction['simulation'] = {'trials': 1000}
                 prediction['phases']['GOAL']['leader'] = {'1': .2, '2': .4, '3': .4}
@@ -143,6 +159,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 forecast = dict(mean_seconds=12, p10_seconds=11, p90_seconds=13)
                 if programmed_distance is not None or rider_final_speed_mps is not None:
                     forecast = dict(mean_seconds=14.5, p10_seconds=13, p90_seconds=15)
+                if weaken_late_line_following:
+                    forecast = dict(mean_seconds=13, p10_seconds=12, p90_seconds=14)
                 prediction['half_lap_times'] = {str(car): forecast for car in (1, 2, 3)}
             return prediction
 
@@ -189,7 +207,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             self.assertEqual(source.call_args.kwargs['history_lookback_days'], 14)
         else:
             self.assertNotIn('history_lookback_days', source.call_args.kwargs)
-        if not (verify_half_lap or options.get('compare_programmed_motion') or options.get('compare_rider_pace')):
+        if not (verify_half_lap or options.get('compare_programmed_motion') or options.get('compare_rider_pace')
+                or options.get('compare_late_line_following')):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
@@ -520,6 +539,49 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
                 self.assertEqual(comparison['coverage'][hold], 1)
                 self.assertEqual(comparison['outcome_totals'], dict(current={}, candidate={}))
+
+    def test_late_line_following_scores_same_line_and_official_revision_with_fixed_prefix(self):
+        target = self._line_row(self.row, groups=[[1, 2], [3]])
+        card = official_race(target, self.as_of)
+        card['context']['lap_m'] = 400
+        inputs = official.OfficialInputs(card, self.inputs.history, dict(target=target))
+        report, calls, outcomes, _ = self._run(compare=False, inputs=inputs, compare_late_line_following=True)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(outcomes[0], outcomes[1])
+        comparison = report['late_line_following_comparison']
+        self.assertEqual(comparison['coverage']['through_final_back_invariance_verified'], 1)
+        self.assertEqual(comparison['coverage']['changed_post_back_races'], 1)
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertEqual(comparison['coverage']['timed_races'], 1)
+        self.assertEqual(comparison['timings']['current']['starts'], 2)
+        self.assertEqual(comparison['timings']['candidate']['starts'], 2)
+        self.assertEqual(comparison['scores']['current']['back_leader'], comparison['scores']['candidate']['back_leader'])
+        altered, _, _, _ = self._run(compare=False, inputs=inputs, compare_late_line_following=True,
+                                     late_line_prefix_changed=True)
+        held = altered['late_line_following_comparison']['coverage']
+        self.assertEqual(held['candidate_forecast_held'], 1)
+        self.assertEqual(held['paired_official_results'], 0)
+        corrected, _, _, _ = self._run(compare=False, inputs=inputs, compare_late_line_following=True,
+                                       corrected=True)
+        compared = corrected['late_line_following_comparison']
+        self.assertEqual(compared['coverage']['paired_official_results'], 1)
+        self.assertEqual(compared['coverage']['matched_time_held'], 1)
+        self.assertEqual(compared['timings']['current']['starts'], 0)
+
+    def test_late_line_following_requires_authenticated_line_and_allows_missing_geometry(self):
+        target = self._line_row(self.row, groups=[[1, 2], [3]])
+        card = official_race(target, self.as_of)
+        inputs = official.OfficialInputs(card, self.inputs.history, dict(target=target))
+        for bound, expected in ((True, 1), (False, 0)):
+            source = inputs if bound else official.OfficialInputs(
+                dict(card, lines=[[2, 1], [3]]), self.inputs.history, inputs.comparison_args)
+            report, _, _, _ = self._run(compare=False, inputs=source, compare_late_line_following=True)
+            coverage = report['late_line_following_comparison']['coverage']
+            self.assertEqual(coverage['paired_official_results'], expected)
+            self.assertEqual(coverage['timed_races'], 0)
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE_CANDIDATE'):
+            self._run(inputs=inputs, compare_late_line_following=True)
 
     def test_line_evidence_tracks_directed_official_ids_and_distinct_jst_days(self):
         target = self._line_row(self.row, groups=[[1, 2], [3]])

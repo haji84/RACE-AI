@@ -51,10 +51,12 @@ def _parser():
                           help='Compare prior rider form with independently verified official round labels.')
     official.add_argument('--round-history-days', type=int,
                           help='Use the fixed 7- or 14-day authenticated history for both round research arms.')
-    official.add_argument('--sealed-round-stage-metrics', type=Path, dest='sealed_metrics',
-                          help='Owner-encrypted output required for the official round form comparison.')
+    official.add_argument('--sealed-round-stage-metrics', '--sealed-late-line-metrics', type=Path,
+                          dest='sealed_metrics', help='Required owner-encrypted output for the selected research arm.')
     official.add_argument('--compare-line-formation-sensitivity', action='store_true',
                           help='Measure the replay sensitivity to authenticated published line groups.')
+    official.add_argument('--compare-late-line-following', action='store_true',
+                          help='Compare weaker pursuit commitment after the leader passes the final back.')
     official.add_argument('--compare-historical-back-tactics', action='store_true',
                           help='Measure the replay sensitivity to prior official final-back leader observations.')
     official.add_argument('--compare-programmed-motion', action='store_true',
@@ -331,14 +333,15 @@ def main(argv=None):
         if args.command == 'official-replay':
             from race_ai.gorical.official import run_official_replay
 
-            if args.compare_round_stage_form != (args.sealed_metrics is not None):
-                raise ValueError('GORICAL_ROUND_STAGE_REPLAY_REQUIRES_SEALED_OUTPUT')
+            needs_sealed_output = args.compare_round_stage_form or args.compare_late_line_following
+            if needs_sealed_output != (args.sealed_metrics is not None):
+                raise ValueError('GORICAL_RESEARCH_REPLAY_REQUIRES_SEALED_OUTPUT')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             comparisons = {key: getattr(args, key) for key in (
                 'compare_cutoff_time_band', 'compare_line_role_form', 'compare_meeting_day_form', 'compare_round_stage_form',
                 'compare_profile_finish_form', 'compare_historical_geometry', 'compare_ordered_mc_calibration',
                 'compare_line_formation_sensitivity', 'compare_historical_back_tactics', 'compare_programmed_motion',
-                'compare_rider_pace',
+                'compare_rider_pace', 'compare_late_line_following',
             )}
             selection = None
             if args.retained_pace_study_first is not None:
@@ -363,6 +366,15 @@ def main(argv=None):
 
                 evidence = _seal_metrics_report(args, public_round_stage_comparison(report), report,
                                                 ROUND_STAGE_METRICS_SCOPE)
+                print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
+                return 0
+            if args.compare_late_line_following:
+                from race_ai.gorical.score_privacy import (
+                    LATE_LINE_FOLLOWING_METRICS_SCOPE, public_late_line_following_replay,
+                )
+
+                evidence = _seal_metrics_report(args, public_late_line_following_replay(report), report,
+                                                LATE_LINE_FOLLOWING_METRICS_SCOPE)
                 print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
                 return 0
             if selection is not None:

@@ -14,6 +14,7 @@ from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_s
 from .replay import JST, _scores, _summarize, seed_for
 
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
+LATE_LINE_FOLLOWING_RULE = 'OFFICIAL_T15_HALF_FOLLOW_PREFERENCE_AFTER_LEADER_FINAL_BACK_V1'
 T15 = timedelta(minutes=15)
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
 _ROLE_PRIOR_STARTS = 8
@@ -219,7 +220,7 @@ def _historical_back_ablation(inputs):
     )
 
 
-def _line_formation_ablation(inputs, meta, coverage):
+def _authenticated_line_card(inputs, meta, coverage):
     target = inputs.comparison_args['target']
     membership = _timely_line_membership(target)
     if membership is None:
@@ -238,7 +239,7 @@ def _line_formation_ablation(inputs, meta, coverage):
     if not pairs:
         coverage['all_singleton_line_held'] += 1
         return None
-    return {key: value for key, value in card.items() if key != 'lines'}
+    return card
 
 
 def _line_evidence_counts(inputs, *, learn_role_form=False):
@@ -665,7 +666,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
                         compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False,
-                        round_history_lookback_days=None):
+                        compare_late_line_following=False, round_history_lookback_days=None):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -684,17 +685,24 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_round_stage_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
-            compare_rider_pace)) > 1:
+            compare_rider_pace, compare_late_line_following)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     if compare_programmed_motion:
         from .model import PROGRAMMED_MOTION_VERSION
         from .race_distance import RaceDistanceHold
 
         motion_holds = Counter()
+    if compare_rider_pace or compare_late_line_following:
+        from .model import PHASES
     if compare_rider_pace:
-        from .model import PHASES, RIDER_PACE_VERSION
+        from .model import RIDER_PACE_VERSION
         from .rider_pace import RIDER_PACE_RULE, learn_rider_final_speed
-    compare_timing = compare_programmed_motion or compare_rider_pace
+    if compare_late_line_following:
+        from .model import LATE_LINE_FOLLOWING_VERSION, SimulationConfig
+
+        if config != SimulationConfig():
+            raise ValueError('GORICAL_LATE_LINE_FOLLOWING_STUDY_REQUIRES_STANDARD_TRIALS')
+    compare_timing = compare_programmed_motion or compare_rider_pace or compare_late_line_following
     if compare_timing:
         if (config.trials, config.max_trials, config.tolerance) != (1000, 1000, None):
             raise ValueError('GORICAL_PAIRED_MOTION_STUDY_REQUIRES_1000_TRIALS' if compare_rider_pace else
@@ -719,8 +727,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
     if compare_timing:
         pair_coverage.update(timed_races=0, matched_time_held=0)
-    if compare_line_formation_sensitivity:
+    if compare_line_formation_sensitivity or compare_late_line_following:
         pair_coverage.update(authenticated_line_races=0, authenticated_adjacent_pairs=0)
+    if compare_late_line_following:
+        pair_coverage.update(through_final_back_invariance_verified=0, changed_post_back_races=0)
     if compare_historical_back_tactics:
         pair_coverage.update(historical_official_back_marks_used=0, historical_official_back_rider_starts=0,
                              target_rider_starts_with_historical_official_back=0,
@@ -753,7 +763,15 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         if verify_half_lap_time and not include_times:
             timing_coverage['geometry_missing'] += 1
         options = {'include_half_lap_times': True} if include_times else {}
-        prediction = predict(inputs.card, inputs.history, seed=seed, config=config, **options)
+        try:
+            prediction = predict(inputs.card, inputs.history, seed=seed, config=config, **options)
+        except ValueError as error:
+            if (not compare_late_line_following or not include_times
+                    or str(error) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE'):
+                raise
+            include_times = False
+            pair_coverage['baseline_half_lap_held'] += 1
+            prediction = predict(inputs.card, inputs.history, seed=seed, config=config)
         if include_times:
             timing_coverage['simulated_races'] += 1
             timing_coverage['simulated_rider_starts'] += len(prediction['half_lap_times'])
@@ -833,15 +851,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['prior_geometry_support_held'] += 1
                 continue
             geometry_support[race_id] = support['target_rider_starts_with_prior_geometry']
-        elif compare_line_formation_sensitivity:
+        elif compare_line_formation_sensitivity or compare_late_line_following:
             try:
-                card = _line_formation_ablation(inputs, meta, pair_coverage)
+                card = _authenticated_line_card(inputs, meta, pair_coverage)
             except (KeyError, TypeError, ValueError):
                 pair_coverage['line_card_binding_held'] += 1
                 continue
             if card is None:
                 continue
             history = inputs.history
+            if compare_line_formation_sensitivity:
+                card = {key: value for key, value in card.items() if key != 'lines'}
+            else:
+                candidate_options.update(weaken_late_line_following=True, include_half_lap_times=include_times)
         elif compare_historical_back_tactics:
             card = inputs.card
             try:
@@ -897,14 +919,22 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                     expected_version = PROGRAMMED_MOTION_VERSION
                 if compare_rider_pace:
                     expected_version = RIDER_PACE_VERSION
+                if compare_late_line_following:
+                    expected_version = LATE_LINE_FOLLOWING_VERSION
                 if candidate['model_version'] != expected_version:
                     raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
-                if compare_timing and candidate['half_lap_times'].keys() != prediction['half_lap_times'].keys():
+                if (compare_timing and include_times
+                        and candidate['half_lap_times'].keys() != prediction['half_lap_times'].keys()):
                     raise ValueError('GORICAL_PAIRED_MOTION_TIMING_ROSTER_CHANGED')
-                if compare_rider_pace:
-                    if (any(candidate[key] != prediction[key] for key in ('seed', 'training_sha256'))
+                if compare_rider_pace or compare_late_line_following:
+                    identity = ('seed', 'training_sha256', 'input_sha256') if compare_late_line_following else (
+                        'seed', 'training_sha256')
+                    if (any(candidate[key] != prediction[key] for key in identity)
                             or any(candidate['phases'][phase] != prediction['phases'][phase] for phase in PHASES[:4])):
-                        raise ValueError('GORICAL_RIDER_PACE_PREFIX_CHANGED')
+                        raise ValueError('GORICAL_PAIRED_MOTION_PREFIX_CHANGED')
+                    if compare_late_line_following:
+                        pair_coverage['changed_post_back_races'] += any(
+                            candidate['phases'][phase] != prediction['phases'][phase] for phase in PHASES[4:])
                     pair_coverage['through_final_back_invariance_verified'] += 1
             if compare_profile_finish_form:
                 used = candidate['coverage']['profile_finish_exposures']
@@ -973,8 +1003,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             if compare_historical_geometry:
                 pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
             if compare_timing:
-                candidate_times = candidates[race_id]['half_lap_times']
-                if pairs:
+                candidate_times = candidates[race_id].get('half_lap_times')
+                if pairs and candidate_times is not None:
                     candidate_pairs = _match_half_lap_times(candidate_times, row, timed)
                     if candidate_pairs and len(candidate_pairs) == len(pairs):
                         paired_timing['current'].extend(pairs)
@@ -1070,6 +1100,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             report['rider_pace_comparison'] = dict(
                 timing_comparison, model_version=RIDER_PACE_VERSION, feature_rule=RIDER_PACE_RULE,
                 prior_coverage_unit='PER_TARGET_RACE_EXPOSURES',
+            )
+        if compare_late_line_following:
+            report['late_line_following_comparison'] = dict(
+                timing_comparison, model_version=LATE_LINE_FOLLOWING_VERSION,
+                feature_rule=LATE_LINE_FOLLOWING_RULE,
             )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
