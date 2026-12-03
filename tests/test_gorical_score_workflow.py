@@ -31,6 +31,7 @@ HEAD = 'b' * 40
 RUN = 123456
 ATTEMPT = 2
 RESULT_STEP = 'Observe admitted results and publish each encrypted update'
+MATCHED_REVIEW_CRON = '19 15 * * *'
 
 
 def notice(**changes):
@@ -67,18 +68,23 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         def allowed(*, event='workflow_run', ref='refs/heads/main', protected=True,
                     source_repo=REPO_ID, head_repo=REPO_ID, repo=REPO_ID, branch='main',
                     status='completed', path=OFFICIAL_PATH, upstream='workflow_dispatch',
-                    actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot'):
+                    actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot',
+                    cron=MATCHED_REVIEW_CRON):
             run = SimpleNamespace(path=path, event=upstream, head_branch=branch, status=status,
                                   repository=SimpleNamespace(id=source_repo),
                                   head_repository=SimpleNamespace(id=head_repo),
                                   actor=SimpleNamespace(id=run_actor_id, login=run_actor, type=run_actor_type))
             github = SimpleNamespace(repository=REPO, repository_id=str(repo), ref=ref,
                                      ref_protected=protected, event_name=event, actor_id=str(actor_id),
-                                     actor=actor, event=SimpleNamespace(workflow_run=run))
+                                     actor=actor, event=SimpleNamespace(workflow_run=run, schedule=cron))
             return bool(eval(guard, {'__builtins__': {}}, {'github': github}))
 
         self.assertTrue(allowed())
         self.assertTrue(allowed(event='workflow_dispatch'))
+        self.assertTrue(allowed(event='schedule'))
+        self.assertFalse(allowed(event='schedule', cron='0 0 * * *'))
+        self.assertFalse(allowed(event='schedule', protected=False))
+        self.assertFalse(allowed(event='schedule', repo=0))
         self.assertTrue(allowed(event='repository_dispatch'))
         self.assertFalse(allowed(event='repository_dispatch', actor_id=999))
         self.assertFalse(allowed(event='repository_dispatch', actor='not-the-bot'))
@@ -107,6 +113,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
+        self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
+        self.assertIn("github.event_name == 'schedule' && 'gorical-matched-period-review'", score)
         writer = score.split('- name: Retain official pace research evidence', 1)[1]
         writer, scoring = writer.split('- name: Score exact GORICAL originals', 1)
         self.assertNotIn('secrets.', writer)
@@ -128,6 +136,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 ('workflow_dispatch', '2026-12-01', '2026-12-02', (False, True)),
                 ('workflow_dispatch', '', '', (True, False)),
                 ('repository_dispatch', '2026-12-01', '2026-12-02', (True, False)),
+                ('schedule', '', '', (True, False)),
                 ('workflow_run', '', '', (True, False))):
             values = dict(github=SimpleNamespace(event_name=event),
                           inputs=SimpleNamespace(comparison_from=first, comparison_to=last),
@@ -592,6 +601,49 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         self.assertEqual(output, '')
         plan.assert_not_called()
         matched.assert_not_called()
+
+    def _run_scheduled_review(self, *, cron=MATCHED_REVIEW_CRON, overrides=None):
+        from scripts import keirin_gorical_score as score
+
+        env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='schedule', GITHUB_SHA=self.code,
+                   GITHUB_WORKSPACE=str(self.repo), RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        env.update(overrides or {})
+        with (TemporaryDirectory() as temp, patch.dict(os.environ, env, clear=True),
+              patch.object(score, 'datetime') as date,
+              patch.object(score, '_cmd', return_value=(0, self.code)),
+              patch.object(score.official, 'fetch_partial_head', return_value=self.index) as fetch,
+              patch.object(score, '_review_matched_period', return_value={'state': 'fixture-saved'}) as review,
+              patch.object(score, 'verify_day_records') as daily,
+              patch.object(score, '_verify_future_review_trigger') as nightly,
+              redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as error):
+            event = Path(temp) / 'event.json'
+            event.write_text(json.dumps({'schedule': cron}))
+            os.environ['GITHUB_EVENT_PATH'] = str(event)
+            date.now.return_value = self.closed
+            exit_code = score.main()
+            daily.assert_not_called()
+            nightly.assert_not_called()
+        return exit_code, out.getvalue(), error.getvalue(), fetch, review
+
+    def test_scheduled_closed_comparison_runs_independently_of_daily_scoring_and_pace(self):
+        exit_code, out, error, fetch, review = self._run_scheduled_review()
+        self.assertEqual(exit_code, 0, error)
+        fetch.assert_called_once_with(self.repo, with_ancestry=True)
+        review.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
+        self.assertEqual(json.loads(out), {'matched_comparison_review': {'state': 'fixture-saved'}})
+
+    def test_scheduled_closed_comparison_rejects_other_crons_and_scopes(self):
+        for changes in (
+                {'cron': '0 15 * * *'},
+                {'overrides': {'GORICAL_SCORE_DAY': '2026-12-09'}},
+                {'overrides': {'GORICAL_PACE_CLOSED_CHECK': 'true'}},
+                {'overrides': {'GITHUB_REF_PROTECTED': 'false'}},
+                {'overrides': {'GITHUB_JOB': 'comparison-period'}}):
+            with self.subTest(changes=changes):
+                exit_code, _, _, fetch, review = self._run_scheduled_review(**changes)
+                self.assertEqual(exit_code, 2)
+                fetch.assert_not_called()
+                review.assert_not_called()
 
     def test_only_successful_optional_nightly_plan_emits_compact_job_output(self):
         fixture = dict(day='2026-12-09', study_first_day='2026-11-29', archive_commit=self.index, count=4,

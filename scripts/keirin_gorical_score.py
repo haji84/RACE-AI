@@ -36,6 +36,7 @@ from research.chatgpt_dt_r1.policy import checked_day, digest
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
 EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
+MATCHED_REVIEW_CRON = '19 15 * * *'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
@@ -57,8 +58,8 @@ def _verify_event(at):
     event = os.getenv('GITHUB_EVENT_NAME')
     if event in ('workflow_dispatch', 'workflow_run'):
         return
-    if (event != 'repository_dispatch' or os.getenv('GITHUB_ACTOR') != ACTIONS_BOT
-            or os.getenv('GITHUB_ACTOR_ID') != str(ACTIONS_BOT_ID)):
+    if event != 'schedule' and (event != 'repository_dispatch' or os.getenv('GITHUB_ACTOR') != ACTIONS_BOT
+                                or os.getenv('GITHUB_ACTOR_ID') != str(ACTIONS_BOT_ID)):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_EVENT')
     # GitHub supplies this file and the runtime ref/actor separately. The
     # announcement wakes the read-only input verification for recent days.
@@ -70,6 +71,10 @@ def _verify_event(at):
     notice = json.loads(raw)
     if not isinstance(notice, dict):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_NOTICE')
+    if event == 'schedule':
+        if notice.get('schedule') != MATCHED_REVIEW_CRON:
+            raise ValueError('GORICAL_MATCHED_REVIEW_UNTRUSTED_SCHEDULE')
+        return None
     repository, sender = notice['repository'], notice['sender']
     if (notice['action'] not in (OFFICIAL_NOTICE, EARLY_RESULT_NOTICE)
             or repository['id'] != int(GENUINE_RUNTIME['GITHUB_REPOSITORY_ID'])
@@ -422,6 +427,9 @@ def main():
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         review_future = os.getenv('GORICAL_PACE_CLOSED_CHECK') == 'true'
+        review_matched = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
+        if review_matched and (job != 'official-score' or os.environ.get('GORICAL_SCORE_DAY') or review_future):
+            raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
         if review_future:
             if job != 'official-score' or result_notice is not None or os.environ.get('GORICAL_SCORE_DAY'):
                 raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_FUTURE_PACE')
@@ -432,6 +440,10 @@ def main():
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if review_matched:
+            matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
+            print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
+            return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
             try:
