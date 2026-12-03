@@ -1,6 +1,7 @@
 """Replay one approved video observation with its independently verified official records."""
 from datetime import timedelta
 from hashlib import sha256
+from math import isfinite
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
@@ -91,7 +92,8 @@ def audit_approved_takeo_video(repo, index_commit, private_pem):
                   video_cipher_sha256=VIDEO_CIPHER_SHA, geometry_reference=dict(_REPLAY_GEOMETRY),
                   retrospective_geometry=True, geometry_authenticated_at_t15=False,
                   archived_video_observations=1, video_finish_matches_official=0, replayed_inputs=0,
-                  official_half_lap_starts=0, video_race_clock_pairs=0, genuine_pre_cutoff_gorical_forecasts=0,
+                  official_half_lap_starts=0, simulated_final_lap_starts=0, video_race_clock_pairs=0,
+                  genuine_pre_cutoff_gorical_forecasts=0,
                   independent_future_races=0)
     metrics = {'goal_video_interval_ms': goal['interval_ms']}
     inputs = prediction = None
@@ -107,7 +109,8 @@ def audit_approved_takeo_video(repo, index_commit, private_pem):
         card = dict(inputs.card, context=dict(inputs.card['context'], **geometry))
         try:
             prediction = predict(card, inputs.history, seed=seed_for(RACE),
-                                 config=SimulationConfig(), include_half_lap_times=True)
+                                 config=SimulationConfig(), include_half_lap_times=True,
+                                 include_final_lap_times=True)
         except (KeyError, TypeError, ValueError, ArithmeticError):
             pass
     report['official_inputs_authenticated'] = int(inputs is not None)
@@ -132,4 +135,14 @@ def audit_approved_takeo_video(repo, index_commit, private_pem):
     metrics.update(goal_probability=prediction['phases']['GOAL']['leader'][goal['bib']],
                    official_outcomes=_scores(prediction, truth['finish'], truth['back_leader']),
                    official_half_lap=_half_lap_report({}, pairs))
+
+    final_laps = prediction['final_lap_times']
+    half_laps = prediction['half_lap_times']
+    expected_cars = {str(car) for car in roster}
+    if (final_laps.keys() != expected_cars or half_laps.keys() != expected_cars
+            or any(not isfinite(final_laps[car][summary]) or not final_laps[car][summary] > half_laps[car][summary]
+                   for car in expected_cars for summary in ('mean_seconds', 'p10_seconds', 'p90_seconds'))):
+        return dict(report, state='HELD_FINAL_LAP_TIMING_INCONSISTENT'), metrics
+    report['simulated_final_lap_starts'] = len(final_laps)
+    metrics['simulated_final_lap_times'] = final_laps
     return dict(report, state='SCORED_RETROSPECTIVE'), metrics
