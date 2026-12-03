@@ -457,17 +457,24 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
 
     def _check(self, at, *, existing=None, last_results=True, retry=False, save=None):
         from scripts import keirin_gorical_score as score
-        evaluation = dict(evaluation_sha256='d' * 64, report={'days': [
-            dict(day_jst='2026-12-09', origin_holds={},
-                 settlement_holds={'official_result_archive_or_admission_held': 1} if retry else {}),
-        ]})
+        from tests.test_gorical_matched_period_archive import evaluation as matched_fixture
+
+        evaluation = matched_fixture(self.index, at=at.isoformat())
+        if retry:
+            evaluation['report']['days'][-1]['settlement_holds']['official_result_archive_or_admission_held'] = 1
         with (patch.object(score, 'period_review_scope', return_value=self.scope) as scope,
               patch.object(score, 'read_matched_period_review', return_value=existing) as read,
               patch.object(score.official, 'RecordStore') as store,
               patch.object(score, '_evaluate_period', return_value=evaluation) as evaluate,
+              patch.object(score.score_privacy, 'seal_score_metrics', return_value=b'fixture-cipher') as seal,
               patch.object(score, 'append_matched_period_review', return_value=save or {'written': True}) as append):
             store.return_value.index = {'results': {'fixture': [{'source': 'synthetic'}]} if last_results else {}}
             result = score._review_matched_period(self.repo, self.index, self.code, b'fixture', at)
+            if 'saved' in result:
+                self.assertEqual(seal.call_args.kwargs['metrics'], evaluation)
+                self.assertEqual(seal.call_args.kwargs['report_ref'], result['evaluation_sha256'])
+            else:
+                seal.assert_not_called()
             return result, (scope, read, store, evaluate, append), evaluation
 
     def test_jst_boundary_precedes_storage_and_retains_only_registered_range(self):
@@ -484,8 +491,13 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         evaluate.assert_called_once_with(self.repo, self.index, self.code, b'fixture',
                                         tuple(f'2026-12-{day:02}' for day in range(3, 10)), self.closed,
                                         strict_result_clock=True)
-        append.assert_called_once_with(self.repo, self.index, study, self.scope, evaluation)
-        self.assertEqual(result['evaluation_sha256'], evaluation['evaluation_sha256'])
+        from race_ai.gorical.score_privacy import public_matched_evaluation
+
+        public = public_matched_evaluation(evaluation)
+        append.assert_called_once_with(self.repo, self.index, study, self.scope, public,
+                                       encrypted_metrics=b'fixture-cipher')
+        self.assertEqual(result['evaluation_sha256'], public['evaluation_sha256'])
+        self.assertNotIn('log_loss', str(result['report']))
         self.assertEqual(result['saved'], {'written': True})
 
     def test_identical_scope_and_missing_final_day_return_before_scoring(self):
@@ -506,6 +518,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         self.assertEqual(result['readback_held_days'], ['2026-12-09'])
         evaluate.assert_called_once()
         append.assert_not_called()
+        self.assertNotIn('log_loss', str(result['report']))
 
     def test_not_yet_eligible_result_revision_cannot_seal_a_stale_scope(self):
         from scripts import keirin_gorical_score as score

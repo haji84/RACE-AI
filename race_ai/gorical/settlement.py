@@ -286,7 +286,7 @@ def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha,
 def score_verified(day, verified_records, official_lookup, *, private_pem, at, official_baseline_lookup=None,
                    matched_days=None, pace_registration_lookup=None, official_timing_lookup=None,
                    official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
-                   error_hypotheses=None, preservation_evidence=None):
+                   error_hypotheses=None, preservation_evidence=None, publication_binding=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -320,6 +320,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             raise ValueError('GORICAL_ERROR_HYPOTHESES_REQUIRE_DAILY_SCORE')
         if preservation_evidence is not None:
             raise ValueError('GORICAL_PRESERVATION_REQUIRES_DAILY_SCORE')
+        if publication_binding is not None:
+            raise ValueError('GORICAL_PUBLICATION_BINDING_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
     for item in verified_records:
         counts['records_read'] += 1
@@ -539,6 +541,11 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             outcome_totals={arm: {market: _outcome_totals(rows) for market, rows in outcomes.items()}
                             for arm, outcomes in ordered_arms.items()},
         )
+    if publication_binding is not None:
+        # Only the verified slot/cipher/origin and official revision decision.
+        # The optional comparator proof and score arithmetic are private.
+        publication_binding['input_binding_sha256'] = digest(dict(
+            day_jst=day, verified_inputs=[entry[:6] for entry in fingerprint]))
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     if error_hypotheses is not None:
         error_hypotheses.update(summarize_error_hypotheses(
@@ -583,7 +590,7 @@ def _official_lookups(store, private_pem, at):
 
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
                    pace_only=False, ordered_mc_only=False, error_hypotheses=None, strict_result_clock=False,
-                   preservation_coverage=None):
+                   preservation_coverage=None, publication_binding=None):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
 
@@ -619,6 +626,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                               if matched_days is None and not (pace_only or ordered_mc_only) else None),
                           matched_days=matched_days, pace_only=pace_only, ordered_mc_only=ordered_mc_only,
                           error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
+                          publication_binding=publication_binding,
                           **(pace if matched_days is None and not ordered_mc_only else {}))
     if preservation_coverage is not None:
         from .preservation import summarize_preservation

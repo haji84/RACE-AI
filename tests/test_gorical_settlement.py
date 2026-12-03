@@ -64,7 +64,7 @@ class GoricalSettlementTests(unittest.TestCase):
         }
 
     def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None,
-              error_hypotheses=None, preservation_evidence=None):
+              error_hypotheses=None, preservation_evidence=None, publication_binding=None):
         if records is None:
             records = [(self.row, self.raw, self.proof)]
         if result is None:
@@ -76,7 +76,8 @@ class GoricalSettlementTests(unittest.TestCase):
         return settlement.score_verified(fixture.DAY, records, lambda race_id: (original, result, revisions),
                                          private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10),
                                          official_baseline_lookup=baseline_lookup,
-                                         error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence)
+                                         error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
+                                         publication_binding=publication_binding)
 
     def matching_baseline(self):
         captured = (fixture.START - timedelta(minutes=2)).isoformat()
@@ -132,6 +133,20 @@ class GoricalSettlementTests(unittest.TestCase):
         for private in ('race_id', fixture.RACE, '1-2-3', 'riders', 'predictions'):
             self.assertNotIn(private, str(report))
         self.assertEqual(report['settlement_sha256'], self.score()['settlement_sha256'])
+
+    def test_daily_publication_binding_tracks_exact_revision_without_using_numeric_scores(self):
+        first, later, changed_calculation = {}, {}, {}
+        current = self.score(publication_binding=first)
+        corrected = self.score(
+            result=dict(self.result, result_revision_evidence_sha256='a' * 64),
+            revisions=['a' * 64], publication_binding=later)
+        self.assertEqual(current['counts'], corrected['counts'])
+        self.assertNotEqual(first, later)
+        with patch.object(settlement, '_summarize', return_value={'fixture_numeric_metric': 1.25}):
+            recalculated = self.score(publication_binding=changed_calculation)
+        self.assertNotEqual(current['evaluation_sha256'], recalculated['evaluation_sha256'])
+        self.assertEqual(first, changed_calculation)
+        self.assertEqual(current, self.score())
 
     def test_error_hypotheses_are_bound_to_the_same_score_and_exclude_duplication_and_holds(self):
         record = (self.row, self.raw, self.proof)

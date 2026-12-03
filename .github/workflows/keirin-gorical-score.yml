@@ -323,11 +323,19 @@ jobs:
           GORICAL_SCORE_DAY: ${{ inputs.day }}
           GORICAL_COMPARISON_FROM: ${{ inputs.comparison_from }}
           GORICAL_COMPARISON_TO: ${{ inputs.comparison_to }}
+          GORICAL_COMPARISON_METRICS: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          umask 077
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-comparison-metrics-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   weather-result-score:
     needs: official-score
