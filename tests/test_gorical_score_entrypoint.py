@@ -201,10 +201,13 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
 
             def score_day(*args, **kwargs):
+                if 'publication_binding' in kwargs:
+                    kwargs['publication_binding']['input_binding_sha256'] = 'b' * 64
                 if score_diagnostics is not None and 'error_hypotheses' in kwargs:
                     kwargs['error_hypotheses'].update(score_diagnostics)
-                return dict(counts=counts, comparison=dict(eligible_matches=0), coverage=score_coverage or {},
-                            evaluation_sha256='c' * 64)
+                comparison = dict(eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED')
+                return dict(counts=counts, comparison=comparison, coverage=score_coverage or {},
+                            evaluation_sha256='c' * 64, scores={'winner': {'log_loss': 0.7654321}})
 
             with (
                 patch.dict(os.environ, env, clear=True),
@@ -215,13 +218,14 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 patch.object(score, 'verify_day_records', return_value=iter(())),
                 patch.object(score, 'run_settlement', side_effect=score_day) as settle,
                 patch.object(score, 'append_score_revision', side_effect=lambda *a, **k: dict(saved or {})) as append,
+                patch('race_ai.gorical.score_privacy.seal_score_metrics', return_value=b'fixture') as seal,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
             ):
                 result = score.main()
                 intact = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM') == 'fixture-private'
             return SimpleNamespace(result=result, checkout=checkout, fetch=fetch, settle=settle, intact=intact,
-                                   append=append, archive=archive, read_cipher=store.read_cipher,
+                                   append=append, seal=seal, archive=archive, read_cipher=store.read_cipher,
                                    output=out.getvalue(), error=err.getvalue(),
                                    outputs=job_output.read_text() if job_output.exists() else '')
 
@@ -259,16 +263,24 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
 
-    def test_error_hypotheses_are_reported_without_changing_the_archived_score(self):
+    def test_full_daily_metrics_and_error_hypotheses_are_only_given_to_owner_seal(self):
         diagnostics = dict(schema='GORICAL_OFFICIAL_ERROR_HYPOTHESES_V1', scoring_evaluation_sha256='c' * 64)
         run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
                                   score_counts=dict(verified_originals=1, result_revisions_in_index=1),
                                   score_diagnostics=diagnostics)
         self.assertEqual(run.result, 0, run.error)
         evidence = json.loads(run.output)
-        self.assertEqual(evidence['error_hypotheses'], diagnostics)
+        self.assertNotIn('error_hypotheses', evidence)
         self.assertEqual(run.append.call_args.args[2], evidence['report'])
-        self.assertNotIn('error_hypotheses', evidence['report'])
+        self.assertEqual(run.append.call_args.kwargs['encrypted_metrics'], b'fixture')
+        self.assertEqual(evidence['report']['schema'], 'GORICAL_OFFICIAL_SHADOW_SCORE_PUBLIC_V2')
+        self.assertNotIn('0.7654321', run.output)
+        self.assertNotIn('c' * 64, run.output)
+        sealed = run.seal.call_args.kwargs
+        self.assertEqual(sealed['scope'], 'GORICAL_DAILY_SCORE_METRICS')
+        self.assertEqual(sealed['report_ref'], evidence['report']['evaluation_sha256'])
+        self.assertEqual(sealed['metrics']['error_hypotheses'], diagnostics)
+        self.assertEqual(sealed['metrics']['report']['scores']['winner']['log_loss'], 0.7654321)
 
     def test_early_result_verifies_exact_pinned_archive_then_scores_latest_trusted_day(self):
         payload = early_notice(day='2026-12-02')
@@ -401,8 +413,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         label, _, wire = automatic.outputs.strip().partition('=')
         self.assertEqual(automatic.result, 0)
         self.assertEqual(label, 'pages_refresh')
-        self.assertEqual(json.loads(wire), [dict(day=day, evaluation_sha256='c' * 64, score_commit='d' * 40)
-                                           for day in ('2026-12-01', '2026-12-02')])
+        public_reports = [json.loads(line)['report'] for line in automatic.output.splitlines()]
+        self.assertEqual(json.loads(wire), [dict(day=report['day_jst'], evaluation_sha256=report['evaluation_sha256'],
+                                                score_commit='d' * 40) for report in public_reports])
         self.assertEqual(automatic.append.call_args.kwargs['refresh'],
                          dict(run_id='123456', observed_at=NOW.isoformat()))
         self.assertNotIn('preview', automatic.output)
@@ -431,17 +444,24 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertNotIn('refresh', held.append.call_args.kwargs)
 
     def test_manual_period_reads_one_archive_without_appending_daily_scores(self):
-        run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch',
-            GITHUB_JOB='comparison-period', GORICAL_COMPARISON_FROM='2026-12-01', GORICAL_COMPARISON_TO='2026-12-02')
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / 'comparison.metrics.sealed.json'
+            run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                GORICAL_COMPARISON_FROM='2026-12-01', GORICAL_COMPARISON_TO='2026-12-02',
+                GORICAL_COMPARISON_METRICS=str(target))
+            self.assertEqual(target.read_bytes(), b'fixture')
         self.assertEqual(run.result, 0, run.error)
         self.assertEqual([call.args[1:3] for call in run.settle.call_args_list],
                          [('2026-12-01', 'a' * 40), ('2026-12-02', 'a' * 40)])
         self.assertEqual([call.kwargs['now']() for call in run.settle.call_args_list], [NOW, NOW])
         run.append.assert_not_called()
         report = json.loads(run.output)['report']
-        self.assertEqual(report['schema'], 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
+        self.assertEqual(report['schema'], 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2')
         self.assertEqual(report['eligible_matches'], 0)
         self.assertEqual([row['day_jst'] for row in report['days']], ['2026-12-01', '2026-12-02'])
+        self.assertNotIn('input_evaluation_sha256', report['days'][0])
+        self.assertEqual(run.seal.call_args.kwargs['report_ref'], json.loads(run.output)['evaluation_sha256'])
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['report']['schema'], 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
 
     def test_incomplete_future_or_nonmanual_period_holds_before_checkout_or_key(self):
         first, last = '2026-12-01', '2026-12-02'

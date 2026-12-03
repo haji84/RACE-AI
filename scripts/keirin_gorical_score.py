@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from race_ai.keirin_official_form_history import _aware
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
+from race_ai.gorical import score_privacy
 from race_ai.gorical.evolution import ordered_mc_calibration_study
 from race_ai.gorical.pace_archive import append_future_review, next_closed_future_review, plan_retained_pace_replay
 from race_ai.gorical.pace_prospective import combine_future_pace, summarize_pace_day
@@ -19,6 +20,7 @@ from race_ai.gorical.prospective_rollup import matched_comparison_study
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import OfficialResultClockPending, run_settlement
 from race_ai.gorical.shadow_archive import (
+    _check_matched_evaluation,
     _preview_eligible,
     append_matched_period_review,
     append_ordered_mc_review,
@@ -252,10 +254,15 @@ def _review_matched_period(repo, index, code, private, at):
     report = evaluation['report']
     retry = [row['day_jst'] for row in report['days']
              if row['origin_holds'] or _RETRY_MATCHED_RESULT_HOLDS.intersection(row['settlement_holds'])]
-    evidence = dict(report=report, evaluation_sha256=evaluation['evaluation_sha256'], **source)
+    public = score_privacy.public_matched_evaluation(evaluation)
+    _check_matched_evaluation(public, study)
+    evidence = dict(report=public['report'], evaluation_sha256=public['evaluation_sha256'], **source)
     if retry:
         return dict(state='HELD_MATCHED_COMPARISON_READBACK', readback_held_days=retry, **evidence)
-    saved = append_matched_period_review(repo, index, study, scope, evaluation)
+    sealed = score_privacy.seal_score_metrics(repo, last.isoformat(), report_ref=public['evaluation_sha256'],
+                                               scope=score_privacy.PERIOD_METRICS_SCOPE,
+                                               observed_at=public['observed_at'], metrics=evaluation)
+    saved = append_matched_period_review(repo, index, study, scope, public, encrypted_metrics=sealed)
     return dict(state='MATCHED_COMPARISON_PERIOD_EVALUATED', saved=saved, **evidence)
 
 
@@ -450,8 +457,16 @@ def main():
             _verify_result_notice(repo, result_notice, at)
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
-            result = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
-            print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+            evaluation = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
+            public = score_privacy.public_matched_evaluation(evaluation)
+            _check_matched_evaluation(public, dict(first_day=days[0], last_day=days[-1]), closed=False)
+            if target := os.getenv('GORICAL_COMPARISON_METRICS'):
+                sealed = score_privacy.seal_score_metrics(repo, days[-1], report_ref=public['evaluation_sha256'],
+                                                          scope=score_privacy.PERIOD_METRICS_SCOPE,
+                                                          observed_at=public['observed_at'], metrics=evaluation)
+                with Path(target).open('xb') as stream:
+                    stream.write(sealed)
+            print(json.dumps(public, sort_keys=True, allow_nan=False), flush=True)
             return 0
         preview_days = _recent_days(at)
         if result_notice is None:
@@ -462,25 +477,45 @@ def main():
                     days += late
             except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
                 print(json.dumps(dict(state='HELD_LATE_OBSERVER_DAYS', error_type=type(error).__name__)), flush=True)
+        from race_ai.gorical.preservation import _COUNTS as preservation_counts
+        from race_ai.gorical.score_privacy import DAY_METRICS_SCOPE, seal_score_metrics
+        from race_ai.gorical.shadow_archive import public_score_report
+
         previews = []
         for day in days:
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
-            error_hypotheses, preservation_coverage = {}, {}
+            error_hypotheses, preservation_coverage, publication_binding = {}, {}, {}
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
-                                    error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage)
+                                    error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
+                                    publication_binding=publication_binding)
+            public_report = public_score_report(day, report, publication_binding)
+            revision = public_report['evaluation_sha256']
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
                        if day in preview_days and os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch'
-                       and _preview_eligible(report) else {})
-            saved = (append_score_revision(repo, day, report, official_index_commit=index, code_commit=code_sha,
-                                           **refresh)
-                     if _has_official_revision(report['counts']) else dict(written=False, revision=None))
+                       and _preview_eligible(public_report) else {})
+            saved = dict(written=False, revision=None)
+            if _has_official_revision(public_report['counts']):
+                encrypted = seal_score_metrics(
+                    repo, day, report_ref=revision, scope=DAY_METRICS_SCOPE, observed_at=scored_at.isoformat(),
+                    metrics=dict(report=report, error_hypotheses=error_hypotheses, origin_holds=dict(holds),
+                                 preservation_coverage=preservation_coverage, official_index_commit=index,
+                                 scoring_code_commit=code_sha))
+                saved = append_score_revision(repo, day, public_report, official_index_commit=index,
+                                              code_commit=code_sha, encrypted_metrics=encrypted, **refresh)
             if refresh and saved.pop('preview', False):
-                previews.append(dict(day=day, evaluation_sha256=report['evaluation_sha256'],
-                                     score_commit=saved['revision']))
-            print(json.dumps(dict(report=report, error_hypotheses=error_hypotheses, origin_holds=dict(holds),
-                                  preservation_coverage=preservation_coverage,
+                previews.append(dict(day=day, evaluation_sha256=revision, score_commit=saved['revision']))
+            public_preservation = {key: preservation_coverage[key] for key in (
+                'schema', 'day_jst', 'official_index_commit', 'observed_at', 'state', 'scope', 'registry_complete')
+                if key in preservation_coverage}
+            if public_preservation:
+                public_preservation.update(
+                    scoring_evaluation_sha256=revision,
+                    counts={key: count for key, count in preservation_coverage.get('counts', {}).items()
+                            if key in preservation_counts and type(count) is int and count >= 0})
+            print(json.dumps(dict(report=public_report, origin_holds=dict(holds),
+                                  preservation_coverage=public_preservation,
                                   saved=saved, code_sha=code_sha, official_index_commit=index),
                              sort_keys=True, allow_nan=False), flush=True)
         if previews:

@@ -1,12 +1,20 @@
 from copy import deepcopy
 from datetime import date, timedelta
+from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
+from race_ai import keirin_official_run_history as codec
 from race_ai.gorical import shadow_archive as shadow
+from race_ai.gorical import score_privacy
 from race_ai.gorical.prospective_rollup import summarize_matched_days
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
@@ -51,6 +59,63 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
         git(self.writer, 'push', 'origin', f'HEAD:refs/heads/{archive.BRANCH}')
         git(parent, 'clone', str(backing), str(self.reader))
         self.pin = official.fetch_partial_head(self.writer, with_ancestry=True, synthetic_local=True)
+
+    def test_public_projection_binds_counts_but_not_private_or_successive_metrics(self):
+        exact = evaluation(self.pin)
+        changed = deepcopy(exact)
+        changed['report']['days'][0]['input_evaluation_sha256'] = 'e' * 64
+        changed['report']['model_comparisons'][0]['scores']['trifecta']['gorical']['log_loss'] = 0.315879
+        changed['evaluation_sha256'] = 'f' * 64
+        published = score_privacy.public_matched_evaluation(exact)
+        self.assertEqual(published, score_privacy.public_matched_evaluation(changed))
+        report = published['report']
+        self.assertEqual(report['model_comparisons'][0]['markets']['trifecta'],
+                         {'paired_races': 2, 'paired_days': 2})
+        self.assertEqual(report['days'][0]['eligible_matches'], 1)
+        self.assertNotIn('input_evaluation_sha256', report['days'][0])
+        self.assertNotIn('log_loss', str(report))
+        self.assertNotEqual(published['evaluation_sha256'], exact['evaluation_sha256'])
+
+    def test_owner_encrypted_metrics_pair_keeps_first_ciphertext_and_verifies_its_binding(self):
+        from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+        private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        public_key = private.public_key()
+        public_path = self.writer / OWNER_PUBLIC_KEY
+        public_path.parent.mkdir(parents=True)
+        public_path.write_bytes(public_key.public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+        spki = sha256(public_key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+        exact = evaluation(self.pin)
+        public = score_privacy.public_matched_evaluation(exact)
+        scope = shadow.period_review_scope(self.writer, self.pin, STUDY)
+        with patch.object(codec.storage, 'PINNED_OWNER_SPKI_SHA256', spki):
+            def seal(value=public['evaluation_sha256']):
+                return score_privacy.seal_score_metrics(self.writer, STUDY['last_day'], report_ref=value,
+                    scope=score_privacy.PERIOD_METRICS_SCOPE, observed_at=public['observed_at'], metrics=exact)
+
+            first, second = seal(), seal()
+            self.assertNotEqual(first, second)
+            with self.assertRaisesRegex(ValueError, 'METRICS_BINDING'):
+                shadow.append_matched_period_review(self.writer, self.pin, STUDY, scope, public,
+                    encrypted_metrics=seal('f' * 64), synthetic_local=True)
+            saved = shadow.append_matched_period_review(self.writer, self.pin, STUDY, scope, public,
+                encrypted_metrics=first, synthetic_local=True)
+            repeated = shadow.append_matched_period_review(self.reader, self.pin, STUDY, scope, public,
+                encrypted_metrics=second, synthetic_local=True)
+            self.assertTrue(saved['written'])
+            self.assertEqual(repeated, dict(saved, written=False))
+            head = saved['archive_commit']
+            receipt = shadow.read_matched_period_review(self.reader, head, STUDY, scope)
+            self.assertEqual(receipt['metrics_cipher_sha256'], sha256(first).hexdigest())
+            self.assertNotIn('log_loss', json.dumps(receipt))
+            metrics_path = shadow._matched_path(STUDY, scope).removesuffix('.json') + '.metrics.sealed.json'
+            self.assertEqual(archive.read_blob_bytes(self.reader, head, metrics_path, max_bytes=codec.MAX_CIPHER_BYTES),
+                             first)
+            key_bytes = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                              serialization.NoEncryption())
+            self.assertEqual(codec.decrypt_evidence(first, key_bytes)['metrics'], exact)
 
     def test_exact_receipt_is_durable_idempotent_and_preserved_across_correction(self):
         scope = shadow.period_review_scope(self.writer, self.pin, STUDY)

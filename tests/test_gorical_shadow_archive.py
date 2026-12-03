@@ -122,14 +122,54 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         self.assertEqual(eligible, [(row, self.raw, proof)])
         self.assertFalse(holds)
 
-    def test_score_revision_is_idempotent(self):
-        report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f'*64)
-        result = append_score_revision(self.writer, '2026-12-02', report,
-                                       official_index_commit='a'*40, code_commit='b'*40, synthetic_local=True)
-        self.assertTrue(result['written'])
-        same = append_score_revision(self.reader, '2026-12-02', report,
-                                     official_index_commit='c'*40, code_commit='d'*40, synthetic_local=True)
-        self.assertEqual(same, dict(written=False, revision=result['revision']))
+    def test_public_score_retains_first_encrypted_metrics_and_corrected_inputs_get_new_id(self):
+        from race_ai.gorical.score_privacy import DAY_METRICS_SCOPE, seal_score_metrics
+
+        day = '2026-12-02'
+        code = 'b' * 40
+        pin = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
+        internal = dict(counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1),
+                        coverage={}, comparison=dict(eligible_matches=1, status='MATCHED_PROSPECTIVE_MODELS_SCORED',
+                                                     model_comparisons=[{'log_loss': .987123}]),
+                        scores={'winner': {'log_loss': .123456}}, evaluation_sha256='c' * 64)
+        projected = shadow_archive.public_score_report(day, internal, {'input_binding_sha256': 'd' * 64})
+        correction = shadow_archive.public_score_report(day, internal, {'input_binding_sha256': 'e' * 64})
+        self.assertNotEqual(projected['evaluation_sha256'], correction['evaluation_sha256'])
+        changed_metrics = dict(internal, scores={'winner': {'log_loss': 8.0}}, evaluation_sha256='1' * 64)
+        self.assertEqual(projected, shadow_archive.public_score_report(
+            day, changed_metrics, {'input_binding_sha256': 'd' * 64}))
+        self.assertEqual(projected['comparison']['eligible_matches'], 1)
+        self.assertNotIn('log_loss', str(projected))
+        self.assertNotIn(internal['evaluation_sha256'], str(projected))
+
+        from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+        key_path = self.writer / OWNER_PUBLIC_KEY
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        key_path.write_bytes(self.pem)
+        kwargs = dict(report_ref=projected['evaluation_sha256'], scope=DAY_METRICS_SCOPE,
+                      observed_at=f'{day}T04:00:00+00:00', metrics=internal)
+        first, second = [seal_score_metrics(self.writer, day, **kwargs) for _ in range(2)]
+        self.assertNotEqual(first, second)
+        args = dict(official_index_commit=pin, code_commit=code, synthetic_local=True,
+                    refresh=dict(run_id='12345', observed_at=f'{day}T04:00:00+00:00'))
+        saved = append_score_revision(self.writer, day, projected, encrypted_metrics=first, **args)
+        retry = append_score_revision(self.reader, day, projected, encrypted_metrics=second, **args)
+        self.assertTrue(saved['written'])
+        self.assertEqual(retry, dict(written=False, revision=saved['revision'], preview=True))
+        revision = projected['evaluation_sha256']
+        cipher_path = f'{shadow_archive.PREFIX}/scores/{day}/{revision}.metrics.sealed.json'
+        self.assertEqual(archive.read_blob_bytes(self.reader, saved['revision'], cipher_path), first)
+        self.assertEqual(shadow_archive.score_preview_source(
+            self.reader, saved['revision'], day, revision, code_commit=code, run_id='12345')['scored'], 1)
+
+    def test_plaintext_v1_is_not_accepted_for_new_writes(self):
+        report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f' * 64,
+                      input_binding_sha256='e' * 64, counts={'scored': 1}, scores={'winner': {'log_loss': 1.1}})
+        with self.assertRaisesRegex(ValueError, 'GORICAL_SCORE_PUBLIC_PROJECTION'):
+            append_score_revision(self.writer, '2026-12-02', report, encrypted_metrics=b'fixture',
+                                  official_index_commit='a' * 40, code_commit='b' * 40, synthetic_local=True)
+
 
     def test_ordered_mc_review_is_idempotent_and_correction_rolls_back_research_selection(self):
         from race_ai.gorical.evolution import ordered_mc_calibration_study
@@ -187,36 +227,24 @@ class GoricalShadowArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_REVIEW_DECISION'):
                 shadow_archive.read_ordered_mc_review(self.reader, rolled['archive_commit'], study, new_scope)
 
-    def test_score_preview_provenance_is_immutable_and_only_retried_by_same_run(self):
-        day = '2026-12-02'
-        code, revision = 'b' * 40, 'f' * 64
+    def test_historical_v1_score_preview_provenance_can_still_be_read(self):
+        day, code, revision = '2026-12-02', 'b' * 40, 'f' * 64
         index = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
-        report = dict(day_jst=day, schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1',
-                      evaluation_sha256=revision, counts=dict(scored=1))
+        report = dict(day_jst=day, schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256=revision,
+                      counts=dict(scored=1), scores={'winner': {'log_loss': 0.92}})
         source = dict(run_id='12345', observed_at='2026-12-02T04:00:00+00:00')
-        saved = append_score_revision(self.writer, day, report, official_index_commit=index,
-                                      code_commit=code, refresh=source, synthetic_local=True)
-        retry = append_score_revision(self.reader, day, report, official_index_commit=index,
-                                       code_commit=code, refresh=source, synthetic_local=True)
-        new_run = append_score_revision(self.reader, day, report, official_index_commit=index, code_commit=code,
-                                         refresh=dict(source, run_id='23456'), synthetic_local=True)
-        self.assertTrue(saved['preview'])
-        self.assertTrue(retry['preview'])
-        self.assertFalse(retry['written'])
-        self.assertFalse(new_run['preview'])
-        proof = shadow_archive.score_preview_source(self.reader, saved['revision'], day, revision,
+        paths = shadow_archive._score_paths(day, revision)
+        body = json.dumps(report, sort_keys=True).encode()
+        receipt = dict(schema='GORICAL_SCORE_PROVENANCE_V1', evaluation_sha256=revision,
+                       report_sha256=sha256(body).hexdigest(), official_index_commit=index, scoring_code_commit=code,
+                       preview_refresh=source)
+        status, saved = archive._push_archive_files(self.writer, index, dict(zip(
+            paths, (body, json.dumps(receipt).encode()), strict=True)), 'existing V1 fixture')
+        self.assertEqual(status, 0)
+        official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True)
+        proof = shadow_archive.score_preview_source(self.reader, saved, day, revision,
                                                     code_commit=code, run_id=source['run_id'])
         self.assertEqual(proof, dict(official_index_commit=index, observed_at=source['observed_at'], scored=1))
         with self.assertRaises(ValueError):
-            shadow_archive.score_preview_source(self.reader, saved['revision'], day, revision,
+            shadow_archive.score_preview_source(self.reader, saved, day, revision,
                                                 code_commit=code, run_id='23456')
-        correction = dict(report, evaluation_sha256='e' * 64,
-                          counts=dict(scored=0, verified_originals=1, result_revisions_in_index=2),
-                          coverage={'normal_official_result_unavailable': 1})
-        changed = append_score_revision(self.writer, day, correction, official_index_commit=index,
-                                        code_commit=code, refresh=source, synthetic_local=True)
-        official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True)
-        self.assertTrue(changed['preview'])
-        empty = shadow_archive.score_preview_source(self.reader, changed['revision'], day, 'e' * 64,
-                                                    code_commit=code, run_id=source['run_id'])
-        self.assertEqual(empty['scored'], 0)

@@ -96,17 +96,19 @@ class PreservationCoverageTests(TestCase):
         replay.assert_not_called()
         slots.assert_not_called()
 
-    def test_daily_cli_prints_coverage_separately_from_archived_score(self):
+    def test_daily_cli_prints_only_preservation_counts_and_encrypts_full_diagnostics(self):
         from scripts import keirin_gorical_score as cli
 
         repo, code = Path(__file__).resolve().parents[1], 'c' * 40
         env = dict(cli.GENUINE_RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=code,
                    GITHUB_WORKSPACE=str(repo), RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         report = dict(counts={'verified_originals': 1, 'result_revisions_in_index': 1}, evaluation_sha256=EVALUATION)
-        diagnostics = dict(state='T15_COVERAGE_MEASURED', scoring_evaluation_sha256=EVALUATION)
+        diagnostics = dict(state='T15_COVERAGE_MEASURED', scoring_evaluation_sha256=EVALUATION,
+                           counts={'t15_due_preserved': 1}, preservation_rate_among_t15_due=.234567)
 
-        def fake_settlement(*args, preservation_coverage, **kwargs):
+        def fake_settlement(*args, preservation_coverage, publication_binding, **kwargs):
             preservation_coverage.update(diagnostics)
+            publication_binding['input_binding_sha256'] = 'e' * 64
             return report
 
         with (patch.dict(os.environ, env, clear=True), patch.object(cli, '_verify_event', return_value=None),
@@ -115,9 +117,13 @@ class PreservationCoverageTests(TestCase):
               patch.object(cli, 'verify_day_records', return_value=()),
               patch.object(cli, 'run_settlement', side_effect=fake_settlement),
               patch.object(cli, 'append_score_revision', return_value={'written': True}) as append,
+              patch('race_ai.gorical.score_privacy.seal_score_metrics', return_value=b'fixture') as seal,
               redirect_stdout(StringIO()) as output):
             self.assertEqual(cli.main(), 0)
         rows = json.loads(output.getvalue())
-        self.assertEqual(rows['preservation_coverage'], diagnostics)
-        self.assertEqual(rows['report'], report)
-        append.assert_called_once_with(repo, DAY, report, official_index_commit=PIN, code_commit=code)
+        self.assertEqual(rows['preservation_coverage'], dict(
+            state='T15_COVERAGE_MEASURED', counts={'t15_due_preserved': 1},
+            scoring_evaluation_sha256=rows['report']['evaluation_sha256']))
+        self.assertEqual(seal.call_args.kwargs['metrics']['preservation_coverage'], diagnostics)
+        append.assert_called_once_with(repo, DAY, rows['report'], official_index_commit=PIN, code_commit=code,
+                                       encrypted_metrics=b'fixture')

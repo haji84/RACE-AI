@@ -258,6 +258,64 @@ def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False, slo
             yield row, first[0], proof
 
 
+PUBLIC_SCORE_SCHEMA = 'GORICAL_OFFICIAL_SHADOW_SCORE_PUBLIC_V2'
+_PUBLIC_SCORE_SCOPE = 'INDEPENDENT_PRE_CUTOFF_ORIGINALS_WITH_AUTHENTICATED_OFFICIAL_RESULTS'
+_PUBLIC_SCORE_COUNTS = {
+    'records_read', 'verified_originals', 'scored', 'result_revisions_in_index', 'revised_result_slots',
+    'duplicate_records_ignored', 'back_leader_scored', 'held_verified_originals',
+}
+_PUBLIC_SCORE_HOLDS = {
+    'origin_or_cipher_held', 'conflicting_verified_slot', 'official_result_archive_or_admission_held',
+    'official_original_mismatch', 'official_result_unavailable', 'official_revision_mismatch',
+    'normal_official_result_unavailable', 'forecast_distribution_held',
+}
+_PUBLIC_COMPARISON_STATUS = {
+    'HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED', 'MATCHED_PROSPECTIVE_MODELS_SCORED',
+    'HELD_OFFICIAL_RESULTS_FOR_MATCHED_ORIGINALS', 'HELD_MATCHED_OFFICIAL_INPUT_VERIFICATION',
+}
+_PUBLIC_COMPARISON_PROOF = 'INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT'
+_PUBLIC_SCORE_RECEIPT = 'GORICAL_SCORE_PROVENANCE_V2'
+
+
+def _public_amounts(data, allowed):
+    archive.need(type(data) is dict, 'GORICAL_SCORE_PUBLIC_COUNT_MAP_REQUIRED')
+    result = {key: value for key, value in data.items() if key in allowed}
+    archive.need(all(type(value) is int and 0 <= value <= 100_000 for value in result.values()),
+                 'GORICAL_SCORE_PUBLIC_COUNT_INVALID')
+    return result
+
+
+def public_score_report(day, report, publication_binding):
+    """Project the daily record before logging or storing it in the public Git tree."""
+    comparison = report.get('comparison', {})
+    archive.need(type(comparison) is dict, 'GORICAL_SCORE_PUBLIC_COMPARISON_INVALID')
+    projected = _public_amounts(comparison, {'eligible_matches', 'prepared_races'})
+    if 'status' in comparison:
+        archive.need(comparison['status'] in _PUBLIC_COMPARISON_STATUS, 'GORICAL_SCORE_PUBLIC_COMPARISON_STATUS')
+        projected['status'] = comparison['status']
+    if 'required_proof' in comparison:
+        archive.need(comparison['required_proof'] == _PUBLIC_COMPARISON_PROOF, 'GORICAL_SCORE_PUBLIC_COMPARISON_PROOF')
+        projected['required_proof'] = _PUBLIC_COMPARISON_PROOF
+    if 'prepared_by_arm' in comparison:
+        projected['prepared_by_arm'] = _public_amounts(comparison['prepared_by_arm'], _MATCHED_ARMS)
+    if 'coverage' in comparison:
+        projected['coverage'] = _public_amounts(comparison['coverage'],
+                                                 _PUBLIC_SCORE_HOLDS | {'official_input_proof_mismatch'})
+    public = dict(schema=PUBLIC_SCORE_SCHEMA, scope=_PUBLIC_SCORE_SCOPE, day_jst=checked_day(day).isoformat(),
+                  input_binding_sha256=checked_sha(publication_binding['input_binding_sha256']),
+                  counts=_public_amounts(report['counts'], _PUBLIC_SCORE_COUNTS),
+                  coverage=_public_amounts(report.get('coverage', {}), _PUBLIC_SCORE_HOLDS), comparison=projected)
+    return dict(public, evaluation_sha256=digest(public))
+
+
+def _public_score_bytes(report, day):
+    expected = public_score_report(day, report, report)
+    archive.need(report == expected, 'GORICAL_SCORE_PUBLIC_PROJECTION')
+    content = (json.dumps(report, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    archive.need(len(content) < 32_768, 'GORICAL_SCORE_REPORT_TOO_LARGE')
+    return content
+
+
 def _score_paths(day, revision):
     archive.need(type(revision) is str and archive.SHA.fullmatch(revision), 'GORICAL_SCORE_EVIDENCE_REQUIRED')
     stem = f'{PREFIX}/scores/{checked_day(day).isoformat()}/{revision}'
@@ -286,22 +344,51 @@ def _preview_eligible(report):
     ))
 
 
+def _metrics_path(score_path):
+    return score_path.removesuffix('.json') + '.metrics.sealed.json'
+
+
+def _check_public_score_revision(repo, pin, day, revision, path, body, receipt, *, encrypted=None):
+    from .score_privacy import DAY_METRICS_SCOPE, check_score_metrics
+
+    keys = {'schema', 'evaluation_sha256', 'report_sha256', 'metrics_cipher_sha256',
+            'official_index_commit', 'scoring_code_commit'}
+    archive.need(type(receipt) is dict and receipt.keys() in (keys, keys | {'preview_refresh'})
+                 and receipt['schema'] == _PUBLIC_SCORE_RECEIPT and receipt['evaluation_sha256'] == revision
+                 and receipt['report_sha256'] == sha256(body).hexdigest()
+                 and all(type(receipt[key]) is str and archive.COMMIT.fullmatch(receipt[key])
+                         for key in ('official_index_commit', 'scoring_code_commit')),
+                 'GORICAL_SCORE_PUBLIC_PROVENANCE')
+    if 'preview_refresh' in receipt:
+        _check_preview_refresh(receipt['preview_refresh'])
+    if encrypted is None:
+        encrypted = archive.read_blob_bytes(repo, pin, _metrics_path(path), max_bytes=MAX_CIPHER_BYTES)
+    archive.need(encrypted is not None and receipt['metrics_cipher_sha256'] == sha256(encrypted).hexdigest(),
+                 'GORICAL_SCORE_METRICS_CIPHER_MISMATCH')
+    check_score_metrics(encrypted, day, report_ref=revision, scope=DAY_METRICS_SCOPE)
+
+
 def score_preview_source(repo, pin, day, revision, *, code_commit, run_id):
-    """Read the exact new score revision and its run-bound preview metadata."""
+    """Read the exact score revision and its run-bound preview metadata."""
     path, receipt_path = _score_paths(day, revision)
     body = archive.read_blob_bytes(repo, pin, path, max_bytes=32_768)
     raw_receipt = archive.read_blob_bytes(repo, pin, receipt_path, max_bytes=4096)
     archive.need(body is not None and raw_receipt is not None, 'GORICAL_SCORE_PREVIEW_PAIR_REQUIRED')
     receipt, report = json.loads(raw_receipt), json.loads(body)
-    archive.need(type(receipt) is dict and receipt.keys() == {'schema', 'evaluation_sha256', 'report_sha256',
-                 'official_index_commit', 'scoring_code_commit', 'preview_refresh'}
-                 and receipt['schema'] == 'GORICAL_SCORE_PROVENANCE_V1'
-                 and receipt['evaluation_sha256'] == revision and receipt['report_sha256'] == sha256(body).hexdigest()
-                 and receipt['scoring_code_commit'] == code_commit and archive.COMMIT.fullmatch(code_commit)
-                 and type(report) is dict and report['day_jst'] == day and report['evaluation_sha256'] == revision
-                 and report['schema'] == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1' and _preview_eligible(report),
-                 'GORICAL_SCORE_PREVIEW_BINDING')
-    refresh, official_pin = receipt['preview_refresh'], receipt['official_index_commit']
+    archive.need(type(receipt) is dict and receipt.get('evaluation_sha256') == revision
+                 and receipt.get('report_sha256') == sha256(body).hexdigest()
+                 and receipt.get('scoring_code_commit') == code_commit and archive.COMMIT.fullmatch(code_commit)
+                 and type(report) is dict and report.get('day_jst') == day and report.get('evaluation_sha256') == revision
+                 and _preview_eligible(report), 'GORICAL_SCORE_PREVIEW_BINDING')
+    if report.get('schema') == PUBLIC_SCORE_SCHEMA:
+        archive.need(body == _public_score_bytes(report, day), 'GORICAL_SCORE_PUBLIC_PROJECTION')
+        _check_public_score_revision(repo, pin, day, revision, path, body, receipt)
+    else:
+        archive.need(report.get('schema') == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1'
+                     and receipt.keys() == {'schema', 'evaluation_sha256', 'report_sha256',
+                                            'official_index_commit', 'scoring_code_commit', 'preview_refresh'}
+                     and receipt['schema'] == 'GORICAL_SCORE_PROVENANCE_V1', 'GORICAL_SCORE_PREVIEW_BINDING')
+    refresh, official_pin = receipt.get('preview_refresh'), receipt['official_index_commit']
     _check_preview_refresh(refresh)
     archive.need(refresh['run_id'] == run_id and type(official_pin) is str and archive.COMMIT.fullmatch(official_pin),
                  'GORICAL_SCORE_PREVIEW_RUN_OR_INDEX')
@@ -310,45 +397,50 @@ def score_preview_source(repo, pin, day, revision, *, code_commit, run_id):
     return dict(official_index_commit=official_pin, observed_at=refresh['observed_at'], scored=report['counts']['scored'])
 
 
-def append_score_revision(repo, day, report, *, official_index_commit, code_commit, refresh=None, synthetic_local=False):
-    """Append an aggregate official result revision once under its evidence digest."""
+def append_score_revision(repo, day, report, *, official_index_commit, code_commit, encrypted_metrics, refresh=None,
+                          synthetic_local=False):
+    """Keep the public revision and the first owner-encrypted metrics atomically."""
+    from .score_privacy import DAY_METRICS_SCOPE, check_score_metrics
+
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     day = checked_day(day).isoformat()
-    archive.need(report['day_jst'] == day and report['schema'] == 'GORICAL_OFFICIAL_SHADOW_SCORE_V1',
-                 'GORICAL_SCORE_REPORT_REQUIRED')
+    content = _public_score_bytes(report, day)
     revision = report['evaluation_sha256']
     path, receipt_path = _score_paths(day, revision)
+    cipher_path = _metrics_path(path)
     archive.need(all(type(value) is str and archive.COMMIT.fullmatch(value)
                      for value in (official_index_commit, code_commit)), 'GORICAL_SCORE_PROVENANCE_REQUIRED')
-    content = (json.dumps(report, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
-    archive.need(len(content) <= 32_768, 'GORICAL_SCORE_REPORT_TOO_LARGE')
-    receipt = dict(schema='GORICAL_SCORE_PROVENANCE_V1', official_index_commit=official_index_commit,
+    check_score_metrics(encrypted_metrics, day, report_ref=revision, scope=DAY_METRICS_SCOPE)
+    receipt = dict(schema=_PUBLIC_SCORE_RECEIPT, official_index_commit=official_index_commit,
                    scoring_code_commit=code_commit, evaluation_sha256=revision,
-                   report_sha256=sha256(content).hexdigest())
+                   report_sha256=sha256(content).hexdigest(), metrics_cipher_sha256=sha256(encrypted_metrics).hexdigest())
     if refresh is not None:
         _check_preview_refresh(refresh)
         archive.need(_preview_eligible(report), 'GORICAL_SCORE_PREVIEW_RESULT_REQUIRED')
         receipt['preview_refresh'] = refresh
     receipt_bytes = (json.dumps(receipt, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    bounds = {path: 32_768, receipt_path: 4096, cipher_path: MAX_CIPHER_BYTES}
+    entries = {path: content, receipt_path: receipt_bytes, cipher_path: encrypted_metrics}
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
-        before = archive.read_blob_bytes(repo, head, path, max_bytes=32_768)
-        provenance = archive.read_blob_bytes(repo, head, receipt_path, max_bytes=4096)
-        archive.need((before is None) == (provenance is None), 'GORICAL_SCORE_ARCHIVE_PAIR_INCOMPLETE')
+        before, provenance, retained_cipher = (archive.read_blob_bytes(repo, head, item, max_bytes=bounds[item])
+                                               for item in (path, receipt_path, cipher_path))
+        archive.need((before is None) == (provenance is None) == (retained_cipher is None),
+                     'GORICAL_SCORE_ARCHIVE_TRIPLET_INCOMPLETE')
         if before is not None:
+            archive.need(before == content, 'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
             previous = json.loads(provenance)
-            archive.need(before == content and previous.get('evaluation_sha256') == revision and
-                         previous.get('report_sha256') == receipt['report_sha256'],
-                         'GORICAL_SCORE_EVIDENCE_DIGEST_CONFLICT')
+            _check_public_score_revision(repo, head, day, revision, path, before, previous, encrypted=retained_cipher)
             result = dict(written=False, revision=head)
             if refresh is not None:
                 retained = previous.get('preview_refresh', {})
-                result['preview'] = (type(retained) is dict and retained.get('run_id') == refresh['run_id']
-                                     and previous.get('scoring_code_commit') == code_commit)
+                result['preview'] = (retained.get('run_id') == refresh['run_id']
+                                     and previous['scoring_code_commit'] == code_commit)
             return result
-        status, after = archive._push_archive_files(
-            repo, head, {path: content, receipt_path: receipt_bytes}, 'archive(keirin): GORICAL official score revision')
+        status, after = archive._push_archive_files(repo, head, entries, 'archive(keirin): GORICAL official score revision')
         if status == 0:
+            archive.need(all(archive.read_blob_bytes(repo, after, item, max_bytes=bounds[item]) == raw
+                             for item, raw in entries.items()), 'GORICAL_SCORE_ARCHIVE_READBACK')
             result = dict(written=True, revision=after)
             if refresh is not None:
                 result['preview'] = True
@@ -520,9 +612,10 @@ def _matched_fields(value, fields):
     archive.need(type(value) is dict and value.keys() == set(fields.split()), _MATCHED_PERIOD_INVALID)
 
 
-def _check_matched_day(row, day):
+def _check_matched_day(row, day, *, public=False):
     _matched_fields(row, 'day_jst records_read verified_unmatched_skipped prepared_races eligible_matches '
-                         'prepared_by_arm status origin_holds settlement_holds comparison_holds input_evaluation_sha256')
+                         'prepared_by_arm status origin_holds settlement_holds comparison_holds' +
+                         ('' if public else ' input_evaluation_sha256'))
     records, skipped, prepared, paired = (row[key] for key in (
         'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches'))
     maximum = 99 * 12
@@ -537,7 +630,8 @@ def _check_matched_day(row, day):
                      'origin_or_cipher_held', 'origin_after_comparison_clock', 'conflicting_verified_slot'}, maximum)
                  and _matched_counts(row['comparison_holds'], _MATCHED_RESULT_HOLDS | {
                      'official_input_proof_mismatch'}, maximum), _MATCHED_PERIOD_INVALID)
-    checked_sha(row['input_evaluation_sha256'])
+    if not public:
+        checked_sha(row['input_evaluation_sha256'])
 
 
 def _finite_range(value, low, high):
@@ -569,15 +663,16 @@ def _check_matched_market(market, entry, races, paired_days):
                  _MATCHED_PERIOD_INVALID)
 
 
-def _check_matched_group(group, paired, paired_days):
+def _check_matched_group(group, paired, paired_days, *, public=False):
     from race_ai.keirin_learned_order import MODEL_ID as codex_model
     from research.chatgpt_dt_r1.public_shortlists import MODEL as dt_r1_model
 
     from .freeze import _ADAPTIVE_MODEL_SUFFIX
 
+    metrics_field = 'markets' if public else 'scores'
     _matched_fields(group, 'gorical_model_version arm model_id model_sha256 model_file_sha256 paired_races paired_days '
-                           'information_clock_shared previous_results_replayed_for_existing scores')
-    arm, version, markets = (group[key] for key in ('arm', 'gorical_model_version', 'scores'))
+                           'information_clock_shared previous_results_replayed_for_existing ' + metrics_field)
+    arm, version, markets = (group[key] for key in ('arm', 'gorical_model_version', metrics_field))
     archive.need(type(arm) is str and arm in _MATCHED_ARMS
                  and group['model_id'] == (codex_model if arm == 'codex' else dt_r1_model)
                  and type(version) is str and re.fullmatch(r'gorical-motion-v[1-9][0-9]{0,2}',
@@ -587,33 +682,44 @@ def _check_matched_group(group, paired, paired_days):
                  and type(markets) is dict and bool(markets) and markets.keys() <= {'trifecta', 'exacta'},
                  _MATCHED_PERIOD_INVALID)
     for market, entry in markets.items():
-        _check_matched_market(market, entry, paired, paired_days)
+        if public:
+            _matched_fields(entry, 'paired_races paired_days')
+            archive.need(_count_in(entry['paired_races'], paired) and entry['paired_races'] > 0
+                         and _count_in(entry['paired_days'], min(entry['paired_races'], paired_days))
+                         and entry['paired_days'] > 0, _MATCHED_PERIOD_INVALID)
+        else:
+            _check_matched_market(market, entry, paired, paired_days)
     primary = markets.get('trifecta') or markets['exacta']
-    archive.need(_count_in(group['paired_races'], paired) and group['paired_races'] == primary['gorical']['races']
+    primary_races = primary['paired_races'] if public else primary['gorical']['races']
+    archive.need(_count_in(group['paired_races'], paired) and group['paired_races'] == primary_races
                  and _count_in(group['paired_days'], paired_days) and group['paired_days'] == primary['paired_days'],
                  _MATCHED_PERIOD_INVALID)
     return version, arm, checked_sha(group['model_sha256']), checked_sha(group['model_file_sha256'])
 
 
-def _check_matched_evaluation(evaluation, study):
+def _check_matched_evaluation(evaluation, study, *, closed=True):
+    from .score_privacy import PERIOD_PUBLIC_SCHEMA
+
     _matched_fields(evaluation, 'report code_sha official_index_commit observed_at evaluation_sha256')
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
     span = (last - first).days + 1
-    archive.need(1 <= span <= 14 and clock(evaluation['observed_at']).astimezone(JST).date() > last
+    observed_day = clock(evaluation['observed_at']).astimezone(JST).date()
+    archive.need(1 <= span <= 14 and (observed_day > last if closed else observed_day >= last)
                  and all(type(evaluation[key]) is str and archive.COMMIT.fullmatch(evaluation[key])
                          for key in ('code_sha', 'official_index_commit')), _MATCHED_PERIOD_INVALID)
     report = evaluation['report']
     _matched_fields(report, 'schema scope first_day last_day days prepared_races eligible_matches paired_jst_days '
                             'status confidence_interval_method model_comparisons')
     days, groups = report['days'], report['model_comparisons']
-    archive.need(report['schema'] == 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1'
+    public = report['schema'] == PERIOD_PUBLIC_SCHEMA
+    archive.need((public or report['schema'] == 'GORICAL_MATCHED_OFFICIAL_PERIOD_V1')
                  and report['scope'] == 'REPLAY_OF_OFFICIAL_RESULTS_FOR_INDEPENDENT_PRE_CUTOFF_MATCHED_INPUTS'
                  and report['first_day'] == first.isoformat() and report['last_day'] == last.isoformat()
                  and report['confidence_interval_method'] == 'PAIRED_JST_DAY_BOOTSTRAP'
                  and type(days) is list and len(days) == span and type(groups) is list and len(groups) <= 128,
                  _MATCHED_PERIOD_INVALID)
     for offset, row in enumerate(days):
-        _check_matched_day(row, (first + timedelta(days=offset)).isoformat())
+        _check_matched_day(row, (first + timedelta(days=offset)).isoformat(), public=public)
     prepared = sum(row['prepared_races'] for row in days)
     paired = sum(row['eligible_matches'] for row in days)
     paired_days = sum(row['eligible_matches'] > 0 for row in days)
@@ -621,7 +727,7 @@ def _check_matched_evaluation(evaluation, study):
         ('prepared_races', prepared), ('eligible_matches', paired), ('paired_jst_days', paired_days)))
         and bool(groups) == bool(paired) and report['status'] == (
             'MATCHED_RESULTS_SCORED' if groups else 'HELD_NO_MATCHED_OFFICIAL_RESULTS'), _MATCHED_PERIOD_INVALID)
-    identities = [_check_matched_group(group, paired, paired_days) for group in groups]
+    identities = [_check_matched_group(group, paired, paired_days, public=public) for group in groups]
     archive.need(len(set(identities)) == len(identities) and checked_sha(evaluation['evaluation_sha256']) == digest({
         key: evaluation[key] for key in ('report', 'code_sha', 'official_index_commit')}), _MATCHED_PERIOD_INVALID)
 
@@ -631,24 +737,40 @@ def _matched_bytes(retained):
 
 
 def read_matched_period_review(repo, pin, study, scope):
-    raw = archive.read_blob_bytes(repo, pin, _matched_path(study, scope), max_bytes=_MATCHED_REVIEW_BYTES)
+    from .score_privacy import PERIOD_METRICS_SCOPE, PERIOD_PUBLIC_SCHEMA, check_score_metrics
+
+    path = _matched_path(study, scope)
+    raw = archive.read_blob_bytes(repo, pin, path, max_bytes=_MATCHED_REVIEW_BYTES)
     if raw is None:
         return None
     retained = json.loads(raw)
-    _matched_fields(retained, 'schema study_sha256 input_tree_sha256 evaluation evidence_sha256')
+    evaluation = retained['evaluation']
+    public = evaluation['report']['schema'] == PERIOD_PUBLIC_SCHEMA
+    _matched_fields(retained, 'schema study_sha256 input_tree_sha256 evaluation evidence_sha256' +
+                    (' metrics_cipher_sha256' if public else ''))
     sealed = {key: value for key, value in retained.items() if key != 'evidence_sha256'}
     archive.need(retained['schema'] == _MATCHED_REVIEW_SCHEMA and retained['study_sha256'] == study['study_sha256']
                  and retained['input_tree_sha256'] == scope and retained['evidence_sha256'] == digest(sealed)
                  and raw == _matched_bytes(retained), 'GORICAL_MATCHED_PERIOD_REVIEW_RECEIPT')
-    _check_matched_evaluation(retained['evaluation'], study)
-    source = retained['evaluation']['official_index_commit']
+    _check_matched_evaluation(evaluation, study)
+    if public:
+        metrics = archive.read_blob_bytes(repo, pin, path.removesuffix('.json') + '.metrics.sealed.json',
+                                          max_bytes=MAX_CIPHER_BYTES)
+        archive.need(metrics is not None and sha256(metrics).hexdigest() == retained['metrics_cipher_sha256'],
+                     'GORICAL_MATCHED_PERIOD_METRICS_PAIR')
+        check_score_metrics(metrics, study['last_day'], report_ref=evaluation['evaluation_sha256'],
+                            scope=PERIOD_METRICS_SCOPE)
+    source = evaluation['official_index_commit']
     ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', source, pin, okay=True)
     archive.need(ancestry == 0 and period_review_scope(repo, source, study) == scope, 'GORICAL_MATCHED_PERIOD_REVIEW_SCOPE')
     return retained
 
 
-def append_matched_period_review(repo, pin, study, scope, evaluation, *, synthetic_local=False):
+def append_matched_period_review(repo, pin, study, scope, evaluation, *, encrypted_metrics=None,
+                                 synthetic_local=False):
     """Retain the first closed aggregate for an exact immutable input tree."""
+    from .score_privacy import PERIOD_METRICS_SCOPE, PERIOD_PUBLIC_SCHEMA, check_score_metrics
+
     _check_matched_evaluation(evaluation, study)
     path = _matched_path(study, scope)
     archive.need(evaluation['official_index_commit'] == pin, 'GORICAL_MATCHED_PERIOD_REVIEW_PIN')
@@ -656,9 +778,18 @@ def append_matched_period_review(repo, pin, study, scope, evaluation, *, synthet
     archive.need(period_review_scope(repo, pin, study) == scope, 'GORICAL_MATCHED_PERIOD_REVIEW_SCOPE')
     retained = dict(schema=_MATCHED_REVIEW_SCHEMA, study_sha256=study['study_sha256'], input_tree_sha256=scope,
                     evaluation=evaluation)
+    files = {}
+    if evaluation['report']['schema'] == PERIOD_PUBLIC_SCHEMA:
+        check_score_metrics(encrypted_metrics, study['last_day'], report_ref=evaluation['evaluation_sha256'],
+                            scope=PERIOD_METRICS_SCOPE)
+        retained['metrics_cipher_sha256'] = sha256(encrypted_metrics).hexdigest()
+        files[path.removesuffix('.json') + '.metrics.sealed.json'] = encrypted_metrics
+    else:
+        archive.need(synthetic_local and encrypted_metrics is None, 'GORICAL_MATCHED_PERIOD_METRICS_PAIR')
     retained['evidence_sha256'] = digest(retained)
     raw = _matched_bytes(retained)
     archive.need(len(raw) < _MATCHED_REVIEW_BYTES, 'GORICAL_MATCHED_PERIOD_REVIEW_BYTES')
+    files[path] = raw
     for _ in range(3):
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
         ancestry, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
@@ -668,7 +799,7 @@ def append_matched_period_review(repo, pin, study, scope, evaluation, *, synthet
         existing = read_matched_period_review(repo, head, study, scope)
         if existing is not None:
             return dict(written=False, archive_commit=head, retained_evidence_sha256=existing['evidence_sha256'])
-        status, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL matched period review')
+        status, after = archive._push_archive_files(repo, head, files, 'archive(keirin): GORICAL matched period review')
         if status == 0:
             latest = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
             archive.need(read_matched_period_review(repo, latest, study, scope) == retained,
