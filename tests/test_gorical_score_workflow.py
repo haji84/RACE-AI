@@ -215,6 +215,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('persist-credentials: false', workflow)
         self.assertIn('--compare-round-stage-form', workflow)
         self.assertIn("options: ['7', '14']", workflow)
+        self.assertIn('[[ "$HISTORY_DAYS" == 7 || "$HISTORY_DAYS" == 14 ]] || exit 2', workflow)
         self.assertIn('--round-history-days "$HISTORY_DAYS"', workflow)
         self.assertIn('and .history_lookback_days == $history_days', workflow)
         self.assertIn('--sealed-round-stage-metrics "$sealed"', workflow)
