@@ -307,6 +307,41 @@ class WeatherAutomaticCaptureTests(TestCase):
         self.assertIsNone(weather._selection_rule(datetime.fromisoformat('2026-12-10T08:00:00+09:00')))
         self.assertIsNone(weather._selection_rule(datetime.fromisoformat('2026-12-02T08:00:00+09:00')))
 
+    def test_only_a_new_fallback_receipt_admits_an_additional_mapped_venue(self):
+        trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}
+        row = dict(RACE, race_id='202612037402', station='74182', cutoff_at='2026-12-03T08:55:00+09:00')
+        unknown = dict(row, race_id='202612039902', cutoff_at='2026-12-03T08:50:00+09:00')
+        selected_at = datetime.fromisoformat(TAKEN)
+        rows = {value['race_id']: dict(value, observed_at=value['official_observed_at']) for value in (row, unknown)}
+        with (patch.object(weather, '_official_store') as archive,
+              patch.object(weather, '_bound_race', return_value=row),
+              patch.object(weather, '_now', return_value=selected_at),
+              patch.object(weather, '_http_read', side_effect=(POINTER, packet())) as request,
+              patch.object(weather, '_write')):
+            archive.return_value.index = {'originals': rows}
+            capture = weather._capture(ROOT, '', ROOT, trigger)
+            self.assertEqual(capture['race'], row)
+            self.assertEqual(capture['p1_selection'], {
+                'p1': trigger, 'selected_at': selected_at.isoformat(), 'rule': 'mapped_venue_fallback_v1',
+            })
+            self.assertEqual(request.call_args.args[0],
+                             f'{weather.JMA}/point/74182/20261203_06.json')
+            self.assertIsNone(weather._nearby_race(rows, selected_at, rule='prefer_12_min_before_t15_v1'))
+            proof = weather._verify_readback(ROOT, row['race_id'], capture, POINTER, packet(), trigger)
+            self.assertEqual(proof['capture_sha256'], digest(capture))
+            rows[RACE['race_id']] = dict(RACE, observed_at=RACE['official_observed_at'])
+            with self.assertRaisesRegex(ValueError, 'RACE_SELECTION_MISMATCH'):
+                weather._verify_readback(ROOT, row['race_id'], capture, POINTER, packet(), trigger)
+
+    def test_added_weather_venues_are_outside_the_registered_humidity_trial(self):
+        for race, eligible in (('202612032801', True), ('202612092812', True), ('202612027401', False),
+                               ('202612047401', False), ('202612048601', False), ('202612102801', False)):
+            with self.subTest(race=race):
+                self.assertEqual(weather._is_humidity_study_race(race), eligible)
+        config = WORKFLOW.read_text()
+        trial_gate = config.split('  weather-trial-producer:\n', 1)[1].split('    permissions:', 1)[0]
+        self.assertIn("needs.weather-observation.outputs.humidity_study == 'true'", trial_gate)
+
     def test_automatic_no_candidate_never_requests_weather(self):
         trigger = {'run_id': 1234, 'head_sha': 'c' * 40, 'created_at': '2026-12-02T23:07:00+00:00'}
         with (patch.object(weather, '_official_store') as archive,
