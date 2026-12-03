@@ -590,7 +590,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         exit_code, out, matched, plan, output = self._run_nightly()
         self.assertEqual(exit_code, 0)
         self.assertEqual(output, '')
-        plan.assert_called_once_with(self.repo, self.index, self.code, at=self.closed)
+        plan.assert_called_once_with(self.repo, self.index, self.code, at=self.closed, private_pem=b'fixture')
         matched.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
         self.assertEqual([json.loads(line) for line in out.splitlines()],
                          [{'result': 'existing_pace'},

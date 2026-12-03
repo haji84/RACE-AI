@@ -24,7 +24,10 @@ from race_ai.gorical.origin import retain_server_evidence, verify_shadow_origin
 class GoricalShadowArchiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        key = rsa.generate_private_key(public_exponent=65537, key_size=3072).public_key()
+        private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        cls.private_pem = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                               serialization.NoEncryption())
+        key = private.public_key()
         cls.pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
         cls.pin = sha256(key.public_bytes(serialization.Encoding.DER,
                                           serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
@@ -226,6 +229,72 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         with patch.object(archive, 'read_blob_bytes', return_value=raw):
             with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_REVIEW_DECISION'):
                 shadow_archive.read_ordered_mc_review(self.reader, rolled['archive_commit'], study, new_scope)
+
+    def test_ordered_private_receipt_keeps_exact_cipher_and_rolls_back_on_correction(self):
+        from race_ai.gorical.evolution import ordered_mc_calibration_study
+        from race_ai.gorical.ordered_mc_prospective import combine_ordered_mc_period
+        from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+        from tests.test_gorical_ordered_mc_prospective import DAYS, report as daily_fixture
+
+        paths = self.writer / OWNER_PUBLIC_KEY
+        paths.parent.mkdir(parents=True)
+        paths.write_bytes(self.pem)
+        alias = self.reader / OWNER_PUBLIC_KEY
+        alias.parent.mkdir(parents=True)
+        alias.write_bytes(self.pem)
+        study = ordered_mc_calibration_study()
+        initial = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
+        scope = shadow_archive.ordered_mc_review_scope(self.writer, initial, study)
+        days = {day: daily_fixture(count=26) if n < 5 else None for n, day in enumerate(DAYS)}
+        winner = combine_ordered_mc_period(days, observed_at='2026-12-10T00:02:00Z')
+        append = shadow_archive.append_ordered_mc_review
+        with (patch.object(archive, '_push_archive_files') as push,
+              self.assertRaisesRegex(ValueError, 'EVIDENCE_OWNER_PRIVATE_PEM')):
+            append(self.writer, initial, HEAD, study, scope, winner, private_pem=b'invalid', synthetic_local=True)
+        push.assert_not_called()
+        project = shadow_archive.public_ordered_review_report(winner)
+        self.assertEqual(project['paired_races'], 130)
+        self.assertEqual(project['coverage']['scored'], 130)
+        self.assertNotIn('scores', project)
+        self.assertNotIn('evidence_sha256', project)
+        read = shadow_archive.read_ordered_mc_review
+        args = dict(private_pem=self.private_pem, synthetic_local=True)
+        saved = append(self.writer, initial, 'b' * 40, study, scope, winner, **args)
+        repeated = append(self.reader, initial, 'b' * 40, study, scope, winner, **args)
+        self.assertEqual(repeated['retained_evidence_sha256'], saved['retained_evidence_sha256'])
+        self.assertFalse(repeated['written'])
+        path = shadow_archive._ordered_mc_review_path(study, scope)
+        public = json.loads(archive.read_blob_bytes(self.reader, repeated['archive_commit'], path))
+        self.assertEqual(public['report'], project)
+        self.assertNotIn(winner['evidence_sha256'], str(public))
+        self.assertNotIn('prior_review_evidence_sha256', public['research_decision'])
+        sealed_name = path.removesuffix('.json') + '.metrics.sealed.json'
+        first = archive.read_blob_bytes(self.reader, saved['archive_commit'], sealed_name)
+        self.assertEqual(archive.read_blob_bytes(self.reader, repeated['archive_commit'], sealed_name), first)
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_REVIEW_OWNER_KEY_REQUIRED'):
+            read(self.reader, saved['archive_commit'], study, scope)
+        self.assertEqual(read(self.reader, saved['archive_commit'], study, scope,
+                              private_pem=self.private_pem)['report'], winner)
+        original_read = archive.read_blob_bytes
+
+        def bad_cipher(repo, pin, target, **kwargs):
+            return first + b'\n' if target == sealed_name else original_read(repo, pin, target, **kwargs)
+
+        with patch.object(archive, 'read_blob_bytes', side_effect=bad_cipher):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_REVIEW_METRICS_PAIR'):
+                read(self.reader, saved['archive_commit'], study, scope, private_pem=self.private_pem)
+        status, newer = archive._push_archive_files(
+            self.writer, saved['archive_commit'], {f'{official.ROOT}/{study["first_day"]}/index.json': b'changed'},
+            'fixture: correct official result')
+        self.assertEqual(status, 0)
+        new_scope = shadow_archive.ordered_mc_review_scope(self.writer, newer, study)
+        held = combine_ordered_mc_period(dict.fromkeys(DAYS), observed_at='2026-12-10T01:02:00Z')
+        rolled = append(self.reader, newer, 'b' * 40, study, new_scope, held, **args)
+        self.assertEqual(rolled['research_decision']['state'], 'RESEARCH_ORDERED_MC_ROLLED_BACK')
+        self.assertNotIn('prior_review_evidence_sha256', rolled['research_decision'])
+        restored = read(self.reader, rolled['archive_commit'], study, new_scope, private_pem=self.private_pem)
+        self.assertEqual(restored['report'], held)
+        self.assertEqual(restored['research_decision']['prior_review_evidence_sha256'], saved['retained_evidence_sha256'])
 
     def test_historical_v1_score_preview_provenance_can_still_be_read(self):
         day, code, revision = '2026-12-02', 'b' * 40, 'f' * 64

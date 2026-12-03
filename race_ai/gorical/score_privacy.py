@@ -10,6 +10,8 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, digest
 
 DAY_METRICS_SCOPE = 'GORICAL_DAILY_SCORE_METRICS'
 PERIOD_METRICS_SCOPE = 'GORICAL_MATCHED_PERIOD_METRICS'
+PACE_REVIEW_SCOPE = 'GORICAL_PACE_RESEARCH_METRICS'
+ORDERED_REVIEW_SCOPE = 'GORICAL_ORDERED_MC_RESEARCH_METRICS'
 PERIOD_PUBLIC_SCHEMA = 'GORICAL_MATCHED_OFFICIAL_PERIOD_PUBLIC_V2'
 PERIOD_DAY_FIELDS = (
     'day_jst', 'records_read', 'verified_unmatched_skipped', 'prepared_races', 'eligible_matches',
@@ -22,7 +24,8 @@ PERIOD_GROUP_FIELDS = (
 
 
 def _binding(day, report_ref, scope):
-    if checked_day(day).isoformat() != day or scope not in (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE):
+    scopes = (DAY_METRICS_SCOPE, PERIOD_METRICS_SCOPE, PACE_REVIEW_SCOPE, ORDERED_REVIEW_SCOPE)
+    if checked_day(day).isoformat() != day or scope not in scopes:
         raise ValueError('GORICAL_SCORE_METRICS_SCOPE')
     return dict(day_jst=day, scope=scope, public_evidence_sha256=checked_sha(report_ref))
 
@@ -42,6 +45,14 @@ def check_score_metrics(raw, day, *, report_ref, scope):
     expected = sha256(codec._report_bytes(_binding(day, report_ref, scope), day)).hexdigest()
     if envelope['day_jst'] != day or envelope['report_sha256'] != expected:
         raise ValueError('GORICAL_SCORE_METRICS_BINDING')
+
+
+def open_score_metrics(raw, owner_private_pem, day, *, report_ref, scope):
+    payload = codec.decrypt_evidence(raw, owner_private_pem)
+    if (payload.get('day_jst') != day or payload.get('safe_report') != _binding(day, report_ref, scope)
+            or type(payload.get('metrics')) is not dict):
+        raise ValueError('GORICAL_SCORE_METRICS_BINDING')
+    return payload['metrics']
 
 
 def public_matched_evaluation(evaluation):

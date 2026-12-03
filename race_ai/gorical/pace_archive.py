@@ -9,9 +9,11 @@ from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_github_evidence_client import API, _job_for_artifact
 from race_ai.keirin_github_origin_evidence import OriginPolicy, _bundle
+from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from . import pace_calibration as pace
+from . import score_privacy
 from .official import T15
 from .replay import JST
 from .shadow_archive import PREFIX as GORICAL_PREFIX
@@ -31,6 +33,7 @@ MAX_ZIP = 65_536
 MAX_RETAINED = 8192
 FUTURE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_REGISTRATION_V1'
 _FUTURE_REVIEW_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V1'
+_FUTURE_REVIEW_PRIVATE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V2'
 FUTURE_WINDOW_DAYS = 7
 FUTURE_MIN_DAYS = 4
 _RETAINED_PACE_REPLAY_COUNT = 4
@@ -497,6 +500,27 @@ def _future_review_path(registration, scope):
     return f"{_FUTURE_REVIEW_PREFIX}/{checked_sha(registration['evidence_sha256'])}/{checked_sha(scope)}.json"
 
 
+def _future_metrics_path(path):
+    return path.removesuffix('.json') + '.metrics.sealed.json'
+
+
+def public_future_review_report(report):
+    fields = ('registration_sha256', 'first_day', 'last_day', 'observed_at', 'state', 'final_pace_scale',
+              'paired_jst_days', 'paired_races', 'paired_rider_starts', 'missing_days', 'operational_model_changed')
+    value = {field: report[field] for field in fields}
+    _need(type(report['reasons']) is list and all(reason in _REASON_CODES for reason in report['reasons']),
+          'FUTURE_REVIEW_REASONS')
+    value.update(schema='GORICAL_OFFICIAL_PACE_FUTURE_PUBLIC_V2', reasons=report['reasons'],
+                 by_day=[{key: row[key] for key in ('day', 'paired_races', 'paired_rider_starts')}
+                         for row in report['by_day']])
+    return value
+
+
+def _future_review_metrics_ref(document):
+    return digest({key: value for key, value in document.items()
+                   if key not in ('evidence_sha256', 'metrics_cipher_sha256')})
+
+
 def _closed_future_windows(paths, today):
     for path in sorted(paths, reverse=True):
         name = path.removeprefix(FUTURE_PREFIX + '/')
@@ -522,24 +546,48 @@ def next_closed_future_review(repo, pin, at):
     return None
 
 
-def _prior_future_review(repo, head, registration):
+def _checked_future_review(repo, head, registration, path, raw, private_pem):
+    from .pace_prospective import EVALUATION_SCHEMA
+
+    record = json.loads(raw)
+    schema = record.get('schema')
+    _need(schema in (_FUTURE_REVIEW_SCHEMA, _FUTURE_REVIEW_PRIVATE_SCHEMA), 'FUTURE_RESEARCH_HISTORY')
+    _sealed(record, schema)
+    report = record['report']
+    encrypted = None
+    if schema == _FUTURE_REVIEW_PRIVATE_SCHEMA:
+        fields = {'schema', 'official_index_commit', 'scoring_code_commit', 'input_tree_sha256', 'report',
+                  'research_decision', 'metrics_cipher_sha256', 'evidence_sha256'}
+        _need(record.keys() == fields, 'FUTURE_REVIEW_PUBLIC_FIELDS')
+        encrypted = archive.read_blob_bytes(repo, head, _future_metrics_path(path), max_bytes=MAX_CIPHER_BYTES)
+        _need(bool(private_pem) and encrypted is not None
+              and sha256(encrypted).hexdigest() == record['metrics_cipher_sha256'], 'FUTURE_REVIEW_METRICS_PAIR')
+        report = score_privacy.open_score_metrics(encrypted, private_pem, registration['last_day'],
+                                                   report_ref=_future_review_metrics_ref(record),
+                                                   scope=score_privacy.PACE_REVIEW_SCOPE)
+        _need(public_future_review_report(report) == record['report'], 'FUTURE_REVIEW_PUBLIC_BINDING')
+    _sealed(report, EVALUATION_SCHEMA)
+    _need(report['registration_sha256'] == registration['evidence_sha256']
+          and path == _future_review_path(registration, record['input_tree_sha256'])
+          and type(record['official_index_commit']) is str and archive.COMMIT.fullmatch(record['official_index_commit']),
+          'FUTURE_RESEARCH_HISTORY_BINDING')
+    return record, report, encrypted
+
+
+def _prior_future_review(repo, head, registration, private_pem):
     identity = checked_sha(registration['evidence_sha256'])
     prefix = f'{_FUTURE_REVIEW_PREFIX}/{identity}/'
     _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
                               '--diff-filter=A', '-1', '--format=', '--name-only', head, '--', prefix)
-    paths = listing.splitlines()
-    if not paths:
+    if not listing:
         return None
-    _need(len(paths) == 1, 'FUTURE_RESEARCH_HISTORY')
+    entries = listing.splitlines()
+    paths = [path for path in entries
+             if not re.fullmatch(re.escape(prefix) + r'[a-f0-9]{64}\.metrics\.sealed\.json', path)]
+    _need(len(paths) == 1 and set(entries) <= {paths[0], _future_metrics_path(paths[0])}, 'FUTURE_RESEARCH_HISTORY')
     raw = archive.read_blob_bytes(repo, head, paths[0], max_bytes=MAX_RETAINED)
     _need(raw is not None, 'FUTURE_RESEARCH_HISTORY')
-    record = json.loads(raw)
-    _sealed(record, _FUTURE_REVIEW_SCHEMA)
-    _need(record['report']['registration_sha256'] == identity
-          and paths[0] == _future_review_path(registration, record['input_tree_sha256'])
-          and type(record['official_index_commit']) is str and archive.COMMIT.fullmatch(record['official_index_commit']),
-          'FUTURE_RESEARCH_HISTORY_BINDING')
-    return record
+    return _checked_future_review(repo, head, registration, paths[0], raw, private_pem)
 
 
 def _research_pace_decision(report, previous):
@@ -570,7 +618,7 @@ def _research_pace_decision(report, previous):
                 operational_model_changed=False)
 
 
-def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
+def read_research_pace_selection(repo, pin, first_day, target_day, code_commit, *, private_pem=None):
     """Use the current reviewed selection only in a later research replay."""
     from .pace_prospective import EVALUATION_SCHEMA
 
@@ -578,8 +626,9 @@ def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
     last = first + timedelta(days=FUTURE_WINDOW_DAYS - 1)
     registration = read_compatible_future_registration(repo, pin, last.isoformat(), code_commit)
     _need(registration is not None and registration['first_day'] == first_day, 'FUTURE_RESEARCH_SELECTION_REGISTRATION')
-    record = _prior_future_review(repo, pin, registration)
-    _need(record is not None, 'FUTURE_RESEARCH_SELECTION_UNAVAILABLE')
+    latest = _prior_future_review(repo, pin, registration, private_pem)
+    _need(latest is not None, 'FUTURE_RESEARCH_SELECTION_UNAVAILABLE')
+    record, report, encrypted = latest
     scope = _future_review_tree(repo, pin, registration)
     _need(record['input_tree_sha256'] == scope, 'FUTURE_RESEARCH_SELECTION_SCOPE')
 
@@ -592,10 +641,15 @@ def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
     _, changes = archive._cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--no-renames',
                               '--name-status', '-r', introduced)
     raw = archive.read_blob_bytes(repo, introduced, path, max_bytes=MAX_RETAINED)
-    _need(changes == f'A\t{path}' and raw is not None and json.loads(raw) == record,
+    expected = [f'A\t{path}']
+    if encrypted is not None:
+        metrics_path = _future_metrics_path(path)
+        expected.append(f'A\t{metrics_path}')
+        _need(archive.read_blob_bytes(repo, introduced, metrics_path, max_bytes=MAX_CIPHER_BYTES) == encrypted,
+              'FUTURE_RESEARCH_SELECTION_METRICS_IMMUTABILITY')
+    _need(sorted(changes.splitlines()) == sorted(expected) and raw is not None and json.loads(raw) == record,
           'FUTURE_RESEARCH_SELECTION_IMMUTABILITY')
 
-    report = record['report']
     _sealed(report, EVALUATION_SCHEMA)
     observed = clock(report['observed_at'])
     earliest_target_t15 = datetime.combine(target, time.min, JST) - T15
@@ -610,8 +664,8 @@ def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
     _need(lineage == 0 and _future_review_tree(repo, source_pin, registration) == scope,
           'FUTURE_RESEARCH_SELECTION_LINEAGE')
 
-    previous = _prior_future_review(repo, parent, registration)
-    decision = _research_pace_decision(report, previous)
+    previous = _prior_future_review(repo, parent, registration, private_pem)
+    decision = _research_pace_decision(report, previous[0] if previous else None)
     _need(record['research_decision'] == decision, 'FUTURE_RESEARCH_SELECTION_DECISION')
     return dict(scope='RETAINED_PACE_RESEARCH_REPLAY', state=decision['state'],
                 final_pace_scale=decision['selected_final_pace_scale'],
@@ -619,7 +673,7 @@ def read_research_pace_selection(repo, pin, first_day, target_day, code_commit):
                 input_tree_sha256=scope, review_archive_commit=introduced, operational_model_changed=False)
 
 
-def plan_retained_pace_replay(repo, pin, code_commit, *, at):
+def plan_retained_pace_replay(repo, pin, code_commit, *, at, private_pem=None):
     """Schedule yesterday's research replay only from the latest closed study."""
     _need(type(code_commit) is str and archive.COMMIT.fullmatch(code_commit), 'FUTURE_CODE_PIN')
     official._check_archive_commit(repo, pin)
@@ -638,17 +692,18 @@ def plan_retained_pace_replay(repo, pin, code_commit, *, at):
     if not revisions or any(clock(revision['observed_at']) >= as_of for revision in revisions):
         return None
     first = latest[0].isoformat()
-    selection = read_research_pace_selection(repo, pin, first, day, code_commit)
+    selection = read_research_pace_selection(repo, pin, first, day, code_commit, private_pem=private_pem)
     if selection['state'] not in ('RESEARCH_PACE_ADOPTED', 'RESEARCH_PACE_RETAINED', 'RESEARCH_PACE_ROLLED_BACK'):
         return None
     return dict(day=day, study_first_day=first, archive_commit=pin, count=count,
                 review_evidence_sha256=checked_sha(selection['review_evidence_sha256']))
 
 
-def append_future_review(repo, pin, code, registration, scope, report, *, synthetic_local=False):
+def append_future_review(repo, pin, code, registration, scope, report, *, private_pem=None, synthetic_local=False):
     """Retain the first safe aggregate for this exact official input tree."""
     from .pace_prospective import EVALUATION_SCHEMA
 
+    _need(bool(private_pem) or synthetic_local, 'FUTURE_REVIEW_OWNER_KEY')
     _sealed(report, EVALUATION_SCHEMA)
     _need(type(pin) is str and archive.COMMIT.fullmatch(pin) and type(code) is str and archive.COMMIT.fullmatch(code)
           and report['registration_sha256'] == registration['evidence_sha256']
@@ -665,30 +720,47 @@ def append_future_review(repo, pin, code, registration, scope, report, *, synthe
         head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
         lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, head, okay=True)
         _need(lineage == 0, 'FUTURE_REVIEW_LINEAGE')
+        if _future_review_tree(repo, head, registration) != scope:
+            return dict(written=False, state='HELD_FUTURE_REVIEW_SCOPE_CHANGED', archive_commit=head)
         existing = archive.read_blob_bytes(repo, head, path, max_bytes=MAX_RETAINED)
         if existing is not None:
-            saved = json.loads(existing)
-            marker = _sealed(saved, _FUTURE_REVIEW_SCHEMA)
-            _need(saved['input_tree_sha256'] == scope and saved['report']['registration_sha256'] ==
-                  registration['evidence_sha256'], 'FUTURE_REVIEW_CONFLICT')
-            return dict(written=False, archive_commit=head, retained_evidence_sha256=marker,
+            saved, _, _ = _checked_future_review(repo, head, registration, path, existing, private_pem)
+            return dict(written=False, archive_commit=head, retained_evidence_sha256=saved['evidence_sha256'],
                         research_decision=saved.get('research_decision'))
-        previous = _prior_future_review(repo, head, registration)
-        if previous is not None:
+        prior = _prior_future_review(repo, head, registration, private_pem)
+        previous = prior[0] if prior else None
+        if previous:
             lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
                                       previous['official_index_commit'], pin, okay=True)
             _need(lineage == 0, 'FUTURE_RESEARCH_REVIEW_PIN_OUTDATED')
         decision = _research_pace_decision(report, previous)
-        document = pace._seal(dict(schema=_FUTURE_REVIEW_SCHEMA, official_index_commit=pin, scoring_code_commit=code,
-                                   input_tree_sha256=scope, report=report, research_decision=decision))
+        document = dict(schema=_FUTURE_REVIEW_SCHEMA, official_index_commit=pin, scoring_code_commit=code,
+                        input_tree_sha256=scope, report=report, research_decision=decision)
+        entries = {}
+        if private_pem:
+            document.update(schema=_FUTURE_REVIEW_PRIVATE_SCHEMA, report=public_future_review_report(report))
+            report_ref = _future_review_metrics_ref(document)
+            encrypted = score_privacy.seal_score_metrics(repo, registration['last_day'],
+                                                         report_ref=report_ref,
+                                                         scope=score_privacy.PACE_REVIEW_SCOPE,
+                                                         observed_at=report['observed_at'], metrics=report)
+            _need(score_privacy.open_score_metrics(encrypted, private_pem, registration['last_day'],
+                                                   report_ref=report_ref,
+                                                   scope=score_privacy.PACE_REVIEW_SCOPE) == report,
+                  'FUTURE_REVIEW_METRICS_READBACK')
+            document['metrics_cipher_sha256'] = sha256(encrypted).hexdigest()
+            entries[_future_metrics_path(path)] = encrypted
+        document = pace._seal(document)
         raw = (json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
         _need(len(raw) < MAX_RETAINED, 'FUTURE_REVIEW_BYTES')
-        status, after = archive._push_archive_files(repo, head, {path: raw}, 'archive(keirin): GORICAL future pace review')
+        entries[path] = raw
+        status, after = archive._push_archive_files(repo, head, entries, 'archive(keirin): GORICAL future pace review')
         if status == 0:
             head = official.fetch_partial_head(repo, with_ancestry=True, synthetic_local=synthetic_local)
             lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', after, head, okay=True)
             _need(lineage == 0 and archive.read_blob_bytes(repo, head, path, max_bytes=MAX_RETAINED) == raw,
                   'FUTURE_REVIEW_READBACK')
+            _checked_future_review(repo, head, registration, path, raw, private_pem)
             return dict(written=True, archive_commit=after, retained_evidence_sha256=document['evidence_sha256'],
                         research_decision=decision)
     raise archive.GitCipherArchiveError('GORICAL_PACE_FUTURE_REVIEW_CONCURRENT_WRITE_EXHAUSTED')
