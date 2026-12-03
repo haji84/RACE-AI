@@ -217,6 +217,7 @@ Macの6定期処理にCodexの直接呼び出しは確認されていない。Ch
 - 公開予想を12月2日は[70件](https://github.com/haji84/RACE-AI/blob/aeaeaaf9f8dea6507bfb6e38f506a0050d165ea4/racecard-forecasts/2026-12-02.json)、12月3日は[75件](https://github.com/haji84/RACE-AI/blob/aeaeaaf9f8dea6507bfb6e38f506a0050d165ea4/racecard-forecasts/2026-12-03.json)で読戻し。12月2日の[公開結果照合は70/70件](https://github.com/haji84/RACE-AI/blob/22af25cc67e52ad26c4f786a213222ba92b3bbe4/results/2026-12-02.json)。サイト配信版69（ソース `dc4d81000c91fe2da66c032ec274686748e77a50`）から、公開予想の保存総数と締切前A/B原本の確認数を個別に表示する。DT-R1とGORIONEはBと同じ買い目表示を使う。画面幅390pxで三連単・二車単の2列を確認した。
 - 12月3日06:15 JSTに既存の保護付き取得を[再開](https://github.com/haji84/RACE-AI/actions/runs/46972437645)。公式出走表のHTTP 502から復旧して、7件を追加暗号保存し、[別ランナーで7件を照合](https://github.com/haji84/RACE-AI/actions/runs/46972437645/job/143797785698)。[公開A/B原本は23件から30件](https://github.com/haji84/RACE-AI/blob/482fa748dc82b7c01052b3f28e6b3d88bdc705e3/forecasts/2026-12-03.json)。取得枠待ち32件、選手プロフィールと出走表の不一致1件。この実行は未登録のS級一次予選11件、L級ガールズ一般1件も検出し、各1件の当日出走表と級班を確認した。
 - 実走で確認した `S級一次予選`（9車、S1・S2）と `L級ガールズ一般`（7車、L1）の2表記を既存の種目分類に追加する。選手照合・ライン・締切・暗号保存・独立読戻しの条件は従来どおり。次の取得で、同じ表記の個別レースが既存条件を通過し、原本を読み戻せた件数を記録する。
+- 12月4日07:06 JSTに公式の `S級二次予選`（9車、S1・S2）の出走表を確認した。登録7レースの種目判定に同じ表記を追加し、各レースは公式の車番・選手・ライン・締切の照合を通ってから保存する。 [公式取得](https://github.com/haji84/RACE-AI/actions/runs/47213175431)
 
 ### 競りがあるレースの公開B予想
 

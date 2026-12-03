@@ -264,7 +264,7 @@ class NationwideExtensionTests(unittest.TestCase):
 
     def test_exact_observed_round_names_keep_raw_stage_without_inventing_advance_rules(self):
         cases=(('S級一次予選','S'),('S級一次予選1','S'),('S級一次予選2','S'),('S級選抜','S'),
-            ('S級二次予選B','S'),('S級二次予選A','S'),('S級ダイヤモンドレース','S'),
+            ('S級二次予選','S'),('S級二次予選B','S'),('S級二次予選A','S'),('S級ダイヤモンドレース','S'),
             ('S級一般','S'),('S級特選','S'),('S級準決勝','S'),('S級特別優秀','S'),('S級決勝','S'),
             ('L級ガールズ予選','GIRLS'),('L級ガールズ一般','GIRLS'),('L級ガールズ準決勝','GIRLS'),
             ('L級ガールズ選抜','GIRLS'),('L級ガールズ特選','GIRLS'),('L級ガールズ決勝','GIRLS'))
@@ -280,7 +280,7 @@ class NationwideExtensionTests(unittest.TestCase):
                 self.assertFalse(out['all_prediction_coverage_complete'])
 
     def test_observed_label_still_requires_live_navigation_and_matching_card_grade(self):
-        args=self.labelled_arguments('S級二次予選A','S');card=args['card_arguments']
+        args=self.labelled_arguments('S級二次予選','S');card=args['card_arguments']
         original=card['detail_raw']
         card['detail_raw']=original.replace(b'"kyuhan": "S1"',b'"kyuhan": "L1"')
         card['detail_sha256']=sha256(card['detail_raw']).hexdigest()
