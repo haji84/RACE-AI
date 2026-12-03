@@ -249,6 +249,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
         self.assertIn("options: ['round-form', 'recent-race-load']", workflow)
         self.assertIn("default: 'round-form'", workflow)
+        self.assertIn("inputs.study == 'recent-race-load' && '-recent-race-load' || ''", workflow)
         self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load'"), 2)
         trial = workflow.split('      - name: Measure pre-cutoff recent race load', 1)[1]
         self.assertIn('--compare-recent-race-load --sealed-recent-race-load-metrics "$sealed"', trial)

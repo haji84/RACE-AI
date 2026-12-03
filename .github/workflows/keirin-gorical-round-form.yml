@@ -31,7 +31,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: gorical-official-round-form-${{ github.ref }}-${{ inputs.day }}
+  group: gorical-official-round-form-${{ github.ref }}-${{ inputs.day }}${{ inputs.study == 'recent-race-load' && '-recent-race-load' || '' }}
   cancel-in-progress: false
 
 env:
