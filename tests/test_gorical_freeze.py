@@ -539,6 +539,78 @@ class GoricalFreezeTests(unittest.TestCase):
                 prepare.assert_not_called()
                 compare.assert_not_called()
 
+    def test_source_ready_compares_one_new_candidate_in_a_later_batch(self):
+        cutoff_by_race = {RACE: CUTOFF, '202610080102': CUTOFF + timedelta(minutes=1),
+                          '202610080103': CUTOFF + timedelta(minutes=2)}
+        self.store.index['originals'] = {
+            race: dict(race_id=race, cutoff_at=cutoff.isoformat(), evidence_sha256='1' * 64)
+            for race, cutoff in cutoff_by_race.items()
+        }
+        existing = freeze._slot(DAY, RACE)
+
+        def source(race, at):
+            return freeze.OfficialInputs(dict(card(), race_id=race, cutoff_at=cutoff_by_race[race].isoformat(),
+                inputs_as_of=at), [], {}, matched_source_proof())
+
+        load = Mock(side_effect=source)
+        prepare = Mock()
+        compare = Mock(side_effect=lambda source, forecast, at, started: matched_arms(forecast))
+        report = self.freeze_day(source=load, compare=compare, automatic_comparison=True, source_ready_comparison=True,
+                                 prepare_comparators=prepare, count=2, existing_slots=(existing,))
+        self.assertEqual(report['coverage']['existing_slot_preserved'], 1)
+        self.assertEqual(report['new_ciphertexts'], 2)
+        self.assertEqual(report['coverage']['matched_dt_r1_saved'], 1)
+        prepare.assert_called_once_with()
+        compare.assert_called_once()
+        self.assertEqual([call.args[0] for call in load.call_args_list], ['202610080102', '202610080103'])
+        self.assertEqual(compare.call_args.args[0].card['race_id'], '202610080102')
+        self.assertFalse((self.folder / (existing + '.sealed.json')).exists())
+
+    def test_source_ready_holds_near_cutoff_and_times_out_with_original_preserved(self):
+        for label, seconds in (('near', 61), ('timeout', 0)):
+            with self.subTest(label=label):
+                self.folder = self.folder.with_name(label)
+                now = START + timedelta(seconds=seconds)
+
+                def timeout(*_):
+                    nonlocal now
+                    now += timedelta(seconds=37)
+                    raise TimeoutError('optional worker budget')
+
+                prepare, compare = Mock(), Mock(side_effect=timeout)
+                report = self.freeze_day(compare=compare, automatic_comparison=True, source_ready_comparison=True,
+                                         now=lambda: now, prepare_comparators=prepare, existing_slots=('e' * 64,))
+                self.assertEqual(report['new_ciphertexts'], 1)
+                if label == 'near':
+                    self.assertEqual(report['coverage']['automatic_comparison_outside_compute_reserve'], 1)
+                    prepare.assert_not_called()
+                    compare.assert_not_called()
+                else:
+                    self.assertEqual(report['coverage']['matched_model_compute_budget_held'], 1)
+                    prepare.assert_called_once_with()
+                    compare.assert_called_once()
+                path, = self.folder.iterdir()
+                self.assertNotIn('matched_inputs', freeze.codec.decrypt_evidence(path.read_bytes(), self.private))
+
+    def test_source_ready_keeps_existing_local_cipher_and_checks_mode(self):
+        self.freeze_day()
+        original, = self.folder.iterdir()
+        first = original.read_bytes()
+        later_race = '202610080102'
+        self.store.index['originals'][later_race] = dict(self.store.index['originals'][RACE], race_id=later_race)
+        prepare, compare = Mock(), Mock()
+        report = self.freeze_day(compare=compare, automatic_comparison=True, source_ready_comparison=True,
+                                 prepare_comparators=prepare)
+        self.assertEqual(report['new_ciphertexts'], 1)
+        self.assertEqual(report['coverage']['automatic_comparison_existing_slots_held'], 1)
+        self.assertEqual(original.read_bytes(), first)
+        prepare.assert_not_called()
+        compare.assert_not_called()
+        for source_ready, auto in ((True, False), ('true', True)):
+            with self.subTest(source_ready=source_ready, auto=auto), self.assertRaisesRegex(
+                    ValueError, 'GORICAL_SHADOW_SOURCE_READY_COMPARISON_REQUIRES_AUTOMATIC'):
+                self.freeze_day(source_ready_comparison=source_ready, automatic_comparison=auto)
+
     def test_optional_prepare_failure_or_remaining_reserve_preserves_the_primary_cipher(self):
         for label, error, elapsed in (
             ('failure', RuntimeError('private dependency error'), 10),

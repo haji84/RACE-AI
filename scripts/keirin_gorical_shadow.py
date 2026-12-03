@@ -93,7 +93,7 @@ def _prepare_automatic_comparators():
     if find_spec('lightgbm') is not None:
         return
     # Reuse the existing pinned comparator wheel. The optional install runs
-    # only after the first daily race clears its time budget.
+    # only after an eligible race has enough time to seal its P1 forecast.
     environment = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
     environment['PIP_CONFIG_FILE'] = os.devnull
     try:
@@ -150,7 +150,7 @@ def _result_wakeup_retained(repo, pin, day):
 
 
 def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False,
-            automatic_comparison=False):
+            automatic_comparison=False, source_ready_comparison=False):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
     result_wakeup = _result_wakeup_retained(repo, index, day)
@@ -171,6 +171,7 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
             owner_public_pem=(repo / OWNER_PUBLIC_KEY).read_bytes(), output_dir=staging, count=2,
             predict=predict, config=config, existing_slots=frozen_slots(repo, index, day),
             compare_existing=compare_existing, automatic_comparison=automatic_comparison,
+            source_ready_comparison=source_ready_comparison,
             prepare_comparators=_prepare_automatic_comparators if automatic_comparison else None)
         objects = []
         for path in sorted(staging.glob('*.sealed.json')):
@@ -390,11 +391,12 @@ def main(argv=None):
             if not private or args.output is None:
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
-                automatic = os.environ['GITHUB_EVENT_NAME'] in _AUTOMATIC_EVENTS
+                event = os.environ['GITHUB_EVENT_NAME']
                 report = _freeze(args.repo, args.output, run, commit, private,
                                  compare_existing=args.compare_existing_models,
                                  adaptive_monte_carlo=args.adaptive_monte_carlo,
-                                 automatic_comparison=automatic)
+                                 automatic_comparison=event in _AUTOMATIC_EVENTS,
+                                 source_ready_comparison=event == 'repository_dispatch')
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)
