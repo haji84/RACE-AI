@@ -97,6 +97,20 @@ class GithubEvidenceTransport(unittest.TestCase):
             client.job_log('123/other')
         self.assertEqual(len(calls),1)
 
+    def test_weather_score_lookup_allows_only_an_exact_scope_name(self):
+        module = self.module()
+        calls = []
+        def response(request, **kwargs):
+            calls.append((request.method, request.full_url))
+            return Response(b'{"total_count":0,"artifacts":[]}', url=request.full_url)
+        client = module.GitHubEvidenceClient(open_request=response)
+        endpoint = '/actions/artifacts?per_page=100&name=gorical-weather-auto-scores-' + 'a' * 64
+        self.assertEqual(client.json(endpoint), {'total_count': 0, 'artifacts': []})
+        for invalid in (endpoint[:-1], endpoint + '&page=2', endpoint + '-123', '/actions/artifacts?per_page=100'):
+            with self.assertRaisesRegex(ValueError, 'PATH_NOT_ALLOWED'):
+                client.json(invalid)
+        self.assertEqual(calls, [('GET', module.API + endpoint)])
+
     def test_duplicate_named_job_or_artifact_never_selects_arbitrarily(self):
         module = self.module()
         with self.assertRaisesRegex(ValueError, 'AMBIGUOUS'):
