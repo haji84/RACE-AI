@@ -66,6 +66,7 @@ jobs:
       has_archived: ${{ steps.freeze.outputs.has_archived }}
       archive_revision: ${{ steps.freeze.outputs.archive_revision }}
       completed_source_comparison: ${{ steps.source.outputs.completed_source_comparison }}
+      retained_source_supplement: ${{ steps.source.outputs.retained_source_supplement }}
     steps:
       - name: Confirm the triggering official capture job completed successfully
         id: source
@@ -80,11 +81,11 @@ jobs:
         run: |
           set -euo pipefail
           verify_official_source_jobs() {
-            local run="$1" attempt="$2" head="$3" day="$4" completed="${5:-false}"
+            local run="$1" attempt="$2" head="$3" day="$4" completed="${5:-false}" readback_status="${6:-success}"
             jq -es --argjson run "$run" --argjson attempt "$attempt" --arg head "$head" --arg day "$day" \
-              --argjson completed "$completed" '
-              def successful: .run_id == $run and .run_attempt == $attempt and .head_sha == $head
-                and .status == "completed" and .conclusion == "success";
+              --argjson completed "$completed" --arg readback_status "$readback_status" '
+              def exact_job: .run_id == $run and .run_attempt == $attempt and .head_sha == $head
+                and .status == "completed";
               def jst_day: fromdateiso8601 + 32400 | strftime("%Y-%m-%d");
               . as $pages | [.[].jobs[]] as $jobs
               | length > 0 and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
@@ -93,7 +94,8 @@ jobs:
                 and ([$jobs[] | select(.name == "official-sp-capture")] as $capture
                   | [$jobs[] | select(.name == "official-sp-independent-readback")] as $readback
                   | ($capture | length) == 1 and ($readback | length) == 1
-                    and ($capture[0] | successful) and ($readback[0] | successful)
+                    and ($capture[0] | exact_job and .conclusion == "success")
+                    and ($readback[0] | exact_job and .conclusion == $readback_status)
                     and ($readback[0].completed_at | jst_day) == $day
                     and ($completed == false or (
                       ($capture[0].completed_at | jst_day) == $day and
@@ -205,20 +207,29 @@ jobs:
           if ! jq -es 'any(.[].jobs[]; .name == "official-sp-capture" and
               .status == "completed" and .conclusion == "success")' <<< "$inventory" >/dev/null; then exit 0; fi
           printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-          # Reuse the job listing for ordinary P1. A later attempt can still
-          # permit the freeze, but cannot authorize comparison for this event.
+          # New source readback admits comparison. A successful inventory
+          # with no new readback can only supplement already preserved inputs.
           if [[ "${UPSTREAM_WORKFLOW_PATH:-}" == .github/workflows/keirin-nationwide-ab-auto.yml &&
                 "$UPSTREAM_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$UPSTREAM_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             day="$(TZ=Asia/Tokyo date +%F)"
             if verify_official_source_jobs "$UPSTREAM_RUN_ID" "$UPSTREAM_RUN_ATTEMPT" "$UPSTREAM_HEAD_SHA" "$day" true \
                 <<< "$inventory"; then
-              binding="$(jq -nc --argjson run "$UPSTREAM_RUN_ID" --argjson attempt "$UPSTREAM_RUN_ATTEMPT" \
-                --arg head "$UPSTREAM_HEAD_SHA" --arg day "$day" \
-                '{run_id: $run, run_attempt: $attempt, head_sha: $head, day: $day}')"
-              printf 'completed_source_comparison=%s\n' "$binding" >> "$GITHUB_OUTPUT"
+              binding_name=completed_source_comparison
               printf 'GORICAL completed source verified run=%s attempt=%s day=%s\n' \
                 "$UPSTREAM_RUN_ID" "$UPSTREAM_RUN_ATTEMPT" "$day"
+            elif [[ "${UPSTREAM_CONCLUSION:-}" == success ]] &&
+                verify_official_source_jobs "$UPSTREAM_RUN_ID" "$UPSTREAM_RUN_ATTEMPT" "$UPSTREAM_HEAD_SHA" "$day" \
+                  true skipped <<< "$inventory"; then
+              binding_name=retained_source_supplement
+              printf 'GORICAL retained source verified run=%s attempt=%s day=%s\n' \
+                "$UPSTREAM_RUN_ID" "$UPSTREAM_RUN_ATTEMPT" "$day"
+            else
+              exit 0
             fi
+            binding="$(jq -nc --argjson run "$UPSTREAM_RUN_ID" --argjson attempt "$UPSTREAM_RUN_ATTEMPT" \
+              --arg head "$UPSTREAM_HEAD_SHA" --arg day "$day" \
+              '{run_id: $run, run_attempt: $attempt, head_sha: $head, day: $day}')"
+            printf '%s=%s\n' "$binding_name" "$binding" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.source.outputs.ready == 'true'
@@ -338,7 +349,7 @@ jobs:
         id: attest
         env:
           ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
-          GORICAL_COMPLETED_SOURCE_COMPARISON: ${{ needs.freeze.outputs.completed_source_comparison }}
+          GORICAL_COMPLETED_SOURCE_SUPPLEMENT: ${{ needs.freeze.outputs.completed_source_comparison || needs.freeze.outputs.retained_source_supplement }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail

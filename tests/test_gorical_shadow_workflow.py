@@ -300,6 +300,36 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual(out, '')
         self.assertEqual(len(calls), 1)
 
+    def test_fresh_inventory_with_skipped_readback_can_supplement_only_retained_inputs(self):
+        env = dict(GITHUB_EVENT_NAME='workflow_run', UPSTREAM_WORKFLOW_PATH=SOURCE,
+                   UPSTREAM_RUN_ATTEMPT=str(ATTEMPT), UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION='success')
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        completed, out, calls = self.receiver(inventory=jobs(conclusion='skipped'), **env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        ready, proof = out.splitlines()
+        self.assertEqual(ready, 'ready=true')
+        name, binding = proof.split('=', 1)
+        self.assertEqual(name, 'retained_source_supplement')
+        self.assertEqual(json.loads(binding), PAYLOAD)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('GORICAL_COMPLETED_SOURCE_SUPPLEMENT: ${{ needs.freeze.outputs.completed_source_comparison || '
+                      'needs.freeze.outputs.retained_source_supplement }}', workflow)
+
+        for inventory, changes in (
+            (jobs(conclusion='failure'), {}),
+            (jobs(conclusion='skipped', head_sha='c' * 40), {}),
+            (jobs(conclusion='skipped', completed_at='2026-12-01T22:20:22Z'), {}),
+            (jobs(conclusion='skipped', completed_at='2026-11-30T22:20:23Z'), {}),
+            (jobs(conclusion='skipped'), {'UPSTREAM_CONCLUSION': 'failure'}),
+            ([job('official-sp-capture', completed_at='2026-11-30T22:20:23Z'),
+              job('official-sp-independent-readback', conclusion='skipped')], {}),
+        ):
+            with self.subTest(inventory=inventory, changes=changes):
+                completed, out, calls = self.receiver(inventory=inventory, **dict(env, **changes))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(out, 'ready=true\n')
+                self.assertEqual(len(calls), 1)
+
     def test_result_completion_checks_the_exact_successful_observer(self):
         freeze_gate = (ROOT / 'keirin-gorical-shadow.yml').read_text().split('  freeze:\n', 1)[1].split('    permissions:', 1)[0]
         for required in ("github.event.action == 'completed'", "github.event.workflow_run.status == 'completed'",
