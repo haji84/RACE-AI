@@ -194,7 +194,18 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-score.yml@refs/heads/main'", workflow)
         self.assertIn('--as-of "$as_of" --result-set-sha256 "$result_set"', workflow)
         self.assertIn('if: steps.segment.outputs.artifact_name !=', workflow)
+        self.assertIn('name: Upload encrypted lap audit evidence', workflow)
         self.assertNotIn('contents: write', workflow)
+
+    def test_lap_audit_action_refs_are_complete_pins_shared_with_the_protected_scorer(self):
+        uses = re.compile(r'^\s*-\s+uses:\s+(actions/\S+@\S+)$', re.MULTILINE)
+        protected_actions = set(uses.findall(WORKFLOW.read_text()))
+        workflow = WORKFLOW.with_name('keirin-gorical-lap-segment-audit.yml').read_text()
+        lap_actions = uses.findall(workflow)
+        self.assertEqual(len(lap_actions), 3)
+        for action in lap_actions:
+            self.assertRegex(action, r'^actions/[a-z0-9-]+@[0-9a-f]{40}$')
+            self.assertIn(action, protected_actions)
 
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
         score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]

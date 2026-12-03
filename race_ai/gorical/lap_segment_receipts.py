@@ -81,7 +81,7 @@ def _retained(client, artifact, report, code_sha, scope):
     _require(_matches_job(upstream, run, attempt) and _matches_job(audit, run, attempt))
     upstream_start, upstream_end = _step(upstream, 'Score exact GORICAL originals against the retained official result revision')
     audit_start, audit_end = _step(audit, 'Compare the verified lap study with the fixed official snapshot')
-    upload_start, upload_end = _step(audit, 'Run actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9')
+    upload_start, upload_end = _step(audit, 'Upload encrypted lap audit evidence')
     sealed_at = clock(json.loads(sealed)['observed_at']).replace(microsecond=0)
     _require(upstream_start <= observed.replace(microsecond=0) <= upstream_end
              <= _window(upstream)[1] <= _window(audit)[0] <= audit_start
