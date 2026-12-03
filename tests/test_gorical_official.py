@@ -91,7 +91,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
 
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
              profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
-             late_line_prefix_changed=False, **options):
+             late_line_prefix_changed=False, recent_load_starts=2, recent_load_input_changed=False,
+             recent_load_timing_held=False, **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
@@ -102,7 +103,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         reader = Mock()
         timed_reader = Mock()
         config, observed = SimpleNamespace(trials=1000, max_trials=1000, tolerance=None), []
-        if options.get('compare_late_line_following'):
+        if options.get('compare_late_line_following') or options.get('compare_recent_race_load'):
             from race_ai.gorical.model import SimulationConfig
 
             config = SimulationConfig()
@@ -110,14 +111,14 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
 
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
                     profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None,
-                    weaken_late_line_following=False):
+                    weaken_late_line_following=False, omit_recent_race_load=False):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             candidate = (any(key in card['context'] for key in ('time_band', 'meeting_day'))
                          or any('lap_m' in row['context'] for row in history)
                          or line_role_form is not None or profile_finish_evidence is not None
                          or programmed_distance is not None or rider_final_speed_mps is not None
-                         or weaken_late_line_following
+                         or weaken_late_line_following or omit_recent_race_load
                          or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
@@ -148,6 +149,17 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     prediction['phases']['FOURTH_CORNER']['changed'] = True
                     if late_line_prefix_changed:
                         prediction['phases']['FINAL_HOME']['changed'] = True
+            if options.get('compare_recent_race_load'):
+                from race_ai.gorical.model import RECENT_RACE_LOAD_ABLATION_VERSION
+
+                prediction.update(seed=seed, input_sha256='b' * 64, training_sha256='a' * 64)
+                if omit_recent_race_load:
+                    if recent_load_timing_held and include_half_lap_times:
+                        raise ValueError('GORICAL_HALF_LAP_CROSSING_UNAVAILABLE')
+                    prediction['model_version'] = RECENT_RACE_LOAD_ABLATION_VERSION
+                    prediction['coverage'] = dict(riders_with_recent_race_load=recent_load_starts)
+                    if recent_load_input_changed:
+                        prediction['input_sha256'] = 'c' * 64
             if zero_true:
                 prediction['simulation'] = {'trials': 1000}
                 prediction['phases']['GOAL']['leader'] = {'1': .2, '2': .4, '3': .4}
@@ -159,7 +171,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 forecast = dict(mean_seconds=12, p10_seconds=11, p90_seconds=13)
                 if programmed_distance is not None or rider_final_speed_mps is not None:
                     forecast = dict(mean_seconds=14.5, p10_seconds=13, p90_seconds=15)
-                if weaken_late_line_following:
+                if weaken_late_line_following or omit_recent_race_load:
                     forecast = dict(mean_seconds=13, p10_seconds=12, p90_seconds=14)
                 prediction['half_lap_times'] = {str(car): forecast for car in (1, 2, 3)}
             return prediction
@@ -208,7 +220,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         else:
             self.assertNotIn('history_lookback_days', source.call_args.kwargs)
         if not (verify_half_lap or options.get('compare_programmed_motion') or options.get('compare_rider_pace')
-                or options.get('compare_late_line_following')):
+                or options.get('compare_late_line_following') or options.get('compare_recent_race_load')):
             reader.with_half_lap.assert_not_called()
         self.assertEqual(reader._latest.call_count, 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
@@ -540,6 +552,35 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(comparison['coverage'][hold], 1)
                 self.assertEqual(comparison['outcome_totals'], dict(current={}, candidate={}))
 
+    def test_recent_race_load_pairs_same_admitted_inputs_and_official_revision(self):
+        card = dict(self.inputs.card, context={'lap_m': 400})
+        inputs = official.OfficialInputs(card, self.inputs.history, dict(target=self.row))
+        report, calls, outcomes, _ = self._run(compare=False, inputs=inputs, compare_recent_race_load=True)
+        comparison = report['recent_race_load_comparison']
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+        self.assertEqual(comparison['coverage']['paired_rider_starts_with_recent_race_load'], 2)
+        self.assertEqual(comparison['coverage']['timed_races'], 1)
+        self.assertEqual(comparison['timings']['current']['starts'], 2)
+        self.assertEqual(comparison['timings']['candidate']['starts'], 2)
+        self.assertEqual(comparison['independent_future_races'], 0)
+
+        for flags, held in ((dict(recent_load_starts=0), 'no_recent_race_load_held'),
+                            (dict(recent_load_input_changed=True), 'candidate_forecast_held')):
+            report, _, _, _ = self._run(compare=False, inputs=inputs, compare_recent_race_load=True, **flags)
+            coverage = report['recent_race_load_comparison']['coverage']
+            self.assertEqual(coverage.get('paired_official_results', 0), 0)
+            self.assertEqual(coverage[held], 1)
+
+        for flags in (dict(corrected=True), dict(recent_load_timing_held=True)):
+            report, _, _, _ = self._run(compare=False, inputs=inputs, compare_recent_race_load=True, **flags)
+            comparison = report['recent_race_load_comparison']
+            self.assertEqual(comparison['coverage']['paired_official_results'], 1)
+            self.assertEqual(comparison['coverage']['matched_time_held'], 1)
+            self.assertEqual(comparison['timings']['candidate']['starts'], 0)
+
     def test_late_line_following_scores_same_line_and_official_revision_with_fixed_prefix(self):
         target = self._line_row(self.row, groups=[[1, 2], [3]])
         card = official_race(target, self.as_of)
@@ -829,6 +870,41 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         self.assertNotIn('private_result_weight', str(public))
         self.assertNotIn('7.6543', str(public))
         self.assertNotIn('8.7654', str(public))
+
+    def test_recent_race_load_cli_seals_exact_scores_and_exposes_paired_directions(self):
+        from race_ai.gorical.score_privacy import RECENT_RACE_LOAD_METRICS_SCOPE, check_score_metrics
+        from scripts import keirin_gorical
+
+        comparison = dict(
+            state='PAIRED_RETROSPECTIVE_RESULTS', model_version='fixture-no-recent-race-load',
+            feature_rule='OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1', independent_future_races=0,
+            coverage=dict(candidate_inputs=2, candidate_forecasts=2, paired_official_results=2, timed_races=2,
+                          paired_rider_starts_with_recent_race_load=5, private_result_weight=9831),
+            scores=dict(current={'trifecta': {'races': 2, 'log_loss': 8.7654}},
+                        candidate={'trifecta': {'races': 2, 'log_loss': 7.6543}}),
+            timings=dict(current=dict(starts=4, absolute_error=3.25), candidate=dict(starts=4, absolute_error=4.5)),
+        )
+        exact = dict(scope=official.OFFICIAL_REPLAY, day='2026-12-01', archive_commit='a' * 40,
+                     model_version='fixture', attempted=2, replayed_inputs=2, recent_race_load_comparison=comparison)
+        args = ['official-replay', '--repo', str(Path(__file__).resolve().parents[1]),
+                '--day', exact['day'], '--index-commit', exact['archive_commit'], '--compare-recent-race-load']
+        with (TemporaryDirectory() as temp, patch.object(official, 'run_official_replay', return_value=exact) as replay,
+              patch.dict('os.environ', {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'test-key'})):
+            with redirect_stderr(StringIO()):
+                self.assertEqual(keirin_gorical.main(args), 2)
+            replay.assert_not_called()
+            path, output = Path(temp) / 'recent-race-load.sealed.json', StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(keirin_gorical.main(args + ['--sealed-recent-race-load-metrics', str(path)]), 0)
+            self.assertTrue(replay.call_args.kwargs['compare_recent_race_load'])
+            public = json.loads(output.getvalue())
+            self.assertEqual(public['recent_race_load_comparison']['directions'],
+                             dict(trifecta_log_loss='LOWER', official_half_lap_mae='HIGHER'))
+            self.assertEqual(sha256(path.read_bytes()).hexdigest(), public['metrics_cipher_sha256'])
+            check_score_metrics(path.read_bytes(), exact['day'], report_ref=public['evidence_sha256'],
+                                scope=RECENT_RACE_LOAD_METRICS_SCOPE)
+        for private_value in ('scores', 'private_result_weight', '7.6543', '8.7654', 'absolute_error'):
+            self.assertNotIn(private_value, str(public))
 
     def test_meeting_day_history_uses_the_saved_result_original_not_a_different_retained_result(self):
         original_sha, revision_sha = 'b' * 64, 'c' * 64

@@ -317,24 +317,28 @@ class GoricalFreezeTests(unittest.TestCase):
                     freeze.validate_shadow_cipher(raw, private_pem=self.private,
                                                   expected_cipher_sha256=sha256(raw).hexdigest())
 
-    def test_late_line_following_cannot_be_read_as_primary_p1(self):
-        from race_ai.gorical.model import MODEL_VERSION
+    def test_research_motion_trials_cannot_be_read_as_primary_p1(self):
+        from race_ai.gorical.model import LATE_LINE_FOLLOWING_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION
 
         self.freeze_day()
         path, = self.folder.iterdir()
-        for field in ('config', 'model_version'):
-            with self.subTest(field=field):
-                payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
-                forecast = payload['forecast']
-                if field == 'config':
-                    forecast['config']['late_line_following_scale'] = 0.5
-                else:
-                    forecast['model_version'] = MODEL_VERSION + '-late-line-following'
-                payload['forecast_sha256'] = freeze.digest(forecast)
-                raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
-                with self.assertRaisesRegex(ValueError, 'RESEARCH_LATE_LINE_FOLLOWING_NOT_ADMITTED_FOR_P1'):
-                    freeze.validate_shadow_cipher(raw, private_pem=self.private,
-                                                  expected_cipher_sha256=sha256(raw).hexdigest())
+        for mode, key, scale, version in (
+            ('LATE_LINE_FOLLOWING', 'late_line_following_scale', 0.5, LATE_LINE_FOLLOWING_VERSION),
+            ('RECENT_RACE_LOAD', 'recent_race_load_scale', 0.0, RECENT_RACE_LOAD_ABLATION_VERSION),
+        ):
+            for field in ('config', 'model_version'):
+                with self.subTest(mode=mode, field=field):
+                    payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+                    forecast = payload['forecast']
+                    if field == 'config':
+                        forecast['config'][key] = scale
+                    else:
+                        forecast['model_version'] = version
+                    payload['forecast_sha256'] = freeze.digest(forecast)
+                    raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+                    with self.assertRaisesRegex(ValueError, f'RESEARCH_{mode}_NOT_ADMITTED_FOR_P1'):
+                        freeze.validate_shadow_cipher(raw, private_pem=self.private,
+                                                      expected_cipher_sha256=sha256(raw).hexdigest())
 
     def test_research_pace_scale_cannot_be_read_as_primary_p1(self):
         self.freeze_day()

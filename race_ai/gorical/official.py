@@ -666,7 +666,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
                         compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False,
-                        compare_late_line_following=False, round_history_lookback_days=None):
+                        compare_late_line_following=False, compare_recent_race_load=False,
+                        round_history_lookback_days=None):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -685,7 +686,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_round_stage_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
-            compare_rider_pace, compare_late_line_following)) > 1:
+            compare_rider_pace, compare_late_line_following, compare_recent_race_load)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
     if compare_programmed_motion:
         from .model import PROGRAMMED_MOTION_VERSION
@@ -702,7 +703,13 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
         if config != SimulationConfig():
             raise ValueError('GORICAL_LATE_LINE_FOLLOWING_STUDY_REQUIRES_STANDARD_TRIALS')
-    compare_timing = compare_programmed_motion or compare_rider_pace or compare_late_line_following
+    if compare_recent_race_load:
+        from .model import RECENT_RACE_LOAD_ABLATION_VERSION, SimulationConfig
+
+        if config != SimulationConfig():
+            raise ValueError('GORICAL_RECENT_RACE_LOAD_STUDY_REQUIRES_STANDARD_TRIALS')
+    compare_timing = (compare_programmed_motion or compare_rider_pace or compare_late_line_following
+                      or compare_recent_race_load)
     if compare_timing:
         if (config.trials, config.max_trials, config.tolerance) != (1000, 1000, None):
             raise ValueError('GORICAL_PAIRED_MOTION_STUDY_REQUIRES_1000_TRIALS' if compare_rider_pace else
@@ -721,7 +728,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
-    meeting_days, round_stages, geometry_support = {}, {}, {}
+    meeting_days, round_stages, geometry_support, recent_load_starts = {}, {}, {}, {}
     target_round_stages = Counter()
     if compare_historical_geometry:
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
@@ -766,7 +773,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         try:
             prediction = predict(inputs.card, inputs.history, seed=seed, config=config, **options)
         except ValueError as error:
-            if (not compare_late_line_following or not include_times
+            if (not (compare_late_line_following or compare_recent_race_load) or not include_times
                     or str(error) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE'):
                 raise
             include_times = False
@@ -904,6 +911,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['no_adjusted_rider_starts_held'] += 1
                 continue
             candidate_options.update(rider_final_speed_mps=adjustments, include_half_lap_times=True)
+        elif compare_recent_race_load:
+            card, history = inputs.card, inputs.history
+            candidate_options.update(omit_recent_race_load=True, include_half_lap_times=include_times)
         elif not compare_ordered_mc_calibration:
             continue
         pair_coverage['candidate_inputs'] += 1
@@ -913,7 +923,14 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
                 candidate = ordered_half_count_score_inputs(prediction)
             else:
-                candidate = predict(card, history, seed=seed, config=config, **candidate_options)
+                try:
+                    candidate = predict(card, history, seed=seed, config=config, **candidate_options)
+                except ValueError as error:
+                    if (not compare_recent_race_load or not include_times
+                            or str(error) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE'):
+                        raise
+                    pair_coverage['candidate_half_lap_held'] += 1
+                    candidate = predict(card, history, seed=seed, config=config, omit_recent_race_load=True)
                 expected_version = model_version
                 if compare_programmed_motion:
                     expected_version = PROGRAMMED_MOTION_VERSION
@@ -921,9 +938,12 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                     expected_version = RIDER_PACE_VERSION
                 if compare_late_line_following:
                     expected_version = LATE_LINE_FOLLOWING_VERSION
+                if compare_recent_race_load:
+                    expected_version = RECENT_RACE_LOAD_ABLATION_VERSION
                 if candidate['model_version'] != expected_version:
                     raise ValueError('GORICAL_OFFICIAL_CANDIDATE_MODEL_CHANGED')
-                if (compare_timing and include_times
+                can_compare_timing = include_times and (not compare_recent_race_load or 'half_lap_times' in candidate)
+                if (compare_timing and can_compare_timing
                         and candidate['half_lap_times'].keys() != prediction['half_lap_times'].keys()):
                     raise ValueError('GORICAL_PAIRED_MOTION_TIMING_ROSTER_CHANGED')
                 if compare_rider_pace or compare_late_line_following:
@@ -936,6 +956,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         pair_coverage['changed_post_back_races'] += any(
                             candidate['phases'][phase] != prediction['phases'][phase] for phase in PHASES[4:])
                     pair_coverage['through_final_back_invariance_verified'] += 1
+                if compare_recent_race_load:
+                    if any(candidate[key] != prediction[key] for key in ('seed', 'training_sha256', 'input_sha256')):
+                        raise ValueError('GORICAL_RECENT_RACE_LOAD_INPUT_CHANGED')
+                    loaded = candidate['coverage']['riders_with_recent_race_load']
+                    if type(loaded) is not int or not 0 <= loaded <= 9:
+                        raise ValueError('GORICAL_RECENT_RACE_LOAD_COVERAGE')
+                    if not loaded:
+                        pair_coverage['no_recent_race_load_held'] += 1
+                        continue
+                    recent_load_starts[race_id] = loaded
             if compare_profile_finish_form:
                 used = candidate['coverage']['profile_finish_exposures']
                 if not used:
@@ -1002,6 +1032,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 ordered_zero_counts['candidate'] += candidates[race_id]['trifecta'][ticket] == 0
             if compare_historical_geometry:
                 pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
+            if compare_recent_race_load:
+                pair_coverage['paired_rider_starts_with_recent_race_load'] += recent_load_starts[race_id]
             if compare_timing:
                 candidate_times = candidates[race_id].get('half_lap_times')
                 if pairs and candidate_times is not None:
@@ -1105,6 +1137,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             report['late_line_following_comparison'] = dict(
                 timing_comparison, model_version=LATE_LINE_FOLLOWING_VERSION,
                 feature_rule=LATE_LINE_FOLLOWING_RULE,
+            )
+        if compare_recent_race_load:
+            report['recent_race_load_comparison'] = dict(
+                timing_comparison, model_version=RECENT_RACE_LOAD_ABLATION_VERSION,
+                feature_rule='OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1',
             )
     if verify_half_lap_time:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
