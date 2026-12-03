@@ -422,7 +422,7 @@ def _with_historical_geometry(inputs, venues, target_geometry):
     return history, coverage
 
 
-def _prior_meeting_day(row, reader, private_pem, cache):
+def _prior_scheduled_feature(row, reader, private_pem, cache, verify):
     # Use the producer packet sealed with the exact independently admitted
     # historical result. Older Actions artifacts may have expired.
     from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError
@@ -440,17 +440,20 @@ def _prior_meeting_day(row, reader, private_pem, cache):
         result = store.read(revisions[0], private_pem)
         if result['original_evidence_sha256'] != key[0]:
             raise ValueError('GORICAL_MEETING_DAY_PRIOR_RESULT_LINKAGE')
-        from .meeting_day import verified_scheduled_meeting_day
-
-        day = verified_scheduled_meeting_day(store.read(original, private_pem), original,
-                                             result['origin_packets']['producer'])
+        feature = verify(store.read(original, private_pem), original, result['origin_packets']['producer'])
     except (GitCipherArchiveError, OSError):
         # A transient read must not change the history against a fixed archive.
         raise
     except (KeyError, TypeError, ValueError):
-        day = None
-    cache[key] = day
-    return day
+        feature = None
+    cache[key] = feature
+    return feature
+
+
+def _prior_meeting_day(row, reader, private_pem, cache):
+    from .meeting_day import verified_scheduled_meeting_day
+
+    return _prior_scheduled_feature(row, reader, private_pem, cache, verified_scheduled_meeting_day)
 
 
 def _with_meeting_day_form(inputs, original_meta, *, reader, private_pem, producer_packets, cache):
@@ -485,6 +488,55 @@ def _with_meeting_day_form(inputs, original_meta, *, reader, private_pem, produc
     support['rider_starts_with_meeting_day_history'] = sum(
         entrant['rider_id'] in supported_riders for entrant in card['entrants'])
     return card, history, target_day, support
+
+
+def _with_round_stage_form(inputs, original_meta, *, reader, private_pem, producer_packets, cache):
+    from .round_stage import verified_scheduled_round_stage
+
+    card, source = inputs.card, inputs.comparison_args
+    payload = source['payload']
+    at = card['inputs_as_of']
+    if (card['race_id'] != original_meta['race_id'] or clock(at) != clock(original_meta['cutoff_at']) - T15):
+        raise ValueError('GORICAL_ROUND_STAGE_TARGET_OR_CLOCK_CHANGED')
+    target_stage = verified_scheduled_round_stage(payload, original_meta,
+                                                  producer_packets[payload['producer_run_id']]['producer'])
+    if target_stage != card['context'].get('round_type'):
+        raise ValueError('GORICAL_ROUND_STAGE_TARGET_PROJECTION_CHANGED')
+    support = Counter(target_races_with_verified_round_stage=int(target_stage is not None),
+                      history_race_references=len(inputs.history), history_race_references_with_matching_riders=0,
+                      history_race_references_with_round_source_by_t15=0,
+                      history_race_references_with_verified_round_stage=0,
+                      target_rider_starts_with_prior_round_stage=0, target_rider_starts_with_same_round_stage=0)
+    if target_stage is None:
+        return inputs.history, target_stage, support
+
+    source_history = source['history_args']['history_records']
+    by_race = {row['race_id']: row for row in source_history}
+    if len(by_race) != len(source_history):
+        raise ValueError('GORICAL_ROUND_STAGE_HISTORICAL_IDENTITIES_CHANGED')
+    target_riders = {entrant['rider_id'] for entrant in card['entrants']}
+    history, any_prior, same_stage = [], set(), set()
+    for projected in inputs.history:
+        row = by_race[projected['race_id']]
+        if row['day'] >= source['target']['day'] or official_history_record(row, at) != projected:
+            raise ValueError('GORICAL_ROUND_STAGE_HISTORY_NOT_FROM_STRICT_PRIOR')
+        riders = target_riders.intersection(entrant['rider_id'] for entrant in projected['entrants'])
+        support['history_race_references_with_matching_riders'] += bool(riders)
+        stage = None
+        if (riders and 'round_type' not in projected['context'] and row.get('source_verified_at')
+                and clock(row['source_verified_at']) <= clock(row['cutoff_at']) - T15):
+            support['history_race_references_with_round_source_by_t15'] += 1
+            stage = _prior_scheduled_feature(row, reader, private_pem, cache, verified_scheduled_round_stage)
+        if stage is not None:
+            projected = dict(projected, context=dict(projected['context'], round_type=stage))
+            support['history_race_references_with_verified_round_stage'] += 1
+            any_prior.update(riders)
+            if stage == target_stage:
+                same_stage.update(riders)
+        history.append(projected)
+    support['target_rider_starts_with_prior_round_stage'] = len(any_prior)
+    support['target_rider_starts_with_same_round_stage'] = len(same_stage)
+    return history, target_stage, support
 
 
 def _profile_finish_evidence(inputs):
@@ -599,7 +651,7 @@ def _half_lap_report(coverage, pairs):
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
-                        compare_line_role_form=False, compare_meeting_day_form=False,
+                        compare_line_role_form=False, compare_meeting_day_form=False, compare_round_stage_form=False,
                         compare_profile_finish_form=False, compare_historical_geometry=False,
                         compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False):
@@ -611,7 +663,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
-    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form,
+    if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_round_stage_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
             compare_rider_pace)) > 1:
@@ -643,7 +695,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
-    meeting_days, geometry_support = {}, {}
+    meeting_days, round_stages, geometry_support = {}, {}, {}
+    target_round_stages = Counter()
     if compare_historical_geometry:
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
     if compare_timing:
@@ -717,6 +770,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             target_meeting_days[str(meeting_day)] += 1
             pair_coverage.update(support)
             if not support['rider_starts_with_meeting_day_history']:
+                continue
+        elif compare_round_stage_form:
+            card = inputs.card
+            try:
+                history, stage, support = _with_round_stage_form(
+                    inputs, meta, reader=reader, private_pem=private_pem, producer_packets=cache, cache=round_stages)
+            except (KeyError, OSError, TypeError, ValueError):
+                pair_coverage['round_stage_provenance_held'] += 1
+                continue
+            if stage is not None:
+                target_round_stages[stage] += 1
+            pair_coverage.update(support)
+            if not support['target_rider_starts_with_same_round_stage']:
                 continue
         elif compare_profile_finish_form:
             try:
@@ -922,6 +988,12 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             feature_rule='OFFICIAL_SCHEDULED_MEETING_DAY_T15_V1',
             target_input_races_by_meeting_day=dict(sorted(target_meeting_days.items())),
             provenance_holds=dict(sorted(meeting_day_holds.items())),
+        )
+    if compare_round_stage_form:
+        report['round_stage_form_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='historical_official_round_stage',
+            feature_rule='OFFICIAL_PRIOR_ROUND_STAGE_OWN_T15_V1',
+            target_input_races_by_round_stage=dict(sorted(target_round_stages.items())),
         )
     if compare_profile_finish_form:
         from research.chatgpt_dt_r1.official_personal_history import POLICY

@@ -207,6 +207,22 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             self.assertRegex(action, r'^actions/[a-z0-9-]+@[0-9a-f]{40}$')
             self.assertIn(action, protected_actions)
 
+    def test_round_stage_replay_uses_protected_read_only_official_inputs(self):
+        workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937'", workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
+        self.assertIn('permissions:\n  contents: read\n  actions: read', workflow)
+        self.assertIn('persist-credentials: false', workflow)
+        self.assertIn('--compare-round-stage-form', workflow)
+        self.assertIn('--sealed-round-stage-metrics "$sealed"', workflow)
+        self.assertIn('and .feature_rule == "OFFICIAL_PRIOR_ROUND_STAGE_OWN_T15_V1"', workflow)
+        self.assertIn('and .metrics_cipher_sha256 == $sha', workflow)
+        self.assertIn('path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json', workflow)
+        uses = re.compile(r'^\s*-\s+uses:\s+(actions/\S+@[0-9a-f]{40})$', re.MULTILINE)
+        actions = uses.findall(workflow)
+        self.assertEqual(len(actions), 3)
+        self.assertTrue(set(actions) <= set(uses.findall(WORKFLOW.read_text())))
+
     def test_normal_official_notifications_recover_pace_evidence_after_scoring(self):
         score = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
         scoring, recovery = score.split('- name: Reconcile recent authenticated pace results', 1)

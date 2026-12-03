@@ -47,6 +47,10 @@ def _parser():
                           help='Compare pooled form by official lineup role in the authenticated replay.')
     official.add_argument('--compare-meeting-day-form', action='store_true',
                           help='Compare the day in the official meeting schedule in the authenticated replay.')
+    official.add_argument('--compare-round-stage-form', action='store_true',
+                          help='Compare prior rider form with independently verified official round labels.')
+    official.add_argument('--sealed-round-stage-metrics', type=Path, dest='sealed_metrics',
+                          help='Owner-encrypted output required for the official round form comparison.')
     official.add_argument('--compare-line-formation-sensitivity', action='store_true',
                           help='Measure the replay sensitivity to authenticated published line groups.')
     official.add_argument('--compare-historical-back-tactics', action='store_true',
@@ -325,9 +329,11 @@ def main(argv=None):
         if args.command == 'official-replay':
             from race_ai.gorical.official import run_official_replay
 
+            if args.compare_round_stage_form != (args.sealed_metrics is not None):
+                raise ValueError('GORICAL_ROUND_STAGE_REPLAY_REQUIRES_SEALED_OUTPUT')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             comparisons = {key: getattr(args, key) for key in (
-                'compare_cutoff_time_band', 'compare_line_role_form', 'compare_meeting_day_form',
+                'compare_cutoff_time_band', 'compare_line_role_form', 'compare_meeting_day_form', 'compare_round_stage_form',
                 'compare_profile_finish_form', 'compare_historical_geometry', 'compare_ordered_mc_calibration',
                 'compare_line_formation_sensitivity', 'compare_historical_back_tactics', 'compare_programmed_motion',
                 'compare_rider_pace',
@@ -349,6 +355,13 @@ def main(argv=None):
                 private_pem=private, count=args.count, predict=predict, config=config,
                 verify_half_lap_time=args.verify_half_lap_time, verify_line_evidence=args.verify_line_evidence,
                 **comparisons)
+            if args.compare_round_stage_form:
+                from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, public_round_stage_comparison
+
+                evidence = _seal_metrics_report(args, public_round_stage_comparison(report), report,
+                                                ROUND_STAGE_METRICS_SCOPE)
+                print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
+                return 0
             if selection is not None:
                 report['research_pace_selection'] = selection
         else:
