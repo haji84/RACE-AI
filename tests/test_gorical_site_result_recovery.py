@@ -1,0 +1,149 @@
+from datetime import datetime
+from types import SimpleNamespace
+import os
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from research.chatgpt_dt_r1.policy import digest
+from scripts import keirin_gorical_site_result_recovery as recovery
+
+
+DAY = '2026-12-03'
+RACE = '202612038603'
+CUTOFF = '2026-12-03T12:04:00+09:00'
+PUBLISHED = datetime.fromisoformat('2026-12-03T03:22:00+00:00')
+NOW = datetime.fromisoformat('2026-12-03T03:24:00+00:00')
+ID = 47025064316
+CODE = 'a' * 40
+PIN = 'b' * 40
+KD = 'https://keirin.kdreams.jp/beppu/racedetail/8620261203010003/?pageType=result'
+NET = 'https://keirin.netkeiba.com/race/result/?race_id=' + RACE
+
+
+def matched(race=RACE, cutoff=CUTOFF):
+    return dict(race_id=race, state='matched', comparison=dict(
+        race_id=race, observed_at='2026-12-03T03:17:00+00:00',
+        authority='cross_source_reference', comparison_scope='POST_CUTOFF_REFERENCE',
+        winning_3t=[1, 2, 3], winning_2t=[1, 2], payouts_100yen={'2t': 400, '3t': 1900},
+        sources=[dict(source_id='kdreams', url=KD, checked_at='2026-12-03T03:16:50+00:00'),
+                 dict(source_id='netkeirin', url=NET, checked_at='2026-12-03T03:17:00+00:00')],
+    ))
+
+
+class RecoveryTests(TestCase):
+    def setUp(self):
+        self.row = matched()
+        self.roster = {RACE: dict(race_id=RACE, published_cutoff_at=CUTOFF,
+                                  observed_riders=[{'number': car} for car in range(1, 8)])}
+        self.meta = dict(race_id=RACE, cutoff_at=CUTOFF, observed_at='2026-12-03T09:10:00+09:00')
+        self.store = SimpleNamespace(index={'originals': {RACE: self.meta}, 'results': {}})
+        self.verify = Mock(return_value=True)
+
+    def slots(self, rows=None, prior=None):
+        return recovery.plan_slots(DAY, rows or {RACE: self.row}, prior or {}, self.roster, self.store,
+                                   published_at=PUBLISHED, verify=self.verify)
+
+    def test_public_wake_selects_exact_observer_slot_not_outcome_values(self):
+        self.assertEqual(self.slots(), (digest(dict(race_id=RACE, day_jst=DAY)),))
+        self.verify.assert_called_once_with(RACE, self.meta)
+        self.verify.reset_mock()
+        self.assertEqual(self.slots(prior={RACE: self.row}), ())
+        self.store.index['results'][RACE] = [{'evidence_sha256': 'd' * 64}]
+        self.assertEqual(self.slots(), ())
+        self.verify.assert_not_called()
+
+    def test_exact_clocks_identity_and_missing_gorical_provenance_are_held(self):
+        self.verify.return_value = False
+        self.assertEqual(self.slots(), ())
+        self.verify.reset_mock()
+        self.verify.return_value = True
+        self.roster[RACE]['published_cutoff_at'] = '2026-12-03T12:03:00+09:00'
+        self.assertEqual(self.slots(), ())
+        self.roster[RACE]['published_cutoff_at'] = CUTOFF
+        self.row['comparison']['sources'][0]['checked_at'] = '2026-12-03T03:03:59+00:00'
+        self.assertEqual(self.slots(), ())
+        self.verify.assert_not_called()
+
+    def test_read_only_watchdog_detects_an_unclosed_observer_claim(self):
+        continuation = recovery.continuation
+        path, _ = continuation._paths(DAY, '43', 'observe-results')
+        claimed = '42.observe-results.claim.json'
+        claim = {'job': 'observe-results', 'expires_at': '2026-12-03T03:25:00+00:00'}
+        with (patch.dict(os.environ, GITHUB_JOB='trusted-fallback'),
+              patch.object(continuation, '_entry', return_value=('040000 tree',)),
+              patch.object(continuation.archive, '_cmd', side_effect=[(0, '84'), (0, f"100644 blob {CODE}\t{claimed}\0")]),
+              patch.object(continuation.archive, 'read_blob_bytes', return_value=b'fixture'),
+              patch.object(continuation, '_checked_claim', return_value=claim)):
+            with self.assertRaisesRegex(ValueError, 'ANOTHER_SOURCE_LEASE_ACTIVE'):
+                continuation._check_run_namespace('.', PIN, DAY, NOW, path, expected_job='observe-results')
+
+    def test_native_log_confirms_one_exact_publication_within_its_step(self):
+        before, after = datetime.fromisoformat('2026-12-03T03:07:09+00:00'), datetime.fromisoformat(
+            '2026-12-03T03:07:24+00:00')
+        push = b'2026-12-03T03:07:23.5643794Z    dd746dd..f02ff57  HEAD -> state/keirin-public-results\n'
+        self.assertEqual(recovery._pushed_revision(push, before, after),
+                         ('dd746dd', 'f02ff57', datetime.fromisoformat('2026-12-03T03:07:23.564379+00:00')))
+        self.assertIsNone(recovery._pushed_revision(b'2026-12-03T03:07:22Z no result changes\n', before, after))
+        with self.assertRaises(ValueError):
+            recovery._pushed_revision(push * 2, before, after)
+        with self.assertRaises(ValueError):
+            recovery._pushed_revision(push.replace(b'03:07:23', b'03:07:25'), before, after)
+
+    def test_ready_wake_is_recheckable_and_dry_run_never_posts(self):
+        with (patch.object(recovery, '_verify_publication', return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED)),
+              patch.object(recovery, '_state_slots', return_value=('c' * 64,)) as slots,
+              patch.object(recovery, '_dispatch_guard') as guard,
+              patch.object(recovery, '_dispatch', return_value=1234) as dispatch):
+            result = recovery.run_recovery('.', Mock(), {}, CODE, clock=lambda: NOW)
+            self.assertEqual(result['state'], 'SITE_RESULT_RECOVERY_READY')
+            self.assertEqual(result['slots'], 1)
+            self.assertNotIn('c' * 64, str(result))
+            dispatch.assert_not_called()
+            result = recovery.run_recovery('.', Mock(), {}, CODE, clock=lambda: NOW, dispatch=True)
+            self.assertEqual(result['state'], 'SITE_RESULT_RECOVERY_DISPATCHED')
+            self.assertEqual(result['observer_run_id'], 1234)
+            self.assertEqual(slots.call_count, 3)
+            self.assertEqual(guard.call_count, 2)
+            self.assertEqual(dispatch.call_args.args[1:], (DAY, ('c' * 64,)))
+
+    def test_dispatch_is_only_existing_observe_mode_on_main_with_exact_slot_hashes(self):
+        client = Mock(return_value=b'{"workflow_run_id":1234}')
+        self.assertEqual(recovery._dispatch(client, DAY, ('1' * 64, '2' * 64)), 1234)
+        args, = client.call_args.args
+        self.assertEqual(args.count('POST'), 1)
+        self.assertIn('/actions/workflows/keirin-result-live.yml/dispatches', args[7])
+        self.assertIn('ref=main', args)
+        self.assertIn('inputs[mode]=observe', args)
+        self.assertIn(f'inputs[dossier_day]={DAY}', args)
+        self.assertIn('inputs[dt_r1_observe_slots]=' + '1' * 64 + ',' + '2' * 64, args)
+
+    def test_active_manual_and_recent_observers_hold_unrelated_notes_do_not(self):
+        repository = {'id': recovery.github.REPO_ID, 'full_name': recovery.github.REPO}
+        existing = dict(
+            path='.github/workflows/' + recovery.OBSERVER, head_branch='main', id=4321, run_attempt=1,
+            repository=repository, head_repository=repository, head_sha=CODE, event='workflow_dispatch',
+            display_title='KEIRIN saved DT-R1 notes', created_at='2026-12-03T03:23:00Z',
+        )
+
+        def state(*args):
+            rows = [existing] if 'status=in_progress' in args[-1] or 'created=' in args[-1] else []
+            return {'workflow_runs': rows, 'total_count': len(rows)}
+
+        with (patch.object(recovery.github, 'main_head', return_value=CODE),
+              patch.object(recovery.github, 'require_idle') as idle,
+              patch.object(recovery.github, 'active_workflow', return_value=10),
+              patch.object(recovery.github, 'metadata', side_effect=state)):
+            recovery._dispatch_guard(Mock(), CODE, DAY, PUBLISHED, NOW)
+            idle.assert_called_once()
+            existing['display_title'] = recovery.OBSERVER_TITLE
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_OBSERVER'):
+                recovery._dispatch_guard(Mock(), CODE, DAY, PUBLISHED, NOW)
+            existing['display_title'] = 'KEIRIN saved DT-R1 notes'
+            existing['event'] = 'schedule'
+            with patch.object(recovery.github, 'metadata', return_value={'workflow_runs': [], 'total_count': 101}):
+                with self.assertRaisesRegex(ValueError, 'RECOVERY_EVIDENCE'):
+                    recovery._dispatch_guard(Mock(), CODE, DAY, PUBLISHED, NOW)
+            with patch.object(recovery.github, 'metadata', side_effect=lambda _, path: state(None, path)
+                              if 'created=' in path else {'workflow_runs': [], 'total_count': 0}):
+                with self.assertRaisesRegex(ValueError, 'RECENT_OBSERVER'):
+                    recovery._dispatch_guard(Mock(), CODE, DAY, PUBLISHED, NOW)

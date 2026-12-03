@@ -223,6 +223,23 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertLess(self.privileged.index("Dispatch pre-existing production workflow"),
                         self.privileged.index("Advance verified DT-R1 forecast stages"))
 
+    def test_scheduled_site_result_recovery_reuses_only_the_protected_dispatch_role(self):
+        name = "Recover missing GORICAL official results after the scheduled public Site update"
+        gate = self.privileged.split("    runs-on:", 1)[0]
+        route = gate.split("github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml'", 1)[1]
+        route = route.split(") ||", 1)[0]
+        self.assertIn("github.event.workflow_run.event == 'schedule'", route)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", route)
+        self.assertIn("github.event.workflow_run.run_attempt == 1", route)
+        self.assertIn("github.event.workflow_run.head_repository.id == 1416489937", route)
+        recovery = self.privileged.split(name, 1)[1].split("      - name:", 1)[0]
+        self.assertIn("--repo \"$GITHUB_WORKSPACE\" --dispatch", recovery)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", recovery)
+        self.assertIn("RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'", recovery)
+        self.assertNotIn("secrets.", recovery)
+        self.assertNotIn(name, self.public_job)
+        self.assertEqual(self.workflow.count("actions: write"), 1)
+
     def test_explicit_readback_signal_only_enters_the_sealed_job_step(self):
         triggers = self.workflow.split('permissions:', 1)[0]
         events = triggers.split('  repository_dispatch:', 1)[1].split('  push:', 1)[0]
