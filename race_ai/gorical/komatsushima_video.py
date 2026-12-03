@@ -1,0 +1,158 @@
+"""Compare an independently reviewed physical lap to a pinned official replay."""
+
+from datetime import timedelta
+from hashlib import sha256
+
+from race_ai import keirin_nationwide_cipher_history as archive
+from race_ai import keirin_official_nationwide_records as records
+from race_ai import keirin_official_run_history as codec
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from research.chatgpt_dt_r1.official_history import OfficialHistory, _HistoryHold
+from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
+from research.chatgpt_dt_r1.venues import VenueStore
+
+from .model import SimulationConfig, predict
+from .official import T15, _entrants, _half_lap_report, _match_half_lap_times, _source_bundle
+from .pace_trial import check_final_lap_times, check_half_lap_times
+from .replay import seed_for
+
+
+SCHEMA = 'GORICAL_APPROVED_KOMATSUSHIMA_VIDEO_REPLAY_V1'
+DAY, RACE, BIB = '2026-11-26', '202611267301', '1'
+OFFICIAL_INDEX = '32ac91c5040c2828190bec876ebfc4923425864f'
+ORIGINAL_SHA = 'c088ac1525b1e8f947a6b3b71e032e62145eae9fe9e019722d3416ff8cf8acb4'
+RESULT_SHA = 'c73b18557b97b1491d3dea2dca8e96fb9364af1f9783bc0d07c5cdaabd17389b'
+VIDEO_ARCHIVE = 'be5890fcc827e9025fc808348851da9d7b3b591e'
+VIDEO_CIPHER_SHA = '942403281a9c5ed0504466fc8ff70841feda3866ea75539e61a8804bc8da7dc9'
+VIDEO_PATH = f'state/keirin/research/gorical-video/v1/{DAY}/{VIDEO_CIPHER_SHA}.sealed.json'
+GEOMETRY_SHA = '2db0664a72a54dfade5a4384561440aa68a0e6cf84e9b926d323a95e17226ae4'
+VIDEO_SCOPE = 'KOMATSUSHIMA_SAME_RIDER_FINAL_LAP_REVIEW'
+REFERENCE = dict(
+    race_id=RACE, official_archive=OFFICIAL_INDEX, official_original_sha256=ORIGINAL_SHA,
+    official_result_sha256=RESULT_SHA, player='ODDSPARK_ORDINARY_REPLAY_PLAYER',
+    media_sha256='46cdf9519ae4fc1ae748a00d2e582418852d27595edbc8e8d7a75cb5c6768a8d',
+    approval_sha256='af8b7ed4fb3084aea8856ffe826be9b7d456b427a6eafe34da32ff4aa42a808f',
+    owner_attestation_sha256='2690778083a05d04340daeca197ba6beaeb1c7f3b77266d05e79960734e98971',
+)
+
+
+def _need(ok, reason):
+    if not ok:
+        raise ValueError('GORICAL_KOMATSUSHIMA_VIDEO_' + reason)
+
+
+def _lap_interval(observed):
+    """Use the union of independent brackets and the original MP4 frame clock."""
+    _need(observed['timeline'] == 'CONTINUOUS_NATIVE_VIDEO_PRESENTATION_TIMESTAMPS'
+          and observed['time_base'] == [1, 30000] and observed['pts_step'] == 1001
+          and observed['frame_count'] == 2668
+          and observed['crossing_kind'] == 'FRONT_WHEEL_AT_SAME_PAINTED_FINISH_BAND'
+          and observed['line_reference'] == 'WHITE_EDGED_PINK_TRANSVERSE_BAND_BETWEEN_MATCHING_RED_POSTS_AT_KOMATSUSHIMA',
+          'CONTINUOUS_CLOCK_REQUIRED')
+    reviews = observed['reviewers']
+    _need(len(reviews) == 2 and {row['reviewer'] for row in reviews} == {'lead', 'independent'}
+          and all(row['bib'] == BIB for row in reviews), 'INDEPENDENT_SAME_RIDER_REQUIRED')
+    points = ('final_home_frames', 'goal_frames')
+    endpoints, combined = set(), {}
+    for point in points:
+        windows = [row[point] for row in reviews]
+        _need(all(len(window) == 2 and all(type(frame) is int for frame in window)
+                  and 0 <= window[0] < window[1] < observed['frame_count'] for window in windows), 'FRAME_RANGE')
+        starts, ends = zip(*windows, strict=True)
+        _need(max(starts) <= min(ends), 'REVIEW_DISAGREEMENT')
+        combined[point] = [min(starts), max(ends)]
+        endpoints.update(str(frame) for window in windows for frame in window)
+    home, goal = (combined[point] for point in points)
+    continuity = observed['continuity']
+    _need(home[1] < goal[0] and observed['brackets'] == combined and continuity['frames'] == [home[0], goal[1]]
+          and continuity['composition_cuts'] == continuity['duplicate_frames'] == 0
+          and observed['endpoint_frame_sha256'].keys() == endpoints, 'FRAME_EVIDENCE_BINDING')
+    checked_sha(continuity['frames_sha256'])
+    for value in observed['endpoint_frame_sha256'].values():
+        checked_sha(value)
+    return tuple(delta * 1001 / 30000 for delta in (goal[0] - home[1], goal[1] - home[0]))
+
+
+def _score_interval(interval, prediction):
+    lo, hi = interval
+    estimate, p10, p90 = (prediction[key] for key in ('mean_seconds', 'p10_seconds', 'p90_seconds'))
+    if p90 < lo or hi < p10:
+        relation = 'DISJOINT'
+    elif p10 <= lo and hi <= p90:
+        relation = 'CONTAINS_OBSERVED_INTERVAL'
+    else:
+        relation = 'PARTIAL_OVERLAP'
+    return dict(observed_interval_seconds=list(interval), predicted=dict(prediction),
+                absolute_mean_error_bounds_seconds=[max(0.0, lo-estimate, estimate-hi),
+                                                    max(abs(estimate-lo), abs(estimate-hi))],
+                signed_mean_error_bounds_seconds=[estimate-hi, estimate-lo], predictive_80pct_relation=relation)
+
+
+def _verified_observations(repo, private_pem):
+    records._check_archive_commit(repo, VIDEO_ARCHIVE)
+    sealed = archive.read_blob_bytes(repo, VIDEO_ARCHIVE, VIDEO_PATH, max_bytes=codec.MAX_CIPHER_BYTES)
+    _need(sealed is not None and sha256(sealed).hexdigest() == VIDEO_CIPHER_SHA, 'CIPHERTEXT_CHANGED')
+    payload = codec.decrypt_evidence(sealed, private_pem)
+    reference, observed = payload['reference'], payload['observations']
+    expected = dict(schema='GORICAL_APPROVED_VIDEO_FINAL_LAP_OBSERVATION_V1', day_jst=DAY, scope=VIDEO_SCOPE,
+                    independent_reviews=2, physical_crossing_observations=2, observed_final_laps=1,
+                    reference_sha256=digest(reference), observations_sha256=digest(observed))
+    _need(reference == REFERENCE and payload['safe_report'] == expected, 'OBSERVATION_BINDING')
+    return _lap_interval(observed), observed['brackets']
+
+
+def _retrospective_geometry():
+    store = VenueStore.load()
+    row, = [row for row in store.records if row.venue_code == RACE[8:10] and row.source_sha256 == GEOMETRY_SHA]
+    geometry = store.features(row.venue_code, DAY, row.retrieved_at, allow_current_geometry_assumption=True)
+    _need(geometry['retrospective_current_geometry_assumption'] == 1, 'GEOMETRY_ASSUMPTION_NOT_RECORDED')
+    return dict(lap_m=geometry['venue_circumference_m'], straight_m=geometry['venue_straight_m'],
+                bank_angle_deg=geometry['venue_cant_deg']), dict(source=row.source_url,
+                                                                source_sha256=row.source_sha256,
+                                                                retrieved_at=row.retrieved_at)
+
+
+def audit_approved_komatsushima_video(repo, index_commit, private_pem):
+    """Return a public retrospective receipt and owner-only exact metrics."""
+    _need(index_commit == OFFICIAL_INDEX and private_pem, 'PINNED_ARCHIVE_REQUIRED')
+    interval, brackets = _verified_observations(repo, private_pem)
+    store = records.RecordStore(repo, DAY, index_commit=OFFICIAL_INDEX, reuse_owner_key=True)
+    original = store.index['originals'][RACE]
+    result, = versions = store.index['results'][RACE]
+    _need(store.head == OFFICIAL_INDEX and original['evidence_sha256'] == ORIGINAL_SHA
+          and result['evidence_sha256'] == RESULT_SHA, 'OFFICIAL_REVISION_CHANGED')
+    reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+    result_at = clock(result['observed_at']) + timedelta(microseconds=1)
+    row = reader._latest(store, original, versions, result_at)
+    _need(row and row['result_revision_evidence_sha256'] == RESULT_SHA and row['official_result_authenticated'] is True
+          and row['source_original_evidence_sha256'] == ORIGINAL_SHA, 'OFFICIAL_RESULT_AUTHENTICATION')
+    winners = [str(rider['car']) for rider in row['result_rows'] if rider['rank'] == 1 and rider['status'] == 'FINISHED']
+    _need(winners == [BIB], 'VIDEO_OFFICIAL_WINNER_MISMATCH')
+
+    records.prefetch_original_sources(store, (RACE,))
+    at = (clock(original['cutoff_at']) - T15).isoformat()
+    inputs = _source_bundle(store, RACE, private_pem=private_pem, client=GitHubEvidenceClient(),
+                            cache={}, reader=reader, venues=None, at=at)
+    roster = {entry['number']: entry['rider_id'] for entry in inputs.card['entrants']}
+    _need(roster == {entry['number']: entry['rider_id'] for entry in _entrants(row)}, 'REPLAY_ROSTER_MISMATCH')
+    geometry, geometry_source = _retrospective_geometry()
+    card = dict(inputs.card, context=dict(inputs.card['context'], **geometry))
+    replay = predict(card, inputs.history, config=SimulationConfig(), seed=seed_for(RACE),
+                     include_half_lap_times=True, include_final_lap_times=True)
+    half_laps, final_laps = replay['half_lap_times'], replay['final_lap_times']
+    check_half_lap_times(half_laps, {str(car) for car in roster})
+    check_final_lap_times(final_laps, half_laps)
+    try:
+        timed = reader.with_half_lap(store)._latest(store, original, versions, result_at)
+    except _HistoryHold:
+        timed = None
+    half_lap_pairs = _match_half_lap_times(half_laps, row, timed) or []
+    report = dict(schema=SCHEMA, day=DAY, state='SCORED_RETROSPECTIVE', official_archive=OFFICIAL_INDEX,
+                  video_archive=VIDEO_ARCHIVE, video_cipher_sha256=VIDEO_CIPHER_SHA,
+                  geometry_reference=geometry_source, retrospective_geometry=True, geometry_authenticated_at_t15=False,
+                  official_originals_authenticated=1, official_results_authenticated=1, video_finish_matches_official=1,
+                  independent_video_reviews=2, physical_video_crossings=2, video_race_clock_pairs=1,
+                  simulated_final_lap_starts=len(final_laps), official_half_lap_starts=len(half_lap_pairs),
+                  genuine_pre_cutoff_gorical_forecasts=0, independent_future_races=0)
+    return report, dict(video_clock_frame_brackets=brackets, video_final_lap=_score_interval(interval, final_laps[BIB]),
+                        official_half_lap=_half_lap_report({}, half_lap_pairs))
