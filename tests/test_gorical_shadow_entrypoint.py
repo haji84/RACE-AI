@@ -259,6 +259,24 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                                  shadow._prepare_automatic_comparators if automatic else None)
             slots.assert_called()
 
+    def test_supplement_freezes_fixed_slots_without_optional_model_comparison(self):
+        repo = Path(__file__).resolve().parents[1]
+        candidate = 'c' * 64
+        notice = dict(day='2026-12-04', parent_run='19', archive_commit='a' * 40)
+        with (TemporaryDirectory() as directory, patch.dict(os.environ, {'GITHUB_OUTPUT': f'{directory}/outputs'}),
+              patch.object(shadow.official, 'fetch_partial_head', return_value='a' * 40),
+              patch.object(shadow, 'resume_same_run', return_value=[]),
+              patch.object(shadow, 'frozen_slots', return_value=set()),
+              patch('race_ai.gorical.supplement.authorized_slots', return_value=(candidate,)) as admitted,
+              patch.object(shadow, 'freeze_official_day', return_value={}) as freeze):
+            shadow._freeze(repo, Path(directory), '42', 'b' * 40, b'fixture', supplement_notice=notice)
+            self.assertEqual(freeze.call_args.kwargs['eligible_slots'], (candidate,))
+            self.assertEqual(freeze.call_args.kwargs['readback_reserve'].total_seconds(), 360)
+            self.assertFalse(freeze.call_args.kwargs['automatic_comparison'])
+            self.assertFalse(freeze.call_args.kwargs['compare_existing'])
+            admitted.assert_called_once()
+            self.assertEqual(admitted.call_args.kwargs['notice'], notice)
+
     def test_lazy_native_install_uses_pinned_public_wheel_and_survives_failure(self):
         with (patch.dict(os.environ, {'GITHUB_TOKEN': 'fixture-token',
                                     'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture-owner'}, clear=True),

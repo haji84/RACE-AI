@@ -173,7 +173,8 @@ def _check_source_ready_comparison(source_ready_comparison, automatic_comparison
 def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, owner_public_pem,
                 count, predict, config, now, existing_slots=(), compare=None,
                 automatic_comparison=False, source_ready_comparison=False, prepare_comparators=None,
-                pace_registration=None, load_pace_registration=None):
+                pace_registration=None, load_pace_registration=None, eligible_slots=None,
+                readback_reserve=timedelta(0)):
     _check_source_ready_comparison(source_ready_comparison, automatic_comparison)
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
@@ -208,6 +209,12 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage['outside_margin_before_source'] += 1
             continue
         slot = _slot(day, race_id)
+        if eligible_slots is not None:
+            if slot not in eligible_slots:
+                continue
+            if cutoff - T15 - at < readback_reserve:
+                coverage['supplement_readback_reserve_held'] += 1
+                continue
         path = folder / (slot + '.sealed.json')
         if slot in existing_slots or os.path.lexists(path):
             coverage['existing_slot_preserved'] += 1
@@ -417,7 +424,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
 def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pem,
                         output_dir, count, predict, config, now=_utc_now, existing_slots=(),
                         compare_existing=False, automatic_comparison=False, source_ready_comparison=False,
-                        prepare_comparators=None):
+                        prepare_comparators=None, eligible_slots=None, readback_reserve=timedelta(0)):
     """Read prior-day official history and seal new, still-timely P1 candidates.
 
     Same-day official results are never requested. Files created here require
@@ -464,7 +471,8 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
                          predict=predict, config=config, now=now, existing_slots=existing_slots, compare=compare,
                          automatic_comparison=automatic_comparison, source_ready_comparison=source_ready_comparison,
                          prepare_comparators=prepare_comparators,
-                         load_pace_registration=load_pace_registration if config == SimulationConfig() else None)
+                         load_pace_registration=load_pace_registration if config == SimulationConfig() else None,
+                         eligible_slots=eligible_slots, readback_reserve=readback_reserve)
     if compare_existing or automatic_comparison:
         report['matched_models_available'] = sorted(available)
     return report

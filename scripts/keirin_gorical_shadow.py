@@ -21,6 +21,7 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEvidenceError
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
+from race_ai.gorical import supplement
 from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.official import T15
@@ -54,7 +55,16 @@ def _trusted(repo, operation):
             and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
         raise ValueError('GORICAL_UNTRUSTED_RUNTIME')
     if env['GITHUB_EVENT_NAME'] == 'repository_dispatch':
-        require_source_ready_dispatch(env)
+        notice = require_source_ready_dispatch(env, allow_supplement=True)
+        if operation == 'freeze':
+            ready = env.get('GORICAL_P1_SUPPLEMENT_NOTICE') or ''
+            if notice['action'] == supplement.NOTICE:
+                if (not ready or supplement.checked_notice(json.loads(ready)) != notice['client_payload']):
+                    raise ValueError('GORICAL_SUPPLEMENT_WORKFLOW_BINDING')
+            elif ready:
+                raise ValueError('GORICAL_SUPPLEMENT_WORKFLOW_BINDING')
+    elif operation == 'freeze' and env.get('GORICAL_P1_SUPPLEMENT_NOTICE'):
+        raise ValueError('GORICAL_SUPPLEMENT_WORKFLOW_BINDING')
     return run, commit
 
 
@@ -181,12 +191,20 @@ def _result_wakeup_retained(repo, pin, day):
 
 
 def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False,
-            automatic_comparison=False, source_ready_comparison=False):
+            automatic_comparison=False, source_ready_comparison=False, supplement_notice=None):
     index = official.fetch_partial_head(repo, with_ancestry=True)
     day = _now().astimezone(JST).date().isoformat()
     result_wakeup = _result_wakeup_retained(repo, index, day)
     if result_wakeup is False:
         return dict(scope='GORICAL_RESULT_WAKEUP_HELD_NO_ARCHIVED_RESULT', day_jst=day, archived_count=0)
+    options = {}
+    if supplement_notice is not None:
+        if automatic_comparison or source_ready_comparison or compare_existing or adaptive_monte_carlo:
+            raise ValueError('GORICAL_SUPPLEMENT_REQUIRES_BASELINE')
+        slots = supplement.authorized_slots(repo, index, day=day, notice=supplement_notice)
+        if not slots:
+            return dict(scope='GORICAL_SUPPLEMENT_HELD_STALE_NOTICE', day_jst=day, archived_count=0)
+        options.update(eligible_slots=slots, readback_reserve=supplement.READBACK_RESERVE)
     recovered = resume_same_run(repo, index, day, run_id=run, code_commit=commit)
     if recovered:
         _file(folder / POLICY.producer_report_member, evidence_report('producer', recovered, index))
@@ -204,7 +222,7 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
             predict=predict, config=config, existing_slots=frozen_slots(repo, index, day),
             compare_existing=compare_existing, automatic_comparison=automatic_comparison,
             source_ready_comparison=source_ready_comparison,
-            prepare_comparators=_prepare_automatic_comparators if automatic_comparison else None)
+            prepare_comparators=_prepare_automatic_comparators if automatic_comparison else None, **options)
         objects = []
         for path in sorted(staging.glob('*.sealed.json')):
             raw = _bounded_cipher(path)
@@ -223,6 +241,8 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
         print(f"archive_revision={saved['write_commit'] or ''}", file=output)
     if result_wakeup:
         report['verified_official_result_wakeup'] = True
+    if supplement_notice is not None:
+        report['supplement_parent_run'] = supplement_notice['parent_run']
     return dict(report, archived_count=len(saved['archived']), archive_revision=saved['write_commit'],
                 preserved_or_late=saved['preserved_or_late'])
 
@@ -329,7 +349,7 @@ def _origin_bundle(run, *, attempt=None):
                 raise
 
 
-def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None):
+def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepare_supplement=False):
     from race_ai.gorical.origin import _shadow_bundle, _verified_rows
 
     rows = list(_verified_rows(_shadow_bundle(bundle['readback'], 'readback'), 'readback').values())
@@ -348,11 +368,24 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None):
             verified.append(dict(proof, evidence_sha256=digest(proof)))
         except ValueError:
             held += 1
+    extra = None
+    if prepare_supplement and verified and os.getenv('GITHUB_RUN_ATTEMPT') == '1':
+        at = _now()
+        if _completed_source_comparison(at.astimezone(JST).date().isoformat()):
+            try:
+                source = json.loads(os.environ['GORICAL_COMPLETED_SOURCE_COMPARISON'])
+                extra = supplement.plan(repo, pin, source, verified, at=at)
+            except (KeyError, OSError, TypeError, ValueError):
+                print('GORICAL_SUPPLEMENT_PLAN_HELD', file=sys.stderr, flush=True)
+    options = dict(supplement_plan=extra) if extra is not None else {}
     receipt_pin = (append_verified_origins(repo, pin, verified, run_id=run, code_commit=commit,
-                                          server_evidence=evidence) if verified else None)
+                                          server_evidence=evidence, **options) if verified else None)
     report = dict(scope='GORICAL_T15_SHADOW_ORIGIN_VERIFICATION', genuine_gorical_pre_cutoff_originals=len(verified),
                   origin_evidence_hashes=[proof['evidence_sha256'] for proof in verified], held=held,
                   archive_revision=pin, verified_origin_revision=receipt_pin)
+    if extra is not None:
+        report['supplement_notice'] = supplement.checked_notice(dict(
+            parent_run=run, day=extra['source']['day'], archive_commit=receipt_pin))
     for timing in ('baseline_final_lap_verified', 'baseline_early_half_lap_verified'):
         count = sum(proof.get(timing) is True for proof in verified)
         if count:
@@ -361,7 +394,7 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None):
 
 
 def _attest(repo, pin, run, commit):
-    return _preserve_origins(repo, pin, run, commit, _origin_bundle(run))
+    return _preserve_origins(repo, pin, run, commit, _origin_bundle(run), prepare_supplement=True)
 
 
 def _recover_origins(repo, source_run_id, source_attempt, current_code):
@@ -418,17 +451,24 @@ def main(argv=None):
                     raise ValueError('GORICAL_SHADOW_PREVIEW_ORIGIN_REQUIRED')
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                     print('preview_revision=' + revision, file=output)
+            if report.get('supplement_notice'):
+                with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                    print('supplement_notice=' + json.dumps(report['supplement_notice'], separators=(',', ':')),
+                          file=output)
         else:
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             if not private or args.output is None:
                 raise ValueError('GORICAL_BOUND_SECRET_OR_PRIVATE_DIRECTORY_REQUIRED')
             if args.operation == 'freeze':
                 event = os.environ['GITHUB_EVENT_NAME']
+                notice = os.getenv('GORICAL_P1_SUPPLEMENT_NOTICE')
+                options = dict(supplement_notice=supplement.checked_notice(json.loads(notice))) if notice else {}
                 report = _freeze(args.repo, args.output, run, commit, private,
                                  compare_existing=args.compare_existing_models,
                                  adaptive_monte_carlo=args.adaptive_monte_carlo,
-                                 automatic_comparison=event in _AUTOMATIC_EVENTS,
-                                 source_ready_comparison=event == 'repository_dispatch')
+                                 automatic_comparison=event in _AUTOMATIC_EVENTS and not notice,
+                                 source_ready_comparison=event == 'repository_dispatch' and not notice,
+                                 **options)
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)

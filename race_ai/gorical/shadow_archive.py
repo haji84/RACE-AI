@@ -166,7 +166,7 @@ def read_first(repo, pin, rows, *, run_id, code_commit, synthetic_local=False):
         yield row, raw
 
 def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_evidence=None,
-                            synthetic_local=False):
+                            synthetic_local=False, supplement_plan=None):
     """Preserve server receipts beyond Actions artifact retention."""
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     rows = [checked_row({key: proof[key] for key in ('slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit')})
@@ -181,6 +181,17 @@ def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_ev
                      'GORICAL_ARCHIVE_SERVER_PROOF_HASH_MISMATCH')
         evidence_path = f'{PREFIX}/runs/{run_id}.github-origin.json'
         files[evidence_path] = (json.dumps(server_evidence, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    if supplement_plan is not None:
+        from .supplement import checked_plan, marker_path
+
+        checked = checked_plan(supplement_plan)
+        archive.need(server_evidence is not None and checked['parent_run'] == run_id
+                     and checked['parent_code'] == code_commit
+                     and checked['parent_slots'] == sorted(row['slot_sha256'] for row in rows)
+                     and all(_day(row) == checked['source']['day'] for row in rows)
+                     and all(packet['run']['event'] == 'workflow_run' and packet['run']['run_attempt'] == 1
+                             for packet in restored.values()), 'GORICAL_SUPPLEMENT_ATTEST_BINDING')
+        files[marker_path(run_id)] = (json.dumps(checked, sort_keys=True, separators=(',', ':')) + '\n').encode()
     for (row, _), proof in zip(read_first(repo, pin, rows, run_id=run_id, code_commit=code_commit,
                                           synthetic_local=synthetic_local),
                                sorted(proofs, key=lambda item: item['slot_sha256']), strict=True):

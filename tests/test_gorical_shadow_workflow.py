@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1] / '.github/workflows'
 SOURCE = '.github/workflows/keirin-nationwide-ab-auto.yml'
 RESULTS = '.github/workflows/keirin-result-live.yml'
 NOTICE = 'keirin-official-sp-source-ready'
+SUPPLEMENT = 'keirin-gorical-p1-supplement-ready'
 REPO = 'haji84/RACE-AI'
 REPO_ID = 1416489937
 BOT = 'github-actions[bot]'
@@ -144,6 +145,32 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertFalse(out)
                 self.assertFalse(calls)
 
+    def test_supplement_notices_carry_only_the_same_day_parent_and_pin(self):
+        payload = dict(day=DAY, parent_run=str(RUN), archive_commit=HEAD)
+        completed, out, calls = self.receiver(notice=event(action=SUPPLEMENT, client_payload=payload))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out.splitlines()[0], 'ready=true')
+        self.assertEqual(json.loads(out.splitlines()[1].split('=', 1)[1]), payload)
+        self.assertEqual(calls, [])
+        for changed in (dict(payload, day='2026-12-01'), dict(payload, parent_run=RUN),
+                        dict(payload, archive_commit='wrong'), dict(payload, slots=[])):
+            with self.subTest(changed=changed):
+                completed, out, calls = self.receiver(notice=event(action=SUPPLEMENT, client_payload=changed))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertFalse(calls)
+
+    def test_supplement_sender_relays_only_its_own_attested_parent(self):
+        code = step('keirin-gorical-shadow.yml', 'Notify GORICAL after attestation')
+        payload = dict(day=DAY, parent_run=str(RUN), archive_commit=HEAD)
+        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(payload))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
+                                  '--input', '-'], {'event_type': SUPPLEMENT, 'client_payload': payload}]])
+        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(dict(payload, parent_run='2')))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(calls)
+
     def test_wrong_repository_head_attempt_or_readback_is_held(self):
         for meta in (attempt(path='.github/workflows/other.yml'), attempt(run_attempt=1),
                      attempt(head_branch='topic'), attempt(repository={'id': 0}),
@@ -165,7 +192,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
 
     def test_workflow_gates_dispatch_and_send_is_bounded_nonblocking(self):
         downstream = (ROOT / 'keirin-gorical-shadow.yml').read_text()
-        self.assertIn('types: [' + NOTICE + ']', downstream)
+        self.assertIn(f'types: [{NOTICE}, {SUPPLEMENT}]', downstream)
         for guard in ("github.ref_protected", "github.actor_id == '41898282'", "github.actor == 'github-actions[bot]'"):
             self.assertIn(guard, downstream.split('    permissions:', 1)[0])
         upstream = (ROOT / 'keirin-nationwide-ab-auto.yml').read_text()
