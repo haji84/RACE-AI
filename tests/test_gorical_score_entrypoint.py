@@ -122,6 +122,35 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(result['report']['missing_days'], ['2026-10-09'])
         write.assert_not_called()
 
+    def test_lap_audit_output_uses_the_official_scorer_snapshot_and_clock(self):
+        from race_ai.gorical import lap_segment_registration
+
+        day, index = '2026-12-03', 'a' * 40
+        request = dict(day=day, index_commit=index, as_of=NOW.isoformat(), study_ref='47072646079:1',
+                       result_set_sha256='c' * 64)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'outputs'
+            with (patch.dict(os.environ, {'GITHUB_OUTPUT': str(path)}, clear=True),
+                  patch.object(lap_segment_registration, 'plan_lap_segment_audit', return_value=request) as plan):
+                for manual_or_not_results in ('workflow_dispatch', 'workflow_run'):
+                    os.environ['GITHUB_EVENT_NAME'] = manual_or_not_results
+                    score._publish_lap_segment_audit(Path('.'), index, (day,), b'fixture', NOW)
+                plan.assert_not_called()
+                self.assertFalse(path.exists())
+
+                for event in ('repository_dispatch', 'workflow_run', 'schedule'):
+                    os.environ.update(GITHUB_EVENT_NAME=event, GORICAL_RESULT_COMPLETION_RUN_ID='123',
+                                      GORICAL_RESULT_COMPLETION_HEAD_SHA='d' * 40)
+                    score._publish_lap_segment_audit(Path('.'), index, (day, day), b'fixture', NOW)
+                    plan.assert_called_once_with(Path('.'), day, index, at=NOW, private_pem=b'fixture')
+                    self.assertEqual(json.loads(path.read_text().split('=', 1)[1]), request)
+                    path.unlink()
+                    plan.reset_mock()
+
+                plan.return_value = None
+                score._publish_lap_segment_audit(Path('.'), index, (day,), b'fixture', NOW)
+                self.assertFalse(path.exists())
+
     def test_checkpoint_output_only_follows_a_verified_writer(self):
         from race_ai.gorical import prospective_checkpoints
 

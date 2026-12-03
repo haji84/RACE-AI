@@ -397,6 +397,28 @@ def _publish_checkpoint_audit(repo, index, days, at, result_notice):
         print(json.dumps(dict(state='HELD_CHECKPOINT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_lap_segment_audit(repo, index, days, private, at):
+    event = os.environ['GITHUB_EVENT_NAME']
+    if event == 'workflow_run' and not (
+        re.fullmatch(r'[1-9][0-9]{0,16}', os.environ.get('GORICAL_RESULT_COMPLETION_RUN_ID', ''))
+        and re.fullmatch(r'[a-f0-9]{40}', os.environ.get('GORICAL_RESULT_COMPLETION_HEAD_SHA', ''))
+    ):
+        return
+    if event not in ('repository_dispatch', 'workflow_run', 'schedule'):
+        return
+    try:
+        from race_ai.gorical.lap_segment_registration import plan_lap_segment_audit
+
+        for day in dict.fromkeys(days):
+            plan = plan_lap_segment_audit(repo, day, index, at=at, private_pem=private)
+            if plan is not None:
+                with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                    print('lap_segment_audit=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
+                return
+    except (ImportError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_LAP_SEGMENT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _publish_weather_result_plan(repo, index, days, at):
     if os.environ['GITHUB_EVENT_NAME'] not in ('repository_dispatch', 'workflow_run'):
         return
@@ -448,6 +470,7 @@ def main():
         if review_matched:
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
+            _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
@@ -540,6 +563,7 @@ def main():
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)
         followup_at = datetime.now(timezone.utc)
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
+        _publish_lap_segment_audit(repo, index, days, private, followup_at)
         _publish_weather_result_plan(repo, index, days, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)

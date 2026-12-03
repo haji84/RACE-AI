@@ -85,20 +85,38 @@ def evaluate_lap_segments(attestation, cases, lookup, timing_lookup, *, index_co
     return public, dict(official_late=metrics)
 
 
-def run_lap_segment_audit(repo, day, index_commit, study_ref, private_pem, *, now=_now):
+def run_lap_segment_audit(repo, day, index_commit, study_ref, private_pem, *, now=_now, as_of=None,
+                          expected_result_set_sha256=None):
     """Use the same pinned official index for the study and post-race observations."""
     selected = re.fullmatch(r'([1-9][0-9]{0,16}):([1-9][0-9]{0,8})', study_ref)
     if not selected or not private_pem:
         raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_STUDY_REF')
     run_id, attempt = selected.groups()
     at = _utc(now())
+    if (as_of is None) != (expected_result_set_sha256 is None):
+        raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_INCOMPLETE_REQUEST')
+    if as_of is not None:
+        checked_sha(expected_result_set_sha256)
+        requested_at = clock(as_of)
+        if requested_at > at:
+            raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_REQUEST_CLOCK')
+        at = requested_at
     attestation, cases = read_verified_lap_study(repo, day, index_commit, run_id, int(attempt), private_pem)
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     if store.head != index_commit:
         raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_RESULT_INDEX')
+    if as_of is not None:
+        from .lap_segment_registration import check_registered_study, lap_result_set_sha256
+
+        check_registered_study(day, study_ref, attestation, cases)
+        if lap_result_set_sha256(store.index, day, at) != expected_result_set_sha256:
+            raise ValueError('GORICAL_LAP_SEGMENT_AUDIT_RESULT_SET')
     races = {case['payload']['race_id'] for case in cases}
     pending = {race: [checked_sha(row['evidence_sha256']) for row in store.index['results'].get(race, ())
                       if clock(row['observed_at']) >= at] for race in races}
     _, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at)
-    return evaluate_lap_segments(attestation, cases, paired_lookup, timing_lookup, index_commit=index_commit, at=at,
-                                 pending_revisions=pending)
+    public, metrics = evaluate_lap_segments(attestation, cases, paired_lookup, timing_lookup, index_commit=index_commit,
+                                            at=at, pending_revisions=pending)
+    if as_of is not None:
+        public.update(as_of=at.isoformat(), result_set_sha256=expected_result_set_sha256)
+    return public, metrics
