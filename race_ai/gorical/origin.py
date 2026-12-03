@@ -31,8 +31,8 @@ def _need(valid, error):
         raise ValueError(error)
 
 
-def require_source_ready_dispatch(env):
-    """Check the GitHub-supplied event identity used by the early workflow."""
+def require_source_ready_dispatch(env, *, allow_supplement=False):
+    """Check the GitHub-supplied identity of a P1 wake-up."""
     _need(env.get('GITHUB_ACTOR') == DISPATCH_ACTOR and env.get('GITHUB_ACTOR_ID') == str(DISPATCH_ACTOR_ID),
           'GORICAL_UNTRUSTED_DISPATCH')
     with Path(env['GITHUB_EVENT_PATH']).open('rb') as event:
@@ -40,9 +40,20 @@ def require_source_ready_dispatch(env):
     _need(len(raw) <= 262_144, 'GORICAL_UNTRUSTED_DISPATCH')
     notice = json.loads(raw)
     sender = notice.get('sender') if isinstance(notice, dict) else None
-    _need(isinstance(sender, dict) and notice.get('action') == SOURCE_READY_NOTICE and
+    _need(isinstance(sender, dict) and
           sender.get('login') == DISPATCH_ACTOR and sender.get('id') == DISPATCH_ACTOR_ID and
           sender.get('type') == 'Bot', 'GORICAL_UNTRUSTED_DISPATCH')
+    action = notice.get('action')
+    if allow_supplement and action != SOURCE_READY_NOTICE:
+        from .supplement import NOTICE, checked_notice
+
+        repository = notice.get('repository')
+        _need(action == NOTICE and type(repository) is dict
+              and repository.get('id') == POLICY.repository_id
+              and repository.get('full_name') == POLICY.repository_full_name, 'GORICAL_UNTRUSTED_DISPATCH')
+        checked_notice(notice.get('client_payload'))
+    else:
+        _need(action == SOURCE_READY_NOTICE, 'GORICAL_UNTRUSTED_DISPATCH')
     return notice
 
 

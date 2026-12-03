@@ -107,6 +107,21 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertNotIn('baseline_final_lap_saved', report['coverage'])
         self.assertFalse(any(key.startswith('baseline_early_half_lap_') for key in report['coverage']))
 
+    def test_supplement_only_loads_authorized_slots_with_enough_readback_time(self):
+        other = RACE[:-2] + '02'
+        self.store.index['originals'][other] = dict(self.store.index['originals'][RACE], race_id=other)
+        source = Mock(side_effect=self.source)
+        slots = (freeze._slot(DAY, RACE),)
+        reserve = timedelta(minutes=6)
+        held = self.freeze_day(source=source, eligible_slots=slots, readback_reserve=reserve, count=2)
+        self.assertEqual(held['new_ciphertexts'], 0)
+        source.assert_not_called()
+        saved = self.freeze_day(now=lambda: START - timedelta(minutes=2), source=source,
+                                eligible_slots=slots, readback_reserve=reserve, count=2)
+        self.assertEqual(saved['new_ciphertexts'], 1)
+        source.assert_called_once()
+        self.assertEqual(source.call_args.args[0], RACE)
+
     def test_missing_early_telemetry_never_retries_or_drops_other_timings(self):
         def omit_early(*args, **kwargs):
             result = predict(*args, **kwargs)

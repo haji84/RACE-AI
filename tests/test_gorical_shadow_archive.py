@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_run_history as codec
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.gorical import shadow_archive
+from race_ai.gorical import shadow_archive, supplement
 from race_ai.gorical.shadow_archive import append_first, append_score_revision, append_verified_origins, frozen_slots, read_first, resume_same_run, verify_day_records
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
@@ -106,6 +106,7 @@ class GoricalShadowArchiveTests(unittest.TestCase):
                                now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
         original, readback = packets(row=row, archive_revision=written['write_commit'])
         for packet in (original, readback):
+            packet['run']['event'] = 'workflow_run'
             for section in ('run', 'job', 'artifact'):
                 for name, value in packet[section].items():
                     if isinstance(value, str) and value.startswith('2026-11-18T'):
@@ -116,14 +117,26 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         proof.pop('evidence_sha256')
         proof['server_evidence_sha256'] = digest(retained)
         proof['evidence_sha256'] = digest(proof)
+        plan = dict(schema='GORICAL_P1_SUPPLEMENT_V1', parent_run=str(RUN_ID), parent_code=HEAD,
+                    parent_slots=[row['slot_sha256']], slots=['e' * 64, 'f' * 64],
+                    source=dict(run_id=246, run_attempt=1, head_sha='a' * 40, day='2026-12-02'))
         final = append_verified_origins(self.writer, written['write_commit'], [proof],
-                                        server_evidence=retained, **identity)
+                                        server_evidence=retained, supplement_plan=plan, **identity)
         reader_pin = official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True)
         self.assertEqual(final, reader_pin)
         holds = Counter()
         eligible = list(verify_day_records(self.reader, reader_pin, '2026-12-02', holds=holds, synthetic_local=True))
         self.assertEqual(eligible, [(row, self.raw, proof)])
         self.assertFalse(holds)
+        notice = dict(day='2026-12-02', parent_run=str(RUN_ID), archive_commit=final)
+        with patch.object(supplement, 'verify_day_records', side_effect=lambda *args, **opts:
+                          verify_day_records(*args, synthetic_local=True, **opts)):
+            self.assertEqual(supplement.authorized_slots(self.reader, reader_pin, day=notice['day'], notice=notice),
+                             tuple(plan['slots']))
+        changed = dict(plan, slots=['c' * 64, 'e' * 64])
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ARCHIVE_ORIGIN_ALREADY_FROZEN'):
+            append_verified_origins(self.writer, written['write_commit'], [proof],
+                                    server_evidence=retained, supplement_plan=changed, **identity)
 
     def test_public_score_retains_first_encrypted_metrics_and_corrected_inputs_get_new_id(self):
         from race_ai.gorical.score_privacy import DAY_METRICS_SCOPE, seal_score_metrics
