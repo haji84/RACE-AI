@@ -13,6 +13,7 @@ on:
       - 'KEIRIN hourly personal research canary'
       - 'KEIRIN result updates'
       - 'KEIRIN nationwide automated A and B research'
+      - 'KEIRIN public Site result updates'
     branches: [main]
     types: [completed]
   repository_dispatch:
@@ -27,6 +28,7 @@ on:
       - 'scripts/keirin_public_racecard_wake.py'
       - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
+      - 'scripts/keirin_gorical_site_result_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
   pull_request:
     paths:
@@ -38,12 +40,14 @@ on:
       - 'scripts/keirin_public_racecard_wake.py'
       - 'scripts/keirin_dt_r1_registered_results.py'
       - 'scripts/keirin_official_sp_watchdog.py'
+      - 'scripts/keirin_gorical_site_result_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
       - 'tests/test_keirin_pr71_watchdog.py'
       - 'tests/test_keirin_dt_r1_actions_followup.py'
       - 'tests/test_keirin_dt_r1_actions_enrollment.py'
       - 'tests/test_keirin_official_sp_watchdog.py'
       - 'tests/test_keirin_dt_r1_registered_results.py'
+      - 'tests/test_gorical_site_result_recovery.py'
 
 permissions:
   contents: read
@@ -52,6 +56,9 @@ concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' &&
         format('keirin-pr71-monitored-watchdog-pr-{0}', github.event.pull_request.number) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
+         'keirin-gorical-site-result-recovery') ||
         'keirin-pr71-monitored-watchdog-main' }}
   cancel-in-progress: false
   queue: max
@@ -67,6 +74,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - run: python -m pip install --disable-pip-version-check numpy==2.3.5 cryptography==50.0.0
       - name: Verify narrow fallback metadata logic and security boundary
         run: >-
           python -m unittest -v tests.test_keirin_pr71_watchdog
@@ -74,6 +82,7 @@ jobs:
           tests.test_keirin_dt_r1_actions_enrollment
           tests.test_keirin_dt_r1_registered_results
           tests.test_keirin_official_sp_watchdog
+          tests.test_gorical_site_result_recovery
 
   official-sp-hosted-shadow:
     if: >-
@@ -109,6 +118,13 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (
         github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
+        (github.event_name == 'workflow_run' && github.ref_protected && github.run_attempt == '1' &&
+         vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
+         github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.run_attempt == 1 &&
+         github.event.workflow_run.repository.id == 1416489937 &&
+         github.event.workflow_run.head_repository.id == 1416489937) ||
         (github.event_name == 'workflow_run' &&
          (github.event.workflow_run.conclusion == 'success' ||
           (github.event.workflow_run.conclusion == 'failure' &&
@@ -157,6 +173,20 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Recover missing GORICAL official results after the scheduled public Site update
+        if: >-
+          !cancelled() && github.event_name == 'workflow_run' &&
+          github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          python -m pip install --disable-pip-version-check numpy==2.3.5 cryptography==50.0.0
+          python -m scripts.keirin_gorical_site_result_recovery --repo "$GITHUB_WORKSPACE" --dispatch | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Start public forecasts after verified official publication
         if: >-
           github.ref_protected && github.run_attempt == '1' && !cancelled() &&
