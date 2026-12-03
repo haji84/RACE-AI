@@ -18,7 +18,7 @@ ATTEMPT = f'/actions/runs/{RUN}/attempts/1'
 ARTIFACT = '/actions/artifacts/124'
 SOURCE_STEP = 'Score exact GORICAL originals against the retained official result revision'
 AUDIT_STEP = 'Compare the verified lap study with the fixed official snapshot'
-UPLOAD_STEP = 'Run actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9'
+UPLOAD_STEP = 'Upload encrypted lap audit evidence'
 
 
 def completed(name, start, end, **fields):

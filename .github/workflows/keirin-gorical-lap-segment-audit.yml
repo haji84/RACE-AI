@@ -122,7 +122,8 @@ jobs:
             fi
           fi
           printf 'artifact_name=%s\n' "$artifact_name" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        name: Upload encrypted lap audit evidence
         if: steps.segment.outputs.artifact_name != ''
         with:
           name: ${{ steps.segment.outputs.artifact_name }}
