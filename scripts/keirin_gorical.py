@@ -52,6 +52,8 @@ def _parser():
                           help='Measure the replay sensitivity to prior official final-back leader observations.')
     official.add_argument('--compare-programmed-motion', action='store_true',
                           help='Compare full programmed distance using a fixed official replay batch.')
+    official.add_argument('--compare-rider-pace', action='store_true',
+                          help='Compare rider-specific late speed learned from prior verified official half-laps.')
     official.add_argument('--compare-ordered-mc-calibration', action='store_true',
                           help='Compare ordered half-count calibration using the same fixed replay trials.')
     official.add_argument('--compare-historical-geometry', action='store_true',
@@ -232,6 +234,7 @@ def main(argv=None):
                 'compare_cutoff_time_band', 'compare_line_role_form', 'compare_meeting_day_form',
                 'compare_profile_finish_form', 'compare_historical_geometry', 'compare_ordered_mc_calibration',
                 'compare_line_formation_sensitivity', 'compare_historical_back_tactics', 'compare_programmed_motion',
+                'compare_rider_pace',
             )}
             selection = None
             if args.retained_pace_study_first is not None:

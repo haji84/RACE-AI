@@ -20,6 +20,8 @@ import numpy as np
 
 MODEL_VERSION = 'gorical-motion-v3'
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
+RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
+RIDER_FINAL_SPEED_BOUND = .5
 MIN_FINAL_PACE_SCALE = 0.94
 MAX_FINAL_PACE_SCALE = 1.06
 JST = ZoneInfo('Asia/Tokyo')
@@ -539,8 +541,10 @@ def _programmed_checkpoints(schedule, context):
 
 
 def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, final_pace_scale=1.0,
-                  programmed_checkpoints=None, prefix_rng=None):
+                  programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
+    rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
+                   if rider_final_speed_offsets is not None else None)
     riders = {key: np.array([state[key] for state in states.values()])
               for key in ('baseline', 'form', 'context_affinity', 'uncertainty',
                           'early_tendency', 'attack_tendency', 'recent_load')}
@@ -628,6 +632,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
         stage = 0 if rolling else phase
         step_rng = prefix_rng if rolling else rng
         stage_pace = _ROLLING_PACE_MPS if rolling else pace[stage]
+        terminal_speed_offset = rider_speed if stage >= 3 else None
         accumulated = np.zeros(len(_ACTIONS), dtype=int)
         final = stage == len(targets) - 1
         checkpoint_reached = np.zeros((count, 1), dtype=bool)
@@ -675,6 +680,10 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                              - 2.4 * np.maximum(0.37 - energy, 0) - 0.04 * rain)
             follow_speed = own_pace + (own_gap - 2.4) * chase / 5
             desired_speed = np.where(action == 3, np.maximum(desired_speed - 0.45, follow_speed), desired_speed)
+            if terminal_speed_offset is not None:
+                # Apply the rider's own correction to the resolved target.
+                # Following still responds to the teammate's actual trajectory.
+                desired_speed += terminal_speed_offset
             if rolling:
                 desired_speed = np.minimum(desired_speed, _ROLLING_MAX_MPS)
             # Update motion simultaneously, using the front's distance to
@@ -814,6 +823,18 @@ def _line_role_corrections(card, corrections):
     return values
 
 
+def _rider_final_speed_offsets(cars, adjustments):
+    if type(adjustments) is not dict or not adjustments:
+        raise ValueError('GORICAL_RIDER_FINAL_SPEED_OFFSETS_INVALID')
+    offsets = {}
+    for car, value in adjustments.items():
+        delta = _bounded(value, -RIDER_FINAL_SPEED_BOUND, RIDER_FINAL_SPEED_BOUND)
+        if type(car) is not int or car not in cars or delta is None:
+            raise ValueError('GORICAL_RIDER_FINAL_SPEED_OFFSETS_INVALID')
+        offsets[car] = delta if delta else 0.0
+    return offsets
+
+
 def _official_race_day(race_id):
     if (type(race_id) is not str or _OFFICIAL_RACE_ID.fullmatch(race_id) is None
             or not 1 <= int(race_id[8:10]) <= 99 or not 1 <= int(race_id[10:]) <= 12):
@@ -879,7 +900,8 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
 
 
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
-            line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None):
+            line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
+            rider_final_speed_mps: dict[int, float] | None = None):
     """Simulate a card without market inputs.
 
     Private half-lap telemetry requires caller-verified geometry.
@@ -887,6 +909,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Research role corrections require one known lineup.
     Profile finishes require caller-authenticated official evidence.
     Programmed distance extends a rolling pack using caller-authenticated nominal geometry.
+    Research rider speed offsets apply only after the leader crosses FINAL_BACK.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -902,6 +925,13 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if final_pace_scale != 1.0 and (config.tolerance is not None or config.trials > _MAX_MOTION_BATCH):
         raise ValueError('GORICAL_FINAL_PACE_REQUIRES_FIXED_SINGLE_BATCH')
     card, as_of = _card(race)
+    rider_speed_offsets = None
+    if rider_final_speed_mps is not None:
+        if (config != SimulationConfig(trials=config.trials, max_trials=config.max_trials)
+                or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0
+                or programmed_distance is not None or line_role_form is not None or profile_finish_evidence is not None):
+            raise ValueError('GORICAL_RIDER_FINAL_SPEED_REQUIRES_SINGLE_UNPERTURBED_BATCH')
+        rider_speed_offsets = _rider_final_speed_offsets(card['cars'], rider_final_speed_mps)
     programmed_checkpoints = programmed_evidence = prefix_rng = None
     if programmed_distance is not None:
         if (config != SimulationConfig(trials=config.trials, max_trials=config.max_trials)
@@ -951,6 +981,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         orders, action_counts, sums, trials = _motion_batch(
             card, states, config, rng, count, half_lap_seconds=half_lap_seconds,
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
+            rider_final_speed_offsets=rider_speed_offsets,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1003,12 +1034,19 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         serialized = {str(car): delta for car, delta in sorted(corrections.items())}
         input_evidence['line_role_form'] = serialized
         forecast_config['line_role_form'] = serialized
+    model_version = MODEL_VERSION
     if programmed_evidence is not None:
         input_evidence['programmed_distance'] = programmed_evidence
         forecast_config['programmed_distance'] = programmed_evidence
+        model_version = PROGRAMMED_MOTION_VERSION
+    if rider_speed_offsets is not None:
+        adjustment_sha256 = _sha({str(car): delta for car, delta in sorted(rider_speed_offsets.items())})
+        input_evidence['rider_final_speed_mps_sha256'] = adjustment_sha256
+        forecast_config['rider_final_speed_mps_sha256'] = adjustment_sha256
+        model_version = RIDER_PACE_VERSION
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
-        'model_version': PROGRAMMED_MOTION_VERSION if programmed_evidence is not None else MODEL_VERSION,
+        'model_version': model_version,
         'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
         'inputs_as_of': card['inputs_as_of'], 'config': forecast_config,
