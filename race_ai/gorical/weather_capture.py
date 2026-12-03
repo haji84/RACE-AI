@@ -265,7 +265,7 @@ def _verify_trigger(trigger):
                          for step in freeze.get('steps', ())), 'GORICAL_WEATHER_P1_FREEZE_NOT_VERIFIED')
 
 
-def _trusted_job(operation, env):
+def _trusted_job(operation, env, *, jobs=JOB_NAMES):
     run_id = env.get('GITHUB_RUN_ID', '')
     head = env.get('GITHUB_SHA', '')
     _require(env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == POLICY.repository_full_name
@@ -273,7 +273,7 @@ def _trusted_job(operation, env):
              and env.get('GITHUB_REF') == POLICY.allowed_ref and env.get('GITHUB_REF_PROTECTED') == 'true'
              and env.get('GITHUB_WORKFLOW_REF') == f'{POLICY.repository_full_name}/{WORKFLOW}@{POLICY.allowed_ref}'
              and env.get('GITHUB_EVENT_NAME') in POLICY.allowed_events
-             and env.get('GITHUB_JOB') == JOB_NAMES[operation] and env.get('GITHUB_RUN_ATTEMPT') == '1'
+             and env.get('GITHUB_JOB') == jobs[operation] and env.get('GITHUB_RUN_ATTEMPT') == '1'
              and re.fullmatch(r'[1-9][0-9]{0,16}', run_id) and COMMIT.fullmatch(head),
              'GORICAL_WEATHER_UNTRUSTED_RUNTIME')
     return run_id, head

@@ -277,7 +277,7 @@ class WeatherServerReceiptTests(TestCase):
     def test_workflow_uses_protected_read_only_jobs_and_skips_official_replay(self):
         config = WORKFLOW.read_text()
         official = config.split('  official-replay:\n', 1)[1].split('    permissions:', 1)[0]
-        weather_jobs = config.split('  weather-observation:\n', 1)[1]
+        weather_jobs = config.split('  weather-observation:\n', 1)[1].split('  weather-trial-producer:\n', 1)[0]
 
         self.assertIn("inputs.weather_race_id == ''", official)
         self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", weather_jobs)
