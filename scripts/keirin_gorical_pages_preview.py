@@ -202,6 +202,50 @@ def stage_preview(repo, out, packet, book):
                 packet_sha256=digest(packet), published=False)
 
 
+def _stage_display_dry_run(runner_temp, packet, preview_packet_sha, *, publication_at):
+    """Stage and verify display bytes in a private directory outside the HTML tree."""
+    from race_ai.gorical.publication import checked_display_snapshot, display_snapshot_path, project_display_snapshot
+    from race_ai.keirin_note_view import canonical
+
+    if digest(packet) != preview_packet_sha:
+        raise ValueError('GORICAL_PAGES_DISPLAY_PREVIEW_BINDING')
+    snapshot = project_display_snapshot(packet, publication_at=publication_at)
+    relative = display_snapshot_path(snapshot['day'])
+    raw = canonical(snapshot) + b'\n'
+    with TemporaryDirectory(prefix='gorical-display-dry-run-', dir=runner_temp) as directory:
+        root = Path(directory)
+        data = root / relative
+        data.parent.mkdir()
+        data.write_bytes(raw)
+        readback = data.read_bytes()
+        if raw != readback:
+            raise ValueError('GORICAL_PAGES_DISPLAY_SNAPSHOT_READBACK')
+        retained_snapshot = checked_display_snapshot(json.loads(readback))
+        if retained_snapshot != snapshot:
+            raise ValueError('GORICAL_PAGES_DISPLAY_SNAPSHOT_READBACK')
+        retry = project_display_snapshot(packet, publication_at=publication_at, previous=retained_snapshot)
+        if canonical(retry) + b'\n' != readback:
+            raise ValueError('GORICAL_PAGES_DISPLAY_RETRY_CHANGED')
+
+        included = {row['race_id'] for row in snapshot['races']}
+        receipt = dict(schema='GORICAL_DISPLAY_DRY_RUN_V1', snapshot_path=relative,
+                       archive_commit=snapshot['archive_commit'], observed_at=snapshot['observed_at'],
+                       proposed_publication_at=snapshot['published_at'], preview_packet_sha256=preview_packet_sha,
+                       snapshot_sha256=sha256(readback).hexdigest(), eligible_races=len(included),
+                       late_first_display_races=len(packet['races']) - len(included),
+                       verified_historical_results_held=sum(row['result_status'] == 'VERIFIED'
+                           and row['race_id'] not in included for row in packet['races']),
+                       exact_readback=True, exact_retry=True, published=False)
+        receipt['evidence_sha256'] = digest(receipt)
+        receipt_path = root / 'display-receipt.json'
+        encoded = canonical(receipt) + b'\n'
+        receipt_path.write_bytes(encoded)
+        retained = receipt_path.read_bytes()
+        if retained != encoded or json.loads(retained) != receipt:
+            raise ValueError('GORICAL_PAGES_DISPLAY_RECEIPT_READBACK')
+        return receipt
+
+
 def _odds_snapshot(repo, day):
     from race_ai.keirin_public_forecasts import PublicForecastGit
 
@@ -250,7 +294,7 @@ def _read_pin(repo, pin, current):
     return pin
 
 
-def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None):
+def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -266,6 +310,9 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
+    if display_dry_run:
+        report['display_dry_run'] = _stage_display_dry_run(runner_temp, packet, report['packet_sha256'],
+                                                              publication_at=datetime.now(timezone.utc))
     return dict(report, schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
                 archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
                 official_originals=packet['official_originals'], holds=packet['holds'])
@@ -317,6 +364,8 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--score-refresh', action='store_true')
     mode.add_argument('--p1-refresh', action='store_true')
+    mode.add_argument('--display-dry-run', action='store_true',
+                      help='Read back a private display snapshot from an explicitly pinned manual preview.')
     args = parser.parse_args(argv)
     try:
         if args.score_refresh:
@@ -330,14 +379,18 @@ def main(argv=None):
         event = os.getenv('GITHUB_EVENT_NAME')
         if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
-        browser_options = {}
+        render_options = {}
+        if args.display_dry_run:
+            if event != 'workflow_dispatch' or not args.day or not args.index_commit or args.upstream_run or args.upstream_sha:
+                raise ValueError('GORICAL_PAGES_DISPLAY_PINNED_MANUAL_REQUIRED')
+            render_options['display_dry_run'] = True
         if args.browser_check:
             if event != 'workflow_dispatch' or args.score_refresh or args.p1_refresh:
                 raise ValueError('GORICAL_PAGES_BROWSER_MANUAL_REQUIRED')
             executable = which('google-chrome') or which('chromium')
             if executable is None:
                 raise ValueError('GORICAL_PAGES_BROWSER_UNAVAILABLE')
-            browser_options['browser_executable'] = executable
+            render_options['browser_executable'] = executable
         if args.score_refresh and any((args.day, args.index_commit, args.upstream_run, args.upstream_sha)):
             raise ValueError('GORICAL_PAGES_SCORE_INPUT_MISMATCH')
         if args.p1_refresh:
@@ -368,7 +421,7 @@ def main(argv=None):
                 raise ValueError('GORICAL_PAGES_MANUAL_INPUT_MISMATCH')
             day = args.day or datetime.now(JST).date().isoformat()
         day = checked_day(day).isoformat()
-        report = _render_report(repo, day, pin, secret, None, code_sha, **browser_options)
+        report = _render_report(repo, day, pin, secret, None, code_sha, **render_options)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
         print(json.dumps(dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)))

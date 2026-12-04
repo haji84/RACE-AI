@@ -1,6 +1,10 @@
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -45,7 +49,8 @@ class GoricalPublicationTests(unittest.TestCase):
         proof.pop('evidence_sha256')
         return row, sealed, dict(proof, evidence_sha256=digest(proof))
 
-    def build(self):
+    @contextmanager
+    def _pinned_reader(self):
         snapshot = dict(race_id=fixture.RACE, published_cutoff_at=fixture.CUTOFF.isoformat(),
                         riders=[{'car': car} for car in range(1, 8)])
         store = Mock(head=fixture.COMMIT, day=fixture.DAY, repo='.', index=dict(
@@ -54,11 +59,35 @@ class GoricalPublicationTests(unittest.TestCase):
         with (patch.object(shadow_archive, 'verify_day_records', return_value=iter(self.records)) as verify,
               patch.object(official, 'RecordStore', return_value=store) as open_store,
               patch.object(OfficialHistory, '_latest', return_value=self.result)):
+            yield verify, open_store
+
+    def build(self):
+        with self._pinned_reader() as (verify, open_store):
             packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
                                                       self.witness.private, at=self.at)
         self.assertEqual(verify.call_args.args, ('.', fixture.COMMIT, fixture.DAY))
         self.assertEqual(open_store.call_args.kwargs['index_commit'], fixture.COMMIT)
         return packet
+
+    def test_dry_run_reads_verified_cipher_once_and_never_displays_historical_first_rows(self):
+        from scripts import keirin_gorical_pages_preview as pages
+
+        repo = Path(pages.__file__).resolve().parents[1]
+        for at, eligible, results in ((fixture.CUTOFF - timedelta(minutes=10), 1, 0),
+                                      (fixture.CUTOFF + timedelta(minutes=10), 0, 1)):
+            with (self.subTest(at=at), TemporaryDirectory() as runner,
+                  patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+                  patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+                  patch.object(pages, 'datetime') as runtime, self._pinned_reader() as (verify, read)):
+                runtime.now.return_value = at + timedelta(seconds=1)
+                result = pages._render_report(repo, fixture.DAY, fixture.COMMIT, self.witness.private, at,
+                                              'c' * 40, display_dry_run=True)
+                verify.assert_called_once()
+                read.assert_called_once_with(repo, fixture.DAY, index_commit=fixture.COMMIT, reuse_owner_key=True)
+                receipt = result['display_dry_run']
+                self.assertEqual(receipt['preview_packet_sha256'], result['packet_sha256'])
+                self.assertEqual((receipt['eligible_races'], receipt['verified_historical_results_held']), (eligible, results))
+                self.assertEqual(list(Path(runner).iterdir()), [])
 
     def test_exact_projection_and_result_at_as_of(self):
         packet = self.build()

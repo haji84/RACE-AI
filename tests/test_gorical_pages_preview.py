@@ -1,6 +1,6 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
 import os
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from research.chatgpt_dt_r1.policy import clock
+from research.chatgpt_dt_r1.policy import clock, digest
 from scripts import keirin_gorical_pages_preview as pages, keirin_publish_live_odds as odds_publisher
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +40,75 @@ def odds():
 
 
 class GoricalPagesPreviewTests(unittest.TestCase):
+    def test_display_dry_run_is_opt_in_for_exact_protected_manual_pin_and_day(self):
+        pin, code = 'a' * 40, 'c' * 40
+        env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),
+                   GITHUB_SHA=code, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only')
+        args = ['--display-dry-run', '--day', DAY, '--index-commit', pin]
+        with (patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()) as out,
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+              patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
+              patch.object(pages, '_read_pin', return_value=pin) as check_pin,
+              patch.object(pages, '_render_report', return_value={'published': False}) as render):
+            self.assertEqual(pages.main(args), 0)
+            self.assertEqual(json.loads(out.getvalue()), {'published': False})
+            check_pin.assert_called_once_with(ROOT, pin, pin)
+            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code, display_dry_run=True)
+        for overrides, invalid in (({'GITHUB_EVENT_NAME': 'workflow_run'}, args),
+                                   ({}, ['--display-dry-run', '--day', DAY]),
+                                   ({}, args + ['--upstream-run', '12345'])):
+            with (patch.dict(os.environ, dict(env, **overrides), clear=True), redirect_stdout(StringIO()),
+                  patch('race_ai.keirin_official_nationwide_records.fetch_partial_head') as fetch):
+                self.assertEqual(pages.main(invalid), 2)
+                fetch.assert_not_called()
+                self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
+
+    def test_dry_run_stage_binds_the_same_packet_stages_only_private_and_holds_late_first_rows(self):
+        fresh = packet()
+        historical = deepcopy(fresh)
+        historical['observed_at'] = (clock(CUTOFF) + timedelta(minutes=1)).isoformat()
+        historical['races'][0].update(result_status='VERIFIED', result_top3=[1, 2, 3])
+        for source, eligible, historical_results in ((fresh, 1, 0), (historical, 0, 1)):
+            with (self.subTest(eligible=eligible), TemporaryDirectory() as runner,
+                  patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+                  patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+                  patch.object(pages, 'datetime') as runtime_clock,
+                  patch('race_ai.gorical.publication.build_preview_packet', return_value=source) as project):
+                at = clock(source['observed_at'])
+                publication_at = at + timedelta(seconds=5)
+                runtime_clock.now.return_value = publication_at
+                result = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture-only', at, 'c' * 40, display_dry_run=True)
+                project.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture-only', at=at)
+                receipt = result['display_dry_run']
+                self.assertEqual(receipt['snapshot_path'], f'gorical-display/{DAY}.json')
+                self.assertEqual(receipt['preview_packet_sha256'], result['packet_sha256'])
+                self.assertEqual(receipt['preview_packet_sha256'], digest(source))
+                self.assertEqual(receipt['eligible_races'], eligible)
+                self.assertEqual(receipt['verified_historical_results_held'], historical_results)
+                self.assertEqual(result['rendered_results'], historical_results)
+                self.assertEqual(receipt['proposed_publication_at'], publication_at.isoformat())
+                self.assertTrue(receipt['exact_readback'])
+                self.assertTrue(receipt['exact_retry'])
+                self.assertFalse(receipt['published'])
+                self.assertEqual(receipt['evidence_sha256'], digest({k: v for k, v in receipt.items() if k != 'evidence_sha256'}))
+                self.assertNotIn(RACE, str(receipt))
+                self.assertNotIn('1-2-3', str(receipt))
+                self.assertEqual(list(Path(runner).iterdir()), [])
+
+    def test_display_dry_run_rejects_tampered_snapshot_or_receipt_readback(self):
+        source = packet()
+        observed = clock(source['observed_at'])
+        raw_read = Path.read_bytes
+        for file in (f'{DAY}.json', 'display-receipt.json'):
+            def altered(path):
+                raw = raw_read(path)
+                return raw + b' ' if path.name == file else raw
+
+            with self.subTest(file=file), TemporaryDirectory() as runner, patch.object(Path, 'read_bytes', altered):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_DISPLAY_.*READBACK'):
+                    pages._stage_display_dry_run(Path(runner), source, digest(source), publication_at=observed)
+                self.assertEqual(list(Path(runner).iterdir()), [])
+
     def test_browser_check_only_extends_an_explicit_protected_manual_preview(self):
         pin, code = 'a' * 40, 'c' * 40
         env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),

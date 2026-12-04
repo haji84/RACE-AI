@@ -13,6 +13,10 @@ on:
         description: 'Verify desktop and mobile layout in the runner browser'
         type: boolean
         default: false
+      display_dry_run:
+        description: 'Verify a private display snapshot for the explicit day and archive revision'
+        type: boolean
+        default: false
   workflow_run:
     workflows: ['GORICAL protected P1 shadow']
     types: [completed]
@@ -111,6 +115,7 @@ jobs:
           PAGES_DAY: ${{ inputs.day }}
           PAGES_INDEX: ${{ inputs.index_commit }}
           GORICAL_PREVIEW_BROWSER_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_check && 'true' || 'false' }}
+          GORICAL_DISPLAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.display_dry_run && 'true' || 'false' }}
           UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
           UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -122,16 +127,35 @@ jobs:
           if [ "$GORICAL_PREVIEW_BROWSER_CHECK" = true ]; then
             args+=(--browser-check)
           fi
+          if [ "$GORICAL_DISPLAY_DRY_RUN" = true ]; then
+            args+=(--display-dry-run)
+          fi
           output="$(python -m scripts.keirin_gorical_pages_preview "${args[@]}")" || status=$?
           if [ "$status" -ne 0 ]; then
             printf '%s\n' "$output"
             exit "$status"
           fi
-          jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" '
+          proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" '
             select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false
-              and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1"))' <<< "$output"
+              and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1")
+              and (if $display == "true" then
+                . as $preview | .display_dry_run |
+                keys == (["schema", "snapshot_path", "archive_commit", "observed_at", "proposed_publication_at",
+                  "preview_packet_sha256", "snapshot_sha256", "eligible_races", "late_first_display_races",
+                  "verified_historical_results_held", "exact_readback", "exact_retry", "published",
+                  "evidence_sha256"] | sort)
+                  and .schema == "GORICAL_DISPLAY_DRY_RUN_V1" and .published == false
+                  and (.archive_commit | test("^[a-f0-9]{40}$"))
+                  and .archive_commit == $preview.archive_commit
+                  and ([.preview_packet_sha256, .snapshot_sha256, .evidence_sha256] |
+                    all(.[]; test("^[a-f0-9]{64}$")))
+                  and .preview_packet_sha256 == $preview.packet_sha256
+                  and .snapshot_path == ("gorical-display/" + $preview.day + ".json")
+                  and .exact_readback == true and .exact_retry == true
+              else .display_dry_run == null end))' <<< "$output")"
+          printf '%s\n' "$proof"
           {
             printf '## GORICAL Pages preview proof\n\n~~~json\n'
-            jq '.' <<< "$output"
+            jq '.' <<< "$proof"
             printf '~~~\n'
           } >> "$GITHUB_STEP_SUMMARY"

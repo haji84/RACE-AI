@@ -71,6 +71,38 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 self.assertNotIn('cancel-in-progress: true', rule)
         self.assertIn('gorical-p1-first-originals', (ROOT / 'keirin-gorical-shadow.yml').read_text())
 
+    def test_pages_dry_run_requires_its_bound_receipt_and_preserves_default(self):
+        script = step('keirin-gorical-pages-preview.yml',
+                      'Render the independently verified forecasts in a private temporary Pages tree')
+        stub = 'python() { printf "%s\\n" "$@" > "$CALLS"; printf "%s\\n" "$PREVIEW_PROOF"; }\n'
+        preview = dict(schema='GORICAL_PAGES_PREVIEW_PROOF_V1', published=False, day=DAY,
+                       archive_commit=HEAD, packet_sha256='b' * 64)
+        at = '2026-12-01T22:20:23Z'
+        receipt = dict(schema='GORICAL_DISPLAY_DRY_RUN_V1', published=False, archive_commit=HEAD,
+                       observed_at=at, proposed_publication_at=at, snapshot_sha256='d' * 64,
+                       preview_packet_sha256=preview['packet_sha256'], snapshot_path=f'gorical-display/{DAY}.json',
+                       eligible_races=1, late_first_display_races=0, verified_historical_results_held=0,
+                       exact_readback=True, exact_retry=True, evidence_sha256='e' * 64)
+        cases = (
+            ('false', preview, True),
+            ('true', dict(preview, display_dry_run=receipt), True),
+            ('true', preview, False),
+            ('true', dict(preview, display_dry_run=dict(receipt, preview_packet_sha256='c' * 64)), False),
+            ('true', dict(preview, display_dry_run=dict(receipt, unexpected=[])), False),
+        )
+        for mode, proof, succeeds in cases:
+            with self.subTest(mode=mode, succeeds=succeeds), TemporaryDirectory() as tmp:
+                calls, summary = (Path(tmp) / name for name in ('calls', 'summary'))
+                env = dict(os.environ, CALLS=str(calls), GITHUB_STEP_SUMMARY=str(summary),
+                           PAGES_DAY=DAY, PAGES_INDEX=HEAD, UPSTREAM_RUN='', UPSTREAM_SHA='',
+                           GORICAL_PREVIEW_BROWSER_CHECK='false', GORICAL_DISPLAY_DRY_RUN=mode,
+                           PREVIEW_PROOF=json.dumps(proof))
+                run = subprocess.run(['bash', '-c', stub + script], env=env, text=True,
+                                     capture_output=True, timeout=10)
+                self.assertEqual(run.returncode == 0, succeeds, run.stderr)
+                self.assertEqual('--display-dry-run' in calls.read_text().splitlines(), mode == 'true')
+                self.assertEqual(summary.exists(), succeeds)
+
     def test_receipt_recovery_is_a_separate_protected_manual_job_without_the_owner_key(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
         normal, recovery = workflow.split('  recover-origins:\n', 1)
