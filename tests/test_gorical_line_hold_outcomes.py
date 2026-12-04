@@ -61,7 +61,7 @@ def evidence():
 
 class LineHoldOutcomesTests(unittest.TestCase):
     def invoke(self, bundle, private, *, expected_match=True, run_override=None, zip_failure=None,
-               seal_at='2026-12-04T03:33:00Z'):
+               seal_at='2026-12-04T03:33:00Z', displayed_cutoff=CUTOFF, **overrides):
         self.client = Mock()
         run = dict(status='completed', conclusion='success', head_sha=HEAD)
         run.update(run_override or {})
@@ -82,11 +82,12 @@ class LineHoldOutcomesTests(unittest.TestCase):
               patch.object(outcomes, 'open_score_metrics', return_value=private),
               patch.object(outcomes, '_published_results_at', self.result_reader),
               patch.object(outcomes.public_scores, '_index_results', return_value=({}, AT)),
-              patch.object(outcomes.public_scores, '_index_roster', return_value={}),
+              patch.object(outcomes.public_scores, '_index_roster',
+                           return_value={RACE: {'published_cutoff_at': displayed_cutoff}}),
               patch.object(outcomes.public_scores, '_result', self.result_matcher)):
             return outcomes.evaluate('.', DAY, replay_run_id=RUN, replay_attempt=1,
                                      replay_code_sha=HEAD, result_commit=RESULT,
-                                     private_pem=b'fixture', client=self.client, now=AT)
+                                     private_pem=b'fixture', client=self.client, now=AT, **overrides)
 
     def test_joins_only_bound_retrospective_replay_and_keeps_scores_private(self):
         public, detail = self.invoke(*evidence())
@@ -141,3 +142,11 @@ class LineHoldOutcomesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'REPLAY_SEAL_CLOCK'):
             self.invoke(*args, seal_at='2026-12-04T03:33:11Z')
         self.result_reader.assert_not_called()
+
+    def test_research_mode_records_matches_after_both_cutoffs(self):
+        public, _ = self.invoke(*evidence(), cutoff_policy='AFTER_BOTH_CUTOFFS',
+                                displayed_cutoff='2026-11-30T11:58:00+09:00')
+        self.assertEqual(public['cutoff_policy'], 'AFTER_BOTH_CUTOFFS')
+        self.assertEqual(public['distinct_cutoff_scored'], 1)
+        self.assertTrue(self.result_matcher.call_args.kwargs['allow_distinct_cutoffs'])
+        self.assertEqual((public['official_originals'], public['prospective_forecasts']), (0, 0))

@@ -20,6 +20,12 @@ on:
         description: Full Git SHA of the code used in the replay
         type: string
         required: true
+      cutoff_policy:
+        description: Require equal deadlines or check retrospective evidence after both deadlines
+        type: choice
+        required: true
+        default: EXACT_MATCH
+        options: [EXACT_MATCH, AFTER_BOTH_CUTOFFS]
       result_commit:
         description: Full Git SHA of the pinned public two-provider results
         type: string
@@ -65,6 +71,7 @@ jobs:
           REPLAY_ATTEMPT: ${{ inputs.replay_attempt }}
           REPLAY_CODE_SHA: ${{ inputs.replay_code_sha }}
           RESULT_COMMIT: ${{ inputs.result_commit }}
+          RESULT_CUTOFF_POLICY: ${{ inputs.cutoff_policy }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -76,16 +83,18 @@ jobs:
           python -m scripts.keirin_gorical official-line-hold-outcomes --repo . --day "$JST_DAY" \
             --replay-run-id "$REPLAY_RUN_ID" --replay-attempt "$REPLAY_ATTEMPT" \
             --replay-code-sha "$REPLAY_CODE_SHA" --result-commit "$RESULT_COMMIT" \
-            --sealed-metrics "$folder/metrics.sealed.json" > "$folder/summary.json"
+            --cutoff-policy "$RESULT_CUTOFF_POLICY" --sealed-metrics "$folder/metrics.sealed.json" > "$folder/summary.json"
           cipher_sha="$(sha256sum "$folder/metrics.sealed.json" | cut -d ' ' -f 1)"
           jq -e --arg day "$JST_DAY" --arg run "$REPLAY_RUN_ID" --argjson attempt "$REPLAY_ATTEMPT" \
-            --arg code "$REPLAY_CODE_SHA" --arg result "$RESULT_COMMIT" --arg cipher "$cipher_sha" '
+            --arg code "$REPLAY_CODE_SHA" --arg result "$RESULT_COMMIT" --arg cipher "$cipher_sha" \
+            --arg cutoff "$RESULT_CUTOFF_POLICY" '
             def count: type == "number" and floor == . and . >= 0;
             def sha: type == "string" and test("^[a-f0-9]{64}$");
             keys == (["schema", "scope", "day_jst", "replay_run_id", "replay_attempt", "replay_code_sha",
                       "replay_artifact_id", "replay_zip_sha256", "replay_evidence_sha256", "result_commit",
                       "result_sha256", "roster_sha256", "cutoff_policy", "evaluated_at", "result_checked_at",
-                      "cohort_forecasts", "scored_races", "result_states", "prospective_forecasts", "official_originals",
+                      "cohort_forecasts", "scored_races", "distinct_cutoff_scored", "result_states",
+                      "prospective_forecasts", "official_originals",
                       "provider_source_requests", "state_writes", "evidence_sha256", "metrics_cipher_sha256"] | sort)
             and .schema == "GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1"
             and .scope == "RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES"
@@ -94,7 +103,9 @@ jobs:
             and (.replay_artifact_id | count) and .replay_artifact_id > 0
             and (.replay_zip_sha256 | sha) and (.replay_evidence_sha256 | sha)
             and (.result_sha256 | . == null or sha) and (.roster_sha256 | . == null or sha)
-            and .cutoff_policy == "EXACT_MATCH"
+            and .cutoff_policy == $cutoff and ($cutoff == "EXACT_MATCH" or $cutoff == "AFTER_BOTH_CUTOFFS")
+            and (.distinct_cutoff_scored | count) and .distinct_cutoff_scored <= .scored_races
+            and ($cutoff != "EXACT_MATCH" or .distinct_cutoff_scored == 0)
             and (.evaluated_at | type == "string") and (.result_checked_at | . == null or type == "string")
             and (.cohort_forecasts | count) and .cohort_forecasts > 0 and (.scored_races | count)
             and (.result_states | keys == ["held", "malformed", "matched", "missing", "pending", "roster_unverified"]
