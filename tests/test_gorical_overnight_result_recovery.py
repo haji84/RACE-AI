@@ -17,6 +17,25 @@ CODE = 'b' * 40
 SCHEDULE = {'schedule': '1-56/5 * * * *'}
 GITHUB_REPO = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
 BOT = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
+PDCA_OWNER = {'id': 173585154, 'login': 'haji84', 'type': 'User'}
+PDCA_PATH = '.github/workflows/keirin-pr71-owner-autonomous.yml'
+
+
+def pdca_run(**overrides):
+    run = dict(id=47369430004, workflow_id=412273895, path=PDCA_PATH, run_attempt=1,
+               head_sha=CODE, head_branch='main', event='schedule', actor=PDCA_OWNER,
+               status='completed', conclusion='success', repository=GITHUB_REPO, head_repository=GITHUB_REPO,
+               created_at='2026-12-03T15:02:00Z', updated_at='2026-12-03T15:18:00Z')
+    return dict(run, **overrides)
+
+
+def pdca_jobs(run, **overrides):
+    step = dict(name='Restore Git AES state, run existing four models, encrypt only verified changes',
+                status='completed', conclusion='success', started_at='2026-12-03T15:04:00Z',
+                completed_at='2026-12-03T15:17:00Z')
+    job = dict(step, name='github-hosted-pr71-cycle', id=145168138908, run_id=run['id'], run_attempt=1,
+               head_sha=run['head_sha'], steps=[step])
+    return dict(total_count=1, jobs=[dict(job, **overrides)])
 
 
 def official_observer(**overrides):
@@ -82,6 +101,47 @@ class OvernightRecoveryTests(TestCase):
             with self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT_RESULT_RECOVERY_TRIGGER'):
                 recovery._trigger(Mock(), dict(payload, workflow_run=dict(run, run_attempt=2)),
                                   'workflow_run', CODE, NOW)
+
+    def test_scheduled_pdca_uses_exact_successful_step_clock_without_capture_or_outputs(self):
+        run = pdca_run(head_sha=PIN)
+        repository = f'{recovery.site.API}/actions/runs/{run["id"]}/attempts/1'
+        jobs = pdca_jobs(run)
+        replies = {repository: run, repository + '/jobs?per_page=100': jobs,
+                   f'{recovery.site.API}/compare/{PIN}...{CODE}?per_page=1': {
+                       'status': 'ahead', 'merge_base_commit': {'sha': PIN}}}
+        with (patch.object(recovery.github, 'metadata', side_effect=lambda _, route: replies[route]) as get,
+              patch.object(recovery.github, 'capture_times') as capture,
+              patch.object(recovery.github, 'active_workflow') as active):
+            self.assertEqual(recovery._trigger(Mock(), dict(action='completed', workflow_run=run),
+                                               'workflow_run', CODE, NOW),
+                             datetime.fromisoformat('2026-12-03T15:17:00Z'))
+            capture.assert_not_called()
+            active.assert_not_called()
+            self.assertEqual({call.args[1] for call in get.call_args_list}, set(replies))
+
+    def test_pdca_clock_rejects_untrusted_event_wire_actor_jobs_and_clocks(self):
+        run = pdca_run()
+        gh = Mock()
+        valid_jobs = pdca_jobs(run)
+        step = valid_jobs['jobs'][0]['steps'][0]
+        for event, wire, jobs, now in (
+            (dict(run, event='workflow_dispatch'), run, valid_jobs, NOW),
+            (dict(run, run_attempt=2), run, valid_jobs, NOW),
+            (dict(run, head_repository={'id': 1, 'full_name': 'other/fork'}), run, valid_jobs, NOW),
+            (dict(run, path='.github/workflows/other.yml'), run, valid_jobs, NOW),
+            (run, dict(run, actor=BOT), valid_jobs, NOW),
+            (run, dict(run, workflow_id=66), valid_jobs, NOW),
+            (run, run, pdca_jobs(run, run_attempt=2), NOW),
+            (run, run, pdca_jobs(run, name='other-job'), NOW),
+            (run, run, pdca_jobs(run, steps=[dict(step, conclusion='skipped')]), NOW),
+            (run, run, pdca_jobs(run, steps=[dict(step, completed_at='2026-12-03T15:19:00Z')]), NOW),
+            (run, run, valid_jobs, NOW + timedelta(minutes=25)),
+        ):
+            with (self.subTest(event=event, wire=wire, jobs=jobs, now=now),
+                  patch.object(recovery.github, 'metadata', side_effect=[wire, jobs]),
+                  self.assertRaisesRegex(ValueError, 'HOLD_')):
+                recovery._trigger(gh, dict(action='completed', workflow_run=event), 'workflow_run', CODE, now)
+        gh.assert_not_called()
 
     def test_witness_requires_authenticated_gorical_origin_and_missing_official_order(self):
         meta = {'race_id': RACE, 'cutoff_at': CUTOFF, 'observed_at': '2026-12-03T18:00:00+09:00'}
@@ -259,6 +319,12 @@ class OvernightRecoveryTests(TestCase):
             result = recovery.run_recovery('.', Mock(), payload, 'workflow_run', CODE, '42', clock=lambda: NOW)
         self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED', 'day_jst': DAY,
                                   'capture_run_id': 100})
+        with (patch.object(recovery, '_trigger', return_value=NOW),
+              patch.object(recovery, '_observer_dispatches', return_value=(official_observer(conclusion='success'),))):
+            payload = {'workflow_run': pdca_run()}
+            result = recovery.run_recovery('.', Mock(), payload, 'workflow_run', CODE, '42', clock=lambda: NOW)
+        self.assertEqual(result, {'state': 'OVERNIGHT_RESULT_RECOVERY_ALREADY_DISPATCHED', 'day_jst': DAY,
+                                  'pdca_clock_run_id': 47369430004})
 
     def test_previous_day_or_other_modes_do_not_consume_the_night_gate(self):
         midnight = recovery._night_start(NOW)
@@ -285,6 +351,9 @@ class OvernightRecoveryTests(TestCase):
             return recovery._dispatch_receipt_matches(raw, 100, DAY, created, start, created)
 
         self.assertTrue(verified(line))
+        pdca = line.replace(b'"capture_run_id":75', b'"pdca_clock_run_id":47369430004')
+        self.assertTrue(verified(pdca))
+        self.assertFalse(verified(pdca.replace(b'"observer_run_id":100', b'"observer_run_id":101')))
         self.assertFalse(verified(line * 2))
         self.assertFalse(verified(line.replace(b'15:09:00.9104195Z', b'15:08:59.9104195Z')))
         self.assertFalse(verified(line.replace(b'2026-12-03"', b'2026-12-04"')))

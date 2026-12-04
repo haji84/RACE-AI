@@ -323,6 +323,38 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertIn("tests.test_gorical_overnight_result_recovery", self.public_job)
         self.assertEqual(self.workflow.count("actions: write"), 1)
 
+    def test_pdca_completion_only_wakes_existing_overnight_result_step(self):
+        release = "github.event.workflow_run.path == '.github/workflows/keirin-pr71-owner-autonomous.yml'"
+        event = self.workflow.split('  workflow_run:', 1)[1].split('  workflow_dispatch:', 1)[0]
+        self.assertIn('KEIRIN PR71 GitHub-only forecast and PDCA', event)
+        gate, steps = self.privileged.split('\n    steps:', 1)
+        self.assertIn(release, gate)
+        route = gate.split(release, 1)[1].split(') ||', 1)[0]
+        for required in ("event == 'schedule'", "conclusion == 'success'", "head_branch == 'main'",
+                         'run_attempt == 1', 'actor.id == 173585154', 'workflow_id == 412273895',
+                         'repository.id == 1416489937', 'head_repository.id == 1416489937'):
+            self.assertIn(required, route)
+        self.assertEqual(steps.count(release), 1)
+        wake = steps.split('Recover previous-day GORICAL official result gaps', 1)[1]
+        self.assertIn(release, wake.split('      - name:', 1)[0])
+        for name in ('Check official originals', 'Check the first daily DT-R1 forecast',
+                     'Check registered prospective studies', 'Start public forecasts'):
+            source = steps.split(name, 1)[1].split('      - name:', 1)[0]
+            self.assertIn('keirin-nationwide-ab-auto.yml', source)
+            self.assertNotIn(release, source)
+
+    def test_pdca_runner_only_allocated_for_nighttime_server_completion(self):
+        gate = self.privileged.split('\n    runs-on:', 1)[0]
+        pdca = gate.split("path == '.github/workflows/keirin-pr71-owner-autonomous.yml'", 1)[1]
+        pdca = pdca.split("\n        (github.event_name", 1)[0]
+        hours = re.findall(r"contains\(github\.event\.workflow_run\.updated_at, '(T[0-9]{2}:)'\)", pdca)
+        self.assertEqual(hours, [f'T{hour:02}:' for hour in range(15, 23)])
+        self.assertEqual(gate.count('github.event.workflow_run.updated_at'), len(hours))
+        for clock, allowed in (('2026-12-04T16:02:32Z', True), ('2026-12-04T04:00:00Z', False),
+                               ('2026-12-04T22:59:59Z', True), ('2026-12-04T23:00:00Z', False), ('', False)):
+            with self.subTest(clock=clock):
+                self.assertEqual(any(hour in clock for hour in hours), allowed)
+
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)
         self.assertNotIn("self-hosted", self.workflow)

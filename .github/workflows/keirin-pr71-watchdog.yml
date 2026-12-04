@@ -14,6 +14,7 @@ on:
       - 'KEIRIN result updates'
       - 'KEIRIN nationwide automated A and B research'
       - 'KEIRIN public Site result updates'
+      - 'KEIRIN PR71 GitHub-only forecast and PDCA'
     branches: [main]
     types: [completed]
   workflow_dispatch:
@@ -156,6 +157,22 @@ jobs:
          github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.run_attempt == 1 &&
          github.event.workflow_run.repository.id == 1416489937 &&
          github.event.workflow_run.head_repository.id == 1416489937) ||
+        (github.event_name == 'workflow_run' && github.ref_protected && github.run_attempt == '1' &&
+         vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
+         github.event.workflow_run.path == '.github/workflows/keirin-pr71-owner-autonomous.yml' &&
+         github.event.workflow_run.workflow_id == 412273895 && github.event.workflow_run.event == 'schedule' &&
+         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.actor.id == 173585154 &&
+         github.event.workflow_run.actor.login == 'haji84' && github.event.workflow_run.repository.id == 1416489937 &&
+         github.event.workflow_run.head_repository.id == 1416489937 &&
+         (contains(github.event.workflow_run.updated_at, 'T15:') ||
+          contains(github.event.workflow_run.updated_at, 'T16:') ||
+          contains(github.event.workflow_run.updated_at, 'T17:') ||
+          contains(github.event.workflow_run.updated_at, 'T18:') ||
+          contains(github.event.workflow_run.updated_at, 'T19:') ||
+          contains(github.event.workflow_run.updated_at, 'T20:') ||
+          contains(github.event.workflow_run.updated_at, 'T21:') ||
+          contains(github.event.workflow_run.updated_at, 'T22:'))) ||
         (github.event_name == 'workflow_run' &&
          (github.event.workflow_run.conclusion == 'success' ||
           (github.event.workflow_run.conclusion == 'failure' &&
@@ -442,7 +459,8 @@ jobs:
           vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
           ((github.event_name == 'schedule' && github.event.schedule == '1-56/5 * * * *') ||
            (github.event_name == 'workflow_run' &&
-            github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml'))
+            (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' ||
+             github.event.workflow_run.path == '.github/workflows/keirin-pr71-owner-autonomous.yml')))
         continue-on-error: true
         timeout-minutes: 2
         env:
