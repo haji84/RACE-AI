@@ -88,6 +88,18 @@ class LapSegmentReceiptTests(unittest.TestCase):
         self.assertNotEqual(first, baseline)
         self.assertNotEqual(first, receipts.lap_scope(dict(self.report, video_review_set_sha256='7' * 64), CODE))
 
+    def test_matrix_receipt_only_reuses_the_job_for_the_bound_day(self):
+        self.retain()
+        self.audit['name'] = 'lap-segment-audit [2026-12-02] / audit'
+        self.assertIsNone(receipts.find_retained_lap_score(self.client, self.report, CODE))
+        fetch = self.client.json.side_effect.__self__
+        other_day = dict(self.audit, id=3)
+        self.audit['name'] = f'lap-segment-audit [{DAY}] / audit'
+        fetch[ATTEMPT + '/jobs?per_page=100'] = dict(total_count=3, jobs=[self.official, self.audit, other_day])
+        self.assertIsNotNone(receipts.find_retained_lap_score(self.client, self.report, CODE))
+        other_day['name'] = self.audit['name']
+        self.assertIsNone(receipts.find_retained_lap_score(self.client, self.report, CODE))
+
     def test_unverified_duplicate_does_not_block_a_new_audit(self):
         for changes in (dict(metrics_cipher_sha256='0' * 64), dict(as_of=DAY + 'T11:42:00+00:00'),
                         dict(official_rider_timings=[1.25]), dict(result_set_sha256='8' * 64)):

@@ -291,12 +291,15 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def test_lap_audit_reuses_the_read_only_workflow_only_with_an_authentic_result_plan(self):
         caller = WORKFLOW.read_text()
-        self.assertIn('lap_segment_audit: ${{ steps.score.outputs.lap_segment_audit }}', caller)
+        self.assertIn('lap_segment_audits: ${{ steps.score.outputs.lap_segment_audits }}', caller)
         job = caller.split('  lap-segment-audit:\n', 1)[1].split('  retained-pace-replay:\n', 1)[0]
         self.assertIn('needs: official-score', job)
-        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.lap_segment_audit != ''", job)
+        self.assertIn("needs.official-score.result == 'success' && needs.official-score.outputs.lap_segment_audits != ''", job)
         self.assertIn('permissions:\n      contents: read\n      actions: read', job)
-        self.assertIn('official_request: ${{ needs.official-score.outputs.lap_segment_audit }}', job)
+        self.assertIn('name: lap-segment-audit [${{ matrix.day }}]', job)
+        self.assertIn('fail-fast: false', job)
+        self.assertIn('include: ${{ fromJSON(needs.official-score.outputs.lap_segment_audits) }}', job)
+        self.assertIn('official_request: ${{ toJSON(matrix) }}', job)
         self.assertNotIn('workflow_dispatch', job)
         self.assertNotIn('secrets: inherit', job)
         workflow = WORKFLOW.with_name('keirin-gorical-lap-segment-audit.yml').read_text()
@@ -306,6 +309,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
         self.assertIn("github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-score.yml@refs/heads/main'", workflow)
         self.assertIn('--as-of "$as_of" --result-set-sha256 "$result_set"', workflow)
+        self.assertIn('artifact_name+="-$JST_DAY"', workflow)
         self.assertIn('if: steps.segment.outputs.artifact_name !=', workflow)
         self.assertIn('name: Upload encrypted lap audit evidence', workflow)
         self.assertNotIn('contents: write', workflow)

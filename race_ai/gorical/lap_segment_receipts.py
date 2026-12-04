@@ -87,10 +87,16 @@ def _retained(client, artifact, report, code_sha, scope):
              and run['path'] == WORKFLOW and run['event'] in EVENTS
              and all(run[key]['id'] == _REPO_ID and run[key]['full_name'] == 'haji84/RACE-AI'
                      for key in ('repository', 'head_repository')))
-    callees = [row for row in run['referenced_workflows'] if row['path'] == f'haji84/RACE-AI/{CALLABLE}@{code_sha}']
-    _require(len(callees) == 1 and callees[0]['sha'] == code_sha and callees[0]['ref'] == 'refs/heads/main')
+    callee = f'haji84/RACE-AI/{CALLABLE}@'
+    callees = [row for row in run['referenced_workflows'] if row['path'].startswith(callee)]
+    _require(callees and all(row['path'] == callee + code_sha and row['sha'] == code_sha
+                             and row['ref'] == 'refs/heads/main' for row in callees))
     jobs = _inventory(client, attempt_path + '/jobs?per_page=100', 'jobs')
-    upstream, audit = _named(jobs, 'official-score'), _named(jobs, 'lap-segment-audit / audit')
+    upstream = _named(jobs, 'official-score')
+    if any(row.get('name', '').startswith('lap-segment-audit [') for row in jobs):
+        audit = _named(jobs, f"lap-segment-audit [{report['day']}] / audit")
+    else:
+        audit = _named(jobs, 'lap-segment-audit / audit')
     _require(_matches_job(upstream, run, attempt) and _matches_job(audit, run, attempt))
     upstream_start, upstream_end = _step(upstream, 'Score exact GORICAL originals against the retained official result revision')
     audit_start, audit_end = _step(audit, 'Compare the verified lap study with the fixed official snapshot')
