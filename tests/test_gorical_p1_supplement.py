@@ -27,20 +27,45 @@ def marker(*slots):
 
 
 class GoricalP1SupplementTests(unittest.TestCase):
-    def test_plan_chooses_at_most_two_unsealed_races_with_readback_time(self):
-        ids = ['202612040001', '202612040002', '202612040003', '202612040004', '202612040005']
+    def test_plan_fixes_at_most_six_unsealed_races_in_earliest_batches_of_two(self):
+        ids = [f'2026120400{race:02}' for race in range(1, 10)]
         originals = {
             race: dict(cutoff_at=(AT + timedelta(minutes=minutes)).isoformat())
-            for race, minutes in zip(ids, (20, 22, 23, 24, 25), strict=True)
+            for race, minutes in zip(ids, (20, 22, 23, 24, 25, 26, 27, 28, 29), strict=True)
         }
         store = SimpleNamespace(index={'originals': originals})
         parents = [dict(run_id=RUN, code_sha=CODE, slot_sha256=PARENT)]
         with (patch.object(supplement.official, 'RecordStore', return_value=store) as reader,
               patch.object(supplement, 'frozen_slots', return_value={_slot(DAY, ids[1]), PARENT})):
-            self.assertEqual(supplement.plan(Path('.'), PIN, SOURCE, parents, at=AT),
-                             marker(_slot(DAY, ids[2]), _slot(DAY, ids[3])))
+            plan = supplement.plan(Path('.'), PIN, SOURCE, parents, at=AT)
+            self.assertEqual(plan['schema'], 'GORICAL_P1_SUPPLEMENT_V2')
+            expected = [sorted(_slot(DAY, race) for race in ids[start:start + 2]) for start in (2, 4, 6)]
+            self.assertEqual(plan['batches'], expected)
             reader.assert_called_once_with(Path('.'), DAY, index_commit=PIN)
             self.assertIsNone(supplement.plan(Path('.'), PIN, dict(SOURCE, day='2026-12-03'), parents, at=AT))
+
+    def test_multiple_notices_can_only_replay_their_original_disjoint_batch(self):
+        base = marker()
+        base.pop('slots')
+        batches = [[a * 64, b * 64] for a, b in ('12', '34', '56')]
+        plan = dict(base, schema='GORICAL_P1_SUPPLEMENT_V2', batches=batches)
+        notice = dict(day=DAY, parent_run=RUN, archive_commit=PIN)
+        marked, packet = supplement.marker_path(RUN), supplement.origin_packet_path(RUN)
+        with (patch.object(supplement.archive, '_cmd', side_effect=[(0, ''), (0, marked + '\n' + packet)] * 5),
+              patch.object(supplement.archive, 'read_blob_bytes', return_value=json.dumps(plan).encode()),
+              patch.object(supplement, 'verify_day_records', return_value=[
+                  ({}, b'cipher', dict(run_id=RUN, code_sha=CODE, slot_sha256=PARENT)),
+              ])):
+            for ordinal in (3, 1, 3, 2):
+                chosen = supplement.authorized_slots(Path('.'), HEAD, day=DAY, notice=dict(notice, batch=ordinal))
+                self.assertEqual(chosen, tuple(batches[ordinal - 1]))
+            with self.assertRaisesRegex(ValueError, 'GORICAL_SUPPLEMENT_'):
+                supplement.authorized_slots(Path('.'), HEAD, day=DAY, notice=notice)
+        for invalid in (batches + [batches[1]], batches + [[batches[2][0]]],
+                        [batches[0], batches[0]], [batches[0], [PARENT]],
+                        [[batches[0][0]], batches[1]]):
+            with self.subTest(batches=invalid), self.assertRaisesRegex(ValueError, 'GORICAL_SUPPLEMENT_'):
+                supplement.checked_plan(dict(plan, batches=invalid))
 
     def test_replayed_notice_has_the_same_slots_after_archive_advances(self):
         plan = marker('1' * 64, '2' * 64)
