@@ -88,6 +88,29 @@ jobs:
           UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
+          github_read() (
+            local error_file attempt status response
+            error_file="$(mktemp)" || return 1
+            trap 'rm -f "$error_file"' EXIT
+            for attempt in 1 2 3; do
+              # Keep each inventory private until the entire request succeeds.
+              if response="$(timeout --kill-after=2s 22s gh api "$@" 2>"$error_file")"; then
+                printf '%s\n' "$response"
+                return 0
+              else
+                status=$?
+              fi
+              if ! grep -Eq '^gh: .*\(HTTP (502|503|504)\)$' "$error_file"; then
+                printf '%s\n' 'GORICAL_SIGNAL_GITHUB_API_HARD_FAILURE' >&2
+                return "$status"
+              fi
+              if [ "$attempt" = 3 ]; then
+                printf '%s\n' 'GORICAL_SIGNAL_GITHUB_API_RETRIES_EXHAUSTED' >&2
+                return "$status"
+              fi
+              sleep "$attempt"
+            done
+          )
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; then
             if [[ ! "$WEATHER_SCORE_RETAIN_RUN" =~ ^[1-9][0-9]{0,16}$ ]]; then
               printf '%s\n' 'weather_score_retain_run must be one positive numeric GitHub run ID.' >&2
@@ -143,7 +166,7 @@ jobs:
               exit 0
             fi
             read -r UPSTREAM_RUN_ID UPSTREAM_RUN_ATTEMPT UPSTREAM_HEAD_SHA <<< "$binding"
-            producer="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT")"
+            producer="$(github_read "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT")"
             if ! jq -e --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" '
               (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and .head_sha == $head
               and .path == ".github/workflows/keirin-result-live.yml" and .head_branch == "main"
@@ -180,7 +203,7 @@ jobs:
           [[ "$UPSTREAM_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           # The early dispatch is bound to the started writer. The older
           # completion signal requires a successful settlement job.
-          inventory="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT/jobs?per_page=100")"
+          inventory="$(github_read --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT/jobs?per_page=100")"
           if evidence="$(jq -ecs --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
               --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" '
             def writer_steps: [.steps[] | select(.name == "Observe admitted results and publish each encrypted update")];

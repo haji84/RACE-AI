@@ -386,7 +386,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
-                 conclusion='success', backfill='', score_backfill='', day='', comparison_from='', comparison_to=''):
+                 conclusion='success', backfill='', score_backfill='', day='', comparison_from='', comparison_to='',
+                 run_statuses='', job_statuses='', include_diagnostics=False):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
@@ -401,23 +402,49 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             inventory.write_text('\n'.join(json.dumps(page) for page in pages))
             run_file.write_text(json.dumps(run_metadata))
             fake_gh = folder / 'gh'
-            fake_gh.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$MOCK_REQUEST"\n'
-                               'case "$*" in */jobs*) cat "$MOCK_INVENTORY" ;; *) cat "$MOCK_RUN" ;; esac\n')
+            fake_gh.write_text(textwrap.dedent("""\
+                #!/bin/bash
+                printf '%s\\n' "$@" >> "$MOCK_REQUEST"
+                case "$*" in
+                  */jobs*) response="$MOCK_INVENTORY"; statuses="$MOCK_JOB_STATUSES" ;;
+                  *) response="$MOCK_RUN"; statuses="$MOCK_RUN_STATUSES" ;;
+                esac
+                slot="$response.requests"
+                attempt=0
+                if [[ -f "$slot" ]]; then read -r attempt < "$slot"; fi
+                printf '%s\\n' "$((attempt+1))" > "$slot"
+                IFS=, read -ra sequence <<< "$statuses"
+                status="${sequence[attempt]:-200}"
+                if [[ "$status" == timeout ]]; then exit 124; fi
+                if [[ "$status" != 200 ]]; then
+                  head -n 1 "$response"
+                  printf 'gh: Fixture response (HTTP %s)\\n' "$status" >&2
+                  exit 1
+                fi
+                cat "$response"
+                """))
             fake_gh.chmod(0o700)
+            for command, body in (
+                    ('sleep', 'exit 0\n'),
+                    ('timeout', '[ "$1" = --kill-after=2s ] && [ "$2" = 22s ] || exit 2\nshift 2\nexec "$@"\n')):
+                path_shim = folder / command
+                path_shim.write_text('#!/bin/sh\n' + body)
+                path_shim.chmod(0o700)
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
                        GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_EVENT_PATH=str(event_file),
                        GITHUB_ACTOR=actor, GITHUB_ACTOR_ID=str(actor_id),
                        GITHUB_REF=ref, GITHUB_REF_PROTECTED=protected,
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
-                       MOCK_RUN=str(run_file),
+                       MOCK_RUN=str(run_file), MOCK_RUN_STATUSES=run_statuses, MOCK_JOB_STATUSES=job_statuses,
                        WEATHER_RETAIN_RUN=backfill, WEATHER_SCORE_RETAIN_RUN=score_backfill, SCORE_DAY=day,
                        COMPARISON_FROM=comparison_from, COMPARISON_TO=comparison_to,
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
                        UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
             run = subprocess.run(['bash', '-e', '-c', textwrap.dedent(script)], env=env, capture_output=True,
                                  text=True, check=False)
-            return (run.returncode, output.read_text() if output.exists() else '',
-                    request.read_text() if request.exists() else '')
+            outcome = (run.returncode, output.read_text() if output.exists() else '',
+                       request.read_text() if request.exists() else '')
+            return outcome + (run.stderr,) if include_diagnostics else outcome
 
     def test_only_exact_path_event_and_job_make_the_gate_ready(self):
         exit_code, output, request = self.run_gate(jobs=[_unit(), _unit(id=334, name='official-sp-capture')])
@@ -622,6 +649,41 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         for pages in invalid:
             with self.subTest(pages=pages):
                 self.assertEqual(self.run_gate(pages=pages)[1], '')
+
+    def test_github_signal_recovers_transient_reads_and_discards_failed_partial_pages(self):
+        step = dict(name=RESULT_STEP, status='in_progress', started_at='2026-12-02T01:49:11Z')
+        observer = _unit(name='observe-results', status='in_progress', conclusion=None, steps=[step])
+        pages = [dict(total_count=2, jobs=[observer]),
+                 dict(total_count=2, jobs=[_unit(id=334, name='note-score')])]
+        code, output, requests, _ = self.run_gate(
+            event='repository_dispatch', event_payload=early_notice(), run_metadata=observer_run(), pages=pages,
+            run_statuses='502,200', job_statuses='503,504,200', include_diagnostics=True)
+        self.assertEqual(code, 0)
+        self.assertIn('ready=true\n', output)
+        self.assertIn('writer_window=', output)
+        self.assertEqual(requests.count(f'/attempts/{ATTEMPT}\n'), 2)
+        self.assertEqual(requests.count(f'/attempts/{ATTEMPT}/jobs?per_page=100'), 3)
+
+    def test_github_signal_distinguishes_exhausted_and_hard_errors_from_semantic_holds(self):
+        for statuses, attempts, marker in (
+                ('502,503,504,200', 3, 'GORICAL_SIGNAL_GITHUB_API_RETRIES_EXHAUSTED'),
+                ('403,200', 1, 'GORICAL_SIGNAL_GITHUB_API_HARD_FAILURE'),
+                ('timeout,200', 1, 'GORICAL_SIGNAL_GITHUB_API_HARD_FAILURE')):
+            with self.subTest(statuses=statuses):
+                code, output, requests, stderr = self.run_gate(
+                    jobs=[_unit()], job_statuses=statuses, include_diagnostics=True)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(output, '')
+                self.assertEqual(requests.count('/jobs?per_page=100'), attempts)
+                self.assertIn(marker, stderr)
+        for source, requested_jobs in ((observer_run(head_sha='9' * 40), 0), (observer_run(), 1)):
+            with self.subTest(requested_jobs=requested_jobs):
+                code, output, requests = self.run_gate(
+                    event='repository_dispatch', event_payload=early_notice(), run_metadata=source,
+                    jobs=[_unit(name='observe-results', status='in_progress', steps=[])])
+                self.assertEqual((code, output), (0, ''))
+                self.assertEqual(requests.count(f'/attempts/{ATTEMPT}\n'), 1)
+                self.assertEqual(requests.count('/jobs?per_page=100'), requested_jobs)
 
     def test_only_authentic_settlement_notification_unlocks_signal_without_api_lookup(self):
         untrusted = dict(day='2001-01-01', ref='refs/heads/topic', private_pem='unexpected')
