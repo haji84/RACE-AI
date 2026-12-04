@@ -352,16 +352,38 @@ class WeatherAutomaticCaptureTests(TestCase):
             capture = weather._capture(ROOT, '', ROOT, trigger)
             self.assertEqual(capture['race'], row)
             self.assertEqual(capture['p1_selection'], {
-                'p1': trigger, 'selected_at': selected_at.isoformat(), 'rule': 'mapped_venue_fallback_v1',
+                'p1': trigger, 'selected_at': selected_at.isoformat(), 'rule': 'mapped_venue_fallback_v2',
             })
             self.assertEqual(request.call_args.args[0],
                              f'{weather.JMA}/point/74182/20261203_06.json')
             self.assertIsNone(weather._nearby_race(rows, selected_at, rule='prefer_12_min_before_t15_v1'))
             proof = weather._verify_readback(ROOT, row['race_id'], capture, POINTER, packet(), trigger)
             self.assertEqual(proof['capture_sha256'], digest(capture))
+            old_capture = weather.capture_receipt(row, POINTER, packet(), TAKEN, selection={
+                'p1': trigger, 'selected_at': selected_at.isoformat(), 'rule': 'mapped_venue_fallback_v1',
+            })
+            rows['202612032302'] = dict(row, cutoff_at='2026-12-03T08:52:00+09:00',
+                                       observed_at=row['official_observed_at'])
+            self.assertEqual(weather._nearby_race(rows, selected_at, rule='mapped_venue_fallback_v2'),
+                             '202612032302')
+            old = weather._verify_readback(ROOT, row['race_id'], old_capture, POINTER, packet(), trigger)
+            self.assertEqual(old['capture_sha256'], digest(old_capture))
+            rows.pop('202612032302')
             rows[RACE['race_id']] = dict(RACE, observed_at=RACE['official_observed_at'])
             with self.assertRaisesRegex(ValueError, 'RACE_SELECTION_MISMATCH'):
                 weather._verify_readback(ROOT, row['race_id'], capture, POINTER, packet(), trigger)
+
+    def test_added_venues_have_exact_station_identifiers_and_fallback_scope(self):
+        selected = datetime.fromisoformat('2026-12-05T08:07:00+09:00')
+        for venue, station in (('23', '45061'), ('55', '65042'), ('61', '66501')):
+            race = f'20261205{venue}01'
+            rows = {race: dict(cutoff_at='2026-12-05T08:57:00+09:00',
+                               observed_at='2026-12-05T05:17:00+09:00')}
+            with self.subTest(venue=venue):
+                self.assertEqual(weather._station_for(race), station)
+                self.assertEqual(weather._nearby_race(rows, selected, rule='mapped_venue_fallback_v2'), race)
+                self.assertIsNone(weather._nearby_race(rows, selected, rule='mapped_venue_fallback_v1'))
+                self.assertFalse(weather._is_humidity_study_race(race))
 
     def test_added_weather_venues_are_outside_the_registered_humidity_trial(self):
         for race, eligible in (('202612032801', True), ('202612092812', True), ('202612027401', False),

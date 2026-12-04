@@ -33,14 +33,24 @@ HUMIDITY_STUDY_FIRST_DAY = '2026-12-03'
 HUMIDITY_STUDY_LAST_DAY = '2026-12-09'
 _STUDY_RESERVE = timedelta(minutes=12)
 _STUDY_SELECTION_RULE = 'prefer_12_min_before_t15_v1'
-_MAPPED_VENUE_FALLBACK_RULE = 'mapped_venue_fallback_v1'
+_MAPPED_VENUE_FALLBACK_V1 = 'mapped_venue_fallback_v1'
+_MAPPED_VENUE_FALLBACK_RULE = 'mapped_venue_fallback_v2'
 _LEGACY_VENUE_STATIONS = {'28': '44116'}  # Tachikawa: Fuchu.
-VENUE_STATIONS = _LEGACY_VENUE_STATIONS | {
+_MAPPED_VENUE_STATIONS_V1 = _LEGACY_VENUE_STATIONS | {
     '26': '43266',  # Seibuen: Tokorozawa.
     '34': '46106',  # Kawasaki: Yokohama.
     '38': '50331',  # Shizuoka: Shizuoka.
     '74': '74182',  # Kochi: Kochi.
     '86': '83121',  # Beppu: Kitsuki.
+}
+VENUE_STATIONS = _MAPPED_VENUE_STATIONS_V1 | {
+    '23': '45061',  # Toride: Abiko.
+    '55': '65042',  # Wakayama: Wakayama.
+    '61': '66501',  # Tamano: Tamano.
+}
+_FALLBACK_STATIONS = {
+    _MAPPED_VENUE_FALLBACK_V1: _MAPPED_VENUE_STATIONS_V1,
+    _MAPPED_VENUE_FALLBACK_RULE: VENUE_STATIONS,
 }
 WEATHER_FIELDS = {
     'temp': ('temperature_c', -80, 65), 'humidity': ('humidity_pct', 0, 100),
@@ -229,14 +239,15 @@ def _checked_selection(selection):
     selected = clock(selection['selected_at'])
     rule = selection.get('rule')
     if 'rule' in selection:
-        _require(rule == _MAPPED_VENUE_FALLBACK_RULE or rule == _STUDY_SELECTION_RULE == _selection_rule(selected),
+        _require(type(rule) is str and
+                 (rule in _FALLBACK_STATIONS or rule == _STUDY_SELECTION_RULE == _selection_rule(selected)),
                  'GORICAL_WEATHER_P1_SELECTION_MISMATCH')
     return selected, rule
 
 
 def _nearby_race(originals, selected_at, *, rule=None):
     day = selected_at.astimezone(JST).strftime('%Y%m%d')
-    stations = VENUE_STATIONS if rule == _MAPPED_VENUE_FALLBACK_RULE else _LEGACY_VENUE_STATIONS
+    stations = _FALLBACK_STATIONS.get(rule, _LEGACY_VENUE_STATIONS)
     nearby = []
     for race_id, original in originals.items():
         if not race_id.startswith(day) or race_id[8:10] not in stations:
@@ -247,7 +258,7 @@ def _nearby_race(originals, selected_at, *, rule=None):
     if rule == _STUDY_SELECTION_RULE:
         preferred = [row for row in nearby if row[0] - selected_at >= _STUDY_RESERVE]
         nearby = preferred or nearby
-    if rule == _MAPPED_VENUE_FALLBACK_RULE and any(
+    if rule in _FALLBACK_STATIONS and any(
             race_id[8:10] in _LEGACY_VENUE_STATIONS for _, race_id in nearby):
         return None
     return min(nearby)[1] if nearby else None
