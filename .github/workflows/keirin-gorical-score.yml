@@ -291,19 +291,24 @@ jobs:
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Nationwide settlement can persist results before its 15-minute job ends.
-          # The scorer checks the archived ciphertext against this writer window.
-          [ "$expected_job" = official-sp-settle ] || exit 0
+          # Official writers can persist results before their 15-minute jobs end.
+          # The scorer checks the archived ciphertext against the exact writer window.
+          case "$expected_job" in
+            official-sp-settle) partial_step='Compare due authenticated originals through the admitted official form path' ;;
+            observe-results) partial_step='Observe admitted results and publish each encrypted update' ;;
+            *) exit 0 ;;
+          esac
           case "$UPSTREAM_CONCLUSION" in cancelled|timed_out) ;; *) exit 0 ;; esac
           partial_window="$(jq -ec --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" \
-              --arg head "$UPSTREAM_HEAD_SHA" --arg conclusion "$UPSTREAM_CONCLUSION" '
-            [.[] | select(.name == "official-sp-settle")] | select(length == 1) | .[0]
+              --arg head "$UPSTREAM_HEAD_SHA" --arg conclusion "$UPSTREAM_CONCLUSION" \
+              --arg job "$expected_job" --arg step "$partial_step" '
+            [.[] | select(.name == $job)] | select(length == 1) | .[0]
             | select((.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
                 and .head_sha == $head and .status == "completed" and .conclusion == $conclusion)
             | (.started_at | fromdateiso8601) as $job_start
             | (.completed_at | fromdateiso8601) as $job_end
             | select($job_end - $job_start >= 15 * 60)
-            | [.steps[] | select(.name == "Compare due authenticated originals through the admitted official form path")]
+            | [.steps[] | select(.name == $step)]
             | select(length == 1) | .[0]
             | select(.status == "completed" and (.conclusion | IN("cancelled", "timed_out")))
             | (.started_at | fromdateiso8601) as $start | (.completed_at | fromdateiso8601) as $end

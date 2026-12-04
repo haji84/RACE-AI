@@ -646,6 +646,35 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertEqual(self.run_gate(path=RESULT_PATH, conclusion='timed_out',
                                       jobs=[dict(interrupted, name='observe-results')])[1], '')
 
+    def test_interrupted_live_observer_exports_the_exact_writer_window(self):
+        window = dict(started_at='2026-12-04T10:01:40Z', completed_at='2026-12-04T10:16:48Z')
+        expected = dict(ready='true', partial_settlement_window=json.dumps(window, separators=(',', ':')))
+        writer = dict(name=RESULT_STEP, status='completed', **window)
+        observer = _unit(name='observe-results', started_at='2026-12-04T10:01:36Z',
+                         completed_at='2026-12-04T10:16:52Z', conclusion='cancelled',
+                         steps=[dict(writer, conclusion='cancelled')])
+        for event, conclusion in (('workflow_dispatch', 'cancelled'), ('schedule', 'timed_out')):
+            step = dict(writer, conclusion=conclusion)
+            job = dict(observer, conclusion=conclusion, steps=[step])
+            with self.subTest(event=event, conclusion=conclusion):
+                code, output, _ = self.run_gate(path=RESULT_PATH, upstream=event,
+                                                conclusion=conclusion, jobs=[job])
+                self.assertEqual(code, 0)
+                self.assertEqual(dict(line.split('=', 1) for line in output.splitlines()), expected)
+
+        cancelled = observer['steps'][0]
+        short = dict(observer, started_at='2026-12-04T10:02:00Z',
+                     steps=[dict(cancelled, started_at='2026-12-04T10:02:04Z')])
+        for jobs in ([short], [dict(observer, steps=[])],
+                     [dict(observer, steps=[dict(cancelled, name='Unrelated step')])],
+                     [dict(observer, steps=[dict(cancelled, status='in_progress')])],
+                     [dict(observer, steps=[cancelled, cancelled])],
+                     [dict(observer, conclusion='timed_out')],
+                     [dict(observer, run_attempt=ATTEMPT + 1)], [dict(observer, head_sha='a' * 40)],
+                     [observer, dict(observer, id=334)]):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.run_gate(path=RESULT_PATH, conclusion='cancelled', jobs=jobs)[1], '')
+
     def test_pace_retention_requires_an_exact_research_job_and_expected_event(self):
         step = dict(name=PACE_FIT_STEP, status='completed', conclusion='success')
         for upstream in ('schedule', 'workflow_dispatch', 'repository_dispatch'):
