@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 from subprocess import CalledProcessError, check_output
 import sys
 
@@ -81,6 +82,15 @@ def _parser():
     line_hold.add_argument('--index-commit', required=True)
     line_hold.add_argument('--source-run-id', required=True, help='Exact official capture with independent registry readback.')
     line_hold.add_argument('--sealed-metrics', type=Path, required=True)
+    line_outcomes = commands.add_parser('official-line-hold-outcomes',
+                                        help='Score witnessed line-hold replays against saved two-provider outcomes.')
+    line_outcomes.add_argument('--repo', type=Path, required=True)
+    line_outcomes.add_argument('--day', required=True)
+    line_outcomes.add_argument('--replay-run-id', required=True)
+    line_outcomes.add_argument('--replay-attempt', type=int, default=1)
+    line_outcomes.add_argument('--replay-code-sha', required=True)
+    line_outcomes.add_argument('--result-commit', required=True)
+    line_outcomes.add_argument('--sealed-metrics', type=Path, required=True)
     weather = commands.add_parser('weather-audit', help='Audit retained official pre-race source fields.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
@@ -233,10 +243,8 @@ def _seal_metrics_report(args, report, metrics, scope):
     return dict(report, evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
 
 
-def _line_hold_replay_report(args, config):
-    from race_ai.gorical.line_hold_replay import run_line_hold_replay
-    from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE
-
+def _require_line_hold_runtime(repo, task):
+    workflow = f'.github/workflows/keirin-gorical-{task.removeprefix("official-")}.yml'
     runtime = {
         'GITHUB_ACTIONS': 'true',
         'GITHUB_REPOSITORY': 'haji84/RACE-AI',
@@ -244,14 +252,21 @@ def _line_hold_replay_report(args, config):
         'GITHUB_REF': 'refs/heads/main',
         'GITHUB_REF_PROTECTED': 'true',
         'GITHUB_EVENT_NAME': 'workflow_dispatch',
-        'GITHUB_JOB': 'official-line-hold-replay',
-        'GITHUB_WORKFLOW_REF': 'haji84/RACE-AI/.github/workflows/keirin-gorical-line-hold-replay.yml@refs/heads/main',
+        'GITHUB_JOB': task,
+        'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{workflow}@refs/heads/main',
     }
     if any(os.getenv(key) != value for key, value in runtime.items()):
         raise ValueError('GORICAL_LINE_HOLD_UNTRUSTED_RUNTIME')
-    head = check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=args.repo, text=True).strip()
-    if not head or os.getenv('GITHUB_SHA') != head:
+    head = check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=repo, text=True).strip()
+    if re.fullmatch(r'[a-f0-9]{40}', head) is None or os.getenv('GITHUB_SHA') != head:
         raise ValueError('GORICAL_LINE_HOLD_CHECKOUT_MISMATCH')
+
+
+def _line_hold_replay_report(args, config):
+    from race_ai.gorical.line_hold_replay import run_line_hold_replay
+    from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE
+
+    _require_line_hold_runtime(args.repo, 'official-line-hold-replay')
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     if not private:
         raise ValueError('GORICAL_LINE_HOLD_OWNER_KEY_REQUIRED')
@@ -260,6 +275,35 @@ def _line_hold_replay_report(args, config):
     if report['replayed_races']:
         report = _seal_metrics_report(args, report, details, OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE)
     return report
+
+
+def _line_hold_outcomes_report(args):
+    from race_ai.gorical.line_hold_outcomes import SCORE_SCHEMA, SCOPE, evaluate
+    from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE
+    from research.chatgpt_dt_r1.policy import checked_day
+
+    _require_line_hold_runtime(args.repo, 'official-line-hold-outcomes')
+    checked_day(args.day)
+    if (not re.fullmatch(r'[1-9][0-9]{0,16}', args.replay_run_id)
+            or not 1 <= args.replay_attempt <= 999
+            or any(not re.fullmatch(r'[a-f0-9]{40}', pin) for pin in (args.replay_code_sha, args.result_commit))):
+        raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_SCOPE')
+    private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+    if not private:
+        raise ValueError('GORICAL_LINE_HOLD_OWNER_KEY_REQUIRED')
+    binding = dict(day_jst=args.day, replay_run_id=args.replay_run_id, replay_attempt=args.replay_attempt,
+                   replay_code_sha=args.replay_code_sha, result_commit=args.result_commit)
+    report, details = evaluate(args.repo, args.day, private_pem=private,
+                               **{key: value for key, value in binding.items() if key != 'day_jst'})
+    required = dict(schema=SCORE_SCHEMA, scope=SCOPE, **binding)
+    zeros = ('prospective_forecasts', 'official_originals', 'provider_source_requests', 'state_writes')
+    count_keys = ('cohort_forecasts', 'scored_races', *zeros)
+    public = {key: report[key] for key in (*required, *count_keys)}
+    if (any(public[key] != value or type(public[key]) is not type(value) for key, value in required.items())
+            or any(type(public[key]) is not int or public[key] < 0 for key in count_keys)
+            or any(public[key] for key in zeros) or public['scored_races'] > public['cohort_forecasts']):
+        raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_REPORT')
+    return _seal_metrics_report(args, public, details, OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE)
 
 
 def _lap_segment_report(args):
@@ -355,6 +399,10 @@ def main(argv=None):
             report = _line_hold_replay_report(args, SimulationConfig())
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0 if report['replayed_races'] else 2
+        if args.command == 'official-line-hold-outcomes':
+            report = _line_hold_outcomes_report(args)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
 

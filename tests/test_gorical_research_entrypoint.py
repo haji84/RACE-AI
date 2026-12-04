@@ -165,3 +165,76 @@ class LineHoldReplayEntrypointTests(TestCase):
             self.assertEqual(keirin_gorical.main(self.argv), 2)
         self.assertEqual(json.loads(output.getvalue()), report)
         seal.assert_not_called()
+
+
+class LineHoldOutcomesEntrypointTests(TestCase):
+    module = 'race_ai.gorical.line_hold_outcomes'
+    secret = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+    head = 'b' * 40
+    replay_code = 'c' * 40
+    result_commit = 'd' * 40
+    workflow = '.github/workflows/keirin-gorical-line-hold-outcomes.yml'
+    metrics_scope = 'GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_METRICS'
+    receipt = dict(schema='GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1',
+                   scope='RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES',
+                   day_jst='2026-12-04', replay_run_id='47222093506', replay_attempt=1,
+                   replay_code_sha=replay_code, result_commit=result_commit, cohort_forecasts=4, scored_races=0,
+                   prospective_forecasts=0, official_originals=0, provider_source_requests=0, state_writes=0)
+    argv = ['official-line-hold-outcomes', '--repo', '.', '--day', '2026-12-04',
+            '--replay-run-id', '47222093506', '--replay-code-sha', replay_code, '--result-commit', result_commit,
+            '--sealed-metrics', 'line-hold-outcomes.metrics.sealed.json']
+    runtime = dict(LineHoldReplayEntrypointTests.runtime, GITHUB_JOB='official-line-hold-outcomes',
+                   GITHUB_WORKFLOW_REF=f'haji84/RACE-AI/{workflow}@refs/heads/main')
+
+    def core(self, evaluate):
+        return SimpleNamespace(evaluate=evaluate, SCORE_SCHEMA=self.receipt['schema'], SCOPE=self.receipt['scope'])
+
+    def test_all_held_outcomes_still_seal_and_print_only_allowlisted_counts(self):
+        owner = dict(scores={'private': 7.328})
+        run = Mock(return_value=(dict(self.receipt, unknown='not public'), owner))
+        sealed = dict(self.receipt, metrics_cipher_sha256='f' * 64, evidence_sha256='e' * 64)
+        with (patch.dict(sys.modules, {self.module: self.core(run)}),
+              patch.dict(os.environ, dict(self.runtime, **{self.secret: 'fixture-only'}), clear=True),
+              patch.object(score_privacy, 'OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE', self.metrics_scope, create=True),
+              patch.object(keirin_gorical, 'check_output', return_value=self.head),
+              patch.object(keirin_gorical, '_seal_metrics_report', return_value=sealed) as seal,
+              redirect_stdout(StringIO()) as output):
+            self.assertEqual(keirin_gorical.main(self.argv), 0)
+            self.assertNotIn(self.secret, os.environ)
+        run.assert_called_once_with(Path('.'), '2026-12-04', replay_run_id='47222093506', replay_attempt=1,
+                                    replay_code_sha=self.replay_code, result_commit=self.result_commit,
+                                    private_pem=b'fixture-only')
+        self.assertEqual(seal.call_args.args[1:], (self.receipt, owner, self.metrics_scope))
+        self.assertEqual(json.loads(output.getvalue()), sealed)
+
+    def test_bad_context_or_inputs_cannot_read_private_data(self):
+        for changes, extra, head in (
+            ({'GITHUB_REF_PROTECTED': 'false'}, [], self.head),
+            ({'GITHUB_EVENT_NAME': 'pull_request'}, [], self.head),
+            ({'GITHUB_JOB': 'official-line-hold-replay'}, [], self.head),
+            ({'GITHUB_WORKFLOW_REF': 'haji84/RACE-AI/other.yml@refs/heads/main'}, [], self.head),
+            ({}, [], '9' * 40),
+            ({}, ['--replay-run-id', '0002'], self.head),
+            ({}, ['--replay-attempt', '0'], self.head),
+            ({}, ['--replay-code-sha', 'main'], self.head),
+            ({}, ['--result-commit', 'HEAD'], self.head),
+        ):
+            with self.subTest(changes=changes, extra=extra, head=head):
+                run = Mock()
+                with (patch.dict(sys.modules, {self.module: self.core(run)}),
+                      patch.dict(os.environ, dict(self.runtime | changes, **{self.secret: 'fixture-only'}), clear=True),
+                      patch.object(score_privacy, 'OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE', self.metrics_scope, create=True),
+                      patch.object(keirin_gorical, 'check_output', return_value=head), redirect_stderr(StringIO())):
+                    self.assertEqual(keirin_gorical.main(self.argv + extra), 2)
+                    self.assertEqual(os.environ[self.secret], 'fixture-only')
+                run.assert_not_called()
+
+    def test_workflow_only_uses_existing_read_permissions_and_fixed_state_ref(self):
+        workflow = (Path(__file__).resolve().parents[1] / self.workflow).read_text()
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI'", workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
+        self.assertIn('permissions:\n  contents: read\n  actions: read', workflow)
+        self.assertNotIn(': write', workflow)
+        self.assertIn('fetch-depth: 0', workflow)
+        self.assertIn('refs/heads/state/keirin-public-results:refs/remotes/origin/state/keirin-public-results', workflow)
+        self.assertIn('gorical-official-line-hold-outcomes-${{ github.run_id }}-${{ github.run_attempt }}', workflow)

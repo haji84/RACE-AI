@@ -202,6 +202,14 @@ class GithubEvidenceTransport(unittest.TestCase):
         client.read_run_bundle('123456')
         self.assertEqual(len(calls), 5)
 
+    def test_producer_only_evidence_downloads_one_checked_zip(self):
+        client, calls = self.run_client(wrong_lineage=True)
+        bundles = client.read_run_bundle('123456', producer_only=True)
+        self.assertEqual(set(bundles), {'producer'})
+        self.assertEqual(bundles['producer']['artifact']['id'], 2001)
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(calls[-1].endswith('/artifacts/2001/zip'))
+
     def test_cross_run_artifact_is_rejected_before_any_binary_download(self):
         client, calls = self.run_client(wrong_lineage=True)
         with self.assertRaisesRegex(ValueError, 'LINEAGE'):

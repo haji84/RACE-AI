@@ -190,8 +190,8 @@ class GitHubEvidenceClient:
              'GITHUB_EVIDENCE_JOB_ID_INVALID')
         return self._read('/actions/jobs/' + job_id + '/logs', archive=True)
 
-    def read_run_bundle(self, run_id, *, policy=DEFAULT_POLICY, attempt=None):
-        """Read producer and readback evidence, optionally for one exact attempt."""
+    def read_run_bundle(self, run_id, *, policy=DEFAULT_POLICY, attempt=None, producer_only=False):
+        """Read origin evidence, optionally only the immutable upload of an exact attempt."""
         need(type(run_id) is str and re.fullmatch(r'[1-9][0-9]{0,17}', run_id),
              'GITHUB_EVIDENCE_RUN_ID_INVALID')
         root = '/actions/runs/' + run_id
@@ -225,7 +225,8 @@ class GitHubEvidenceClient:
                  data['total_count'] == len(data[label]),
                  'GITHUB_EVIDENCE_PAGINATION_INCOMPLETE')
         selected = {}
-        for role in ('producer', 'readback'):
+        roles = ('producer',) if producer_only else ('producer', 'readback')
+        for role in roles:
             name = getattr(policy, role+'_artifact_name').format(run_id=run_id)
             artifact = only_named(artifact_data['artifacts'], name)
             job = _job_for_artifact(job_data['jobs'],
