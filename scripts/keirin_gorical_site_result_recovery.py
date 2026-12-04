@@ -30,12 +30,18 @@ SITE_JOB = 'publish-public-site-measurements'
 SITE_STEP = 'Check and publish both payout markets for the public Site'
 OBSERVER = 'keirin-result-live.yml'
 OBSERVER_TITLE = 'KEIRIN official result observation'
+RECHECK_WORKFLOW = 'keirin-pr71-watchdog.yml'
+RECHECK_STEP = 'Recover missing GORICAL official results after the scheduled public Site update'
+RECHECK_QUEUED = 'SITE_RESULT_RECOVERY_RECHECK_QUEUED'
 MAX_SLOTS = 4
 MAX_WITNESSES = 12
 LOOKBACK = timedelta(minutes=30)
 RECENT = timedelta(minutes=10)
 API = github.REPO_API
 INVALID = 'HOLD_SITE_RESULT_RECOVERY_EVIDENCE'
+MAIN_DAY_OR_CLOCK_CHANGED = 'HOLD_SITE_RESULT_RECOVERY_MAIN_DAY_OR_CLOCK_CHANGED'
+INVALID_RECHECK = 'HOLD_SITE_RESULT_RECOVERY_RECHECK_EVIDENCE'
+SCOPE_CHANGED = 'HOLD_SITE_RESULT_RECOVERY_SCOPE_CHANGED'
 RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_SERVER_URL': 'https://github.com',
     'GITHUB_REPOSITORY': github.REPO, 'GITHUB_REPOSITORY_ID': str(github.REPO_ID),
@@ -95,6 +101,81 @@ def _dispatched_publication(gh, payload, *, need, wait):
         wait(5)
 
 
+def _ahead(gh, before, after, reason):
+    _need(before != after, reason)
+    lineage = github.metadata(gh, f'{API}/compare/{before}...{after}?per_page=1')
+    _need(lineage.get('status') == 'ahead' and lineage.get('merge_base_commit', {}).get('sha') == before, reason)
+
+
+def _successful_step(gh, root, run, job_name, step_name, now, reason):
+    jobs, total = github.listing(github.metadata(gh, root + '/jobs?per_page=100'), 'jobs', 100, reason)
+    exact = [job for job in jobs if job.get('name') == job_name]
+    _need(total == len(jobs) and len(exact) == 1, reason)
+    job = exact[0]
+    _need(github.positive_id(job.get('id')) and job.get('run_id') == run['id']
+          and type(job.get('run_attempt')) is int and job['run_attempt'] == 1
+          and job.get('head_sha') == run['head_sha'] and _completed(job), reason)
+    created, updated = (github.utc(run.get(key), now, reason) for key in ('created_at', 'updated_at'))
+    _need(created < updated <= now, reason)
+    job_start, job_end = github.job_window(job, now, created, updated)
+    steps = [step for step in job['steps'] if step.get('name') == step_name]
+    _need(len(steps) == 1 and _completed(steps[0]), reason)
+    start, end = github.job_window(steps[0], now, job_start, job_end)
+    logs = gh(('api', '--hostname', 'github.com', '--allow-escape-sequences', f"{API}/actions/jobs/{job['id']}/logs"))
+    return logs, start, end
+
+
+def _recheck_parent_at(gh, parent, site, child, checkout, now):
+    root = f'{API}/actions/runs/{parent}/attempts/1'
+    run = github.metadata(gh, root)
+    _need(_repo_run(run, '.github/workflows/' + RECHECK_WORKFLOW) and run['id'] == parent
+          and run['run_attempt'] == 1 and _completed(run)
+          and (run.get('event') == 'workflow_run' or (run.get('event') == 'repository_dispatch'
+               and _publication_event(run, allow_bot_dispatch=True))), INVALID_RECHECK)
+    _ahead(gh, run['head_sha'], checkout, INVALID_RECHECK)
+    raw, start, end = _successful_step(gh, root, run, 'trusted-fallback', RECHECK_STEP, now, INVALID_RECHECK)
+    _need(type(raw) is bytes and len(raw) <= 2_000_000, INVALID_RECHECK)
+    expected = dict(state=RECHECK_QUEUED, day_jst=now.astimezone(github.JST).date().isoformat(),
+                    site_run_id=site, recheck_run_id=child, recheck_target_sha=checkout)
+    matches = []
+    for line in raw.splitlines():
+        stamp, _, body = line.partition(b' ')
+        if not body.startswith(b'{') or RECHECK_QUEUED.encode() not in body:
+            continue
+        receipt = github.decode(body, 4096, INVALID_RECHECK)
+        at = timestamp(stamp.decode('ascii'))
+        _need(receipt.keys() == expected.keys() | {'slots'}
+              and all(type(receipt[key]) is type(value) and receipt[key] == value for key, value in expected.items())
+              and type(receipt['slots']) is int and 1 <= receipt['slots'] <= MAX_SLOTS
+              and at.astimezone(github.JST).date().isoformat() == expected['day_jst']
+              and start <= at < end + timedelta(seconds=1) and at <= now, INVALID_RECHECK)
+        matches.append(at)
+    _need(len(matches) == 1, INVALID_RECHECK)
+    return matches[0]
+
+
+def _recheck_publication(gh, payload, checkout, now):
+    repository, request = payload.get('repository'), payload.get('inputs')
+    child = os.getenv('GITHUB_RUN_ID', '')
+    _need(type(repository) is dict and repository.get('id') == github.REPO_ID
+          and repository.get('full_name') == github.REPO
+          and os.getenv('GITHUB_ACTOR') == 'github-actions[bot]' and os.getenv('GITHUB_ACTOR_ID') == '41898282'
+          and _publication_event(dict(event='repository_dispatch', actor=payload.get('sender')), allow_bot_dispatch=True)
+          and type(request) is dict and request.keys() == {
+              'gorical_site_run_id', 'gorical_site_retry_head', 'gorical_site_recheck_origin'}
+          and github.sha(request['gorical_site_retry_head']) and request['gorical_site_retry_head'] == checkout
+          and all(type(request[key]) is str and archive.RUN.fullmatch(request[key])
+                  for key in ('gorical_site_run_id', 'gorical_site_recheck_origin'))
+          and archive.RUN.fullmatch(child) and request['gorical_site_recheck_origin'] != child,
+          INVALID_RECHECK)
+    run_id = int(request['gorical_site_run_id'])
+    received = _recheck_parent_at(gh, int(request['gorical_site_recheck_origin']), run_id, int(child), checkout, now)
+    run = github.metadata(gh, f'{API}/actions/runs/{run_id}/attempts/1')
+    _need(_repo_run(run, SITE_WORKFLOW) and run['id'] == run_id and run['run_attempt'] == 1
+          and _completed(run) and _publication_event(run, allow_bot_dispatch=True), INVALID_RECHECK)
+    return dict(action='completed', workflow_run=run), received
+
+
 def _pushed_revision(raw, started, completed):
     _need(type(raw) is bytes and len(raw) <= 2_000_000)
     log = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode('utf-8')
@@ -122,25 +203,9 @@ def _verify_publication(gh, payload, checkout, now, *, allow_bot_dispatch=False)
     run_keys = ('id', 'head_sha', 'head_branch', 'event', 'path', 'run_attempt', 'status', 'conclusion', 'created_at')
     _need(_repo_run(wire, SITE_WORKFLOW) and all(wire.get(key) == event.get(key) for key in run_keys)
           and _publication_event(wire, allow_bot_dispatch=allow_bot_dispatch))
-    created, updated = (github.utc(wire.get(key), now, INVALID) for key in ('created_at', 'updated_at'))
-    _need(created < updated <= now)
     if wire['head_sha'] != checkout:
-        lineage = github.metadata(gh, f"{API}/compare/{wire['head_sha']}...{checkout}?per_page=1")
-        _need(lineage.get('status') == 'ahead'
-              and lineage.get('merge_base_commit', {}).get('sha') == wire['head_sha'])
-    jobs, total = github.listing(github.metadata(gh, root + '/jobs?per_page=100'), 'jobs', 100, INVALID)
-    exact = [job for job in jobs if job.get('name') == SITE_JOB]
-    _need(total == len(jobs) and len(exact) == 1)
-    job = exact[0]
-    _need(github.positive_id(job.get('id')) and job.get('run_id') == run_id and job.get('run_attempt') == 1
-          and job.get('head_sha') == wire['head_sha'] and _completed(job))
-    job_start, job_end = github.job_window(job, now, created, updated)
-    steps = [step for step in job['steps'] if step.get('name') == SITE_STEP]
-    _need(len(steps) == 1 and _completed(steps[0]))
-    start, end = github.job_window(steps[0], now, job_start, job_end)
-    endpoint = f"{API}/actions/jobs/{job['id']}/logs"
-    publication = _pushed_revision(gh(('api', '--hostname', 'github.com', '--allow-escape-sequences', endpoint)),
-                                   start, end)
+        _ahead(gh, wire['head_sha'], checkout, INVALID)
+    publication = _pushed_revision(*_successful_step(gh, root, wire, SITE_JOB, SITE_STEP, now, INVALID))
     if publication is None:
         return None
     before, after, at = publication
@@ -215,13 +280,29 @@ def plan_slots(day, rows, previous, rosters, official, *, published_at, verify):
     return tuple(selected)
 
 
-def _site_revisions(repo, before, after):
+def _site_revisions(repo, before, after, *, with_head=False):
     archive._cmd(repo, 'fetch', '--no-tags', '--depth=64', '--filter=blob:none', 'origin', f'refs/heads/{SITE_BRANCH}')
     _, log = archive._cmd(repo, '--no-replace-objects', 'rev-list', '--first-parent', '--max-count=64', 'FETCH_HEAD')
     history = log.splitlines()
     indexes = [[index for index, sha in enumerate(history) if sha.startswith(revision)] for revision in (before, after)]
     _need(all(len(index) == 1 for index in indexes) and indexes[0][0] == indexes[1][0] + 1)
-    return tuple(history[index[0]] for index in indexes)
+    revisions = tuple(history[index[0]] for index in indexes)
+    return (*revisions, history[0]) if with_head else revisions
+
+
+def _same_current_market(old, old_roster, current, current_roster, meta, day, at):
+    if current is None or current_roster != old_roster or current.get('state') != 'matched':
+        return False
+    if not _matches_market(current, current_roster, meta, day, at):
+        return False
+
+    def without_check_clocks(row):
+        comparison = {key: value for key, value in row['comparison'].items() if key != 'observed_at'}
+        comparison['sources'] = [{key: value for key, value in source.items() if key != 'checked_at'}
+                                 for source in comparison['sources']]
+        return dict(row, comparison=comparison)
+
+    return without_check_clocks(old) == without_check_clocks(current)
 
 
 def _official_check(repo, pin, store, race, meta, p1, client, producers):
@@ -242,8 +323,12 @@ def _official_check(repo, pin, store, race, meta, p1, client, producers):
     return True
 
 
-def _state_slots(repo, day, before, after, published_at):
-    before_sha, after_sha = _site_revisions(repo, before, after)
+def _state_slots(repo, day, before, after, published_at, *, current_at=None, state_pins=None):
+    if current_at is None:
+        before_sha, after_sha = _site_revisions(repo, before, after)
+        current_sha = None
+    else:
+        before_sha, after_sha, current_sha = _site_revisions(repo, before, after, with_head=True)
     result_path = f'results/{day}.json'
     rows = _rows(repo, after_sha, result_path, day)
     previous = _rows(repo, before_sha, result_path, day)
@@ -252,6 +337,16 @@ def _state_slots(repo, day, before, after, published_at):
     rosters = _rows(repo, after_sha, f'rosters/{day}.json', day, roster=True)
     pin = records.fetch_partial_head(repo, with_ancestry=True)
     store = records.RecordStore(repo, day, index_commit=pin)
+    if state_pins is not None:
+        _need(github.sha(current_sha), SCOPE_CHANGED)
+        state_pins.update({SITE_BRANCH: current_sha, archive.BRANCH: pin})
+    if current_at is not None and current_sha != after_sha:
+        current_rows = _rows(repo, current_sha, result_path, day)
+        current_rosters = _rows(repo, current_sha, f'rosters/{day}.json', day, roster=True)
+        rows = {race: row for race, row in rows.items() if row_is_new(row, previous.get(race))
+                and race in rosters and race in store.index['originals']
+                and _same_current_market(row, rosters[race], current_rows.get(race), current_rosters.get(race),
+                                         store.index['originals'][race], day, current_at)}
     frozen = frozen_slots(repo, pin, day)
     wanted = [_slot(day, race) for race in sorted(rows)
               if row_is_new(rows[race], previous.get(race)) and race in store.index['originals']
@@ -275,9 +370,21 @@ def row_is_new(row, previous):
     return row.get('state') == 'matched' and row != previous
 
 
-def _dispatch_guard(gh, checkout, day, published, now):
-    _need(github.main_head(gh) == checkout and now.astimezone(github.JST).date().isoformat() == day
-          and timedelta(0) <= now - published <= LOOKBACK, 'HOLD_SITE_RESULT_RECOVERY_MAIN_DAY_OR_CLOCK_CHANGED')
+def _fresh(day, published, now):
+    return now.astimezone(github.JST).date().isoformat() == day and timedelta(0) <= now - published <= LOOKBACK
+
+
+def _recheck_state_fence(gh, pins):
+    _need(pins.keys() == {SITE_BRANCH, archive.BRANCH}, SCOPE_CHANGED)
+    for branch, sha in pins.items():
+        ref = github.metadata(gh, f'{API}/git/ref/heads/{branch}')
+        obj = ref.get('object')
+        _need(github.sha(sha) and ref.get('ref') == f'refs/heads/{branch}'
+              and type(obj) is dict and obj.get('type') == 'commit' and obj.get('sha') == sha, SCOPE_CHANGED)
+
+
+def _dispatch_guard(gh, checkout, day, published, now, *, clock=None, state_pins=None):
+    _need(github.main_head(gh) == checkout and _fresh(day, published, now), MAIN_DAY_OR_CLOCK_CHANGED)
     github.require_idle(gh, github.active_workflow(gh))
     observer = f'{API}/actions/workflows/{OBSERVER}/runs'
     for state in github.ACTIVE:
@@ -295,6 +402,10 @@ def _dispatch_guard(gh, checkout, day, published, now):
         created = github.utc(run.get('created_at'), now, INVALID)
         _need(created < now - RECENT
               and (run['event'] != 'workflow_dispatch' or created < published), 'HOLD_SITE_RESULT_RECOVERY_RECENT_OBSERVER')
+    if state_pins is not None:
+        _recheck_state_fence(gh, state_pins)
+    if clock is not None:
+        _need(github.main_head(gh) == checkout and _fresh(day, published, clock()), MAIN_DAY_OR_CLOCK_CHANGED)
 
 
 def _observer(run):
@@ -313,23 +424,53 @@ def _dispatch(gh, day, slots):
     return run
 
 
-def run_recovery(repo, gh, payload, checkout, *, clock, dispatch=False):
+def _queue_recheck(gh, checkout, day, published, site_run_id, clock):
+    now = clock()
+    updated = github.main_head(gh)
+    _need(_fresh(day, published, now), MAIN_DAY_OR_CLOCK_CHANGED)
+    _ahead(gh, checkout, updated, MAIN_DAY_OR_CLOCK_CHANGED)
+    _dispatch_guard(gh, updated, day, published, clock(), clock=clock)
+    parent = os.getenv('GITHUB_RUN_ID', '')
+    _need(archive.RUN.fullmatch(parent), INVALID_RECHECK)
+    response = gh(('api', '--hostname', 'github.com', '-H', 'X-GitHub-Api-Version: 2022-11-28',
+                   '--method', 'POST', f'{API}/actions/workflows/{RECHECK_WORKFLOW}/dispatches', '-f', 'ref=main',
+                   '-F', 'return_run_details=true', '-f', f'inputs[gorical_site_run_id]={site_run_id}',
+                   '-f', f'inputs[gorical_site_retry_head]={updated}', '-f', f'inputs[gorical_site_recheck_origin]={parent}'))
+    denied = 'HOLD_SITE_RESULT_RECOVERY_RECHECK_DISPATCH_UNCONFIRMED'
+    run = github.decode(response, 4096, denied).get('workflow_run_id')
+    _need(github.positive_id(run), denied)
+    return run, updated
+
+
+def run_recovery(repo, gh, payload, checkout, *, clock, dispatch=False, recheck=False):
     bot_notice = payload.get('action') == SITE_RESULTS_NOTICE
-    if bot_notice:
+    if recheck:
+        payload, received = _recheck_publication(gh, payload, checkout, clock())
+    elif bot_notice:
         payload = _dispatched_publication(gh, payload, wait=sleep,
             need=lambda valid, reason: _need(valid, 'HOLD_SITE_RESULT_RECOVERY_' + reason))
-    publication = _verify_publication(gh, payload, checkout, clock(), allow_bot_dispatch=bot_notice)
+    publication = _verify_publication(gh, payload, checkout, clock(), allow_bot_dispatch=bot_notice or recheck)
     if publication is None:
         return {'state': 'SITE_RESULT_RECOVERY_NO_PUBLICATION'}
     day, run_id, before, after, pushed_at = publication
-    slots = _state_slots(repo, day, before, after, pushed_at)
+    if recheck:
+        _need(pushed_at <= received, INVALID_RECHECK)
+    state_args = (repo, day, before, after, pushed_at)
+    slots = _state_slots(*state_args, **({'current_at': clock()} if recheck else {}))
     context = dict(day_jst=day, site_run_id=run_id, slots=len(slots))
     if not slots:
         return dict(context, state='SITE_RESULT_RECOVERY_NO_ELIGIBLE_SLOTS')
     if dispatch:
-        if _state_slots(repo, day, before, after, pushed_at) != slots:
-            return dict(context, state='HOLD_SITE_RESULT_RECOVERY_SCOPE_CHANGED')
-        _dispatch_guard(gh, checkout, day, pushed_at, clock())
+        pins = {} if recheck else None
+        if _state_slots(*state_args, **({'current_at': clock(), 'state_pins': pins} if recheck else {})) != slots:
+            return dict(context, state=SCOPE_CHANGED)
+        try:
+            _dispatch_guard(gh, checkout, day, pushed_at, clock(), clock=clock, state_pins=pins)
+        except github.Hold as error:
+            if recheck or str(error) != MAIN_DAY_OR_CLOCK_CHANGED:
+                raise
+            recheck_id, target = _queue_recheck(gh, checkout, day, pushed_at, run_id, clock)
+            return dict(context, state=RECHECK_QUEUED, recheck_run_id=recheck_id, recheck_target_sha=target)
         return dict(context, state='SITE_RESULT_RECOVERY_DISPATCHED', observer_run_id=_dispatch(gh, day, slots))
     _dispatch_guard(gh, checkout, day, pushed_at, clock())
     return dict(context, state='SITE_RESULT_RECOVERY_READY')
@@ -344,7 +485,7 @@ def main(argv=None):
         env = os.environ
         checkout = env.get('GITHUB_SHA')
         event = env.get('GITHUB_EVENT_NAME')
-        _need(event in ('workflow_run', 'repository_dispatch')
+        _need(event in ('workflow_run', 'repository_dispatch', 'workflow_dispatch')
               and all(env.get(key) == value for key, value in (RUNTIME | {'GITHUB_EVENT_NAME': event}).items())
               and env.get('GH_TOKEN') and github.sha(checkout)
               and archive.RUN.fullmatch(env.get('GITHUB_RUN_ID', '')), 'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
@@ -353,9 +494,11 @@ def main(argv=None):
               'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
         with Path(env['GITHUB_EVENT_PATH']).open('rb') as stream:
             payload = github.decode(stream.read(262145), 262144, INVALID)
-        _need(payload.get('action') == (SITE_RESULTS_NOTICE if event == 'repository_dispatch' else 'completed'))
+        if event != 'workflow_dispatch':
+            _need(payload.get('action') == (SITE_RESULTS_NOTICE if event == 'repository_dispatch' else 'completed'))
         report = run_recovery(repo, github.call_gh, payload, checkout,
-                              clock=lambda: datetime.now(timezone.utc), dispatch=args.dispatch)
+                              clock=lambda: datetime.now(timezone.utc), dispatch=args.dispatch,
+                              recheck=event == 'workflow_dispatch')
     except (OSError, ValueError, KeyError, TypeError, SubprocessError) as error:
         state = str(error) if type(error) is github.Hold and re.fullmatch(r'HOLD_[A-Z0-9_]+', str(error)) else INVALID
         report = {'state': state}

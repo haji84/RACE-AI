@@ -1,6 +1,8 @@
 """No-network regression for recurring PR71 main-only schedule fallback."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
+from types import SimpleNamespace
 import unittest
 
 from scripts.keirin_pr71_watchdog import inspect_workflow_runs, WatchdogError
@@ -243,6 +245,44 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertIn("github.event.action == 'keirin-gorical-line-hold-results-ready'", recovery)
         self.assertNotIn("secrets.", recovery)
         self.assertNotIn(name, self.public_job)
+        self.assertEqual(self.workflow.count("actions: write"), 1)
+
+    def test_site_recheck_accepts_only_the_bot_on_its_expected_protected_checkout(self):
+        trigger = self.workflow.split("  workflow_dispatch:\n", 1)
+        self.assertEqual(len(trigger), 2)
+        inputs = trigger[1].split("  repository_dispatch:", 1)[0]
+        self.assertEqual(re.findall(r"^      (\w+):$", inputs, re.MULTILINE),
+                         ["gorical_site_run_id", "gorical_site_retry_head", "gorical_site_recheck_origin"])
+        gate = self.privileged.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
+        gate = " ".join(gate.split()).replace("&&", " and ").replace("||", " or ")
+        gate = re.sub(r"!(?!=)", " not ", gate)
+        checkout = "a" * 40
+
+        def allowed(*, actor="github-actions[bot]", actor_id="41898282", ref="refs/heads/main",
+                    protected=True, expected=checkout, source="47348623488", origin="47348815203", attempt="1", s3=""):
+            github = SimpleNamespace(repository="haji84/RACE-AI", repository_id="1416489937", ref=ref,
+                                     ref_protected=protected, run_attempt=attempt, actor=actor, actor_id=actor_id,
+                                     event_name="workflow_dispatch", sha=checkout)
+            settings = SimpleNamespace(RACE_AI_AB_SOURCE_S3_PREFIX=s3, RACE_AI_KEIRIN_AB_AUTOGEN_ENABLED="")
+            fields = SimpleNamespace(gorical_site_run_id=source, gorical_site_retry_head=expected,
+                                     gorical_site_recheck_origin=origin)
+            return bool(eval(gate, {"__builtins__": {}}, {"github": github, "vars": settings, "inputs": fields}))
+
+        self.assertTrue(allowed())
+        for changed in (dict(actor="haji84"), dict(actor_id="42"), dict(protected=False), dict(ref="refs/heads/foo"),
+                        dict(expected="b" * 40), dict(attempt="2"), dict(s3="unapproved"), dict(source=""),
+                        dict(origin="")):
+            with self.subTest(changed=changed):
+                self.assertFalse(allowed(**changed))
+        concurrency = self.workflow.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn("'keirin-gorical-site-result-recovery'", concurrency)
+        self.assertIn("inputs.gorical_site_retry_head == github.sha", concurrency)
+        steps = self.privileged.split("    steps:\n", 1)[1]
+        route, *other_steps = steps.split("      - name:")[1:]
+        self.assertIn("github.event_name == 'workflow_dispatch'", route)
+        self.assertIn("scripts.keirin_gorical_site_result_recovery", route)
+        self.assertTrue(all("        if:" in step for step in other_steps))
+        self.assertFalse(any("github.event_name == 'workflow_dispatch'" in step for step in other_steps))
         self.assertEqual(self.workflow.count("actions: write"), 1)
 
     def test_explicit_readback_signal_only_enters_the_sealed_job_step(self):

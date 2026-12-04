@@ -16,6 +16,20 @@ on:
       - 'KEIRIN public Site result updates'
     branches: [main]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      gorical_site_run_id:
+        description: 'Authenticated Site publication run to recheck'
+        required: true
+        type: string
+      gorical_site_retry_head:
+        description: 'Exact protected main revision intended for the recheck'
+        required: true
+        type: string
+      gorical_site_recheck_origin:
+        description: 'Watchdog run that requested this recheck'
+        required: true
+        type: string
   repository_dispatch:
     types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished, keirin-dt-r1-retained,
             keirin-official-sp-settled, keirin-dt-r1-registered-result-finished, keirin-gorical-line-hold-results-ready]
@@ -61,8 +75,12 @@ concurrency:
         format('keirin-pr71-monitored-watchdog-pr-{0}', github.event.pull_request.number) ||
         ((github.event_name == 'workflow_run' &&
           github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' ||
-          github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready') &&
+          github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready' ||
+          github.event_name == 'workflow_dispatch' && github.actor_id == '41898282' &&
+          github.actor == 'github-actions[bot]' && inputs.gorical_site_retry_head == github.sha &&
+          inputs.gorical_site_recheck_origin != '') &&
          'keirin-gorical-site-result-recovery') ||
+        (github.event_name == 'workflow_dispatch' && format('keirin-gorical-site-held-{0}', github.run_id)) ||
         'keirin-pr71-monitored-watchdog-main' }}
   cancel-in-progress: false
   queue: max
@@ -123,6 +141,10 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (
         github.event_name == 'schedule' ||
+        (github.event_name == 'workflow_dispatch' && github.ref_protected && github.run_attempt == '1' &&
+         vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' && github.actor_id == '41898282' && github.actor == 'github-actions[bot]' &&
+         inputs.gorical_site_run_id != '' && inputs.gorical_site_retry_head == github.sha &&
+         inputs.gorical_site_recheck_origin != '') ||
         (github.event_name == 'repository_dispatch' &&
          (github.event.action != 'keirin-gorical-line-hold-results-ready' ||
           (github.ref_protected && github.run_attempt == '1' && vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
@@ -187,7 +209,8 @@ jobs:
           !cancelled() &&
           ((github.event_name == 'workflow_run' &&
             github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml') ||
-           (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready'))
+           (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready') ||
+           github.event_name == 'workflow_dispatch')
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
