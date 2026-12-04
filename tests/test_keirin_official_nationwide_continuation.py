@@ -952,6 +952,28 @@ class RunnerTests(unittest.TestCase):
                                                 8, days=[day], slot_hashes=slots)
         self.assertEqual((held, [row['original']['race_id'] for row in rows]), (0, [due]))
 
+    def test_scoped_observer_holds_when_a_requested_hash_has_no_official_original(self):
+        api = self.api()
+        day, race_id = '2030-01-15', '203001159801'
+        clock = lambda: datetime.fromisoformat(day + 'T15:00:00+09:00')
+        store = FakeStore('/synthetic', day)
+        store.index['originals'][race_id] = dict(race_id=race_id, cutoff_at=day + 'T12:00:00+09:00')
+        store.read = Mock()
+        context = api.SettlementContext()
+        context.ensure = Mock()
+        saved = api.model.digest(dict(day_jst=day, race_id=race_id))
+        requested = {saved, 'b' * 64}
+        with patch.object(api.records, 'RecordStore', return_value=store):
+            report = api.settle_tick(repo='/synthetic', owner_private_pem=self.private, private_root='/private',
+                                     clock=clock, context=context, days=[day], source_commit='a'*40,
+                                     slot_hashes=requested)
+        self.assertEqual(report['state'], 'HOLD_OFFICIAL_SP_OBSERVATION_SLOT_NOT_RETAINED')
+        self.assertEqual(report['safe_holds'], [
+            dict(stage='RESULT_ORIGINAL_ADMISSION', code='REQUESTED_OBSERVATION_SLOT_NOT_RETAINED')])
+        self.assertEqual(report['source_requests'], 0)
+        self.assertEqual(context.ensure.call_count, 0)
+        self.assertEqual(store.read.call_count, 0)
+
     def test_scoped_final_result_hold_reports_only_known_parser_codes(self):
         api = self.api()
         day, race_id = '2030-01-15', '203001159801'

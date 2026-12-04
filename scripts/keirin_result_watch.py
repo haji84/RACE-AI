@@ -300,7 +300,8 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
                                      for row in summary['safe_holds']]
         # A started race publishes immediately after authenticated readback.
         # The window can defer other work between operations.
-        return dict(snapshot=None,provider_denied=out['provider_denied'],done=out['source_unavailable'])
+        return dict(snapshot=None,provider_denied=out['provider_denied'],
+                    done=out['source_unavailable'] or out['state'] == continuation.OBSERVATION_SLOT_NOT_RETAINED)
     try:
         observed=run_observer(tick=tick,publish=lambda _:None,stop_check=stop_check,
             monotonic=observer_clock,sleep=sleep,interval_seconds=interval_seconds,

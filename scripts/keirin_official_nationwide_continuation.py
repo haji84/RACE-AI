@@ -33,6 +33,7 @@ from scripts import keirin_capture_official_form_history as capture_files
 
 SCHEMA='RACE_AI_KEIRIN_GITHUB_ONLY_LIVE_AB_DAY_V1'
 CAPTURE_ARCHIVE_FETCH_HOLD = 'HOLD_OFFICIAL_SP_CAPTURE_ARCHIVE_FETCH_TIMEOUT'
+OBSERVATION_SLOT_NOT_RETAINED = 'HOLD_OFFICIAL_SP_OBSERVATION_SLOT_NOT_RETAINED'
 WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-nationwide-ab-auto.yml@refs/heads/main'
 WATCH_WORKFLOW='haji84/RACE-AI/.github/workflows/keirin-result-live.yml@refs/heads/main'
 
@@ -895,6 +896,15 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
         known=_known_days(repo,clock,context,days)
         recover=slot_hashes is None
         stage='RESULT_ORIGINAL_ADMISSION'
+        if slot_hashes is not None:
+            retained = {
+                model.digest(dict(day_jst=day, race_id=rid))
+                for day in known for rid in _store_for_tick(repo, day, context).index['originals']
+            }
+            if not slot_hashes <= retained:
+                report['state'] = OBSERVATION_SLOT_NOT_RETAINED
+                _hold(context, stage, 'REQUESTED_OBSERVATION_SLOT_NOT_RETAINED')
+                return report
         pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,
                                        slot_hashes=slot_hashes,within_window=within_window)
         report['origin_held']+=held
