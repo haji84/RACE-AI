@@ -5,6 +5,10 @@ on:
     - cron: '19 15 * * *'
   workflow_dispatch:
     inputs:
+      line_hold_retain_run:
+        description: 'One completed prospective line-hold forecast run ID, without other inputs'
+        required: false
+        type: string
       weather_score_retain_run:
         description: 'One completed GORICAL humidity score run ID to retain, without other inputs'
         required: false
@@ -28,7 +32,7 @@ on:
   repository_dispatch:
     types: [keirin-official-sp-settled, keirin-official-sp-result-ready]
   workflow_run:
-    workflows: ['KEIRIN result updates', 'KEIRIN nationwide automated A and B research', 'GORICAL protected pace calibration', 'GORICAL research evidence']
+    workflows: ['KEIRIN result updates', 'KEIRIN nationwide automated A and B research', 'GORICAL protected pace calibration', 'GORICAL research evidence', 'GORICAL prospective line-hold shadow']
     branches: [main]
     types: [completed]
 
@@ -54,6 +58,9 @@ jobs:
            github.event.workflow_run.event == 'workflow_dispatch')) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
+         (github.event.workflow_run.path == '.github/workflows/keirin-gorical-line-hold-shadow.yml' &&
+          github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.run_attempt == 1 &&
+          github.event.workflow_run.conclusion == 'success') ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' &&
           (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
           github.event.workflow_run.run_attempt == 1 &&
@@ -71,6 +78,8 @@ jobs:
       ready: ${{ steps.source.outputs.ready }}
       writer_window: ${{ steps.source.outputs.writer_window }}
       partial_settlement_window: ${{ steps.source.outputs.partial_settlement_window }}
+      line_hold_run: ${{ steps.source.outputs.line_hold_run }}
+      line_hold_source_sha: ${{ steps.source.outputs.line_hold_source_sha }}
     steps:
       - name: Confirm the exact upstream evidence producer
         id: source
@@ -78,6 +87,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEATHER_RETAIN_RUN: ${{ inputs.weather_retain_run }}
           WEATHER_SCORE_RETAIN_RUN: ${{ inputs.weather_score_retain_run }}
+          LINE_HOLD_RETAIN_RUN: ${{ inputs.line_hold_retain_run }}
           SCORE_DAY: ${{ inputs.day }}
           COMPARISON_FROM: ${{ inputs.comparison_from }}
           COMPARISON_TO: ${{ inputs.comparison_to }}
@@ -112,6 +122,38 @@ jobs:
               sleep "$attempt"
             done
           )
+          line_hold_run=""
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$LINE_HOLD_RETAIN_RUN" ]; then
+            if [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ] || [ -n "$SCORE_DAY" ] ||
+               [ -n "$COMPARISON_FROM" ] || [ -n "$COMPARISON_TO" ]; then
+              printf '%s\n' 'line_hold_retain_run cannot be combined with other inputs.' >&2
+              exit 1
+            fi
+            line_hold_run="$LINE_HOLD_RETAIN_RUN"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_run ] &&
+               [ "$UPSTREAM_WORKFLOW_PATH" = .github/workflows/keirin-gorical-line-hold-shadow.yml ]; then
+            line_hold_run="$UPSTREAM_RUN_ID"
+          fi
+          if [ -n "$line_hold_run" ]; then
+            [[ "$line_hold_run" =~ ^[1-9][0-9]{0,16}$ ]] || exit 1
+            source_run="$(github_read "repos/$GITHUB_REPOSITORY/actions/runs/$line_hold_run")"
+            source_sha="$(jq -er --arg run "$line_hold_run" '
+              select((.id | tostring) == $run and .run_attempt == 1 and .path == ".github/workflows/keirin-gorical-line-hold-shadow.yml"
+                and .head_branch == "main" and .event == "workflow_dispatch" and .status == "completed"
+                and .conclusion == "success" and .repository.id == 1416489937 and .head_repository.id == 1416489937
+                and (.head_sha | test("^[0-9a-f]{40}$"))) | .head_sha' <<< "$source_run")"
+            if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$source_sha" != "$UPSTREAM_HEAD_SHA" ]; then
+              exit 1
+            fi
+            jobs="$(github_read "repos/$GITHUB_REPOSITORY/actions/runs/$line_hold_run/attempts/1/jobs?per_page=100")"
+            jq -e --arg run "$line_hold_run" --arg head "$source_sha" '
+              (.jobs | length) == .total_count and
+              ([.jobs[] | select(.name == "attest")] | length == 1 and
+                (.[0] | (.run_id | tostring) == $run and .run_attempt == 1 and .head_sha == $head
+                  and .status == "completed" and .conclusion == "success"))' <<< "$jobs" >/dev/null || exit 0
+            printf 'line_hold_run=%s\nline_hold_source_sha=%s\n' "$line_hold_run" "$source_sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; then
             if [[ ! "$WEATHER_SCORE_RETAIN_RUN" =~ ^[1-9][0-9]{0,16}$ ]]; then
               printf '%s\n' 'weather_score_retain_run must be one positive numeric GitHub run ID.' >&2
@@ -268,7 +310,7 @@ jobs:
   official-score:
     needs: signal
     if: >-
-      needs.signal.outputs.ready == 'true' &&
+      (needs.signal.outputs.ready == 'true' || needs.signal.outputs.line_hold_run != '') &&
       (github.event_name != 'workflow_dispatch' || (inputs.comparison_from == '' && inputs.comparison_to == ''))
     permissions:
       contents: write
@@ -276,6 +318,7 @@ jobs:
     concurrency:
       group: >-
         ${{ github.event_name == 'schedule' && 'gorical-matched-period-review' ||
+        (needs.signal.outputs.line_hold_run != '' && 'gorical-line-hold-retention') ||
         (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '' && 'gorical-weather-score-retention') ||
         ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
           (github.event_name == 'workflow_dispatch' && inputs.weather_retain_run != '')) && 'gorical-weather-evidence') ||
@@ -299,7 +342,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: >-
-            ${{ (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
+            ${{ (needs.signal.outputs.line_hold_run != '' ||
+                 github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
                  (github.event_name == 'workflow_dispatch' && (inputs.weather_retain_run != '' || inputs.weather_score_retain_run != ''))) && '0' || '1' }}
           persist-credentials: true
           filter: blob:none
@@ -308,6 +352,16 @@ jobs:
           python-version: '3.12'
       - id: score-runtime
         run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Retain the independently witnessed line-hold forecast
+        if: needs.signal.outputs.line_hold_run != ''
+        env:
+          LINE_HOLD_RUN: ${{ needs.signal.outputs.line_hold_run }}
+          LINE_HOLD_SOURCE_SHA: ${{ needs.signal.outputs.line_hold_source_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_line_hold_retain --repo "$GITHUB_WORKSPACE" \
+            --run "$LINE_HOLD_RUN" --source-sha "$LINE_HOLD_SOURCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Retain authenticated humidity scores
         if: github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != ''
         env:
@@ -353,6 +407,7 @@ jobs:
         id: score
         if: >-
           ${{ !cancelled() && steps.score-runtime.outcome == 'success' &&
+          needs.signal.outputs.line_hold_run == '' &&
           github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml' &&
           (github.event_name != 'workflow_dispatch' || (inputs.weather_retain_run == '' && inputs.weather_score_retain_run == '')) }}
         env:
@@ -386,7 +441,7 @@ jobs:
           python -m scripts.keirin_gorical_retain_weather_score --repo "$GITHUB_WORKSPACE" --reconcile-recent
       - name: Reconcile recent authenticated pace results
         if: >-
-          needs.signal.outputs.partial_settlement_window == '' &&
+          needs.signal.outputs.partial_settlement_window == '' && needs.signal.outputs.line_hold_run == '' &&
           (github.event_name == 'repository_dispatch' ||
            (github.event_name == 'workflow_run' && github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml' &&
             github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml'))

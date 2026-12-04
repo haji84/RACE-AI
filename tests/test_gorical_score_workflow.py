@@ -20,6 +20,7 @@ RESULT_PATH = '.github/workflows/keirin-result-live.yml'
 OFFICIAL_PATH = '.github/workflows/keirin-nationwide-ab-auto.yml'
 PACE_PATH = '.github/workflows/keirin-gorical-pace.yml'
 WEATHER_PATH = '.github/workflows/keirin-gorical-research.yml'
+LINE_HOLD_PATH = '.github/workflows/keirin-gorical-line-hold-shadow.yml'
 SCORE_PATH = '.github/workflows/keirin-gorical-score.yml'
 PACE_WORKFLOW = WORKFLOW.with_name('keirin-gorical-pace.yml')
 PACE_FIT_STEP = 'Fit a bounded pace coefficient on earlier official results'
@@ -100,6 +101,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_dispatch'))
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_run'))
         self.assertTrue(allowed(path=WEATHER_PATH, conclusion='failure'))
+        self.assertTrue(allowed(path=LINE_HOLD_PATH))
+        for change in (dict(run_attempt=2), dict(upstream='schedule'), dict(conclusion='failure')):
+            self.assertFalse(allowed(path=LINE_HOLD_PATH, **change))
         self.assertFalse(allowed(path=SCORE_PATH, upstream='workflow_run'))
         for changes in (dict(conclusion='cancelled'), dict(conclusion='timed_out'),
                         dict(run_attempt=2), dict(upstream='schedule'),
@@ -122,7 +126,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
-        self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", score)
+        self.assertIn("needs: signal\n    if: >-\n      (needs.signal.outputs.ready == 'true' || "
+                      "needs.signal.outputs.line_hold_run != '')", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
         self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
@@ -144,15 +149,18 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('contents: write', pages)
         self.assertNotIn('upload-artifact', pages)
         self.assertIn('persist-credentials: false', pages)
-        for event, first, last, expected in (
-                ('workflow_dispatch', '2026-12-01', '2026-12-02', (False, True)),
-                ('workflow_dispatch', '', '', (True, False)),
-                ('repository_dispatch', '2026-12-01', '2026-12-02', (True, False)),
-                ('schedule', '', '', (True, False)),
-                ('workflow_run', '', '', (True, False))):
+        for event, first, last, ready, retention, expected in (
+                ('workflow_dispatch', '2026-12-01', '2026-12-02', 'true', '', (False, True)),
+                ('workflow_dispatch', '', '', 'true', '', (True, False)),
+                ('repository_dispatch', '2026-12-01', '2026-12-02', 'true', '', (True, False)),
+                ('schedule', '', '', 'true', '', (True, False)),
+                ('workflow_run', '', '', 'true', '', (True, False)),
+                ('workflow_run', '', '', '', str(RUN), (True, False)),
+                ('workflow_run', '', '', '', '', (False, False))):
             values = dict(github=SimpleNamespace(event_name=event),
                           inputs=SimpleNamespace(comparison_from=first, comparison_to=last),
-                          needs=SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(ready='true'))))
+                          needs=SimpleNamespace(signal=SimpleNamespace(
+                              outputs=SimpleNamespace(ready=ready, line_hold_run=retention))))
             active = []
             for job in (score, period):
                 rule = job.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
@@ -319,16 +327,18 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
         condition = recovery.split('        if: >-\n', 1)[1].split('        continue-on-error:', 1)[0]
         condition = ' '.join(condition.split()).replace('&&', ' and ').replace('||', ' or ')
-        for event, upstream, partial, permitted in (
-                ('workflow_run', OFFICIAL_PATH, '', True),
-                ('workflow_run', OFFICIAL_PATH, 'partial-window', False),
-                ('workflow_run', RESULT_PATH, '', True),
-                ('workflow_run', PACE_PATH, '', False),
-                ('workflow_run', WEATHER_PATH, '', False),
-                ('repository_dispatch', '', '', True)):
+        for event, upstream, partial, retention, permitted in (
+                ('workflow_run', OFFICIAL_PATH, '', '', True),
+                ('workflow_run', OFFICIAL_PATH, 'partial-window', '', False),
+                ('workflow_run', RESULT_PATH, '', '', True),
+                ('workflow_run', PACE_PATH, '', '', False),
+                ('workflow_run', WEATHER_PATH, '', '', False),
+                ('workflow_run', LINE_HOLD_PATH, '', str(RUN), False),
+                ('repository_dispatch', '', '', '', True)):
             with self.subTest(event=event, upstream=upstream, partial=partial):
                 github = SimpleNamespace(event_name=event, event=SimpleNamespace(workflow_run=SimpleNamespace(path=upstream)))
-                needs = SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(partial_settlement_window=partial)))
+                needs = SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(
+                    partial_settlement_window=partial, line_hold_run=retention)))
                 self.assertEqual(eval(condition, {'__builtins__': {}}, dict(github=github, needs=needs)), permitted)
 
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
@@ -400,7 +410,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def run_gate(self, *, jobs=(), path=OFFICIAL_PATH, upstream='workflow_dispatch',
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
-                 conclusion='success', backfill='', score_backfill='', day='', comparison_from='', comparison_to='',
+                 conclusion='success', backfill='', score_backfill='', line_hold_backfill='',
+                 day='', comparison_from='', comparison_to='',
                  run_statuses='', job_statuses='', include_diagnostics=False):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
@@ -450,7 +461,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                        GITHUB_REF=ref, GITHUB_REF_PROTECTED=protected,
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
                        MOCK_RUN=str(run_file), MOCK_RUN_STATUSES=run_statuses, MOCK_JOB_STATUSES=job_statuses,
-                       WEATHER_RETAIN_RUN=backfill, WEATHER_SCORE_RETAIN_RUN=score_backfill, SCORE_DAY=day,
+                       WEATHER_RETAIN_RUN=backfill, WEATHER_SCORE_RETAIN_RUN=score_backfill,
+                       LINE_HOLD_RETAIN_RUN=line_hold_backfill, SCORE_DAY=day,
                        COMPARISON_FROM=comparison_from, COMPARISON_TO=comparison_to,
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
                        UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
@@ -752,6 +764,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_manual_gate_keeps_its_existing_input_without_querying_upstream(self):
         self.assertEqual(self.run_gate(event='workflow_dispatch', path='', upstream='', attempt=''),
                          (0, 'ready=true\n', ''))
+
+    def test_line_hold_retention_signal_is_exclusive_and_requires_exact_successful_native_attestation(self):
+        source = observer_run(path=LINE_HOLD_PATH, run_attempt=1, event='workflow_dispatch',
+                              status='completed', conclusion='success')
+        job = _unit(name='attest', run_attempt=1)
+        ready = f'line_hold_run={RUN}\nline_hold_source_sha={HEAD}\n'
+        for inputs in (dict(event='workflow_dispatch', line_hold_backfill=str(RUN)), dict(path=LINE_HOLD_PATH)):
+            self.assertEqual(self.run_gate(jobs=[job], run_metadata=source, **inputs)[:2], (0, ready))
+            self.assertEqual(self.run_gate(jobs=[dict(job, conclusion='skipped')], run_metadata=source,
+                                           **inputs)[1], '')
+            self.assertEqual(self.run_gate(jobs=[job, dict(job, id=199)], run_metadata=source, **inputs)[1], '')
+            self.assertEqual(self.run_gate(jobs=[job], run_metadata=dict(source, path=RESULT_PATH), **inputs)[1], '')
+        self.assertEqual(self.run_gate(event='workflow_dispatch', line_hold_backfill=str(RUN),
+                                       day='2026-12-04'), (1, '', ''))
 
     def test_early_notice_requires_exact_started_official_observer_attempt(self):
         step = dict(name=RESULT_STEP, status='in_progress', started_at='2026-12-02T01:49:11Z')
