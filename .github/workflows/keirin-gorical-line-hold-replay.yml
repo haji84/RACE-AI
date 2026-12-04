@@ -1,0 +1,84 @@
+name: GORICAL official line-hold replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: JST date of the retained official starter cards
+        type: string
+        required: true
+      index_commit:
+        description: Full Git SHA of the pinned official archive
+        type: string
+        required: true
+      source_run_id:
+        description: Official capture run with matching independent registry readback
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-official-line-hold-replay-${{ inputs.day }}
+  cancel-in-progress: false
+
+jobs:
+  official-line-hold-replay:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Replay authenticated starter cards with the GORICAL model
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/gorical-line-hold-replay"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical official-line-hold-replay --repo . --day "$JST_DAY" \
+            --index-commit "$INDEX_COMMIT" --source-run-id "$SOURCE_RUN_ID" \
+            --sealed-metrics "$folder/metrics.sealed.json" | tee "$folder/summary.json"
+          cipher_sha="$(sha256sum "$folder/metrics.sealed.json" | cut -d ' ' -f 1)"
+          jq -e --arg day "$JST_DAY" --arg sha "$cipher_sha" --arg index "$INDEX_COMMIT" --arg run "$SOURCE_RUN_ID" '
+            .schema == "GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1" and .scope == "RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS" and
+            .day_jst == $day and .index_commit == $index and .source_run_id == $run and
+            .metrics_cipher_sha256 == $sha and .replayed_races > 0 and
+            .prospective_forecasts == 0 and .target_result_reads == 0 and .provider_source_requests == 0
+          ' "$folder/summary.json" >/dev/null
+          cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-official-line-hold-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-line-hold-replay/summary.json
+            ${{ runner.temp }}/gorical-line-hold-replay/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21

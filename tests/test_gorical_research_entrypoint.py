@@ -6,8 +6,10 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from race_ai.gorical import official, retained_phase_audit, score_privacy
 from scripts import keirin_gorical
@@ -84,3 +86,82 @@ class LateLineFollowingEntrypointTests(TestCase):
         self.assertEqual(seal.call_args.args[2:], (report, score_privacy.LATE_LINE_FOLLOWING_METRICS_SCOPE))
         self.assertEqual(seal.call_args.args[0].sealed_metrics, Path('encrypted.json'))
         self.assertNotIn('PRIVATE_EXACT_MARKER', stream.getvalue())
+
+
+class LineHoldReplayEntrypointTests(TestCase):
+    module = 'race_ai.gorical.line_hold_replay'
+    secret = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+    head = 'b' * 40
+    workflow = '.github/workflows/keirin-gorical-line-hold-replay.yml'
+    argv = ['official-line-hold-replay', '--repo', '.', '--day', '2026-12-04',
+            '--index-commit', 'a' * 40, '--source-run-id', '47222093506',
+            '--sealed-metrics', 'line-hold.metrics.sealed.json']
+    runtime = dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY='haji84/RACE-AI',
+                   GITHUB_REPOSITORY_ID='1416489937', GITHUB_REF='refs/heads/main', GITHUB_REF_PROTECTED='true',
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='official-line-hold-replay',
+                   GITHUB_WORKFLOW_REF=f'haji84/RACE-AI/{workflow}@refs/heads/main', GITHUB_SHA=head)
+
+    def test_workflow_runs_only_from_protected_main_and_exports_safe_files(self):
+        workflow = (Path(__file__).resolve().parents[1] / self.workflow).read_text()
+        guard = workflow.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        guard = ' '.join(guard.split()).replace('&&', ' and ')
+        values = dict(event_name='workflow_dispatch', repository='haji84/RACE-AI', repository_id='1416489937',
+                      ref='refs/heads/main', ref_protected=True)
+        self.assertTrue(eval(guard, {'__builtins__': {}}, {'github': SimpleNamespace(**values)}))
+        for change in (dict(event_name='pull_request'), dict(repository_id='1'),
+                       dict(ref='refs/heads/topic'), dict(ref_protected=False)):
+            with self.subTest(change=change):
+                self.assertFalse(eval(guard, {'__builtins__': {}}, {'github': SimpleNamespace(**(values | change))}))
+        self.assertIn('permissions:\n  contents: read\n  actions: read', workflow)
+        self.assertNotIn(': write', workflow)
+        sealed = workflow.split('      - uses: actions/upload-artifact@', 1)[1].split('          path: |\n', 1)[1]
+        files = sealed.split('          if-no-files-found:', 1)[0].splitlines()
+        self.assertEqual([Path(line.strip()).name for line in files], ['summary.json', 'metrics.sealed.json'])
+        self.assertIn(".prospective_forecasts == 0 and .target_result_reads == 0 and .provider_source_requests == 0", workflow)
+
+    def test_protected_line_hold_replay_seals_details_and_emits_only_the_aggregate(self):
+        report = dict(schema='GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1',
+                      state='REPLAYED_OFFICIAL_LINE_HOLD_INPUTS', replayed_races=4)
+        private = dict(cases=[{'prediction': 'never print this'}])
+        run = Mock(return_value=(report, private))
+        with (patch.dict(sys.modules, {self.module: SimpleNamespace(run_line_hold_replay=run)}),
+              patch.dict(os.environ, dict(self.runtime, **{self.secret: 'fixture-only'}), clear=True),
+              patch.object(keirin_gorical, 'check_output', return_value=self.head + '\n'),
+              patch.object(keirin_gorical, '_seal_metrics_report', return_value=dict(report, metrics_cipher_sha256='c' * 64)) as seal,
+              redirect_stdout(StringIO()) as output):
+            self.assertEqual(keirin_gorical.main(self.argv), 0)
+            self.assertNotIn(self.secret, os.environ)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args, (Path('.'), '2026-12-04'))
+        self.assertEqual(run.call_args.kwargs['config'].trials, 1000)
+        self.assertEqual(run.call_args.kwargs['source_run_id'], '47222093506')
+        self.assertEqual(run.call_args.kwargs['private_pem'], b'fixture-only')
+        self.assertEqual(seal.call_args.args[2:], (private, 'GORICAL_OFFICIAL_LINE_HOLD_REPLAY_METRICS'))
+        self.assertNotIn('never print', output.getvalue())
+
+    def test_untrusted_context_and_checkout_cannot_read_private_inputs(self):
+        for changes, head in (({'GITHUB_REF_PROTECTED': 'false'}, self.head),
+                              ({'GITHUB_EVENT_NAME': 'pull_request'}, self.head),
+                              ({'GITHUB_JOB': 'official-replay'}, self.head),
+                              ({'GITHUB_REPOSITORY_ID': '1'}, self.head), ({}, 'c' * 40)):
+            with self.subTest(changes=changes, head=head):
+                run = Mock()
+                with (patch.dict(sys.modules, {self.module: SimpleNamespace(run_line_hold_replay=run)}),
+                      patch.dict(os.environ, dict(self.runtime | changes, **{self.secret: 'fixture-only'}), clear=True),
+                      patch.object(keirin_gorical, 'check_output', return_value=head),
+                      redirect_stderr(StringIO())):
+                    self.assertEqual(keirin_gorical.main(self.argv), 2)
+                    self.assertEqual(os.environ[self.secret], 'fixture-only')
+                run.assert_not_called()
+
+    def test_a_replay_hold_emits_no_forecast_artifact(self):
+        report = dict(state='HELD_NO_VERIFIED_LINE_HOLD_REPLAY', replayed_races=0)
+        run = Mock(return_value=(report, {}))
+        with (patch.dict(sys.modules, {self.module: SimpleNamespace(run_line_hold_replay=run)}),
+              patch.dict(os.environ, dict(self.runtime, **{self.secret: 'fixture-only'}), clear=True),
+              patch.object(keirin_gorical, 'check_output', return_value=self.head),
+              patch.object(keirin_gorical, '_seal_metrics_report') as seal,
+              redirect_stdout(StringIO()) as output):
+            self.assertEqual(keirin_gorical.main(self.argv), 2)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        seal.assert_not_called()

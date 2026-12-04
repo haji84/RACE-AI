@@ -1,0 +1,134 @@
+from datetime import timedelta
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from race_ai import keirin_official_line_hold_evidence as evidence
+from race_ai.gorical import line_hold_replay as replay
+from race_ai.gorical.model import SimulationConfig, predict
+from research.chatgpt_dt_r1.data import input_digest
+from research.chatgpt_dt_r1.policy import clock, digest
+from tests.test_keirin_official_line_hold_evidence import CONTESTED, MISMATCH, fixture
+
+
+PIN, SOURCE_RUN = 'a' * 40, '47222093506'
+
+
+class LineHoldReplayTests(unittest.TestCase):
+    def source(self, reason=MISMATCH):
+        args, receipt, observed = fixture(reason)
+        stored = evidence.build(args, receipt, reason, now=observed)
+        card = evidence.verify(stored, now=observed)
+        proof = dict(capture_run_id=SOURCE_RUN, store_sha='b' * 40,
+                     readback_at=(observed + timedelta(seconds=3)).isoformat(),
+                     producer_zip_sha256='c' * 64, readback_zip_sha256='d' * 64,
+                     registry_cipher_sha256='e' * 64, receipt_sha256='f' * 64)
+        return card, proof
+
+    def invoke(self, card, proof, *, now=None, held=0, past=(), failure=None):
+        day = '2030-01-15'
+        official_clock = clock(card['official_cutoff_at']) - timedelta(minutes=15)
+        reader = Mock()
+        def verify_history(packet):
+            return dict(verified=True, independent=True, verifier='fixture',
+                        payload_sha256=digest(packet), receipt_sha256='1' * 64)
+
+        reader._arguments_for_target.return_value = dict(history_records=past, history_verifier=verify_history)
+        store = Mock(head=PIN, day=day)
+        store.index = {'originals': {}}
+        cards = {card['race_id']: (card, proof)}
+        with (patch.object(replay.records, 'RecordStore', return_value=store) as open_store,
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=(cards, held),
+                           side_effect=failure) as restore,
+              patch.object(replay, 'OfficialHistory', return_value=reader),
+              patch.object(replay, 'predict', wraps=predict) as simulate):
+            public, private = replay.run_line_hold_replay(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                config=SimulationConfig(), now=now or official_clock + timedelta(minutes=1))
+        open_store.assert_called_once()
+        self.assertEqual(open_store.call_args.kwargs['index_commit'], PIN)
+        self.assertTrue(open_store.call_args.kwargs['reuse_owner_key'])
+        self.assertEqual(restore.call_args.args[:3], (store, SOURCE_RUN, b'fixture'))
+        store.read.assert_not_called()
+        store.append.assert_not_called()
+        reader._latest.assert_not_called()
+        return public, private, reader, simulate
+
+    def test_replays_real_parser_line_statuses_at_own_t15_and_only_private_forecast(self):
+        for reason, status in ((MISMATCH, 'MISSING'), (CONTESTED, 'CONTESTED')):
+            with self.subTest(status=status):
+                card, proof = self.source(reason)
+                public, private, reader, simulate = self.invoke(card, proof, held=1)
+                self.assertEqual(public['state'], 'REPLAYED_OFFICIAL_LINE_HOLD_INPUTS')
+                self.assertEqual(public['source_cards_verified'], 1)
+                self.assertEqual(public['source_cards_held'], 1)
+                self.assertEqual(public['replayed_races'], 1)
+                self.assertEqual(public['replayed_by_line_status'][status], 1)
+                self.assertEqual(public['forecast_holds'], 0)
+                self.assertEqual(public['target_result_reads'], 0)
+                self.assertEqual(public['provider_source_requests'], 0)
+                self.assertEqual(public['prospective_forecasts'], 0)
+                exact = private['cases'][0]
+                self.assertEqual(exact['source_proof'], proof)
+                self.assertEqual(clock(exact['inputs_as_of']), clock(card['official_cutoff_at']) - timedelta(minutes=15))
+                self.assertEqual(exact['forecast']['coverage']['line_source'], 'unknown_no_assumed_team')
+                self.assertEqual(exact['forecast']['simulation']['trials'], 1000)
+                self.assertNotIn('lines', simulate.call_args.args[0])
+                self.assertNotIn('line_hypotheses', simulate.call_args.args[0])
+                self.assertEqual(reader._arguments_for_target.call_args.args[1], exact['inputs_as_of'])
+                for value in (card['race_id'], card['riders'][0]['registration_id'], 'trifecta', 'forecast"', 'receipt_sha256'):
+                    self.assertNotIn(value, json.dumps(public))
+
+    def test_holds_source_history_and_prediction_clock_gaps_without_forecasting(self):
+        card, proof = self.source()
+        cutoff = clock(card['official_cutoff_at'])
+        inputs = (
+            (card, proof, dict(now=cutoff - timedelta(minutes=16))),
+            (card, dict(proof, readback_at=(cutoff - timedelta(minutes=14)).isoformat()), {}),
+            (dict(card, line_status='PROFILE_CARD_DISAGREEMENT'), proof, {}),
+            (dict(card, line_groups=[[1, 2]]), proof, {}),
+            (card, proof, dict(past=[dict(day='2030-01-15', race_id=card['race_id'])])),
+            (card, proof, dict(failure=ValueError('fixture transport'))),
+        )
+        for source, witness, options in inputs:
+            with self.subTest(options=options):
+                public, private, _, simulate = self.invoke(source, witness, **options)
+                simulate.assert_not_called()
+                self.assertEqual(public['state'], 'HELD_NO_VERIFIED_LINE_HOLD_REPLAY')
+                self.assertEqual(public['replayed_races'], 0)
+                self.assertEqual(private['cases'], [])
+
+    def test_only_result_revisions_strictly_before_input_contribute_to_training(self):
+        card, proof = self.source()
+        at = clock(card['official_cutoff_at']) - timedelta(minutes=15)
+        target = replay.line_hold_inputs._target(card, proof, prediction_at=at.isoformat())
+        history_day = '2030-01-14'
+        earlier = (at - timedelta(days=1)).isoformat()
+
+        def prior(race, result_at):
+            row = dict(target, race_id=history_day.replace('-', '') + '98' + race, day=history_day,
+                       cutoff_at=(at - timedelta(hours=22)).isoformat(),
+                       available_at=earlier, source_verified_at=earlier,
+                       official_result_authenticated=True, result_admission_status='ADMITTED',
+                       result_source_observed_at=result_at, result_at=result_at, result_source_sha256='2' * 64,
+                       result_rows=[dict(car=rider['car'], rank=rank, status='FINISHED')
+                                    for rank, rider in enumerate(target['riders'], 1)])
+            return dict(row, input_sha256=input_digest(row))
+
+        admitted = prior('01', (at - timedelta(seconds=1)).isoformat())
+        not_strictly_before = prior('02', at.isoformat())
+        public, private, _, simulate = self.invoke(card, proof, past=[admitted, not_strictly_before])
+        self.assertEqual(public['prior_history_races'], 1)
+        self.assertEqual(public['replayed_races_with_prior_history'], 1)
+        self.assertEqual(private['cases'][0]['prior_history']['history_races'], 2)
+        self.assertEqual(private['cases'][0]['prior_history']['strict_races'], 1)
+        self.assertEqual([row['race_id'] for row in simulate.call_args.args[1]], [admitted['race_id']])
+
+    def test_rejects_noncanonical_scope_before_archive_access(self):
+        for overrides in (dict(source_run_id='041'), dict(source_run_id=3), dict(index_commit='main'),
+                          dict(config=SimulationConfig(trials=1, max_trials=1))):
+            params = dict(index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture', config=SimulationConfig())
+            with (self.subTest(overrides=overrides), patch.object(replay.records, 'RecordStore') as store,
+                  self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_REPLAY_SCOPE')):
+                replay.run_line_hold_replay('.', '2030-01-15', **(params | overrides))
+            store.assert_not_called()
