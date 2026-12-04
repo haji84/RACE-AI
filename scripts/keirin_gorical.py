@@ -95,6 +95,12 @@ def _parser():
     line_outcomes.add_argument('--cutoff-policy', choices=('EXACT_MATCH', 'AFTER_BOTH_CUTOFFS'), default='EXACT_MATCH',
                                help='Require matching deadlines or verify retrospective results after both deadlines.')
     line_outcomes.add_argument('--sealed-metrics', type=Path, required=True)
+    separation = commands.add_parser('previous-venue-audit',
+                                     help='Count verified previous official race venues by the T-15 input clock.')
+    separation.add_argument('--repo', type=Path, required=True)
+    separation.add_argument('--day', required=True)
+    separation.add_argument('--index-commit', required=True)
+    separation.add_argument('--count', type=int, default=96)
     weather = commands.add_parser('weather-audit', help='Audit retained official pre-race source fields.')
     weather.add_argument('--repo', type=Path, required=True)
     weather.add_argument('--day', required=True)
@@ -431,6 +437,13 @@ def main(argv=None):
             report = _line_hold_outcomes_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
+        if args.command == 'previous-venue-audit':
+            from race_ai.gorical.venue_separation import run_venue_separation_audit
+
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_venue_separation_audit(args.repo, args.day, args.index_commit, private, count=args.count)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0 if report['verified_races'] else 2
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
 
