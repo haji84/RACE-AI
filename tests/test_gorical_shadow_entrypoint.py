@@ -327,7 +327,7 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
             run.call_args.kwargs['env']))
         self.assertIn('GORICAL_AUTOMATIC_COMPARISON_CODEX_RUNTIME_HELD', stderr.getvalue())
 
-    def test_readback_only_attests_slots_with_verified_final_lap(self):
+    def test_readback_attests_only_verified_optional_forecasts(self):
         pin, code = 'a' * 40, 'b' * 40
         rows = [dict(slot_sha256=letter * 64, cipher_sha256='f' * 64,
                      cutoff_at='2026-12-03T02:00:00+00:00', archive_commit=pin)
@@ -335,20 +335,32 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
         verified, held = (dict(row, code_commit=code, matched_models=[]) for row in rows)
         verified['baseline_final_lap_read'] = True
         verified['baseline_early_half_lap_read'] = True
+        verified['first_home_trial_pending'] = True
         held['baseline_final_lap_held'] = True
         held['baseline_early_half_lap_held'] = True
-        with TemporaryDirectory() as directory:
-            folder = Path(directory)
-            producer = folder / 'producer.json'
-            shadow._file(producer, shadow.evidence_report('producer', rows, pin))
-            with (patch.dict(os.environ, {'GITHUB_OUTPUT': str(folder / 'outputs')}),
-                  patch.object(shadow, 'read_first', return_value=[(row, b'fixture') for row in rows]),
-                  patch.object(shadow, 'validate_shadow_cipher', side_effect=[verified, held])):
-                summary = shadow._readback(Path('.'), folder, pin, producer, '42', code, b'owner')
-            received = folder / shadow.POLICY.readback_report_member
-            self.assertEqual(shadow._read_manifest(received, pin, role='readback'), rows)
-            self.assertEqual(json.loads(received.read_bytes())['final_lap_slots'], [rows[0]['slot_sha256']])
-            self.assertEqual(json.loads(received.read_bytes())['early_half_lap_slots'],
-                             [rows[0]['slot_sha256']])
-        self.assertEqual(summary['baseline_final_lap'], {'read': 1, 'held': 1})
-        self.assertEqual(summary['baseline_early_half_lap'], {'read': 1, 'held': 1})
+        held['first_home_trial_held'] = True
+        for time, allowed in (('01:00:00', True), ('01:44:15', False)):
+            with self.subTest(time=time), TemporaryDirectory() as directory:
+                folder = Path(directory)
+                producer = folder / 'producer.json'
+                shadow._file(producer, shadow.evidence_report('producer', rows, pin))
+                authenticated = dict(first_home_trial_sha256='7' * 64)
+                with (patch.dict(os.environ, {'GITHUB_OUTPUT': str(folder / 'outputs')}),
+                      patch.object(shadow, '_now', return_value=datetime.fromisoformat(f'2026-12-03T{time}+00:00')),
+                      patch.object(shadow, 'read_first', return_value=[(row, b'fixture') for row in rows]),
+                      patch.object(shadow, 'validate_shadow_cipher', side_effect=[verified, held, authenticated]) as verify):
+                    summary = shadow._readback(Path('.'), folder, pin, producer, '42', code, b'owner')
+                received = folder / shadow.POLICY.readback_report_member
+                self.assertEqual(shadow._read_manifest(received, pin, role='readback'), rows)
+                manifest = json.loads(received.read_bytes())
+                self.assertEqual(manifest['final_lap_slots'], [rows[0]['slot_sha256']])
+                self.assertEqual(manifest['early_half_lap_slots'], [rows[0]['slot_sha256']])
+                self.assertEqual(verify.call_count, 3 if allowed else 2)
+                if allowed:
+                    self.assertEqual(manifest['first_home_trials'], {rows[0]['slot_sha256']: '7' * 64})
+                    self.assertIn('load_first_home_source', verify.call_args.kwargs)
+                else:
+                    self.assertNotIn('first_home_trials', manifest)
+                self.assertEqual(summary['baseline_final_lap'], {'read': 1, 'held': 1})
+                self.assertEqual(summary['baseline_early_half_lap'], {'read': 1, 'held': 1})
+                self.assertEqual(summary['first_home_trials'], {'read': int(allowed), 'held': 2 - int(allowed)})

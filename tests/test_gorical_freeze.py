@@ -107,6 +107,73 @@ class GoricalFreezeTests(unittest.TestCase):
         self.assertNotIn('baseline_final_lap_saved', report['coverage'])
         self.assertFalse(any(key.startswith('baseline_early_half_lap_') for key in report['coverage']))
 
+    def test_first_home_trial_uses_the_programmed_crossing_and_survives_independent_readback(self):
+        def source(race, at):
+            base = self.source(race, at)
+            base.card['context'].update(lap_m=400, straight_m=55)
+            return freeze.OfficialInputs(
+                base.card, base.history,
+                {'original_meta': self.store.index['originals'][RACE], 'target': {'source_sha256': '5' * 64}},
+                matched_source_proof(),
+            )
+
+        with patch.object(freeze, '_official_programmed_distance', return_value=(2025, 5)) as distance:
+            report = self.freeze_day(source=source, config=SimulationConfig(), collect_first_home_trial=True)
+        distance.assert_called_once()
+        self.assertEqual(report['coverage'].get('first_home_trial_saved'), 1)
+        path, = self.folder.iterdir()
+        raw = path.read_bytes()
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        candidate = payload['first_home_trial']
+        self.assertEqual(candidate['checkpoint'], 'FIRST_HOME_CROSSING')
+        self.assertEqual(candidate['distance_to_crossing_m'], 425.0)
+        self.assertEqual(candidate['source_record_sha256'], payload['source_record_sha256'])
+        self.assertEqual(candidate['distance_source_sha256'], '5' * 64)
+        self.assertEqual(candidate['baseline_forecast_sha256'], payload['forecast_sha256'])
+        self.assertNotIn('programmed_distance', payload['forecast']['config'])
+        self.assertNotEqual(candidate['leader'], payload['forecast']['phases']['INITIAL']['leader'])
+        def validate(cipher, **options):
+            return freeze.validate_shadow_cipher(cipher, private_pem=self.private,
+                expected_cipher_sha256=sha256(cipher).hexdigest(), independent_at=START + timedelta(minutes=1),
+                **options)
+
+        from race_ai.gorical.first_home_trial import _source_binding
+
+        training = payload['forecast']['training_sha256']
+        expected = _source_binding(source(RACE, START.isoformat()), (2025, 5), training)
+        load = Mock(return_value=expected)
+        pending = validate(raw)
+        self.assertTrue(pending['first_home_trial_pending'])
+        self.assertNotIn('first_home_trial_sha256', pending)
+        read = validate(raw, load_first_home_source=load)
+        self.assertEqual(read['first_home_trial_sha256'], candidate['trial_sha256'])
+        load.assert_called_once_with(COMMIT, RACE, START.isoformat(), training)
+        self.assertNotIn('first_home_trial', read)
+
+        for changes in (
+                {'source_record_sha256': 'f' * 64},
+                {'distance_source_sha256': 'e' * 64, 'official_origin_sha256': '6' * 64,
+                 'input_sha256': 'c' * 64, 'programmed_distance': dict(distance_m=2050, laps=5),
+                 'distance_to_crossing_m': 450.0},
+                {'geometry': dict(lap_m=400, straight_m=54)}):
+            with self.subTest(changes=changes):
+                bad = candidate | changes
+                bad['trial_sha256'] = freeze.digest({key: value for key, value in bad.items() if key != 'trial_sha256'})
+                changed = freeze.codec.seal_evidence(payload | {'first_home_trial': bad}, self.public, DAY,
+                                                     payload['seal_started_at'])
+                read = validate(changed, load_first_home_source=load)
+                self.assertTrue(read['first_home_trial_held'])
+                self.assertTrue(read['baseline_final_lap_read'])
+                self.assertNotIn('first_home_trial_sha256', read)
+
+    def test_first_home_trial_does_not_use_the_primary_sealing_reserve(self):
+        with patch.object(freeze, '_official_programmed_distance') as distance:
+            report = self.freeze_day(config=SimulationConfig(), collect_first_home_trial=True,
+                now=lambda: CUTOFF - freeze.T15 - timedelta(seconds=45))
+        distance.assert_not_called()
+        self.assertEqual(report['coverage'].get('first_home_trial_outside_compute_reserve'), 1)
+        self.assertEqual(report['new_ciphertexts'], 1)
+
     def test_supplement_only_loads_authorized_slots_with_enough_readback_time(self):
         other = RACE[:-2] + '02'
         self.store.index['originals'][other] = dict(self.store.index['originals'][RACE], race_id=other)
