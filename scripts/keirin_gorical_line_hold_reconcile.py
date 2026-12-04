@@ -20,6 +20,7 @@ from scripts.keirin_dt_r1_line_hold_settle import RESULT_REF
 from scripts.keirin_gorical_line_hold_prospective_outcomes import _owner_key, _score
 from scripts.keirin_gorical_line_hold_result_plan import reconciliation_candidates
 from scripts.keirin_gorical_line_hold_retain import _verify_event as _verify_retention
+from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE
 from scripts.keirin_gorical_score import GENUINE_RUNTIME, _verify_event as _verify_score_event
 
 
@@ -233,7 +234,7 @@ def _runtime(repo, run, source_sha, now):
     _need(repo.resolve() == Path(os.environ['GITHUB_WORKSPACE']).resolve() and archive.COMMIT.fullmatch(head)
           and archive._cmd(repo, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD')[1] == head, 'CHECKOUT')
     name = os.getenv('GITHUB_EVENT_NAME')
-    if name == 'schedule':
+    if name == 'schedule' or os.getenv(NIGHTLY_SOURCE):
         _need(not run and not source_sha, 'SCHEDULE_SCOPE')
         _verify_score_event(now)
         return

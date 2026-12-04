@@ -37,8 +37,8 @@ from race_ai.gorical.shadow_archive import (
     verify_day_records,
 )
 from research.chatgpt_dt_r1.policy import checked_day, digest
+from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE, SCORE_RUNTIME, has_admitted_source
 
-WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
 EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
 MATCHED_REVIEW_CRON = '19 15 * * *'
@@ -60,16 +60,12 @@ _RETRY_PACE_RESULT_HOLDS = {
 _RETRY_MATCHED_RESULT_HOLDS = {
     'origin_after_comparison_clock', 'origin_or_cipher_held', 'official_result_archive_or_admission_held',
 }
-GENUINE_RUNTIME = {
-    'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'haji84/RACE-AI', 'GITHUB_REPOSITORY_ID': '1416489937',
-    'GITHUB_REF': 'refs/heads/main', 'GITHUB_REF_PROTECTED': 'true', 'GITHUB_JOB': 'official-score',
-    'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{WORKFLOW}@refs/heads/main',
-}
+GENUINE_RUNTIME = SCORE_RUNTIME | {'GITHUB_JOB': 'official-score'}
 
 
 def _verify_event(at):
     event = os.getenv('GITHUB_EVENT_NAME')
-    if event in ('workflow_dispatch', 'workflow_run'):
+    if has_admitted_source(os.environ, now=at) or event in ('workflow_dispatch', 'workflow_run'):
         return
     if event != 'schedule' and (event != 'repository_dispatch' or os.getenv('GITHUB_ACTOR') != ACTIONS_BOT
                                 or os.getenv('GITHUB_ACTOR_ID') != str(ACTIONS_BOT_ID)):
@@ -548,7 +544,7 @@ def main():
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
         result_notice = _verify_event(at)
-        scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
+        scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
         review_ordered_result = job == 'ordered-result-review'
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):

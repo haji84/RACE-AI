@@ -7,11 +7,12 @@ from pathlib import Path
 import re
 
 from race_ai.keirin_github_origin_evidence import COMMIT, SHA, OriginPolicy, _bundle, _time
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, clock, digest
 
 
 WORKFLOW = '.github/workflows/keirin-gorical-shadow.yml'
 SOURCE_READY_NOTICE = 'keirin-official-sp-source-ready'
+OFFICIAL_SOURCE_WORKFLOW = '.github/workflows/keirin-nationwide-ab-auto.yml'
 DISPATCH_ACTOR = 'github-actions[bot]'
 DISPATCH_ACTOR_ID = 41898282
 POLICY = OriginPolicy(
@@ -55,6 +56,57 @@ def require_source_ready_dispatch(env, *, allow_supplement=False):
     else:
         _need(action == SOURCE_READY_NOTICE, 'GORICAL_UNTRUSTED_DISPATCH')
     return notice
+
+
+def _source_repository(value):
+    return (type(value) is dict and value.get('id') == POLICY.repository_id
+            and value.get('full_name') == POLICY.repository_full_name)
+
+
+def checked_official_source_notice(env, *, now):
+    notice = require_source_ready_dispatch(env)
+    payload = notice.get('client_payload')
+    _need(_source_repository(notice.get('repository')) and type(payload) is dict
+          and payload.keys() == {'run_id', 'run_attempt', 'head_sha', 'day'}, 'GORICAL_OFFICIAL_SOURCE_EVENT')
+    run_id, attempt, head, day = (payload[key] for key in ('run_id', 'run_attempt', 'head_sha', 'day'))
+    _need(type(run_id) is int and 0 < run_id < 10**18 and type(attempt) is int and 0 < attempt < 10**9
+          and type(head) is str and COMMIT.fullmatch(head)
+          and day == now.astimezone(RACE_TIMEZONE).date().isoformat(), 'GORICAL_OFFICIAL_SOURCE_IDENTITY')
+    return payload
+
+
+def verify_official_source_ready(client, env, *, now):
+    payload = checked_official_source_notice(env, now=now)
+    run_id, attempt, head = (payload[key] for key in ('run_id', 'run_attempt', 'head_sha'))
+    source = client.json(f'/actions/runs/{run_id}/attempts/{attempt}')
+    _need(source.get('id') == run_id and source.get('run_attempt') == attempt and source.get('head_sha') == head
+          and source.get('path') == OFFICIAL_SOURCE_WORKFLOW and source.get('head_branch') == 'main'
+          and source.get('status') in ('in_progress', 'completed')
+          and source.get('event') in ('schedule', 'workflow_dispatch')
+          and all(_source_repository(source.get(field)) for field in ('repository', 'head_repository')),
+          'GORICAL_OFFICIAL_SOURCE_RUN')
+    inventory = client.json(f'/actions/runs/{run_id}/jobs?per_page=100&filter=all')
+    rows = inventory.get('jobs')
+    _need(type(rows) is list and type(inventory.get('total_count')) is int
+          and inventory['total_count'] == len(rows) <= 100 and all(type(row) is dict for row in rows),
+          'GORICAL_OFFICIAL_SOURCE_JOB_LIST')
+    jobs = []
+    for name in ('official-sp-capture', 'official-sp-independent-readback'):
+        matches = [row for row in rows if row.get('name') == name
+                   and type(row.get('run_attempt')) is int and row['run_attempt'] == attempt]
+        _need(len(matches) == 1, 'GORICAL_OFFICIAL_SOURCE_JOB')
+        job, = matches
+        _need(type(job.get('id')) is int and job['id'] > 0 and job.get('run_id') == run_id
+              and job.get('head_sha') == head and job.get('status') == 'completed'
+              and job.get('conclusion') == 'success', 'GORICAL_OFFICIAL_SOURCE_JOB')
+        jobs.append(job)
+    capture, readback = jobs
+    seen = clock(readback['completed_at'])
+    _need(capture['id'] != readback['id']
+          and clock(capture['started_at']) <= clock(capture['completed_at']) <= clock(readback['started_at'])
+          <= seen <= now and seen.astimezone(RACE_TIMEZONE).date().isoformat() == payload['day'],
+          'GORICAL_OFFICIAL_SOURCE_CLOCK')
+    return dict(run_id=run_id, run_attempt=attempt, head_sha=head, day=payload['day'], readback_job_id=readback['id'])
 
 
 def checked_row(row):

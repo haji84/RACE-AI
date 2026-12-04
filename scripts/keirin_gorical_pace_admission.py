@@ -9,7 +9,7 @@ import sys
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.gorical.origin import require_source_ready_dispatch
+from race_ai.gorical.origin import verify_official_source_ready
 from race_ai.gorical.pace_archive import EVENTS, WORKFLOW, is_repository, read_pace_evidence
 from race_ai.gorical.replay import JST
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, PACE_WORKFLOW_RUNS
@@ -18,7 +18,6 @@ from research.chatgpt_dt_r1.policy import clock
 
 
 RUNS = PACE_WORKFLOW_RUNS
-SOURCE_WORKFLOW = '.github/workflows/keirin-nationwide-ab-auto.yml'
 RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'haji84/RACE-AI',
     'GITHUB_REPOSITORY_ID': '1416489937', 'GITHUB_REF': 'refs/heads/main',
@@ -33,44 +32,6 @@ MAX_PRIOR_PROOFS = 8
 def _need(condition, reason):
     if not condition:
         raise ValueError(reason)
-
-
-def _verify_source(client, env, now):
-    notice = require_source_ready_dispatch(env)
-    payload = notice.get('client_payload')
-    _need(is_repository(notice.get('repository')) and type(payload) is dict
-          and payload.keys() == {'run_id', 'run_attempt', 'head_sha', 'day'}, 'GORICAL_PACE_SOURCE_EVENT')
-    run_id, attempt, head, day = (payload[key] for key in ('run_id', 'run_attempt', 'head_sha', 'day'))
-    _need(type(run_id) is int and 0 < run_id < 10**18 and type(attempt) is int and 0 < attempt < 10**9
-          and type(head) is str and archive.COMMIT.fullmatch(head)
-          and day == now.date().isoformat(), 'GORICAL_PACE_SOURCE_IDENTITY')
-    source = client.json(f'/actions/runs/{run_id}/attempts/{attempt}')
-    _need(source.get('id') == run_id and source.get('run_attempt') == attempt and source.get('head_sha') == head
-          and source.get('path') == SOURCE_WORKFLOW and source.get('head_branch') == 'main'
-          and source.get('status') in ('in_progress', 'completed')
-          and source.get('event') in ('schedule', 'workflow_dispatch')
-          and all(is_repository(source.get(field)) for field in ('repository', 'head_repository')),
-          'GORICAL_PACE_SOURCE_RUN')
-    inventory = client.json(f'/actions/runs/{run_id}/jobs?per_page=100&filter=all')
-    rows = inventory.get('jobs')
-    _need(type(rows) is list and type(inventory.get('total_count')) is int
-          and inventory['total_count'] == len(rows) <= 100 and all(type(row) is dict for row in rows),
-          'GORICAL_PACE_SOURCE_JOB_LIST')
-    jobs = []
-    for name in ('official-sp-capture', 'official-sp-independent-readback'):
-        matches = [row for row in rows if row.get('name') == name
-                   and type(row.get('run_attempt')) is int and row['run_attempt'] == attempt]
-        _need(len(matches) == 1, 'GORICAL_PACE_SOURCE_JOB')
-        job, = matches
-        _need(type(job.get('id')) is int and job['id'] > 0 and job.get('run_id') == run_id
-              and job.get('head_sha') == head and job.get('status') == 'completed'
-              and job.get('conclusion') == 'success', 'GORICAL_PACE_SOURCE_JOB')
-        jobs.append(job)
-    capture, readback = jobs
-    seen = clock(readback['completed_at'])
-    _need(capture['id'] != readback['id']
-          and clock(capture['started_at']) <= clock(capture['completed_at']) <= clock(readback['started_at'])
-          <= seen <= now and seen.astimezone(JST).date() == now.date(), 'GORICAL_PACE_SOURCE_CLOCK')
 
 
 def _official_scope(repo, pin, fit_day, today):
@@ -112,7 +73,7 @@ def automatic_pace_decision(repo, client, env, *, now):
     if event == 'repository_dispatch':
         if not 1 <= now.hour < 8:
             return 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT'
-        _verify_source(client, env, now)
+        verify_official_source_ready(client, env, now=now)
     head, run_id = env['GITHUB_SHA'], env['GITHUB_RUN_ID']
     _need(archive.COMMIT.fullmatch(head) and re.fullmatch(r'[1-9][0-9]{0,17}', run_id),
           'GORICAL_PACE_AUTOMATIC_IDENTITY')

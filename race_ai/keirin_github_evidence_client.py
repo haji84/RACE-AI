@@ -23,7 +23,7 @@ WEATHER_WORKFLOW_RUNS = re.compile(
 WEATHER_SCORE_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-weather-auto-scores-[0-9a-f]{64}')
 WEATHER_SCORE_RUNS = re.compile(
     r'/actions/workflows/keirin-gorical-score\.yml/runs\?per_page=100&branch=main&status=completed'
-    r'&created=20[0-9]{2}-[0-9]{2}-[0-9]{2}&page=[12]',
+    r'&created=20[0-9]{2}-[0-9]{2}-[0-9]{2}&event=(?:workflow_run|repository_dispatch)&page=[12]',
 )
 CHECKPOINT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-checkpoint-metrics-[0-9a-f]{64}')
 LAP_SEGMENT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-lap-segment-result-[0-9a-f]{64}')
