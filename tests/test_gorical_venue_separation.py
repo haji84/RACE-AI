@@ -78,13 +78,25 @@ class PreviousVenueTests(TestCase):
         counts = previous_venue_counts(self.card, rows)
         self.assertEqual(counts['geocoded_different_venue_within_7_days'], 3)
         self.assertEqual({key: n for key, n in counts.items() if key.startswith('missing_previous_venue_point_')}, {
-            'missing_previous_venue_point_57_within_7_days': 1,
-            'missing_previous_venue_point_57_within_14_days': 1,
-            'missing_previous_venue_point_45_within_14_days': 1,
+            'missing_previous_venue_point_57_days_1_to_7': 1,
+            'missing_previous_venue_point_45_days_8_to_14': 1,
         })
 
         counts = previous_venue_counts(dict(self.card, context={'venue': '53'}), rows)
         self.assertFalse(any(key.startswith('missing_previous_venue_point_') for key in counts))
+
+    def test_previous_venue_cells_require_multiple_races_and_partition_small_counts(self):
+        recent = 'missing_previous_venue_point_53_days_1_to_7'
+        earlier = 'missing_previous_venue_point_53_days_8_to_14'
+        one_race = 'missing_previous_venue_point_57_days_1_to_7'
+        counts = venue_separation._public_counts({recent: 3, earlier: 1, one_race: 4}, {
+            recent: 2, earlier: 1, one_race: 1,
+        })
+        self.assertEqual(counts, {
+            recent: 3,
+            'missing_previous_venue_point_other_days_1_to_7': 4,
+            'missing_previous_venue_point_other_days_8_to_14': 1,
+        })
 
     def test_conflicting_latest_prior_venue_does_not_revive_an_older_one(self):
         rows = [prior('2026-12-01', '28', 1), prior('2026-12-02', '28', 1), prior('2026-12-02', '86', 1)]
@@ -119,7 +131,8 @@ class PreviousVenueTests(TestCase):
         report = json.loads(stdout.getvalue())
         self.assertEqual(report['verified_races'], 1)
         self.assertEqual(report['counts']['geocoded_different_venue_within_7_days'], 1)
-        self.assertEqual(report['counts']['missing_previous_venue_point_53_within_7_days'], 1)
+        self.assertEqual(report['counts']['missing_previous_venue_point_other_days_1_to_7'], 1)
+        self.assertNotIn('missing_previous_venue_point_53_days_1_to_7', report['counts'])
         self.assertNotIn('official:000002', stdout.getvalue())
         self.assertEqual(report['input_set_sha256'], venue_separation.digest([proof]))
         self.assertNotIn('official:000001', stdout.getvalue())

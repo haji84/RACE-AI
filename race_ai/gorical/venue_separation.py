@@ -34,6 +34,7 @@ VENUE_POINTS = {
     '86': (33.32235, 131.497791),
 }
 SCHEMA = 'GORICAL_OFFICIAL_VENUE_SEPARATION_COVERAGE_V1'
+MISSING_PREVIOUS_POINT = 'missing_previous_venue_point_'
 
 
 def _separation_band(start, end):
@@ -95,6 +96,9 @@ def previous_venue_counts(card, history):
         target_has_point = venue in VENUE_POINTS
         prior_has_point = prior_venue in VENUE_POINTS
         band = _separation_band(prior_venue, venue) if not same_venue and target_has_point and prior_has_point else None
+        if not same_venue and target_has_point and not prior_has_point:
+            period = '1_to_7' if age <= LOOKBACK_DAYS else '8_to_14'
+            counted[f'{MISSING_PREVIOUS_POINT}{prior_venue}_days_{period}'] += 1
         for days in HORIZONS:
             if age > days:
                 continue
@@ -105,9 +109,18 @@ def previous_venue_counts(card, history):
                 if band is not None:
                     counted[f'geocoded_different_venue_within_{days}_days'] += 1
                     counted[f'separation_{band}_within_{days}_days'] += 1
-                elif target_has_point:
-                    counted[f'missing_previous_venue_point_{prior_venue}_within_{days}_days'] += 1
     return counted
+
+
+def _public_counts(coverage, target_races):
+    """Group small previous-venue cells in each disjoint history period."""
+    counts = Counter()
+    for key, starts in coverage.items():
+        if key.startswith(MISSING_PREVIOUS_POINT) and (starts < 3 or target_races[key] < 2):
+            _, _, period = key.partition('_days_')
+            key = f'{MISSING_PREVIOUS_POINT}other_days_{period}'
+        counts[key] += starts
+    return dict(sorted(counts.items()))
 
 
 def run_venue_separation_audit(repo, day, index_commit, private_pem, *, count):
@@ -126,7 +139,7 @@ def run_venue_separation_audit(repo, day, index_commit, private_pem, *, count):
     client, cache = GitHubEvidenceClient(), {}
     selected = sorted(store.index['originals'])[:count]
     records.prefetch_original_sources(store, selected)
-    coverage, bindings = Counter(), []
+    coverage, target_races, bindings = Counter(), Counter(), []
     for race in selected:
         try:
             cutoff = clock(store.index['originals'][race]['cutoff_at'])
@@ -143,9 +156,10 @@ def run_venue_separation_audit(repo, day, index_commit, private_pem, *, count):
             continue
         bindings.append(inputs.comparison_proof)
         coverage.update(counts)
+        target_races.update(key for key in counts if key.startswith(MISSING_PREVIOUS_POINT))
 
     report = dict(schema=SCHEMA, day_jst=day, official_index_commit=store.head, original_candidates=len(selected),
                   verified_races=len(bindings), covered_venue_codes=sorted(VENUE_POINTS),
                   venue_points_sha256=digest(VENUE_POINTS), input_set_sha256=digest(bindings),
-                  counts=dict(sorted(coverage.items())))
+                  counts=_public_counts(coverage, target_races))
     return dict(report, evidence_sha256=digest(report))
