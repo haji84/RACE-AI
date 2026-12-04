@@ -24,22 +24,25 @@ class ReconcileWeatherScoresTests(TestCase):
         dispatch = [run(20, title='keirin-official-sp-source-ready', event='repository_dispatch')]
         client = Mock()
         empty = dict(total_count=0, workflow_runs=[])
-        client.json.side_effect = [dict(total_count=len(rows), workflow_runs=rows),
-                                   dict(total_count=len(dispatch), workflow_runs=dispatch), empty, empty] * 2
+        client.json.side_effect = [dict(total_count=len(rows), workflow_runs=rows), empty,
+                                   dict(total_count=len(dispatch), workflow_runs=dispatch), empty, *[empty] * 4] * 2
         quick = retain._eligible_runs(client, NOW, nightly=False)
         nightly = retain._eligible_runs(client, NOW, nightly=True)
         self.assertEqual(len(quick), 8)
         self.assertEqual(len(nightly), 11)
         self.assertTrue(any(row[1] == '1' for row in nightly))
-        self.assertEqual([call.args[0].rsplit('=', 1)[-1] for call in client.json.call_args_list], ['1'] * 8)
+        self.assertEqual([call.args[0].rsplit('=', 1)[-1] for call in client.json.call_args_list], ['1'] * 16)
 
     def test_nightly_read_paginates_and_rejects_incomplete_inventory(self):
         client = Mock()
-        first = dict(total_count=101, workflow_runs=[run(n) for n in range(1, 101)])
-        second = dict(total_count=101, workflow_runs=[run(101)])
-        client.json.side_effect = [first, second, dict(total_count=0, workflow_runs=[]),
-                                   first, dict(second, workflow_runs=[])]
-        self.assertEqual(len(retain._daily_runs(client, NOW.date(), all_pages=True)), 101)
+        first = dict(total_count=201, workflow_runs=[run(n) for n in range(1, 101)])
+        second = dict(total_count=201, workflow_runs=[run(n) for n in range(101, 201)])
+        third = dict(total_count=201, workflow_runs=[run(201)])
+        empty = dict(total_count=0, workflow_runs=[])
+        client.json.side_effect = [first, second, third, empty, empty, empty,
+                                   first, second, dict(third, workflow_runs=[])]
+        self.assertEqual(len(retain._daily_runs(client, NOW.date(), all_pages=True)), 201)
+        self.assertTrue(client.json.call_args_list[2].args[0].endswith('&page=3'))
         with self.assertRaisesRegex(ValueError, 'RUN_INVENTORY'):
             retain._daily_runs(client, NOW.date(), all_pages=True)
 
@@ -51,7 +54,7 @@ class ReconcileWeatherScoresTests(TestCase):
                           actor={'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'})
 
         def github(path):
-            if 'created=2026-12-02' in path:
+            if 'created=2026-12-02' in path or 'status=failure' in path:
                 return dict(total_count=0, workflow_runs=[])
             if '&event=workflow_run' in path:
                 rows = workflow_runs
@@ -66,6 +69,36 @@ class ReconcileWeatherScoresTests(TestCase):
         client.json.side_effect = github
         recovered = retain._eligible_runs(client, NOW, nightly=True)
         self.assertEqual({int(row[1]) for row in recovered}, set(range(1, 147)))
+
+    def test_nightly_ignores_skipped_workflow_runs_before_pagination(self):
+        succeeded, failed = run(1), dict(run(2), conclusion='failure')
+        skipped = [dict(run(number), conclusion='skipped') for number in range(3, 233)]
+
+        def github(path):
+            if 'created=2026-12-02' in path or '&event=repository_dispatch' in path:
+                rows = []
+            elif 'status=success' in path:
+                rows = [succeeded]
+            elif 'status=failure' in path:
+                rows = [failed]
+            else:
+                rows = [succeeded, failed, *skipped]
+            return dict(total_count=len(rows), workflow_runs=rows[:100])
+
+        client = Mock()
+        client.json.side_effect = github
+        candidates = retain._eligible_runs(client, NOW, nightly=True)
+        self.assertEqual({entry[1] for entry in candidates}, {'1', '2'})
+        self.assertFalse(any('status=completed' in call.args[0] for call in client.json.call_args_list))
+
+    def test_nightly_holds_before_per_run_requests_above_its_existing_work_bound(self):
+        rows = [run(number) for number in range(1, 802)]
+        client = Mock()
+        with patch.object(retain, '_daily_runs', side_effect=[rows, [], rows, []]):
+            with self.assertRaisesRegex(ValueError, 'RUN_WORK_LIMIT'):
+                retain._eligible_runs(client, NOW, nightly=True)
+            self.assertEqual(len(retain._eligible_runs(client, NOW, nightly=False)), 8)
+        client.json.assert_not_called()
 
     def test_recovery_reuses_an_existing_scope_and_appends_only_the_verified_artifact(self):
         repo = Path('.')
