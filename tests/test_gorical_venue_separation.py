@@ -49,6 +49,20 @@ class PreviousVenueTests(TestCase):
         self.assertEqual(counts['separation_under_150_km_within_7_days'], 2)
         self.assertEqual(counts['separation_400_km_or_more_within_14_days'], 1)
 
+    def test_new_official_target_venue_points_are_used_on_both_sides_of_separation(self):
+        card = dict(self.card, race_id='202612042211', context={'venue': '22'})
+        rows = [prior('2026-12-02', '26', 1), prior('2026-12-02', '34', 2),
+                prior('2026-12-02', '57', 3)]
+        counts = previous_venue_counts(card, rows)
+        self.assertEqual(counts['different_venue_within_7_days'], 3)
+        self.assertEqual(counts['geocoded_different_venue_within_7_days'], 2)
+        self.assertEqual(counts['separation_under_150_km_within_7_days'], 2)
+
+        card = dict(self.card, race_id='202612047511', context={'venue': '75'})
+        counts = previous_venue_counts(card, [prior('2026-12-02', '74', 1)])
+        self.assertEqual(counts['geocoded_different_venue_within_7_days'], 1)
+        self.assertEqual(counts['separation_under_150_km_within_7_days'], 1)
+
     def test_conflicting_latest_prior_venue_does_not_revive_an_older_one(self):
         rows = [prior('2026-12-01', '28', 1), prior('2026-12-02', '28', 1), prior('2026-12-02', '86', 1)]
         for order in (rows, list(reversed(rows))):
