@@ -7,10 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from race_ai.gorical.origin import POLICY, evidence_report, retain_server_evidence, restore_server_evidence, verify_shadow_origin
+from race_ai.gorical.origin import (POLICY, READBACK_RETRY_SOURCES, evidence_report, retain_server_evidence,
+                                    restore_server_evidence, verify_shadow_origin)
 from scripts import keirin_gorical_shadow as cli
 from tests.test_keirin_github_origin_evidence import (
-    CIPHER, HEAD, RUN_ID, archive_bytes, evidence_fixture, report_bytes,
+    API, CIPHER, HEAD, RUN_ID, archive_bytes, evidence_fixture, report_bytes,
 )
 
 WRITER = 'd' * 40
@@ -42,16 +43,69 @@ def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pac
     return producer, reader
 
 
+def retry_packets(*, row=ROW, archive_revision=WRITER):
+    producer, reader = packets(row=row, archive_revision=archive_revision)
+    producer['run']['conclusion'] = 'failure'
+    producer['failed_readback'] = dict(reader['job'], conclusion='failure')
+    run_url = f'{API}/actions/runs/{RUN_ID + 1}'
+    reader['run'].update(id=RUN_ID + 1, url=run_url, head_sha='e' * 40, event='workflow_dispatch',
+                         created_at='2026-11-18T01:05:00Z')
+    reader['job'].update(run_id=RUN_ID + 1, run_url=run_url, head_sha='e' * 40,
+                         started_at='2026-11-18T01:07:00Z', completed_at='2026-11-18T01:09:00Z')
+    reader['artifact'].update(name=POLICY.readback_artifact_name.format(run_id=RUN_ID + 1),
+                              created_at='2026-11-18T01:08:00Z')
+    reader['artifact']['workflow_run'].update(id=RUN_ID + 1, head_sha='e' * 40)
+    with_source = dict(evidence_report('readback', [row], archive_revision),
+                       retry_source=dict(run_id=str(RUN_ID), attempt=1, code_sha=HEAD))
+    reader['archive_bytes'] = archive_bytes(POLICY.readback_report_member, report_bytes(with_source))
+    reader['artifact']['digest'] = 'sha256:' + sha256(reader['archive_bytes']).hexdigest()
+    return producer, reader
+
+
+def register_retry_fixture(first, archive_revision=WRITER):
+    return patch.dict(READBACK_RETRY_SOURCES, {(RUN_ID, 1): (
+        HEAD, archive_revision, sha256(first['archive_bytes']).hexdigest(), first['failed_readback']['id'])})
+
+
 class GoricalOriginTests(unittest.TestCase):
-    def verify(self, first, second, expected=ROW):
+    def verify(self, first, second, expected=ROW, **options):
         return verify_shadow_origin(expected, raw_cipher=CIPHER, expected_run_id=str(RUN_ID),
-                                    expected_code_sha=HEAD, archive_revision=WRITER, producer=first, readback=second)
+                                    expected_code_sha=HEAD, archive_revision=WRITER, producer=first, readback=second,
+                                    **options)
 
     def test_independent_jobs_attest_exact_bytes_and_margin(self):
         proof = self.verify(*packets())
         self.assertEqual(proof['latest_server_evidence_at'], '2026-11-18T01:04:00+00:00')
         self.assertEqual(proof['artifact_ids'], [2001, 2002])
         self.assertNotIn('archive_bytes', proof)
+
+    def test_retry_binds_the_preserved_forecast_to_a_new_independent_clock(self):
+        first, second = retry_packets()
+        with self.assertRaises(ValueError):
+            self.verify(first, second)
+        with self.assertRaisesRegex(ValueError, 'GORICAL_READBACK_RETRY_SOURCE_NOT_REGISTERED'):
+            self.verify(first, second, allow_readback_retry=True)
+        with register_retry_fixture(first):
+            proof = self.verify(first, second, allow_readback_retry=True)
+            self.assertEqual(proof['run_id'], str(RUN_ID))
+            self.assertEqual(proof['code_sha'], HEAD)
+            self.assertEqual(proof['readback_retry'], dict(run_id=str(RUN_ID + 1), attempt=1, code_sha='e' * 40))
+            self.assertEqual(proof['latest_server_evidence_at'], '2026-11-18T01:09:00+00:00')
+            restored = restore_server_evidence(retain_server_evidence({'producer': first, 'readback': second}))
+            self.assertEqual(self.verify(restored['producer'], restored['readback'], allow_readback_retry=True), proof)
+            restored['producer']['failed_readback']['completed_at'] = '2026-11-18T01:06:00Z'
+            with self.assertRaisesRegex(ValueError, 'GORICAL_READBACK_RETRY_SOURCE_NOT_REGISTERED'):
+                self.verify(restored['producer'], restored['readback'], allow_readback_retry=True)
+
+    def test_retry_rejects_a_nonindependent_reader_or_a_readback_after_t15(self):
+        first, second = retry_packets()
+        second['job']['runner_id'] = first['job']['runner_id']
+        with self.assertRaisesRegex(ValueError, 'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED'):
+            self.verify(first, second, allow_readback_retry=True)
+        late = dict(ROW, cutoff_at='2026-11-18T01:23:59+00:00')
+        first, second = retry_packets(row=late)
+        with register_retry_fixture(first), self.assertRaisesRegex(ValueError, 'GORICAL_SERVER_PRE_CUTOFF'):
+            self.verify(first, second, expected=late, allow_readback_retry=True)
 
     def test_only_a_slot_bound_independent_pace_digest_enters_the_receipt(self):
         trials = {ROW['slot_sha256']: '8' * 64}

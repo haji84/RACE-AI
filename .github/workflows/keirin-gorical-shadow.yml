@@ -18,9 +18,13 @@ on:
         type: string
         required: false
       recover_origin_attempt:
-        description: Original attempt whose freeze and readback completed
+        description: Original attempt to recover
         type: string
         required: false
+      retry_origin_readback:
+        description: Independently read a prior failed attempt's preserved ciphertext before T−15
+        type: boolean
+        default: false
   repository_dispatch:
     types: [keirin-official-sp-source-ready, keirin-gorical-p1-supplement-ready]
   workflow_run:
@@ -44,7 +48,7 @@ jobs:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
-        inputs.recover_origin_attempt == '') || github.event_name == 'schedule' ||
+        inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback) || github.event_name == 'schedule' ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
@@ -283,7 +287,11 @@ jobs:
 
   independent-readback:
     needs: freeze
-    if: needs.freeze.outputs.has_archived == 'true'
+    if: >-
+      !cancelled() && (needs.freeze.outputs.has_archived == 'true' ||
+       (github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+        github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && inputs.retry_origin_readback &&
+        inputs.recover_origin_run != '' && inputs.recover_origin_attempt != ''))
     permissions:
       contents: read
       actions: read
@@ -294,6 +302,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: ${{ inputs.retry_origin_readback && '0' || '1' }}
           persist-credentials: false
           filter: blob:none
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -301,6 +310,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.freeze.outputs.has_archived == 'true'
         with:
           name: gorical-shadow-frozen-${{ github.run_id }}
           path: ${{ runner.temp }}/gorical-producer-manifest
@@ -309,16 +319,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
+          RETRY_READBACK: ${{ inputs.retry_origin_readback && 'true' || 'false' }}
+          SOURCE_ORIGIN_RUN: ${{ inputs.recover_origin_run }}
+          SOURCE_ORIGIN_ATTEMPT: ${{ inputs.recover_origin_attempt }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
           set -euo pipefail
           umask 077
           folder="$RUNNER_TEMP/gorical-p1"
           mkdir -m 700 "$folder"
-          python -m scripts.keirin_gorical_shadow readback --repo "$GITHUB_WORKSPACE" \
-            --output "$folder" --archive-revision "$ARCHIVE_REVISION" \
-            --producer-report "$RUNNER_TEMP/gorical-producer-manifest/gorical-freeze.json" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          args=(readback --archive-revision "$ARCHIVE_REVISION"
+                --producer-report "$RUNNER_TEMP/gorical-producer-manifest/gorical-freeze.json")
+          if [[ "$RETRY_READBACK" == true ]]; then
+            args=(readback-retry --source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT")
+          fi
+          python -m scripts.keirin_gorical_shadow "${args[@]}" --repo "$GITHUB_WORKSPACE" \
+            --output "$folder" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.read.outputs.has_readback == 'true'
         with:
@@ -329,7 +345,9 @@ jobs:
 
   attest:
     needs: [freeze, independent-readback]
-    if: needs.independent-readback.outputs.has_readback == 'true'
+    if: >-
+      !cancelled() && needs.independent-readback.result == 'success' &&
+      needs.independent-readback.outputs.has_readback == 'true'
     permissions:
       contents: write
       actions: read
@@ -340,6 +358,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: ${{ inputs.retry_origin_readback && '0' || '1' }}
           persist-credentials: true
           filter: blob:none
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -350,12 +369,18 @@ jobs:
         id: attest
         env:
           ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
+          RETRY_READBACK: ${{ inputs.retry_origin_readback && 'true' || 'false' }}
+          SOURCE_ORIGIN_RUN: ${{ inputs.recover_origin_run }}
+          SOURCE_ORIGIN_ATTEMPT: ${{ inputs.recover_origin_attempt }}
           GORICAL_COMPLETED_SOURCE_SUPPLEMENT: ${{ needs.freeze.outputs.completed_source_comparison || needs.freeze.outputs.retained_source_supplement }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python -m scripts.keirin_gorical_shadow attest --repo "$GITHUB_WORKSPACE" \
-            --archive-revision "$ARCHIVE_REVISION" | tee -a "$GITHUB_STEP_SUMMARY"
+          args=(attest --archive-revision "$ARCHIVE_REVISION")
+          if [[ "$RETRY_READBACK" == true ]]; then
+            args=(attest-retry --source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT")
+          fi
+          python -m scripts.keirin_gorical_shadow "${args[@]}" --repo "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Notify GORICAL after attestation
         if: >-
           github.event_name == 'workflow_run' && github.run_attempt == '1' &&
@@ -411,7 +436,7 @@ jobs:
   recover-origins:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch' &&
+      github.event_name == 'workflow_dispatch' && !inputs.retry_origin_readback &&
       (inputs.recover_origin_run != '' || inputs.recover_origin_attempt != '')
     permissions:
       contents: write

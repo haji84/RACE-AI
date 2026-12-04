@@ -133,6 +133,21 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertIn('keirin_gorical_shadow recover', recovery)
         self.assertIn('--source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT"', recovery)
 
+    def test_readback_retry_needs_an_explicit_protected_first_attempt_and_no_new_freeze(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        readback = workflow.split('  independent-readback:\n', 1)[1].split('  attest:\n', 1)[0]
+        attest = workflow.split('  attest:\n', 1)[1].split('  pages-preview:\n', 1)[0]
+        self.assertIn("inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback", workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", readback)
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && inputs.retry_origin_readback",
+                      readback)
+        self.assertIn('!cancelled()', readback)
+        self.assertIn('permissions:\n      contents: read\n      actions: read', readback)
+        self.assertIn('args=(readback-retry --source-run-id "$SOURCE_ORIGIN_RUN"', readback)
+        self.assertIn("!cancelled() && needs.independent-readback.result == 'success'", attest)
+        self.assertIn('args=(attest-retry --source-run-id "$SOURCE_ORIGIN_RUN"', attest)
+        self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', attest)
+
     def test_early_display_uses_the_existing_read_only_job_and_exact_attested_pin(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
         preview = workflow.split('  pages-preview:\n', 1)[1].split('  recover-origins:\n', 1)[0]

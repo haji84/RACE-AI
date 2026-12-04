@@ -165,21 +165,33 @@ def read_first(repo, pin, rows, *, run_id, code_commit, synthetic_local=False):
             receipt['code_commit'] == code_commit, 'GORICAL_ARCHIVE_READBACK_BINDING')
         yield row, raw
 
+def _origin_evidence_path(proof):
+    owner = proof['readback_retry']['run_id'] if 'readback_retry' in proof else proof['run_id']
+    _run_manifest_path(owner)
+    return f'{PREFIX}/runs/{owner}.github-origin.json'
+
+
 def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_evidence=None,
-                            synthetic_local=False, supplement_plan=None):
+                            synthetic_local=False, supplement_plan=None, allow_readback_retry=False):
     """Preserve server receipts beyond Actions artifact retention."""
     repo = archive._remote(repo, synthetic_local=synthetic_local)
     rows = [checked_row({key: proof[key] for key in ('slot_sha256', 'cipher_sha256', 'cutoff_at', 'archive_commit')})
             for proof in proofs]
     files = {}
     archive.need(synthetic_local or server_evidence is not None, 'GORICAL_ARCHIVE_SERVER_EVIDENCE_REQUIRED')
+    archive.need(not allow_readback_retry or (proofs and server_evidence is not None and supplement_plan is None),
+                 'GORICAL_ARCHIVE_RETRY_EVIDENCE_REQUIRED')
     if server_evidence is not None:
         restored = restore_server_evidence(server_evidence)
-        archive.need(all(packet['run']['id'] == int(run_id) and packet['run']['head_sha'] == code_commit
-                         for packet in restored.values()), 'GORICAL_ARCHIVE_SERVER_PROOF_MISMATCH')
-        archive.need(all(proof['server_evidence_sha256'] == digest(server_evidence) for proof in proofs),
+        original = restored['producer']['run']
+        archive.need(original['id'] == int(run_id) and original['head_sha'] == code_commit
+                     and (allow_readback_retry or restored['readback']['run']['id'] == int(run_id)
+                          and restored['readback']['run']['head_sha'] == code_commit),
+                     'GORICAL_ARCHIVE_SERVER_PROOF_MISMATCH')
+        wire_sha = digest(server_evidence)
+        archive.need(all(proof['server_evidence_sha256'] == wire_sha for proof in proofs),
                      'GORICAL_ARCHIVE_SERVER_PROOF_HASH_MISMATCH')
-        evidence_path = f'{PREFIX}/runs/{run_id}.github-origin.json'
+        evidence_path = _origin_evidence_path(proofs[0]) if allow_readback_retry else f'{PREFIX}/runs/{run_id}.github-origin.json'
         files[evidence_path] = (json.dumps(server_evidence, sort_keys=True, separators=(',', ':')) + '\n').encode()
     if supplement_plan is not None:
         from .supplement import checked_plan, marker_path
@@ -192,13 +204,23 @@ def append_verified_origins(repo, pin, proofs, *, run_id, code_commit, server_ev
                      and all(packet['run']['event'] == 'workflow_run' and packet['run']['run_attempt'] == 1
                              for packet in restored.values()), 'GORICAL_SUPPLEMENT_ATTEST_BINDING')
         files[marker_path(run_id)] = (json.dumps(checked, sort_keys=True, separators=(',', ':')) + '\n').encode()
-    for (row, _), proof in zip(read_first(repo, pin, rows, run_id=run_id, code_commit=code_commit,
+    for (row, raw), proof in zip(read_first(repo, pin, rows, run_id=run_id, code_commit=code_commit,
                                           synthetic_local=synthetic_local),
                                sorted(proofs, key=lambda item: item['slot_sha256']), strict=True):
         payload = {key: value for key, value in proof.items() if key != 'evidence_sha256'}
         archive.need(proof['schema'] == 'GORICAL_PRE_CUTOFF_ORIGIN_V1' and proof['run_id'] == run_id and
-                     proof['code_sha'] == code_commit and proof['archive_revision'] == pin and digest(payload) == proof['evidence_sha256'],
+                     proof['code_sha'] == code_commit and proof['archive_revision'] == pin
+                     and allow_readback_retry == ('readback_retry' in proof)
+                     and digest(payload) == proof['evidence_sha256'],
                      'GORICAL_ARCHIVE_ORIGIN_PROOF_MISMATCH')
+        if allow_readback_retry:
+            from .origin import verify_shadow_origin
+
+            replayed = verify_shadow_origin(row, raw_cipher=raw, expected_run_id=run_id, expected_code_sha=code_commit,
+                archive_revision=pin, producer=restored['producer'], readback=restored['readback'], allow_readback_retry=True)
+            replayed.pop('evidence_sha256')
+            archive.need(_origin_evidence_path(proof) == evidence_path and
+                         dict(replayed, server_evidence_sha256=wire_sha) == payload, 'GORICAL_ARCHIVE_RETRY_PROOF_MISMATCH')
         path = f"{PREFIX}/{_day(row)}/{row['slot_sha256']}.origin.json"
         files[path] = (json.dumps(proof, sort_keys=True, separators=(',', ':')) + '\n').encode()
     for _ in range(3):
@@ -258,7 +280,7 @@ def prefetch_day_record_blobs(repo, pin, day):
                         and proof['slot_sha256'] == slot and _day(proof) == day
                         and digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
                         == proof['evidence_sha256']):
-                    manifests.add(f'{PREFIX}/runs/{run}.github-origin.json')
+                    manifests.add(_origin_evidence_path(proof))
             except (KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
                 continue
         if manifests:
@@ -295,14 +317,15 @@ def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False, slo
             first = _read_at(repo, revision, slot, day)
             archive.need(first is not None and first[1]['object'] == row and first[1]['producer_run_id'] == run and
                          first[1]['code_commit'] == code, 'GORICAL_ARCHIVED_ORIGIN_BINDING')
-            if run not in saved_packets:
-                _run_manifest_path(run)  # Validate the run component before using it as a path.
-                data = archive.read_blob_bytes(repo, pin, f'{PREFIX}/runs/{run}.github-origin.json', max_bytes=131_072)
+            evidence_path = _origin_evidence_path(proof)
+            if evidence_path not in saved_packets:
+                data = archive.read_blob_bytes(repo, pin, evidence_path, max_bytes=131_072)
                 retained = json.loads(data)
-                saved_packets[run] = digest(retained), restore_server_evidence(retained)
-            wire_sha, packets = saved_packets[run]
+                saved_packets[evidence_path] = digest(retained), restore_server_evidence(retained)
+            wire_sha, packets = saved_packets[evidence_path]
             replayed = verify_shadow_origin(row, raw_cipher=first[0], expected_run_id=run, expected_code_sha=code,
-                archive_revision=revision, producer=packets['producer'], readback=packets['readback'])
+                archive_revision=revision, producer=packets['producer'], readback=packets['readback'],
+                allow_readback_retry='readback_retry' in proof)
             replayed.pop('evidence_sha256')
             archive.need(dict(replayed, server_evidence_sha256=wire_sha) == claimed,
                          'GORICAL_ARCHIVED_ORIGIN_PROOF_CHANGED')

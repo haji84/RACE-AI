@@ -26,14 +26,16 @@ from race_ai.gorical.first_home_trial import load_first_home_source_with_budget
 from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.official import T15
-from race_ai.gorical.origin import (POLICY, WORKFLOW, evidence_report, require_source_ready_dispatch,
+from race_ai.gorical.origin import (POLICY, READBACK_RETRY_SOURCES, WORKFLOW, evidence_report,
+                                    require_registered_readback_retry, require_source_ready_dispatch,
                                     retain_server_evidence, verify_shadow_origin)
 from race_ai.gorical.pace_archive import read_future_registration_with_budget
 from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
 OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
-JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest', 'recover': 'recover-origins'}
+JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest', 'recover': 'recover-origins',
+        'readback-retry': 'independent-readback', 'attest-retry': 'attest'}
 _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
 _AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
 _RESULT_WAKEUP_CONCLUSIONS = ('success', 'failure', 'cancelled', 'timed_out')
@@ -253,7 +255,7 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
                 preserved_or_late=saved['preserved_or_late'])
 
 
-def _readback(repo, folder, pin, producer_path, run, commit, private):
+def _readback(repo, folder, pin, producer_path, run, commit, private, *, retry_source=None):
     rows = _read_manifest(producer_path, pin)
     checked, held = [], 0
     matched_models = Counter()
@@ -342,7 +344,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
                               ordered_mc_calibration_trials=ordered_calibration_digests or None,
                               final_lap_slots=final_lap_slots or None,
                               early_half_lap_slots=early_half_lap_slots or None,
-                              first_home_trials=first_home_trials or None))
+                              first_home_trials=first_home_trials or None, retry_source=retry_source))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
@@ -371,19 +373,23 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     return report
 
 
-def _origin_bundle(run, *, attempt=None):
+def _origin_bundle(run, *, attempt=None, readback_only=False):
     delays = (0, 5, 12, 24)
     for delay in delays:
         if delay:
             sleep(delay)
         try:
-            return GitHubEvidenceClient().read_run_bundle(run, policy=POLICY, attempt=attempt)
+            client = GitHubEvidenceClient()
+            if readback_only:
+                return client.read_run_bundle(run, policy=POLICY, attempt=attempt, readback_only=True)
+            return client.read_run_bundle(run, policy=POLICY, attempt=attempt)
         except GitHubEvidenceError as error:
             if delay == delays[-1] or str(error) != 'GITHUB_EVIDENCE_NAMED_OBJECT_MISSING_OR_AMBIGUOUS':
                 raise
 
 
-def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepare_supplement=False):
+def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepare_supplement=False,
+                      allow_readback_retry=False):
     from race_ai.gorical.origin import _shadow_bundle, _verified_rows
 
     rows = list(_verified_rows(_shadow_bundle(bundle['readback'], 'readback'), 'readback').values())
@@ -396,7 +402,8 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepa
             continue
         try:
             proof = verify_shadow_origin(row, raw_cipher=raw, expected_run_id=run, expected_code_sha=commit,
-                                         archive_revision=pin, producer=bundle['producer'], readback=bundle['readback'])
+                                         archive_revision=pin, producer=bundle['producer'], readback=bundle['readback'],
+                                         allow_readback_retry=allow_readback_retry)
             proof.pop('evidence_sha256')
             proof['server_evidence_sha256'] = server_evidence_sha
             verified.append(dict(proof, evidence_sha256=digest(proof)))
@@ -412,6 +419,8 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepa
             except (KeyError, OSError, TypeError, ValueError):
                 print('GORICAL_SUPPLEMENT_PLAN_HELD', file=sys.stderr, flush=True)
     options = dict(supplement_plan=extra) if extra is not None else {}
+    if allow_readback_retry:
+        options['allow_readback_retry'] = True
     receipt_pin = (append_verified_origins(repo, pin, verified, run_id=run, code_commit=commit,
                                           server_evidence=evidence, **options) if verified else None)
     report = dict(scope='GORICAL_T15_SHADOW_ORIGIN_VERIFICATION', genuine_gorical_pre_cutoff_originals=len(verified),
@@ -450,6 +459,54 @@ def _recover_origins(repo, source_run_id, source_attempt, current_code):
     return dict(recovered, source_run_id=source_run_id, source_attempt=source_attempt, source_code_sha=source_code)
 
 
+def _retry_source(repo, run, attempt, current_code, client):
+    from race_ai.gorical.origin import _shadow_bundle, _verified_rows
+
+    if (int(run), attempt) not in READBACK_RETRY_SOURCES:
+        raise ValueError('GORICAL_READBACK_RETRY_SOURCE_NOT_REGISTERED')
+    producer = client.read_run_bundle(run, policy=POLICY, attempt=attempt, producer_only=True)['producer']
+    first = _shadow_bundle(producer, 'producer')
+    _verified_rows(first, 'producer')
+    original = producer['run']
+    jobs = client.json(f'/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100')['jobs']
+    failed, = (job for job in jobs if job.get('name') == POLICY.readback_job_name)
+    producer['failed_readback'] = failed
+    identity = require_registered_readback_retry(producer, first, before=_now())
+    lineage, _ = _cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                      original['head_sha'], current_code, okay=True)
+    if lineage != 0:
+        raise ValueError('GORICAL_RECOVERY_SOURCE_NOT_IN_MAIN')
+    official.fetch_partial_head(repo, with_ancestry=True)
+    official._check_archive_commit(repo, first['report']['archive_revision'])
+    return producer, first['report'], identity
+
+
+def _readback_retry(repo, folder, run, attempt, current_code, private):
+    _, manifest, source = _retry_source(repo, run, attempt, current_code, GitHubEvidenceClient())
+    at = _now()
+    day = at.astimezone(JST).date()
+    eligible = [row for row in manifest['rows'] if clock(row['cutoff_at']).astimezone(JST).date() == day
+                and at <= clock(row['cutoff_at']) - T15]
+    if not eligible:
+        return dict(scope='GORICAL_READBACK_RETRY_WINDOW_CLOSED', independently_read=0)
+    producer_report = folder / POLICY.producer_report_member
+    _file(producer_report, evidence_report('producer', eligible, manifest['archive_revision']))
+    return _readback(repo, folder, manifest['archive_revision'], producer_report, run, source['code_sha'], private,
+                     retry_source=source)
+
+
+def _attest_retry(repo, run, attempt, reader_run, current_code):
+    client = GitHubEvidenceClient()
+    producer, manifest, source = _retry_source(repo, run, attempt, current_code, client)
+    readback = _origin_bundle(reader_run, attempt=1, readback_only=True)['readback']
+    if readback['run']['head_sha'] != current_code:
+        raise ValueError('GORICAL_READBACK_RETRY_CHECKOUT_CHANGED')
+    bundle = dict(producer=producer, readback=readback)
+    report = _preserve_origins(repo, manifest['archive_revision'], run, source['code_sha'], bundle, recovery_at=_now(),
+                               allow_readback_retry=True)
+    return dict(report, source_run_id=run, source_attempt=attempt, readback_retry_run_id=reader_run)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=tuple(JOBS))
@@ -471,15 +528,21 @@ def main(argv=None):
         if args.adaptive_monte_carlo and (args.operation != 'freeze'
                                          or os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
             raise ValueError('GORICAL_ADAPTIVE_TRIALS_REQUIRE_PROTECTED_MANUAL_FREEZE')
-        if args.operation != 'recover' and (args.source_run_id is not None or args.source_attempt is not None):
+        prior_operations = ('recover', 'readback-retry', 'attest-retry')
+        if args.operation not in prior_operations and (args.source_run_id is not None or args.source_attempt is not None):
             raise ValueError('GORICAL_RECOVERY_ARGUMENTS_REQUIRE_PROTECTED_RECOVERY')
-        if args.operation == 'recover':
+        if args.operation in prior_operations:
             if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch'
                     or not re.fullmatch(r'[1-9][0-9]{0,16}', args.source_run_id or '') or args.source_run_id == run
                     or args.source_attempt is None or not 1 <= args.source_attempt <= 999
-                    or any((args.archive_revision, args.output, args.producer_report))):
+                    or args.archive_revision is not None or args.producer_report is not None
+                    or (args.output is not None) != (args.operation == 'readback-retry')
+                    or (args.operation != 'recover' and os.getenv('GITHUB_RUN_ATTEMPT') != '1')):
                 raise ValueError('GORICAL_RECOVERY_REQUIRES_PRIOR_PROTECTED_ATTEMPT')
+        if args.operation == 'recover':
             report = _recover_origins(args.repo, args.source_run_id, args.source_attempt, commit)
+        elif args.operation == 'attest-retry':
+            report = _attest_retry(args.repo, args.source_run_id, args.source_attempt, run, commit)
         elif args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
             revision = report['verified_origin_revision']
@@ -506,6 +569,8 @@ def main(argv=None):
                                  automatic_comparison=event in _AUTOMATIC_EVENTS and not notice,
                                  source_ready_comparison=event == 'repository_dispatch' and not notice,
                                  **options)
+            elif args.operation == 'readback-retry':
+                report = _readback_retry(args.repo, args.output, args.source_run_id, args.source_attempt, commit, private)
             else:
                 report = _readback(args.repo, args.output, args.archive_revision, args.producer_report,
                                    run, commit, private)

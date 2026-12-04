@@ -18,7 +18,7 @@ from race_ai.gorical import shadow_archive, supplement
 from race_ai.gorical.shadow_archive import append_first, append_score_revision, append_verified_origins, frozen_slots, read_first, resume_same_run, verify_day_records
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
-from tests.test_gorical_origin import packets, HEAD, RUN_ID
+from tests.test_gorical_origin import packets, register_retry_fixture, retry_packets, HEAD, RUN_ID
 from race_ai.gorical.origin import retain_server_evidence, verify_shadow_origin
 
 
@@ -202,6 +202,39 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'GORICAL_ARCHIVE_ORIGIN_ALREADY_FROZEN'):
             append_verified_origins(self.writer, written['write_commit'], [proof],
                                     server_evidence=retained, supplement_plan=changed, **identity)
+
+    def test_cold_reader_replays_the_retry_without_rewriting_the_original(self):
+        identity = dict(run_id=str(RUN_ID), code_commit=HEAD, synthetic_local=True)
+        day = '2026-12-02'
+        row = dict(self.row, cutoff_at=day + 'T01:30:00+00:00')
+        written = append_first(self.writer, [(row, self.raw)], **identity,
+                               now=lambda: datetime(2026, 12, 2, 0, tzinfo=timezone.utc))
+        freeze_pin = written['write_commit']
+        first, second = retry_packets(row=row, archive_revision=freeze_pin)
+        for packet in (first, second):
+            for section in packet.keys() - {'archive_bytes'}:
+                for name, value in packet[section].items():
+                    if isinstance(value, str) and value.startswith('2026-11-18T'):
+                        packet[section][name] = day + value[10:]
+        retained = retain_server_evidence(dict(producer=first, readback=second))
+        with register_retry_fixture(first, freeze_pin):
+            proof = verify_shadow_origin(row, raw_cipher=self.raw, expected_run_id=str(RUN_ID), expected_code_sha=HEAD,
+                                         archive_revision=freeze_pin, producer=first, readback=second,
+                                         allow_readback_retry=True)
+            proof.pop('evidence_sha256')
+            proof['server_evidence_sha256'] = digest(retained)
+            proof['evidence_sha256'] = digest(proof)
+            final = append_verified_origins(self.writer, freeze_pin, [proof], server_evidence=retained,
+                                            allow_readback_retry=True, **identity)
+            reader_pin = official.fetch_partial_head(self.reader, synthetic_local=True, with_ancestry=True)
+            self.assertEqual(final, reader_pin)
+            self.assertEqual(list(verify_day_records(self.reader, reader_pin, day, synthetic_local=True)),
+                             [(row, self.raw, proof)])
+        original_path = f"{shadow_archive.PREFIX}/{day}/{row['slot_sha256']}.sealed.json"
+        self.assertEqual(archive.read_blob_bytes(self.reader, reader_pin, original_path),
+                         archive.read_blob_bytes(self.reader, freeze_pin, original_path))
+        self.assertIsNone(archive.read_blob_bytes(
+            self.reader, reader_pin, f'{shadow_archive.PREFIX}/runs/{RUN_ID}.github-origin.json'))
 
     def test_public_score_retains_first_encrypted_metrics_and_corrected_inputs_get_new_id(self):
         from race_ai.gorical.score_privacy import DAY_METRICS_SCOPE, seal_score_metrics

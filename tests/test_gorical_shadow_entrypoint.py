@@ -217,6 +217,24 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
         verify.assert_not_called()
         append.assert_not_called()
 
+    def test_retry_rejects_unregistered_attempt_before_reading_github(self):
+        client = Mock()
+        with self.assertRaisesRegex(ValueError, 'GORICAL_READBACK_RETRY_SOURCE_NOT_REGISTERED'):
+            shadow._retry_source(Path('.'), '19', 1, 'b' * 40, client)
+        client.read_run_bundle.assert_not_called()
+
+    def test_retry_window_closes_before_decrypting_late_archives(self):
+        manifest = dict(rows=[dict(cutoff_at='2026-12-05T08:47:00+09:00')])
+        just_late = datetime.fromisoformat('2026-12-05T08:32:01+09:00')
+        with (patch.object(shadow, '_retry_source', return_value=({}, manifest, {})),
+              patch.object(shadow, '_now', return_value=just_late),
+              patch.object(shadow, '_readback') as readback, patch.object(shadow, '_file') as write):
+            report = shadow._readback_retry(Path('.'), Path('.'), '47398219061', 1, 'c' * 40, b'fixture')
+        self.assertEqual(report['scope'], 'GORICAL_READBACK_RETRY_WINDOW_CLOSED')
+        self.assertEqual(report['independently_read'], 0)
+        readback.assert_not_called()
+        write.assert_not_called()
+
     def test_retained_source_supplement_is_planned_after_independent_origin_verification(self):
         at = datetime.fromisoformat('2026-12-03T08:50:00+09:00')
         day, run, repo, pin, code = '2026-12-03', '19', Path('.'), 'b' * 40, 'a' * 40
