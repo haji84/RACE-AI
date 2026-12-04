@@ -236,6 +236,11 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         self.assertIn("--repo \"$GITHUB_WORKSPACE\" --dispatch", recovery)
         self.assertIn("GH_TOKEN: ${{ github.token }}", recovery)
         self.assertIn("RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'", recovery)
+        bot_route = gate.split("github.event.action != 'keirin-gorical-line-hold-results-ready'", 1)[1].split(')))', 1)[0]
+        for check in ("github.ref_protected", "github.run_attempt == '1'", "github.actor_id == '41898282'",
+                      "github.actor == 'github-actions[bot]'"):
+            self.assertIn(check, bot_route)
+        self.assertIn("github.event.action == 'keirin-gorical-line-hold-results-ready'", recovery)
         self.assertNotIn("secrets.", recovery)
         self.assertNotIn(name, self.public_job)
         self.assertEqual(self.workflow.count("actions: write"), 1)
@@ -245,7 +250,8 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         events = triggers.split('  repository_dispatch:', 1)[1].split('  push:', 1)[0]
         accepted = events.split('[')[1].split(']')[0]
         sealed = ('keirin-sealed-readback-finished', 'keirin-dt-r1-prospective-finished', 'keirin-dt-r1-retained')
-        results = ('keirin-official-sp-settled', 'keirin-dt-r1-registered-result-finished')
+        results = ('keirin-official-sp-settled', 'keirin-dt-r1-registered-result-finished',
+                   'keirin-gorical-line-hold-results-ready')
         self.assertCountEqual((part.strip() for part in accepted.split(',')), (*sealed, *results))
         followup = self.privileged.split('Advance verified DT-R1 forecast stages', 1)[1].split('      - name:', 1)[0]
         self.assertIn("github.event_name == 'repository_dispatch'", followup)
