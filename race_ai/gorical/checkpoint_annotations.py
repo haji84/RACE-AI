@@ -33,7 +33,7 @@ def _unique_fields(pairs):
     return fields
 
 
-def _read_packet(path):
+def _read_packet(path, *, fields=_ENVELOPE_FIELDS):
     _require(path.resolve() == path, 'PATH')
     try:
         path.stat()
@@ -47,7 +47,7 @@ def _read_packet(path):
         packet = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_fields)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise ValueError('GORICAL_CHECKPOINT_ANNOTATIONS_JSON') from None
-    _require(type(packet) is dict and set(packet) == _ENVELOPE_FIELDS, 'SCHEMA')
+    _require(type(packet) is dict and set(packet) == fields, 'SCHEMA')
     return packet
 
 

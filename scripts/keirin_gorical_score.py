@@ -22,6 +22,7 @@ from race_ai.gorical.prospective_rollup import matched_comparison_study
 from race_ai.gorical.replay import JST
 from race_ai.gorical.settlement import OfficialResultClockPending, run_settlement
 from race_ai.gorical.shadow_archive import (
+    FIRST_HOME_REVIEW_SCOPE,
     _check_matched_evaluation,
     _preview_eligible,
     append_matched_period_review,
@@ -63,15 +64,7 @@ _RETRY_MATCHED_RESULT_HOLDS = {
 GENUINE_RUNTIME = SCORE_RUNTIME | {'GITHUB_JOB': 'official-score'}
 
 
-def _verify_event(at):
-    event = os.getenv('GITHUB_EVENT_NAME')
-    if has_admitted_source(os.environ, now=at) or event in ('workflow_dispatch', 'workflow_run'):
-        return
-    if event != 'schedule' and (event != 'repository_dispatch' or os.getenv('GITHUB_ACTOR') != ACTIONS_BOT
-                                or os.getenv('GITHUB_ACTOR_ID') != str(ACTIONS_BOT_ID)):
-        raise ValueError('GORICAL_SCORE_UNTRUSTED_EVENT')
-    # GitHub supplies this file and the runtime ref/actor separately. The
-    # announcement wakes the read-only input verification for recent days.
+def _github_event():
     limit = 256 * 1024
     with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as event_file:
         raw = event_file.read(limit + 1)
@@ -80,6 +73,19 @@ def _verify_event(at):
     notice = json.loads(raw)
     if not isinstance(notice, dict):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_NOTICE')
+    return notice
+
+
+def _verify_event(at):
+    event = os.getenv('GITHUB_EVENT_NAME')
+    if has_admitted_source(os.environ, now=at) or event in ('workflow_dispatch', 'workflow_run', 'push'):
+        return
+    if event != 'schedule' and (event != 'repository_dispatch' or os.getenv('GITHUB_ACTOR') != ACTIONS_BOT
+                                or os.getenv('GITHUB_ACTOR_ID') != str(ACTIONS_BOT_ID)):
+        raise ValueError('GORICAL_SCORE_UNTRUSTED_EVENT')
+    # GitHub supplies this file and the runtime ref/actor separately. The
+    # announcement wakes the read-only input verification for recent days.
+    notice = _github_event()
     if event == 'schedule':
         if notice.get('schedule') != MATCHED_REVIEW_CRON:
             raise ValueError('GORICAL_MATCHED_REVIEW_UNTRUSTED_SCHEDULE')
@@ -104,6 +110,36 @@ def _verify_event(at):
             or type(payload['run_attempt']) is not int or not 1 <= payload['run_attempt'] <= 999):
         raise ValueError('GORICAL_SCORE_UNTRUSTED_RESULT_NOTICE')
     return payload
+
+
+def _first_home_push_days(repo, code_sha, at):
+    from race_ai.gorical.first_home_evaluation import OBSERVATION_ROOT, load_observations
+
+    event = _github_event()
+    base, repository = event.get('before'), event.get('repository')
+    if (type(repository) is not dict or repository.get('id') != int(GENUINE_RUNTIME['GITHUB_REPOSITORY_ID'])
+            or repository.get('full_name') != GENUINE_RUNTIME['GITHUB_REPOSITORY']
+            or event.get('ref') != 'refs/heads/main' or event.get('after') != code_sha
+            or type(base) is not str or not re.fullmatch('[0-9a-f]{40}', base) or base in (code_sha, '0' * 40)
+            or any(event.get(field) is not False for field in ('created', 'deleted', 'forced'))):
+        raise ValueError('GORICAL_FIRST_HOME_UNTRUSTED_PUSH')
+    _cmd(repo, 'fetch', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', base)
+    _, changed = _cmd(repo, '--no-replace-objects', 'diff', '--name-only', '--no-renames', '--diff-filter=AM',
+                      base, code_sha, '--', OBSERVATION_ROOT + '/')
+    pattern = re.compile(re.escape(OBSERVATION_ROOT) + r'/(20[0-9]{2}-[0-9]{2}-[0-9]{2})\.observations\.json')
+    days = sorted({match[1] for path in changed.splitlines() if (match := pattern.fullmatch(path))})
+    if len(days) > MAX_PERIOD_DAYS:
+        raise ValueError('GORICAL_FIRST_HOME_TOO_MANY_REVIEW_DAYS')
+    approved = []
+    for day in days:
+        try:
+            if checked_day(day) <= at.astimezone(JST).date():
+                _, rows = load_observations(repo, day, as_of=at)
+                if rows:
+                    approved.append(day)
+        except (KeyError, OSError, TypeError, ValueError):
+            print(json.dumps(dict(state='GORICAL_FIRST_HOME_OBSERVATION_HELD', day_jst=day)), flush=True)
+    return tuple(approved)
 
 
 def _observer_prior_days(repo, index, at):
@@ -544,7 +580,9 @@ def main():
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
         result_notice = _verify_event(at)
-        scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
+        event = os.environ['GITHUB_EVENT_NAME']
+        scheduled = event == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
+        first_home_push = event == 'push'
         review_ordered_result = job == 'ordered-result-review'
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
@@ -573,6 +611,12 @@ def main():
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
+        if first_home_push:
+            if job != 'official-score' or scheduled or review_future:
+                raise ValueError('GORICAL_FIRST_HOME_WRONG_JOB_FOR_PUSH')
+            days = _first_home_push_days(repo, code_sha, at)
+            if not days:
+                return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
         partial_window = os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')
         if partial_window and not _has_partial_settlement_result(repo, index, days, at, partial_window):
@@ -644,12 +688,17 @@ def main():
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
                                     publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
             projection = dict(report)
+            if first_home_push:
+                if report.get('first_home_crossing', {}).get('observation_packet_sha256') is None:
+                    print(json.dumps(dict(state='GORICAL_FIRST_HOME_NO_TRIALS_TO_REVIEW', day_jst=day)), flush=True)
+                    continue
+                projection['scope'] = FIRST_HOME_REVIEW_SCOPE
             if podium := error_hypotheses.get('exceptional_podium'):
                 projection['exceptional_podium_races'] = podium['trifecta']['races']
             public_report = public_score_report(day, projection, publication_binding)
             revision = public_report['evaluation_sha256']
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
-                       if day in preview_days and os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch'
+                       if day in preview_days and event in ('repository_dispatch', 'workflow_run')
                        and _preview_eligible(public_report) else {})
             saved = dict(written=False, revision=None)
             if _has_official_revision(public_report['counts']):
@@ -676,6 +725,8 @@ def main():
             if trajectory is not None:
                 logged['trajectory_coverage'] = trajectory
             print(json.dumps(logged, sort_keys=True, allow_nan=False), flush=True)
+        if first_home_push:
+            return 0
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)

@@ -12,6 +12,7 @@ from race_ai.keirin_official_public_source import _winning_orders
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .error_hypotheses import forecast_groups, summarize_error_hypotheses
+from .first_home_evaluation import evaluate_trial, load_observations
 from .freeze import (
     _git_pin, _utc, checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
     checked_baseline_half_lap_times, codec, validate_shadow_cipher,
@@ -345,7 +346,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                    matched_days=None, common_matched_days=None, pace_registration_lookup=None,
                    official_timing_lookup=None, official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
                    error_hypotheses=None, preservation_evidence=None, publication_binding=None,
-                   trajectory_coverage=None, exceptional_pending=()):
+                   trajectory_coverage=None, exceptional_pending=(), first_home_observations=None):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -359,6 +360,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     whose pinned official index already contains a revision at or after at.
     The daily trajectory output counts pre-cutoff clock readbacks and scored
     official timing observations using the same admitted slots.
+    The optional first-home input contains the pinned observation packet SHA
+    and reviewed rows. A held packet is represented by a missing row sequence.
     """
     day = checked_day(day).isoformat()
     at = _utc(at)
@@ -392,9 +395,15 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             raise ValueError('GORICAL_PUBLICATION_BINDING_REQUIRES_DAILY_SCORE')
         if trajectory_coverage is not None:
             raise ValueError('GORICAL_TRAJECTORY_COVERAGE_REQUIRES_DAILY_SCORE')
+        if first_home_observations is not None:
+            raise ValueError('GORICAL_FIRST_HOME_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
     exceptional_scores = {}
     lap_readbacks = {} if trajectory_coverage is not None else None
+    first_home_trials = {}
+    if first_home_observations is not None:
+        packet_sha, reviewed_rows = first_home_observations
+        first_home_by_race = {row['race_id']: row for row in (reviewed_rows or ())}
     for item in verified_records:
         counts['records_read'] += 1
         try:
@@ -461,6 +470,12 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 payload, finish, at, official_baseline_lookup, trial_sha,
                 pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial,
                 ordered_mc_only=ordered_mc_only)
+            if first_home_observations is not None and (
+                    'first_home_trial' in payload or 'first_home_trial_sha256' in proof):
+                first_home_trials[slot] = evaluate_trial(
+                    payload, proof, admitted if reason == 'scored' else None,
+                    first_home_by_race.get(payload['race_id']), at=at,
+                )
         baseline_starts = len(baseline_times) if baseline_times is not None else 0
         decisions[slot] = (reason, revisions, selected, payload['forecast']['model_version'], metrics, prepared,
                            baseline_starts, baseline_hold, ordered_trial is not None, ordered_hold)
@@ -611,6 +626,18 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     )
     if timing_coverage:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
+    accepted_trials = [first_home_trials[slot] for slot in sorted(decisions.keys() & first_home_trials.keys())]
+    if accepted_trials:
+        states = Counter(state for state, _ in accepted_trials)
+        pairs = [pair for _, pair in accepted_trials if pair is not None]
+        scores = None
+        if pairs:
+            model, uniform = zip(*pairs, strict=True)
+            scores = dict(model=_summarize(model), uniform=_summarize(uniform))
+        report['first_home_crossing'] = dict(
+            coverage=dict(states, trial_records=len(accepted_trials)),
+            observation_packet_sha256=packet_sha, observation_packet_held=reviewed_rows is None, scores=scores,
+        )
     if pace_trials or pace_holds:
         from .pace_prospective import summarize_pace_day
 
@@ -721,6 +748,12 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     def registration_lookup(input_pin, day, code_commit):
         return read_compatible_future_registration(repo, input_pin, day, code_commit)
 
+    first_home_observations = None
+    if matched_days is None and not (pace_only or ordered_mc_only):
+        try:
+            first_home_observations = load_observations(repo, day, as_of=at)
+        except (KeyError, OSError, TypeError, ValueError):
+            first_home_observations = (None, None)
     pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
                 official_paired_lookup=paired_lookup)
     preservation_evidence = {} if preservation_coverage is not None else None
@@ -735,7 +768,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                           pace_only=pace_only, ordered_mc_only=ordered_mc_only,
                           error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
                           publication_binding=publication_binding, trajectory_coverage=trajectory_coverage,
-                          exceptional_pending=exceptional_pending,
+                          exceptional_pending=exceptional_pending, first_home_observations=first_home_observations,
                           **(pace if matched_days is None and not ordered_mc_only else {}))
     if preservation_coverage is not None:
         from .preservation import summarize_preservation

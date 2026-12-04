@@ -3,6 +3,9 @@ name: GORICAL protected official results
 on:
   schedule:
     - cron: '19 15 * * *'
+  push:
+    branches: [main]
+    paths: ['docs/evidence/gorical-611/first-home/*.observations.json']
   workflow_dispatch:
     inputs:
       line_hold_retain_run:
@@ -45,6 +48,7 @@ jobs:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced) ||
        (github.event_name == 'schedule' && github.event.schedule == '19 15 * * *') ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
@@ -115,6 +119,10 @@ jobs:
           UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           github_read() (
             local error_file attempt status response
             error_file="$(mktemp)" || return 1
@@ -340,7 +348,8 @@ jobs:
       actions: read
     concurrency:
       group: >-
-        ${{ (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
+        ${{ (github.event_name == 'push' && 'gorical-first-home-review') ||
+        (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
         (needs.signal.outputs.line_hold_run != '' && 'gorical-line-hold-retention') ||
         (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '' && 'gorical-weather-score-retention') ||
         ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||

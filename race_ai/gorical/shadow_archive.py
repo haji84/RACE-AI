@@ -315,6 +315,7 @@ def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False, slo
 
 
 PUBLIC_SCORE_SCHEMA = 'GORICAL_OFFICIAL_SHADOW_SCORE_PUBLIC_V2'
+FIRST_HOME_REVIEW_SCOPE = 'APPROVED_FIRST_HOME_OBSERVATION_RESEARCH'
 _PUBLIC_SCORE_SCOPE = 'INDEPENDENT_PRE_CUTOFF_ORIGINALS_WITH_AUTHENTICATED_OFFICIAL_RESULTS'
 _PUBLIC_SCORE_COUNTS = {
     'records_read', 'verified_originals', 'scored', 'result_revisions_in_index', 'revised_result_slots',
@@ -331,6 +332,7 @@ _PUBLIC_COMPARISON_STATUS = {
 }
 _PUBLIC_COMPARISON_PROOF = 'INDEPENDENT_ORIGINALS_AT_THE_SAME_INFORMATION_CLOCK_AND_INPUT_COHORT'
 _PUBLIC_SCORE_RECEIPT = 'GORICAL_SCORE_PROVENANCE_V2'
+_FIRST_HOME_STATES = {'trial_unverified', 'result_pending', 'observation_missing', 'observation_held', 'scored'}
 
 
 def _public_amounts(data, allowed):
@@ -339,6 +341,27 @@ def _public_amounts(data, allowed):
     archive.need(all(type(value) is int and 0 <= value <= 100_000 for value in result.values()),
                  'GORICAL_SCORE_PUBLIC_COUNT_INVALID')
     return result
+
+
+def _public_first_home(source, daily):
+    reason = 'GORICAL_SCORE_PUBLIC_FIRST_HOME'
+    archive.need(type(source) is dict and {'coverage', 'observation_packet_sha256', 'observation_packet_held'}
+                 <= source.keys(), reason)
+    coverage = source['coverage']
+    states = _FIRST_HOME_STATES | {'trial_records'}
+    archive.need(type(coverage) is dict and 'trial_records' in coverage and coverage.keys() <= states, reason)
+    archive.need(all(type(value) is int and value >= 0 for value in coverage.values()), reason)
+    trials = coverage['trial_records']
+    scored = coverage.get('scored', 0)
+    packet = source['observation_packet_sha256']
+    held = source['observation_packet_held']
+    archive.need(0 < trials <= daily.get('verified_originals', 0)
+                 and sum(coverage.get(state, 0) for state in _FIRST_HOME_STATES) == trials
+                 and scored <= daily.get('scored', 0)
+                 and type(held) is bool and (not held or packet is None)
+                 and (packet is not None or not (scored or coverage.get('observation_held', 0))), reason)
+    return dict(coverage=dict(coverage), observation_packet_sha256=checked_sha(packet) if packet is not None else None,
+                observation_packet_held=held)
 
 
 def public_score_report(day, report, publication_binding):
@@ -366,6 +389,12 @@ def public_score_report(day, report, publication_binding):
         archive.need(type(races) is int and 0 < races <= public['coverage'].get('normal_official_result_unavailable', 0),
                      'GORICAL_SCORE_PUBLIC_EXCEPTIONAL_PODIUM_COUNT')
         public['exceptional_podium_races'] = races
+    if 'first_home_crossing' in report:
+        public['first_home_crossing'] = _public_first_home(report['first_home_crossing'], public['counts'])
+    if report.get('scope') == FIRST_HOME_REVIEW_SCOPE:
+        archive.need(public.get('first_home_crossing', {}).get('observation_packet_sha256') is not None,
+                     'GORICAL_SCORE_PUBLIC_FIRST_HOME')
+        public['scope'] = FIRST_HOME_REVIEW_SCOPE
     return dict(public, evaluation_sha256=digest(public))
 
 
@@ -391,6 +420,8 @@ def _check_preview_refresh(refresh):
 
 
 def _preview_eligible(report):
+    if report.get('scope') == FIRST_HOME_REVIEW_SCOPE:
+        return False
     counts, coverage = report.get('counts', {}), report.get('coverage', {})
     if type(counts) is not dict or type(coverage) is not dict:
         return False

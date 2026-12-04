@@ -68,12 +68,14 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         text = WORKFLOW.read_text()
         guard = text.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
         guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+        guard = re.sub(r'!(?!=)', ' not ', guard)
 
         def allowed(*, event='workflow_run', ref='refs/heads/main', protected=True,
                     source_repo=REPO_ID, head_repo=REPO_ID, repo=REPO_ID, branch='main',
                     status='completed', path=OFFICIAL_PATH, upstream='workflow_dispatch',
                     actor=BOT, actor_id=BOT_ID, run_actor=BOT, run_actor_id=BOT_ID, run_actor_type='Bot',
-                    cron=MATCHED_REVIEW_CRON, conclusion='success', run_attempt=1):
+                    cron=MATCHED_REVIEW_CRON, conclusion='success', run_attempt=1, created=False,
+                    deleted=False, forced=False):
             run = SimpleNamespace(path=path, event=upstream, head_branch=branch, status=status,
                                   conclusion=conclusion, run_attempt=run_attempt,
                                   repository=SimpleNamespace(id=source_repo),
@@ -81,7 +83,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                                   actor=SimpleNamespace(id=run_actor_id, login=run_actor, type=run_actor_type))
             github = SimpleNamespace(repository=REPO, repository_id=str(repo), ref=ref,
                                      ref_protected=protected, event_name=event, actor_id=str(actor_id),
-                                     actor=actor, event=SimpleNamespace(workflow_run=run, schedule=cron))
+                                     actor=actor, event=SimpleNamespace(workflow_run=run, schedule=cron,
+                                                                       created=created, deleted=deleted, forced=forced))
             return bool(eval(guard, {'__builtins__': {}}, {'github': github}))
 
         self.assertTrue(allowed())
@@ -90,6 +93,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(event='schedule', cron='0 0 * * *'))
         self.assertFalse(allowed(event='schedule', protected=False))
         self.assertFalse(allowed(event='schedule', repo=0))
+        self.assertTrue(allowed(event='push'))
+        for change in (dict(created=True), dict(deleted=True), dict(forced=True),
+                       dict(protected=False), dict(repo=0), dict(ref='refs/heads/topic')):
+            with self.subTest(event='push', change=change):
+                self.assertFalse(allowed(event='push', **change))
         self.assertTrue(allowed(event='repository_dispatch'))
         self.assertFalse(allowed(event='repository_dispatch', actor_id=999))
         self.assertFalse(allowed(event='repository_dispatch', actor='not-the-bot'))
@@ -114,7 +122,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             self.assertFalse(allowed(path=WEATHER_PATH, **changes))
         for change in (dict(run_actor='different'), dict(run_actor_id=99), dict(run_actor_type='User')):
             self.assertFalse(allowed(path=PACE_PATH, upstream='repository_dispatch', **change))
-        for changes in ({'event': 'push'}, {'ref': 'refs/heads/topic'}, {'protected': False},
+        for changes in ({'ref': 'refs/heads/topic'}, {'protected': False},
                         {'source_repo': 0}, {'head_repo': 0}, {'repo': 0}, {'branch': 'topic'},
                         {'status': 'in_progress'}, {'path': '.github/workflows/other.yml'},
                         {'upstream': 'schedule'}, {'path': RESULT_PATH, 'upstream': 'pull_request'},
@@ -133,6 +141,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                       "needs.signal.outputs.line_hold_run != '')", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
+        self.assertIn("(github.event_name == 'push' && 'gorical-first-home-review')", score)
+        self.assertNotIn("'push'", pages)
         self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
         self.assertIn("(github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && "
                       "'gorical-matched-period-review'", score)
