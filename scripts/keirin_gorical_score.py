@@ -43,6 +43,7 @@ from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE, SCORE_RUNTI
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
 EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
 MATCHED_REVIEW_CRON = '19 15 * * *'
+RESULT_OBSERVER_PATH = '.github/workflows/keirin-result-live.yml'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
@@ -165,6 +166,26 @@ def _writer_window(wire=None):
     if completed is not None and completed < started:
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_WRITER_WINDOW')
     return started, completed
+
+
+def _verify_matched_observer(at):
+    event = _github_event()
+    run = event['workflow_run']
+    run_id, head = os.getenv('GORICAL_RESULT_COMPLETION_RUN_ID', ''), os.getenv('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
+    if (event['action'] != 'completed' or run['path'] != RESULT_OBSERVER_PATH or run['event'] != 'schedule'
+            or run['status'] != 'completed' or run['conclusion'] not in ('success', 'failure', 'cancelled', 'timed_out')
+            or run['head_branch'] != 'main' or type(run['run_attempt']) is not int or run['run_attempt'] != 1
+            or not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or type(run['id']) is not int or str(run['id']) != run_id
+            or not re.fullmatch(r'[a-f0-9]{40}', head) or run['head_sha'] != head
+            or any(run[key]['id'] != int(GENUINE_RUNTIME['GITHUB_REPOSITORY_ID'])
+                   or run[key]['full_name'] != GENUINE_RUNTIME['GITHUB_REPOSITORY']
+                   for key in ('repository', 'head_repository'))):
+        raise ValueError('GORICAL_MATCHED_REVIEW_UNTRUSTED_OBSERVER')
+    started, completed = _writer_window()
+    # This writer window can only come from the signal's successful named step.
+    if (completed is None or not started <= completed <= at
+            or completed.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day'])):
+        raise ValueError('GORICAL_MATCHED_REVIEW_OBSERVER_CLOCK')
 
 
 def _verify_result_notice(repo, notice, at):
@@ -353,6 +374,25 @@ def _review_matched_period(repo, index, code, private, at):
                                                observed_at=public['observed_at'], metrics=evaluation)
     saved = append_matched_period_review(repo, index, study, scope, public, encrypted_metrics=sealed)
     return dict(state='MATCHED_COMPARISON_PERIOD_EVALUATED', saved=saved, **evidence)
+
+
+def _plan_matched_observer_review(repo, index, at):
+    if os.getenv('GORICAL_MATCHED_OBSERVER_SIGNAL') != 'true' or os.getenv('GITHUB_EVENT_NAME') != 'workflow_run':
+        return
+    study = matched_comparison_study()
+    if at.astimezone(JST).date() <= checked_day(study['last_day']):
+        return
+    try:
+        _verify_matched_observer(at)
+        scope = period_review_scope(repo, index, study)
+        ready = False
+        if read_matched_period_review(repo, index, study, scope) is None:
+            last = official.RecordStore(repo, study['last_day'], index_commit=index).index
+            ready = any(last['results'].values())
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+            print(f'matched_observer_review={str(ready).lower()}', file=output)
+    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_MATCHED_OBSERVER_REVIEW_PLAN', error_type=type(error).__name__)), flush=True)
 
 
 def _has_official_revision(counts):
@@ -594,7 +634,8 @@ def main():
         scheduled = event == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
         observation_push = event == 'push'
         lap_push_days = ()
-        review_ordered_result = job == 'ordered-result-review'
+        matched_observer_review = os.getenv('GORICAL_MATCHED_OBSERVER_REVIEW') == 'true'
+        review_ordered_result = job == 'ordered-result-review' and not matched_observer_review
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
@@ -604,6 +645,14 @@ def main():
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         review_future = os.getenv('GORICAL_PACE_CLOSED_CHECK') == 'true'
+        if matched_observer_review:
+            if (job != 'ordered-result-review' or event != 'workflow_run' or scheduled or review_future
+                    or os.getenv('GORICAL_SCORE_DAY') or result_notice is not None
+                    or os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')):
+                raise ValueError('GORICAL_MATCHED_REVIEW_WRONG_OBSERVER_SCOPE')
+            if at.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day']):
+                return 0
+            _verify_matched_observer(at)
         if scheduled and (job not in ('official-score', 'ordered-result-review')
                           or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
@@ -629,6 +678,12 @@ def main():
             if not (days or lap_push_days):
                 return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if matched_observer_review:
+            matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
+            print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
+            return 0
+        if job == 'official-score':
+            _plan_matched_observer_review(repo, index, at)
         if lap_push_days:
             _publish_lap_segment_audit(repo, index, lap_push_days, private, at)
         if observation_push and not days:

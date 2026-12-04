@@ -23,6 +23,94 @@ RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
+    def test_completed_result_observer_can_review_exactly_when_preregistered_window_closes(self):
+        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        repository = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
+        observer = dict(id=RUN, path='.github/workflows/keirin-result-live.yml', head_sha=HEAD, head_branch='main',
+                        event='schedule', run_attempt=1, status='completed', conclusion='failure',
+                        repository=repository, head_repository=repository)
+        payload = dict(action='completed', workflow_run=observer)
+        settings = dict(GITHUB_EVENT_NAME='workflow_run', GORICAL_MATCHED_OBSERVER_REVIEW='true',
+                        GITHUB_JOB='ordered-result-review',
+                        GORICAL_RESULT_COMPLETION_RUN_ID=str(RUN), GORICAL_RESULT_COMPLETION_HEAD_SHA=HEAD,
+                        GORICAL_RESULT_WRITER_WINDOW=json.dumps(dict(
+                            started_at=(at - timedelta(minutes=8)).isoformat(),
+                            completed_at=at.isoformat())))
+        with patch.object(score, '_review_matched_period', return_value={'state': 'retained-fixture'}) as review:
+            open_run = self.run_entrypoint(payload, at=at - timedelta(microseconds=1), **settings)
+            self.assertEqual(open_run.result, 0)
+            self.assertTrue(open_run.intact)
+            open_run.fetch.assert_not_called()
+            review.assert_not_called()
+
+            after_fetch = at + timedelta(seconds=10)
+            closed = self.run_entrypoint(payload, at=at, after_fetch_at=after_fetch, **settings)
+            self.assertEqual(closed.result, 0, closed.error)
+            self.assertEqual(json.loads(closed.output)['matched_comparison_review']['state'], 'retained-fixture')
+            self.assertEqual(review.call_args.args[1:], ('a' * 40, HEAD, b'fixture-private', after_fetch))
+            closed.settle.assert_not_called()
+            self.assertEqual(closed.outputs, '')
+
+            for run, flags in (
+                (dict(observer, event='workflow_dispatch', actor={'login': 'owner', 'id': 2, 'type': 'User'}), {}),
+                (dict(observer, event='workflow_dispatch', actor={'login': BOT, 'id': BOT_ID, 'type': 'Bot'}), {}),
+                (dict(observer, run_attempt=2), {}), (dict(observer, path='.github/workflows/fake.yml'), {}),
+                (dict(observer, head_repository={'id': 99, 'full_name': 'other/fork'}), {}),
+                (observer, {'GORICAL_RESULT_WRITER_WINDOW': ''}),
+                (observer, {'GORICAL_RESULT_WRITER_WINDOW': json.dumps(dict(started_at=at.isoformat(),
+                    completed_at=(at + timedelta(seconds=1)).isoformat()))}),
+                (observer, {'GORICAL_RESULT_COMPLETION_RUN_ID': '1'}),
+            ):
+                with self.subTest(run=run, flags=flags):
+                    rejected = self.run_entrypoint(dict(payload, workflow_run=run), at=at, **(settings | flags))
+                    self.assertEqual(rejected.result, 2)
+                    self.assertTrue(rejected.intact)
+                    rejected.fetch.assert_not_called()
+            self.assertEqual(review.call_count, 1)
+
+    def test_observer_planner_only_suppresses_verified_covered_scope_or_absent_results(self):
+        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        with (TemporaryDirectory() as temp, patch.object(score, '_verify_matched_observer') as verify,
+              patch.object(score, 'period_review_scope', side_effect=('retained', 'absent', 'pending', 'new')) as scope,
+              patch.object(score, 'read_matched_period_review',
+                           side_effect=({'saved': True}, None, OSError('fixture archive read held'), None)) as saved,
+              patch.object(score.official, 'RecordStore') as store):
+            path = Path(temp) / 'output'
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(path), GITHUB_EVENT_NAME='workflow_run',
+                            GORICAL_MATCHED_OBSERVER_SIGNAL='true'):
+                score._plan_matched_observer_review('.', 'index', at - timedelta(seconds=1))
+                scope.assert_not_called()
+                verify.assert_not_called()
+                score._plan_matched_observer_review('.', 'index', at)
+                store.assert_not_called()
+                self.assertEqual(path.read_text(), 'matched_observer_review=false\n')
+                path.unlink()
+                store.return_value.index = {'results': {}}
+                score._plan_matched_observer_review('.', 'index', at)
+                self.assertEqual(path.read_text(), 'matched_observer_review=false\n')
+                path.unlink()
+                with redirect_stdout(StringIO()) as output:
+                    score._plan_matched_observer_review('.', 'index', at)
+                self.assertIn('HELD_MATCHED_OBSERVER_REVIEW_PLAN', output.getvalue())
+                self.assertFalse(path.exists())
+                store.return_value.index = {'results': {'official': [{'source': 'fixture'}]}}
+                score._plan_matched_observer_review('.', 'index', at)
+            self.assertEqual(path.read_text(), 'matched_observer_review=true\n')
+            self.assertEqual([call.args[-1] for call in saved.call_args_list], ['retained', 'absent', 'pending', 'new'])
+            self.assertTrue(all(call.args[1] == '2026-12-09' for call in store.call_args_list))
+
+    def test_observer_plan_written_before_daily_score_cas_can_fail(self):
+        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        with (patch.object(score, '_verify_matched_observer'), patch.object(score, 'period_review_scope'),
+              patch.object(score, 'read_matched_period_review', return_value=None)):
+            run = self.run_entrypoint({}, at=at, GITHUB_EVENT_NAME='workflow_run',
+                GORICAL_MATCHED_OBSERVER_SIGNAL='true', archive_results={'official': [{'source': 'fixture'}]},
+                score_counts={'verified_originals': 1, 'result_revisions_in_index': 1},
+                append_error=ValueError('daily CAS moved'))
+        run.append.assert_called_once()
+        self.assertEqual(run.result, 2)
+        self.assertEqual(run.outputs, 'matched_observer_review=true\n')
+
     def test_ordered_result_review_requires_an_enrolled_date_after_jst_close(self):
         closes = datetime(2026, 12, 9, 15, tzinfo=timezone.utc)
         enrolled = early_notice(day='2026-12-09')['client_payload']
@@ -344,7 +432,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
                        score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
-                       review_diff='', first_home_score=None, **changes):
+                       after_fetch_at=None, append_error=None, review_diff='', first_home_score=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -388,16 +476,27 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
             archive_reads = Mock()
             archive_reads.verify.return_value = iter(())
+            now = Mock(return_value=at)
+
+            def fetch_archive(*args, **kwargs):
+                now.return_value = after_fetch_at or at
+                return 'a' * 40
+
+            def append_daily(*args, **kwargs):
+                if append_error is not None:
+                    raise append_error
+                return dict(saved or {})
+
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(score, 'datetime', SimpleNamespace(now=lambda _: at)),
+                patch.object(score, 'datetime', SimpleNamespace(now=now)),
                 patch.object(score, '_cmd', side_effect=git) as checkout,
-                patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
+                patch.object(score.official, 'fetch_partial_head', side_effect=fetch_archive) as fetch,
                 patch.object(score.official, 'RecordStore', return_value=store, side_effect=archive_error) as archive,
                 patch.object(score, 'prefetch_day_record_blobs', archive_reads.prefetch, create=True),
                 patch.object(score, 'verify_day_records', archive_reads.verify),
                 patch.object(score, 'run_settlement', side_effect=score_day) as settle,
-                patch.object(score, 'append_score_revision', side_effect=lambda *a, **k: dict(saved or {})) as append,
+                patch.object(score, 'append_score_revision', side_effect=append_daily) as append,
                 patch('race_ai.gorical.score_privacy.seal_score_metrics', return_value=b'fixture') as seal,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
