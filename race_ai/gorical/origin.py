@@ -25,6 +25,15 @@ POLICY = OriginPolicy(
     minimum_margin_seconds=15 * 60,
 )
 SCHEMA = 'GORICAL_SHADOW_GITHUB_JOB_REPORT_V1'
+# The published ZIP digest binds the full list of original slots at this archive revision.
+READBACK_RETRY_SOURCES = {
+    (47398219061, 1): ('aa10083ec36cb29c295dd032803a1c65d15fd933', '417ba7a9cca4f415b4308baf16a1d88820d48367',
+                       '4a1847a299b96a4176872fd70277e0b5933e303a5ad908600cd8b616f21a68a4', 145270787536),
+    (47398509358, 1): ('aa10083ec36cb29c295dd032803a1c65d15fd933', '37b8d890480269189ec4dfb24659d5bd0a32befa',
+                       '5c9ddd2decc129a1d22af9a4613977901675838938d0a4262850c5bf7de859b7', 145272319090),
+}
+_FAILED_READBACK_FIELDS = ('id', 'run_id', 'head_sha', 'run_attempt', 'name', 'status', 'conclusion',
+                           'started_at', 'completed_at')
 
 
 def _need(valid, error):
@@ -118,8 +127,31 @@ def checked_row(row):
     return dict(row, cutoff_at=_time(row['cutoff_at']).isoformat())
 
 
+def retry_source_identity(run):
+    run_id, attempt, code = run['id'], run['run_attempt'], run['head_sha']
+    _need(type(run_id) is int and 0 < run_id < 10**17 and type(attempt) is int and 0 < attempt < 10**9
+          and type(code) is str and COMMIT.fullmatch(code), 'GORICAL_READBACK_RETRY_IDENTITY')
+    return dict(run_id=str(run_id), attempt=attempt, code_sha=code)
+
+
+def require_registered_readback_retry(producer, first, *, before):
+    original = producer['run']
+    identity = retry_source_identity(original)
+    failed = producer['failed_readback']
+    expected = (identity['code_sha'], first['report']['archive_revision'], first['archive_sha256'], failed['id'])
+    _need(READBACK_RETRY_SOURCES.get((original['id'], identity['attempt'])) == expected
+          and original.get('status') == 'completed' and original.get('conclusion') == 'failure'
+          and producer['job'].get('run_attempt') == failed['run_attempt'] == identity['attempt']
+          and failed['id'] != first['job_id'] and failed['name'] == POLICY.readback_job_name
+          and failed['run_id'] == original['id'] and failed['head_sha'] == identity['code_sha']
+          and failed['status'] == 'completed' and failed['conclusion'] == 'failure'
+          and first['completed_at'] <= _time(failed['started_at']) <= _time(failed['completed_at']) <= before,
+          'GORICAL_READBACK_RETRY_SOURCE_NOT_REGISTERED')
+    return identity
+
+
 def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None,
-                    final_lap_slots=None, early_half_lap_slots=None, first_home_trials=None):
+                    final_lap_slots=None, early_half_lap_slots=None, first_home_trials=None, retry_source=None):
     """Limit the uploaded job report to provenance and the official cutoff."""
     _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
           and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
@@ -130,6 +162,14 @@ def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_m
         by_slot[row['slot_sha256']] = row
     report = dict(schema=SCHEMA, role=role, archive_revision=archive_revision,
                   rows=[by_slot[key] for key in sorted(by_slot)])
+    if retry_source is not None:
+        _need(role == 'readback' and type(retry_source) is dict
+              and retry_source.keys() == {'run_id', 'attempt', 'code_sha'}
+              and type(retry_source['run_id']) is str and re.fullmatch(r'[1-9][0-9]{0,16}', retry_source['run_id'])
+              and type(retry_source['attempt']) is int and 0 < retry_source['attempt'] < 10**9
+              and type(retry_source['code_sha']) is str and COMMIT.fullmatch(retry_source['code_sha']),
+              'GORICAL_READBACK_RETRY_IDENTITY')
+        report['retry_source'] = retry_source
     for key, trials, error in (
         ('pace_trials', pace_trials, 'GORICAL_ORIGIN_PACE_REPORT_INVALID'),
         ('ordered_mc_calibration_trials', ordered_mc_calibration_trials, 'GORICAL_ORIGIN_ORDERED_MC_REPORT_INVALID'),
@@ -158,7 +198,7 @@ def _verified_rows(bundle, role):
         role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials'),
         ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
         final_lap_slots=report.get('final_lap_slots'), early_half_lap_slots=report.get('early_half_lap_slots'),
-        first_home_trials=report.get('first_home_trials')),
+        first_home_trials=report.get('first_home_trials'), retry_source=report.get('retry_source')),
           'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
     return {row['slot_sha256']: row for row in report['rows']}
 
@@ -174,8 +214,8 @@ def _shadow_bundle(packet, role):
 
 
 def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code_sha, archive_revision,
-                         producer, readback):
-    """Verify same-run independent clocks. The separate payload reader verifies AES and source binding."""
+                         producer, readback, allow_readback_retry=False):
+    """Verify independent clocks for the original producer or its explicit pre-cutoff readback retry."""
     expected = checked_row(expected)
     _need(isinstance(raw_cipher, bytes) and raw_cipher and sha256(raw_cipher).hexdigest() == expected['cipher_sha256'] and
           isinstance(expected_run_id, str) and re.fullmatch('[1-9][0-9]{0,16}', expected_run_id) and
@@ -183,12 +223,23 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
           'GORICAL_ARCHIVED_CIPHER_OR_RUN_INVALID')
     first = _shadow_bundle(producer, 'producer')
     second = _shadow_bundle(readback, 'readback')
-    _need(str(first['run_id']) == str(second['run_id']) == expected_run_id and
-          first['commit'] == second['commit'] == expected_code_sha and
-          producer['run']['event'] == readback['run']['event'] and
+    _need(str(first['run_id']) == expected_run_id and first['commit'] == expected_code_sha and
           first['job_id'] != second['job_id'] and first['artifact_id'] != second['artifact_id'] and
           (not first['runner_id'] or not second['runner_id'] or first['runner_id'] != second['runner_id']) and
           first['completed_at'] <= second['started_at'], 'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED')
+    retry_source = second['report'].get('retry_source')
+    if allow_readback_retry:
+        retry = readback['run']
+        source_identity = require_registered_readback_retry(producer, first, before=_time(retry['created_at']))
+        _need(first['run_id'] != second['run_id'] and
+              all(type(item['runner_id']) is int and item['runner_id'] > 0 for item in (first, second)) and
+              retry.get('event') == 'workflow_dispatch' and type(retry.get('run_attempt')) is int
+              and retry['run_attempt'] == readback['job'].get('run_attempt') == 1
+              and retry_source == source_identity, 'GORICAL_READBACK_RETRY_BINDING')
+    else:
+        _need(first['run_id'] == second['run_id'] and second['commit'] == expected_code_sha
+              and producer['run']['event'] == readback['run']['event'] and retry_source is None,
+              'GORICAL_INDEPENDENT_GITHUB_JOBS_REQUIRED')
     verified_at = second['completed_at']
     margin = _time(expected['cutoff_at']) - verified_at
     minimum_margin = timedelta(seconds=POLICY.minimum_margin_seconds)
@@ -203,6 +254,8 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
                    job_ids=[first['job_id'], second['job_id']],
                    artifact_ids=[first['artifact_id'], second['artifact_id']],
                    artifact_zip_digests=[first['archive_sha256'], second['archive_sha256']])
+    if allow_readback_retry:
+        receipt['readback_retry'] = retry_source_identity(readback['run'])
     pace_trial_sha = second['report'].get('pace_trials', {}).get(expected['slot_sha256'])
     if pace_trial_sha is not None:
         receipt['pace_trial_sha256'] = pace_trial_sha
@@ -239,6 +292,9 @@ def retain_server_evidence(packets):
         _need(len(packet['archive_bytes']) <= 24_576, 'GORICAL_SERVER_PROOF_ARCHIVE_LIMIT')
         copied = {key: {name: packet[key][name] for name in names if name in packet[key]}
                   for key, names in fields.items()}
+        if role == 'producer' and packet['run']['id'] != packets['readback']['run']['id']:
+            copied['run'].update(status=packet['run']['status'], conclusion=packet['run']['conclusion'])
+            copied['failed_readback'] = {key: packet['failed_readback'][key] for key in _FAILED_READBACK_FIELDS}
         if packet['run']['event'] == 'repository_dispatch':
             copied['run']['actor'] = {key: packet['run']['actor'][key] for key in ('id', 'login', 'type')}
         for name in ('repository', 'head_repository'):

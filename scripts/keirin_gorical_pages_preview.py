@@ -1,7 +1,7 @@
 """Render a read-only GORICAL proof on the existing Pages stylesheet."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
@@ -292,6 +292,32 @@ def _odds_snapshot(repo, day):
     return None, None
 
 
+def _retry_notification_day(repo, pin, run_id, code_sha, witnesses):
+    from race_ai.gorical.origin import _shadow_bundle, _verified_rows
+    from race_ai.gorical.shadow_archive import _run_manifest_path, verify_day_records
+    from race_ai.keirin_nationwide_cipher_history import read_blob_bytes
+
+    source = witnesses['producer']['run']
+    reader = witnesses['readback']['run']
+    if (source['id'] == reader['id'] or reader['id'] != int(run_id)
+            or reader['head_sha'] != code_sha or reader['event'] != 'workflow_dispatch'):
+        raise ValueError('GORICAL_PAGES_UPSTREAM_RUN_MISMATCH')
+    original_run = str(source['id'])
+    manifest = read_blob_bytes(repo, pin, _run_manifest_path(original_run), max_bytes=16_384)
+    if manifest is None:
+        raise ValueError('GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')
+    packet = json.loads(manifest)
+    if packet['run_id'] != original_run or packet['code_commit'] != source['head_sha']:
+        raise ValueError('GORICAL_PAGES_UPSTREAM_RUN_MISMATCH')
+    day = checked_day(packet['day_jst']).isoformat()
+    slots = tuple(_verified_rows(_shadow_bundle(witnesses['readback'], 'readback'), 'readback'))
+    expected = dict(run_id=run_id, attempt=reader['run_attempt'], code_sha=code_sha)
+    admitted = verify_day_records(repo, pin, day, holds=Counter(), slots=slots)
+    if not any(proof.get('readback_retry') == expected for _, _, proof in admitted):
+        raise ValueError('GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')
+    return day
+
+
 def _notification_day(repo, pin, run_id, code_sha, *, required_event=None):
     from race_ai.keirin_nationwide_cipher_history import read_blob_bytes
     from race_ai.gorical.shadow_archive import PREFIX, _run_manifest_path
@@ -300,12 +326,16 @@ def _notification_day(repo, pin, run_id, code_sha, *, required_event=None):
         raise ValueError('GORICAL_PAGES_UPSTREAM_CODE_REQUIRED')
     manifest = read_blob_bytes(repo, pin, _run_manifest_path(run_id), max_bytes=16_384)
     proof = read_blob_bytes(repo, pin, f'{PREFIX}/runs/{run_id}.github-origin.json', max_bytes=131_072)
-    if manifest is None or proof is None:
+    if proof is None:
         raise ValueError('GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')
     from race_ai.gorical.origin import restore_server_evidence
 
-    packet = json.loads(manifest)
     witnesses = restore_server_evidence(json.loads(proof))
+    if manifest is None:
+        if required_event is not None:
+            raise ValueError('GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')
+        return _retry_notification_day(repo, pin, run_id, code_sha, witnesses)
+    packet = json.loads(manifest)
     if (packet['run_id'] != run_id or packet['code_commit'] != code_sha
             or any(item['run']['id'] != int(run_id) or item['run']['head_sha'] != code_sha
                    or required_event is not None and item['run']['event'] != required_event
