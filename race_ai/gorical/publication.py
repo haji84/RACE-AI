@@ -1,5 +1,6 @@
 """Project independently verified P1 records onto a strict public preview."""
 from collections import Counter
+from copy import deepcopy
 from datetime import datetime, timedelta
 from itertools import permutations
 from math import fsum, isclose
@@ -9,6 +10,7 @@ from research.chatgpt_dt_r1.policy import check_race_day, checked_day, clock, di
 
 
 SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_GORICAL_V1'
+DISPLAY_SCHEMA = 'RACE_AI_KEIRIN_GORICAL_DISPLAY_V1'
 _MARGIN = timedelta(minutes=15)
 _PACKET_FIELDS = {'schema', 'day', 'observed_at', 'archive_commit', 'official_originals', 'holds', 'races'}
 _ROW_FIELDS = {'race_id', 'cutoff_at', 'verified_at', 'model_version', 'starter_cars',
@@ -20,6 +22,9 @@ _MARKETS = (('trifecta', 3, 4), ('exacta', 2, 2))
 _MODEL = re.compile(r'gorical-[a-z0-9-]{1,60}')
 _RACE_ID = re.compile(r'20[0-9]{10}')
 _COMMIT = re.compile(r'[0-9a-f]{40}')
+_DISPLAY_FIELDS = (_PACKET_FIELDS - {'holds'}) | {'published_at'}
+_DISPLAY_ROW_FIELDS = _ROW_FIELDS | {'first_display_at'}
+_IMMUTABLE_SELECTION_FIELDS = _ROW_FIELDS - {'result_status', 'result_top3'}
 
 
 def _need(ok, reason):
@@ -81,6 +86,69 @@ def checked_packet(packet):
         ordered.append((cutoff, race_id))
     _need(ordered == sorted(ordered), 'ROW_ORDER')
     return packet
+
+
+def display_snapshot_path(day):
+    return f'gorical-display/{checked_day(day).isoformat()}.json'
+
+
+def checked_display_snapshot(snapshot):
+    """Check the release draft's minimal fields, including the original display clock."""
+    _need(type(snapshot) is dict and snapshot.keys() == _DISPLAY_FIELDS
+          and snapshot['schema'] == DISPLAY_SCHEMA and type(snapshot['races']) is list, 'DISPLAY_FIELDS')
+    published = _utc_text(snapshot['published_at'])
+    _need(_utc_text(snapshot['observed_at']) <= published, 'DISPLAY_OBSERVATION_CLOCK')
+    rows = []
+    for row in snapshot['races']:
+        _need(type(row) is dict and row.keys() == _DISPLAY_ROW_FIELDS, 'DISPLAY_ROW_FIELDS')
+        first = _utc_text(row['first_display_at'])
+        _need(_utc_text(row['verified_at']) <= first <= published and first < _utc_text(row['cutoff_at']),
+              'DISPLAY_FIRST_CLOCK')
+        rows.append({key: row[key] for key in _ROW_FIELDS})
+    preview = {key: snapshot[key] for key in ('day', 'observed_at', 'archive_commit', 'official_originals')}
+    checked_packet(dict(preview, schema=SCHEMA, holds={}, races=rows))
+    return snapshot
+
+
+def project_display_snapshot(packet, *, publication_at, previous=None, is_archive_ancestor=None):
+    """Prepare one display snapshot against a caller's current CAS parent, without I/O."""
+    checked_packet(packet)
+    _need(type(publication_at) is datetime, 'DISPLAY_PUBLICATION_CLOCK')
+    published = clock(publication_at.isoformat())
+    observed = _utc_text(packet['observed_at'])
+    prior = {}
+    if previous is not None:
+        checked_display_snapshot(previous)
+        old_pin, new_pin = previous['archive_commit'], packet['archive_commit']
+        _need(previous['day'] == packet['day'] and _utc_text(previous['observed_at']) <= observed
+              and _utc_text(previous['published_at']) <= published
+              and previous['official_originals'] <= packet['official_originals'], 'DISPLAY_STALE_SNAPSHOT')
+        _need(old_pin == new_pin or (callable(is_archive_ancestor) and is_archive_ancestor(old_pin, new_pin) is True),
+              'DISPLAY_ARCHIVE_LINEAGE')
+        prior = {row['race_id']: row for row in previous['races']}
+        _need(prior.keys() <= {row['race_id'] for row in packet['races']}, 'DISPLAY_RACES_SHRANK')
+
+    rows = []
+    for row in packet['races']:
+        saved = prior.get(row['race_id'])
+        if saved is None:
+            if published >= _utc_text(row['cutoff_at']):
+                continue
+            first = published.isoformat()
+        else:
+            _need(all(row[key] == saved[key] for key in _IMMUTABLE_SELECTION_FIELDS), 'DISPLAY_SELECTION_CHANGED')
+            if (row['result_status'], row['result_top3']) != (saved['result_status'], saved['result_top3']):
+                _need(old_pin != new_pin, 'DISPLAY_RESULT_REQUIRES_NEW_ARCHIVE')
+                _need(row['result_status'] != 'PENDING', 'DISPLAY_RESULT_REGRESSION')
+            first = saved['first_display_at']
+        rows.append(dict(row, first_display_at=first))
+    snapshot = {key: packet[key] for key in ('day', 'observed_at', 'archive_commit', 'official_originals')}
+    result = checked_display_snapshot(dict(snapshot, schema=DISPLAY_SCHEMA, published_at=published.isoformat(), races=rows))
+    if previous is not None:
+        if rows == previous['races'] and result['official_originals'] == previous['official_originals']:
+            return deepcopy(previous)
+        _need(_utc_text(previous['observed_at']) < observed, 'DISPLAY_CONFLICTING_OBSERVATION')
+    return deepcopy(result)
 
 
 def _starter_cars(store, original, payload, private_pem):
