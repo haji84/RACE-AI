@@ -140,6 +140,36 @@ class RecoveryTests(TestCase):
             self.assertEqual(guard.call_count, 2)
             self.assertEqual(dispatch.call_args.args[1:], (DAY, ('c' * 64,)))
 
+    def test_official_recovery_uses_the_authenticated_native_site_notice(self):
+        repository = dict(id=recovery.github.REPO_ID, full_name=recovery.github.REPO)
+        actor = dict(id=41898282, login='github-actions[bot]', type='Bot')
+        payload = dict(action='keirin-gorical-line-hold-results-ready', sender=actor, repository=repository,
+                       client_payload=dict(run_id=ID, run_attempt=1, head_sha=CODE))
+        publisher = dict(path=recovery.SITE_WORKFLOW, id=ID, run_attempt=1, event='repository_dispatch',
+                         repository=repository, head_repository=repository, head_branch='main', head_sha=CODE,
+                         actor=actor, status='completed', conclusion='success')
+        gh = Mock()
+        with (patch.dict(os.environ, GITHUB_ACTOR=actor['login'], GITHUB_ACTOR_ID=str(actor['id'])),
+              patch.object(recovery.github, 'metadata', return_value=publisher) as lookup,
+              patch.object(recovery, '_verify_publication', return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED))
+              as publication, patch.object(recovery, '_state_slots', return_value=('c' * 64,)) as slots,
+              patch.object(recovery, '_dispatch_guard') as guard,
+              patch.object(recovery, '_dispatch', return_value=1234) as dispatch):
+            report = recovery.run_recovery('.', gh, payload, CODE, clock=lambda: NOW, dispatch=True)
+            lookup.assert_called_once_with(gh, f'{recovery.API}/actions/runs/{ID}/attempts/1')
+            publication.assert_called_once_with(gh, dict(action='completed', workflow_run=publisher), CODE, NOW,
+                                                allow_bot_dispatch=True)
+            self.assertEqual(report['observer_run_id'], 1234)
+            self.assertEqual(slots.call_count, 2)
+            guard.assert_called_once()
+            dispatch.assert_called_once_with(gh, DAY, ('c' * 64,))
+
+            dispatch.reset_mock()
+            untrusted = dict(payload, sender=dict(actor, type='User'))
+            with self.assertRaisesRegex(ValueError, 'NOTICE'):
+                recovery.run_recovery('.', gh, untrusted, CODE, clock=lambda: NOW, dispatch=True)
+            dispatch.assert_not_called()
+
     def test_dispatch_is_only_existing_observe_mode_on_main_with_exact_slot_hashes(self):
         client = Mock(return_value=b'{"workflow_run_id":1234}')
         self.assertEqual(recovery._dispatch(client, DAY, ('1' * 64, '2' * 64)), 1234)

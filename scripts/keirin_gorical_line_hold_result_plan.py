@@ -21,7 +21,6 @@ from scripts.keirin_dt_r1_line_hold_settle import _published_results_at
 WORKFLOW = '.github/workflows/keirin-gorical-line-hold-prospective-outcomes.yml'
 JOB = 'official-line-hold-prospective-outcomes'
 SCHEMA = 'GORICAL_LINE_HOLD_RESULT_PLAN_V1'
-SITE_RESULTS_NOTICE = 'keirin-gorical-line-hold-results-ready'
 _PLAN_FIELDS = {'schema', 'day_jst', 'code_sha', 'site_run_id', 'archive_commit', 'previous_result_commit',
                 'result_commit', 'published_at', 'origin_runs', 'evidence_sha256'}
 
@@ -38,30 +37,7 @@ def _need(condition, code):
 
 
 def _dispatched_publication(payload):
-    sender = payload.get('sender')
-    request = payload.get('client_payload')
-    repository = payload.get('repository', {})
-    _need(payload.get('action') == SITE_RESULTS_NOTICE
-          and type(repository) is dict
-          and repository.get('id') == site.github.REPO_ID and repository.get('full_name') == site.github.REPO
-          and os.getenv('GITHUB_ACTOR') == 'github-actions[bot]' and os.getenv('GITHUB_ACTOR_ID') == '41898282'
-          and site._publication_event(dict(event='repository_dispatch', actor=sender), allow_bot_dispatch=True)
-          and type(request) is dict and request.keys() == {'run_id', 'run_attempt', 'head_sha'}
-          and type(request['run_attempt']) is int and request['run_attempt'] == 1
-          and site.github.positive_id(request['run_id']) and site.github.sha(request['head_sha']), 'NOTICE')
-    endpoint = f"{site.API}/actions/runs/{request['run_id']}/attempts/1"
-    # The publisher dispatches just before Actions records its final job status.
-    for remaining in range(12, -1, -1):
-        run = site.github.metadata(site.github.call_gh, endpoint)
-        _need(site._repo_run(run, site.SITE_WORKFLOW) and run['run_attempt'] == 1
-              and run['id'] == request['run_id'] and run['head_sha'] == request['head_sha']
-              and run.get('event') == 'repository_dispatch'
-              and site._publication_event(run, allow_bot_dispatch=True), 'PUBLISHER_IDENTITY')
-        if run.get('status') == 'completed':
-            _need(site._completed(run), 'PUBLISHER_CONCLUSION')
-            return dict(action='completed', workflow_run=run)
-        _need(remaining and run.get('status') in site.github.ACTIVE, 'PUBLISHER_PENDING')
-        sleep(5)
+    return site._dispatched_publication(site.github.call_gh, payload, need=_need, wait=sleep)
 
 
 def auto_runtime(repo):

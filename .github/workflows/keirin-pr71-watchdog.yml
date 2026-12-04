@@ -18,7 +18,7 @@ on:
     types: [completed]
   repository_dispatch:
     types: [keirin-sealed-readback-finished, keirin-dt-r1-prospective-finished, keirin-dt-r1-retained,
-            keirin-official-sp-settled, keirin-dt-r1-registered-result-finished]
+            keirin-official-sp-settled, keirin-dt-r1-registered-result-finished, keirin-gorical-line-hold-results-ready]
   push:
     branches: [main]
     paths:
@@ -59,8 +59,9 @@ concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' &&
         format('keirin-pr71-monitored-watchdog-pr-{0}', github.event.pull_request.number) ||
-        (github.event_name == 'workflow_run' &&
-         github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
+        ((github.event_name == 'workflow_run' &&
+          github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' ||
+          github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready') &&
          'keirin-gorical-site-result-recovery') ||
         'keirin-pr71-monitored-watchdog-main' }}
   cancel-in-progress: false
@@ -121,7 +122,11 @@ jobs:
       github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' &&
       (
-        github.event_name == 'schedule' || github.event_name == 'repository_dispatch' ||
+        github.event_name == 'schedule' ||
+        (github.event_name == 'repository_dispatch' &&
+         (github.event.action != 'keirin-gorical-line-hold-results-ready' ||
+          (github.ref_protected && github.run_attempt == '1' && vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
+           github.actor_id == '41898282' && github.actor == 'github-actions[bot]'))) ||
         (github.event_name == 'workflow_run' && github.ref_protected && github.run_attempt == '1' &&
          vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
          github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
@@ -179,8 +184,10 @@ jobs:
           persist-credentials: false
       - name: Recover missing GORICAL official results after the scheduled public Site update
         if: >-
-          !cancelled() && github.event_name == 'workflow_run' &&
-          github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml'
+          !cancelled() &&
+          ((github.event_name == 'workflow_run' &&
+            github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml') ||
+           (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-gorical-line-hold-results-ready'))
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}

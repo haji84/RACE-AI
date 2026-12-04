@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 from subprocess import SubprocessError
+from time import sleep
 from urllib.parse import urlencode
 
 from race_ai import keirin_nationwide_cipher_history as archive
@@ -23,6 +24,7 @@ from scripts import keirin_official_sp_watchdog as github
 from scripts.keirin_public_site_results import validate_roster
 
 SITE_WORKFLOW = '.github/workflows/keirin-public-site-results.yml'
+SITE_RESULTS_NOTICE = 'keirin-gorical-line-hold-results-ready'
 SITE_BRANCH = 'state/keirin-public-results'
 SITE_JOB = 'publish-public-site-measurements'
 SITE_STEP = 'Check and publish both payout markets for the public Site'
@@ -65,6 +67,32 @@ def _publication_event(run, *, allow_bot_dispatch=False):
     actor = run.get('actor')
     return (allow_bot_dispatch and run.get('event') == 'repository_dispatch' and type(actor) is dict
             and (actor.get('id'), actor.get('login'), actor.get('type')) == (41898282, 'github-actions[bot]', 'Bot'))
+
+
+def _dispatched_publication(gh, payload, *, need, wait):
+    sender = payload.get('sender')
+    request = payload.get('client_payload')
+    repository = payload.get('repository')
+    need(payload.get('action') == SITE_RESULTS_NOTICE and type(repository) is dict
+         and repository.get('id') == github.REPO_ID and repository.get('full_name') == github.REPO
+         and os.getenv('GITHUB_ACTOR') == 'github-actions[bot]' and os.getenv('GITHUB_ACTOR_ID') == '41898282'
+         and _publication_event(dict(event='repository_dispatch', actor=sender), allow_bot_dispatch=True)
+         and type(request) is dict and request.keys() == {'run_id', 'run_attempt', 'head_sha'}
+         and type(request['run_attempt']) is int and request['run_attempt'] == 1
+         and github.positive_id(request['run_id']) and github.sha(request['head_sha']), 'NOTICE')
+    endpoint = f"{API}/actions/runs/{request['run_id']}/attempts/1"
+    # The publisher can send the notice before Actions records its final status.
+    for remaining in range(12, -1, -1):
+        run = github.metadata(gh, endpoint)
+        need(_repo_run(run, SITE_WORKFLOW) and run['run_attempt'] == 1
+             and run['id'] == request['run_id'] and run['head_sha'] == request['head_sha']
+             and run.get('event') == 'repository_dispatch'
+             and _publication_event(run, allow_bot_dispatch=True), 'PUBLISHER_IDENTITY')
+        if run.get('status') == 'completed':
+            need(_completed(run), 'PUBLISHER_CONCLUSION')
+            return dict(action='completed', workflow_run=run)
+        need(remaining and run.get('status') in github.ACTIVE, 'PUBLISHER_PENDING')
+        wait(5)
 
 
 def _pushed_revision(raw, started, completed):
@@ -286,7 +314,11 @@ def _dispatch(gh, day, slots):
 
 
 def run_recovery(repo, gh, payload, checkout, *, clock, dispatch=False):
-    publication = _verify_publication(gh, payload, checkout, clock())
+    bot_notice = payload.get('action') == SITE_RESULTS_NOTICE
+    if bot_notice:
+        payload = _dispatched_publication(gh, payload, wait=sleep,
+            need=lambda valid, reason: _need(valid, 'HOLD_SITE_RESULT_RECOVERY_' + reason))
+    publication = _verify_publication(gh, payload, checkout, clock(), allow_bot_dispatch=bot_notice)
     if publication is None:
         return {'state': 'SITE_RESULT_RECOVERY_NO_PUBLICATION'}
     day, run_id, before, after, pushed_at = publication
@@ -311,7 +343,9 @@ def main(argv=None):
     try:
         env = os.environ
         checkout = env.get('GITHUB_SHA')
-        _need(all(env.get(key) == value for key, value in RUNTIME.items())
+        event = env.get('GITHUB_EVENT_NAME')
+        _need(event in ('workflow_run', 'repository_dispatch')
+              and all(env.get(key) == value for key, value in (RUNTIME | {'GITHUB_EVENT_NAME': event}).items())
               and env.get('GH_TOKEN') and github.sha(checkout)
               and archive.RUN.fullmatch(env.get('GITHUB_RUN_ID', '')), 'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
         repo = archive._remote(args.repo, synthetic_local=False)
@@ -319,6 +353,7 @@ def main(argv=None):
               'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
         with Path(env['GITHUB_EVENT_PATH']).open('rb') as stream:
             payload = github.decode(stream.read(262145), 262144, INVALID)
+        _need(payload.get('action') == (SITE_RESULTS_NOTICE if event == 'repository_dispatch' else 'completed'))
         report = run_recovery(repo, github.call_gh, payload, checkout,
                               clock=lambda: datetime.now(timezone.utc), dispatch=args.dispatch)
     except (OSError, ValueError, KeyError, TypeError, SubprocessError) as error:
