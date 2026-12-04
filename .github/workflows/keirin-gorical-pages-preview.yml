@@ -136,7 +136,7 @@ jobs:
             exit "$status"
           fi
           proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" '
-            select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false
+            select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false and .display_hold == null
               and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1")
               and (if $display == "true" then
                 . as $preview | .display_dry_run |
@@ -152,7 +152,17 @@ jobs:
                   and .preview_packet_sha256 == $preview.packet_sha256
                   and .snapshot_path == ("gorical-display/" + $preview.day + ".json")
                   and .exact_readback == true and .exact_retry == true
-              else .display_dry_run == null end))' <<< "$output")"
+                  and ($preview.display_view |
+                    keys == ["html_sha256", "rendered_races", "rendered_results", "snapshot_sha256"]
+                    and .snapshot_sha256 == $preview.display_dry_run.snapshot_sha256
+                    and (.html_sha256 | test("^[a-f0-9]{64}$"))
+                    and (.rendered_races | type) == "number"
+                    and (.rendered_races | floor) == .rendered_races
+                    and .rendered_races == $preview.display_dry_run.eligible_races
+                    and (.rendered_results | type) == "number"
+                    and (.rendered_results | floor) == .rendered_results
+                    and .rendered_results >= 0 and .rendered_results <= .rendered_races)
+              else .display_dry_run == null and .display_view == null end))' <<< "$output")"
           printf '%s\n' "$proof"
           {
             printf '## GORICAL Pages preview proof\n\n~~~json\n'

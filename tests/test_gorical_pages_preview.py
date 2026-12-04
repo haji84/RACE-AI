@@ -1,6 +1,7 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -9,6 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from race_ai.gorical import publication
+from race_ai.keirin_note_view import canonical
 from research.chatgpt_dt_r1.policy import clock, digest
 from scripts import keirin_gorical_pages_preview as pages, keirin_publish_live_odds as odds_publisher
 
@@ -91,6 +94,10 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 self.assertTrue(receipt['exact_retry'])
                 self.assertFalse(receipt['published'])
                 self.assertEqual(receipt['evidence_sha256'], digest({k: v for k, v in receipt.items() if k != 'evidence_sha256'}))
+                view = result['display_view']
+                self.assertEqual(set(view), {'snapshot_sha256', 'html_sha256', 'rendered_races', 'rendered_results'})
+                self.assertEqual(view['snapshot_sha256'], receipt['snapshot_sha256'])
+                self.assertEqual((view['rendered_races'], view['rendered_results']), (eligible, 0))
                 self.assertNotIn(RACE, str(receipt))
                 self.assertNotIn('1-2-3', str(receipt))
                 self.assertEqual(list(Path(runner).iterdir()), [])
@@ -106,8 +113,79 @@ class GoricalPagesPreviewTests(unittest.TestCase):
 
             with self.subTest(file=file), TemporaryDirectory() as runner, patch.object(Path, 'read_bytes', altered):
                 with self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_DISPLAY_.*READBACK'):
-                    pages._stage_display_dry_run(Path(runner), source, digest(source), publication_at=observed)
+                    pages._stage_display_dry_run(ROOT, Path(runner), source, digest(source), publication_at=observed)
                 self.assertEqual(list(Path(runner).iterdir()), [])
+
+    def test_display_view_renders_corrected_result_and_upcoming_race_from_checked_snapshot(self):
+        from bs4 import BeautifulSoup
+
+        source = packet()
+        at = clock(OBSERVED)
+        original = publication.project_display_snapshot(source, publication_at=at)
+        revised = deepcopy(source)
+        closed = clock(CUTOFF) + timedelta(minutes=1)
+        revised.update(observed_at=closed.isoformat(), archive_commit='b' * 40)
+        row = revised['races'][0]
+        row.update(result_status='VERIFIED', result_top3=[2, 1, 3])
+        revised['races'].append(dict(row, race_id='202612022802', result_status='PENDING', result_top3=None,
+                                    cutoff_at=(closed + timedelta(minutes=20)).isoformat()))
+        snapshot = publication.project_display_snapshot(revised, publication_at=closed, previous=original,
+                                                         is_archive_ancestor=lambda *_: True)
+        snapshot_sha = sha256(canonical(snapshot) + b'\n').hexdigest()
+        with TemporaryDirectory() as folder:
+            out = Path(folder)
+            view = pages._stage_display_view(ROOT, out, snapshot, snapshot_sha)
+            raw = (out / 'gorical/index.html').read_bytes()
+            html = BeautifulSoup(raw, 'html.parser')
+            self.assertEqual(view, dict(snapshot_sha256=snapshot_sha, html_sha256=sha256(raw).hexdigest(),
+                                        rendered_races=2, rendered_results=1))
+            self.assertEqual(html.select_one('.gp-result[data-result-state="VERIFIED"] strong').text, '2–1–3')
+            self.assertEqual([tag.text for tag in html.select('.gp-race-head span')], ['締切済み', '締切前'])
+            self.assertEqual(html.select_one(f'time[datetime="{at.isoformat()}"]')['datetime'], at.isoformat())
+            self.assertFalse(html.select('.gp-price, .gp-odds-missing'))
+            self.assertEqual((out / 'style.css').read_bytes(), (ROOT / 'web/style.css').read_bytes())
+            self.assertEqual((out / 'gorical/gorical.css').read_bytes(), (ROOT / 'web/gorical-preview.css').read_bytes())
+        with TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, 'DISPLAY_VIEW_SNAPSHOT'):
+            pages._stage_display_view(ROOT, Path(folder), snapshot, 'e' * 64)
+
+    def test_automatic_display_hold_retains_normal_preview_while_manual_fails_closed(self):
+        source = packet()
+        with (TemporaryDirectory() as runner, patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+              patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+              patch('race_ai.gorical.publication.build_preview_packet', return_value=source),
+              patch.object(pages, '_stage_display_dry_run', side_effect=ValueError('fixture detail'))):
+            args = (ROOT, DAY, 'a' * 40, b'fixture-only', clock(OBSERVED), 'c' * 40)
+            with self.assertRaisesRegex(ValueError, 'fixture detail'):
+                pages._render_report(*args, display_dry_run=True)
+            report = pages._render_report(*args, display_dry_run=True, allow_display_hold=True)
+            self.assertEqual(report['display_hold'],
+                             {'state': 'GORICAL_DISPLAY_VIEW_HELD', 'error_type': 'ValueError'})
+            self.assertEqual(report['rendered_races'], 1)
+            self.assertNotIn('display_dry_run', report)
+            self.assertNotIn('display_view', report)
+            self.assertNotIn('fixture detail', json.dumps(report))
+            self.assertEqual(list(Path(runner).iterdir()), [])
+
+    def test_empty_display_has_no_cards_and_tampered_stage_fails_readback(self):
+        source = dict(packet(), races=[])
+        snapshot = publication.project_display_snapshot(source, publication_at=clock(OBSERVED))
+        snapshot_sha = sha256(canonical(snapshot) + b'\n').hexdigest()
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            outcome = pages._stage_display_view(ROOT, path, snapshot, snapshot_sha)
+            html = (path / 'gorical/index.html').read_text()
+            self.assertEqual((outcome['rendered_races'], outcome['rendered_results']), (0, 0))
+            self.assertIn('確認済みの予想はありません。', html)
+            self.assertNotIn('data-race-id=', html)
+        read = Path.read_bytes
+
+        def tampered(path):
+            raw = read(path)
+            return raw + b' ' if path.parent.name == 'gorical' and path.name == 'index.html' else raw
+
+        with TemporaryDirectory() as folder, patch.object(Path, 'read_bytes', tampered):
+            with self.assertRaisesRegex(ValueError, 'DISPLAY_VIEW_READBACK'):
+                pages._stage_display_view(ROOT, Path(folder), snapshot, snapshot_sha)
 
     def test_browser_check_only_extends_an_explicit_protected_manual_preview(self):
         pin, code = 'a' * 40, 'c' * 40
@@ -166,17 +244,18 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                   patch.object(pages, '_read_pin', return_value=pin) as check_pin,
                   patch.object(pages, '_notification_day', return_value=DAY) as notice,
                   patch.object(pages, '_render_report', return_value={'published': False}) as render):
-                self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 0)
+                self.assertEqual(pages.main(['--p1-refresh', '--display-dry-run', '--index-commit', pin]), 0)
                 self.assertEqual(json.loads(out.getvalue()), {'published': False})
                 check_pin.assert_called_once_with(ROOT, pin, current)
                 notice.assert_called_once_with(ROOT, pin, '12345', code, required_event='repository_dispatch')
-                render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code)
+                render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code,
+                                               display_dry_run=True, allow_display_hold=True)
             for extra, changes in (([], {}), (['--index-commit', pin, '--day', DAY], {}),
                                    (['--index-commit', pin], {'GITHUB_ACTOR_ID': '1'}),
                                    (['--index-commit', pin], {'GITHUB_EVENT_NAME': 'workflow_dispatch'})):
                 with (self.subTest(extra=extra, changes=changes),
                       patch.dict(os.environ, dict(env, **changes), clear=True), redirect_stdout(StringIO())):
-                    self.assertEqual(pages.main(['--p1-refresh', *extra]), 2)
+                    self.assertEqual(pages.main(['--p1-refresh', '--display-dry-run', *extra]), 2)
                     self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
     def test_p1_notification_requires_the_same_kind_of_native_run(self):
@@ -213,15 +292,16 @@ class GoricalPagesPreviewTests(unittest.TestCase):
               patch.object(pages, '_notification_day', return_value=DAY) as notice,
               patch.object(pages, 'require_source_ready_dispatch') as dispatch,
               patch.object(pages, '_render_report', return_value={'published': False}) as render):
-            self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 0)
+            self.assertEqual(pages.main(['--p1-refresh', '--display-dry-run', '--index-commit', pin]), 0)
             self.assertEqual(json.loads(out.getvalue()), {'published': False})
             check_pin.assert_called_once_with(ROOT, pin, current)
             notice.assert_called_once_with(ROOT, pin, '12345', code, required_event='schedule')
-            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code)
+            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code,
+                                           display_dry_run=True, allow_display_hold=True)
             dispatch.assert_not_called()
         with (patch.dict(os.environ, dict(env, GITHUB_REF_PROTECTED='false'), clear=True),
               redirect_stdout(StringIO())):
-            self.assertEqual(pages.main(['--p1-refresh', '--index-commit', pin]), 2)
+            self.assertEqual(pages.main(['--p1-refresh', '--display-dry-run', '--index-commit', pin]), 2)
             self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
     def test_score_refresh_rejects_manual_or_untrusted_invocation_before_key(self):

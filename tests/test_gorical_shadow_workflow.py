@@ -83,12 +83,21 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                        preview_packet_sha256=preview['packet_sha256'], snapshot_path=f'gorical-display/{DAY}.json',
                        eligible_races=1, late_first_display_races=0, verified_historical_results_held=0,
                        exact_readback=True, exact_retry=True, evidence_sha256='e' * 64)
+        display = dict(snapshot_sha256=receipt['snapshot_sha256'], html_sha256='c' * 64,
+                       rendered_races=1, rendered_results=0)
+        dry_run = dict(preview, display_dry_run=receipt, display_view=display)
         cases = (
             ('false', preview, True),
-            ('true', dict(preview, display_dry_run=receipt), True),
+            ('false', dry_run, False),
+            ('true', dry_run, True),
             ('true', preview, False),
-            ('true', dict(preview, display_dry_run=dict(receipt, preview_packet_sha256='c' * 64)), False),
-            ('true', dict(preview, display_dry_run=dict(receipt, unexpected=[])), False),
+            ('true', dict(preview, display_dry_run=receipt), False),
+            ('true', dict(dry_run, display_dry_run=dict(receipt, preview_packet_sha256='c' * 64)), False),
+            ('true', dict(dry_run, display_dry_run=dict(receipt, unexpected=[])), False),
+            ('true', dict(dry_run, display_view=dict(display, snapshot_sha256='b' * 64)), False),
+            ('true', dict(dry_run, display_view=dict(display, races=[])), False),
+            ('true', dict(dry_run, display_view=dict(display, rendered_results=2)), False),
+            ('true', dict(dry_run, display_view=dict(display, rendered_results=0.5)), False),
         )
         for mode, proof, succeeds in cases:
             with self.subTest(mode=mode, succeeds=succeeds), TemporaryDirectory() as tmp:
@@ -115,6 +124,15 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', recovery)
         self.assertIn('keirin_gorical_shadow recover', recovery)
         self.assertIn('--source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT"', recovery)
+
+    def test_early_display_uses_the_existing_read_only_job_and_exact_attested_pin(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        preview = workflow.split('  pages-preview:\n', 1)[1].split('  recover-origins:\n', 1)[0]
+        self.assertIn("needs.attest.result == 'success' && needs.attest.outputs.preview_revision != ''", preview)
+        self.assertIn('permissions:\n      contents: read\n      actions: read\n', preview)
+        self.assertIn('PREVIEW_REVISION: ${{ needs.attest.outputs.preview_revision }}', preview)
+        self.assertIn('--p1-refresh --display-dry-run --index-commit "$PREVIEW_REVISION"', preview)
+        self.assertNotIn('uses: actions/upload', preview)
 
     def execute(self, script, *, notice=None, meta=None, inventory=None, index=None, **changes):
         with TemporaryDirectory() as tmp:

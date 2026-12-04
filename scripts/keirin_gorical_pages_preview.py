@@ -61,14 +61,16 @@ def _odds_markets(row, quote_row, at):
     return usable
 
 
-def _tickets(title, selected, market):
+def _tickets(title, selected, market, *, show_odds=True):
     items, shown = [], 0
     quotes, stamp, label = market if market is not None else ({}, None, None)
     for ticket in selected:
         price = quotes.get(ticket)
         shown += price is not None
-        details = (f'<span class="gp-price">{price:g}倍</span>' if price is not None
-                   else '<span class="gp-odds-missing">オッズ未取得</span>')
+        details = ''
+        if show_odds:
+            details = (f'<span class="gp-price">{price:g}倍</span>' if price is not None
+                       else '<span class="gp-odds-missing">オッズ未取得</span>')
         items.append(f'<li><strong>{escape(ticket.replace("-", "–"))}</strong>{details}</li>')
     quote_time = (f'<p class="gp-market-time">オッズ {_time_tag(stamp)} {label}</p>'
                   if shown else '')
@@ -88,13 +90,16 @@ def _render_race(row, quotes, at):
         outcome_text += f'<span>三連単 {"的中" if trifecta else "不的中"} · 二車単 {"的中" if exacta else "不的中"}</span>'
     else:
         outcome_text = ''
-    t3, n3 = _tickets('三連単 上位4点', row['trifecta'], quotes.get('3t'))
-    t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'))
+    show_odds = 'first_display_at' not in row
+    t3, n3 = _tickets('三連単 上位4点', row['trifecta'], quotes.get('3t'), show_odds=show_odds)
+    t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'), show_odds=show_odds)
+    first_display = (f"\n    <div><dt>初回表示時刻</dt><dd>{_time_tag(row['first_display_at'])}</dd></div>"
+                     if 'first_display_at' in row else '')
     html = f"""<article class="gp-race" data-race-id="{escape(race_id)}">
   <header class="gp-race-head"><h3>第{int(race_id[-2:])}レース</h3><span>{'締切前' if open_race else '締切済み'}</span></header>
   <dl class="gp-clocks">
     <div><dt>投票締切</dt><dd>{_time_tag(row['cutoff_at'])}</dd></div>
-    <div><dt>独立読戻し</dt><dd>{_time_tag(row['verified_at'])}</dd></div>
+    <div><dt>独立読戻し</dt><dd>{_time_tag(row['verified_at'])}</dd></div>{first_display}
   </dl>
   <div class="gp-tickets">{t3}{t2}</div>
   <div class="gp-result" data-result-state="{row['result_status']}">{title}{outcome_text}</div>
@@ -104,8 +109,11 @@ def _render_race(row, quotes, at):
 
 
 def render_preview(packet, book=None):
-    packet = checked_packet(packet)
-    at = clock(packet['observed_at'])
+    return _render_page(checked_packet(packet), book)
+
+
+def _render_page(packet, book, *, display=False):
+    at = clock(packet['published_at' if display else 'observed_at'])
     odds_by_race = {}
     if book is not None:
         book = live.checked(book)
@@ -128,6 +136,8 @@ def render_preview(packet, book=None):
                         f'<h2 id="{heading}">{name}</h2><div class="gp-races">{"".join(cards)}</div></section>')
     venue_nav = f'<nav class="gp-venues" aria-label="開催場">{"".join(nav)}</nav>' if nav else ''
     cards = ''.join(sections) if sections else '<p class="gp-empty">確認済みの予想はありません。</p>'
+    odds_footer = ('' if display else
+                   '\n      <p>オッズは取得できた時点の表示です。予想と結果の照合は研究用に集計します。</p>')
     html = f"""<!doctype html>
 <html lang="ja">
 <head>
@@ -144,7 +154,7 @@ def render_preview(packet, book=None):
   <header class="gp-hero">
     <div class="gp-wrap">
       <a class="gp-back" href="https://haji84.github.io/RACE-AI/#keirin-public">← 競輪の公開予想</a>
-      <p class="gp-mode">公開前プレビュー</p>
+      <p class="gp-mode">{'表示用ドライラン' if display else '公開前プレビュー'}</p>
       <h1>GORICAL 競輪予想</h1>
       <p>締切15分前までに、別ランナーで原本の読戻しを確認した予想です。</p>
     </div>
@@ -161,8 +171,7 @@ def render_preview(packet, book=None):
     </dl>
     {venue_nav}
     {cards}
-    <footer class="gp-footer">
-      <p>オッズは取得できた時点の表示です。予想と結果の照合は研究用に集計します。</p>
+    <footer class="gp-footer">{odds_footer}
       <a href="https://github.com/haji84/RACE-AI/issues/611">GORICALの検証記録</a>
     </footer>
   </main>
@@ -174,11 +183,15 @@ def render_preview(packet, book=None):
 
 def stage_preview(repo, out, packet, book):
     """Build the Pages subtree without deploying it or retaining forecast JSON."""
+    return _stage_page(repo, out, packet, book)
+
+
+def _stage_page(repo, out, packet, book, *, display=False):
     from bs4 import BeautifulSoup
 
     if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
         raise ValueError('GORICAL_PAGES_EMPTY_TARGET_REQUIRED')
-    html, counts = render_preview(packet, book)
+    html, counts = _render_page(packet, None, display=True) if display else render_preview(packet, book)
     source = BeautifulSoup(html, 'html.parser')
     site = BeautifulSoup((repo / 'web' / 'index.html').read_bytes(), 'html.parser')
     if site.find(id='page-keirin-public') is None:
@@ -197,12 +210,26 @@ def stage_preview(repo, out, packet, book):
     (out / 'gorical').mkdir()
     for relative, body in files.items():
         (out / relative).write_bytes(body)
+    if display and any((out / relative).read_bytes() != body for relative, body in files.items()):
+        raise ValueError('GORICAL_PAGES_DISPLAY_VIEW_READBACK')
     return dict(counts, rendered_files=len(files), pages_path='gorical/index.html',
                 html_sha256=sha256(files['gorical/index.html']).hexdigest(),
                 packet_sha256=digest(packet), published=False)
 
 
-def _stage_display_dry_run(runner_temp, packet, preview_packet_sha, *, publication_at):
+def _stage_display_view(repo, out, snapshot, snapshot_sha):
+    from race_ai.gorical.publication import checked_display_snapshot
+    from race_ai.keirin_note_view import canonical
+
+    snapshot = checked_display_snapshot(snapshot)
+    if sha256(canonical(snapshot) + b'\n').hexdigest() != snapshot_sha:
+        raise ValueError('GORICAL_PAGES_DISPLAY_VIEW_SNAPSHOT')
+    report = _stage_page(repo, out, snapshot, None, display=True)
+    return dict(snapshot_sha256=snapshot_sha, **{key: report[key] for key in (
+        'html_sha256', 'rendered_races', 'rendered_results')})
+
+
+def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at):
     """Stage and verify display bytes in a private directory outside the HTML tree."""
     from race_ai.gorical.publication import checked_display_snapshot, display_snapshot_path, project_display_snapshot
     from race_ai.keirin_note_view import canonical
@@ -243,7 +270,9 @@ def _stage_display_dry_run(runner_temp, packet, preview_packet_sha, *, publicati
         retained = receipt_path.read_bytes()
         if retained != encoded or json.loads(retained) != receipt:
             raise ValueError('GORICAL_PAGES_DISPLAY_RECEIPT_READBACK')
-        return receipt
+        out = root / 'display-view'
+        out.mkdir()
+        return receipt, _stage_display_view(repo, out, retained_snapshot, receipt['snapshot_sha256'])
 
 
 def _odds_snapshot(repo, day):
@@ -294,7 +323,8 @@ def _read_pin(repo, pin, current):
     return pin
 
 
-def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False):
+def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False,
+                   allow_display_hold=False):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -311,8 +341,13 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
 
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
     if display_dry_run:
-        report['display_dry_run'] = _stage_display_dry_run(runner_temp, packet, report['packet_sha256'],
-                                                              publication_at=datetime.now(timezone.utc))
+        try:
+            report['display_dry_run'], report['display_view'] = _stage_display_dry_run(
+                repo, runner_temp, packet, report['packet_sha256'], publication_at=datetime.now(timezone.utc))
+        except (OSError, TypeError, ValueError, KeyError) as error:
+            if not allow_display_hold:
+                raise
+            report['display_hold'] = dict(state='GORICAL_DISPLAY_VIEW_HELD', error_type=type(error).__name__)
     return dict(report, schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
                 archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
                 official_originals=packet['official_originals'], holds=packet['holds'])
@@ -364,8 +399,8 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--score-refresh', action='store_true')
     mode.add_argument('--p1-refresh', action='store_true')
-    mode.add_argument('--display-dry-run', action='store_true',
-                      help='Read back a private display snapshot from an explicitly pinned manual preview.')
+    parser.add_argument('--display-dry-run', action='store_true',
+                        help='Read back a private display from a pinned manual preview or the attested P1 job.')
     args = parser.parse_args(argv)
     try:
         if args.score_refresh:
@@ -381,9 +416,13 @@ def main(argv=None):
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
         render_options = {}
         if args.display_dry_run:
-            if event != 'workflow_dispatch' or not args.day or not args.index_commit or args.upstream_run or args.upstream_sha:
+            pinned_manual = (event == 'workflow_dispatch' and args.day and args.index_commit
+                             and not (args.upstream_run or args.upstream_sha))
+            if not (args.p1_refresh or pinned_manual):
                 raise ValueError('GORICAL_PAGES_DISPLAY_PINNED_MANUAL_REQUIRED')
             render_options['display_dry_run'] = True
+            if args.p1_refresh:
+                render_options['allow_display_hold'] = True
         if args.browser_check:
             if event != 'workflow_dispatch' or args.score_refresh or args.p1_refresh:
                 raise ValueError('GORICAL_PAGES_BROWSER_MANUAL_REQUIRED')
