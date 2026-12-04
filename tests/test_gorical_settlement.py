@@ -578,6 +578,85 @@ class GoricalSettlementTests(unittest.TestCase):
                 self.assertEqual(trajectory['independent_final_lap_forecast_races'], expected_count)
                 self.assertEqual(trajectory['independent_early_half_lap_forecast_races'], expected_count)
 
+    def test_daily_first_home_uses_only_the_witnessed_crossing_and_reviewed_result_revision(self):
+        def source(race, at):
+            base = self.producer.source(race, at)
+            base.card['context'].update(lap_m=400, straight_m=55)
+            return freeze.OfficialInputs(base.card, base.history, {
+                'original_meta': self.original, 'target': {'source_sha256': '5' * 64},
+            }, fixture.matched_source_proof())
+
+        self.producer.folder = self.producer.folder.with_name('first-home')
+        with patch.object(freeze, '_official_programmed_distance', return_value=(2025, 5)):
+            self.producer.freeze_day(source=source, config=SimulationConfig(), collect_first_home_trial=True)
+        path, = self.producer.folder.iterdir()
+        raw = path.read_bytes()
+        payload = freeze.codec.decrypt_evidence(raw, self.private)
+        trial = payload['first_home_trial']
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
+        body = {key: value for key, value in self.proof.items() if key != 'evidence_sha256'} | row
+        readback = [dict(p, evidence_sha256=digest(p)) for p in (
+            body | {'first_home_trial_sha256': trial['trial_sha256']}, body,
+        )]
+        for rider in self.result['riders']:
+            rider['official_registration_id'] = rider['official_registration_id'].zfill(6)
+        car, registration = 3, self.result['riders'][2]['official_registration_id']
+        annotation = dict(
+            race_id=fixture.RACE, phase='FIRST_HOME_CROSSING', source='reviewed_video', car=car,
+            registration_id=registration, cutoff_at=fixture.CUTOFF.isoformat(),
+            official_original_sha256=self.original['evidence_sha256'],
+            result_revision_sha256=self.result['result_revision_evidence_sha256'],
+            observed_at=(fixture.CUTOFF + timedelta(minutes=4)).isoformat(),
+            reviewed_at=(fixture.CUTOFF + timedelta(minutes=8)).isoformat(),
+            source_url='https://example.invalid/approved-fixture', source_sha256='5' * 64, review_sha256='6' * 64,
+        )
+        approved = patch('race_ai.gorical.checkpoint_annotations._APPROVED_VIDEO_DERIVATIVES',
+                         {annotation['source_sha256']})
+        approved.start()
+        self.addCleanup(approved.stop)
+        report = self.score(records=[(row, raw, readback[0])] * 2,
+                            first_home_observations=('a' * 64, (annotation,)))
+        self.assertEqual(report['counts']['scored'], 1)
+        self.assertEqual(report['counts']['duplicate_records_ignored'], 1)
+        first_home = report['first_home_crossing']
+        self.assertEqual(first_home['coverage'], {'trial_records': 1, 'scored': 1})
+        self.assertAlmostEqual(first_home['scores']['model']['log_loss'],
+                               settlement.race_metrics(trial['leader'], [car])['log_loss'])
+        self.assertAlmostEqual(first_home['scores']['uniform']['log_loss'],
+                               settlement.race_metrics(dict.fromkeys(trial['leader'], 1 / 7), [car])['log_loss'])
+        for proof, reviewed, expected in (
+            (readback[0], (dict(annotation, phase='INITIAL'),), 'observation_held'),
+            (readback[0], (dict(annotation, result_revision_sha256='4' * 64),), 'observation_held'),
+            (readback[0], (), 'observation_missing'),
+            (readback[1], (annotation,), 'trial_unverified'),
+        ):
+            with self.subTest(expected=expected):
+                candidate = self.score(records=[(row, raw, proof)],
+                                       first_home_observations=('a' * 64 if reviewed else None, reviewed))
+                self.assertEqual(candidate['counts']['scored'], 1)
+                self.assertEqual(candidate['first_home_crossing']['coverage'], {'trial_records': 1, expected: 1})
+                self.assertIsNone(candidate['first_home_crossing']['scores'])
+        conflict = self.score(records=[(row, raw, proof) for proof in readback],
+                              first_home_observations=('a' * 64, (annotation,)))
+        self.assertNotIn('first_home_crossing', conflict)
+
+        store = SimpleNamespace(head=fixture.COMMIT, read=Mock())
+        lookup = lambda _: (self.original, self.result, [annotation['result_revision_sha256']])
+        at = fixture.CUTOFF + timedelta(minutes=10)
+        with (patch('race_ai.keirin_official_nationwide_records.RecordStore', return_value=store),
+              patch.object(settlement, '_official_lookups', return_value=(lookup, lookup, lookup)),
+              patch.object(settlement, 'load_observations', return_value=('a' * 64, (annotation,))) as observations):
+            retained = settlement.run_settlement('.', fixture.DAY, fixture.COMMIT, self.private,
+                                                 [(row, raw, readback[0])], now=lambda: at)
+            observations.assert_called_once_with('.', fixture.DAY, as_of=at)
+            self.assertEqual(retained['first_home_crossing'], first_home)
+            observations.side_effect = ValueError('fixture packet rejected')
+            held = settlement.run_settlement('.', fixture.DAY, fixture.COMMIT, self.private,
+                                             [(row, raw, readback[0])], now=lambda: at)
+            self.assertEqual(held['counts']['scored'], 1)
+            self.assertTrue(held['first_home_crossing']['observation_packet_held'])
+            self.assertEqual(held['first_home_crossing']['coverage'], {'trial_records': 1, 'observation_missing': 1})
+
     def test_live_timing_and_rank_share_one_authenticated_result_replay(self):
         verified = dict(self.result, source_verified_at=fixture.START.isoformat())
         timed = dict(verified, result_rows=[dict(item, half_lap_seconds=13.0) for item in verified['result_rows']])

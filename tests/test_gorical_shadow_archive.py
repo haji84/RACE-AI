@@ -264,6 +264,66 @@ class GoricalShadowArchiveTests(unittest.TestCase):
                 shadow_archive.public_score_report(day, dict(internal, exceptional_podium_races=invalid),
                                                    {'input_binding_sha256': 'd' * 64})
 
+    def test_first_home_score_projection_binds_approved_packet_without_leaking_metrics(self):
+        day = '2026-12-05'
+        binding = {'input_binding_sha256': 'a' * 64}
+        trial = dict(coverage={'trial_records': 2, 'observation_missing': 1, 'scored': 1},
+                     observation_packet_sha256='b' * 64, observation_packet_held=False,
+                     scores={'model': {'log_loss': .123}})
+        report = dict(counts={'scored': 1, 'verified_originals': 3}, first_home_crossing=trial)
+        public = shadow_archive.public_score_report(day, report, binding)
+        self.assertEqual(public['first_home_crossing'], {k: v for k, v in trial.items() if k != 'scores'})
+        self.assertEqual(json.loads(shadow_archive._public_score_bytes(public, day)), public)
+        self.assertNotIn('log_loss', str(public))
+        correction = dict(report, first_home_crossing=dict(trial, observation_packet_sha256='c' * 64))
+        self.assertNotEqual(public['evaluation_sha256'],
+                            shadow_archive.public_score_report(day, correction, binding)['evaluation_sha256'])
+        for changes in (
+            {'coverage': dict(trial['coverage'], race_id=1)},
+            {'coverage': {'trial_records': 2, 'scored': 2}},
+            {'observation_packet_sha256': None},
+            {'observation_packet_held': True},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'GORICAL_SCORE_PUBLIC_FIRST_HOME'):
+                shadow_archive.public_score_report(day, dict(report, first_home_crossing=trial | changes), binding)
+
+    def test_observation_review_leaves_the_same_daily_inputs_free_to_publish_a_preview(self):
+        from race_ai.gorical.score_privacy import DAY_METRICS_SCOPE, seal_score_metrics
+        from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+        day = '2026-12-05'
+        binding = {'input_binding_sha256': 'a' * 64}
+        report = dict(counts={'scored': 1, 'verified_originals': 1},
+                      first_home_crossing=dict(coverage={'trial_records': 1, 'scored': 1},
+                                               observation_packet_sha256='b' * 64, observation_packet_held=False))
+        review = shadow_archive.public_score_report(
+            day, dict(report, scope='APPROVED_FIRST_HOME_OBSERVATION_RESEARCH'), binding,
+        )
+        daily = shadow_archive.public_score_report(day, report, binding)
+        self.assertNotEqual(review['evaluation_sha256'], daily['evaluation_sha256'])
+        key = self.writer / OWNER_PUBLIC_KEY
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_bytes(self.pem)
+        official_pin = official.fetch_partial_head(self.writer, synthetic_local=True)
+        observed = day + 'T05:00:00+00:00'
+        common = dict(official_index_commit=official_pin, code_commit='c' * 40, synthetic_local=True)
+
+        def write(public, **options):
+            encrypted = seal_score_metrics(self.writer, day, report_ref=public['evaluation_sha256'],
+                                           scope=DAY_METRICS_SCOPE, observed_at=observed, metrics=report)
+            return append_score_revision(self.writer, day, public, encrypted_metrics=encrypted, **common, **options)
+
+        refresh = dict(run_id='12345', observed_at=observed)
+        self.assertTrue(write(review)['written'])
+        with self.assertRaisesRegex(ValueError, 'GORICAL_SCORE_PREVIEW_RESULT_REQUIRED'):
+            write(review, refresh=refresh)
+        kept = write(daily, refresh=refresh)
+        self.assertTrue(kept['preview'])
+        self.assertEqual(shadow_archive.score_preview_source(
+            self.writer, kept['revision'], day, daily['evaluation_sha256'],
+            code_commit=common['code_commit'], run_id=refresh['run_id'],
+        )['scored'], 1)
+
     def test_plaintext_v1_is_not_accepted_for_new_writes(self):
         report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f' * 64,
                       input_binding_sha256='e' * 64, counts={'scored': 1}, scores={'winner': {'log_loss': 1.1}})

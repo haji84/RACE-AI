@@ -342,7 +342,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
-                       score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW, **changes):
+                       score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
+                       review_diff='', first_home_score=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -364,6 +365,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 archive_delta = f'M\t{store.path}\nA\t{path}/{"c" * 64}.sealed.json'
 
             def git(_repo, *args):
+                if 'diff' in args:
+                    return 0, review_diff
                 return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
 
             def score_day(*args, **kwargs):
@@ -376,8 +379,11 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 if trajectory_counts is not None:
                     kwargs.get('trajectory_coverage', {}).update(trajectory_counts)
                 comparison = dict(eligible_matches=0, status='HELD_MATCHED_INPUT_AND_CUTOFF_ORIGINALS_REQUIRED')
-                return dict(counts=counts, comparison=comparison, coverage=score_coverage or {},
-                            evaluation_sha256='c' * 64, scores={'winner': {'log_loss': 0.7654321}})
+                report = dict(counts=counts, comparison=comparison, coverage=score_coverage or {},
+                              evaluation_sha256='c' * 64, scores={'winner': {'log_loss': 0.7654321}})
+                if first_home_score is not None:
+                    report['first_home_crossing'] = first_home_score
+                return report
 
             archive_reads = Mock()
             archive_reads.verify.return_value = iter(())
@@ -413,6 +419,43 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                           (today.isoformat(), 'a' * 40, b'fixture-private')])
         for value in forged.values():
             self.assertNotIn(value, run.output)
+
+    def test_protected_observation_push_scores_only_the_changed_approved_race_day(self):
+        before, day = 'a' * 40, '2026-11-27'
+        payload = dict(repository={'id': 1416489937, 'full_name': 'haji84/RACE-AI'}, before=before,
+                       after='b' * 40, ref='refs/heads/main', created=False, deleted=False, forced=False)
+        changed = '\n'.join((f'docs/evidence/gorical-611/first-home/{day}.observations.json',
+                             'docs/evidence/gorical-611/first-home/2026-11-26.observations.json',
+                             'docs/evidence/gorical-611/first-home/archive/2026-11-25.observations.json'))
+        def review(_, target, **options):
+            if target != day:
+                raise ValueError('fixture unreviewed packet')
+            return 'c' * 64, ({'race_id': '202611270101'},)
+
+        evidence = dict(coverage={'trial_records': 1, 'scored': 1}, observation_packet_sha256='c' * 64,
+                        observation_packet_held=False, scores={'model': {'log_loss': 0.25}})
+        with patch('race_ai.gorical.first_home_evaluation.load_observations', side_effect=review) as load:
+            run = self.run_entrypoint(
+                payload, GITHUB_EVENT_NAME='push', review_diff=changed, first_home_score=evidence,
+                score_counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1),
+            )
+            self.assertEqual(run.result, 0)
+            self.assertEqual([call.args[1] for call in run.settle.call_args_list], [day])
+            self.assertEqual(load.call_count, 2)
+            self.assertFalse(run.outputs)
+            run.append.assert_called_once()
+            self.assertEqual(run.append.call_args.args[2]['scope'], 'APPROVED_FIRST_HOME_OBSERVATION_RESEARCH')
+            self.assertNotIn('refresh', run.append.call_args.kwargs)
+            self.assertNotIn('log_loss', run.output)
+            for override in ({'forced': True}, {'after': 'f' * 40}, {'ref': 'refs/heads/feature'},
+                             {'repository': {'id': 1}}, {'before': '0' * 40}):
+                with self.subTest(override=override):
+                    held = self.run_entrypoint(payload | override, GITHUB_EVENT_NAME='push', review_diff=changed)
+                    self.assertEqual(held.result, 2)
+                    held.fetch.assert_not_called()
+            held = self.run_entrypoint(payload, GITHUB_EVENT_NAME='push', review_diff='')
+            self.assertEqual(held.result, 0)
+            held.settle.assert_not_called()
 
     def test_untrusted_notifications_and_non_manual_day_hold_before_checkout_key_and_fetch(self):
         for payload, changes in ((notice(action='other'), {}),
