@@ -17,6 +17,9 @@ on:
         description: 'Verify a private display snapshot for the explicit day and archive revision'
         type: boolean
         default: false
+      display_reference_run:
+        description: 'Earlier initial private display dry-run to verify against the new official results'
+        type: string
   workflow_run:
     workflows: ['GORICAL protected P1 shadow']
     types: [completed]
@@ -108,12 +111,19 @@ jobs:
       - name: Install the optional browser verifier
         if: github.event_name == 'workflow_dispatch' && inputs.browser_check
         run: python -m pip install --disable-pip-version-check playwright==1.56.0
+      - name: Fetch protected code ancestry for the referenced preview
+        if: github.event_name == 'workflow_dispatch' && inputs.display_reference_run != ''
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --filter=blob:none --unshallow origin refs/heads/main
+          fi
       - name: Render the independently verified forecasts in a private temporary Pages tree
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           PAGES_DAY: ${{ inputs.day }}
           PAGES_INDEX: ${{ inputs.index_commit }}
+          PAGES_DISPLAY_REFERENCE_RUN: ${{ inputs.display_reference_run }}
           GORICAL_PREVIEW_BROWSER_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_check && 'true' || 'false' }}
           GORICAL_DISPLAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.display_dry_run && 'true' || 'false' }}
           UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
@@ -123,6 +133,7 @@ jobs:
           set -euo pipefail
           umask 077
           status=0
+          reference_run="${PAGES_DISPLAY_REFERENCE_RUN:-}"
           args=(--day "$PAGES_DAY" --index-commit "$PAGES_INDEX" --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")
           if [ "$GORICAL_PREVIEW_BROWSER_CHECK" = true ]; then
             args+=(--browser-check)
@@ -130,12 +141,16 @@ jobs:
           if [ "$GORICAL_DISPLAY_DRY_RUN" = true ]; then
             args+=(--display-dry-run)
           fi
+          if [ -n "$reference_run" ]; then
+            args+=(--display-reference-run "$reference_run")
+          fi
           output="$(python -m scripts.keirin_gorical_pages_preview "${args[@]}")" || status=$?
           if [ "$status" -ne 0 ]; then
             printf '%s\n' "$output"
             exit "$status"
           fi
-          proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" '
+          proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" \
+            --arg reference "$reference_run" '
             select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false and .display_hold == null
               and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1")
               and (if $display == "true" then
@@ -162,7 +177,19 @@ jobs:
                     and (.rendered_results | type) == "number"
                     and (.rendered_results | floor) == .rendered_results
                     and .rendered_results >= 0 and .rendered_results <= .rendered_races)
-              else .display_dry_run == null and .display_view == null end))' <<< "$output")"
+              else .display_dry_run == null and .display_view == null end)
+              and (if $reference == "" then .display_reference == null else
+                . as $preview | .display_reference |
+                type == "object"
+                and keys == ["job_id", "retained_races", "run_id", "snapshot_sha256", "verified_result_updates"]
+                and (.run_id | tostring) == $reference and (.job_id | type == "number" and . == floor and . > 0)
+                and (.snapshot_sha256 | test("^[a-f0-9]{64}$"))
+                and (.retained_races | type == "number" and . == floor and . > 0)
+                and .retained_races <= $preview.display_view.rendered_races
+                and (.verified_result_updates | type == "number" and . == floor and . > 0)
+                and .verified_result_updates <= .retained_races
+                and .verified_result_updates <= $preview.display_view.rendered_results
+              end))' <<< "$output")"
           printf '%s\n' "$proof"
           {
             printf '## GORICAL Pages preview proof\n\n~~~json\n'
