@@ -226,6 +226,48 @@ def _origin_paths(repo, pin, day):
     return [path for path in paths.splitlines() if path.endswith('.origin.json')]
 
 
+def prefetch_day_record_blobs(repo, pin, day):
+    """Warm exact day objects before ordinary verification, without admitting any record."""
+    try:
+        if type(pin) is not str or archive.COMMIT.fullmatch(pin) is None:
+            return
+        if (archive._cmd(repo, 'config', '--local', '--type=bool', '--get', 'remote.origin.promisor', okay=True)
+                != (0, 'true')
+                or archive._cmd(repo, 'config', '--local', '--get', 'remote.origin.partialclonefilter', okay=True)
+                != (0, 'blob:none')):
+            return
+        repo = archive._remote(repo, synthetic_local=False)
+        prefix = f'{PREFIX}/{checked_day(day).isoformat()}/'
+        origin_path = re.compile(re.escape(prefix) + r'([0-9a-f]{64})\.origin\.json')
+        origins, paths = {}, set()
+        for path in _origin_paths(repo, pin, day):
+            if (match := origin_path.fullmatch(path)) is not None:
+                slot = match[1]
+                origins[path] = slot
+                paths.update((path, *_paths(slot, day)))
+        if not paths or archive.prefetch_pinned_blobs(repo, pin, paths, (prefix,)) != 'PINNED_BATCH_FETCHED':
+            return
+
+        manifests = set()
+        for path, slot in origins.items():
+            try:
+                proof = json.loads(archive.read_blob_bytes(repo, pin, path, max_bytes=16_384))
+                run = proof['run_id']
+                if (type(run) is str and archive.RUN.fullmatch(run)
+                        and proof['schema'] == 'GORICAL_PRE_CUTOFF_ORIGIN_V1'
+                        and proof['slot_sha256'] == slot and _day(proof) == day
+                        and digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
+                        == proof['evidence_sha256']):
+                    manifests.add(f'{PREFIX}/runs/{run}.github-origin.json')
+            except (KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
+                continue
+        if manifests:
+            archive.prefetch_pinned_blobs(repo, pin, manifests, tuple(sorted(manifests)))
+    except (OSError, TypeError, ValueError):
+        # The ordinary verifier owns reads and decisions even after a bulk read fails.
+        return
+
+
 def verify_day_records(repo, pin, day, *, holds=None, synthetic_local=False, slots=None):
     """Replay each durable server-origin proof before admitting its frozen ciphertext."""
     from .origin import verify_shadow_origin

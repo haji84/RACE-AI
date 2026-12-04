@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from collections import Counter
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -19,6 +19,70 @@ from research.chatgpt_dt_r1.policy import digest
 from tests.test_keirin_nationwide_cipher_history import git
 from tests.test_gorical_origin import packets, HEAD, RUN_ID
 from race_ai.gorical.origin import retain_server_evidence, verify_shadow_origin
+
+
+class GoricalArchivePrefetchTests(unittest.TestCase):
+    day = '2026-12-02'
+    pin = 'a' * 40
+    repo = Path('/workspace/reader')
+
+    def origin(self, slot):
+        return f'{shadow_archive.PREFIX}/{self.day}/{slot}.origin.json'
+
+    def proof(self, slot, run, **overrides):
+        proof = dict(schema='GORICAL_PRE_CUTOFF_ORIGIN_V1', run_id=run, slot_sha256=slot,
+                     cutoff_at='2026-12-02T01:15:00Z') | overrides
+        return json.dumps(dict(proof, evidence_sha256=digest(proof))).encode()
+
+    def test_warms_only_pinned_day_slots_and_valid_numeric_server_manifests(self):
+        slots = [char * 64 for char in 'bcdef1']
+        origins = {self.origin(slot): self.proof(slot, run) for slot, run in zip(
+            slots, ('123', '123', '../124', '004', '125', '126'), strict=True)}
+        corrupt = json.loads(origins[self.origin(slots[4])])
+        origins[self.origin(slots[4])] = json.dumps(dict(corrupt, evidence_sha256='0' * 64)).encode()
+        origins[self.origin(slots[5])] = self.proof(slots[5], '126', cutoff_at='9999-12-31T23:59:59Z')
+        paths = list(origins) + [self.origin('A' * 64), self.origin('nested/' + 'b' * 64),
+                                 self.origin('2' * 64).replace(self.day, '2026-12-03')]
+        with (patch.object(archive, '_remote', return_value=self.repo),
+              patch.object(archive, '_cmd', side_effect=[(0, 'true'), (0, 'blob:none')]),
+              patch.object(shadow_archive, '_origin_paths', return_value=paths) as listing,
+              patch.object(archive, 'read_blob_bytes', side_effect=lambda _repo, _pin, path, **_: origins[path]) as read,
+              patch.object(archive, 'prefetch_pinned_blobs', return_value='PINNED_BATCH_FETCHED') as prefetch):
+            shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day)
+        listing.assert_called_once_with(self.repo, self.pin, self.day)
+        day_prefix = f'{shadow_archive.PREFIX}/{self.day}/'
+        day_paths = {f'{day_prefix}{slot}.{kind}.json' for slot in slots for kind in ('origin', 'receipt', 'sealed')}
+        manifest = f'{shadow_archive.PREFIX}/runs/123.github-origin.json'
+        self.assertEqual(prefetch.call_args_list, [
+            call(self.repo, self.pin, day_paths, (day_prefix,)),
+            call(self.repo, self.pin, {manifest}, (manifest,)),
+        ])
+        self.assertEqual(read.call_args_list,
+                         [call(self.repo, self.pin, path, max_bytes=16_384) for path in origins])
+
+    def test_can_skip_full_or_non_blobless_repositories_without_fetching(self):
+        for git_config in ([(1, '')], [(0, 'false')], [(0, 'true'), (1, '')],
+                           [(0, 'true'), (0, 'tree:0')]):
+            with (self.subTest(git_config=git_config),
+                  patch.object(archive, '_cmd', side_effect=git_config),
+                  patch.object(archive, '_remote') as remote,
+                  patch.object(shadow_archive, '_origin_paths') as listing,
+                  patch.object(archive, 'prefetch_pinned_blobs') as fetch):
+                shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day)
+                remote.assert_not_called()
+                listing.assert_not_called()
+                fetch.assert_not_called()
+
+    def test_failed_bulk_fetch_leaves_normal_lazy_reads_available(self):
+        for outcome in ('BOUNDED_LAZY_READ_FALLBACK', archive.GitCipherArchiveError('fixture')):
+            with (self.subTest(outcome=outcome), patch.object(archive, '_remote', return_value=self.repo),
+                  patch.object(archive, '_cmd', side_effect=[(0, 'true'), (0, 'blob:none')]),
+                  patch.object(shadow_archive, '_origin_paths', return_value=[self.origin('b' * 64)]),
+                  patch.object(archive, 'read_blob_bytes') as read,
+                  patch.object(archive, 'prefetch_pinned_blobs', side_effect=[outcome]) as prefetch):
+                self.assertIsNone(shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day))
+                self.assertEqual(prefetch.call_count, 1)
+                read.assert_not_called()
 
 
 class GoricalShadowArchiveTests(unittest.TestCase):
