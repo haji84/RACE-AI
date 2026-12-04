@@ -307,6 +307,7 @@ jobs:
       - name: Independently restore and decrypt exact first ciphertexts
         id: read
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           ARCHIVE_REVISION: ${{ needs.freeze.outputs.archive_revision }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
