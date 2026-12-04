@@ -26,6 +26,10 @@ _SYMBOLS = frozenset("123456789") | {"落", "落再", "失", "故", "棄", "欠"
 class OfficialFormHistoryError(ValueError):
     """Fixed safe codes only; raw pages, identities and tokens stay private."""
 
+    def __init__(self, *args, refund_detail=None):
+        super().__init__(*args)
+        self.refund_detail = refund_detail
+
 
 def _need(ok, code):
     if not ok:
@@ -352,8 +356,16 @@ def parse_final_result(raw, *, expected_race_id, observed_at, expected_reference
           "FINAL_RACE_OR_CUTOFF_MISMATCH")
     _bind_final_identity(result, head, expected_race_id, cutoff, observed, calendar_receipt)
     payment = result.get("haraiGakuSubData")
-    _need(head.get("flgKekkaRefund") is False and type(payment) is dict and
-          payment.get("APartReturnDispFlg") is False, "REFUND_STATUS_UNVERIFIED")
+    full_refund = head.get("flgKekkaRefund")
+    partial_refund = payment.get("APartReturnDispFlg") if type(payment) is dict else None
+    if full_refund is not False or partial_refund is not False:
+        if full_refund is True or partial_refund is True:
+            detail = "EXPLICIT_REFUND_FLAG"
+        elif type(payment) is not dict:
+            detail = "PAYMENT_OBJECT_UNAVAILABLE"
+        else:
+            detail = "REFUND_FLAGS_UNVERIFIED"
+        raise OfficialFormHistoryError("OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED", refund_detail=detail)
     _need(result.get("haraiGakuDispFlg") is True and result.get("tyakujyunDispFlg") is True and
           result.get("bikouDispFlg") is False, "RESULT_NOT_FINAL_OR_UNAVAILABLE")
     updated = _updated(result.get("lastUpdateTime"), observed)
@@ -369,7 +381,9 @@ def parse_final_result(raw, *, expected_race_id, observed_at, expected_reference
               "FINAL_REGISTRATION_OR_CAR_MISMATCH")
         seen.add(car)
         status, place, note = _state(row)
-        _need(status != "DNS", "REFUND_STATUS_UNVERIFIED")
+        if status == "DNS":
+            raise OfficialFormHistoryError("OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED",
+                                           refund_detail="FROZEN_STARTER_DNS")
         if place is not None:
             _need(place <= len(starters), "FINAL_RANK_OUT_OF_RANGE")
             groups.setdefault(place, []).append(car)

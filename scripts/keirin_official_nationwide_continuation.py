@@ -71,6 +71,9 @@ _FINAL_RESULT_DIAGNOSTIC_CODES = frozenset({
     'OFFICIAL_FORM_FINAL_RANK_OUT_OF_RANGE',
     'OFFICIAL_FORM_FINAL_ORDER_AND_PAYOUT_DISAGREE',
 })
+_REFUND_HOLD_DETAILS = frozenset({
+    'EXPLICIT_REFUND_FLAG', 'PAYMENT_OBJECT_UNAVAILABLE', 'REFUND_FLAGS_UNVERIFIED', 'FROZEN_STARTER_DNS',
+})
 
 
 def now_utc():return datetime.now(timezone.utc)
@@ -727,10 +730,13 @@ def _publish_result(repo,doc,commit,private):
     return ack
 
 
-def _hold(context,stage,code,race_id=None):
+def _hold(context,stage,code,race_id=None,*,refund_detail=None):
     # Fixed stage labels and allowlisted codes form the public diagnostics.
     row=dict(stage=stage,code=code)
     if race_id is not None:row['race_id']=race_id
+    if (code == 'OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED' and type(refund_detail) is str
+            and refund_detail in _REFUND_HOLD_DETAILS):
+        row['refund_detail'] = refund_detail
     context.safe_holds.append(row);context.safe_holds=context.safe_holds[-32:]
 
 
@@ -992,13 +998,15 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 context.published_revisions.add((day,rid,meta['evidence_sha256']))
             except (ValueError,KeyError,TypeError,OSError) as error:
                 code = 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD'
+                refund_detail = None
                 if type(error) is sources.SourceError and error.args == ('OFFICIAL_CONTINUATION_RESULT_NOT_PUBLISHED',):
                     code = 'OFFICIAL_RESULT_NOT_YET_PUBLISHED'
                 elif (slot_hashes is not None and stage == 'OFFICIAL_FINAL_RESULT' and
                       type(error) is form.OfficialFormHistoryError and len(error.args) == 1 and
                       type(error.args[0]) is str and error.args[0] in _FINAL_RESULT_DIAGNOSTIC_CODES):
                     code = error.args[0]
-                _hold(context,stage,code,rid)
+                    refund_detail = error.refund_detail
+                _hold(context,stage,code,rid,refund_detail=refund_detail)
                 if session.halted:break
                 report['origin_held']+=1
         report['state']='OFFICIAL_SP_RESULT_POLL_COMPLETE'

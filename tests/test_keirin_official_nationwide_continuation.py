@@ -996,15 +996,24 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(parse_error) as unfinished:
             api.form.parse_final_result(raw.replace(b'"tyakujyunDispFlg": true', b'"tyakujyunDispFlg": false'),
                 expected_race_id='202611108101', observed_at=form_fixture.NOW, expected_reference=reference)
+        with self.assertRaises(parse_error) as refund:
+            api.form.parse_final_result(raw.replace(b'"flgKekkaRefund": false', b'"flgKekkaRefund": true'),
+                expected_race_id='202611108101', observed_at=form_fixture.NOW, expected_reference=reference)
         cutoff_code = 'OFFICIAL_FORM_FINAL_RACE_OR_CUTOFF_MISMATCH'
+        refund_code = 'OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED'
+        unknown_refund = parse_error(refund_code)
+        unknown_refund.refund_detail = 'private-source-value'
         cases = (
-            (slots, wrong_cutoff.exception, cutoff_code),
-            (slots, unfinished.exception, 'OFFICIAL_FORM_RESULT_NOT_FINAL_OR_UNAVAILABLE'),
-            (slots, parse_error('unexpected source response or token'), generic),
-            (slots, ValueError(cutoff_code), generic),
-            (None, wrong_cutoff.exception, generic),
+            (slots, wrong_cutoff.exception, dict(code=cutoff_code)),
+            (slots, unfinished.exception, dict(code='OFFICIAL_FORM_RESULT_NOT_FINAL_OR_UNAVAILABLE')),
+            (slots, refund.exception, dict(code=refund_code, refund_detail='EXPLICIT_REFUND_FLAG')),
+            (slots, unknown_refund, dict(code=refund_code)),
+            (slots, parse_error('unexpected source response or token'), dict(code=generic)),
+            (slots, ValueError(cutoff_code), dict(code=generic)),
+            (None, wrong_cutoff.exception, dict(code=generic)),
+            (None, refund.exception, dict(code=generic)),
             (slots, api.sources.SourceError('OFFICIAL_CONTINUATION_RESULT_NOT_PUBLISHED'),
-             'OFFICIAL_RESULT_NOT_YET_PUBLISHED'),
+             dict(code='OFFICIAL_RESULT_NOT_YET_PUBLISHED')),
         )
         for selection, error, expected in cases:
             with self.subTest(selection=bool(selection), error=type(error), expected=expected):
@@ -1024,7 +1033,7 @@ class RunnerTests(unittest.TestCase):
                 publish.assert_not_called()
                 self.assertEqual(report['settled_races'], 0)
                 self.assertEqual(report['safe_holds'], [
-                    dict(stage='OFFICIAL_FINAL_RESULT', code=expected, race_id=race_id)])
+                    dict(stage='OFFICIAL_FINAL_RESULT', race_id=race_id, **expected)])
 
     def test_late_live_readback_precedes_display_recovery_and_retries_failed_publication_without_notice(self):
         api=self.api();day='2030-01-15';rid='203001159801';older='203001159802'
