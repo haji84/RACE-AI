@@ -22,6 +22,32 @@ PUBLISH = (DAY, 10, BEFORE, AFTER, AT)
 
 
 class LineHoldAutomaticResultPlanTests(TestCase):
+    def test_publisher_dispatch_binds_the_first_native_run_and_waits_for_its_completion(self):
+        repo = {'id': plan.site.github.REPO_ID, 'full_name': plan.site.github.REPO}
+        actor = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
+        payload = dict(action='keirin-gorical-line-hold-results-ready', sender=actor,
+                       repository=repo, client_payload={'run_id': 10, 'run_attempt': 1, 'head_sha': HEAD})
+        run = dict(id=10, path=plan.site.SITE_WORKFLOW, head_branch='main', head_sha=HEAD,
+                   repository=repo, head_repository=repo, event='repository_dispatch', actor=actor,
+                   run_attempt=1, status='completed', conclusion='success')
+        env = {'GITHUB_ACTOR': actor['login'], 'GITHUB_ACTOR_ID': str(actor['id'])}
+        with (patch.dict(os.environ, env), patch.object(plan, 'sleep') as wait,
+              patch.object(plan.site.github, 'metadata', side_effect=[dict(run, status='in_progress'), run]) as lookup):
+            self.assertEqual(plan._dispatched_publication(payload), dict(action='completed', workflow_run=run))
+            self.assertEqual(lookup.call_count, 2)
+            self.assertTrue(all(call.args[1].endswith('/actions/runs/10/attempts/1') for call in lookup.call_args_list))
+            wait.assert_called_once_with(5)
+
+        with (patch.dict(os.environ, env), patch.object(plan.site.github, 'metadata') as lookup):
+            for bad in (dict(payload, sender=dict(actor, id=16)),
+                        dict(payload, client_payload=dict(payload['client_payload'], run_attempt=2))):
+                with self.assertRaisesRegex(ValueError, 'NOTICE'):
+                    plan._dispatched_publication(bad)
+            lookup.assert_not_called()
+            lookup.return_value = dict(run, head_sha=AFTER)
+            with self.assertRaisesRegex(ValueError, 'PUBLISHER'):
+                plan._dispatched_publication(payload)
+
     def invoke(self, *, before=None, after=None, publication=PUBLISH, receipts=None, count=3):
         _, selections, published = fixtures(count)
         roster = roster_for(selections)

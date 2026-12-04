@@ -171,10 +171,32 @@ jobs:
           needs.publish-protected-daily-racecards.result != 'cancelled' &&
           needs.publish-protected-daily-racecards.outputs.source_stopped != 'true'
         shell: bash
+        env:
+          GORICAL_RESULT_NOTICE_ELIGIBLE: >-
+            ${{ github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-settled' &&
+                github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+                github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
+                github.actor_id == '41898282' && github.actor == 'github-actions[bot]' }}
         run: |
           set -euo pipefail
           python -m unittest tests.test_keirin_public_site_results
-          bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters --fail-if-provider-paused
+          if [[ "$GORICAL_RESULT_NOTICE_ELIGIBLE" != true ]] || ! capture="$(mktemp)"; then
+            bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters --fail-if-provider-paused
+            exit 0
+          fi
+          trap 'rm -f "$capture"' EXIT
+          if bash scripts/keirin_publish_public_site_results.sh 0 --refresh-rosters --fail-if-provider-paused 2>&1 | tee "$capture"; then
+            if push="$(grep -E '^[[:blank:]]*[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}[[:blank:]]+HEAD -> state/keirin-public-results[[:blank:]]*$' "$capture")" &&
+               [[ "$push" != *$'\n'* ]]; then
+              read -r range _ <<< "$push"
+              if [[ "${range%%..*}" != "${range#*..}" ]]; then
+                printf 'canonical_result_pushed=true\n' >> "$GITHUB_OUTPUT" || true
+              fi
+            fi
+          else
+            status=("${PIPESTATUS[@]}")
+            exit "${status[0]}"
+          fi
       - name: Refresh both Kdreams markets for published Site tickets
         id: public-odds
         if: >-
@@ -213,3 +235,29 @@ jobs:
           RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: ${{ vars.RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED }}
         run: |
           python -m scripts.keirin_publish_meeting_rosters --repo "$GITHUB_WORKSPACE" --today
+      - name: Notify GORICAL of newly published line-hold results
+        if: >-
+          success() && steps.result-reconciliation.outcome == 'success' &&
+          steps.result-reconciliation.outputs.canonical_result_pushed == 'true' &&
+          github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-settled' &&
+          github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+          github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
+          github.actor_id == '41898282' && github.actor == 'github-actions[bot]'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == repository_dispatch && "$GITHUB_REPOSITORY" == haji84/RACE-AI &&
+             "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true &&
+             "$GITHUB_ACTOR_ID" == 41898282 && "$GITHUB_ACTOR" == 'github-actions[bot]' &&
+             "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,14}$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          jq -e '.action == "keirin-official-sp-settled" and .repository.id == 1416489937 and
+            .repository.full_name == "haji84/RACE-AI" and .sender.id == 41898282 and
+            .sender.login == "github-actions[bot]" and .sender.type == "Bot"' "$GITHUB_EVENT_PATH" >/dev/null || exit 0
+          jq -nc --argjson run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" '
+            {event_type:"keirin-gorical-line-hold-results-ready",
+             client_payload:{run_id:$run,run_attempt:1,head_sha:$head}}' |
+            timeout 15s gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches --input -
