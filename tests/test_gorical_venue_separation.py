@@ -63,6 +63,29 @@ class PreviousVenueTests(TestCase):
         self.assertEqual(counts['geocoded_different_venue_within_7_days'], 1)
         self.assertEqual(counts['separation_under_150_km_within_7_days'], 1)
 
+    def test_prior_reference_gaps_use_only_the_latest_eligible_other_venue(self):
+        rows = [
+            prior('2026-12-01', '57', 1),
+            prior('2026-12-03', '53', 1, available_at=self.card['inputs_as_of']),
+            prior('2026-11-25', '45', 2),
+            prior('2026-12-03', '38', 3),
+            prior('2026-12-03', '36', 4),
+            prior('2026-12-03', '53', 5),
+            prior('2026-12-03', '57', 5),
+            prior('2026-12-03', '61', 6),
+            prior('2026-12-03', '81', 7),
+        ]
+        counts = previous_venue_counts(self.card, rows)
+        self.assertEqual(counts['geocoded_different_venue_within_7_days'], 3)
+        self.assertEqual({key: n for key, n in counts.items() if key.startswith('missing_previous_venue_point_')}, {
+            'missing_previous_venue_point_57_within_7_days': 1,
+            'missing_previous_venue_point_57_within_14_days': 1,
+            'missing_previous_venue_point_45_within_14_days': 1,
+        })
+
+        counts = previous_venue_counts(dict(self.card, context={'venue': '53'}), rows)
+        self.assertFalse(any(key.startswith('missing_previous_venue_point_') for key in counts))
+
     def test_conflicting_latest_prior_venue_does_not_revive_an_older_one(self):
         rows = [prior('2026-12-01', '28', 1), prior('2026-12-02', '28', 1), prior('2026-12-02', '86', 1)]
         for order in (rows, list(reversed(rows))):
@@ -79,7 +102,8 @@ class PreviousVenueTests(TestCase):
         index = 'f' * 40
         store = SimpleNamespace(head=index, index={'originals': {race: {'cutoff_at': cutoff}}})
         proof = {'history_receipt_sha256': 'b' * 64}
-        inputs = SimpleNamespace(card=self.card, history=[prior('2026-12-02', '28', 1)],
+        inputs = SimpleNamespace(card=self.card, history=[prior('2026-12-02', '28', 1),
+                                                         prior('2026-12-02', '53', 2)],
                                  comparison_proof=proof)
         stdout = StringIO()
         with (patch('race_ai.gorical.venue_separation.records.RecordStore', return_value=store),
@@ -95,6 +119,8 @@ class PreviousVenueTests(TestCase):
         report = json.loads(stdout.getvalue())
         self.assertEqual(report['verified_races'], 1)
         self.assertEqual(report['counts']['geocoded_different_venue_within_7_days'], 1)
+        self.assertEqual(report['counts']['missing_previous_venue_point_53_within_7_days'], 1)
+        self.assertNotIn('official:000002', stdout.getvalue())
         self.assertEqual(report['input_set_sha256'], venue_separation.digest([proof]))
         self.assertNotIn('official:000001', stdout.getvalue())
         self.assertNotIn(race, stdout.getvalue())

@@ -24,10 +24,13 @@ VENUE_POINTS = {
     '26': (35.76967443857253, 139.4470502436161),
     '28': (35.70216897258056, 139.4229999032091),
     '34': (35.52909145, 139.7103695),
+    '36': (35.2512211599127, 139.1490876674652),
     '38': (34.969443, 138.420707),
     '48': (34.98466251082386, 136.64636135101318),
+    '61': (34.497655, 133.961545),
     '74': (33.553121858199574, 133.53272549898065),
     '75': (33.808283082342314, 132.74237662553787),
+    '81': (33.87204, 130.887741),
     '86': (33.32235, 131.497791),
 }
 SCHEMA = 'GORICAL_OFFICIAL_VENUE_SEPARATION_COVERAGE_V1'
@@ -88,20 +91,22 @@ def previous_venue_counts(card, history):
             continue
         prior_venue, = options
         age = (target_day - latest[rider]).days
-        if venue != prior_venue and {venue, prior_venue} <= VENUE_POINTS.keys():
-            band = _separation_band(prior_venue, venue)
-        else:
-            band = None
+        same_venue = venue == prior_venue
+        target_has_point = venue in VENUE_POINTS
+        prior_has_point = prior_venue in VENUE_POINTS
+        band = _separation_band(prior_venue, venue) if not same_venue and target_has_point and prior_has_point else None
         for days in HORIZONS:
             if age > days:
                 continue
-            if venue == prior_venue:
+            if same_venue:
                 counted[f'same_venue_within_{days}_days'] += 1
             else:
                 counted[f'different_venue_within_{days}_days'] += 1
                 if band is not None:
                     counted[f'geocoded_different_venue_within_{days}_days'] += 1
                     counted[f'separation_{band}_within_{days}_days'] += 1
+                elif target_has_point:
+                    counted[f'missing_previous_venue_point_{prior_venue}_within_{days}_days'] += 1
     return counted
 
 
