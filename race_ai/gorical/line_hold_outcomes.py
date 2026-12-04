@@ -22,6 +22,7 @@ from .score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE, check_score_
 
 SCORE_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1'
 SCOPE = 'RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES'
+EXACT_MATCH, AFTER_BOTH_CUTOFFS = 'EXACT_MATCH', 'AFTER_BOTH_CUTOFFS'
 _REPLAY_WORKFLOW = '.github/workflows/keirin-gorical-line-hold-replay.yml'
 _RESULT_REF = 'refs/remotes/origin/' + RESULT_REF.removeprefix('refs/heads/')
 _METRICS_MEMBER = 'metrics.sealed.json'
@@ -129,7 +130,7 @@ def _read_replay(client, day, run_id, attempt, code_sha, private_pem, at):
 
 
 def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, result_commit, private_pem,
-             client=None, now=None):
+             cutoff_policy=EXACT_MATCH, client=None, now=None):
     """Authenticate a successful protected replay before opening either public result blob."""
     day_date = checked_day(day)
     at = now or datetime.now(timezone.utc)
@@ -137,6 +138,7 @@ def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, resul
           and isinstance(replay_run_id, str) and archive.RUN.fullmatch(replay_run_id)
           and type(replay_attempt) is int and 1 <= replay_attempt < 10**9
           and all(isinstance(pin, str) and archive.COMMIT.fullmatch(pin) for pin in (replay_code_sha, result_commit))
+          and cutoff_policy in (EXACT_MATCH, AFTER_BOTH_CUTOFFS)
           and type(private_pem) is bytes and bool(private_pem), 'SCOPE')
     _known_ancestor(repo, replay_code_sha, 'HEAD', 'REPLAY_CODE_ANCESTRY')
     try:
@@ -152,11 +154,14 @@ def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, resul
     outcomes, checked_at = public_scores._index_results(published, day, at)
     rosters = public_scores._index_roster(roster, day, checked_at)
     rows, markets = [], {}
+    distinct_cutoff_scored = 0
     for race_id, selection, forecast in cases:
-        status, finish = public_scores._result(outcomes.get(race_id), selection, checked_at,
-                                               rosters.get(race_id), allow_distinct_cutoffs=False)
+        roster_row = rosters.get(race_id)
+        status, finish = public_scores._result(outcomes.get(race_id), selection, checked_at, roster_row,
+                                               allow_distinct_cutoffs=cutoff_policy == AFTER_BOTH_CUTOFFS)
         row = dict(race_id=race_id, state=status)
         if finish is not None:
+            distinct_cutoff_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
             row['scores'] = _scores(forecast, finish, None)
             for market, values in row['scores'].items():
                 markets.setdefault(market, []).append(values)
@@ -167,7 +172,7 @@ def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, resul
         replay_code_sha=replay_code_sha, replay_artifact_id=verified['artifact_id'],
         replay_zip_sha256=verified['archive_sha256'], replay_evidence_sha256=verified['report']['evidence_sha256'],
         result_commit=pin, result_sha256=result_sha, roster_sha256=roster_sha,
-        cutoff_policy='EXACT_MATCH', evaluated_at=at.isoformat(),
+        cutoff_policy=cutoff_policy, evaluated_at=at.isoformat(), distinct_cutoff_scored=distinct_cutoff_scored,
         result_checked_at=checked_at.isoformat() if checked_at is not None else None, cohort_forecasts=len(cases),
         scored_races=counts['matched'], result_states={key: counts[key] for key in public_scores._RESULT_STATES},
         prospective_forecasts=0, official_originals=0, provider_source_requests=0, state_writes=0,

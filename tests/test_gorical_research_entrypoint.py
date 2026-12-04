@@ -183,7 +183,7 @@ class LineHoldOutcomesEntrypointTests(TestCase):
                    replay_evidence_sha256='2' * 64, result_commit=result_commit,
                    result_sha256='3' * 64, roster_sha256='4' * 64, cutoff_policy='EXACT_MATCH',
                    evaluated_at='2026-12-04T03:35:00+00:00', result_checked_at='2026-12-04T03:30:00+00:00',
-                   cohort_forecasts=4, scored_races=0,
+                   cohort_forecasts=4, scored_races=0, distinct_cutoff_scored=0,
                    result_states=dict(matched=0, held=0, pending=0, missing=4, malformed=0, roster_unverified=0),
                    prospective_forecasts=0, official_originals=0, provider_source_requests=0, state_writes=0)
     argv = ['official-line-hold-outcomes', '--repo', '.', '--day', '2026-12-04',
@@ -209,6 +209,7 @@ class LineHoldOutcomesEntrypointTests(TestCase):
             self.assertNotIn(self.secret, os.environ)
         run.assert_called_once_with(Path('.'), '2026-12-04', replay_run_id='47222093506', replay_attempt=1,
                                     replay_code_sha=self.replay_code, result_commit=self.result_commit,
+                                    cutoff_policy='EXACT_MATCH',
                                     private_pem=b'fixture-only')
         self.assertEqual(seal.call_args.args[1:], (self.receipt, owner, self.metrics_scope))
         observed = json.loads(output.getvalue())

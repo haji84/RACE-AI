@@ -90,6 +90,8 @@ def _parser():
     line_outcomes.add_argument('--replay-attempt', type=int, default=1)
     line_outcomes.add_argument('--replay-code-sha', required=True)
     line_outcomes.add_argument('--result-commit', required=True)
+    line_outcomes.add_argument('--cutoff-policy', choices=('EXACT_MATCH', 'AFTER_BOTH_CUTOFFS'), default='EXACT_MATCH',
+                               help='Require matching deadlines or verify retrospective results after both deadlines.')
     line_outcomes.add_argument('--sealed-metrics', type=Path, required=True)
     weather = commands.add_parser('weather-audit', help='Audit retained official pre-race source fields.')
     weather.add_argument('--repo', type=Path, required=True)
@@ -293,11 +295,11 @@ def _line_hold_outcomes_report(args):
         raise ValueError('GORICAL_LINE_HOLD_OWNER_KEY_REQUIRED')
     binding = dict(day_jst=args.day, replay_run_id=args.replay_run_id, replay_attempt=args.replay_attempt,
                    replay_code_sha=args.replay_code_sha, result_commit=args.result_commit)
-    report, details = evaluate(args.repo, args.day, private_pem=private,
+    report, details = evaluate(args.repo, args.day, private_pem=private, cutoff_policy=args.cutoff_policy,
                                **{key: value for key, value in binding.items() if key != 'day_jst'})
-    required = dict(schema=SCORE_SCHEMA, scope=SCOPE, cutoff_policy='EXACT_MATCH', **binding)
+    required = dict(schema=SCORE_SCHEMA, scope=SCOPE, cutoff_policy=args.cutoff_policy, **binding)
     zeros = ('prospective_forecasts', 'official_originals', 'provider_source_requests', 'state_writes')
-    counts = ('cohort_forecasts', 'scored_races', 'replay_artifact_id', *zeros)
+    counts = ('cohort_forecasts', 'scored_races', 'distinct_cutoff_scored', 'replay_artifact_id', *zeros)
     replay_hashes = ('replay_zip_sha256', 'replay_evidence_sha256')
     source_hashes = ('result_sha256', 'roster_sha256')
     public = {key: report[key] for key in (*required, *counts, *replay_hashes, *source_hashes,
@@ -313,6 +315,8 @@ def _line_hold_outcomes_report(args):
                                                           'roster_unverified'}
             or any(type(count) is not int or count < 0 for count in states.values())
             or public['scored_races'] != states['matched'] or public['cohort_forecasts'] != sum(states.values())
+            or public['distinct_cutoff_scored'] > public['scored_races']
+            or (args.cutoff_policy == 'EXACT_MATCH' and public['distinct_cutoff_scored'] != 0)
             or result_at is not None and clock(result_at) > evaluated_at):
         raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_REPORT')
     for key in replay_hashes:
