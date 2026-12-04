@@ -46,7 +46,7 @@ def _count(value, limit):
 
 def _phase_counts(phases, authenticated):
     _need(type(phases) is dict and phases.keys() == set(PHASES))
-    annotations = 0
+    annotations = initial_references = 0
     for phase, row in phases.items():
         _need(type(row) is dict and row.keys() == {'missing_reference', 'unassessed_without_authenticated_pair', 'sources'}
               and _count(row['missing_reference'], authenticated)
@@ -58,14 +58,17 @@ def _phase_counts(phases, authenticated):
         for source, counts in row['sources'].items():
             _need(type(counts) is dict and counts.keys() == {'references', 'scored'}
                   and _count(counts['references'], present) and counts['references'] > 0
-                  and type(counts['scored']) is int and counts['scored'] == counts['references']
+                  and type(counts['scored']) is int
+                  and counts['scored'] == (0 if phase == 'INITIAL' else counts['references'])
                   and (source != 'official_result' or phase in ('FINAL_BACK', 'GOAL')))
             total += counts['references']
             if source != 'official_result':
                 annotations += counts['references']
+        if phase == 'INITIAL':
+            initial_references = total
         _need(present <= total and (phase != 'GOAL'
               or row['sources'].get('official_result', {}).get('scored', 0) == authenticated))
-    return annotations
+    return annotations, initial_references
 
 
 def _check_timing(timing, authenticated):
@@ -99,11 +102,13 @@ def _complete(receipt):
           and _count(coverage['official_results_authenticated'], 5)
           and _count(coverage['annotations_bound'], len(PHASES) * len(_SOURCE_LABELS) * 5)
           and receipt['archive_origin_holds'] == {} and type(holds) is dict
-          and holds.keys() <= {'normal_official_result_unavailable'}
-          and all(type(value) is int and 0 < value <= 5 for value in holds.values()))
+          and holds.keys() <= {'normal_official_result_unavailable', 'initial_lap_crossing_forecast_unavailable'}
+          and all(_count(value, 5 * (len(_SOURCE_LABELS) - 1)) and value > 0 for value in holds.values()))
     authenticated = coverage['official_results_authenticated']
+    annotations, initial_references = _phase_counts(receipt['phases'], authenticated)
     _need(authenticated + holds.get('normal_official_result_unavailable', 0) == 5
-          and _phase_counts(receipt['phases'], authenticated) == coverage['annotations_bound'])
+          and annotations == coverage['annotations_bound']
+          and initial_references == holds.get('initial_lap_crossing_forecast_unavailable', 0))
     _check_timing(receipt['half_lap'], authenticated)
 
 

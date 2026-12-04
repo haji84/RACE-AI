@@ -113,6 +113,31 @@ class RetainedCheckpointTests(TestCase):
         self.client.json.assert_any_call(ATTEMPT)
         self.client.json.assert_any_call(ATTEMPT + '/jobs?per_page=100')
 
+    def test_unscored_initial_lap_references_need_the_matching_hold_count(self):
+        self.report['coverage']['annotations_bound'] = 2
+        self.report['holds']['initial_lap_crossing_forecast_unavailable'] = 2
+        self.report['phases']['INITIAL'].update(
+            missing_reference=3, sources={'reviewed_video': dict(references=1, scored=0),
+                                          'editorial_explicit': dict(references=1, scored=0)})
+        valid = deepcopy(self.report)
+        receipt = self.zip()
+        found = self.find()
+        self.assertIsNotNone(found)
+        self.assertEqual(found['receipt'], receipt)
+
+        for inconsistent in ('wrong_count', 'false_score', 'unsupported_bell_hold'):
+            with self.subTest(inconsistent=inconsistent):
+                self.report = deepcopy(valid)
+                if inconsistent == 'wrong_count':
+                    self.report['holds']['initial_lap_crossing_forecast_unavailable'] = 1
+                elif inconsistent == 'false_score':
+                    self.report['phases']['INITIAL']['sources']['reviewed_video']['scored'] = 1
+                else:
+                    self.report['phases']['BELL'] = self.report['phases']['INITIAL']
+                    self.report['phases']['INITIAL'] = valid['phases']['BELL']
+                self.zip()
+                self.assertIsNone(self.find())
+
     def test_wrong_result_clock_and_close_or_transient_proofs_are_misses(self):
         old = deepcopy(self.report)
         for report in (

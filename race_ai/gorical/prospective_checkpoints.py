@@ -272,6 +272,10 @@ def score_checkpoint_cohort(registration, registered_originals, verified_records
             coverage['annotations_bound'] += 1
         for phase, source, leader in observed:
             references[phase][source].add(race)
+            # The frozen baseline INITIAL distribution describes the starting order.
+            if phase == 'INITIAL':
+                holds['initial_lap_crossing_forecast_unavailable'] += 1
+                continue
             try:
                 saved = payload['forecast']['phases'][phase]['leader']
                 if saved.keys() != field.keys():

@@ -233,6 +233,22 @@ class CheckpointCohortTests(TestCase):
         self.assertEqual(report['holds']['annotation_conflicts_with_official_result'], 1)
         self.assertEqual(set(report['phases']['FINAL_BACK']['sources']), {'official_result'})
 
+    def test_initial_lap_reference_does_not_score_the_frozen_start_order(self):
+        label = dict(race_id=RACES[0], car=2, registration_id='000002',
+                     official_original_sha256=self.orig[RACES[0]]['evidence_sha256'],
+                     result_revision_sha256='b' * 64)
+        report, _ = self.evaluate(annotations=[
+            dict(label, phase='INITIAL', source='reviewed_video'),
+            dict(label, phase='BELL', source='editorial_explicit'),
+        ])
+        self.assertEqual(report['coverage']['annotations_bound'], 2)
+        self.assertEqual(report['coverage']['annotations_held'], 0)
+        self.assertEqual(report['phases']['INITIAL']['missing_reference'], 1)
+        self.assertEqual(report['phases']['INITIAL']['sources']['reviewed_video'],
+                         dict(references=1, scored=0, scores=None))
+        self.assertEqual(report['holds']['initial_lap_crossing_forecast_unavailable'], 1)
+        self.assertEqual(report['phases']['BELL']['sources']['editorial_explicit']['scored'], 1)
+
     def test_registration_is_the_exact_published_five_case_plan(self):
         repo = Path(__file__).resolve().parents[1]
         actual = audit.read_registration(repo, DAY)
