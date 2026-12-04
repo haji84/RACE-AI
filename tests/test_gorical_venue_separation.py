@@ -82,7 +82,7 @@ class PreviousVenueTests(TestCase):
             'missing_previous_venue_point_45_days_8_to_14': 1,
         })
 
-        counts = previous_venue_counts(dict(self.card, context={'venue': '53'}), rows)
+        counts = previous_venue_counts(dict(self.card, context={'venue': '54'}), rows)
         self.assertFalse(any(key.startswith('missing_previous_venue_point_') for key in counts))
 
     def test_previous_venue_cells_require_multiple_races_and_partition_small_counts(self):
@@ -115,7 +115,8 @@ class PreviousVenueTests(TestCase):
         store = SimpleNamespace(head=index, index={'originals': {race: {'cutoff_at': cutoff}}})
         proof = {'history_receipt_sha256': 'b' * 64}
         inputs = SimpleNamespace(card=self.card, history=[prior('2026-12-02', '28', 1),
-                                                         prior('2026-12-02', '53', 2)],
+                                                         prior('2026-12-02', '53', 2),
+                                                         prior('2026-12-02', '57', 3)],
                                  comparison_proof=proof)
         stdout = StringIO()
         with (patch('race_ai.gorical.venue_separation.records.RecordStore', return_value=store),
@@ -130,9 +131,9 @@ class PreviousVenueTests(TestCase):
         self.assertEqual(result, 0)
         report = json.loads(stdout.getvalue())
         self.assertEqual(report['verified_races'], 1)
-        self.assertEqual(report['counts']['geocoded_different_venue_within_7_days'], 1)
+        self.assertEqual(report['counts']['geocoded_different_venue_within_7_days'], 2)
         self.assertEqual(report['counts']['missing_previous_venue_point_other_days_1_to_7'], 1)
-        self.assertNotIn('missing_previous_venue_point_53_days_1_to_7', report['counts'])
+        self.assertNotIn('missing_previous_venue_point_57_days_1_to_7', report['counts'])
         self.assertNotIn('official:000002', stdout.getvalue())
         self.assertEqual(report['input_set_sha256'], venue_separation.digest([proof]))
         self.assertNotIn('official:000001', stdout.getvalue())
