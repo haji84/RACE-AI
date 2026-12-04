@@ -160,6 +160,35 @@ class OfficialFormHistoryTests(unittest.TestCase):
         self.assertNotIn("payouts_100yen", parsed)
         self.assertEqual(parsed["published_payout_amounts"], [{"triple": [2, 3, 4], "amount_yen": 1230}])
 
+    def test_final_result_refund_holds_distinguish_safe_source_conditions(self):
+        from tests.test_keirin_official_sp_receipt import html
+
+        for condition, detail in (
+            ('race_flag', 'EXPLICIT_REFUND_FLAG'),
+            ('partial_flag', 'EXPLICIT_REFUND_FLAG'),
+            ('missing_payment', 'PAYMENT_OBJECT_UNAVAILABLE'),
+            ('unknown_flag', 'REFUND_FLAGS_UNVERIFIED'),
+            ('dns', 'FROZEN_STARTER_DNS'),
+        ):
+            with self.subTest(condition=condition):
+                packet = form.receipt._embedded(form._document(final_result()))
+                header, result = packet['SC0201']['C0201data'], packet['SJ0326']
+                if condition == 'race_flag':
+                    header['flgKekkaRefund'] = True
+                elif condition == 'partial_flag':
+                    result['haraiGakuSubData']['APartReturnDispFlg'] = True
+                elif condition == 'missing_payment':
+                    del result['haraiGakuSubData']
+                elif condition == 'unknown_flag':
+                    header['flgKekkaRefund'] = 'private-source-value'
+                else:
+                    result['tyakujyunItemSubData'][0].update(
+                        tyaku='', kojinStateItemSubData=[dict(kojinState='欠場', tyakuNote='')])
+                with self.assertRaisesRegex(form.OfficialFormHistoryError, '^OFFICIAL_FORM_REFUND_STATUS_UNVERIFIED$') as error:
+                    form.parse_final_result(html(packet), expected_race_id='202611108101',
+                                            observed_at=NOW, expected_reference=self.final_reference())
+                self.assertEqual(getattr(error.exception, 'refund_detail', None), detail)
+
     def test_final_empty_digest_needs_exact_calendar_venue_and_keeps_result_checks(self):
         from tests.test_keirin_official_schedule import meeting, page, venue
         from tests.test_keirin_official_sp_receipt import html
