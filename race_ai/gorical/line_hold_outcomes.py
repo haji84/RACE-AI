@@ -17,11 +17,15 @@ from scripts.keirin_dt_r1_line_hold_settle import RESULT_REF, _published_results
 from . import line_hold_replay as replay
 from .official import T15
 from .replay import _scores, _summarize, race_metrics, seed_for
-from .score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE, check_score_metrics, open_score_metrics
+from .score_privacy import (
+    OFFICIAL_LINE_HOLD_FORECAST_SCOPE, OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE, check_score_metrics, open_score_metrics,
+)
 
 
 SCORE_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1'
 SCOPE = 'RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES'
+PROSPECTIVE_SCORE_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_PROSPECTIVE_OUTCOMES_V1'
+PROSPECTIVE_SCOPE = 'PROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES'
 EXACT_MATCH, AFTER_BOTH_CUTOFFS = 'EXACT_MATCH', 'AFTER_BOTH_CUTOFFS'
 _REPLAY_WORKFLOW = '.github/workflows/keirin-gorical-line-hold-replay.yml'
 _RESULT_REF = 'refs/remotes/origin/' + RESULT_REF.removeprefix('refs/heads/')
@@ -130,6 +134,45 @@ def _read_replay(client, day, run_id, attempt, code_sha, private_pem, at):
     return verified, _replay_cases(report, private, day, observed_at)
 
 
+def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback_at=None):
+    _known_ancestor(repo, result_commit, _RESULT_REF, 'RESULT_ANCESTRY')
+    pin, snapshots = _published_results_at(repo, day, result_commit)
+    _need(pin == result_commit, 'RESULT_PIN')
+    result_sha, published = snapshots['results']
+    roster_sha, roster = snapshots['rosters']
+    outcomes, checked_at = public_scores._index_results(published, day, at)
+    rosters = public_scores._index_roster(roster, day, checked_at)
+    rows, markets = [], {}
+    distinct_cutoff_scored = public_cutoff_margin_held = 0
+    for race_id, selection, forecast in cases:
+        roster_row = rosters.get(race_id)
+        public_cutoff = roster_row.get('published_cutoff_at') if roster_row else None
+        if (readback_at is not None and public_cutoff is not None
+                and readback_at > min(clock(public_cutoff), clock(selection['cutoff_at'])) - T15):
+            public_cutoff_margin_held += 1
+            rows.append(dict(race_id=race_id, state='held'))
+            continue
+        status, finish = public_scores._result(outcomes.get(race_id), selection, checked_at, roster_row,
+                                               allow_distinct_cutoffs=cutoff_policy == AFTER_BOTH_CUTOFFS)
+        row = dict(race_id=race_id, state=status)
+        if finish is not None:
+            distinct_cutoff_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
+            row['scores'] = _scores(forecast, finish, None)
+            for market, values in row['scores'].items():
+                markets.setdefault(market, []).append(values)
+        rows.append(row)
+    counts = Counter(row['state'] for row in rows)
+    evidence = dict(result_commit=pin, result_sha256=result_sha, roster_sha256=roster_sha,
+                    cutoff_policy=cutoff_policy, evaluated_at=at.isoformat(),
+                    distinct_cutoff_scored=distinct_cutoff_scored,
+                    result_checked_at=checked_at.isoformat() if checked_at is not None else None,
+                    cohort_forecasts=len(cases), scored_races=counts['matched'],
+                    result_states={key: counts[key] for key in public_scores._RESULT_STATES})
+    if readback_at is not None:
+        evidence['public_cutoff_margin_held'] = public_cutoff_margin_held
+    return evidence, rows, {market: _summarize(values) for market, values in markets.items()}
+
+
 def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, result_commit, private_pem,
              cutoff_policy=EXACT_MATCH, client=None, now=None):
     """Authenticate a successful protected replay before opening either public result blob."""
@@ -147,35 +190,88 @@ def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, resul
                                       replay_run_id, replay_attempt, replay_code_sha, private_pem, at)
     except (KeyError, TypeError, ArithmeticError, AttributeError):
         raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_MALFORMED_REPLAY') from None
-    _known_ancestor(repo, result_commit, _RESULT_REF, 'RESULT_ANCESTRY')
-    pin, snapshots = _published_results_at(repo, day, result_commit)
-    _need(pin == result_commit, 'RESULT_PIN')
-    result_sha, published = snapshots['results']
-    roster_sha, roster = snapshots['rosters']
-    outcomes, checked_at = public_scores._index_results(published, day, at)
-    rosters = public_scores._index_roster(roster, day, checked_at)
-    rows, markets = [], {}
-    distinct_cutoff_scored = 0
-    for race_id, selection, forecast in cases:
-        roster_row = rosters.get(race_id)
-        status, finish = public_scores._result(outcomes.get(race_id), selection, checked_at, roster_row,
-                                               allow_distinct_cutoffs=cutoff_policy == AFTER_BOTH_CUTOFFS)
-        row = dict(race_id=race_id, state=status)
-        if finish is not None:
-            distinct_cutoff_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
-            row['scores'] = _scores(forecast, finish, None)
-            for market, values in row['scores'].items():
-                markets.setdefault(market, []).append(values)
-        rows.append(row)
-    counts = Counter(row['state'] for row in rows)
+    evidence, rows, scores = _score_cases(repo, day, result_commit, cases, at, cutoff_policy)
     report = dict(
         schema=SCORE_SCHEMA, scope=SCOPE, day_jst=day, replay_run_id=replay_run_id, replay_attempt=replay_attempt,
         replay_code_sha=replay_code_sha, replay_artifact_id=verified['artifact_id'],
         replay_zip_sha256=verified['archive_sha256'], replay_evidence_sha256=verified['report']['evidence_sha256'],
-        result_commit=pin, result_sha256=result_sha, roster_sha256=roster_sha,
-        cutoff_policy=cutoff_policy, evaluated_at=at.isoformat(), distinct_cutoff_scored=distinct_cutoff_scored,
-        result_checked_at=checked_at.isoformat() if checked_at is not None else None, cohort_forecasts=len(cases),
-        scored_races=counts['matched'], result_states={key: counts[key] for key in public_scores._RESULT_STATES},
+        **evidence,
         prospective_forecasts=0, official_originals=0, provider_source_requests=0, state_writes=0,
     )
-    return report, dict(report, cases=rows, scores={market: _summarize(values) for market, values in markets.items()})
+    return report, dict(report, cases=rows, scores=scores)
+
+
+def _read_prospective(repo, day, archive_commit, origin_run_id, private_pem, at):
+    from scripts import keirin_gorical_line_hold_shadow as native
+    from .line_hold_archive import read_prospective_origin
+
+    retained = read_prospective_origin(repo, archive_commit, origin_run_id)
+    _need(type(retained) is dict and retained['run_id'] == origin_run_id and retained['day_jst'] == day
+          and retained['archive_commit'] == archive_commit, 'PROSPECTIVE_RETAINED_ORIGIN')
+    proof, raw, slots = (retained[key] for key in ('proof', 'forecast_cipher', 'verified_slots'))
+    code = proof['code_commit']
+    _need(type(code) is str and archive.COMMIT.fullmatch(code) and proof['run_id'] == origin_run_id
+          and proof['schema'] == native.ORIGIN_SCHEMA and proof['day_jst'] == day, 'PROSPECTIVE_ORIGIN')
+    _known_ancestor(repo, code, 'HEAD', 'PROSPECTIVE_CODE_ANCESTRY')
+    verified = native._slots(slots)
+    readback_at = clock(proof['readback_completed_at'])
+    _need(verified and type(proof['verified_pre_cutoff_forecasts']) is int
+          and len(verified) == proof['verified_pre_cutoff_forecasts']
+          and checked_sha(proof['verified_slot_set_sha256']) == digest(slots)
+          and readback_at <= at and all(readback_at <= clock(row['cutoff_at']) - T15 for row in slots),
+          'PROSPECTIVE_SLOT_CLOCKS')
+    forecast_sha = checked_sha(proof['metrics_cipher_sha256'])
+    report_sha = checked_sha(proof['producer_evidence_sha256'])
+    keeper_sha = checked_sha(retained['evidence_sha256'])
+    _need(type(raw) is bytes and sha256(raw).hexdigest() == forecast_sha, 'PROSPECTIVE_CIPHER')
+    check_score_metrics(raw, day, report_ref=report_sha, scope=OFFICIAL_LINE_HOLD_FORECAST_SCOPE)
+    sealed_at = clock(codec._checked_cipher(raw)['observed_at'])
+    _need(sealed_at <= readback_at, 'PROSPECTIVE_SEAL_CLOCK')
+    private = open_score_metrics(raw, private_pem, day, report_ref=report_sha, scope=OFFICIAL_LINE_HOLD_FORECAST_SCOPE)
+    _need(type(private) is dict and private.keys() == {'report', 'cases'}, 'PROSPECTIVE_PRIVATE_FIELDS')
+    prepared, cases = private['report'], private['cases']
+    _need(type(prepared) is dict and digest(prepared) == report_sha
+          and prepared['schema'] == replay.PREPARED_SCHEMA and prepared['scope'] == replay.PROSPECTIVE_SCOPE
+          and prepared['day_jst'] == day and prepared['source_run_id'] == proof['source_run_id']
+          and prepared['code_commit'] == code and prepared['index_commit'] == proof['index_commit']
+          and prepared['producer_run_id'] == origin_run_id and type(cases) is list
+          and type(proof['prepared_races']) is int and len(cases) == proof['prepared_races'] == prepared['prepared_races'],
+          'PROSPECTIVE_PREPARED_REPORT')
+    rows = native._slots(prepared['slots'])
+    _need(native._rows(cases, day) == prepared['slots'] and len(rows) == len(cases)
+          and all(rows.get(slot) == row for slot, row in verified.items()), 'PROSPECTIVE_CASE_SLOT_BINDING')
+    admitted = []
+    for case in cases:
+        if native._rows([case], day)[0]['slot_sha256'] in verified:
+            validated = _validated_case(case, day, proof['source_run_id'], sealed_at, prospective=True)
+            _need(validated[2]['model_version'] == prepared['model_version'], 'PROSPECTIVE_MODEL_VERSION')
+            admitted.append(validated)
+    _need(len(admitted) == len(verified), 'PROSPECTIVE_COHORT')
+    public = dict(archive_commit=archive_commit, origin_run_id=origin_run_id, origin_code_sha=code,
+                  origin_evidence_sha256=keeper_sha, origin_proof_sha256=digest(proof),
+                  producer_evidence_sha256=report_sha, forecast_cipher_sha256=forecast_sha,
+                  verified_slot_set_sha256=proof['verified_slot_set_sha256'],
+                  readback_completed_at=readback_at.isoformat(), prepared_forecasts=len(cases),
+                  unverified_forecasts_held=len(cases) - len(admitted))
+    return public, admitted
+
+
+def evaluate_prospective(repo, day, *, archive_commit, origin_run_id, result_commit, private_pem,
+                         cutoff_policy=AFTER_BOTH_CUTOFFS, now=None):
+    """Score the independently verified subset of a previously retained native forecast."""
+    day_date = checked_day(day)
+    at = datetime.now(timezone.utc) if now is None else now
+    _need(isinstance(at, datetime) and at.utcoffset() is not None and day_date <= at.astimezone(RACE_TIMEZONE).date()
+          and type(origin_run_id) is str and archive.RUN.fullmatch(origin_run_id)
+          and all(type(pin) is str and archive.COMMIT.fullmatch(pin) for pin in (archive_commit, result_commit))
+          and cutoff_policy in (EXACT_MATCH, AFTER_BOTH_CUTOFFS)
+          and type(private_pem) is bytes and bool(private_pem), 'PROSPECTIVE_SCOPE')
+    try:
+        binding, cases = _read_prospective(repo, day, archive_commit, origin_run_id, private_pem, at)
+    except (KeyError, TypeError, ArithmeticError, AttributeError):
+        raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_MALFORMED_PROSPECTIVE') from None
+    evidence, rows, scores = _score_cases(repo, day, result_commit, cases, at, cutoff_policy,
+                                          readback_at=clock(binding['readback_completed_at']))
+    report = dict(schema=PROSPECTIVE_SCORE_SCHEMA, scope=PROSPECTIVE_SCOPE, day_jst=day, **binding, **evidence,
+                  prospective_forecasts=len(cases), official_originals=0, provider_source_requests=0, state_writes=0)
+    return report, dict(report, cases=rows, scores=scores)
