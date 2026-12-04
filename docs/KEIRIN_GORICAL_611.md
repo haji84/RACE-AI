@@ -88,7 +88,7 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 
 ## 前走会場の入力範囲
 
-保護mainの `GORICAL verified previous race venues` に開催日と公式アーカイブの固定SHAを渡す。既存の公式出走原本と結果の認証を再利用し、締切15分前より前に確認できた前の日までの完走履歴を同じ公式登録番号で結合する。直近7日・14日の同会場、別会場と、施設点が両方揃う会場間の直線距離帯を集計する。前走欠測や同日の会場矛盾は件数として記録し、選手別の情報は公開しない。この集計は遠征候補の学習に使える入力の範囲を調べる。
+保護mainの `GORICAL verified previous race venues` に開催日と公式アーカイブの固定SHAを渡す。既存の公式出走原本と結果の認証を再利用し、締切15分前より前に確認できた前の日までの完走履歴を同じ公式登録番号で結合する。直近7日・14日の同会場、別会場と、施設点が両方揃う会場間の直線距離帯を集計する。前走欠測や同日の会場矛盾は件数として記録し、選手別の情報は公開しない。この集計は遠征候補の学習に使える入力の範囲を調べる。 当日の会場に施設点がある出走については、前走会場の点が足りない件数を1～7日と8～14日に分けて集計する。会場別には3出走枠以上かつ対象レース2件以上の集計を出し、少数の集計は期間別の「その他」にまとめる。
 
 | 会場 | 施設点の出典 |
 | --- | --- |
@@ -98,15 +98,20 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 | 西武園（26） | 2023年10月1日版の競輪場注記点を空中写真でも確認。[埼玉県の施設案内](https://www.pref.saitama.lg.jp/b0201/news/page/news2025082501.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58153/25786.pbf) |
 | 立川（28） | 2024年4月24日版の施設マーカー。[立川市](https://www.city.tachikawa.lg.jp/shisetsu/1008064/1021128.html) |
 | 川崎（34） | 2025年3月の施設ID `141305000038`。[川崎市の施設情報](https://www.city.kawasaki.jp/170/page/0000116229.html)・[公開施設CSV](https://www.city.kawasaki.jp/170/cmsfiles/contents/0000116/116229/141305_public_facility.csv) |
+| 小田原（36） | 2023年10月1日版の競輪場注記点を空中写真でも確認。[市議会資料](https://www.city.odawara.kanagawa.jp/global-image/units/683257/1-20250528215449_b68370799323fb.pdf#page=23)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58099/25902.pbf) |
 | 静岡（38） | 2026年1月28日の防災会議資料にある施設点。[静岡市](https://www.city.shizuoka.lg.jp/documents/8338/r7bousaikaigisiryou3.pdf#page=53) |
 | 四日市（48） | 2023年10月1日版の競輪場の注記点。[四日市市の施設案内](https://www.city.yokkaichi.lg.jp/www/contents/1709887842552/index.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/57643/25962.pbf) |
+| 玉野（61） | 2024年4月1日版の市の施設座標。[玉野市](https://www.city.tamano.lg.jp/map/6021.html) |
 | 高知（74） | 市の施設点と現行所在地を照合。[高知市の施設点](https://www.city.kochi.kochi.jp/map/47921.html)・[2026年12月の市案内](https://www.city.kochi.kochi.jp/soshiki/80/akamati202612oshiraseiv.html) |
 | 松山（75） | 2023年10月1日版の競輪場注記点と現行の中央公園多目的競技場を照合。[松山市の施設情報](https://www.city.matsuyama.ehime.jp/kurashi/sangyo/kerin/tamokutekikyougizyou.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/56932/26221.pbf) |
+| 小倉（81） | 2026年5月1日版の市施設データの北九州メディアドーム内の点。[北九州市の施設概要](https://www.city.kitakyushu.lg.jp/files/001104057.pdf#page=2)・[市の避難施設CSV](https://data.bodik.jp/dataset/7bc7f198-0c29-4393-aa7d-6a38dd819ff0/resource/6f74fc5e-b986-460c-ac21-82889dc2450d/download/401005_hinanbasyo_20260501.csv) |
 | 別府（86） | 2024年10月31日版の施設ID `PF4420212006`。[別府市の公開施設データ](https://data.bodik.jp/dataset/442020_public/resource/ded14bf6-bd5a-4925-8e52-8f088d581194) |
 
 追加3場の固定資料のSHA-256は、青森の施設ページ `b960140a2a7cdc721bb8143e480ed942529129e37dbfb6e356e60dc3ca65fe06`、大宮の画像 `bf0b2204f61dd3977e28e55a1f920a1c3f680fed484f5a63f08f33f2a59c45a8`、四日市の地図タイル `1ac2d5ced2130a8c6d902693d596396bc05d7cb8b7c9bcff55d49e937bd48e2c`。採点前の調査では既存の二次アーカイブ3,632レースを使い、7日以内の別会場の照合候補が立川・静岡・別府の11出走から、6場で256出走に増えることを確認した。公式登録番号と事前時刻を使う受入では、保護された公式集計の件数を使う。
 
 12月4日の公式監査で原本の多かった会場の固定資料を確認した。前橋市の施設ページSHA-256は `b4bbd2161c06d109fbb3ed6d96770372e65e0b03a4dc8b266970f64bf1426c03`、西武園の地図タイルは `f8318153aa7643c32495824a7501c271d26db1278164ace07f9a89d61a00c106`、川崎市の施設CSVは `78a4bb634f63149b89c29d09946a56deac9e12b1590ea0b5089a4666ba385522`、高知市の施設ページは `2ba31c0b340047c974d9c465b650c8ba9225780202d5799808aee6e11943dff5`、松山の地図タイルは `f42121c362c2bdb88b2cc98f4e1dce28fac2fd8e5b2f3e01fb97382ee47de737`。
+
+前走側の候補として確認した固定資料のSHA-256は、小田原の地図タイル `72cc02b246fb10f1d0dc54fcd8df78ecfda1c1ee842f88e95a06037b58df32be`、玉野市の施設地図 `b3ae2389c452fef0773350aa4a9689241f16ed31938cd51c6dfd6121620b11ba`、小倉の市施設CSV `fdb745f22634065b3c6079144dc89176329b3be4ef647456741006735225fa1b`。
 
 ## 選手状態と公式締切の時間帯
 
