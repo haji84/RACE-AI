@@ -110,6 +110,7 @@ on:
       - 'scripts/keirin_official_nationwide_continuation.py'
       - 'scripts/keirin_result_watch.py'
       - 'scripts/keirin_official_measured_outcomes.py'
+      - 'tests/test_keirin_official_measured_outcomes.py'
       - 'scripts/keirin_publish_shortlist_confidence.py'
       - 'race_ai/keirin_public_confidence.py'
       - 'race_ai/keirin_calibrated_selection.py'
@@ -223,6 +224,7 @@ on:
       - 'scripts/keirin_official_nationwide_continuation.py'
       - 'scripts/keirin_result_watch.py'
       - 'scripts/keirin_official_measured_outcomes.py'
+      - 'tests/test_keirin_official_measured_outcomes.py'
       - 'scripts/keirin_publish_shortlist_confidence.py'
       - 'race_ai/keirin_public_confidence.py'
       - 'race_ai/keirin_calibrated_selection.py'
@@ -426,6 +428,7 @@ jobs:
             tests.test_keirin_official_condition_trial \
             tests.test_keirin_official_condition_scoring \
             tests.test_keirin_official_paired_measurement \
+            tests.test_keirin_official_measured_outcomes \
             tests.test_keirin_measurement_publication \
             tests.test_keirin_daily_rider_update \
             tests.test_keirin_dossier_ability \
