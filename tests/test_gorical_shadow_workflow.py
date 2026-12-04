@@ -62,6 +62,14 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         environment = source_step.split('        run: |', 1)[0]
         self.assertIn('GITHUB_TOKEN: ${{ github.token }}', environment)
 
+    def test_independent_readback_installs_the_producer_runtime_for_replayed_research_fields(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        freeze = workflow.split('  freeze:\n', 1)[1].split('  independent-readback:\n', 1)[0]
+        readback = workflow.split('  independent-readback:\n', 1)[1].split('  attest:\n', 1)[0]
+        restore_runtime = "python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'"
+        self.assertIn(restore_runtime, freeze)
+        self.assertIn(restore_runtime, readback)
+
     def test_new_notices_share_a_queue_and_preserve_queued_manual_runs(self):
         for name in ('keirin-gorical-shadow.yml', 'keirin-gorical-pages-preview.yml'):
             with self.subTest(workflow=name):
