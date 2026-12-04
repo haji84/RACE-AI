@@ -1,6 +1,10 @@
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -45,7 +49,8 @@ class GoricalPublicationTests(unittest.TestCase):
         proof.pop('evidence_sha256')
         return row, sealed, dict(proof, evidence_sha256=digest(proof))
 
-    def build(self):
+    @contextmanager
+    def _pinned_reader(self):
         snapshot = dict(race_id=fixture.RACE, published_cutoff_at=fixture.CUTOFF.isoformat(),
                         riders=[{'car': car} for car in range(1, 8)])
         store = Mock(head=fixture.COMMIT, day=fixture.DAY, repo='.', index=dict(
@@ -54,11 +59,35 @@ class GoricalPublicationTests(unittest.TestCase):
         with (patch.object(shadow_archive, 'verify_day_records', return_value=iter(self.records)) as verify,
               patch.object(official, 'RecordStore', return_value=store) as open_store,
               patch.object(OfficialHistory, '_latest', return_value=self.result)):
+            yield verify, open_store
+
+    def build(self):
+        with self._pinned_reader() as (verify, open_store):
             packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
                                                       self.witness.private, at=self.at)
         self.assertEqual(verify.call_args.args, ('.', fixture.COMMIT, fixture.DAY))
         self.assertEqual(open_store.call_args.kwargs['index_commit'], fixture.COMMIT)
         return packet
+
+    def test_dry_run_reads_verified_cipher_once_and_never_displays_historical_first_rows(self):
+        from scripts import keirin_gorical_pages_preview as pages
+
+        repo = Path(pages.__file__).resolve().parents[1]
+        for at, eligible, results in ((fixture.CUTOFF - timedelta(minutes=10), 1, 0),
+                                      (fixture.CUTOFF + timedelta(minutes=10), 0, 1)):
+            with (self.subTest(at=at), TemporaryDirectory() as runner,
+                  patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+                  patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+                  patch.object(pages, 'datetime') as runtime, self._pinned_reader() as (verify, read)):
+                runtime.now.return_value = at + timedelta(seconds=1)
+                result = pages._render_report(repo, fixture.DAY, fixture.COMMIT, self.witness.private, at,
+                                              'c' * 40, display_dry_run=True)
+                verify.assert_called_once()
+                read.assert_called_once_with(repo, fixture.DAY, index_commit=fixture.COMMIT, reuse_owner_key=True)
+                receipt = result['display_dry_run']
+                self.assertEqual(receipt['preview_packet_sha256'], result['packet_sha256'])
+                self.assertEqual((receipt['eligible_races'], receipt['verified_historical_results_held']), (eligible, results))
+                self.assertEqual(list(Path(runner).iterdir()), [])
 
     def test_exact_projection_and_result_at_as_of(self):
         packet = self.build()
@@ -147,3 +176,112 @@ class GoricalPublicationTests(unittest.TestCase):
                 target[path[-1]] = value
                 with self.assertRaises(ValueError):
                     publication.checked_packet(invalid)
+
+    def test_displays_only_reviewed_shortlists_on_a_separate_day_path(self):
+        self.at = fixture.CUTOFF - timedelta(minutes=10)
+        preview = self.build()
+        snapshot = publication.project_display_snapshot(preview, publication_at=self.at)
+        self.assertEqual(publication.display_snapshot_path(fixture.DAY), f'gorical-display/{fixture.DAY}.json')
+        self.assertEqual(snapshot['schema'], 'RACE_AI_KEIRIN_GORICAL_DISPLAY_V1')
+        self.assertEqual(set(snapshot), {'schema', 'day', 'observed_at', 'published_at', 'archive_commit', 'official_originals', 'races'})
+        self.assertEqual(snapshot['races'][0]['first_display_at'], self.at.isoformat())
+        self.assertEqual(publication.checked_display_snapshot(snapshot), snapshot)
+        with self.assertRaises(ValueError):
+            publication.checked_packet(snapshot)
+        with self.assertRaises(ValueError):
+            publication.display_snapshot_path('../' + fixture.DAY)
+        for at in (fixture.CUTOFF, fixture.CUTOFF + timedelta(seconds=1)):
+            with self.subTest(at=at):
+                self.assertEqual(publication.project_display_snapshot(preview, publication_at=at)['races'], [])
+        with self.assertRaises(ValueError):
+            publication.project_display_snapshot(preview, publication_at=self.at - timedelta(seconds=1))
+        for extra in ('odds', 'forecast_sha256', 'source_document'):
+            altered = dict(snapshot, races=[dict(snapshot['races'][0], **{extra: 'forbidden'})])
+            with self.assertRaises(ValueError):
+                publication.checked_display_snapshot(altered)
+        snapshot['races'][0]['trifecta'].reverse()
+        self.assertNotEqual(preview['races'][0]['trifecta'], snapshot['races'][0]['trifecta'])
+
+    def test_result_correction_after_retry_preserves_immutable_forecast_selections(self):
+        self.at = fixture.CUTOFF - timedelta(minutes=10)
+        preview = self.build()
+        previous = publication.project_display_snapshot(preview, publication_at=self.at)
+        retry_at = self.at + timedelta(minutes=1)
+        newer = dict(deepcopy(preview), observed_at=retry_at.isoformat(), archive_commit='d' * 40)
+        ancestry = Mock(return_value=True)
+        retry = publication.project_display_snapshot(newer, publication_at=retry_at,
+                                                     previous=previous, is_archive_ancestor=ancestry)
+        self.assertEqual(retry, previous)
+        ancestry.assert_called_once_with(previous['archive_commit'], newer['archive_commit'])
+        appended = dict(deepcopy(newer), official_originals=2)
+        appended['races'].append(dict(appended['races'][0], race_id=fixture.RACE[:-2] + '12'))
+        extended = publication.project_display_snapshot(appended, publication_at=retry_at,
+                                                        previous=previous, is_archive_ancestor=ancestry)
+        self.assertEqual(extended['races'][0], previous['races'][0])
+        self.assertEqual(extended['races'][1]['first_display_at'], retry_at.isoformat())
+        self.at = fixture.CUTOFF + timedelta(minutes=10)
+        newer = dict(self.build(), archive_commit='d' * 40)
+        initial_result = publication.project_display_snapshot(newer, publication_at=self.at,
+                                                               previous=previous, is_archive_ancestor=ancestry)
+        self.at += timedelta(minutes=1)
+        newer['observed_at'] = self.at.isoformat()
+        newer['archive_commit'] = 'e' * 40
+        newer['races'][0]['result_top3'] = [2, 1, 3]
+        corrected = publication.project_display_snapshot(newer, publication_at=self.at,
+                                                          previous=initial_result, is_archive_ancestor=ancestry)
+        for field in ('trifecta', 'exacta', 'starter_cars', 'verified_at', 'cutoff_at', 'model_version', 'first_display_at'):
+            self.assertEqual(corrected['races'][0][field], previous['races'][0][field])
+        self.assertEqual(corrected['races'][0]['result_top3'], [2, 1, 3])
+        self.assertEqual(initial_result['races'][0]['result_top3'], [1, 2, 3])
+        added = dict(deepcopy(newer), official_originals=2)
+        added['races'].append(dict(added['races'][0], race_id=fixture.RACE[:-2] + '12'))
+        partial = publication.project_display_snapshot(added, publication_at=self.at,
+                                                        previous=previous, is_archive_ancestor=ancestry)
+        self.assertEqual(partial['races'], corrected['races'])
+        for invalid, proves in ((newer, None), (newer, Mock(return_value=False)),
+                                (dict(newer, observed_at=preview['observed_at']), ancestry),
+                                (dict(newer, races=[]), ancestry)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                publication.project_display_snapshot(invalid, publication_at=self.at,
+                                                     previous=previous, is_archive_ancestor=proves)
+        newer['races'][0]['exacta'].reverse()
+        with self.assertRaises(ValueError):
+            publication.project_display_snapshot(newer, publication_at=self.at,
+                                                 previous=previous, is_archive_ancestor=ancestry)
+
+    def test_whole_day_snapshot_skips_undisplayed_closed_race_but_keeps_upcoming(self):
+        preview = self.build()
+        first = preview['races'][0]
+        upcoming = dict(first, race_id=fixture.RACE[:-2] + '12',
+                        cutoff_at=(self.at + timedelta(minutes=10)).isoformat(), result_status='PENDING', result_top3=None)
+        preview = dict(preview, official_originals=2, races=[first, upcoming])
+        snapshot = publication.project_display_snapshot(preview, publication_at=self.at)
+        self.assertEqual([row['race_id'] for row in snapshot['races']], [upcoming['race_id']])
+        self.assertEqual(snapshot['races'][0]['first_display_at'], self.at.isoformat())
+
+    def test_result_change_requires_new_descendant_and_cannot_regress_to_pending(self):
+        self.at = fixture.CUTOFF - timedelta(minutes=10)
+        previous = publication.project_display_snapshot(self.build(), publication_at=self.at)
+        self.at = fixture.CUTOFF + timedelta(minutes=10)
+        result = self.build()
+        with self.assertRaises(ValueError):
+            publication.project_display_snapshot(result, publication_at=self.at, previous=previous)
+        ancestry = Mock(return_value=True)
+        result['archive_commit'] = 'd' * 40
+        verified = publication.project_display_snapshot(result, publication_at=self.at, previous=previous,
+                                                         is_archive_ancestor=ancestry)
+        for status, top3 in (('VERIFIED', [2, 1, 3]), ('HELD', None)):
+            next_at = self.at + timedelta(minutes=1)
+            corrected = dict(deepcopy(result), observed_at=next_at.isoformat())
+            corrected['races'][0].update(result_status=status, result_top3=top3)
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                publication.project_display_snapshot(corrected, publication_at=next_at, previous=verified)
+            corrected['archive_commit'] = 'e' * 40
+            accepted = publication.project_display_snapshot(corrected, publication_at=next_at, previous=verified,
+                                                              is_archive_ancestor=ancestry)
+            pending_at = next_at + timedelta(minutes=1)
+            pending = dict(deepcopy(corrected), observed_at=pending_at.isoformat(), archive_commit='f' * 40)
+            pending['races'][0].update(result_status='PENDING', result_top3=None)
+            with self.subTest(regression=status), self.assertRaises(ValueError):
+                publication.project_display_snapshot(pending, publication_at=pending_at, previous=accepted,
+                                                     is_archive_ancestor=ancestry)
