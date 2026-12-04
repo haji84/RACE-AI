@@ -282,8 +282,13 @@ def _readback(repo, folder, pin, producer_path, run, commit, private, *, retry_s
 
     for row, raw in read_first(repo, pin, rows, run_id=run, code_commit=commit):
         try:
+            independent_at = _now()
+            if retry_source is not None and independent_at > clock(row['cutoff_at']) - T15:
+                held += 1
+                continue
             check = validate_shadow_cipher(raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
-                expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'], independent_at=_now(),
+                expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'],
+                independent_at=independent_at,
                 load_pace_registration=load_pace_registration, verify_ordered_mc_calibration=True)
         except ValueError:
             held += 1
