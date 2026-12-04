@@ -94,6 +94,68 @@ class LineHoldAutomaticResultPlanTests(TestCase):
         planned, _, _ = self.invoke(before=published, after=missing, receipts=refs)
         self.assertEqual(planned['origin_runs'], ['101'])
 
+    def reconcile(self, snapshots, receipts, *, pin=AFTER, now=AT):
+        listing = '\n'.join(sorted(receipts))
+        with (patch.object(plan, '_published_results_at', return_value=(pin, snapshots)) as public,
+              patch.object(plan.archive, '_cmd', return_value=(0, listing)),
+              patch.object(plan.archive, 'read_blob_bytes', side_effect=lambda _r, _pin, path, **_: receipts[path])):
+            value = plan.reconciliation_candidates(REPO, ARCHIVE, pin, DAY, now=now)
+        public.assert_called_once_with(REPO, DAY, pin)
+        return value
+
+    def test_reconciliation_tracks_late_match_and_withdrawal_without_timestamp_churn(self):
+        _, selections, published = fixtures(3)
+        roster = roster_for(selections)
+        slots = [row['race_id'] for row in published['races']]
+        receipts = dict(self.receipt(race, run) for race, run in zip(slots, ('101', '101', '202'), strict=True))
+        empty = self.reconcile(dict(results=(None, None), rosters=(None, None)), receipts)
+        self.assertEqual(set(empty), {'101', '202'})
+        self.assertTrue(all(not revision.matched and revision.cutoff_passed for revision in empty.values()))
+        before_cutoff = self.reconcile(dict(results=(None, None), rosters=(None, None)), receipts,
+                                       now=clock(f'{DAY}T12:59:00+09:00'))
+        self.assertTrue(all(not revision.cutoff_passed for revision in before_cutoff.values()))
+        self.assertEqual(before_cutoff['101'].state_sha256, empty['101'].state_sha256)
+        matched = self.reconcile(dict(results=('a' * 64, published), rosters=('b' * 64, roster)), receipts)
+        self.assertTrue(all(revision.matched for revision in matched.values()))
+        self.assertNotEqual(matched, empty)
+
+        refreshed = deepcopy(published)
+        refreshed['checked_at'] = f'{DAY}T13:55:00+09:00'
+        for row in refreshed['races']:
+            row['comparison']['observed_at'] = refreshed['checked_at']
+            for source in row['comparison']['sources']:
+                source['checked_at'] = refreshed['checked_at']
+        roster['generated_at'] = f'{DAY}T13:02:00+09:00'
+        times_only = self.reconcile(dict(results=('c' * 64, refreshed), rosters=('d' * 64, roster)), receipts, pin=BEFORE)
+        self.assertEqual(times_only, matched)
+        withdrawn = deepcopy(refreshed)
+        withdrawn['races'] = [dict(race_id=slots[0], state='held', reason='disagreement'), refreshed['races'][2]]
+        revised = self.reconcile(dict(results=(None, withdrawn), rosters=(None, roster)), receipts)
+        self.assertNotEqual(revised['101'][0], matched['101'][0])
+        self.assertFalse(revised['101'][1])
+        self.assertEqual(revised['202'], matched['202'])
+
+    def test_reconciliation_accounts_for_corrections_and_fails_closed_on_unreadable_retention(self):
+        _, selections, published = fixtures(1)
+        roster = roster_for(selections)
+        race = published['races'][0]['race_id']
+        path, raw = self.receipt(race, '101')
+        receipts = {path: raw}
+        snapshots = dict(results=(None, published), rosters=(None, roster))
+        before = self.reconcile(snapshots, receipts)
+        published['races'][0]['comparison'].update(winning_2t=[1, 2], winning_3t=[1, 2, 3])
+        corrected = self.reconcile(snapshots, receipts)
+        self.assertNotEqual(corrected, before)
+        self.assertTrue(corrected['101'][1])
+        roster['races'][0]['published_cutoff_at'] = f'{DAY}T13:02:00+09:00'
+        cutoff = self.reconcile(snapshots, receipts)
+        self.assertNotEqual(cutoff, corrected)
+        roster['races'][0]['observed_riders'].append(dict(number=4))
+        self.assertNotEqual(self.reconcile(snapshots, receipts), cutoff)
+        for corruption in (b'bad json', None):
+            with self.subTest(corruption=corruption), self.assertRaises((TypeError, ValueError)):
+                self.reconcile(snapshots, {path: corruption})
+
     def test_bad_result_evidence_or_malformed_slot_cannot_wake_score(self):
         _, _, published = fixtures(3)
         first, second, _ = published['races']

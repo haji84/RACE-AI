@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from subprocess import SubprocessError
+from typing import NamedTuple
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
@@ -21,6 +22,12 @@ JOB = 'official-line-hold-prospective-outcomes'
 SCHEMA = 'GORICAL_LINE_HOLD_RESULT_PLAN_V1'
 _PLAN_FIELDS = {'schema', 'day_jst', 'code_sha', 'site_run_id', 'archive_commit', 'previous_result_commit',
                 'result_commit', 'published_at', 'origin_runs', 'evidence_sha256'}
+
+
+class RetainedResultRevision(NamedTuple):
+    state_sha256: str
+    matched: bool
+    cutoff_passed: bool
 
 
 def _need(condition, code):
@@ -50,11 +57,15 @@ def auto_runtime(repo):
     return repo, head, payload
 
 
-def _snapshot(repo, day, pin, at):
+def _snapshot(repo, day, pin, at, *, strict_roster=False):
     loaded, snapshots = _published_results_at(repo, day, pin)
     _need(loaded == pin, 'RESULT_PIN')
     rows, checked_at = public_scores._index_results(snapshots['results'][1], day, at)
-    return rows, public_scores._index_roster(snapshots['rosters'][1], day, checked_at), checked_at
+    roster = snapshots['rosters'][1]
+    if strict_roster and roster is not None:
+        public_scores.validate_roster(roster, public_scores.consensus)
+        _need(roster['date'] == day and (checked_at is None or clock(roster['generated_at']) <= checked_at), 'ROSTER_PIN')
+    return rows, public_scores._index_roster(roster, day, checked_at), checked_at
 
 
 def _order(row, roster, checked_at, official_cutoff):
@@ -77,6 +88,47 @@ def _slot_receipt(repo, pin, path, day, slot):
           and clock(value['cutoff_at']).astimezone(site.github.JST).date().isoformat() == day, 'SLOT')
     checked_sha(value['evidence_sha256'])
     return value
+
+
+def reconciliation_candidates(repo, archive_commit, result_commit, day, *, now) -> dict[str, RetainedResultRevision]:
+    """Return semantic public result revisions for every retained origin at two pinned commits."""
+    day_iso = checked_day(day)
+    _need(isinstance(now, datetime) and now.utcoffset() is not None
+          and day_iso <= now.astimezone(site.github.JST).date()
+          and all(type(pin) is str and archive.COMMIT.fullmatch(pin) for pin in (archive_commit, result_commit)),
+          'RECONCILIATION_PIN')
+    slots = keeper.retained_slots(repo, archive_commit, day)
+    if not slots:
+        return {}
+    results, rosters, checked_at = _snapshot(repo, day, result_commit, now, strict_roster=True)
+    races = {line_hold_replay.forecast_slot(day, race): race for race in results.keys() | rosters.keys()}
+    prefix = f'{keeper.PREFIX}/{day}/'
+    by_run = {}
+    closed = set()
+    for slot in sorted(slots):
+        retained = _slot_receipt(repo, archive_commit, f'{prefix}{slot}.origin.json', day, slot)
+        race = races.get(slot)
+        roster = rosters.get(race)
+        order = _order(results.get(race), roster, checked_at, retained['cutoff_at'])
+        official_cutoff = clock(retained['cutoff_at'])
+        public_cutoff = clock(roster['published_cutoff_at']) if roster else None
+        entry = dict(slot_sha256=slot, origin_evidence_sha256=retained['evidence_sha256'],
+                     official_cutoff=official_cutoff.isoformat(),
+                     public_cutoff=public_cutoff.isoformat() if public_cutoff else None,
+                     starter_cars=sorted(rider['number'] for rider in roster['observed_riders']) if roster else None,
+                     finish=order[0] if order is not None else None)
+        run = retained['run_id']
+        by_run.setdefault(run, []).append(entry)
+        if now > max(official_cutoff, public_cutoff or official_cutoff):
+            closed.add(run)
+    return {
+        run: RetainedResultRevision(
+            digest(dict(schema='GORICAL_LINE_HOLD_RESULT_SEMANTICS_V1', day_jst=day, origin_run_id=run, slots=entries)),
+            any(entry['finish'] is not None for entry in entries),
+            run in closed,
+        )
+        for run, entries in sorted(by_run.items(), key=lambda pair: int(pair[0]))
+    }
 
 
 def build_plan(repo, gh, payload, checkout, *, now):
