@@ -25,6 +25,11 @@ OBSERVER_PATH = '.github/workflows/' + site.OBSERVER
 OBSERVER_RUNS = f'{site.API}/actions/workflows/{site.OBSERVER}/runs'
 WATCHDOG_PATH = '.github/workflows/keirin-pr71-watchdog.yml'
 WATCHDOG_RUNS = f'{site.API}/actions/workflows/keirin-pr71-watchdog.yml/runs'
+PDCA_PATH = '.github/workflows/keirin-pr71-owner-autonomous.yml'
+PDCA_WORKFLOW_ID = 412273895
+PDCA_ACTOR = (173585154, 'haji84', 'User')
+PDCA_JOB = 'github-hosted-pr71-cycle'
+PDCA_STEP = 'Restore Git AES state, run existing four models, encrypt only verified changes'
 RETRY_HOLDS = frozenset({
     ('RESULT_ARCHIVE_FETCH', 'ENCRYPTED_ARCHIVE_FETCH_TIMEOUT'),
     # Older observers reported a single pre-source stage. Their immutable
@@ -41,28 +46,50 @@ def _night_start(now):
     return local.replace(hour=0, minute=0, second=0, microsecond=0) if local.hour < 8 else None
 
 
+def _native_pdca_schedule(run):
+    actor = run.get('actor')
+    return (run.get('path') == PDCA_PATH and run.get('workflow_id') == PDCA_WORKFLOW_ID
+            and run.get('event') == 'schedule' and type(actor) is dict
+            and (actor.get('id'), actor.get('login'), actor.get('type')) == PDCA_ACTOR)
+
+
 def _trigger(gh, payload, event_name, checkout, now):
     if event_name == 'schedule':
         github.require(payload.get('schedule') == SCHEDULE, BAD_TRIGGER)
         return now
 
     event = payload.get('workflow_run')
-    github.require(event_name == 'workflow_run' and payload.get('action') == 'completed'
-                   and site._repo_run(event, github.WORKFLOW_PATH) and site._completed(event)
-                   and event.get('event') in github.TRUSTED_EVENTS and event.get('run_attempt') == 1, BAD_TRIGGER)
+    github.require(event_name == 'workflow_run' and payload.get('action') == 'completed' and type(event) is dict,
+                   BAD_TRIGGER)
+    path = event.get('path')
+    pdca = path == PDCA_PATH
+    github.require(path in (github.WORKFLOW_PATH, PDCA_PATH) and site._repo_run(event, path) and site._completed(event)
+                   and event.get('run_attempt') == 1
+                   and (_native_pdca_schedule(event) if pdca else event.get('event') in github.TRUSTED_EVENTS), BAD_TRIGGER)
     root = f"{site.API}/actions/runs/{event['id']}/attempts/1"
     wire = github.metadata(gh, root)
     identity = ('id', 'workflow_id', 'head_sha', 'head_branch', 'event', 'path',
                 'run_attempt', 'status', 'conclusion', 'created_at')
-    github.require(site._repo_run(wire, github.WORKFLOW_PATH)
+    github.require(site._repo_run(wire, path)
                    and all(wire.get(key) == event.get(key) for key in identity), BAD_TRIGGER)
-    github.validate_run(wire, github.active_workflow(gh))
+    if pdca:
+        github.require(_native_pdca_schedule(wire), BAD_TRIGGER)
+    else:
+        github.validate_run(wire, github.active_workflow(gh))
     created, completed = (github.utc(wire.get(key), now, BAD_TRIGGER) for key in ('created_at', 'updated_at'))
     github.require(created < completed <= now and now - completed <= site.LOOKBACK, BAD_TRIGGER)
     if wire['head_sha'] != checkout:
         lineage = github.metadata(gh, f"{site.API}/compare/{wire['head_sha']}...{checkout}?per_page=1")
         github.require(lineage.get('status') == 'ahead'
                        and lineage.get('merge_base_commit', {}).get('sha') == wire['head_sha'], BAD_TRIGGER)
+    if pdca:
+        # Accept only the platform's completion clock. Predictions and PDCA outputs are irrelevant.
+        job, bounds = _completed_job(gh, wire, PDCA_JOB, 'success', now, reason=BAD_TRIGGER)
+        _, finished = _step_window(job, PDCA_STEP, 'success', now, bounds, reason=BAD_TRIGGER)
+        midnight = _night_start(now)
+        github.require(midnight is not None and midnight <= finished <= now and now - finished <= site.LOOKBACK,
+                       BAD_TRIGGER)
+        return finished
     capture = github.capture_times(gh, wire, now, created, completed)
     github.require(capture is not None and timedelta(0) <= now - capture[1] <= site.LOOKBACK, BAD_TRIGGER)
     return capture[1]
@@ -80,25 +107,25 @@ def _observer_dispatches(gh, midnight, now):
     return tuple(run for run in runs if site._observer(run))
 
 
-def _completed_job(gh, run, name, conclusion, now):
+def _completed_job(gh, run, name, conclusion, now, *, reason=RETRY_EVIDENCE):
     endpoint = f"{site.API}/actions/runs/{run['id']}/attempts/1/jobs?per_page=100"
-    jobs, total = github.listing(github.metadata(gh, endpoint), 'jobs', 100, RETRY_EVIDENCE)
+    jobs, total = github.listing(github.metadata(gh, endpoint), 'jobs', 100, reason)
     selected = [job for job in jobs if job.get('name') == name]
-    github.require(total == len(jobs) and len(selected) == 1, RETRY_EVIDENCE)
+    github.require(total == len(jobs) and len(selected) == 1, reason)
     job = selected[0]
     github.require(github.positive_id(job.get('id')) and job.get('run_id') == run['id']
-                   and job.get('run_attempt') == 1 and job.get('head_sha') == run['head_sha']
-                   and job.get('status') == 'completed' and job.get('conclusion') == conclusion, RETRY_EVIDENCE)
-    created, updated = (github.utc(run.get(key), now, RETRY_EVIDENCE) for key in ('created_at', 'updated_at'))
+                   and type(job.get('run_attempt')) is int and job['run_attempt'] == 1 and job.get('head_sha') == run['head_sha']
+                   and job.get('status') == 'completed' and job.get('conclusion') == conclusion, reason)
+    created, updated = (github.utc(run.get(key), now, reason) for key in ('created_at', 'updated_at'))
     return job, github.job_window(job, now, created, updated)
 
 
-def _step_window(job, name, conclusion, now, bounds):
+def _step_window(job, name, conclusion, now, bounds, *, reason=RETRY_EVIDENCE):
     steps = job.get('steps')
-    github.require(type(steps) is list and all(type(step) is dict for step in steps), RETRY_EVIDENCE)
+    github.require(type(steps) is list and all(type(step) is dict for step in steps), reason)
     selected = [step for step in steps if step.get('name') == name]
     github.require(len(selected) == 1 and selected[0].get('status') == 'completed'
-                   and selected[0].get('conclusion') == conclusion, RETRY_EVIDENCE)
+                   and selected[0].get('conclusion') == conclusion, reason)
     return github.job_window(selected[0], now, *bounds)
 
 
@@ -252,7 +279,8 @@ def run_recovery(repo, gh, payload, event_name, checkout, run_id, *, clock, disp
     triggered = _trigger(gh, payload, event_name, checkout, now)
     context = dict(day_jst=day)
     if event_name == 'workflow_run':
-        context['capture_run_id'] = payload['workflow_run']['id']
+        event = payload['workflow_run']
+        context['pdca_clock_run_id' if event.get('path') == PDCA_PATH else 'capture_run_id'] = event['id']
     dispatches = _observer_dispatches(gh, midnight, now)
     retry_id = None
     if dispatches:
