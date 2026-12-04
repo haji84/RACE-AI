@@ -1,0 +1,115 @@
+name: GORICAL official line-hold outcomes
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: JST date of the previously replayed official starter cards
+        type: string
+        required: true
+      replay_run_id:
+        description: Exact protected GORICAL line-hold replay run
+        type: string
+        required: true
+      replay_attempt:
+        description: Exact attempt that sealed the replay
+        type: number
+        required: true
+        default: 1
+      replay_code_sha:
+        description: Full Git SHA of the code used in the replay
+        type: string
+        required: true
+      result_commit:
+        description: Full Git SHA of the pinned public two-provider results
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-official-line-hold-outcomes-${{ inputs.day }}
+  cancel-in-progress: false
+
+jobs:
+  official-line-hold-outcomes:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the canonical public results ref with ancestry
+        run: >-
+          git -c protocol.version=2 fetch --no-tags --filter=blob:none origin
+          +refs/heads/state/keirin-public-results:refs/remotes/origin/state/keirin-public-results
+      - name: Compare retained forecasts with pinned post-cutoff outcomes
+        env:
+          JST_DAY: ${{ inputs.day }}
+          REPLAY_RUN_ID: ${{ inputs.replay_run_id }}
+          REPLAY_ATTEMPT: ${{ inputs.replay_attempt }}
+          REPLAY_CODE_SHA: ${{ inputs.replay_code_sha }}
+          RESULT_COMMIT: ${{ inputs.result_commit }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$REPLAY_ATTEMPT" =~ ^[1-9][0-9]{0,2}$ ]] || exit 2
+          folder="$RUNNER_TEMP/gorical-line-hold-outcomes"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical official-line-hold-outcomes --repo . --day "$JST_DAY" \
+            --replay-run-id "$REPLAY_RUN_ID" --replay-attempt "$REPLAY_ATTEMPT" \
+            --replay-code-sha "$REPLAY_CODE_SHA" --result-commit "$RESULT_COMMIT" \
+            --sealed-metrics "$folder/metrics.sealed.json" > "$folder/summary.json"
+          cipher_sha="$(sha256sum "$folder/metrics.sealed.json" | cut -d ' ' -f 1)"
+          jq -e --arg day "$JST_DAY" --arg run "$REPLAY_RUN_ID" --argjson attempt "$REPLAY_ATTEMPT" \
+            --arg code "$REPLAY_CODE_SHA" --arg result "$RESULT_COMMIT" --arg cipher "$cipher_sha" '
+            def count: type == "number" and floor == . and . >= 0;
+            def sha: type == "string" and test("^[a-f0-9]{64}$");
+            keys == (["schema", "scope", "day_jst", "replay_run_id", "replay_attempt", "replay_code_sha",
+                      "replay_artifact_id", "replay_zip_sha256", "replay_evidence_sha256", "result_commit",
+                      "result_sha256", "roster_sha256", "cutoff_policy", "evaluated_at", "result_checked_at",
+                      "cohort_forecasts", "scored_races", "result_states", "prospective_forecasts", "official_originals",
+                      "provider_source_requests", "state_writes", "evidence_sha256", "metrics_cipher_sha256"] | sort)
+            and .schema == "GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1"
+            and .scope == "RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES"
+            and .day_jst == $day and .replay_run_id == $run and .replay_attempt == $attempt
+            and .replay_code_sha == $code and .result_commit == $result
+            and (.replay_artifact_id | count) and .replay_artifact_id > 0
+            and (.replay_zip_sha256 | sha) and (.replay_evidence_sha256 | sha)
+            and (.result_sha256 | . == null or sha) and (.roster_sha256 | . == null or sha)
+            and .cutoff_policy == "EXACT_MATCH"
+            and (.evaluated_at | type == "string") and (.result_checked_at | . == null or type == "string")
+            and (.cohort_forecasts | count) and .cohort_forecasts > 0 and (.scored_races | count)
+            and (.result_states | keys == ["held", "malformed", "matched", "missing", "pending", "roster_unverified"]
+                 and all(.[]; count))
+            and .scored_races == .result_states.matched and .cohort_forecasts == ([.result_states[]] | add)
+            and .prospective_forecasts == 0 and .official_originals == 0
+            and .provider_source_requests == 0 and .state_writes == 0
+            and (.evidence_sha256 | sha) and .metrics_cipher_sha256 == $cipher
+          ' "$folder/summary.json" >/dev/null
+          cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-official-line-hold-outcomes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-line-hold-outcomes/summary.json
+            ${{ runner.temp }}/gorical-line-hold-outcomes/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
