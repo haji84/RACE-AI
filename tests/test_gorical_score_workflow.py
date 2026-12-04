@@ -583,6 +583,37 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 self.assertEqual(self.run_gate(jobs=jobs)[1], '')
         self.assertEqual(self.run_gate(jobs=[_unit()], attempt='')[1:], ('', ''))
 
+    def test_interrupted_nationwide_settlement_exports_only_the_exact_writer_window(self):
+        writer = dict(name='Compare due authenticated originals through the admitted official form path',
+                      status='completed', started_at='2026-12-04T02:27:35Z',
+                      completed_at='2026-12-04T02:42:39Z')
+        job = _unit(started_at='2026-12-04T02:27:27Z', completed_at='2026-12-04T02:42:43Z')
+        for conclusion in ('cancelled', 'timed_out'):
+            step = dict(writer, conclusion=conclusion)
+            interrupted = dict(job, conclusion=conclusion, steps=[step])
+            with self.subTest(conclusion=conclusion):
+                code, output, _ = self.run_gate(conclusion=conclusion, jobs=[interrupted])
+                self.assertEqual(code, 0)
+                outputs = dict(line.split('=', 1) for line in output.splitlines())
+                self.assertEqual(outputs, dict(ready='true', partial_settlement_window=json.dumps({
+                    'started_at': writer['started_at'], 'completed_at': writer['completed_at'],
+                }, separators=(',', ':'))))
+        for jobs in (
+                [dict(interrupted, started_at='2026-12-04T02:35:00Z')],
+                [dict(interrupted, completed_at='2026-12-04T02:42:38Z')],
+                [dict(interrupted, steps=[])],
+                [dict(interrupted, steps=[dict(step, name=RESULT_STEP)])],
+                [dict(interrupted, steps=[dict(step, conclusion='skipped')])],
+                [dict(interrupted, steps=[step, step])],
+                [dict(interrupted, run_attempt=ATTEMPT + 1)],
+                [dict(interrupted, head_sha='a' * 40)],
+                [interrupted, dict(interrupted, id=334)]):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.run_gate(conclusion='timed_out', jobs=jobs)[1], '')
+        self.assertEqual(self.run_gate(conclusion='failure', jobs=[interrupted])[1], '')
+        self.assertEqual(self.run_gate(path=RESULT_PATH, conclusion='timed_out',
+                                      jobs=[dict(interrupted, name='observe-results')])[1], '')
+
     def test_pace_retention_requires_an_exact_research_job_and_expected_event(self):
         step = dict(name=PACE_FIT_STEP, status='completed', conclusion='success')
         for upstream in ('schedule', 'workflow_dispatch', 'repository_dispatch'):

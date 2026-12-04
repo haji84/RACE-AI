@@ -70,6 +70,7 @@ jobs:
     outputs:
       ready: ${{ steps.source.outputs.ready }}
       writer_window: ${{ steps.source.outputs.writer_window }}
+      partial_settlement_window: ${{ steps.source.outputs.partial_settlement_window }}
     steps:
       - name: Confirm the exact upstream evidence producer
         id: source
@@ -201,10 +202,15 @@ jobs:
           [[ "$UPSTREAM_RUN_ID" =~ ^[1-9][0-9]{0,16}$ ]] || exit 1
           [[ "$UPSTREAM_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$UPSTREAM_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          # The early dispatch is bound to the started writer. The older
-          # completion signal requires a successful settlement job.
-          inventory="$(github_read --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT/jobs?per_page=100")"
-          if evidence="$(jq -ecs --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
+          pages="$(github_read --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT/jobs?per_page=100")"
+          inventory="$(jq -ecs '
+            . as $pages | [.[].jobs[]] as $jobs
+            | select(length > 0 and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
+                and ($jobs | length) == $pages[0].total_count
+                and all($jobs[]; .id | type == "number" and . > 0 and floor == .)
+                and ([$jobs[].id] | unique | length) == ($jobs | length))
+            | $jobs' <<< "$pages")" || exit 0
+          if evidence="$(jq -ec --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
               --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" '
             def writer_steps: [.steps[] | select(.name == "Observe admitted results and publish each encrypted update")];
             def fit_succeeded:
@@ -218,22 +224,16 @@ jobs:
                   | (.status == "in_progress" or (.status == "completed" and .conclusion != "skipped"
                       and (.completed_at | type == "string" and length > 0)))
                   and (.started_at | type == "string" and length > 0)));
-            . as $pages
-            | select(length > 0
-              and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
-              and ([.[].jobs[]] as $jobs
-                | ($jobs | length) == $pages[0].total_count
-                  and all($jobs[]; .id | type == "number" and . > 0 and floor == .)
-                  and ([$jobs[].id] | unique | length) == ($jobs | length)
-                  and any([$job, $fallback][]; . as $name
-                    | $name != "" and ([$jobs[] | select(.name == $name)] | length == 1
-                      and (.[0] | (.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
-                        and .head_sha == $head
-                        and ($name != "weather-attest" or ((.run_id | type) == "number" and .run_attempt == 1))
-                        and (if $early then writer_started
-                             else .status == "completed" and .conclusion == "success" and ($name != "fit" or fit_succeeded)
-                             end))))))
-            | [.[].jobs[] | select(.name == $job)][0] as $selected
+            . as $jobs
+            | select(any([$job, $fallback][]; . as $name
+                | $name != "" and ([$jobs[] | select(.name == $name)] | length == 1
+                  and (.[0] | (.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
+                    and .head_sha == $head
+                    and ($name != "weather-attest" or ((.run_id | type) == "number" and .run_attempt == 1))
+                    and (if $early then writer_started
+                         else .status == "completed" and .conclusion == "success" and ($name != "fit" or fit_succeeded)
+                         end)))))
+            | [.[] | select(.name == $job)][0] as $selected
             | if $early or ($job == "observe-results" and ($selected | writer_started)
                 and ($selected | writer_steps[0] | .status == "completed" and .conclusion == "success")) then
                 $selected | writer_steps[0]
@@ -243,7 +243,27 @@ jobs:
               printf 'writer_window=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
             fi
             printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # Nationwide settlement can persist results before its 15-minute job ends.
+          # The scorer checks the archived ciphertext against this writer window.
+          [ "$expected_job" = official-sp-settle ] || exit 0
+          case "$UPSTREAM_CONCLUSION" in cancelled|timed_out) ;; *) exit 0 ;; esac
+          partial_window="$(jq -ec --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" \
+              --arg head "$UPSTREAM_HEAD_SHA" --arg conclusion "$UPSTREAM_CONCLUSION" '
+            [.[] | select(.name == "official-sp-settle")] | select(length == 1) | .[0]
+            | select((.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt
+                and .head_sha == $head and .status == "completed" and .conclusion == $conclusion)
+            | (.started_at | fromdateiso8601) as $job_start
+            | (.completed_at | fromdateiso8601) as $job_end
+            | select($job_end - $job_start >= 15 * 60)
+            | [.steps[] | select(.name == "Compare due authenticated originals through the admitted official form path")]
+            | select(length == 1) | .[0]
+            | select(.status == "completed" and (.conclusion | IN("cancelled", "timed_out")))
+            | (.started_at | fromdateiso8601) as $start | (.completed_at | fromdateiso8601) as $end
+            | select($job_start <= $start and $start < $end and $end <= $job_end)
+            | {started_at, completed_at}' <<< "$inventory")" || exit 0
+          printf 'partial_settlement_window=%s\nready=true\n' "$partial_window" >> "$GITHUB_OUTPUT"
 
   official-score:
     needs: signal
@@ -338,6 +358,7 @@ jobs:
         env:
           GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}
           GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
+          GORICAL_PARTIAL_SETTLEMENT_WINDOW: ${{ needs.signal.outputs.partial_settlement_window }}
           GORICAL_RESULT_COMPLETION_RUN_ID: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' || github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml') && github.event.workflow_run.id || '' }}
           GORICAL_RESULT_COMPLETION_HEAD_SHA: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' || github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml') && github.event.workflow_run.head_sha || '' }}
           GORICAL_PACE_CLOSED_CHECK: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' }}
