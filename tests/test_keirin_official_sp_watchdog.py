@@ -158,6 +158,7 @@ class PublicationFailureGithub(Github):
             "source_requests": 0, "provider_denied": False, "source_unavailable": False,
             "no_provider_tick": True,
         }
+        self.display = None
         self.job_changes = {}
         self.artifact_changes = {}
         self.additional_archive = {}
@@ -196,6 +197,7 @@ class PublicationFailureGithub(Github):
                 "keirin-official-sp-readback-7": (601, self.readback, self.age - 3,
                                                  "keirin-git-independent.json"),
                 "keirin-official-sp-settlement-7": (602, self.settlement, self.age + 3, "summary.json"),
+                "keirin-official-sp-display-7": (603, self.display, self.age - 5, "summary.json"),
             }
             name = path.partition("name=")[2].split("&")[0]
             if name in artifacts:
@@ -235,6 +237,38 @@ class PublicationFailureGithub(Github):
         for job in jobs:
             job.update(self.job_changes.get(job["name"], {}))
         return json.dumps({"jobs": jobs, "total_count": len(jobs)}).encode()
+
+
+class CaptureOnlyPublicationFailureGithub(PublicationFailureGithub):
+    def __init__(self, *, age=35):
+        super().__init__(age=age)
+        self.settlement = None
+        self.display = {
+            "schema": self.receipt["schema"], "day_jst": self.day,
+            "state": "HOLD_OFFICIAL_CONTINUATION_RUNTIME_OR_CONTRACT_FAILED",
+            "source_requests": 0, "provider_denied": False,
+            "source_or_forecast_plaintext_exposed": False,
+        }
+        self.job_changes.update({
+            "source-free-tests": {"completed_at": timestamp(age + 6)},
+            "official-sp-settle": {"conclusion": "skipped", "steps": []},
+            "official-sp-publish": {"steps": [{
+                "name": "Publish authenticated saved originals and day coverage without provider requests",
+                "status": "completed", "conclusion": "failure",
+                "started_at": timestamp(age - 4), "completed_at": timestamp(age - 5),
+            }]},
+        })
+        identity = dict(event_day=self.day, run_id="7", job="official-sp-capture", attempt_id="a" * 32,
+                        source_commit="b" * 40, policy="EXISTING_OFFICIAL_PUBLIC_SP_20261121_V1",
+                        general_source_release=False)
+        self.leases = {
+            "7.official-sp-capture.claim.json": dict(
+                identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_CLAIM_V1",
+                started_at=timestamp(age + 4), max_source_requests=300),
+            "7.official-sp-capture.finish.json": dict(
+                identity, schema="RACE_AI_KEIRIN_OFFICIAL_SOURCE_CONTINUATION_FINISH_V1",
+                state="PARTIAL", finished_at=timestamp(age), requests_consumed=self.receipt["source_requests"]),
+        }
 
 
 class NoNewOriginalsGithub(PublicationFailureGithub):
@@ -892,6 +926,60 @@ class WatchdogTests(unittest.TestCase):
         report = self.supervise(gh, dispatch=True)
         self.assertEqual(report["decision"], "SKIP_RECENT_OFFICIAL_SP_CAPTURE")
         self.assertTrue(report.get("publication_only_failure_verified"))
+        self.assertFalse(self.state.exists())
+        self.assertNotIn(WRITE, gh.calls)
+
+    def test_capture_only_continues_after_independent_readback_and_source_free_display_failure(self):
+        gh = CaptureOnlyPublicationFailureGithub()
+        report = self.supervise(gh)
+        self.assertEqual(report["decision"], "WOULD_DISPATCH_OFFICIAL_CONTINUE")
+        self.assertTrue(report.get("publication_only_failure_verified"))
+        self.assertEqual(report.get("recovery_delay_minutes"), 20)
+        self.assertNotIn(WRITE, gh.calls)
+        self.assertEqual(self.supervise(CaptureOnlyPublicationFailureGithub(age=20), dispatch=True)["decision"],
+                         "SKIP_RECENT_OFFICIAL_SP_CAPTURE")
+        self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "DISPATCHED_OFFICIAL_CONTINUE")
+        self.assertEqual(gh.calls.count(WRITE), 1)
+
+    def test_capture_only_requires_source_free_jobs_and_independent_evidence(self):
+        for problem, expected in (
+                ("settlement_steps", "HOLD_CAPTURE_JOB_FAILED"), ("test_job", "HOLD_CAPTURE_JOB_FAILED"),
+                ("test_job_wrong_head", "HOLD_CAPTURE_JOB_FAILED"), ("different_step", "HOLD_CAPTURE_JOB_FAILED"),
+                ("missing_display", "HOLD_CAPTURE_OUTCOME_UNVERIFIED"),
+                ("display_used_source", "HOLD_CAPTURE_OUTCOME_UNVERIFIED"),
+                ("capture_lease_open", "HOLD_CAPTURE_OUTCOME_UNVERIFIED"),
+                ("settlement_lease", "HOLD_CAPTURE_OUTCOME_UNVERIFIED"),
+                ("unverified_originals", "HOLD_CAPTURE_OUTCOME_UNVERIFIED")):
+            with self.subTest(problem=problem):
+                gh = CaptureOnlyPublicationFailureGithub()
+                if problem == "settlement_steps":
+                    gh.job_changes["official-sp-settle"]["steps"] = [{"name": "unexpected"}]
+                elif problem == "test_job":
+                    gh.job_changes["source-free-tests"]["conclusion"] = "skipped"
+                elif problem == "test_job_wrong_head":
+                    gh.job_changes["source-free-tests"]["head_sha"] = "1" * 40
+                elif problem == "different_step":
+                    gh.job_changes["official-sp-publish"]["steps"][0]["name"] = "other step"
+                elif problem == "missing_display":
+                    gh.display = None
+                elif problem == "display_used_source":
+                    gh.display["source_requests"] = 1
+                elif problem == "capture_lease_open":
+                    del gh.leases["7.official-sp-capture.finish.json"]
+                elif problem == "settlement_lease":
+                    gh.leases["7.official-sp-settle.claim.json"] = {}
+                else:
+                    gh.readback["records"][0]["cipher_sha256"] = "1" * 64
+                self.assertEqual(self.supervise(gh, dispatch=True)["decision"], expected)
+                self.assertNotIn(WRITE, gh.calls)
+
+    def test_capture_only_display_failure_preserves_the_source_stop(self):
+        gh = CaptureOnlyPublicationFailureGithub()
+        gh.receipt["state"] = "HOLD_OFFICIAL_SP_SOURCE_UNAVAILABLE"
+        report = self.supervise(gh, dispatch=True)
+        self.assertEqual(report["decision"], "HOLD_CAPTURE_STOPPING_STATE")
+        self.assertEqual(report["last_actual_capture_run_id"], 7)
+        self.assertFalse(report["dispatch_attempted"])
         self.assertFalse(self.state.exists())
         self.assertNotIn(WRITE, gh.calls)
 
