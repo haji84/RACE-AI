@@ -304,6 +304,19 @@ class ResultWatchTests(unittest.TestCase):
         self.assertNotIn(slot, json.dumps(out))
         self.settle.assert_not_called();self.http.assert_not_called()
 
+    def test_manual_unknown_slot_returns_after_one_tick_with_a_safe_scope_hold(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+        state = 'HOLD_OFFICIAL_SP_OBSERVATION_SLOT_NOT_RETAINED'
+        result = dict(state=state, source_requests=0, provider_denied=False, source_unavailable=False,
+                      publication_acks=0, published_races=0, safe_diagnostics=[],
+                      safe_holds=[dict(stage='RESULT_ORIGINAL_ADMISSION', code='REQUESTED_OBSERVATION_SLOT_NOT_RETAINED')])
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', return_value=result) as tick):
+            out = self.run_case(max_ticks=4, observation_day=DAY, observation_slots='d' * 64)
+        self.assertEqual(tick.call_count, 1)
+        self.assertEqual((out['state'], out['ticks'], out['provider_requests']), (state, 1, 0))
+
     def test_sp_saved_only_restores_original_and_result_packets_without_source_lease(self):
         from scripts import keirin_official_nationwide_continuation as continuation
         from race_ai import keirin_official_nationwide_records as records
