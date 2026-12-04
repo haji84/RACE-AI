@@ -386,9 +386,10 @@ jobs:
           python -m scripts.keirin_gorical_retain_weather_score --repo "$GITHUB_WORKSPACE" --reconcile-recent
       - name: Reconcile recent authenticated pace results
         if: >-
-          github.event_name == 'repository_dispatch' ||
-          (github.event_name == 'workflow_run' && github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml' &&
-           github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml')
+          needs.signal.outputs.partial_settlement_window == '' &&
+          (github.event_name == 'repository_dispatch' ||
+           (github.event_name == 'workflow_run' && github.event.workflow_run.path != '.github/workflows/keirin-gorical-pace.yml' &&
+            github.event.workflow_run.path != '.github/workflows/keirin-gorical-research.yml'))
         continue-on-error: true
         timeout-minutes: 2
         env:

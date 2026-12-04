@@ -317,6 +317,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('workflow_dispatch', recovery)
         self.assertNotIn('secrets.', recovery)
 
+        condition = recovery.split('        if: >-\n', 1)[1].split('        continue-on-error:', 1)[0]
+        condition = ' '.join(condition.split()).replace('&&', ' and ').replace('||', ' or ')
+        for event, upstream, partial, permitted in (
+                ('workflow_run', OFFICIAL_PATH, '', True),
+                ('workflow_run', OFFICIAL_PATH, 'partial-window', False),
+                ('workflow_run', RESULT_PATH, '', True),
+                ('workflow_run', PACE_PATH, '', False),
+                ('workflow_run', WEATHER_PATH, '', False),
+                ('repository_dispatch', '', '', True)):
+            with self.subTest(event=event, upstream=upstream, partial=partial):
+                github = SimpleNamespace(event_name=event, event=SimpleNamespace(workflow_run=SimpleNamespace(path=upstream)))
+                needs = SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(partial_settlement_window=partial)))
+                self.assertEqual(eval(condition, {'__builtins__': {}}, dict(github=github, needs=needs)), permitted)
+
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
         text = WORKFLOW.read_text()
         self.assertIn('retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}', text)
