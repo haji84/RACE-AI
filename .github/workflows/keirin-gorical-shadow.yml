@@ -405,7 +405,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python -m scripts.keirin_gorical_pages_preview --p1-refresh --index-commit "$PREVIEW_REVISION" \
+          python -m scripts.keirin_gorical_pages_preview --p1-refresh --display-dry-run --index-commit "$PREVIEW_REVISION" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   recover-origins:
