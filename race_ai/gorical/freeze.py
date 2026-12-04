@@ -14,7 +14,7 @@ from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_s
 from scripts.keirin_capture_official_form_history import _private_directory
 
 from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_calibration_trial
-from .model import (ACCELERATION_CROSSINGS_VERSION, LATE_LINE_FOLLOWING_VERSION,
+from .model import (ACCELERATION_CROSSINGS_VERSION, COMPLETED_ACTIVITY_VERSION, LATE_LINE_FOLLOWING_VERSION,
                     PROGRAMMED_MOTION_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
                     RIDER_PACE_VERSION, SimulationConfig, _bounded)
 from .official import OfficialInputs, T15, _source_bundle
@@ -100,6 +100,9 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
     _need('recent_race_load_scale' not in forecast['config']
           and forecast['model_version'] != RECENT_RACE_LOAD_ABLATION_VERSION,
           'RESEARCH_RECENT_RACE_LOAD_NOT_ADMITTED_FOR_P1')
+    _need('additional_completed_activity_sha256' not in forecast['config']
+          and forecast['model_version'] != COMPLETED_ACTIVITY_VERSION,
+          'RESEARCH_COMPLETED_ACTIVITY_NOT_ADMITTED_FOR_P1')
     _need('acceleration_aware_crossings' not in forecast['config']
           and forecast['model_version'] != ACCELERATION_CROSSINGS_VERSION,
           'RESEARCH_ACCELERATION_CROSSINGS_NOT_ADMITTED_FOR_P1')

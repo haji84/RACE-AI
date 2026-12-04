@@ -320,6 +320,26 @@ class GoricalModelTests(unittest.TestCase):
             forecast['simulation'].pop('elapsed_seconds')
         self.assertEqual(candidate, baseline)
 
+    def test_completed_activity_adds_only_the_existing_load_penalty(self):
+        options = dict(seed=441, config=self.config, include_half_lap_times=True)
+        baseline = predict(card(), [completed()], **options)
+        candidate = predict(card(), [completed()], **options, completed_activity_days={1: (1, 3)})
+        self.assertEqual(candidate['model_version'], model.COMPLETED_ACTIVITY_VERSION)
+        self.assertEqual(candidate['training_sha256'], baseline['training_sha256'])
+        self.assertNotEqual(candidate['input_sha256'], baseline['input_sha256'])
+        self.assertEqual(candidate['coverage']['riders_with_recent_race_load'], 1)
+        self.assertEqual(candidate['coverage']['additional_verified_completions'], 2)
+        left, right = baseline['rider_state']['1'], candidate['rider_state']['1']
+        self.assertGreater(right['recent_load'], left['recent_load'])
+        self.assertEqual({name: score for name, score in right.items() if name != 'recent_load'},
+                         {name: score for name, score in left.items() if name != 'recent_load'})
+        self.assertEqual(candidate['rider_state']['2'], baseline['rider_state']['2'])
+        for invalid in ({}, {10: (1,)}, {1: (0,)}, {1: (7,)}, {1: (True,)}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'GORICAL_COMPLETED_ACTIVITY_INPUT'):
+                predict(card(), [], **options, completed_activity_days=invalid)
+        with self.assertRaisesRegex(ValueError, 'GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH'):
+            predict(card(), [], **options, completed_activity_days={1: (1,)}, omit_recent_race_load=True)
+
     def test_recent_race_load_ablation_requires_a_single_unperturbed_batch(self):
         for invalid in (0, 1, None, 'true'):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'GORICAL_RECENT_RACE_LOAD_FLAG'):

@@ -179,10 +179,18 @@ def public_late_line_following_replay(replay):
 
 def public_recent_race_load_replay(replay):
     """Expose aggregate coverage and directions while sealing exact research scores."""
+    from .official import COMPLETED_ACTIVITY_RULE
+
     comparison = replay['recent_race_load_comparison']
-    counts = {field: comparison['coverage'].get(field, 0) for field in _RECENT_RACE_LOAD_COUNTS}
+    completed_activity = comparison['feature_rule'] == COMPLETED_ACTIVITY_RULE
+    fields = _RECENT_RACE_LOAD_COUNTS
+    if completed_activity:
+        fields += ('completed_activity_source_held', 'paired_additional_verified_completions')
+    counts = {field: comparison['coverage'].get(field, 0) for field in fields}
     if any(type(value) is not int or value < 0 for value in counts.values()):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_PUBLIC_COVERAGE')
+    if completed_activity and counts['paired_additional_verified_completions'] < counts['paired_rider_starts_with_recent_race_load']:
+        raise ValueError('GORICAL_COMPLETED_ACTIVITY_PUBLIC_COVERAGE')
     paired, timed = (counts[key] for key in ('paired_official_results', 'timed_races'))
     current, candidate = (comparison['timings'][arm] for arm in ('current', 'candidate'))
     timed_starts = current['starts']

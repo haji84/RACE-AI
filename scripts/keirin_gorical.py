@@ -67,6 +67,8 @@ def _parser():
                           help='Compare rider-specific late speed learned from prior verified official half-laps.')
     official.add_argument('--compare-recent-race-load', action='store_true',
                           help='Compare the current model with the initial reserve penalty from recent starts omitted.')
+    official.add_argument('--include-completed-activity', action='store_true',
+                          help='In the recent-load comparison, add independently verified completions outside ranking history.')
     official.add_argument('--compare-acceleration-crossings', action='store_true',
                           help='Compare acceleration-aware checkpoint timing in the fixed official replay cohort.')
     official.add_argument('--compare-ordered-mc-calibration', action='store_true',
@@ -447,6 +449,8 @@ def main(argv=None):
         if args.command == 'official-replay':
             from race_ai.gorical.official import run_official_replay
 
+            if args.include_completed_activity and not args.compare_recent_race_load:
+                raise ValueError('GORICAL_COMPLETED_ACTIVITY_REQUIRES_LOAD_COMPARISON')
             needs_sealed_output = (
                 args.compare_round_stage_form or args.compare_late_line_following or args.compare_recent_race_load
                 or args.compare_acceleration_crossings
@@ -478,6 +482,7 @@ def main(argv=None):
                 private_pem=private, count=args.count, predict=predict, config=config,
                 verify_half_lap_time=args.verify_half_lap_time, verify_line_evidence=args.verify_line_evidence,
                 **({} if args.round_history_days is None else dict(round_history_lookback_days=args.round_history_days)),
+                **({'include_completed_activity': True} if args.include_completed_activity else {}),
                 **comparisons)
             if args.compare_round_stage_form:
                 from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, public_round_stage_comparison

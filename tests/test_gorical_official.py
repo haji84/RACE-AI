@@ -92,14 +92,18 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
     def _run(self, *, compare=True, inputs=None, result=True, verify_half_lap=False, corrected=False,
              profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
              late_line_prefix_changed=False, recent_load_starts=2, recent_load_input_changed=False,
-             recent_load_timing_held=False, acceleration_steps=(100, 130), use_real_acceleration=False, **options):
+             recent_load_timing_held=False, acceleration_steps=(100, 130), use_real_acceleration=False,
+             completed_activity_fixture=None, **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
+        from race_ai.gorical import completed_activity
 
         acceleration_study = options.get('compare_acceleration_crossings')
+        completed_activity_study = options.get('include_completed_activity')
+        fixed_study = acceleration_study or completed_activity_study
         study_pin = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
-        store = SimpleNamespace(head=study_pin if acceleration_study else 'a' * 40, index={
+        store = SimpleNamespace(head=study_pin if fixed_study else 'a' * 40, index={
             'originals': {self.row['race_id']: self.meta}, 'results': {self.row['race_id']: [object()]},
         })
         reader = Mock()
@@ -113,7 +117,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
 
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
                     profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None,
-                    weaken_late_line_following=False, omit_recent_race_load=False, acceleration_aware_crossings=False):
+                    weaken_late_line_following=False, omit_recent_race_load=False, acceleration_aware_crossings=False,
+                    completed_activity_days=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             if use_real_acceleration:
@@ -126,6 +131,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                          or line_role_form is not None or profile_finish_evidence is not None
                          or programmed_distance is not None or rider_final_speed_mps is not None
                          or weaken_late_line_following or omit_recent_race_load or acceleration_aware_crossings
+                         or completed_activity_days is not None
                          or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
@@ -157,7 +163,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     if late_line_prefix_changed:
                         prediction['phases']['FINAL_HOME']['changed'] = True
             if options.get('compare_recent_race_load'):
-                from race_ai.gorical.model import RECENT_RACE_LOAD_ABLATION_VERSION
+                from race_ai.gorical.model import COMPLETED_ACTIVITY_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION
 
                 prediction.update(seed=seed, input_sha256='b' * 64, training_sha256='a' * 64)
                 if omit_recent_race_load:
@@ -167,6 +173,14 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                     prediction['coverage'] = dict(riders_with_recent_race_load=recent_load_starts)
                     if recent_load_input_changed:
                         prediction['input_sha256'] = 'c' * 64
+                if completed_activity_days is not None:
+                    self.assertFalse(omit_recent_race_load)
+                    self.assertEqual(completed_activity_days, completed_activity_fixture)
+                    if recent_load_timing_held and include_half_lap_times:
+                        raise ValueError('GORICAL_HALF_LAP_CROSSING_UNAVAILABLE')
+                    prediction.update(model_version=COMPLETED_ACTIVITY_VERSION, input_sha256='c' * 64,
+                                      coverage=dict(riders_with_recent_race_load=len(completed_activity_days),
+                                                    additional_verified_completions=sum(map(len, completed_activity_days.values()))))
             if acceleration_study:
                 prediction.update(seed=seed, input_sha256='b' * 64, training_sha256='a' * 64)
                 if acceleration_aware_crossings:
@@ -221,10 +235,11 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             patch.object(venues.VenueStore, 'load', return_value=venue_store),
             patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs) as source,
             patch.object(official, '_scores', wraps=official._scores) as scores,
+            patch.object(completed_activity, 'completed_activity_days', return_value=completed_activity_fixture),
         ):
             output = official.run_official_replay(
                 repo='.', day='2026-12-01', index_commit=store.head, private_pem=b'fixture',
-                count=96 if acceleration_study else 1, predict=predict, config=config, compare_cutoff_time_band=compare,
+                count=96 if fixed_study else 1, predict=predict, config=config, compare_cutoff_time_band=compare,
                 verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
@@ -594,6 +609,38 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             self.assertEqual(comparison['coverage']['paired_official_results'], 1)
             self.assertEqual(comparison['coverage']['matched_time_held'], 1)
             self.assertEqual(comparison['timings']['candidate']['starts'], 0)
+
+    def test_completed_activity_uses_bound_sources_and_keeps_both_scoring_inputs_paired(self):
+        from race_ai.gorical.score_privacy import public_recent_race_load_replay
+
+        card = dict(self.inputs.card, context={'lap_m': 400})
+        inputs = official.OfficialInputs(card, self.inputs.history, dict(target=self.row, history_args=dict(history_records=[])))
+        options = dict(compare=False, inputs=inputs, compare_recent_race_load=True, include_completed_activity=True)
+        for timing_held in (False, True):
+            for activity in ({1: (1, 3)}, {}):
+                with self.subTest(timing_held=timing_held, activity=activity):
+                    report, calls, outcomes, _ = self._run(**options, recent_load_timing_held=timing_held,
+                                                           completed_activity_fixture=activity)
+                    comparison = public_recent_race_load_replay(report)['recent_race_load_comparison']
+                    self.assertEqual(comparison['feature_rule'], official.COMPLETED_ACTIVITY_RULE)
+                    coverage = comparison['coverage']
+                    self.assertEqual(coverage['candidate_inputs'], 1)
+                    self.assertEqual(coverage['paired_official_results'], int(bool(activity)))
+                    self.assertEqual(coverage['paired_additional_verified_completions'], 2 if activity else 0)
+                    self.assertEqual(coverage['timed_races'], int(bool(activity) and not timing_held))
+                    self.assertTrue(all(call == calls[0] for call in calls))
+                    self.assertTrue(all(outcome == outcomes[0] for outcome in outcomes))
+
+    def test_completed_activity_rejects_a_different_cohort_or_standalone_flag(self):
+        from race_ai.gorical.model import SimulationConfig
+
+        request = dict(repo='.', day='2026-12-01', index_commit=official.ACCELERATION_CROSSINGS_ARCHIVE,
+                       private_pem=b'fixture', count=96, predict=Mock(), config=SimulationConfig(),
+                       compare_recent_race_load=True, include_completed_activity=True)
+        for changed in (dict(day='2026-12-03'), dict(index_commit='a' * 40), dict(count=95),
+                        dict(compare_recent_race_load=False)):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'GORICAL_COMPLETED_ACTIVITY_REQUIRES_REGISTERED_REPLAY'):
+                official.run_official_replay(**(request | changed))
 
     def test_acceleration_crossings_pairs_only_shared_geometry_and_official_timing(self):
         card = dict(self.inputs.card, context={'lap_m': 400})
