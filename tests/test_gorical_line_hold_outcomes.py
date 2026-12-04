@@ -9,7 +9,9 @@ from race_ai.gorical import line_hold_outcomes as outcomes
 from race_ai.gorical import line_hold_replay as replay
 from race_ai.gorical.model import MODEL_VERSION
 from race_ai.gorical.replay import seed_for
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import clock, digest
+from research.chatgpt_dt_r1.test_line_hold_public_score import DAY as PROSPECTIVE_DAY, fixtures, roster_for
+from scripts import keirin_gorical_line_hold_prospective_outcomes as prospective_cli
 
 
 DAY = '2026-11-30'
@@ -150,3 +152,136 @@ class LineHoldOutcomesTests(unittest.TestCase):
         self.assertEqual(public['distinct_cutoff_scored'], 1)
         self.assertTrue(self.result_matcher.call_args.kwargs['allow_distinct_cutoffs'])
         self.assertEqual((public['official_originals'], public['prospective_forecasts']), (0, 0))
+
+
+class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
+    at = clock(f'{PROSPECTIVE_DAY}T14:00:00+09:00')
+    cutoff = f'{PROSPECTIVE_DAY}T13:00:00+09:00'
+    inputs = f'{PROSPECTIVE_DAY}T12:00:00+09:00'
+    sealed = f'{PROSPECTIVE_DAY}T12:10:00+09:00'
+
+    def cohort(self):
+        from scripts import keirin_gorical_line_hold_shadow as native
+
+        _, selections, published = fixtures(2, cars=tuple(range(1, 8)))
+        cases = []
+        for race_id in selections:
+            case = evidence()[1]['cases'][0]
+            case.update(race_id=race_id, cutoff_at=clock(self.cutoff).isoformat(), inputs_as_of=self.inputs)
+            case['forecast'].update(race_id=race_id, cutoff_at=case['cutoff_at'], inputs_as_of=self.inputs,
+                                    seed=seed_for(race_id))
+            case['source_proof']['readback_at'] = f'{PROSPECTIVE_DAY}T09:00:00+09:00'
+            cases.append(case)
+        rows = native._rows(cases, PROSPECTIVE_DAY)
+        verified = [next(row for row in rows if row in native._rows(cases[:1], PROSPECTIVE_DAY))]
+        report = dict(schema=replay.PREPARED_SCHEMA, scope=replay.PROSPECTIVE_SCOPE, day_jst=PROSPECTIVE_DAY,
+                      source_run_id=SOURCE_RUN, producer_run_id=RUN, index_commit='d' * 40, code_commit=HEAD,
+                      model_version=MODEL_VERSION, slots=rows, prepared_races=2, strict_history_races=6,
+                      history_backed_forecasts=2)
+        proof = dict(schema=native.ORIGIN_SCHEMA, day_jst=PROSPECTIVE_DAY, run_id=RUN, code_commit=HEAD,
+                     index_commit=report['index_commit'], source_run_id=SOURCE_RUN, prepared_races=2,
+                     strict_history_races=6, history_backed_forecasts=2, verified_pre_cutoff_forecasts=1,
+                     readback_completed_at=clock(f'{PROSPECTIVE_DAY}T12:20:00+09:00').isoformat(),
+                     verified_slot_set_sha256=digest(verified), producer_evidence_sha256=digest(report),
+                     metrics_cipher_sha256=sha256(SEALED).hexdigest())
+        retained = dict(run_id=RUN, day_jst=PROSPECTIVE_DAY, archive_commit=INDEX, evidence_sha256='0' * 64,
+                        proof=proof, verified_slots=verified, forecast_cipher=SEALED)
+        return retained, dict(report=report, cases=cases), published, roster_for(selections)
+
+    def invoke(self, retained, private, published, roster, *, now=None, cutoff_policy=outcomes.AFTER_BOTH_CUTOFFS,
+               missing_archive=False, code_known=True):
+        self.opened = Mock(return_value=private)
+        self.result_reader = Mock(return_value=(RESULT, {'results': ('8' * 64, published), 'rosters': ('9' * 64, roster)}))
+        from race_ai.gorical import line_hold_archive
+
+        with (patch.object(line_hold_archive, 'read_prospective_origin',
+                           return_value=retained if not missing_archive else None) as restore,
+              patch.object(outcomes.archive, '_cmd', side_effect=[(0 if code_known else 1, ''), (0, '')]),
+              patch.object(outcomes.codec, '_checked_cipher', return_value={'observed_at': self.sealed}),
+              patch.object(outcomes, 'check_score_metrics') as checked,
+              patch.object(outcomes, 'open_score_metrics', self.opened),
+              patch.object(outcomes, '_published_results_at', self.result_reader)):
+            result = outcomes.evaluate_prospective('.', PROSPECTIVE_DAY, archive_commit=INDEX, origin_run_id=RUN,
+                                                   result_commit=RESULT, private_pem=b'fixture',
+                                                   cutoff_policy=cutoff_policy, now=now or self.at)
+        restore.assert_called_once_with('.', INDEX, RUN)
+        checked.assert_called_once_with(SEALED, PROSPECTIVE_DAY,
+                                        report_ref=retained['proof']['producer_evidence_sha256'],
+                                        scope=outcomes.OFFICIAL_LINE_HOLD_FORECAST_SCOPE)
+        return result
+
+    def test_scores_only_verified_slots_after_both_declared_cutoffs(self):
+        retained, private, published, roster = self.cohort()
+        roster['races'][0]['published_cutoff_at'] = f'{PROSPECTIVE_DAY}T13:02:00+09:00'
+        public, details = self.invoke(retained, private, published, roster)
+        self.assertEqual(public['schema'], 'GORICAL_OFFICIAL_LINE_HOLD_PROSPECTIVE_OUTCOMES_V1')
+        self.assertEqual(public['scope'], 'PROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES')
+        self.assertEqual(public.keys(), prospective_cli._PUBLIC_FIELDS)
+        self.assertEqual((public['prepared_forecasts'], public['cohort_forecasts'],
+                          public['unverified_forecasts_held'], public['prospective_forecasts']), (2, 1, 1, 1))
+        self.assertEqual((public['distinct_cutoff_scored'], public['scored_races']), (1, 1))
+        self.assertEqual(public['origin_proof_sha256'], digest(retained['proof']))
+        self.assertEqual(public['forecast_cipher_sha256'], sha256(SEALED).hexdigest())
+        self.assertEqual((public['result_sha256'], public['roster_sha256']), ('8' * 64, '9' * 64))
+        self.assertEqual([row['race_id'] for row in details['cases']], [private['cases'][0]['race_id']])
+        self.assertEqual(details['scores']['trifecta']['races'], 1)
+        self.assertNotIn(private['cases'][0]['race_id'], json.dumps(public))
+        self.assertNotIn('log_loss', json.dumps(public))
+        strict, _ = self.invoke(retained, private, published, roster, cutoff_policy=outcomes.EXACT_MATCH)
+        self.assertEqual(strict['result_states']['roster_unverified'], 1)
+        comparison = published['races'][0]['comparison']
+        comparison['sources'][0]['checked_at'] = roster['races'][0]['published_cutoff_at']
+        early, _ = self.invoke(retained, private, published, roster)
+        self.assertEqual(early['result_states']['malformed'], 1)
+        self.assertEqual(early['scored_races'], 0)
+
+    def test_pending_snapshot_can_be_reported_before_cutoffs(self):
+        retained, private, published, roster = self.cohort()
+        checked_at = f'{PROSPECTIVE_DAY}T12:30:00+09:00'
+        pending = dict(published, checked_at=checked_at, races=[
+            dict(race_id=row['race_id'], state='pending', reason='incomplete') for row in published['races']])
+        public, details = self.invoke(retained, private, pending, roster, now=clock(checked_at))
+        self.assertEqual(public['result_states']['pending'], 1)
+        self.assertEqual(public['scored_races'], 0)
+        self.assertFalse(details['scores'])
+
+    def test_prospective_scoring_requires_readback_by_both_cutoff_margins(self):
+        retained, private, published, roster = self.cohort()
+        roster['races'][0]['published_cutoff_at'] = f'{PROSPECTIVE_DAY}T12:34:00+09:00'
+        public, details = self.invoke(retained, private, published, roster)
+        self.assertEqual(public['cohort_forecasts'], 1)
+        self.assertEqual(public['result_states']['held'], 1)
+        self.assertEqual(public['public_cutoff_margin_held'], 1)
+        self.assertEqual(public['scored_races'], 0)
+        self.assertFalse(details['scores'])
+        roster['races'][0]['published_cutoff_at'] = f'{PROSPECTIVE_DAY}T12:35:00+09:00'
+        boundary, _ = self.invoke(retained, private, published, roster)
+        self.assertEqual(boundary['scored_races'], 1)
+        self.assertEqual(boundary['public_cutoff_margin_held'], 0)
+
+    def test_origin_cipher_scope_manifest_and_slots_are_checked_before_any_result_read(self):
+        for reason in ('missing', 'code', 'cipher', 'report', 'clock', 'unknown slot', 'missing slot', 'forecast'):
+            with self.subTest(reason=reason):
+                retained, private, published, roster = self.cohort()
+                proof = retained['proof']
+                flags = {}
+                if reason == 'missing':
+                    flags['missing_archive'] = True
+                elif reason == 'code':
+                    flags['code_known'] = False
+                elif reason == 'cipher':
+                    retained['forecast_cipher'] = b'wrong encrypted body'
+                elif reason == 'report':
+                    private['report']['source_run_id'] = '4567'
+                elif reason == 'clock':
+                    proof['readback_completed_at'] = clock(self.cutoff).isoformat()
+                elif reason == 'unknown slot':
+                    retained['verified_slots'][0] = dict(retained['verified_slots'][0], slot_sha256='f' * 64)
+                    proof['verified_slot_set_sha256'] = digest(retained['verified_slots'])
+                elif reason == 'missing slot':
+                    private['cases'].pop(0)
+                else:
+                    private['cases'][0]['forecast']['training_sha256'] = 'e' * 64
+                with self.assertRaises(ValueError):
+                    self.invoke(retained, private, published, roster, **flags)
+                self.result_reader.assert_not_called()

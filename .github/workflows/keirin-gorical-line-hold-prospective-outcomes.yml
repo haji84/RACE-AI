@@ -1,0 +1,93 @@
+name: GORICAL prospective line-hold outcomes
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: JST date of the witnessed prospective forecasts
+        type: string
+        required: true
+      archive_commit:
+        description: Full Git SHA containing the immutable forecast, independent readback, and origin
+        type: string
+        required: true
+      origin_run_id:
+        description: Exact protected GORICAL prospective line-hold forecast run
+        type: string
+        required: true
+      result_commit:
+        description: Full Git SHA of the pinned public two-provider results
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-line-hold-prospective-outcomes-${{ inputs.day }}
+  cancel-in-progress: false
+
+jobs:
+  official-line-hold-prospective-outcomes:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the canonical public results ref with ancestry
+        run: >-
+          git -c protocol.version=2 fetch --no-tags --filter=blob:none origin
+          +refs/heads/state/keirin-public-results:refs/remotes/origin/state/keirin-public-results
+      - name: Compare the independently witnessed forecasts with pinned results
+        env:
+          JST_DAY: ${{ inputs.day }}
+          ARCHIVE_COMMIT: ${{ inputs.archive_commit }}
+          ORIGIN_RUN_ID: ${{ inputs.origin_run_id }}
+          RESULT_COMMIT: ${{ inputs.result_commit }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-prospective-outcomes"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_prospective_outcomes --repo . --day "$JST_DAY" \
+            --archive-commit "$ARCHIVE_COMMIT" --origin-run-id "$ORIGIN_RUN_ID" \
+            --result-commit "$RESULT_COMMIT" --sealed-metrics "$folder/metrics.sealed.json" > "$folder/summary.json"
+          cipher_sha="$(sha256sum "$folder/metrics.sealed.json" | cut -d ' ' -f 1)"
+          jq -e --arg day "$JST_DAY" --arg archive "$ARCHIVE_COMMIT" --arg run "$ORIGIN_RUN_ID" \
+            --arg result "$RESULT_COMMIT" --arg cipher "$cipher_sha" '
+            .schema == "GORICAL_OFFICIAL_LINE_HOLD_PROSPECTIVE_OUTCOMES_V1"
+            and .scope == "PROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES"
+            and .day_jst == $day and .archive_commit == $archive and .origin_run_id == $run and .result_commit == $result
+            and .cutoff_policy == "AFTER_BOTH_CUTOFFS"
+            and .cohort_forecasts == .prospective_forecasts and .cohort_forecasts > 0
+            and .scored_races == .result_states.matched and .cohort_forecasts == ([.result_states[]] | add)
+            and .public_cutoff_margin_held >= 0 and .public_cutoff_margin_held <= .result_states.held
+            and .official_originals == 0 and .provider_source_requests == 0 and .state_writes == 0
+            and .metrics_cipher_sha256 == $cipher and (has("cases") | not) and (has("scores") | not)
+          ' "$folder/summary.json" >/dev/null
+          cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-line-hold-prospective-outcomes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-line-hold-prospective-outcomes/summary.json
+            ${{ runner.temp }}/gorical-line-hold-prospective-outcomes/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
