@@ -20,6 +20,7 @@ from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 from scripts.keirin_public_site_results import JST, VENUE_NAMES
 
 WORKFLOW = '.github/workflows/keirin-gorical-pages-preview.yml'
+_DISPLAY_STEP = 'Render the independently verified forecasts in a private temporary Pages tree'
 MAX_ODDS_AGE = timedelta(minutes=10)
 REPOSITORY = 'haji84/RACE-AI'
 RUNTIME = {
@@ -229,14 +230,105 @@ def _stage_display_view(repo, out, snapshot, snapshot_sha):
         'html_sha256', 'rendered_races', 'rendered_results')})
 
 
-def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at):
+def _load_display_reference(repo, run_id, day, code_sha):
+    from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, only_named
+    from race_ai.gorical.publication import display_snapshot_path
+
+    if not re.fullmatch(r'[1-9][0-9]{0,16}', run_id):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_RUN')
+    client = GitHubEvidenceClient()
+    route = f'/actions/runs/{run_id}'
+    run = client.json(f'{route}/attempts/1')
+    repo_id = int(RUNTIME['GITHUB_REPOSITORY_ID'])
+    head = run.get('head_sha', '')
+    if (run.get('id') != int(run_id) or run.get('run_attempt') != 1 or run.get('path') != WORKFLOW
+            or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
+            or (run.get('status'), run.get('conclusion')) != ('completed', 'success')
+            or any(type(run.get(key)) is not dict or run[key].get('id') != repo_id
+                   for key in ('repository', 'head_repository'))
+            or type(head) is not str or not re.fullmatch(r'[a-f0-9]{40}', head)
+            or not _is_ancestor(repo, head, code_sha)):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_RUN')
+    inventory = client.json(f'{route}/attempts/1/jobs?per_page=100')
+    jobs = inventory['jobs']
+    if not 1 <= len(jobs) == inventory['total_count'] <= 100:
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_JOB')
+    job = only_named(jobs, 'preview')
+    if (type(job.get('id')) is not int or job['id'] < 1
+            or (job.get('run_id'), job.get('run_attempt'), job.get('head_sha'), job.get('status'),
+                job.get('conclusion')) != (int(run_id), 1, head, 'completed', 'success')):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_JOB')
+    step = only_named(job['steps'], _DISPLAY_STEP)
+    if (step.get('status'), step.get('conclusion')) != ('completed', 'success'):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_JOB')
+    logged, proof = _display_reference_proof(client.job_log(str(job['id'])))
+    dry = proof['display_dry_run']
+    if (proof.get('day') != day or proof.get('code_sha') != head or proof.get('published') is not False
+            or proof.get('display_hold') is not None or proof.get('display_reference') is not None
+            or proof.get('archive_commit') != dry.get('archive_commit')
+            or proof.get('packet_sha256') != dry.get('preview_packet_sha256')
+            or dry.get('schema') != 'GORICAL_DISPLAY_DRY_RUN_V1' or dry.get('published') is not False
+            or dry.get('snapshot_path') != display_snapshot_path(day)
+            or dry.get('exact_readback') is not True or dry.get('exact_retry') is not True
+            or type(dry.get('eligible_races')) is not int or dry['eligible_races'] < 1
+            or proof['display_view'].get('snapshot_sha256') != dry.get('snapshot_sha256')
+            or proof['display_view'].get('rendered_races') != dry['eligible_races']
+            or digest({key: val for key, val in dry.items() if key != 'evidence_sha256'}) != dry.get('evidence_sha256')):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_RECEIPT')
+    observed, staged = clock(dry['observed_at']), clock(dry['proposed_publication_at'])
+    # The job API records seconds, while the Python receipt and the log record subseconds.
+    if not (observed <= staged <= logged and clock(job['started_at']) <= clock(step['started_at'])
+            <= observed.replace(microsecond=0) <= logged.replace(microsecond=0)
+            <= clock(step['completed_at']) <= clock(job['completed_at'])):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_CLOCK')
+    return dict(dry, run_id=int(run_id), job_id=job['id'])
+
+
+def _display_reference_proof(log):
+    from race_ai.keirin_public_forecasts import _json
+
+    results = []
+    for line in log.decode('utf-8', errors='replace').splitlines():
+        stamp, _, payload = line.partition(' ')
+        if not stamp.endswith('Z') or not payload.startswith('{"'):
+            continue
+        try:
+            row = _json(payload.encode('utf-8'))
+            logged = clock(stamp)
+        except ValueError:
+            continue
+        if type(row) is dict and row.get('schema') == 'GORICAL_PAGES_PREVIEW_PROOF_V1':
+            results.append((logged, row))
+    if len(results) != 1:
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_RECEIPT')
+    return results[0]
+
+
+def _restore_display_reference(repo, day, pin, secret, reference):
+    from race_ai.gorical.publication import build_preview_packet, project_display_snapshot
+    from race_ai.keirin_note_view import canonical
+
+    archive = _read_pin(repo, reference['archive_commit'], pin)
+    before = build_preview_packet(repo, day, archive, secret, at=clock(reference['observed_at']))
+    if digest(before) != reference['preview_packet_sha256']:
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_PACKET')
+    snapshot = project_display_snapshot(before, publication_at=clock(reference['proposed_publication_at']))
+    if (sha256(canonical(snapshot) + b'\n').hexdigest() != reference['snapshot_sha256']
+            or len(snapshot['races']) != reference['eligible_races']):
+        raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_SNAPSHOT')
+    return snapshot
+
+
+def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at, previous=None):
     """Stage and verify display bytes in a private directory outside the HTML tree."""
     from race_ai.gorical.publication import checked_display_snapshot, display_snapshot_path, project_display_snapshot
     from race_ai.keirin_note_view import canonical
 
     if digest(packet) != preview_packet_sha:
         raise ValueError('GORICAL_PAGES_DISPLAY_PREVIEW_BINDING')
-    snapshot = project_display_snapshot(packet, publication_at=publication_at)
+    snapshot = project_display_snapshot(
+        packet, publication_at=publication_at, previous=previous,
+        is_archive_ancestor=lambda older, newer: _is_ancestor(repo, older, newer))
     relative = display_snapshot_path(snapshot['day'])
     raw = canonical(snapshot) + b'\n'
     with TemporaryDirectory(prefix='gorical-display-dry-run-', dir=runner_temp) as directory:
@@ -344,17 +436,20 @@ def _notification_day(repo, pin, run_id, code_sha, *, required_event=None):
     return checked_day(packet['day_jst']).isoformat()
 
 
-def _read_pin(repo, pin, current):
+def _is_ancestor(repo, older, newer):
     from race_ai.keirin_nationwide_cipher_history import _cmd
 
-    if (type(pin) is not str or not re.fullmatch(r'[a-f0-9]{40}', pin)
-            or _cmd(repo, 'merge-base', '--is-ancestor', pin, current, okay=True)[0]):
+    return _cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', older, newer, okay=True)[0] == 0
+
+
+def _read_pin(repo, pin, current):
+    if type(pin) is not str or not re.fullmatch(r'[a-f0-9]{40}', pin) or not _is_ancestor(repo, pin, current):
         raise ValueError('GORICAL_PAGES_OFFICIAL_PIN_INVALID')
     return pin
 
 
 def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False,
-                   allow_display_hold=False):
+                   allow_display_hold=False, display_reference=None):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -372,8 +467,22 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
     if display_dry_run:
         try:
+            options = {}
+            if display_reference is not None:
+                previous = _restore_display_reference(repo, day, pin, secret, display_reference)
+                old = {row['race_id']: row['result_top3'] for row in previous['races']}
+                results = sum(row['race_id'] in old and row['result_status'] == 'VERIFIED'
+                              and row['result_top3'] != old[row['race_id']] for row in packet['races'])
+                if not results:
+                    raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_NO_UPDATED_RESULTS')
+                options['previous'] = previous
+                report['display_reference'] = dict(
+                    run_id=display_reference['run_id'], job_id=display_reference['job_id'],
+                    snapshot_sha256=display_reference['snapshot_sha256'],
+                    retained_races=len(old), verified_result_updates=results)
             report['display_dry_run'], report['display_view'] = _stage_display_dry_run(
-                repo, runner_temp, packet, report['packet_sha256'], publication_at=datetime.now(timezone.utc))
+                repo, runner_temp, packet, report['packet_sha256'],
+                publication_at=datetime.now(timezone.utc), **options)
         except (OSError, TypeError, ValueError, KeyError) as error:
             if not allow_display_hold:
                 raise
@@ -431,6 +540,8 @@ def main(argv=None):
     mode.add_argument('--p1-refresh', action='store_true')
     parser.add_argument('--display-dry-run', action='store_true',
                         help='Read back a private display from a pinned manual preview or the attested P1 job.')
+    parser.add_argument('--display-reference-run',
+                        help='Authenticate a prior pinned manual display receipt before applying official results.')
     args = parser.parse_args(argv)
     try:
         if args.score_refresh:
@@ -445,14 +556,16 @@ def main(argv=None):
         if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
         render_options = {}
+        pinned_manual = (event == 'workflow_dispatch' and args.day and args.index_commit
+                         and not (args.upstream_run or args.upstream_sha))
         if args.display_dry_run:
-            pinned_manual = (event == 'workflow_dispatch' and args.day and args.index_commit
-                             and not (args.upstream_run or args.upstream_sha))
             if not (args.p1_refresh or pinned_manual):
                 raise ValueError('GORICAL_PAGES_DISPLAY_PINNED_MANUAL_REQUIRED')
             render_options['display_dry_run'] = True
             if args.p1_refresh:
                 render_options['allow_display_hold'] = True
+        if args.display_reference_run and not (args.display_dry_run and pinned_manual):
+            raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_PINNED_MANUAL_REQUIRED')
         if args.browser_check:
             if event != 'workflow_dispatch' or args.score_refresh or args.p1_refresh:
                 raise ValueError('GORICAL_PAGES_BROWSER_MANUAL_REQUIRED')
@@ -490,6 +603,8 @@ def main(argv=None):
                 raise ValueError('GORICAL_PAGES_MANUAL_INPUT_MISMATCH')
             day = args.day or datetime.now(JST).date().isoformat()
         day = checked_day(day).isoformat()
+        if args.display_reference_run:
+            render_options['display_reference'] = _load_display_reference(repo, args.display_reference_run, day, code_sha)
         report = _render_report(repo, day, pin, secret, None, code_sha, **render_options)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:

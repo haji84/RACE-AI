@@ -107,17 +107,33 @@ class GoricalSourceNoticeTests(unittest.TestCase):
             ('true', dict(dry_run, display_view=dict(display, rendered_results=2)), False),
             ('true', dict(dry_run, display_view=dict(display, rendered_results=0.5)), False),
         )
-        for mode, proof, succeeds in cases:
-            with self.subTest(mode=mode, succeeds=succeeds), TemporaryDirectory() as tmp:
+        reference = dict(job_id=6789, retained_races=1, run_id=12345,
+                         snapshot_sha256='f' * 64, verified_result_updates=1)
+        transition = dict(dry_run, display_reference=reference, display_view=dict(display, rendered_results=1))
+        reference_cases = tuple((mode, proof, succeeds, '') for mode, proof, succeeds in cases) + (
+            ('true', transition, True, '12345'),
+            ('true', transition, False, '12346'),
+            ('true', dry_run, False, '12345'),
+            ('true', dict(transition, display_reference=dict(reference, job_id='6789')), False, '12345'),
+            ('true', dict(transition, display_reference=dict(reference, verified_result_updates=0)), False, '12345'),
+        )
+        for mode, proof, succeeds, ref in reference_cases:
+            with self.subTest(mode=mode, succeeds=succeeds, ref=ref), TemporaryDirectory() as tmp:
                 calls, summary = (Path(tmp) / name for name in ('calls', 'summary'))
                 env = dict(os.environ, CALLS=str(calls), GITHUB_STEP_SUMMARY=str(summary),
                            PAGES_DAY=DAY, PAGES_INDEX=HEAD, UPSTREAM_RUN='', UPSTREAM_SHA='',
                            GORICAL_PREVIEW_BROWSER_CHECK='false', GORICAL_DISPLAY_DRY_RUN=mode,
                            PREVIEW_PROOF=json.dumps(proof))
+                if ref:
+                    env['PAGES_DISPLAY_REFERENCE_RUN'] = ref
                 run = subprocess.run(['bash', '-c', stub + script], env=env, text=True,
                                      capture_output=True, timeout=10)
                 self.assertEqual(run.returncode == 0, succeeds, run.stderr)
-                self.assertEqual('--display-dry-run' in calls.read_text().splitlines(), mode == 'true')
+                argv = calls.read_text().splitlines()
+                self.assertEqual('--display-dry-run' in argv, mode == 'true')
+                self.assertEqual('--display-reference-run' in argv, bool(ref))
+                if ref:
+                    self.assertEqual(argv[argv.index('--display-reference-run') + 1], ref)
                 self.assertEqual(summary.exists(), succeeds)
 
     def test_receipt_recovery_is_a_separate_protected_manual_job_without_the_owner_key(self):

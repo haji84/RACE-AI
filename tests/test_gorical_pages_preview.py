@@ -102,6 +102,36 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 self.assertNotIn('1-2-3', str(receipt))
                 self.assertEqual(list(Path(runner).iterdir()), [])
 
+    def test_private_display_reads_original_receipt_then_retains_the_first_display_with_official_result(self):
+        before = packet()
+        first = clock(OBSERVED) + timedelta(seconds=5)
+        original = publication.project_display_snapshot(before, publication_at=first)
+        original_sha = sha256(canonical(original) + b'\n').hexdigest()
+        reference = dict(archive_commit=before['archive_commit'], observed_at=before['observed_at'],
+                         proposed_publication_at=first.isoformat(), snapshot_sha256=original_sha,
+                         preview_packet_sha256=digest(before), eligible_races=1)
+        after = deepcopy(before)
+        later = clock(CUTOFF) + timedelta(minutes=2)
+        after.update(observed_at=later.isoformat(), archive_commit='b' * 40)
+        after['races'][0].update(result_status='VERIFIED', result_top3=[2, 1, 3])
+        with (TemporaryDirectory() as scratch,
+              patch('race_ai.gorical.publication.build_preview_packet', return_value=before) as project,
+              patch.object(pages, '_read_pin', return_value=before['archive_commit']) as check_pin,
+              patch.object(pages, '_is_ancestor', return_value=True)):
+            snapshot = pages._restore_display_reference(ROOT, DAY, after['archive_commit'], b'fixture', reference)
+            self.assertEqual(snapshot, original)
+            project.assert_called_once_with(ROOT, DAY, before['archive_commit'], b'fixture', at=clock(OBSERVED))
+            check_pin.assert_called_once_with(ROOT, before['archive_commit'], after['archive_commit'])
+            receipt, view = pages._stage_display_dry_run(ROOT, Path(scratch), after, digest(after),
+                                                         publication_at=later, previous=snapshot)
+            self.assertEqual((receipt['eligible_races'], receipt['late_first_display_races']), (1, 0))
+            self.assertEqual((view['rendered_races'], view['rendered_results']), (1, 1))
+            self.assertTrue(receipt['exact_retry'])
+            self.assertEqual(list(Path(scratch).iterdir()), [])
+            reference['snapshot_sha256'] = 'e' * 64
+            with self.assertRaisesRegex(ValueError, 'DISPLAY_REFERENCE_SNAPSHOT'):
+                pages._restore_display_reference(ROOT, DAY, after['archive_commit'], b'fixture', reference)
+
     def test_display_dry_run_rejects_tampered_snapshot_or_receipt_readback(self):
         source = packet()
         observed = clock(source['observed_at'])
