@@ -209,7 +209,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn(f"github.event_name == 'schedule' && github.event.schedule == '{MATCHED_REVIEW_CRON}'", job)
         self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', job)
         self.assertIn('permissions:\n      contents: write\n      actions: read', job)
-        self.assertIn('concurrency:\n      group: gorical-pace-evidence\n      cancel-in-progress: false', job)
+        self.assertIn("&& 'gorical-matched-period-review' || 'gorical-pace-evidence'", job)
+        self.assertIn('cancel-in-progress: false', job)
         self.assertEqual(set(re.findall(r'secrets\.([A-Z_]+)', job)), {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'})
         self.assertIn('python -m scripts.keirin_gorical_score', job)
         pages = text.split('  pages-refresh:\n', 1)[1].split('  ordered-result-review:\n', 1)[0]
@@ -938,6 +939,50 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
     repo = Path.cwd()
     opened = datetime(2026, 12, 9, 14, 59, tzinfo=timezone.utc)
     closed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+
+    def test_observer_review_reuses_existing_ordered_child_without_coupling_normal_outputs(self):
+        workflow = WORKFLOW.read_text()
+        daily = workflow.split('  official-score:', 1)[1].split('\n  pages-refresh:', 1)[0]
+        child = workflow.split('  ordered-result-review:', 1)[1].split('\n  comparison-period:', 1)[0]
+        self.assertNotIn('GORICAL_MATCHED_OBSERVER_REVIEW', daily)
+        self.assertIn('GORICAL_MATCHED_OBSERVER_SIGNAL: ${{ needs.signal.outputs.matched_observer_review }}', daily)
+        for gate in ("github.event_name == 'workflow_run'", RESULT_PATH, 'run_attempt == 1',
+                     "needs.signal.outputs.matched_observer_review", "needs.signal.result == 'success'",
+                     "needs.official-score.outputs.matched_observer_review != 'false'",
+                     'GORICAL_MATCHED_OBSERVER_REVIEW', 'gorical-matched-period-review'):
+            self.assertIn(gate, child)
+        guard = child.split('${{ !cancelled()', 1)[1].split(' }}', 1)[0]
+        guard = ('not cancelled' + ' '.join(guard.split())).replace('&&', ' and ').replace('||', ' or ')
+        guard = guard.replace('needs.official-score', 'needs.score')
+        observer = SimpleNamespace(path=RESULT_PATH, event='schedule', run_attempt=1)
+        github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=True,
+                                 event_name='workflow_run', event=SimpleNamespace(workflow_run=observer))
+        for daily, plan, signal, cancelled, expected in (
+            ('success', 'true', 'success', False, True), ('failure', 'true', 'success', False, True),
+            ('failure', '', 'success', False, True), ('failure', 'false', 'success', False, False),
+            ('failure', '', 'failure', False, False), ('success', 'true', 'success', True, False),
+        ):
+            with self.subTest(daily=daily, plan=plan, signal=signal, cancelled=cancelled):
+                needs = SimpleNamespace(signal=SimpleNamespace(result=signal,
+                    outputs=SimpleNamespace(ready='true', matched_observer_review='true')),
+                    score=SimpleNamespace(result=daily, outputs=SimpleNamespace(matched_observer_review=plan)))
+                self.assertEqual(eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs, cancelled=cancelled)),
+                                 expected)
+
+    def test_writer_completion_after_study_wakes_matched_review_once_per_native_run(self):
+        gate = GoricalScoreWorkflowTests().run_gate
+        step = dict(name=RESULT_STEP, status='completed', conclusion='success',
+                    started_at='2026-12-09T14:52:00Z', completed_at='2026-12-09T15:00:00Z')
+        for upstream, attempt, changed, expected in (
+            ('schedule', '1', {}, True), ('workflow_dispatch', '1', {}, False), ('schedule', '2', {}, False),
+            ('schedule', '1', {'completed_at': '2026-12-09T14:59:59Z'}, False),
+            ('schedule', '1', {'conclusion': 'failure'}, False),
+        ):
+            with self.subTest(upstream=upstream, attempt=attempt, changed=changed):
+                writer = dict(_unit(name='observe-results', steps=[dict(step, **changed)]), run_attempt=int(attempt))
+                result = gate(path=RESULT_PATH, upstream=upstream, attempt=attempt, jobs=[writer])
+                self.assertEqual(result[0], 0)
+                self.assertEqual('matched_observer_review=true\n' in result[1], expected)
 
     def _check(self, at, *, existing=None, last_results=True, retry=False, save=None):
         from scripts import keirin_gorical_score as score
