@@ -53,6 +53,12 @@ def _selected_ids(store, limit):
     return sorted(store.index['originals'], key=lambda race_id: (seed_for(race_id), race_id))[:limit]
 
 
+def _has_indexed_result_before(store, race_id, boundary):
+    cutoff = clock(store.index['originals'][race_id]['cutoff_at'])
+    return any(cutoff < clock(version['observed_at']) < boundary
+               for version in store.index['results'].get(race_id, ()))
+
+
 def _rolling_coverage(indexed_by_day, geometry_by_day, first, dates):
     indexed_evaluation = [indexed_by_day[day] for day in dates]
     geometry_evaluation = [geometry_by_day[day] for day in dates]
@@ -96,10 +102,9 @@ def rolling_study_plan(repo, index_commit, code_sha, *, now):
             raise ValueError('GORICAL_PACE_INDEX_BINDING_CHANGED')
         indexed_by_day[day] = geometry_by_day[day] = 0
         for race_id in _selected_ids(store, limit):
-            cutoff = clock(store.index['originals'][race_id]['cutoff_at'])
-            if not any(cutoff < clock(version['observed_at']) < boundary
-                       for version in store.index['results'].get(race_id, ())):
+            if not _has_indexed_result_before(store, race_id, boundary):
                 continue
+            cutoff = clock(store.index['originals'][race_id]['cutoff_at'])
             indexed_by_day[day] += 1
             geometry = venues.features(race_id[8:10], day, (cutoff - T15).isoformat())
             geometry_by_day[day] += geometry['venue_circumference_m'] is not None
@@ -314,11 +319,16 @@ def _day_samples(repo, plan, day, private_pem, *, profile=None):
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
     selected = _selected_ids(store, limit)
-    records.prefetch_original_sources(store, selected)
+    # The cohort is fixed first. Receipt clocks can rule out a score, but result
+    # payloads still pass through the independent verifier after forecasting.
+    result_candidates = [race_id for race_id in selected if _has_indexed_result_before(store, race_id, boundary)]
+    records.prefetch_original_sources(store, result_candidates)
     coverage = Counter(attempted=len(selected))
+    if len(result_candidates) < len(selected):
+        coverage['strict_official_result_held'] = len(selected) - len(result_candidates)
     config = SimulationConfig(trials=plan['trials'], max_trials=plan['trials'])
     predictions = {}
-    for race_id in selected:
+    for race_id in result_candidates:
         meta = store.index['originals'][race_id]
         at = (clock(meta['cutoff_at']) - T15).isoformat()
         try:
