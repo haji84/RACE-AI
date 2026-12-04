@@ -280,7 +280,7 @@ def _line_hold_replay_report(args, config):
 def _line_hold_outcomes_report(args):
     from race_ai.gorical.line_hold_outcomes import SCORE_SCHEMA, SCOPE, evaluate
     from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE
-    from research.chatgpt_dt_r1.policy import checked_day
+    from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock
 
     _require_line_hold_runtime(args.repo, 'official-line-hold-outcomes')
     checked_day(args.day)
@@ -295,14 +295,31 @@ def _line_hold_outcomes_report(args):
                    replay_code_sha=args.replay_code_sha, result_commit=args.result_commit)
     report, details = evaluate(args.repo, args.day, private_pem=private,
                                **{key: value for key, value in binding.items() if key != 'day_jst'})
-    required = dict(schema=SCORE_SCHEMA, scope=SCOPE, **binding)
+    required = dict(schema=SCORE_SCHEMA, scope=SCOPE, cutoff_policy='EXACT_MATCH', **binding)
     zeros = ('prospective_forecasts', 'official_originals', 'provider_source_requests', 'state_writes')
-    count_keys = ('cohort_forecasts', 'scored_races', *zeros)
-    public = {key: report[key] for key in (*required, *count_keys)}
+    counts = ('cohort_forecasts', 'scored_races', 'replay_artifact_id', *zeros)
+    replay_hashes = ('replay_zip_sha256', 'replay_evidence_sha256')
+    source_hashes = ('result_sha256', 'roster_sha256')
+    public = {key: report[key] for key in (*required, *counts, *replay_hashes, *source_hashes,
+                                           'result_states', 'evaluated_at', 'result_checked_at')}
+    states = public['result_states']
+    evaluated_at = clock(public['evaluated_at'])
+    result_at = public['result_checked_at']
     if (any(public[key] != value or type(public[key]) is not type(value) for key, value in required.items())
-            or any(type(public[key]) is not int or public[key] < 0 for key in count_keys)
-            or any(public[key] for key in zeros) or public['scored_races'] > public['cohort_forecasts']):
+            or any(type(public[key]) is not int or public[key] < 0 for key in counts)
+            or any(public[key] for key in zeros)
+            or not public['cohort_forecasts'] or not public['replay_artifact_id']
+            or type(states) is not dict or set(states) != {'held', 'malformed', 'matched', 'missing', 'pending',
+                                                          'roster_unverified'}
+            or any(type(count) is not int or count < 0 for count in states.values())
+            or public['scored_races'] != states['matched'] or public['cohort_forecasts'] != sum(states.values())
+            or result_at is not None and clock(result_at) > evaluated_at):
         raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_REPORT')
+    for key in replay_hashes:
+        checked_sha(public[key])
+    for key in source_hashes:
+        if public[key] is not None:
+            checked_sha(public[key])
     return _seal_metrics_report(args, public, details, OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE)
 
 

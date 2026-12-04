@@ -6,6 +6,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 from unittest import TestCase
@@ -178,7 +179,12 @@ class LineHoldOutcomesEntrypointTests(TestCase):
     receipt = dict(schema='GORICAL_OFFICIAL_LINE_HOLD_OUTCOMES_V1',
                    scope='RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES',
                    day_jst='2026-12-04', replay_run_id='47222093506', replay_attempt=1,
-                   replay_code_sha=replay_code, result_commit=result_commit, cohort_forecasts=4, scored_races=0,
+                   replay_code_sha=replay_code, replay_artifact_id=123, replay_zip_sha256='1' * 64,
+                   replay_evidence_sha256='2' * 64, result_commit=result_commit,
+                   result_sha256='3' * 64, roster_sha256='4' * 64, cutoff_policy='EXACT_MATCH',
+                   evaluated_at='2026-12-04T03:35:00+00:00', result_checked_at='2026-12-04T03:30:00+00:00',
+                   cohort_forecasts=4, scored_races=0,
+                   result_states=dict(matched=0, held=0, pending=0, missing=4, malformed=0, roster_unverified=0),
                    prospective_forecasts=0, official_originals=0, provider_source_requests=0, state_writes=0)
     argv = ['official-line-hold-outcomes', '--repo', '.', '--day', '2026-12-04',
             '--replay-run-id', '47222093506', '--replay-code-sha', replay_code, '--result-commit', result_commit,
@@ -205,7 +211,11 @@ class LineHoldOutcomesEntrypointTests(TestCase):
                                     replay_code_sha=self.replay_code, result_commit=self.result_commit,
                                     private_pem=b'fixture-only')
         self.assertEqual(seal.call_args.args[1:], (self.receipt, owner, self.metrics_scope))
-        self.assertEqual(json.loads(output.getvalue()), sealed)
+        observed = json.loads(output.getvalue())
+        self.assertEqual(observed, sealed)
+        workflow = (Path(__file__).resolve().parents[1] / self.workflow).read_text()
+        keys = json.loads(re.search(r'keys == \(\s*(\[.*?\]) \| sort\)', workflow, re.S)[1])
+        self.assertEqual(set(observed), set(keys))
 
     def test_bad_context_or_inputs_cannot_read_private_data(self):
         for changes, extra, head in (
