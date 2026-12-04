@@ -280,6 +280,27 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         with patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs):
             self.assertEqual(pages._notification_day(ROOT, WRITER, str(RUN_ID), HEAD, required_event='schedule'), DAY)
 
+    def test_retry_notification_uses_the_admitted_original_without_a_new_freeze_manifest(self):
+        from race_ai.gorical.origin import retain_server_evidence
+        from tests.test_gorical_origin import HEAD, ROW, RUN_ID, WRITER, retry_packets
+
+        producer, readback = retry_packets()
+        retry_run, retry_code = str(RUN_ID + 1), 'e' * 40
+        manifest = dict(run_id=str(RUN_ID), code_commit=HEAD, day_jst=DAY)
+        witness = retain_server_evidence({'producer': producer, 'readback': readback})
+        blobs = [None, json.dumps(witness).encode(), json.dumps(manifest).encode()]
+        admitted = dict(readback_retry=dict(run_id=retry_run, attempt=1, code_sha=retry_code))
+        with (patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs),
+              patch('race_ai.gorical.shadow_archive.verify_day_records',
+                    return_value=iter([(ROW, b'fixture', admitted)])) as verify):
+            self.assertEqual(pages._notification_day(ROOT, WRITER, retry_run, retry_code), DAY)
+            self.assertEqual(verify.call_args.args, (ROOT, WRITER, DAY))
+            self.assertEqual(verify.call_args.kwargs['slots'], (ROW['slot_sha256'],))
+        with (patch('race_ai.keirin_nationwide_cipher_history.read_blob_bytes', side_effect=blobs),
+              patch('race_ai.gorical.shadow_archive.verify_day_records', return_value=iter(())),
+              self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_UPSTREAM_ORIGIN_REQUIRED')):
+            pages._notification_day(ROOT, WRITER, retry_run, retry_code)
+
     def test_scheduled_p1_preview_requires_the_exact_attested_scheduled_run(self):
         pin, current, code = 'a' * 40, 'b' * 40, 'c' * 40
         env = dict(pages.P1_RUNTIME, GITHUB_EVENT_NAME='schedule', GITHUB_ACTOR='fixture-owner',
