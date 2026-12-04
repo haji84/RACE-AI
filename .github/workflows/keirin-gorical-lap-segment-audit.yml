@@ -101,6 +101,7 @@ jobs:
           audit_args=(--repo . --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --study-ref "$STUDY_REF"
                       --sealed-metrics "$sealed")
           if [[ -n "$OFFICIAL_REQUEST" ]]; then
+            artifact_name+="-$JST_DAY"
             audit_args+=(--as-of "$as_of" --result-set-sha256 "$result_set"
                          --lap-receipt "$evidence_dir/lap-segment-receipt.json")
           fi

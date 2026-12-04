@@ -564,14 +564,21 @@ def _publish_lap_segment_audit(repo, index, days, private, at):
     try:
         from race_ai.gorical.lap_segment_registration import plan_lap_segment_audit
 
+        plans = []
         for day in dict.fromkeys(days):
-            plan = plan_lap_segment_audit(repo, day, index, at=at, private_pem=private,
-                                         approved_video_only=event == 'push')
+            try:
+                plan = plan_lap_segment_audit(repo, day, index, at=at, private_pem=private,
+                                             approved_video_only=event == 'push')
+            except (ImportError, KeyError, OSError, TypeError, ValueError) as error:
+                print(json.dumps(dict(state='HELD_LAP_SEGMENT_AUDIT_PLAN', day_jst=day,
+                                      error_type=type(error).__name__)), flush=True)
+                continue
             if plan is not None:
-                with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-                    print('lap_segment_audit=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
-                return
-    except (ImportError, KeyError, OSError, TypeError, ValueError) as error:
+                plans.append(plan)
+        if plans:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('lap_segment_audits=' + json.dumps(plans, separators=(',', ':'), allow_nan=False), file=output)
+    except (ImportError, KeyError, OSError) as error:
         print(json.dumps(dict(state='HELD_LAP_SEGMENT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
 
 

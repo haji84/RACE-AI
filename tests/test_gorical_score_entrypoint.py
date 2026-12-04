@@ -362,13 +362,37 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                     score._publish_lap_segment_audit(Path('.'), index, (day, day), b'fixture', NOW)
                     plan.assert_called_once_with(Path('.'), day, index, at=NOW, private_pem=b'fixture',
                                                  approved_video_only=event == 'push')
-                    self.assertEqual(json.loads(path.read_text().split('=', 1)[1]), request)
+                    self.assertEqual(json.loads(path.read_text().split('=', 1)[1]), [request])
                     path.unlink()
                     plan.reset_mock()
 
                 plan.return_value = None
                 score._publish_lap_segment_audit(Path('.'), index, (day,), b'fixture', NOW)
                 self.assertFalse(path.exists())
+
+    def test_lap_audit_keeps_multiple_dates_and_isolates_a_failed_date(self):
+        from race_ai.gorical import lap_segment_registration
+
+        earlier, later, failed = '2026-12-03', '2026-12-05', '2026-12-04'
+        index = 'a' * 40
+        expected = [dict(day=day, index_commit=index, as_of=NOW.isoformat(), study_ref=ref,
+                         result_set_sha256=character * 64)
+                    for day, ref, character in ((earlier, '47072646079:1', 'c'), (later, '472:1', 'd'))]
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'outputs'
+            with (patch.dict(os.environ, {'GITHUB_OUTPUT': str(path), 'GITHUB_EVENT_NAME': 'push'}, clear=True),
+                  patch.object(lap_segment_registration, 'plan_lap_segment_audit',
+                               side_effect=[ImportError('fixture one day held'), *expected]) as plan,
+                  redirect_stdout(StringIO()) as log):
+                score._publish_lap_segment_audit(Path('.'), index, (failed, earlier, later, earlier), b'fixture', NOW)
+                self.assertTrue(path.is_file())
+                name, encoded = path.read_text().strip().split('=', 1)
+                self.assertEqual(name, 'lap_segment_audits')
+                self.assertEqual(json.loads(encoded), expected)
+                self.assertEqual(json.loads(log.getvalue()), dict(state='HELD_LAP_SEGMENT_AUDIT_PLAN',
+                                                                  day_jst=failed, error_type='ImportError'))
+                self.assertEqual([call.args[1] for call in plan.call_args_list], [failed, earlier, later])
+                self.assertTrue(all(call.kwargs['approved_video_only'] for call in plan.call_args_list))
 
     def test_checkpoint_output_only_follows_a_verified_writer(self):
         from race_ai.gorical import prospective_checkpoints
