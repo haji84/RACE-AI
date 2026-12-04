@@ -27,8 +27,9 @@ from scripts.keirin_gorical_score import MATCHED_REVIEW_CRON
 _OFFICIAL_NOTICES = {'keirin-official-sp-result-ready', 'keirin-official-sp-settled'}
 _WORKFLOW_ID = 437415448
 _INPUT = 'weather_score_retain_run'
-_RUNS = '/actions/workflows/keirin-gorical-score.yml/runs?per_page=100&branch=main&status=completed'
+_RUNS = '/actions/workflows/keirin-gorical-score.yml/runs?per_page=100&branch=main'
 _NOTICE_RUN_LIMIT = 8
+_NIGHTLY_RUN_LIMIT = 800
 
 
 def _need(condition, reason):
@@ -65,24 +66,27 @@ def _runtime(repo):
 def _daily_runs(client, day, *, all_pages):
     combined = []
     for event in ('workflow_run', 'repository_dispatch'):
-        route = f'{_RUNS}&created={day.isoformat()}&event={event}&page='
-        first = client.json(route + '1')
-        total, rows = first.get('total_count'), first.get('workflow_runs')
-        _need(type(total) is int and total >= 0 and type(rows) is list
-              and len(rows) == min(total, 100), 'RUN_INVENTORY')
-        if all_pages and total > 100:
-            _need(total <= 200, 'RUN_INVENTORY_LIMIT')
-            second = client.json(route + '2')
-            extra = second.get('workflow_runs')
-            _need(type(extra) is list and second.get('total_count') == total and len(extra) == total - 100,
-                  'RUN_INVENTORY')
-            rows = rows + extra
-        _need(all(type(row) is dict and _id(row.get('id')) and row.get('event') == event for row in rows),
-              'RUN_INVENTORY')
-        combined.extend(rows)
+        # Skipped notifications can fill several pages without producing scores.
+        for conclusion in ('success', 'failure'):
+            route = f'{_RUNS}&status={conclusion}&created={day.isoformat()}&event={event}&page='
+            first = client.json(route + '1')
+            total, rows = first.get('total_count'), first.get('workflow_runs')
+            _need(type(total) is int and total >= 0 and type(rows) is list
+                  and len(rows) == min(total, 100), 'RUN_INVENTORY')
+            rows = list(rows)
+            if all_pages:
+                _need(total <= 1000, 'RUN_INVENTORY_LIMIT')
+                for offset in range(100, total, 100):
+                    page = client.json(route + str(offset // 100 + 1))
+                    extra = page.get('workflow_runs')
+                    _need(type(extra) is list and page.get('total_count') == total
+                          and len(extra) == min(total - offset, 100), 'RUN_INVENTORY')
+                    rows.extend(extra)
+            _need(all(type(row) is dict and _id(row.get('id')) and row.get('event') == event
+                      and row.get('conclusion') == conclusion for row in rows), 'RUN_INVENTORY')
+            combined.extend(rows)
     _need(len({row['id'] for row in combined}) == len(combined), 'RUN_INVENTORY')
     return combined
-
 
 def _eligible_runs(client, now, *, nightly):
     today = now.date()
@@ -102,6 +106,9 @@ def _eligible_runs(client, now, *, nightly):
                     candidates.append((started, run_id, head))
             except (KeyError, TypeError, ValueError):
                 continue
+    # Preserve the previous work bound before making per-run artifact requests.
+    if nightly:
+        _need(len(candidates) <= _NIGHTLY_RUN_LIMIT, 'RUN_WORK_LIMIT')
     candidates.sort(reverse=True)
     return candidates if nightly else candidates[:_NOTICE_RUN_LIMIT]
 
