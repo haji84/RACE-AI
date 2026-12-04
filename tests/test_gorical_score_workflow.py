@@ -1104,7 +1104,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         native = notice(action=NIGHTLY_ACTION, client_payload={
             'run_id': RUN, 'run_attempt': ATTEMPT, 'head_sha': HEAD, 'day': '2026-12-10',
         })
-        admitted = self.closed + timedelta(hours=1, minutes=56)
+        admitted = self.closed + timedelta(hours=7, minutes=56)
         when = admitted + timedelta(minutes=15)
         environment = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID),
                            GITHUB_RUN_ATTEMPT='1', GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=admitted.isoformat())
