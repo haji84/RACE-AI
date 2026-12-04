@@ -1,0 +1,2163 @@
+{
+  "additional_feature_count": 7,
+  "base_fingerprint_reproduced": "6dfc359e69314b67ba18a8a21a8d6a43089af18f6455f815c6b08503029409c1",
+  "base_model_sha256": "1716deb9ff1abf28c3735e3a262c2935862bdeb73b2fcf768613d0d640273f13",
+  "encrypted_model": {
+    "actual_owner_decryption_verified": false,
+    "model_sha256": "146bff3530c48fb8deff3f0246f22950e0c468537489ddb20ec38e00d16b7117",
+    "owner_envelope_validation": true,
+    "owner_key_fingerprint": "1963d13558d115ce261f224b97d385bd09c65a70c91fb23237f91aa9840bb3a1",
+    "sealed_model_bytes": 23030,
+    "sealed_model_sha256": "dcb7bcf380c96ab7b8eb4bf7f512897d284f22c89d5deefc4feba08d625a346d"
+  },
+  "fitting_seconds": 38.64,
+  "independent_confidence_intervals": 30,
+  "independent_metric_cells": 160,
+  "independent_settlement_sha256": "380ec829c82504bba29bddda458e7b0223d95c182f3e23196dba062519d4d6d1",
+  "labeled_races": 54709,
+  "line_history_observations": {
+    "directional_adjacent_observations": 54266,
+    "distinct_teammates": 54554,
+    "role_observations": 101843,
+    "teammate_pair_observations": 71761
+  },
+  "nonzero_added_weights": 28,
+  "observations_independent_sha256": "5993c82b4e16d5ca967401e33f86a9a375a6cc1ceefc14e1808bebaf962abf84",
+  "prediction_cli_readback": {
+    "any_prior_teammate": true,
+    "case_day": "2026-01-01",
+    "exacta_count": 42,
+    "feature_sha256": "76cc95c28d71e057a49a879b8b04f6d1119a4a7c394422e5215442a40ff0f74e",
+    "model_sha256": "146bff3530c48fb8deff3f0246f22950e0c468537489ddb20ec38e00d16b7117",
+    "pre_cutoff": false,
+    "prediction_sha256": "e4356407733cae8226fb7f3b92deb6272b83306fa934011406b14e546317617d",
+    "status": "READY_AND_MATCHED_ARCHIVE_REPLAY",
+    "tri_count": 210
+  },
+  "predictions": {
+    "on": {
+      "control_predictions_sha256": "edc3130b656cf5dcb861f722c7ed10109ad281cce1d6b90e548ff9029cdeb218",
+      "coverage": {
+        "2t_MISSING": 5,
+        "2t_VALID": 3503,
+        "3t_MISSING": 5,
+        "3t_VALID": 3503,
+        "registered": 3508
+      },
+      "line_history_support": {
+        "adjacent_races": 2749,
+        "adjacent_riders": 10006,
+        "known_line_races": 3157,
+        "races": 3508,
+        "role_races": 3157,
+        "role_riders": 22499,
+        "teammate_races": 2991,
+        "teammate_riders": 13004
+      },
+      "paired_intervals": {
+        "all": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.1422070534698521,
+              0.8034837548253702
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -4.530987607437668,
+              2.396865933849085
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.02865391141719181,
+              0.7142908177846731
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.5131300478274556,
+              7.052899789164321
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.3688179265606467,
+              0.6062399423399727
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.9650398401280909,
+              4.235215947360952
+            ]
+          }
+        },
+        "known_lines": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.12710922360795715,
+              0.9259407170749021
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -4.9219436768529725,
+              2.7727092335319483
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.031888263840954376,
+              0.7918973086945821
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.571068830144564,
+              7.824344210726418
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.4405494664214965,
+              0.6303183107469271
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.0931626681142868,
+              4.6901511315931685
+            ]
+          }
+        },
+        "no_prior_teammate": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.8993210836736015,
+              0.40404040404040403
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -3.685318675551913,
+              1.4486921529175052
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.5929147262552341,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -8.65655500332642,
+              0.0
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -1.1764705882352942,
+              0.37593984962406013
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -8.509866726518482,
+              -0.4403573440643866
+            ]
+          }
+        },
+        "other_lines": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.911854103343465,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.9793510324483776,
+              0.0
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              0.9009687398241605
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.3448680351906158,
+              0.579319564816522
+            ]
+          }
+        },
+        "prior_teammate": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.10121542888608628,
+              0.9559624487978317
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -5.018617689063958,
+              2.8510098921862834
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              0.864656343006261
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.033549179608272396,
+              8.665590546729234
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.3704982369480136,
+              0.7725898555592879
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.4200513289746135,
+              5.513539431796668
+            ]
+          }
+        }
+      },
+      "payout_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+      "readback_prediction_sha256": "dd3608a1aa279e93ae988c1b54a1f01428ed2798846bcf4da387e7d190b23a47",
+      "scored": {
+        "all": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 24.150727947473595,
+                "hits": 846,
+                "net": -1677750,
+                "payout": 7079750,
+                "races": 3503,
+                "return_percent": 80.8421353125892,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 23.80816443048815,
+                "hits": 834,
+                "net": -1598500,
+                "payout": 7159000,
+                "races": 3503,
+                "return_percent": 81.74707393662575,
+                "stake": 8757500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 38.3671139023694,
+                "hits": 1344,
+                "net": -1794210,
+                "payout": 6963290,
+                "races": 3503,
+                "return_percent": 79.51230373965173,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 38.08164430488153,
+                "hits": 1334,
+                "net": -1772320,
+                "payout": 6985180,
+                "races": 3503,
+                "return_percent": 79.76226091921211,
+                "stake": 8757500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 11.932629174992863,
+                "hits": 418,
+                "net": -764500,
+                "payout": 7993000,
+                "races": 3503,
+                "return_percent": 91.27033970882101,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 11.590065658007422,
+                "hits": 406,
+                "net": -1047750,
+                "payout": 7709750,
+                "races": 3503,
+                "return_percent": 88.03596916928348,
+                "stake": 8757500
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 48.073080216956896,
+                "hits": 1684,
+                "net": -1816860,
+                "payout": 6940640,
+                "races": 3503,
+                "return_percent": 79.25366828432772,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 47.73051669997145,
+                "hits": 1672,
+                "net": -1935530,
+                "payout": 6821970,
+                "races": 3503,
+                "return_percent": 77.89860119897232,
+                "stake": 8757500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 19.6117613474165,
+                "hits": 687,
+                "net": -954460,
+                "payout": 7803040,
+                "races": 3503,
+                "return_percent": 89.1012275192692,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 19.212103910933486,
+                "hits": 673,
+                "net": -1261590,
+                "payout": 7495910,
+                "races": 3503,
+                "return_percent": 85.59417642021124,
+                "stake": 8757500
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 28.090208392806165,
+                "hits": 984,
+                "net": -1398670,
+                "payout": 7358830,
+                "races": 3503,
+                "return_percent": 84.02888952326578,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 28.432771909791608,
+                "hits": 996,
+                "net": -1396150,
+                "payout": 7361350,
+                "races": 3503,
+                "return_percent": 84.05766485869255,
+                "stake": 8757500
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 40.079931487296605,
+                "hits": 1404,
+                "net": -1695620,
+                "payout": 7061880,
+                "races": 3503,
+                "return_percent": 80.63808164430488,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 39.965743648301455,
+                "hits": 1400,
+                "net": -1822020,
+                "payout": 6935480,
+                "races": 3503,
+                "return_percent": 79.19474735940622,
+                "stake": 8757500
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 42.22095346845561,
+                "hits": 1479,
+                "net": -1653580,
+                "payout": 7103920,
+                "races": 3503,
+                "return_percent": 81.11812731944048,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 42.078218669711674,
+                "hits": 1474,
+                "net": -1852870,
+                "payout": 6904630,
+                "races": 3503,
+                "return_percent": 78.8424778761062,
+                "stake": 8757500
+              }
+            }
+          }
+        },
+        "known_lines": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 24.30203045685279,
+                "hits": 766,
+                "net": -1271500,
+                "payout": 6608500,
+                "races": 3152,
+                "return_percent": 83.86421319796955,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.889593908629443,
+                "hits": 753,
+                "net": -1201500,
+                "payout": 6678500,
+                "races": 3152,
+                "return_percent": 84.75253807106598,
+                "stake": 7880000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 38.13451776649746,
+                "hits": 1202,
+                "net": -1435840,
+                "payout": 6444160,
+                "races": 3152,
+                "return_percent": 81.77868020304568,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 37.848984771573605,
+                "hits": 1193,
+                "net": -1418160,
+                "payout": 6461840,
+                "races": 3152,
+                "return_percent": 82.00304568527919,
+                "stake": 7880000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 12.277918781725889,
+                "hits": 387,
+                "net": -400500,
+                "payout": 7479500,
+                "races": 3152,
+                "return_percent": 94.91751269035532,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.897208121827411,
+                "hits": 375,
+                "net": -683750,
+                "payout": 7196250,
+                "races": 3152,
+                "return_percent": 91.32296954314721,
+                "stake": 7880000
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 47.20812182741117,
+                "hits": 1488,
+                "net": -1553590,
+                "payout": 6326410,
+                "races": 3152,
+                "return_percent": 80.28439086294416,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.859137055837564,
+                "hits": 1477,
+                "net": -1669120,
+                "payout": 6210880,
+                "races": 3152,
+                "return_percent": 78.81827411167512,
+                "stake": 7880000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 19.860406091370557,
+                "hits": 626,
+                "net": -600660,
+                "payout": 7279340,
+                "races": 3152,
+                "return_percent": 92.37741116751269,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 19.416243654822335,
+                "hits": 612,
+                "net": -908390,
+                "payout": 6971610,
+                "races": 3152,
+                "return_percent": 88.4722081218274,
+                "stake": 7880000
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 28.109137055837564,
+                "hits": 886,
+                "net": -1046180,
+                "payout": 6833820,
+                "races": 3152,
+                "return_percent": 86.7236040609137,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 28.45812182741117,
+                "hits": 897,
+                "net": -1049920,
+                "payout": 6830080,
+                "races": 3152,
+                "return_percent": 86.6761421319797,
+                "stake": 7880000
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 39.43527918781726,
+                "hits": 1243,
+                "net": -1406540,
+                "payout": 6473460,
+                "races": 3152,
+                "return_percent": 82.1505076142132,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 39.34010152284264,
+                "hits": 1240,
+                "net": -1532570,
+                "payout": 6347430,
+                "races": 3152,
+                "return_percent": 80.5511421319797,
+                "stake": 7880000
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 41.6243654822335,
+                "hits": 1312,
+                "net": -1367530,
+                "payout": 6512470,
+                "races": 3152,
+                "return_percent": 82.64555837563452,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 41.434010152284266,
+                "hits": 1306,
+                "net": -1567950,
+                "payout": 6312050,
+                "races": 3152,
+                "return_percent": 80.1021573604061,
+                "stake": 7880000
+              }
+            }
+          }
+        },
+        "no_prior_teammate": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 23.837209302325583,
+                "hits": 123,
+                "net": -458750,
+                "payout": 831250,
+                "races": 516,
+                "return_percent": 64.43798449612403,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 24.031007751937985,
+                "hits": 124,
+                "net": -446250,
+                "payout": 843750,
+                "races": 516,
+                "return_percent": 65.40697674418605,
+                "stake": 1290000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 40.69767441860465,
+                "hits": 210,
+                "net": -432770,
+                "payout": 857230,
+                "races": 516,
+                "return_percent": 66.45193798449613,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 40.310077519379846,
+                "hits": 208,
+                "net": -430590,
+                "payout": 859410,
+                "races": 516,
+                "return_percent": 66.62093023255814,
+                "stake": 1290000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 11.046511627906977,
+                "hits": 57,
+                "net": -361750,
+                "payout": 928250,
+                "races": 516,
+                "return_percent": 71.95736434108527,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.24031007751938,
+                "hits": 58,
+                "net": -325250,
+                "payout": 964750,
+                "races": 516,
+                "return_percent": 74.78682170542636,
+                "stake": 1290000
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 55.03875968992248,
+                "hits": 284,
+                "net": -321860,
+                "payout": 968140,
+                "races": 516,
+                "return_percent": 75.04961240310078,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 54.651162790697676,
+                "hits": 282,
+                "net": -296230,
+                "payout": 993770,
+                "races": 516,
+                "return_percent": 77.03643410852713,
+                "stake": 1290000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 18.992248062015506,
+                "hits": 98,
+                "net": -401170,
+                "payout": 888830,
+                "races": 516,
+                "return_percent": 68.9015503875969,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 18.7984496124031,
+                "hits": 97,
+                "net": -382070,
+                "payout": 907930,
+                "races": 516,
+                "return_percent": 70.38217054263566,
+                "stake": 1290000
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 29.26356589147287,
+                "hits": 151,
+                "net": -411540,
+                "payout": 878460,
+                "races": 516,
+                "return_percent": 68.09767441860465,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 29.069767441860463,
+                "hits": 150,
+                "net": -394610,
+                "payout": 895390,
+                "races": 516,
+                "return_percent": 69.41007751937984,
+                "stake": 1290000
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 44.96124031007752,
+                "hits": 232,
+                "net": -366080,
+                "payout": 923920,
+                "races": 516,
+                "return_percent": 71.62170542635658,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 45.348837209302324,
+                "hits": 234,
+                "net": -318230,
+                "payout": 971770,
+                "races": 516,
+                "return_percent": 75.33100775193799,
+                "stake": 1290000
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 47.48062015503876,
+                "hits": 245,
+                "net": -358080,
+                "payout": 931920,
+                "races": 516,
+                "return_percent": 72.24186046511628,
+                "stake": 1290000
+              },
+              "two_year_extended": {
+                "hit_percent": 48.06201550387597,
+                "hits": 248,
+                "net": -305560,
+                "payout": 984440,
+                "races": 516,
+                "return_percent": 76.31317829457365,
+                "stake": 1290000
+              }
+            }
+          }
+        },
+        "other_lines": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 22.79202279202279,
+                "hits": 80,
+                "net": -406250,
+                "payout": 471250,
+                "races": 351,
+                "return_percent": 53.7037037037037,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 23.076923076923077,
+                "hits": 81,
+                "net": -397000,
+                "payout": 480500,
+                "races": 351,
+                "return_percent": 54.75783475783476,
+                "stake": 877500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 40.45584045584046,
+                "hits": 142,
+                "net": -358370,
+                "payout": 519130,
+                "races": 351,
+                "return_percent": 59.16011396011396,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 40.17094017094017,
+                "hits": 141,
+                "net": -354160,
+                "payout": 523340,
+                "races": 351,
+                "return_percent": 59.639886039886036,
+                "stake": 877500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 8.831908831908832,
+                "hits": 31,
+                "net": -364000,
+                "payout": 513500,
+                "races": 351,
+                "return_percent": 58.51851851851852,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 8.831908831908832,
+                "hits": 31,
+                "net": -364000,
+                "payout": 513500,
+                "races": 351,
+                "return_percent": 58.51851851851852,
+                "stake": 877500
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 55.84045584045584,
+                "hits": 196,
+                "net": -263270,
+                "payout": 614230,
+                "races": 351,
+                "return_percent": 69.9977207977208,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 55.55555555555556,
+                "hits": 195,
+                "net": -266410,
+                "payout": 611090,
+                "races": 351,
+                "return_percent": 69.63988603988604,
+                "stake": 877500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 17.37891737891738,
+                "hits": 61,
+                "net": -353800,
+                "payout": 523700,
+                "races": 351,
+                "return_percent": 59.680911680911684,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 17.37891737891738,
+                "hits": 61,
+                "net": -353200,
+                "payout": 524300,
+                "races": 351,
+                "return_percent": 59.74928774928775,
+                "stake": 877500
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 27.92022792022792,
+                "hits": 98,
+                "net": -352490,
+                "payout": 525010,
+                "races": 351,
+                "return_percent": 59.83019943019943,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 28.205128205128204,
+                "hits": 99,
+                "net": -346230,
+                "payout": 531270,
+                "races": 351,
+                "return_percent": 60.54358974358974,
+                "stake": 877500
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 45.86894586894587,
+                "hits": 161,
+                "net": -289080,
+                "payout": 588420,
+                "races": 351,
+                "return_percent": 67.05641025641026,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 45.58404558404558,
+                "hits": 160,
+                "net": -289450,
+                "payout": 588050,
+                "races": 351,
+                "return_percent": 67.01424501424502,
+                "stake": 877500
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 47.578347578347575,
+                "hits": 167,
+                "net": -286050,
+                "payout": 591450,
+                "races": 351,
+                "return_percent": 67.4017094017094,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 47.863247863247864,
+                "hits": 168,
+                "net": -284920,
+                "payout": 592580,
+                "races": 351,
+                "return_percent": 67.53048433048433,
+                "stake": 877500
+              }
+            }
+          }
+        },
+        "prior_teammate": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 24.204887847338465,
+                "hits": 723,
+                "net": -1219000,
+                "payout": 6248500,
+                "races": 2987,
+                "return_percent": 83.67592902577837,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 23.769668563776364,
+                "hits": 710,
+                "net": -1152250,
+                "payout": 6315250,
+                "races": 2987,
+                "return_percent": 84.56980247740208,
+                "stake": 7467500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 37.96451288918647,
+                "hits": 1134,
+                "net": -1361440,
+                "payout": 6106060,
+                "races": 2987,
+                "return_percent": 81.76846334114497,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 37.69668563776364,
+                "hits": 1126,
+                "net": -1341730,
+                "payout": 6125770,
+                "races": 2987,
+                "return_percent": 82.03240709742217,
+                "stake": 7467500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 12.085704720455306,
+                "hits": 361,
+                "net": -402750,
+                "payout": 7064750,
+                "races": 2987,
+                "return_percent": 94.60662872447271,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 11.650485436893204,
+                "hits": 348,
+                "net": -722500,
+                "payout": 6745000,
+                "races": 2987,
+                "return_percent": 90.32474054235018,
+                "stake": 7467500
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 46.869768998995646,
+                "hits": 1400,
+                "net": -1495000,
+                "payout": 5972500,
+                "races": 2987,
+                "return_percent": 79.97991295614328,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 46.53498493471711,
+                "hits": 1390,
+                "net": -1639300,
+                "payout": 5828200,
+                "races": 2987,
+                "return_percent": 78.04753933712755,
+                "stake": 7467500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 19.718781386006025,
+                "hits": 589,
+                "net": -553290,
+                "payout": 6914210,
+                "races": 2987,
+                "return_percent": 92.59069300301306,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 19.283562102443923,
+                "hits": 576,
+                "net": -879520,
+                "payout": 6587980,
+                "races": 2987,
+                "return_percent": 88.22202879142952,
+                "stake": 7467500
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 27.88751255440241,
+                "hits": 833,
+                "net": -987130,
+                "payout": 6480370,
+                "races": 2987,
+                "return_percent": 86.78098426514897,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 28.32273183796451,
+                "hits": 846,
+                "net": -1001540,
+                "payout": 6465960,
+                "races": 2987,
+                "return_percent": 86.58801473049883,
+                "stake": 7467500
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 39.23669233344493,
+                "hits": 1172,
+                "net": -1329540,
+                "payout": 6137960,
+                "races": 2987,
+                "return_percent": 82.19564780716438,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 39.035821894877806,
+                "hits": 1166,
+                "net": -1503790,
+                "payout": 5963710,
+                "races": 2987,
+                "return_percent": 79.86220287914296,
+                "stake": 7467500
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 41.31235353197188,
+                "hits": 1234,
+                "net": -1295500,
+                "payout": 6172000,
+                "races": 2987,
+                "return_percent": 82.65148978908604,
+                "stake": 7467500
+              },
+              "two_year_extended": {
+                "hit_percent": 41.04452628054904,
+                "hits": 1226,
+                "net": -1547310,
+                "payout": 5920190,
+                "races": 2987,
+                "return_percent": 79.27941078004687,
+                "stake": 7467500
+              }
+            }
+          }
+        }
+      }
+    },
+    "q1": {
+      "control_predictions_sha256": "d417f183e20c934785e9334ead62b5c9d39c67f93ca7739519f77514a8d8c0ab",
+      "coverage": {
+        "2t_MISSING": 41,
+        "2t_VALID": 6696,
+        "3t_MISSING": 41,
+        "3t_VALID": 6696,
+        "registered": 6737
+      },
+      "line_history_support": {
+        "adjacent_races": 4604,
+        "adjacent_riders": 14643,
+        "known_line_races": 6085,
+        "races": 6737,
+        "role_races": 6085,
+        "role_riders": 43144,
+        "teammate_races": 5271,
+        "teammate_riders": 19679
+      },
+      "paired_intervals": {
+        "all": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.10318434256771229,
+              0.432514662854458
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.7238053633114337,
+              2.412169206100098
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.015149334599387847,
+              0.42061146414705164
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.970394279701676,
+              5.066702182206583
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.06013591565096014,
+              0.6893580447704852
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.00831751663518944,
+              3.1003149423810976
+            ]
+          }
+        },
+        "known_lines": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.09809131305837142,
+              0.49317973556960565
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.7333734012609273,
+              2.7250111339194434
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              0.0,
+              0.4828524930523265
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.967811234245583,
+              5.82648303500999
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.08285107155650395,
+              0.7002154025008791
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.0015568054034054634,
+              3.370877271405827
+            ]
+          }
+        },
+        "no_prior_teammate": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.21127505512624403,
+              0.6474820143884892
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.8067700293447859,
+              4.1615362826954385
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.3709390285559586,
+              0.3620564808110065
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -5.089032779573822,
+              1.0505487950369834
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.3553977108547338,
+              1.0981468771448182
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.128304279898455,
+              2.2557811007316464
+            ]
+          }
+        },
+        "other_lines": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.4830917874396135,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.718884698275862,
+              0.0
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.4792332268370607,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -6.182108626198083,
+              0.0
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.29499614384125694,
+              0.9463722397476341
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.2522670807453415,
+              1.481246897810647
+            ]
+          }
+        },
+        "prior_teammate": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.14915428543217063,
+              0.45645166052685965
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.0608711644171225,
+              2.3988649581646264
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              0.0,
+              0.5155648064770373
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.0234273276111896,
+              6.867367151335799
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.11485506736460449,
+              0.711273537835491
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.16084270370663656,
+              3.773774825553937
+            ]
+          }
+        }
+      },
+      "payout_sha256": "3c422d0f20d7285625eb12b61ba5c64b7da1726e330ad27bb8dbceaf2563b36e",
+      "readback_prediction_sha256": "39a70ae693cd7695106e8bd38063e7f410bed79f94506ba8c24148d20c0e973c",
+      "scored": {
+        "all": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 23.954599761051373,
+                "hits": 1604,
+                "net": -3657000,
+                "payout": 13083000,
+                "races": 6696,
+                "return_percent": 78.15412186379929,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.79032258064516,
+                "hits": 1593,
+                "net": -3795000,
+                "payout": 12945000,
+                "races": 6696,
+                "return_percent": 77.32974910394265,
+                "stake": 16740000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 37.96296296296296,
+                "hits": 2542,
+                "net": -3809520,
+                "payout": 12930480,
+                "races": 6696,
+                "return_percent": 77.24301075268818,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 37.69414575866189,
+                "hits": 2524,
+                "net": -4012740,
+                "payout": 12727260,
+                "races": 6696,
+                "return_percent": 76.02903225806452,
+                "stake": 16740000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 12.096774193548388,
+                "hits": 810,
+                "net": -2217000,
+                "payout": 14523000,
+                "races": 6696,
+                "return_percent": 86.75627240143369,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.9026284348865,
+                "hits": 797,
+                "net": -2473750,
+                "payout": 14266250,
+                "races": 6696,
+                "return_percent": 85.22252090800478,
+                "stake": 16740000
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 48.19295101553166,
+                "hits": 3227,
+                "net": -3397310,
+                "payout": 13342690,
+                "races": 6696,
+                "return_percent": 79.70543608124254,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 48.058542413381126,
+                "hits": 3218,
+                "net": -3581440,
+                "payout": 13158560,
+                "races": 6696,
+                "return_percent": 78.60549581839905,
+                "stake": 16740000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 18.966547192353644,
+                "hits": 1270,
+                "net": -2881560,
+                "payout": 13858440,
+                "races": 6696,
+                "return_percent": 82.78637992831541,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 19.026284348864994,
+                "hits": 1274,
+                "net": -2962150,
+                "payout": 13777850,
+                "races": 6696,
+                "return_percent": 82.30495818399044,
+                "stake": 16740000
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 28.06152927120669,
+                "hits": 1879,
+                "net": -3199980,
+                "payout": 13540020,
+                "races": 6696,
+                "return_percent": 80.884229390681,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 28.12126642771804,
+                "hits": 1883,
+                "net": -3267860,
+                "payout": 13472140,
+                "races": 6696,
+                "return_percent": 80.47873357228195,
+                "stake": 16740000
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 40.18817204301075,
+                "hits": 2691,
+                "net": -3400640,
+                "payout": 13339360,
+                "races": 6696,
+                "return_percent": 79.68554360812425,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 39.87455197132616,
+                "hits": 2670,
+                "net": -3658400,
+                "payout": 13081600,
+                "races": 6696,
+                "return_percent": 78.1457586618877,
+                "stake": 16740000
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 42.38351254480287,
+                "hits": 2838,
+                "net": -3383320,
+                "payout": 13356680,
+                "races": 6696,
+                "return_percent": 79.78900836320192,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 42.45818399044205,
+                "hits": 2843,
+                "net": -3517760,
+                "payout": 13222240,
+                "races": 6696,
+                "return_percent": 78.98590203106332,
+                "stake": 16740000
+              }
+            }
+          }
+        },
+        "known_lines": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 23.272727272727273,
+                "hits": 1408,
+                "net": -3196000,
+                "payout": 11929000,
+                "races": 6050,
+                "return_percent": 78.8694214876033,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.074380165289256,
+                "hits": 1396,
+                "net": -3344000,
+                "payout": 11781000,
+                "races": 6050,
+                "return_percent": 77.89090909090909,
+                "stake": 15125000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 37.00826446280992,
+                "hits": 2239,
+                "net": -3338440,
+                "payout": 11786560,
+                "races": 6050,
+                "return_percent": 77.92766942148761,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 36.743801652892564,
+                "hits": 2223,
+                "net": -3540920,
+                "payout": 11584080,
+                "races": 6050,
+                "return_percent": 76.58895867768595,
+                "stake": 15125000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 11.50413223140496,
+                "hits": 696,
+                "net": -1971250,
+                "payout": 13153750,
+                "races": 6050,
+                "return_percent": 86.96694214876032,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.272727272727273,
+                "hits": 682,
+                "net": -2260250,
+                "payout": 12864750,
+                "races": 6050,
+                "return_percent": 85.05619834710744,
+                "stake": 15125000
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 46.56198347107438,
+                "hits": 2817,
+                "net": -3038530,
+                "payout": 12086470,
+                "races": 6050,
+                "return_percent": 79.91054545454546,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.396694214876035,
+                "hits": 2807,
+                "net": -3227670,
+                "payout": 11897330,
+                "races": 6050,
+                "return_percent": 78.66003305785124,
+                "stake": 15125000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 18.31404958677686,
+                "hits": 1108,
+                "net": -2475610,
+                "payout": 12649390,
+                "races": 6050,
+                "return_percent": 83.6323305785124,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 18.39669421487603,
+                "hits": 1113,
+                "net": -2564150,
+                "payout": 12560850,
+                "races": 6050,
+                "return_percent": 83.04694214876034,
+                "stake": 15125000
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 27.43801652892562,
+                "hits": 1660,
+                "net": -2665080,
+                "payout": 12459920,
+                "races": 6050,
+                "return_percent": 82.37963636363637,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 27.50413223140496,
+                "hits": 1664,
+                "net": -2746860,
+                "payout": 12378140,
+                "races": 6050,
+                "return_percent": 81.83894214876032,
+                "stake": 15125000
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 38.95867768595041,
+                "hits": 2357,
+                "net": -2949160,
+                "payout": 12175840,
+                "races": 6050,
+                "return_percent": 80.50142148760331,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 38.64462809917355,
+                "hits": 2338,
+                "net": -3204640,
+                "payout": 11920360,
+                "races": 6050,
+                "return_percent": 78.81229752066116,
+                "stake": 15125000
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 40.84297520661157,
+                "hits": 2471,
+                "net": -3006660,
+                "payout": 12118340,
+                "races": 6050,
+                "return_percent": 80.12125619834711,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 40.94214876033058,
+                "hits": 2477,
+                "net": -3142450,
+                "payout": 11982550,
+                "races": 6050,
+                "return_percent": 79.22347107438017,
+                "stake": 15125000
+              }
+            }
+          }
+        },
+        "no_prior_teammate": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 27.950310559006212,
+                "hits": 405,
+                "net": -824250,
+                "payout": 2798250,
+                "races": 1449,
+                "return_percent": 77.2463768115942,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 27.74327122153209,
+                "hits": 402,
+                "net": -875000,
+                "payout": 2747500,
+                "races": 1449,
+                "return_percent": 75.84541062801932,
+                "stake": 3622500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 42.857142857142854,
+                "hits": 621,
+                "net": -901890,
+                "payout": 2720610,
+                "races": 1449,
+                "return_percent": 75.10310559006211,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 42.788129744651485,
+                "hits": 620,
+                "net": -937820,
+                "payout": 2684680,
+                "races": 1449,
+                "return_percent": 74.11124913733609,
+                "stake": 3622500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 13.733609385783298,
+                "hits": 199,
+                "net": -793000,
+                "payout": 2829500,
+                "races": 1449,
+                "return_percent": 78.10904071773636,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 13.733609385783298,
+                "hits": 199,
+                "net": -731750,
+                "payout": 2890750,
+                "races": 1449,
+                "return_percent": 79.79986197377502,
+                "stake": 3622500
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 55.41752933057281,
+                "hits": 803,
+                "net": -810430,
+                "payout": 2812070,
+                "races": 1449,
+                "return_percent": 77.62788129744652,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 55.6935817805383,
+                "hits": 807,
+                "net": -821700,
+                "payout": 2800800,
+                "races": 1449,
+                "return_percent": 77.3167701863354,
+                "stake": 3622500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 21.048999309868876,
+                "hits": 305,
+                "net": -947260,
+                "payout": 2675240,
+                "races": 1449,
+                "return_percent": 73.85065562456867,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 21.463077984817115,
+                "hits": 311,
+                "net": -841490,
+                "payout": 2781010,
+                "races": 1449,
+                "return_percent": 76.7704623878537,
+                "stake": 3622500
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 30.503795721187025,
+                "hits": 442,
+                "net": -1065260,
+                "payout": 2557240,
+                "races": 1449,
+                "return_percent": 70.59323671497584,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 30.77984817115252,
+                "hits": 446,
+                "net": -1005920,
+                "payout": 2616580,
+                "races": 1449,
+                "return_percent": 72.23133195307108,
+                "stake": 3622500
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 46.514837819185644,
+                "hits": 674,
+                "net": -884640,
+                "payout": 2737860,
+                "races": 1449,
+                "return_percent": 75.57929606625258,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 46.16977225672878,
+                "hits": 669,
+                "net": -887600,
+                "payout": 2734900,
+                "races": 1449,
+                "return_percent": 75.4975845410628,
+                "stake": 3622500
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 49.82746721877157,
+                "hits": 722,
+                "net": -818850,
+                "payout": 2803650,
+                "races": 1449,
+                "return_percent": 77.39544513457557,
+                "stake": 3622500
+              },
+              "two_year_extended": {
+                "hit_percent": 49.620427881297445,
+                "hits": 719,
+                "net": -809930,
+                "payout": 2812570,
+                "races": 1449,
+                "return_percent": 77.6416839199448,
+                "stake": 3622500
+              }
+            }
+          }
+        },
+        "other_lines": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 30.340557275541794,
+                "hits": 196,
+                "net": -461000,
+                "payout": 1154000,
+                "races": 646,
+                "return_percent": 71.45510835913312,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 30.4953560371517,
+                "hits": 197,
+                "net": -451000,
+                "payout": 1164000,
+                "races": 646,
+                "return_percent": 72.07430340557275,
+                "stake": 1615000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 46.90402476780186,
+                "hits": 303,
+                "net": -471080,
+                "payout": 1143920,
+                "races": 646,
+                "return_percent": 70.83095975232199,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.59442724458204,
+                "hits": 301,
+                "net": -471820,
+                "payout": 1143180,
+                "races": 646,
+                "return_percent": 70.78513931888546,
+                "stake": 1615000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 17.647058823529413,
+                "hits": 114,
+                "net": -245750,
+                "payout": 1369250,
+                "races": 646,
+                "return_percent": 84.78328173374614,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 17.80185758513932,
+                "hits": 115,
+                "net": -213500,
+                "payout": 1401500,
+                "races": 646,
+                "return_percent": 86.78018575851394,
+                "stake": 1615000
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 63.46749226006192,
+                "hits": 410,
+                "net": -358780,
+                "payout": 1256220,
+                "races": 646,
+                "return_percent": 77.78452012383902,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 63.62229102167183,
+                "hits": 411,
+                "net": -353770,
+                "payout": 1261230,
+                "races": 646,
+                "return_percent": 78.09473684210526,
+                "stake": 1615000
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 25.077399380804952,
+                "hits": 162,
+                "net": -405950,
+                "payout": 1209050,
+                "races": 646,
+                "return_percent": 74.86377708978328,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 24.922600619195048,
+                "hits": 161,
+                "net": -398000,
+                "payout": 1217000,
+                "races": 646,
+                "return_percent": 75.3560371517028,
+                "stake": 1615000
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 33.90092879256966,
+                "hits": 219,
+                "net": -534900,
+                "payout": 1080100,
+                "races": 646,
+                "return_percent": 66.87925696594428,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 33.90092879256966,
+                "hits": 219,
+                "net": -521000,
+                "payout": 1094000,
+                "races": 646,
+                "return_percent": 67.73993808049535,
+                "stake": 1615000
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 51.702786377708975,
+                "hits": 334,
+                "net": -451480,
+                "payout": 1163520,
+                "races": 646,
+                "return_percent": 72.04458204334365,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 51.39318885448916,
+                "hits": 332,
+                "net": -453760,
+                "payout": 1161240,
+                "races": 646,
+                "return_percent": 71.90340557275542,
+                "stake": 1615000
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 56.811145510835914,
+                "hits": 367,
+                "net": -376660,
+                "payout": 1238340,
+                "races": 646,
+                "return_percent": 76.67739938080496,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 56.656346749226,
+                "hits": 366,
+                "net": -375310,
+                "payout": 1239690,
+                "races": 646,
+                "return_percent": 76.7609907120743,
+                "stake": 1615000
+              }
+            }
+          }
+        },
+        "prior_teammate": {
+          "2t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 22.851153039832287,
+                "hits": 1199,
+                "net": -2832750,
+                "payout": 10284750,
+                "races": 5247,
+                "return_percent": 78.40480274442538,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 22.698684962835905,
+                "hits": 1191,
+                "net": -2920000,
+                "payout": 10197500,
+                "races": 5247,
+                "return_percent": 77.73966075852869,
+                "stake": 13117500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 36.61139698875548,
+                "hits": 1921,
+                "net": -2907630,
+                "payout": 10209870,
+                "races": 5247,
+                "return_percent": 77.83396226415094,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 36.287402325138174,
+                "hits": 1904,
+                "net": -3074920,
+                "payout": 10042580,
+                "races": 5247,
+                "return_percent": 76.55864303411474,
+                "stake": 13117500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "line_relationships": {
+                "hit_percent": 11.644749380598437,
+                "hits": 611,
+                "net": -1424000,
+                "payout": 11693500,
+                "races": 5247,
+                "return_percent": 89.14427291785782,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 11.396988755479322,
+                "hits": 598,
+                "net": -1742000,
+                "payout": 11375500,
+                "races": 5247,
+                "return_percent": 86.7200304936154,
+                "stake": 13117500
+              }
+            },
+            "12": {
+              "line_relationships": {
+                "hit_percent": 46.1978273299028,
+                "hits": 2424,
+                "net": -2586880,
+                "payout": 10530620,
+                "races": 5247,
+                "return_percent": 80.27916904898036,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 45.95006670478369,
+                "hits": 2411,
+                "net": -2759740,
+                "payout": 10357760,
+                "races": 5247,
+                "return_percent": 78.96138745950067,
+                "stake": 13117500
+              }
+            },
+            "2": {
+              "line_relationships": {
+                "hit_percent": 18.391461787688204,
+                "hits": 965,
+                "net": -1934300,
+                "payout": 11183200,
+                "races": 5247,
+                "return_percent": 85.25404993329522,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 18.353344768439108,
+                "hits": 963,
+                "net": -2120660,
+                "payout": 10996840,
+                "races": 5247,
+                "return_percent": 83.83335239184296,
+                "stake": 13117500
+              }
+            },
+            "4": {
+              "line_relationships": {
+                "hit_percent": 27.38707833047456,
+                "hits": 1437,
+                "net": -2134720,
+                "payout": 10982780,
+                "races": 5247,
+                "return_percent": 83.7261673337145,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 27.38707833047456,
+                "hits": 1437,
+                "net": -2261940,
+                "payout": 10855560,
+                "races": 5247,
+                "return_percent": 82.75631789594054,
+                "stake": 13117500
+              }
+            },
+            "8": {
+              "line_relationships": {
+                "hit_percent": 38.44101391271202,
+                "hits": 2017,
+                "net": -2516000,
+                "payout": 10601500,
+                "races": 5247,
+                "return_percent": 80.81951591385554,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 38.13607775871927,
+                "hits": 2001,
+                "net": -2770800,
+                "payout": 10346700,
+                "races": 5247,
+                "return_percent": 78.87707261292167,
+                "stake": 13117500
+              }
+            },
+            "9": {
+              "line_relationships": {
+                "hit_percent": 40.327806365542216,
+                "hits": 2116,
+                "net": -2564470,
+                "payout": 10553030,
+                "races": 5247,
+                "return_percent": 80.45000952925481,
+                "stake": 13117500
+              },
+              "two_year_extended": {
+                "hit_percent": 40.480274442538594,
+                "hits": 2124,
+                "net": -2707830,
+                "payout": 10409670,
+                "races": 5247,
+                "return_percent": 79.35711835334477,
+                "stake": 13117500
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "private_fit_sha256": "ffe6dbfb70b38b2403af98136e82f5882b143a8d54ec95bb8710d66376b4012a",
+  "private_settlement_sha256": "98c61e62a6204fd93910d2dfe6cbac4be58ac6cfaecb9f1ede034ce95f0bde3b",
+  "production_promotion": false,
+  "related_unit_and_regression_tests": 480,
+  "scope": "ARCHIVED_RIDER_COMPOSITES_RESEARCH_ONLY",
+  "scoped_training_support": {
+    "2024": {
+      "adjacent_races": 1961,
+      "adjacent_riders": 5101,
+      "known_line_races": 4663,
+      "races": 27783,
+      "role_races": 4585,
+      "role_riders": 27362,
+      "teammate_races": 2482,
+      "teammate_riders": 7041
+    },
+    "2025": {
+      "adjacent_races": 6023,
+      "adjacent_riders": 17651,
+      "known_line_races": 9733,
+      "races": 27458,
+      "role_races": 9733,
+      "role_riders": 67710,
+      "teammate_races": 7265,
+      "teammate_riders": 24395
+    }
+  },
+  "source_archive_pins": {
+    "keirin.db": "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "keirin_2026q4.db": "d915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d"
+  },
+  "training_cutoff": "2026-01-01"
+}
