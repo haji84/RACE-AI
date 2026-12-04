@@ -19,6 +19,7 @@ from race_ai.gorical.weather_trial_score_archive import PREFIX, append_score
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from race_ai.keirin_github_origin_evidence import _json_report
 from research.chatgpt_dt_r1.policy import checked_day, clock
+from scripts.keirin_gorical_nightly_admission import has_admitted_source
 from scripts.keirin_gorical_retain_pace import RUNTIME, _check_recovery_notice
 from scripts.keirin_gorical_score import MATCHED_REVIEW_CRON
 
@@ -62,21 +63,25 @@ def _runtime(repo):
 
 
 def _daily_runs(client, day, *, all_pages):
-    route = f'{_RUNS}&created={day.isoformat()}&page='
-    first = client.json(route + '1')
-    total, rows = first.get('total_count'), first.get('workflow_runs')
-    _need(type(total) is int and total >= 0 and type(rows) is list
-          and len(rows) == min(total, 100), 'RUN_INVENTORY')
-    if all_pages and total > 100:
-        _need(total <= 200, 'RUN_INVENTORY_LIMIT')
-        second = client.json(route + '2')
-        extra = second.get('workflow_runs')
-        _need(type(extra) is list and second.get('total_count') == total and len(extra) == total - 100,
+    combined = []
+    for event in ('workflow_run', 'repository_dispatch'):
+        route = f'{_RUNS}&created={day.isoformat()}&event={event}&page='
+        first = client.json(route + '1')
+        total, rows = first.get('total_count'), first.get('workflow_runs')
+        _need(type(total) is int and total >= 0 and type(rows) is list
+              and len(rows) == min(total, 100), 'RUN_INVENTORY')
+        if all_pages and total > 100:
+            _need(total <= 200, 'RUN_INVENTORY_LIMIT')
+            second = client.json(route + '2')
+            extra = second.get('workflow_runs')
+            _need(type(extra) is list and second.get('total_count') == total and len(extra) == total - 100,
+                  'RUN_INVENTORY')
+            rows = rows + extra
+        _need(all(type(row) is dict and _id(row.get('id')) and row.get('event') == event for row in rows),
               'RUN_INVENTORY')
-        rows = rows + extra
-    _need(all(type(row) is dict and _id(row.get('id')) for row in rows)
-          and len({row['id'] for row in rows}) == len(rows), 'RUN_INVENTORY')
-    return rows
+        combined.extend(rows)
+    _need(len({row['id'] for row in combined}) == len(combined), 'RUN_INVENTORY')
+    return combined
 
 
 def _eligible_runs(client, now, *, nightly):
@@ -164,10 +169,12 @@ def main(argv=None):
         pem = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         _need(pem, 'OWNER_KEY')
         if args.reconcile_recent:
-            nightly = event_name == 'schedule' and event.get('schedule') == MATCHED_REVIEW_CRON
+            now = datetime.now(UTC)
+            nightly = (has_admitted_source(os.environ, now=now)
+                       or (event_name == 'schedule' and event.get('schedule') == MATCHED_REVIEW_CRON))
             _need(nightly or (is_repository(event.get('repository')) and _check_recovery_notice(event_name, event)),
                   'RECONCILE_EVENT')
-            saved = reconcile_recent(repo, head, client, pem, now=datetime.now(UTC), nightly=nightly)
+            saved = reconcile_recent(repo, head, client, pem, now=now, nightly=nightly)
         else:
             saved = _backfill(repo, head, event_name, event, client, pem, args.backfill_run)
     except (KeyError, TypeError, ValueError, OSError) as error:

@@ -95,6 +95,25 @@ class PaceAdmissionTests(TestCase):
                 with self.assertRaises(ValueError):
                     self.decide()
 
+    def test_official_score_recovery_reuses_the_authenticated_producer_only_in_its_window(self):
+        from scripts import keirin_gorical_nightly_admission as nightly
+
+        self.env['GITHUB_RUN_ATTEMPT'] = '1'
+        self.event_path.write_text(json.dumps(self.event))
+        for blocked in (AT.replace(hour=0, minute=18, second=59), AT.replace(hour=2, minute=0)):
+            self.assertIsNone(nightly.admit_source(self.client, self.env, now=blocked))
+        self.client.json.assert_not_called()
+        admitted, proof = nightly.admit_source(self.client, self.env, now=AT)
+        self.assertEqual((admitted, proof['run_id'], proof['readback_job_id']), (AT, 11, 13))
+        self.client.json.assert_any_call(SOURCE_JOBS)
+        self.jobs[1]['conclusion'] = 'failure'
+        with self.assertRaises(ValueError):
+            nightly.admit_source(self.client, self.env, now=AT)
+        self.env['GITHUB_RUN_ATTEMPT'] = '2'
+        self.client.reset_mock()
+        self.assertIsNone(nightly.admit_source(self.client, self.env, now=AT))
+        self.client.json.assert_not_called()
+
     def test_completed_rolling_verdict_suppresses_only_identical_history(self):
         self.priors = [{
             'id': 21, 'run_attempt': 1, 'event': 'workflow_dispatch', 'head_sha': HEAD,

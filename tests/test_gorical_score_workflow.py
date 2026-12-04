@@ -30,6 +30,7 @@ BOT_ID = 41898282
 BOT = 'github-actions[bot]'
 ACTION = 'keirin-official-sp-settled'
 EARLY_ACTION = 'keirin-official-sp-result-ready'
+NIGHTLY_ACTION = 'keirin-official-sp-source-ready'
 HEAD = 'b' * 40
 RUN = 123456
 ATTEMPT = 2
@@ -133,7 +134,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
         self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
-        self.assertIn("github.event_name == 'schedule' && 'gorical-matched-period-review'", score)
+        self.assertIn("(github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && "
+                      "'gorical-matched-period-review'", score)
         writer = score.split('- name: Retain official pace research evidence', 1)[1]
         writer, scoring = writer.split('- name: Score exact GORICAL originals', 1)
         self.assertNotIn('secrets.', writer)
@@ -170,7 +172,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 active.append(eval(rule, {'__builtins__': {}}, values))
             self.assertEqual(tuple(active), expected)
         self.assertIn("GORICAL_SCORE_DAY: ${{ github.event_name == 'workflow_dispatch' && inputs.day || '' }}", score)
-        self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready]', read_only)
+        self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready, '
+                      'keirin-official-sp-source-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
 
     def test_ordered_calibration_review_requires_a_protected_exact_result_notice_or_cron(self):
@@ -194,10 +197,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         guard = guard.replace('needs.official-score', 'needs.score')
 
         def allowed(*, kind='schedule', cron=MATCHED_REVIEW_CRON, ready='true', parent='failure', plan='',
-                    action=EARLY_ACTION, protected=True, cancelled=False):
+                    action=EARLY_ACTION, protected=True, cancelled=False, nightly='', signal='success'):
             github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
                                      event_name=kind, event=SimpleNamespace(schedule=cron, action=action))
-            needs = SimpleNamespace(signal=SimpleNamespace(result='success', outputs=SimpleNamespace(ready=ready)),
+            needs = SimpleNamespace(signal=SimpleNamespace(result=signal,
+                                                            outputs=SimpleNamespace(ready=ready, nightly_source=nightly)),
                                     score=SimpleNamespace(result=parent, outputs=SimpleNamespace(ordered_result_review=plan)))
             return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs, cancelled=cancelled))
 
@@ -211,6 +215,30 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(kind='repository_dispatch', plan='true'))
         self.assertFalse(allowed(kind='repository_dispatch', parent='success', plan='true', action=ACTION))
         self.assertTrue(allowed(kind='repository_dispatch', parent='success', plan='true'))
+        native = dict(kind='repository_dispatch', action=NIGHTLY_ACTION, nightly='2026-12-10T00:29:00+09:00')
+        self.assertTrue(allowed(**native))
+        self.assertFalse(allowed(**native, plan='false'))
+        self.assertFalse(allowed(**native, signal='failure'))
+        self.assertFalse(allowed(**(native | {'nightly': ''})))
+
+    def test_source_ready_notice_runs_read_only_admission_and_has_no_pages_refresh(self):
+        text = WORKFLOW.read_text()
+        signal, jobs = text.split('  official-score:\n', 1)
+        nightly, other = signal.split('      - name: Confirm the exact upstream evidence producer', 1)
+        dispatch_guard = "github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-source-ready'"
+        self.assertEqual(nightly.count(dispatch_guard), 2)
+        self.assertIn("if: github.event_name != 'repository_dispatch' || "
+                      "github.event.action != 'keirin-official-sp-source-ready'", other)
+        self.assertIn('python3 -m scripts.keirin_gorical_nightly_admission', nightly)
+        self.assertIn('persist-credentials: false', nightly)
+        self.assertNotIn('contents: write', nightly)
+        self.assertNotIn('secrets.', nightly)
+        writer, jobs = jobs.split('  pages-refresh:\n', 1)
+        pages, ordered = jobs.split('  ordered-result-review:\n', 1)
+        marker = 'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT: ${{ needs.signal.outputs.nightly_source }}'
+        self.assertIn(marker, writer)
+        self.assertIn(marker, ordered)
+        self.assertIn("github.event.action != 'keirin-official-sp-source-ready'", pages)
 
     def test_checkpoint_audit_is_an_independent_read_only_consumer(self):
         text = WORKFLOW.read_text()
@@ -333,18 +361,19 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
         condition = recovery.split('        if: >-\n', 1)[1].split('        continue-on-error:', 1)[0]
         condition = ' '.join(condition.split()).replace('&&', ' and ').replace('||', ' or ')
-        for event, upstream, partial, retention, permitted in (
-                ('workflow_run', OFFICIAL_PATH, '', '', True),
-                ('workflow_run', OFFICIAL_PATH, 'partial-window', '', False),
-                ('workflow_run', RESULT_PATH, '', '', True),
-                ('workflow_run', PACE_PATH, '', '', False),
-                ('workflow_run', WEATHER_PATH, '', '', False),
-                ('workflow_run', LINE_HOLD_PATH, '', str(RUN), False),
-                ('repository_dispatch', '', '', '', True)):
+        for event, upstream, partial, retention, nightly, permitted in (
+                ('workflow_run', OFFICIAL_PATH, '', '', '', True),
+                ('workflow_run', OFFICIAL_PATH, 'partial-window', '', '', False),
+                ('workflow_run', RESULT_PATH, '', '', '', True),
+                ('workflow_run', PACE_PATH, '', '', '', False),
+                ('workflow_run', WEATHER_PATH, '', '', '', False),
+                ('workflow_run', LINE_HOLD_PATH, '', str(RUN), '', False),
+                ('repository_dispatch', '', '', '', '', True),
+                ('repository_dispatch', '', '', '', '2026-12-10T00:29:00+09:00', False)):
             with self.subTest(event=event, upstream=upstream, partial=partial):
                 github = SimpleNamespace(event_name=event, event=SimpleNamespace(workflow_run=SimpleNamespace(path=upstream)))
                 needs = SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(
-                    partial_settlement_window=partial, line_hold_run=retention)))
+                    partial_settlement_window=partial, line_hold_run=retention, nightly_source=nightly)))
                 self.assertEqual(eval(condition, {'__builtins__': {}}, dict(github=github, needs=needs)), permitted)
 
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
@@ -562,18 +591,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         rule = ' '.join(rule.split()).removeprefix('${{ ').removesuffix(' }}')
         rule = (rule.replace('!cancelled()', 'not cancelled').replace('&&', ' and ').replace('||', ' or ')
                 .replace('score-runtime', 'runtime'))
-        for event, plan, cancelled, outcome, expected in (
-                ('schedule', '', False, 'success', True),
-                ('workflow_run', 'plan', False, 'success', True),
-                ('repository_dispatch', 'plan', False, 'success', True),
-                ('workflow_run', '', False, 'success', False),
-                ('workflow_dispatch', 'plan', False, 'success', False),
-                ('schedule', '', True, 'success', False),
-                ('schedule', '', False, 'failure', False)):
+        for event, plan, nightly, cancelled, outcome, expected in (
+                ('schedule', '', '', False, 'success', True),
+                ('workflow_run', 'plan', '', False, 'success', True),
+                ('repository_dispatch', 'plan', '', False, 'success', True),
+                ('repository_dispatch', '', '2026-12-10T00:29:00+09:00', False, 'success', True),
+                ('workflow_run', '', '', False, 'success', False),
+                ('workflow_dispatch', 'plan', '', False, 'success', False),
+                ('schedule', '', '', True, 'success', False),
+                ('schedule', '', '', False, 'failure', False)):
             with self.subTest(event=event, plan=plan, cancelled=cancelled, outcome=outcome):
                 steps = SimpleNamespace(runtime=SimpleNamespace(outcome=outcome),
                                         score=SimpleNamespace(outputs=SimpleNamespace(weather_result_plan=plan)))
-                context = dict(github=SimpleNamespace(event_name=event), steps=steps, cancelled=cancelled)
+                needs = SimpleNamespace(signal=SimpleNamespace(outputs=SimpleNamespace(nightly_source=nightly)))
+                context = dict(github=SimpleNamespace(event_name=event), needs=needs, steps=steps, cancelled=cancelled)
                 self.assertEqual(eval(rule, {'__builtins__': {}}, context), expected)
 
     def test_weather_signal_authenticates_the_exact_first_attempt_attestation(self):
@@ -1023,7 +1054,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         plan.assert_not_called()
         matched.assert_not_called()
 
-    def _run_scheduled_review(self, *, cron=MATCHED_REVIEW_CRON, overrides=None):
+    def _run_scheduled_review(self, *, cron=MATCHED_REVIEW_CRON, overrides=None, native=None, at=None):
         from scripts import keirin_gorical_score as score
 
         env = dict(score.GENUINE_RUNTIME, GITHUB_EVENT_NAME='schedule', GITHUB_SHA=self.code,
@@ -1040,10 +1071,10 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
               patch.object(score, 'read_ordered_mc_review', return_value={'retained': True}),
               redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as error):
             event = Path(temp) / 'event.json'
-            event.write_text(json.dumps({'schedule': cron}))
+            event.write_text(json.dumps({'schedule': cron} if native is None else native))
             os.environ['GITHUB_EVENT_PATH'] = str(event)
             os.environ['GITHUB_OUTPUT'] = str(Path(temp) / 'github-output')
-            date.now.return_value = self.closed
+            date.now.return_value = self.closed if at is None else at
             exit_code = score.main()
             daily.assert_not_called()
             nightly.assert_not_called()
@@ -1066,6 +1097,36 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 exit_code, _, _, fetch, review = self._run_scheduled_review(**changes)
                 self.assertEqual(exit_code, 2)
+                fetch.assert_not_called()
+                review.assert_not_called()
+
+    def test_native_nightly_review_recovers_queued_work_without_starting_daily_scores(self):
+        native = notice(action=NIGHTLY_ACTION, client_payload={
+            'run_id': RUN, 'run_attempt': ATTEMPT, 'head_sha': HEAD, 'day': '2026-12-10',
+        })
+        admitted = self.closed + timedelta(hours=1, minutes=56)
+        when = admitted + timedelta(minutes=15)
+        environment = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_ACTOR=BOT, GITHUB_ACTOR_ID=str(BOT_ID),
+                           GITHUB_RUN_ATTEMPT='1', GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=admitted.isoformat())
+        status, out, error, fetch, review = self._run_scheduled_review(native=native, overrides=environment, at=when)
+        self.assertEqual(status, 0, error)
+        fetch.assert_called_once_with(self.repo, with_ancestry=True)
+        review.assert_called_once_with(self.repo, self.index, self.code, b'fixture', when)
+        self.assertEqual(json.loads(out), {'matched_comparison_review': {'state': 'fixture-saved'}})
+
+        for event, changes, at in (
+                (native, {'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': ''}, when),
+                (native, {'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': self.closed.isoformat()}, when),
+                (native, {'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': (when + timedelta(minutes=1)).isoformat()}, when),
+                (native, {'GITHUB_ACTOR_ID': '100'}, when),
+                (native, {'GITHUB_RUN_ATTEMPT': '2'}, when),
+                (native, {}, admitted + timedelta(hours=2, seconds=1)),
+                (dict(native, action=ACTION), {}, when),
+                (dict(native, client_payload=dict(native['client_payload'], day='2026-12-09')), {}, when)):
+            with self.subTest(event=event, changes=changes, at=at):
+                status, _, _, fetch, review = self._run_scheduled_review(
+                    native=event, overrides=environment | changes, at=at)
+                self.assertEqual(status, 2)
                 fetch.assert_not_called()
                 review.assert_not_called()
 

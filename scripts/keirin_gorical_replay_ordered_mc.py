@@ -19,6 +19,7 @@ from race_ai.gorical.shadow_archive import (
     read_ordered_mc_research_selection, verify_day_records,
 )
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
+from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE
 from scripts.keirin_gorical_score import GENUINE_RUNTIME, _verify_event
 
 SCHEMA = 'GORICAL_RETAINED_ORDERED_MC_REPLAY_V1'
@@ -110,9 +111,11 @@ def _replay_day(repo, day, pin, code, private, study, selection, at, *, syntheti
 def main():
     try:
         at = datetime.now(timezone.utc)
-        context = dict(GENUINE_RUNTIME, GITHUB_EVENT_NAME='schedule', GITHUB_SERVER_URL='https://github.com',
+        context = dict(GENUINE_RUNTIME, GITHUB_SERVER_URL='https://github.com',
                        RUNNER_ENVIRONMENT='github-hosted')
-        archive.need(all(os.getenv(key) == value for key, value in context.items()), 'GORICAL_ORDERED_MC_REPLAY_RUNTIME')
+        archive.need(all(os.getenv(key) == value for key, value in context.items())
+                     and (os.getenv('GITHUB_EVENT_NAME') == 'schedule' or os.getenv(NIGHTLY_SOURCE)),
+                     'GORICAL_ORDERED_MC_REPLAY_RUNTIME')
         _verify_event(at)
         study = ordered_mc_calibration_study()
         today, last = at.astimezone(JST).date(), checked_day(study['last_day'])
