@@ -102,6 +102,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed(path=WEATHER_PATH, upstream='workflow_run'))
         self.assertTrue(allowed(path=WEATHER_PATH, conclusion='failure'))
         self.assertTrue(allowed(path=LINE_HOLD_PATH))
+        self.assertTrue(allowed(path=LINE_HOLD_PATH, upstream='repository_dispatch'))
+        self.assertFalse(allowed(path=LINE_HOLD_PATH, upstream='repository_dispatch', run_actor_type='User'))
         for change in (dict(run_attempt=2), dict(upstream='schedule'), dict(conclusion='failure')):
             self.assertFalse(allowed(path=LINE_HOLD_PATH, **change))
         self.assertFalse(allowed(path=SCORE_PATH, upstream='workflow_run'))
@@ -776,6 +778,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                                            **inputs)[1], '')
             self.assertEqual(self.run_gate(jobs=[job, dict(job, id=199)], run_metadata=source, **inputs)[1], '')
             self.assertEqual(self.run_gate(jobs=[job], run_metadata=dict(source, path=RESULT_PATH), **inputs)[1], '')
+        bot_source = dict(source, event='repository_dispatch', actor=dict(id=BOT_ID, login=BOT, type='Bot'))
+        self.assertEqual(self.run_gate(path=LINE_HOLD_PATH, jobs=[job], run_metadata=bot_source)[:2], (0, ready))
+        self.assertEqual(self.run_gate(path=LINE_HOLD_PATH, jobs=[job],
+                                       run_metadata=dict(bot_source, actor=dict(id=432)))[1], '')
         self.assertEqual(self.run_gate(event='workflow_dispatch', line_hold_backfill=str(RUN),
                                        day='2026-12-04'), (1, '', ''))
 

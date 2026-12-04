@@ -154,9 +154,13 @@ class LineHoldReplayTests(unittest.TestCase):
             report, private = replay.prepare_line_hold_forecasts(
                 '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
                 now=lambda: started)
+            retained, _ = replay.prepare_line_hold_forecasts(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                retained_slots={replay.forecast_slot(day, card['race_id'])}, now=lambda: started)
         self.assertEqual(report['prepared_races'], 1)
         self.assertEqual(report['source_cards_verified'], 2)
         self.assertEqual(report['target_result_reads'], 0)
+        self.assertEqual(retained['prepared_races'], 0)
         self.assertEqual(len(private['cases']), 1)
         self.assertEqual(clock(private['cases'][0]['inputs_as_of']), started)
         self.assertEqual(private['cases'][0]['forecast']['coverage']['line_source'], 'unknown_no_assumed_team')

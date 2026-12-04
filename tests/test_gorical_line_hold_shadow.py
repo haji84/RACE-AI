@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,39 @@ from tests import test_gorical_freeze as fixture
 
 
 class LineHoldShadowWitnessTests(unittest.TestCase):
+    def test_automatic_notice_requires_the_first_attempt_of_the_exact_bot_and_current_day(self):
+        now = datetime(2026, 12, 4, 6, tzinfo=timezone.utc)
+        bot = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
+        binding = dict(run_id=123, run_attempt=1, head_sha='c' * 40, day='2026-12-04')
+        valid = dict(action='keirin-gorical-line-hold-source-ready',
+                     repository={'id': 1416489937, 'full_name': 'haji84/RACE-AI'},
+                     sender=bot, client_payload=binding)
+        with TemporaryDirectory() as folder:
+            payload = Path(folder) / 'event.json'
+            env = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_ACTOR=bot['login'],
+                       GITHUB_ACTOR_ID=str(bot['id']), GITHUB_EVENT_PATH=str(payload))
+            payload.write_text(json.dumps(valid))
+            self.assertEqual(shadow.source_notice(env, now), binding)
+            invalid = (
+                dict(valid, repository={'id': 99, 'full_name': 'haji84/RACE-AI'}),
+                dict(valid, sender=dict(bot, type='User')),
+                dict(valid, action='keirin-official-sp-source-ready'),
+                dict(valid, client_payload=dict(binding, run_attempt=2)),
+                dict(valid, client_payload=dict(binding, run_attempt=True)),
+                dict(valid, client_payload=dict(binding, head_sha='main')),
+                dict(valid, client_payload=dict(binding, day='2026-12-03')),
+                dict(valid, client_payload=dict(binding, unexpected=True)),
+            )
+            for case in invalid:
+                with self.subTest(case=case):
+                    payload.write_text(json.dumps(case))
+                    with self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_SHADOW_SOURCE_NOTICE'):
+                        shadow.source_notice(env, now)
+            payload.write_text(json.dumps(valid))
+            with self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_SHADOW_SOURCE_NOTICE'):
+                shadow.source_notice(dict(env, GITHUB_ACTOR_ID='999'), now)
+            self.assertIsNone(shadow.source_notice(dict(GITHUB_EVENT_NAME='workflow_dispatch'), now))
+
     def test_producer_artifact_binds_cipher_scope_and_native_job_clock(self):
         fixture.GoricalFreezeTests.setUpClass()
         pin = patch.object(shadow.codec.storage, 'PINNED_OWNER_SPKI_SHA256', fixture.GoricalFreezeTests.pin)

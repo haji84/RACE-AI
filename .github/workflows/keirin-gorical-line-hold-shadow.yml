@@ -15,14 +15,20 @@ on:
         description: Official capture run with matching independent registry readback
         type: string
         required: true
+  repository_dispatch:
+    types: [keirin-gorical-line-hold-source-ready]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: gorical-line-hold-shadow-${{ inputs.day }}
+  group: >-
+    ${{ github.event_name == 'repository_dispatch' && github.actor_id != '41898282' &&
+        format('gorical-line-hold-rejected-{0}', github.run_id) ||
+        format('gorical-line-hold-shadow-{0}', inputs.day || github.event.client_payload.day) }}
   cancel-in-progress: false
+  queue: max
 
 env:
   OPENBLAS_NUM_THREADS: '1'
@@ -32,7 +38,9 @@ env:
 jobs:
   prepare:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' && github.actor == 'github-actions[bot]')) &&
+      github.repository == 'haji84/RACE-AI' &&
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
@@ -83,7 +91,9 @@ jobs:
   independent-readback:
     needs: prepare
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' && github.actor == 'github-actions[bot]')) &&
+      github.repository == 'haji84/RACE-AI' &&
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == '1' &&
       needs.prepare.result == 'success' && needs.prepare.outputs.prepared == 'true'
@@ -121,7 +131,9 @@ jobs:
   attest:
     needs: [prepare, independent-readback]
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' && github.actor == 'github-actions[bot]')) &&
+      github.repository == 'haji84/RACE-AI' &&
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == '1' &&
       needs.prepare.outputs.prepared == 'true' && needs.independent-readback.result == 'success'

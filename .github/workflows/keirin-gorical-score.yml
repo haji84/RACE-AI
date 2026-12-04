@@ -59,8 +59,10 @@ jobs:
          (github.event.workflow_run.path == '.github/workflows/keirin-nationwide-ab-auto.yml' &&
           github.event.workflow_run.event == 'workflow_dispatch') ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-line-hold-shadow.yml' &&
-          github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.run_attempt == 1 &&
-          github.event.workflow_run.conclusion == 'success') ||
+          github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion == 'success' &&
+          (github.event.workflow_run.event == 'workflow_dispatch' ||
+           (github.event.workflow_run.event == 'repository_dispatch' && github.event.workflow_run.actor.id == 41898282 &&
+            github.event.workflow_run.actor.login == 'github-actions[bot]' && github.event.workflow_run.actor.type == 'Bot'))) ||
          (github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' &&
           (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
           github.event.workflow_run.run_attempt == 1 &&
@@ -139,7 +141,9 @@ jobs:
             source_run="$(github_read "repos/$GITHUB_REPOSITORY/actions/runs/$line_hold_run")"
             source_sha="$(jq -er --arg run "$line_hold_run" '
               select((.id | tostring) == $run and .run_attempt == 1 and .path == ".github/workflows/keirin-gorical-line-hold-shadow.yml"
-                and .head_branch == "main" and .event == "workflow_dispatch" and .status == "completed"
+                and .head_branch == "main" and .status == "completed"
+                and (.event == "workflow_dispatch" or (.event == "repository_dispatch" and .actor.id == 41898282
+                  and .actor.login == "github-actions[bot]" and .actor.type == "Bot"))
                 and .conclusion == "success" and .repository.id == 1416489937 and .head_repository.id == 1416489937
                 and (.head_sha | test("^[0-9a-f]{40}$"))) | .head_sha' <<< "$source_run")"
             if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$source_sha" != "$UPSTREAM_HEAD_SHA" ]; then
