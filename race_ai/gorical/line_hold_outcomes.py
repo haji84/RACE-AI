@@ -39,13 +39,14 @@ def _known_ancestor(repo, pin, ref, reason):
     _need(status == 0, reason)
 
 
-def _validated_case(case, day, source_run, frozen_at):
+def _validated_case(case, day, source_run, frozen_at, *, prospective=False):
     forecast = case['forecast']
     race_id, cutoff, inputs = case['race_id'], clock(case['cutoff_at']), clock(case['inputs_as_of'])
     proof = case['source_proof']
+    valid_input_clock = inputs <= cutoff - T15 if prospective else inputs == cutoff - T15
     _need(public_scores._race_id(race_id, day) and cutoff.astimezone(RACE_TIMEZONE).date().isoformat() == day
           and forecast['race_id'] == race_id and clock(forecast['cutoff_at']) == cutoff
-          and inputs == clock(forecast['inputs_as_of']) == cutoff - T15
+          and inputs == clock(forecast['inputs_as_of']) and valid_input_clock
           and case['line_status'] in replay._LINE_STATUSES and proof['capture_run_id'] == source_run
           and archive.COMMIT.fullmatch(proof['store_sha']) and clock(proof['readback_at']) <= inputs <= frozen_at
           and forecast['seed'] == seed_for(race_id) and forecast['simulation']['trials'] == 1000

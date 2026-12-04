@@ -1,6 +1,6 @@
-"""Replay independently witnessed official starter cards with unresolved lines."""
+"""Use independently witnessed official starter cards with unresolved lines."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
@@ -11,6 +11,7 @@ from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 
+from .freeze import _check_card, _utc
 from .model import MODEL_VERSION, SimulationConfig, predict
 from .official import T15, official_history_record, official_race
 from .replay import seed_for
@@ -18,22 +19,24 @@ from .replay import seed_for
 
 SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1'
 SCOPE = 'RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS'
+PROSPECTIVE_SCOPE = 'LIVE_OFFICIAL_LINE_HOLD_FORECASTS'
+PREPARED_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_FORECASTS_V1'
+READBACK_RESERVE = timedelta(minutes=5)
 _LINE_STATUSES = ('MISSING', 'CONTESTED')
 _SOURCE_PROOF_FIELDS = ('capture_run_id', 'store_sha', 'readback_at', 'producer_zip_sha256', 'readback_zip_sha256',
                         'registry_cipher_sha256', 'receipt_sha256')
 
 
-def _replay_case(race_id, card, proof, reader, venues, config, at, source_run_id):
+def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, source_run_id, *, cohort):
     cutoff = clock(card['official_cutoff_at'])
-    input_clock = cutoff - T15
     input_at = input_clock.isoformat()
-    if input_clock > at or proof['capture_run_id'] != source_run_id:
+    if proof['capture_run_id'] != source_run_id:
         raise ValueError('GORICAL_LINE_HOLD_REPLAY_CLOCK_OR_RUN')
     target = line_hold_inputs._target(card, proof, prediction_at=input_at)
     if (target['race_id'] != race_id or target['line_status'] != card['line_status']
             or target['lines_known'] is not False or target['line_groups'] or target['published_line_groups']):
         raise ValueError('GORICAL_LINE_HOLD_REPLAY_TARGET')
-    target['cohort'] = 'retrospective'
+    target['cohort'] = cohort
     inputs = official_race(target, input_at, venues=venues)
     if 'lines' in inputs or 'line_hypotheses' in inputs:
         raise ValueError('GORICAL_LINE_HOLD_REPLAY_UNRESOLVED_LINES')
@@ -41,6 +44,7 @@ def _replay_case(race_id, card, proof, reader, venues, config, at, source_run_id
     history, history_proof = official_inputs._history(
         support['history_records'], target, input_at, support['history_verifier'])
     strict_history = [prior for row in history if (prior := official_history_record(row, input_at)) is not None]
+    _check_card(inputs, strict_history, race_id, target['day'], input_clock, cutoff)
     seed = seed_for(race_id)
     forecast = predict(inputs, strict_history, seed=seed, config=config)
     if (forecast['race_id'] != race_id or clock(forecast['cutoff_at']) != cutoff
@@ -61,6 +65,15 @@ def _replay_case(race_id, card, proof, reader, venues, config, at, source_run_id
     )
 
 
+def _restore_cards(store, source_run_id, private_pem, at):
+    try:
+        cards, source_held = line_hold_inputs.restore_cards(
+            store, source_run_id, private_pem, client=GitHubEvidenceClient(), now=at)
+    except (KeyError, OSError, TypeError, ValueError):
+        return {}, 0, 1
+    return cards, source_held, 0
+
+
 def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem, config, now=None):
     """Return aggregate evidence and owner-only predictions without opening target results."""
     day_iso = checked_day(day)
@@ -75,12 +88,7 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     if store.head != index_commit or store.day != day:
         raise ValueError('GORICAL_LINE_HOLD_REPLAY_ARCHIVE')
-    source_registry_held = 0
-    try:
-        cards, source_held = line_hold_inputs.restore_cards(
-            store, source_run_id, private_pem, client=GitHubEvidenceClient(), now=at)
-    except (KeyError, OSError, TypeError, ValueError):
-        cards, source_held, source_registry_held = {}, 0, 1
+    cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, at)
     source_counts = dict.fromkeys(_LINE_STATUSES, 0)
     replay_counts = dict.fromkeys(_LINE_STATUSES, 0)
     cases = []
@@ -93,7 +101,11 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
                 continue
             source_counts[status] += 1
             try:
-                case = _replay_case(race_id, card, proof, reader, venues, config, at, source_run_id)
+                input_clock = clock(card['official_cutoff_at']) - T15
+                if input_clock > at:
+                    continue
+                case = _forecast_case(race_id, card, proof, reader, venues, config, input_clock,
+                                      source_run_id, cohort='retrospective')
             except (ArithmeticError, KeyError, OSError, TypeError, ValueError):
                 continue
             cases.append(case)
@@ -113,3 +125,46 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
         input_binding_sha256=digest(input_binding),
     )
     return public, {**public, 'cases': cases}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, private_pem, now=_now):
+    """Prepare predictions at the real input clock, leaving time for independent readback."""
+    started = _utc(now())
+    if (checked_day(day) != started.astimezone(RACE_TIMEZONE).date() or
+            type(index_commit) is not str or not archive.COMMIT.fullmatch(index_commit) or
+            type(source_run_id) is not str or not archive.RUN.fullmatch(source_run_id) or
+            type(private_pem) is not bytes or not private_pem):
+        raise ValueError('GORICAL_LINE_HOLD_PROSPECTIVE_SCOPE')
+    store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
+    if store.head != index_commit or store.day != day:
+        raise ValueError('GORICAL_LINE_HOLD_PROSPECTIVE_ARCHIVE')
+    cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, started)
+    candidates = {race_id: (card, proof) for race_id, (card, proof) in cards.items()
+                  if card['line_status'] in _LINE_STATUSES and race_id not in store.index['originals']}
+    cases = []
+    if candidates:
+        reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+        venues = VenueStore.load()
+        config = SimulationConfig()
+        for race_id, (card, proof) in sorted(candidates.items(), key=lambda item: item[1][0]['official_cutoff_at']):
+            cutoff = clock(card['official_cutoff_at'])
+            input_at = _utc(now())
+            if not started <= input_at <= cutoff - T15 - READBACK_RESERVE:
+                continue
+            try:
+                case = _forecast_case(race_id, card, proof, reader, venues, config, input_at,
+                                      source_run_id, cohort='prospective')
+            except (ArithmeticError, KeyError, OSError, TypeError, ValueError):
+                continue
+            if input_at <= _utc(now()) <= cutoff - T15 - READBACK_RESERVE:
+                cases.append(case)
+    report = dict(schema=PREPARED_SCHEMA, scope=PROSPECTIVE_SCOPE, day_jst=day, index_commit=index_commit,
+                  source_run_id=source_run_id, model_version=MODEL_VERSION, prepared_races=len(cases),
+                  source_cards_verified=len(candidates), source_registry_held=source_registry_held,
+                  source_cards_held=source_held + len(cards) - len(candidates),
+                  forecast_holds=len(candidates) - len(cases), provider_source_requests=0, target_result_reads=0)
+    return report, dict(report, cases=cases)
