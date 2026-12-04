@@ -132,3 +132,54 @@ class LineHoldReplayTests(unittest.TestCase):
                   self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_REPLAY_SCOPE')):
                 replay.run_line_hold_replay('.', '2030-01-15', **(params | overrides))
             store.assert_not_called()
+
+    def test_prospective_preparation_uses_actual_clock_and_excludes_past_and_regular_slots(self):
+        card, proof = self.source()
+        cutoff = clock(card['official_cutoff_at'])
+        day = cutoff.astimezone(replay.RACE_TIMEZONE).date().isoformat()
+        started = cutoff - timedelta(minutes=25)
+        past = dict(card, race_id=card['race_id'][:-2] + '02',
+                    official_cutoff_at=(started - timedelta(minutes=1)).isoformat())
+        regular = dict(card, race_id=card['race_id'][:-2] + '03')
+        store = Mock(head=PIN, day=day)
+        store.index = {'originals': {regular['race_id']: {}}, 'results': {}}
+        cards = {item['race_id']: (item, proof) for item in (card, past, regular)}
+        reader = Mock()
+        reader._arguments_for_target.return_value = dict(history_records=(), history_verifier=lambda packet: dict(
+            verified=True, independent=True, verifier='fixture', payload_sha256=digest(packet), receipt_sha256='1' * 64))
+        with (patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=(cards, 1)),
+              patch.object(replay, 'OfficialHistory', return_value=reader),
+              patch.object(replay, 'predict', wraps=predict) as simulate):
+            report, private = replay.prepare_line_hold_forecasts(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                now=lambda: started)
+        self.assertEqual(report['prepared_races'], 1)
+        self.assertEqual(report['source_cards_verified'], 2)
+        self.assertEqual(report['target_result_reads'], 0)
+        self.assertEqual(len(private['cases']), 1)
+        self.assertEqual(clock(private['cases'][0]['inputs_as_of']), started)
+        self.assertEqual(private['cases'][0]['forecast']['coverage']['line_source'], 'unknown_no_assumed_team')
+        simulate.assert_called_once()
+        reader._latest.assert_not_called()
+
+    def test_prospective_preparation_holds_a_forecast_that_missed_the_live_clock(self):
+        card, proof = self.source()
+        cutoff = clock(card['official_cutoff_at'])
+        day = cutoff.astimezone(replay.RACE_TIMEZONE).date().isoformat()
+        started = cutoff - timedelta(minutes=25)
+        store = Mock(head=PIN, day=day)
+        store.index = {'originals': {}, 'results': {}}
+        reader = Mock()
+        reader._arguments_for_target.return_value = dict(history_records=(), history_verifier=lambda packet: dict(
+            verified=True, independent=True, verifier='fixture', payload_sha256=digest(packet), receipt_sha256='1' * 64))
+        with (patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards',
+                           return_value=({card['race_id']: (card, proof)}, 0)),
+              patch.object(replay, 'OfficialHistory', return_value=reader)):
+            times = iter((started, started, cutoff - timedelta(minutes=14)))
+            report, private = replay.prepare_line_hold_forecasts(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                now=lambda: next(times))
+        self.assertEqual(report['prepared_races'], 0)
+        self.assertEqual(private['cases'], [])

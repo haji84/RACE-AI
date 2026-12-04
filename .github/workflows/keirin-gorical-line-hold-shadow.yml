@@ -1,0 +1,156 @@
+name: GORICAL prospective line-hold shadow
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: JST day of the retained official starter cards
+        type: string
+        required: true
+      index_commit:
+        description: Full Git SHA of the pinned official archive
+        type: string
+        required: true
+      source_run_id:
+        description: Official capture run with matching independent registry readback
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-line-hold-shadow-${{ inputs.day }}
+  cancel-in-progress: false
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      prepared: ${{ steps.prepare.outputs.prepared }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Seal eligible prospective line-hold forecasts
+        id: prepare
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-prepare"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_shadow prepare --repo . --day "$JST_DAY" \
+            --index-commit "$INDEX_COMMIT" --source-run-id "$SOURCE_RUN_ID" --directory "$folder"
+          prepared="$(jq -er '.prepared_races | select(type == "number" and . >= 0 and floor == .)' "$folder/summary.json")"
+          cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
+          if (( prepared > 0 )); then
+            test -s "$folder/forecast.sealed.json"
+            printf 'prepared=true\n' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.prepare.outputs.prepared == 'true'
+        with:
+          name: gorical-line-hold-forecast-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/gorical-line-hold-prepare/summary.json
+            ${{ runner.temp }}/gorical-line-hold-prepare/forecast.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+  independent-readback:
+    needs: prepare
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      needs.prepare.result == 'success' && needs.prepare.outputs.prepared == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Independently verify the sealed line-hold forecasts
+        env:
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-readback"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_shadow readback --repo . --directory "$folder"
+          test -s "$folder/readback.json"
+          cat "$folder/readback.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-line-hold-readback-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-line-hold-readback/readback.json
+          if-no-files-found: error
+          retention-days: 21
+
+  attest:
+    needs: [prepare, independent-readback]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      needs.prepare.outputs.prepared == 'true' && needs.independent-readback.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Attest native line-hold forecast and readback clocks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-origin"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_shadow attest --repo . --directory "$folder"
+          test -s "$folder/origin.json"
+          cat "$folder/origin.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-line-hold-origin-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-line-hold-origin/origin.json
+          if-no-files-found: error
+          retention-days: 21
