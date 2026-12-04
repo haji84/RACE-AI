@@ -166,19 +166,26 @@ class PaceStudyTests(unittest.TestCase):
         self.assertEqual(partial['state'], 'HELD_PAIRED_EVALUATION_COVERAGE')
 
 
-    def test_fit_does_not_read_target_results_until_after_forecast_or_after_freeze(self):
+    def test_fit_only_forecasts_targets_with_a_result_indexed_strictly_before_freeze(self):
         from race_ai import keirin_github_evidence_client as github, keirin_official_nationwide_records as records
         from research.chatgpt_dt_r1 import official_history, venues
 
-        race_ids = ['202611262801', '202611262802']
+        race_ids = [f'20261126280{number}' for number in range(1, 6)]
         cutoff = '2026-11-26T02:00:00Z'
         originals = {race_id: {'race_id': race_id, 'cutoff_at': cutoff} for race_id in race_ids}
-        store = SimpleNamespace(index={'originals': originals, 'results': {race_id: [{}] for race_id in race_ids}})
+        versions = {
+            race_ids[0]: [{'observed_at': '2026-11-26T14:59:59Z'}, {'observed_at': '2026-11-26T15:00:01Z'}],
+            race_ids[1]: [{'observed_at': '2026-11-26T15:00:00Z'}],
+            race_ids[2]: [{'observed_at': '2026-11-26T15:00:01Z'}],
+            race_ids[3]: [{'observed_at': cutoff}],
+        }
+        store = SimpleNamespace(index={'originals': originals, 'results': versions})
         reader, timed, forecasts = Mock(), Mock(), []
         reader.with_half_lap.return_value = timed
 
         def prepare(_, race_id, *, at, **_options):
             self.assertEqual(at, '2026-11-26T01:45:00+00:00')
+            self.assertEqual(race_id, race_ids[0])
             return SimpleNamespace(card={'race_id': race_id, 'context': {'lap_m': 400}}, history=[])
 
         def predict(card, history, **options):
@@ -187,15 +194,16 @@ class PaceStudyTests(unittest.TestCase):
             forecasts.append(card['race_id'])
             return {'half_lap_times': {str(car): {'mean_seconds': 12} for car in (1, 2, 3)}}
 
-        def truth(_store, meta, _versions, as_of):
-            self.assertEqual(set(forecasts), set(race_ids))
+        def truth(_store, meta, history, as_of):
+            self.assertEqual(forecasts, [race_ids[0]])
+            self.assertEqual(history, versions[race_ids[0]])
             self.assertEqual(as_of.isoformat(), '2026-11-26T15:00:00+00:00')
             race_id = meta['race_id']
             return {
                 'race_id': race_id, 'day': '2026-11-26', 'venue_code': '28', 'cutoff_at': cutoff,
                 'source_admission_status': 'ADMITTED', 'result_admission_status': 'ADMITTED',
                 'official_result_authenticated': True,
-                'result_at': '2026-11-26T14:59:59Z' if race_id == race_ids[0] else '2026-11-26T15:00:00Z',
+                'result_at': '2026-11-26T14:59:59Z',
                 'riders': [{'car': car, 'official_registration_id': str(car), 'competition_points': 80}
                            for car in (1, 2, 3)],
                 'result_rows': [{'car': car, 'rank': car, 'status': 'FINISHED', 'half_lap_seconds': 13}
@@ -205,7 +213,7 @@ class PaceStudyTests(unittest.TestCase):
         timed._latest.side_effect = truth
         with (
             patch.object(records, 'RecordStore', return_value=store),
-            patch.object(records, 'prefetch_original_sources'),
+            patch.object(records, 'prefetch_original_sources') as prefetch,
             patch.object(official_history, 'OfficialHistory', return_value=reader),
             patch.object(github, 'GitHubEvidenceClient'),
             patch.object(venues.VenueStore, 'load'),
@@ -213,8 +221,12 @@ class PaceStudyTests(unittest.TestCase):
             patch.object(pace, 'predict', side_effect=predict),
         ):
             fit = pace.run_fit('.', self.plan, b'fixture')
+        prefetch.assert_called_once_with(store, [race_ids[0]])
+        timed._latest.assert_called_once()
         self.assertEqual(fit['training']['paired_races'], 1)
         self.assertEqual(fit['training']['measured_starts'], 3)
         self.assertNotIn('official_seconds', fit['training'])
-        self.assertEqual(fit['training']['coverage']['strict_official_result_held'], 1)
+        self.assertEqual(fit['training']['coverage']['strict_official_result_held'], 4)
+        self.assertEqual(fit['training']['coverage']['attempted'], 5)
+        self.assertEqual(fit['training']['coverage']['simulated'], 1)
         self.assertTrue(all(race_id not in str(fit) for race_id in race_ids))
