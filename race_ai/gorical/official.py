@@ -82,13 +82,18 @@ def official_race(row, prediction_at, *, venues=None):
     return race
 
 
-def official_history_record(row, prediction_at):
-    """Admit strict finishes available to the reader before the input clock."""
+def _admitted_result_at(row, prediction_at):
     if (row.get('source_admission_status') != 'ADMITTED' or
             row.get('result_admission_status') != 'ADMITTED' or row.get('official_result_authenticated') is not True):
         return None
     available = clock(row['result_at'])
-    if not clock(row['cutoff_at']) < available < clock(prediction_at):
+    return available if clock(row['cutoff_at']) < available < clock(prediction_at) else None
+
+
+def official_history_record(row, prediction_at):
+    """Admit strict finishes available to the reader before the input clock."""
+    available = _admitted_result_at(row, prediction_at)
+    if available is None:
         return None
     entrants = _entrants(row)
     results = row['result_rows']

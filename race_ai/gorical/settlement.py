@@ -8,6 +8,7 @@ import re
 
 from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.keirin_form_fall_blind_pdca import _tickets
+from race_ai.keirin_official_public_source import _winning_orders
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .error_hypotheses import forecast_groups, summarize_error_hypotheses
@@ -15,7 +16,7 @@ from .freeze import (
     _git_pin, _utc, checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
     checked_baseline_half_lap_times, codec, validate_shadow_cipher,
 )
-from .official import T15, _half_lap_report, _match_half_lap_times, official_history_record
+from .official import T15, _admitted_result_at, _half_lap_report, _match_half_lap_times, official_history_record
 from .origin import checked_row
 from .pace_archive import read_compatible_future_registration
 from .pace_trial import checked_pace_trial
@@ -153,7 +154,7 @@ def _matched_summary(paired):
     return groups
 
 
-def _official_finish(payload, lookup, at):
+def _official_finish(payload, lookup, at, *, keep_nonnormal=False):
     race_id = payload['race_id']
     try:
         original, result, revisions = lookup(race_id)
@@ -183,8 +184,43 @@ def _official_finish(payload, lookup, at):
     except (KeyError, TypeError, ValueError):
         return 'official_result_archive_or_admission_held', indexed, None, None
     if truth is None:
-        return 'normal_official_result_unavailable', indexed, revision, None
+        return 'normal_official_result_unavailable', indexed, revision, (
+            (None, result, original) if keep_nonnormal else None)
     return 'scored', indexed, revision, (truth, result, original)
+
+
+def _exceptional_podium_score(forecast, result, at):
+    """Use a unique top three from the verified FINAL_NORMAL/NONE SP projection."""
+    try:
+        if _admitted_result_at(result, at.isoformat()) is None:
+            return None
+        cars = {rider['car'] for rider in result['riders']}
+        rows = result['result_rows']
+        marginals = forecast['marginals']
+        if (len(cars) != len(result['riders']) or len(rows) != len(cars)
+                or {row['car'] for row in rows} != cars or type(marginals) is not dict
+                or set(marginals) != set(map(str, cars))):
+            return None
+        groups = defaultdict(list)
+        for row in rows:
+            status, rank = row['status'], row['rank']
+            if status == 'DISQUALIFIED' and rank is None:
+                continue
+            if status != 'FINISHED' or type(rank) is not int or not 1 <= rank <= len(cars):
+                return None
+            groups[rank].append(row['car'])
+        # The official SP parser has already checked these same rank groups
+        # against the source's winning combinations.
+        winners = _winning_orders(groups)
+        if winners is None or len(winners) != 1:
+            return None
+        trifecta = forecast['trifecta']
+        if (type(trifecta) is not dict
+                or set(trifecta) != {'-'.join(order) for order in permutations(map(str, cars), 3)}):
+            return None
+        return race_metrics(trifecta, next(iter(winners)))
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return None
 
 
 def _bound_timing_result(payload, result, truth, at, timing_lookup):
@@ -278,10 +314,10 @@ def _ordered_trial_score(payload, trial, truth, baseline_scores):
         return None
 
 
-def _official_score(payload, lookup, at, baseline_lookup, independent_trial_sha, pace_registration_lookup,
+def _official_score(payload, finish, at, baseline_lookup, independent_trial_sha, pace_registration_lookup,
                     timing_lookup, baseline_times, ordered_trial, *, ordered_mc_only=False):
-    reason, indexed, revision, admitted = _official_finish(payload, lookup, at)
-    if admitted is None:
+    reason, indexed, revision, admitted = finish
+    if reason != 'scored':
         return reason, indexed, revision, None
     truth, result, original = admitted
     try:
@@ -309,7 +345,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                    matched_days=None, common_matched_days=None, pace_registration_lookup=None,
                    official_timing_lookup=None, official_paired_lookup=None, pace_only=False, ordered_mc_only=False,
                    error_hypotheses=None, preservation_evidence=None, publication_binding=None,
-                   trajectory_coverage=None):
+                   trajectory_coverage=None, exceptional_pending=()):
     """Return reproducible aggregate evidence, never private rows or predictions.
 
     The iterator must come from the durable archive's platform-origin verifier.
@@ -319,7 +355,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     and skip result lookups for originals without a paired forecast.
     The optional common_matched_days sink keeps only races with all comparator arms.
     An optional daily error_hypotheses output binds separate diagnostics to
-    the score digest without changing the archived score.
+    the normal score digest. Exceptional podium diagnostics withhold cases
+    whose pinned official index already contains a revision at or after at.
     The daily trajectory output counts pre-cutoff clock readbacks and scored
     official timing observations using the same admitted slots.
     """
@@ -356,6 +393,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if trajectory_coverage is not None:
             raise ValueError('GORICAL_TRAJECTORY_COVERAGE_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
+    exceptional_scores = {}
     lap_readbacks = {} if trajectory_coverage is not None else None
     for item in verified_records:
         counts['records_read'] += 1
@@ -411,8 +449,16 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if ordered_mc_only and ordered_hold:
             reason, revisions, selected, metrics = ordered_hold, [], None, None
         else:
+            finish = _official_finish(payload, primary_lookup, at, keep_nonnormal=(
+                diagnostic_groups is not None and payload['race_id'] not in exceptional_pending))
+            outcome, _, _, admitted = finish
+            if outcome == 'normal_official_result_unavailable' and admitted is not None:
+                _, result, _ = admitted
+                exceptional = _exceptional_podium_score(payload['forecast'], result, at)
+                if exceptional is not None:
+                    exceptional_scores[slot] = exceptional
             reason, revisions, selected, metrics = _official_score(
-                payload, primary_lookup, at, official_baseline_lookup, trial_sha,
+                payload, finish, at, official_baseline_lookup, trial_sha,
                 pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial,
                 ordered_mc_only=ordered_mc_only)
         baseline_starts = len(baseline_times) if baseline_times is not None else 0
@@ -422,6 +468,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             diagnostic_groups[slot] = forecast_groups(payload['forecast'])
     for slot in conflicts:
         decisions.pop(slot, None)
+        exceptional_scores.pop(slot, None)
         if preservation_evidence is not None:
             preservation_evidence[slot] = None
     if conflicts:
@@ -602,7 +649,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     evidence_sha = digest(dict(report=report, verified_record_bindings=fingerprint))
     if error_hypotheses is not None:
         error_hypotheses.update(summarize_error_hypotheses(
-            day, evidence_sha, counts, coverage, diagnostic_rows, timing_coverage=timing_coverage))
+            day, evidence_sha, counts, coverage, diagnostic_rows, timing_coverage=timing_coverage,
+            exceptional_podium=_summarize([exceptional_scores[slot] for slot in sorted(exceptional_scores)])
+            if exceptional_scores else None))
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
@@ -675,6 +724,10 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     pace = dict(pace_registration_lookup=registration_lookup, official_timing_lookup=timing_lookup,
                 official_paired_lookup=paired_lookup)
     preservation_evidence = {} if preservation_coverage is not None else None
+    exceptional_pending = set()
+    if error_hypotheses is not None:
+        exceptional_pending = {race_id for race_id, versions in store.index['results'].items()
+                               if any(clock(item['observed_at']) >= at for item in versions)}
     report = score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
                           official_baseline_lookup=(baseline_lookup
                               if matched_days is None and not (pace_only or ordered_mc_only) else None),
@@ -682,6 +735,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                           pace_only=pace_only, ordered_mc_only=ordered_mc_only,
                           error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
                           publication_binding=publication_binding, trajectory_coverage=trajectory_coverage,
+                          exceptional_pending=exceptional_pending,
                           **(pace if matched_days is None and not ordered_mc_only else {}))
     if preservation_coverage is not None:
         from .preservation import summarize_preservation

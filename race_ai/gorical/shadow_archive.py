@@ -361,6 +361,11 @@ def public_score_report(day, report, publication_binding):
                   input_binding_sha256=checked_sha(publication_binding['input_binding_sha256']),
                   counts=_public_amounts(report['counts'], _PUBLIC_SCORE_COUNTS),
                   coverage=_public_amounts(report.get('coverage', {}), _PUBLIC_SCORE_HOLDS), comparison=projected)
+    if 'exceptional_podium_races' in report:
+        races = report['exceptional_podium_races']
+        archive.need(type(races) is int and 0 < races <= public['coverage'].get('normal_official_result_unavailable', 0),
+                     'GORICAL_SCORE_PUBLIC_EXCEPTIONAL_PODIUM_COUNT')
+        public['exceptional_podium_races'] = races
     return dict(public, evaluation_sha256=digest(public))
 
 

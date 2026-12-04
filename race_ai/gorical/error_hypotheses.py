@@ -96,7 +96,8 @@ def _counts(values, keys):
     return {key: value for key in keys if type(value := values.get(key)) is int and value >= 0}
 
 
-def summarize_error_hypotheses(day, evaluation_sha256, counts, coverage, rows, *, timing_coverage=None):
+def summarize_error_hypotheses(day, evaluation_sha256, counts, coverage, rows, *, timing_coverage=None,
+                               exceptional_podium=None):
     """Build diagnostic associations with fixed strata and no private observations."""
     day, evaluation_sha256 = checked_day(day).isoformat(), checked_sha(evaluation_sha256)
     history, activity = _strata(_SUPPORT), _strata(_SUPPORT)
@@ -139,4 +140,7 @@ def summarize_error_hypotheses(day, evaluation_sha256, counts, coverage, rows, *
                                    held_half_lap_scored_races=physics['held']['races'],
                                    missing_official_rider_times=missing.get('missing_official_rider_times'))),
     ))
+    if exceptional_podium:
+        report['exceptional_podium'] = dict(scope='UNIQUE_OFFICIAL_TOP_THREE_DIAGNOSTIC',
+                                            trifecta=exceptional_podium)
     return dict(report, evidence_sha256=digest(report))

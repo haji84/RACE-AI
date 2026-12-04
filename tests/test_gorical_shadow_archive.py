@@ -208,8 +208,9 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         day = '2026-12-02'
         code = 'b' * 40
         pin = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
-        internal = dict(counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1),
-                        coverage={}, comparison=dict(eligible_matches=1, status='MATCHED_PROSPECTIVE_MODELS_SCORED',
+        internal = dict(counts=dict(scored=1, verified_originals=2, result_revisions_in_index=2),
+                        coverage={'normal_official_result_unavailable': 1},
+                        comparison=dict(eligible_matches=1, status='MATCHED_PROSPECTIVE_MODELS_SCORED',
                                                      model_comparisons=[{'log_loss': .987123}]),
                         scores={'winner': {'log_loss': .123456}}, evaluation_sha256='c' * 64)
         projected = shadow_archive.public_score_report(day, internal, {'input_binding_sha256': 'd' * 64})
@@ -242,6 +243,25 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         self.assertEqual(archive.read_blob_bytes(self.reader, saved['revision'], cipher_path), first)
         self.assertEqual(shadow_archive.score_preview_source(
             self.reader, saved['revision'], day, revision, code_commit=code, run_id='12345')['scored'], 1)
+
+        with_diagnostic = dict(internal, exceptional_podium_races=1)
+        public = shadow_archive.public_score_report(day, with_diagnostic, {'input_binding_sha256': 'd' * 64})
+        self.assertEqual(public['exceptional_podium_races'], 1)
+        self.assertNotEqual(public['evaluation_sha256'], revision)
+        diagnostic_metrics = dict(internal, exceptional_podium=dict(trifecta=dict(races=1, log_loss=2.0532)))
+        sealed = seal_score_metrics(self.writer, day, **dict(
+            kwargs, report_ref=public['evaluation_sha256'], metrics=diagnostic_metrics))
+        retained = append_score_revision(self.writer, day, public, encrypted_metrics=sealed, **args)
+        self.assertTrue(retained['written'])
+        self.assertEqual(shadow_archive.score_preview_source(
+            self.reader, retained['revision'], day, public['evaluation_sha256'],
+            code_commit=code, run_id='12345')['scored'], 1)
+        for invalid in (True, 0, 2):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                ValueError, 'GORICAL_SCORE_PUBLIC_EXCEPTIONAL_PODIUM_COUNT',
+            ):
+                shadow_archive.public_score_report(day, dict(internal, exceptional_podium_races=invalid),
+                                                   {'input_binding_sha256': 'd' * 64})
 
     def test_plaintext_v1_is_not_accepted_for_new_writes(self):
         report = dict(day_jst='2026-12-02', schema='GORICAL_OFFICIAL_SHADOW_SCORE_V1', evaluation_sha256='f' * 64,

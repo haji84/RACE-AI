@@ -64,7 +64,7 @@ class GoricalSettlementTests(unittest.TestCase):
         }
 
     def score(self, records=None, result=None, revisions=None, original=None, baseline_lookup=None,
-              error_hypotheses=None, preservation_evidence=None, publication_binding=None):
+              error_hypotheses=None, preservation_evidence=None, publication_binding=None, **options):
         if records is None:
             records = [(self.row, self.raw, self.proof)]
         if result is None:
@@ -77,7 +77,7 @@ class GoricalSettlementTests(unittest.TestCase):
                                          private_pem=self.private, at=fixture.CUTOFF + timedelta(minutes=10),
                                          official_baseline_lookup=baseline_lookup,
                                          error_hypotheses=error_hypotheses, preservation_evidence=preservation_evidence,
-                                         publication_binding=publication_binding)
+                                         publication_binding=publication_binding, **options)
 
     def matching_baseline(self):
         captured = (fixture.START - timedelta(minutes=2)).isoformat()
@@ -165,6 +165,79 @@ class GoricalSettlementTests(unittest.TestCase):
         held, missing = {}, dict(result, result_admission_status='HELD')
         self.assertEqual(self.score(result=missing, error_hypotheses=held), self.score(result=missing))
         self.assertEqual(held['scored_trifectas'], 0)
+
+    def test_exceptional_podium_reuses_verified_original_for_one_private_diagnostic(self):
+        result = deepcopy(self.result)
+        result['result_rows'][-1].update(status='DISQUALIFIED', rank=None)
+        record = (self.row, self.raw, self.proof)
+        diagnostics = {}
+        scored = self.score(records=[record, record], result=result, error_hypotheses=diagnostics)
+        self.assertEqual(scored, self.score(records=[record, record], result=result))
+        self.assertEqual(scored['counts']['scored'], 0)
+        self.assertEqual(scored['coverage']['normal_official_result_unavailable'], 1)
+        self.assertEqual(scored['comparison']['eligible_matches'], 0)
+        self.assertEqual(diagnostics['scored_trifectas'], 0)
+        podium = diagnostics['exceptional_podium']
+        self.assertEqual(podium['trifecta']['races'], 1)
+        self.assertIn('log_loss', podium['trifecta'])
+        self.assertEqual(digest({key: value for key, value in diagnostics.items() if key != 'evidence_sha256'}),
+                         diagnostics['evidence_sha256'])
+        self.assertNotIn(fixture.RACE, str(podium))
+
+        lower_tie = deepcopy(self.result)
+        lower_tie['result_rows'][-1]['rank'] = 6
+        diagnostics = {}
+        self.score(result=lower_tie, error_hypotheses=diagnostics)
+        self.assertEqual(podium, diagnostics['exceptional_podium'])
+
+        diagnostics = {}
+        conflict = deepcopy(self.proof)
+        conflict['run_id'] = '12346'
+        conflict['evidence_sha256'] = digest({key: value for key, value in conflict.items()
+                                              if key != 'evidence_sha256'})
+        conflicting = self.score(records=[record, (self.row, self.raw, conflict)], result=result,
+                                 error_hypotheses=diagnostics)
+        self.assertEqual(conflicting['coverage']['conflicting_verified_slot'], 1)
+        self.assertNotIn('exceptional_podium', diagnostics)
+
+    def test_exceptional_podium_holds_disputed_incomplete_and_unavailable_results(self):
+        disqualification = deepcopy(self.result)
+        disqualification['result_rows'][-1].update(status='DISQUALIFIED', rank=None)
+        for name, change in {
+            'third place tie': {'result_rows': [
+                dict(row, rank=3) if row['car'] == 4 else row for row in disqualification['result_rows']]},
+            'ranked disqualification': {'result_rows': [
+                dict(row, rank=7) if row['car'] == 7 else row for row in disqualification['result_rows']]},
+            'changed result roster': {'result_rows': disqualification['result_rows'][:-1]},
+            'unverified result': {'official_result_authenticated': False},
+            'wrong original': {'source_original_evidence_sha256': '8' * 64},
+            'late result': {'result_at': (fixture.CUTOFF + timedelta(minutes=10)).isoformat()},
+        }.items():
+            with self.subTest(name=name):
+                diagnostics = {}
+                self.score(result=dict(disqualification, **change), error_hypotheses=diagnostics)
+                self.assertNotIn('exceptional_podium', diagnostics)
+        diagnostics = {}
+        self.score(result=disqualification, error_hypotheses=diagnostics, exceptional_pending={fixture.RACE})
+        self.assertNotIn('exceptional_podium', diagnostics)
+
+    def test_malformed_exceptional_forecast_cannot_abort_daily_score(self):
+        result = deepcopy(self.result)
+        result['result_rows'][-1].update(status='DISQUALIFIED', rank=None)
+        record = (self.row, self.raw, self.proof)
+        row, payload = settlement._verified_payload(*record, fixture.DAY, self.private)
+        trifecta = payload['forecast']['trifecta']
+        oversized = dict(trifecta)
+        oversized[next(iter(oversized))] = 10 ** 1000
+        expected = self.score(result=result)
+        for malformed in (list(trifecta), oversized):
+            forecast = dict(payload['forecast'], trifecta=malformed)
+            diagnostics = {}
+            with self.subTest(type=type(malformed)), patch.object(
+                settlement, '_verified_payload', return_value=(row, dict(payload, forecast=forecast)),
+            ):
+                self.assertEqual(self.score(result=result, error_hypotheses=diagnostics), expected)
+                self.assertNotIn('exceptional_podium', diagnostics)
 
     def test_preservation_uses_verified_p1_without_requiring_result_and_excludes_conflicts(self):
         record = (self.row, self.raw, self.proof)
