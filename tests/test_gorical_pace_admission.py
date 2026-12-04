@@ -100,11 +100,12 @@ class PaceAdmissionTests(TestCase):
 
         self.env['GITHUB_RUN_ATTEMPT'] = '1'
         self.event_path.write_text(json.dumps(self.event))
-        for blocked in (AT.replace(hour=0, minute=18, second=59), AT.replace(hour=2, minute=0)):
+        for blocked in (AT.replace(hour=0, minute=18, second=59), AT.replace(hour=8, minute=0)):
             self.assertIsNone(nightly.admit_source(self.client, self.env, now=blocked))
         self.client.json.assert_not_called()
-        admitted, proof = nightly.admit_source(self.client, self.env, now=AT)
-        self.assertEqual((admitted, proof['run_id'], proof['readback_job_id']), (AT, 11, 13))
+        delayed = AT.replace(hour=2, minute=48, second=42)
+        admitted, proof = nightly.admit_source(self.client, self.env, now=delayed)
+        self.assertEqual((admitted, proof['run_id'], proof['readback_job_id']), (delayed, 11, 13))
         self.client.json.assert_any_call(SOURCE_JOBS)
         self.jobs[1]['conclusion'] = 'failure'
         with self.assertRaises(ValueError):

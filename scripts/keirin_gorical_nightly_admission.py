@@ -21,7 +21,7 @@ MAX_QUEUE_AGE = timedelta(hours=2)
 
 
 def in_recovery_window(at):
-    return time(0, 19) <= at.astimezone(RACE_TIMEZONE).time() < time(2)
+    return time(0, 19) <= at.astimezone(RACE_TIMEZONE).time() < time(8)
 
 
 def admit_source(client, env, *, now):
@@ -36,7 +36,7 @@ def has_admitted_source(env, *, now):
     if not (stamp := env.get(NIGHTLY_SOURCE)):
         return False
     admitted = clock(stamp)
-    # A job starting after 02:00 can use a fresh, in-window admission.
+    # A queued job can use a fresh admission after the window ends.
     if (env.get('GITHUB_EVENT_NAME') != 'repository_dispatch' or env.get('GITHUB_RUN_ATTEMPT') != '1'
             or not in_recovery_window(admitted) or not timedelta() <= now - admitted <= MAX_QUEUE_AGE):
         raise ValueError('GORICAL_NIGHTLY_SOURCE_UNTRUSTED_ADMISSION')
