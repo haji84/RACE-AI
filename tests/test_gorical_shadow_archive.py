@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from collections import Counter
+import os
 from unittest.mock import call, patch
 
 from cryptography.hazmat.primitives import serialization
@@ -392,6 +393,81 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         restored = read(self.reader, rolled['archive_commit'], study, new_scope, private_pem=self.private_pem)
         self.assertEqual(restored['report'], held)
         self.assertEqual(restored['research_decision']['prior_review_evidence_sha256'], saved['retained_evidence_sha256'])
+
+    def test_scheduled_ordered_mc_replay_uses_current_review_and_retains_private_scores_once(self):
+        from race_ai.gorical.evolution import ordered_mc_calibration_study
+        from race_ai.gorical.ordered_mc_prospective import combine_ordered_mc_period
+        from race_ai.gorical.score_privacy import ORDERED_REPLAY_SCOPE, open_score_metrics
+        from scripts import keirin_gorical_replay_ordered_mc as reconcile
+        from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+        from tests.test_gorical_ordered_mc_prospective import DAYS, report as daily_fixture
+
+        owner_path = self.writer / OWNER_PUBLIC_KEY
+        owner_path.parent.mkdir(parents=True)
+        owner_path.write_bytes(self.pem)
+        initial = official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
+        code = git(self.writer, 'rev-parse', 'HEAD')
+        study = ordered_mc_calibration_study()
+        scope = shadow_archive.ordered_mc_review_scope(self.writer, initial, study)
+        selection_for = shadow_archive.read_ordered_mc_research_selection
+        select_at = datetime(2026, 12, 10, 15, 19, tzinfo=timezone.utc)
+        self.assertIsNone(selection_for(self.writer, initial, code, at=select_at, private_pem=self.private_pem))
+        days = {day: daily_fixture(count=26) if i < 5 else None for i, day in enumerate(DAYS)}
+        result = combine_ordered_mc_period(days, observed_at='2026-12-10T00:02:00Z')
+        args = dict(private_pem=self.private_pem, synthetic_local=True)
+        with patch.dict(os.environ, {'GIT_COMMITTER_DATE': '2026-12-10T00:02:10Z'}):
+            review = shadow_archive.append_ordered_mc_review(self.writer, initial, code, study, scope, result, **args)
+        pin = review['archive_commit']
+        with self.assertRaisesRegex(ValueError, 'GORICAL_ORDERED_MC_SELECTION_LINEAGE_OR_CLOCK'):
+            selection_for(self.writer, pin, code, at=datetime(2026, 12, 10, tzinfo=timezone.utc), private_pem=self.private_pem)
+        selection = selection_for(self.writer, pin, code, at=select_at, private_pem=self.private_pem)
+        self.assertEqual(selection['review_archive_commit'], pin)
+        self.assertEqual(selection['review_evidence_sha256'], review['retained_evidence_sha256'])
+        self.assertEqual(selection['selected_law'], 'half_count')
+        self.assertEqual(selection['decision_at'], '2026-12-10T00:02:10+00:00')
+
+        replay = dict(eligible_originals=1, scored=1, holds={}, selected_scores={'trifecta': {'log_loss': 3.2}},
+                      current_scores={'trifecta': {'log_loss': 4.1}}, race_evidence=[{'fixture': 'sealed-only'}])
+        inputs = (self.writer, '2026-12-10', pin, code, self.private_pem, study, selection, select_at)
+        incomplete = dict(replay, eligible_originals=2, holds={'official_result_archive_or_admission_held': 1})
+        with patch.object(reconcile, 'run_retained_ordered_mc_replay', return_value=incomplete):
+            held = reconcile._replay_day(*inputs, synthetic_local=True)
+            self.assertEqual(held['state'], 'HELD_ORDERED_MC_REPLAY_INPUT_VERIFICATION')
+            self.assertEqual(official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True), pin)
+        with patch.object(reconcile, 'run_retained_ordered_mc_replay', return_value=replay) as score:
+            retained = reconcile._replay_day(*inputs, synthetic_local=True)
+            self.assertEqual(retained['state'], 'ORDERED_MC_REPLAY_RETAINED')
+            latest = retained['archive_commit']
+            repeated = reconcile._replay_day(*inputs[:2], latest, *inputs[3:], synthetic_local=True)
+            self.assertEqual(repeated['state'], 'ORDERED_MC_REPLAY_ALREADY_RETAINED')
+            self.assertEqual(repeated['evidence_sha256'], retained['evidence_sha256'])
+            score.assert_called_once()
+        _, changes = archive._cmd(self.writer, 'diff-tree', '--no-commit-id', '--name-only', '-r', latest)
+        paths = changes.splitlines()
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(all(path.startswith(reconcile.REPLAY_PREFIX + '/2026-12-10/') for path in paths))
+        public_path, cipher_path = paths
+        if public_path.endswith('.sealed.json'):
+            public_path, cipher_path = cipher_path, public_path
+        public = archive.read_blob_bytes(self.writer, latest, public_path)
+        self.assertNotIn(b'log_loss', public)
+        self.assertNotIn(b'sealed-only', public)
+        cipher = archive.read_blob_bytes(self.writer, latest, cipher_path)
+        private = open_score_metrics(cipher, self.private_pem, '2026-12-10',
+                                     report_ref=retained['evidence_sha256'], scope=ORDERED_REPLAY_SCOPE)
+        self.assertEqual(private['replay'], replay)
+
+        correction = f'{official.ROOT}/{study["first_day"]}/index.json'
+        status, corrected = archive._push_archive_files(self.writer, latest, {correction: b'correction'}, 'fixture correction')
+        self.assertEqual(status, 0)
+        official.fetch_partial_head(self.writer, synthetic_local=True, with_ancestry=True)
+        self.assertIsNone(selection_for(self.writer, corrected, code, at=select_at, private_pem=self.private_pem))
+        held = combine_ordered_mc_period(dict.fromkeys(DAYS), observed_at='2026-12-10T10:02:00Z')
+        new_scope = shadow_archive.ordered_mc_review_scope(self.writer, corrected, study)
+        with patch.dict(os.environ, {'GIT_COMMITTER_DATE': '2026-12-10T10:02:10Z'}):
+            rollback = shadow_archive.append_ordered_mc_review(self.writer, corrected, code, study, new_scope, held, **args)
+        rolled = selection_for(self.writer, rollback['archive_commit'], code, at=select_at, private_pem=self.private_pem)
+        self.assertEqual((rolled['state'], rolled['selected_law']), ('RESEARCH_ORDERED_MC_ROLLED_BACK', 'current'))
 
     def test_historical_v1_score_preview_provenance_can_still_be_read(self):
         day, code, revision = '2026-12-02', 'b' * 40, 'f' * 64

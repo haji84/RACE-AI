@@ -474,6 +474,16 @@ jobs:
           set -euo pipefail
           python -m scripts.keirin_gorical_retain_pace --repo "$GITHUB_WORKSPACE" \
             --reconcile-recent | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Replay the retained ordered Monte Carlo decision
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.score-runtime.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_replay_ordered_mc | tee -a "$GITHUB_STEP_SUMMARY"
 
   pages-refresh:
     needs: official-score

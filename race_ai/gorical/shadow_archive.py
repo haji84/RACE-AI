@@ -686,6 +686,82 @@ def _ordered_mc_research_decision(report, study, previous):
                 operational_model_changed=False)
 
 
+def _latest_ordered_mc_review_scope(repo, pin, study):
+    prefix = _ordered_mc_review_path(study, '0' * 64).rsplit('/', 1)[0]
+    _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                              '--diff-filter=A', '-1', '--format=', '--name-only', pin, '--', prefix)
+    if not listing:
+        return None
+    entries = listing.splitlines()
+    public = [path for path in entries if not path.endswith('.metrics.sealed.json')]
+    archive.need(len(public) == 1 and set(entries) <= {public[0], _metrics_path(public[0])},
+                 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+    name = re.fullmatch(re.escape(prefix) + r'/([a-f0-9]{64})\.json', public[0])
+    archive.need(name is not None, 'GORICAL_ORDERED_MC_PRIOR_REVIEW_PATH')
+    return name[1]
+
+
+def read_ordered_mc_research_selection(repo, pin, code, *, at, private_pem):
+    """Authenticate the current closed-study decision for later frozen forecasts."""
+    from .evolution import ordered_mc_calibration_study
+
+    study = ordered_mc_calibration_study()
+    as_of = clock(at.isoformat())
+    if as_of.astimezone(JST).date() <= checked_day(study['last_day']):
+        return None
+    official._check_archive_commit(repo, pin)
+    scope = ordered_mc_review_scope(repo, pin, study)
+    if _latest_ordered_mc_review_scope(repo, pin, study) != scope:
+        return None
+    retained = read_ordered_mc_review(repo, pin, study, scope, private_pem=private_pem)
+    archive.need(retained is not None and retained['schema'] == _ORDERED_MC_PRIVATE_REVIEW_SCHEMA,
+                 'GORICAL_ORDERED_MC_SELECTION_PRIVATE_REVIEW')
+
+    path = _ordered_mc_review_path(study, scope)
+    paths = {path: _ORDERED_MC_REVIEW_BYTES, _metrics_path(path): MAX_CIPHER_BYTES}
+    _, entry = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
+                            '--diff-filter=A', '-1', '--format=%H%n%P%n%cI', pin, '--', path)
+    introduced, parent, committed = entry.splitlines()
+    archive.need(all(archive.COMMIT.fullmatch(value) for value in (introduced, parent)),
+                 'GORICAL_ORDERED_MC_SELECTION_INTRODUCTION')
+    _, changes = archive._cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--no-renames',
+                              '--name-status', '-r', introduced)
+    archive.need(set(changes.splitlines()) == {f'A\t{item}' for item in paths}
+                 and all(archive.read_blob_bytes(repo, introduced, item, max_bytes=limit) ==
+                         archive.read_blob_bytes(repo, pin, item, max_bytes=limit) for item, limit in paths.items()),
+                 'GORICAL_ORDERED_MC_SELECTION_IMMUTABILITY')
+    committed = clock(committed)
+    source_pin = retained['official_index_commit']
+    observed = clock(retained['report']['observed_at'])
+    lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', source_pin, parent, okay=True)
+    archive.need(lineage == 0 and observed.replace(microsecond=0) <= committed < as_of
+                 and ordered_mc_review_scope(repo, parent, study) == scope,
+                 'GORICAL_ORDERED_MC_SELECTION_LINEAGE_OR_CLOCK')
+
+    prior_scope = _latest_ordered_mc_review_scope(repo, parent, study)
+    prior = read_ordered_mc_review(repo, parent, study, prior_scope, private_pem=private_pem) if prior_scope else None
+    archive.need(prior_scope is None or prior is not None, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+    decision = _ordered_mc_research_decision(retained['report'], study, prior)
+    archive.need(decision == retained['research_decision'], 'GORICAL_ORDERED_MC_SELECTION_DECISION')
+    if decision['state'] in ('RESEARCH_ORDERED_MC_REJECTED', 'RESEARCH_ORDERED_MC_HELD'):
+        return None
+    review_code = retained['scoring_code_commit']
+    archive.need(type(code) is str and archive.COMMIT.fullmatch(code), 'GORICAL_ORDERED_MC_SELECTION_CODE_PIN')
+    lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', review_code, code, okay=True)
+    if lineage != 0 and review_code != code:
+        # The protected scheduled checkout can be shallow on its code branch.
+        shallow = archive._cmd(repo, 'rev-parse', '--is-shallow-repository')[1] == 'true'
+        depth = ['--unshallow'] if shallow else []
+        archive._cmd(repo, 'fetch', *depth, '--no-tags', '--no-recurse-submodules', '--filter=blob:none',
+                     'origin', 'refs/heads/main')
+        lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', review_code, code, okay=True)
+    archive.need(lineage == 0, 'GORICAL_ORDERED_MC_SELECTION_CODE_LINEAGE')
+    law = 'half_count' if decision['selected_candidate_parameter_sha256'] else 'current'
+    return dict(state=decision['state'], decision_at=max(observed, committed).isoformat(), review_archive_commit=introduced,
+                review_evidence_sha256=public_ordered_review_evidence(retained), study_sha256=study['study_sha256'],
+                study_last_day=study['last_day'], input_tree_sha256=scope, selected_law=law, operational_model_changed=False)
+
+
 def append_ordered_mc_review(repo, pin, code, study, scope, report, *, private_pem=None, synthetic_local=False):
     """Retain the closed evaluation and recompute the research decision on corrections."""
     from .score_privacy import ORDERED_REVIEW_SCOPE, open_score_metrics, seal_score_metrics
@@ -715,16 +791,9 @@ def append_ordered_mc_review(repo, pin, code, study, scope, report, *, private_p
         existing = read_ordered_mc_review(repo, head, study, scope, private_pem=private_pem)
         if existing is not None:
             return result(False, head, existing)
-        _, listing = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
-                                  '--diff-filter=A', '-1', '--format=', '--name-only', head, '--', path.rsplit('/', 1)[0])
-        entries = listing.splitlines()
-        previous_paths = [entry for entry in entries if not entry.endswith('.metrics.sealed.json')]
-        archive.need(len(previous_paths) <= 1 and (not entries or len(previous_paths) == 1)
-                     and (not entries or set(entries) <= {previous_paths[0], _metrics_path(previous_paths[0])}),
-                     'GORICAL_ORDERED_MC_PRIOR_REVIEW')
+        prior_scope = _latest_ordered_mc_review_scope(repo, head, study)
         previous = None
-        if previous_paths:
-            prior_scope = previous_paths[0].rsplit('/', 1)[-1].removesuffix('.json')
+        if prior_scope:
             previous = read_ordered_mc_review(repo, head, study, prior_scope, private_pem=private_pem)
             archive.need(previous is not None, 'GORICAL_ORDERED_MC_PRIOR_REVIEW')
             lineage, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
