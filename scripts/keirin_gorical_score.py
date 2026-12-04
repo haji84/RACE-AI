@@ -29,6 +29,7 @@ from race_ai.gorical.shadow_archive import (
     append_score_revision,
     ordered_mc_review_scope,
     period_review_scope,
+    prefetch_day_record_blobs,
     public_ordered_review_evidence,
     public_ordered_review_report,
     read_matched_period_review,
@@ -638,6 +639,7 @@ def main():
 
         previews = []
         for day in days:
+            prefetch_day_record_blobs(repo, index, day)
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)

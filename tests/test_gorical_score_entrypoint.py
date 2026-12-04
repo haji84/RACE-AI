@@ -379,13 +379,16 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 return dict(counts=counts, comparison=comparison, coverage=score_coverage or {},
                             evaluation_sha256='c' * 64, scores={'winner': {'log_loss': 0.7654321}})
 
+            archive_reads = Mock()
+            archive_reads.verify.return_value = iter(())
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(score, 'datetime', SimpleNamespace(now=lambda _: at)),
                 patch.object(score, '_cmd', side_effect=git) as checkout,
                 patch.object(score.official, 'fetch_partial_head', return_value='a' * 40) as fetch,
                 patch.object(score.official, 'RecordStore', return_value=store, side_effect=archive_error) as archive,
-                patch.object(score, 'verify_day_records', return_value=iter(())),
+                patch.object(score, 'prefetch_day_record_blobs', archive_reads.prefetch, create=True),
+                patch.object(score, 'verify_day_records', archive_reads.verify),
                 patch.object(score, 'run_settlement', side_effect=score_day) as settle,
                 patch.object(score, 'append_score_revision', side_effect=lambda *a, **k: dict(saved or {})) as append,
                 patch('race_ai.gorical.score_privacy.seal_score_metrics', return_value=b'fixture') as seal,
@@ -396,6 +399,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 intact = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM') == 'fixture-private'
             return SimpleNamespace(result=result, checkout=checkout, fetch=fetch, settle=settle, intact=intact,
                                    append=append, seal=seal, archive=archive, read_cipher=store.read_cipher,
+                                   archive_reads=archive_reads,
                                    output=out.getvalue(), error=err.getvalue(),
                                    outputs=job_output.read_text() if job_output.exists() else '')
 
@@ -432,6 +436,15 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         upstream = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
         self.assertEqual(upstream.result, 0)
         self.assertEqual(upstream.settle.call_count, 2)
+
+    def test_completion_prefetches_each_day_at_the_same_pin_as_origin_verification(self):
+        run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_run')
+        self.assertEqual(run.result, 0, run.error)
+        steps = run.archive_reads.mock_calls
+        self.assertEqual([entry[0] for entry in steps], ['prefetch', 'verify'] * 2)
+        for prefetched, verified in zip(steps[::2], steps[1::2]):
+            self.assertEqual(prefetched.args, verified.args)
+            self.assertEqual(prefetched.args[1], 'a' * 40)
 
     def test_full_daily_metrics_and_error_hypotheses_are_only_given_to_owner_seal(self):
         diagnostics = dict(schema='GORICAL_OFFICIAL_ERROR_HYPOTHESES_V1', scoring_evaluation_sha256='c' * 64)
