@@ -647,7 +647,10 @@ def main():
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
                                     publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
-            public_report = public_score_report(day, report, publication_binding)
+            projection = dict(report)
+            if podium := error_hypotheses.get('exceptional_podium'):
+                projection['exceptional_podium_races'] = podium['trifecta']['races']
+            public_report = public_score_report(day, projection, publication_binding)
             revision = public_report['evaluation_sha256']
             refresh = ({'refresh': dict(run_id=os.environ['GITHUB_RUN_ID'], observed_at=scored_at.isoformat())}
                        if day in preview_days and os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch'

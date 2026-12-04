@@ -465,6 +465,26 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(sealed['metrics']['error_hypotheses'], diagnostics)
         self.assertEqual(sealed['metrics']['report']['scores']['winner']['log_loss'], 0.7654321)
 
+    def test_exceptional_podium_persists_new_owner_metrics_and_only_public_coverage(self):
+        diagnostics = dict(exceptional_podium=dict(trifecta=dict(races=1, log_loss=1.23456, hit1=1)))
+        inputs = dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                      score_counts=dict(verified_originals=1, scored=0, result_revisions_in_index=1),
+                      score_coverage={'normal_official_result_unavailable': 1})
+        run = self.run_entrypoint({}, score_diagnostics=diagnostics, **inputs)
+        legacy = self.run_entrypoint({}, **inputs)
+        self.assertEqual(run.result, 0, run.error)
+        self.assertEqual(legacy.result, 0, legacy.error)
+        evidence, previous = json.loads(run.output)['report'], json.loads(legacy.output)['report']
+        self.assertEqual(evidence['counts'], previous['counts'])
+        self.assertEqual(evidence['comparison'], previous['comparison'])
+        self.assertEqual(evidence['input_binding_sha256'], previous['input_binding_sha256'])
+        self.assertEqual(evidence['exceptional_podium_races'], 1)
+        self.assertNotEqual(evidence['evaluation_sha256'], previous['evaluation_sha256'])
+        self.assertNotIn('1.23456', run.output)
+        self.assertNotIn('hit1', run.output)
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['error_hypotheses'], diagnostics)
+        self.assertEqual(run.append.call_args.args[2], evidence)
+
     def test_daily_trajectory_log_binds_public_revision_and_never_enters_score_archive(self):
         counts = dict(verified_originals=4, late_half_lap_forecast_races=3, independent_final_lap_forecast_races=2,
                       independent_early_half_lap_forecast_races=1, official_late_half_lap_scored_races=2,
