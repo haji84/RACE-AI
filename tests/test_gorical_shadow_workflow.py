@@ -233,8 +233,14 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual(out.splitlines()[0], 'ready=true')
         self.assertEqual(json.loads(out.splitlines()[1].split('=', 1)[1]), payload)
         self.assertEqual(calls, [])
+        protected_batch = dict(payload, batch=3)
+        completed, out, calls = self.receiver(notice=event(action=SUPPLEMENT, client_payload=protected_batch))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(out.splitlines()[1].split('=', 1)[1]), protected_batch)
+        self.assertEqual(calls, [])
         for changed in (dict(payload, day='2026-12-01'), dict(payload, parent_run=RUN),
-                        dict(payload, archive_commit='wrong'), dict(payload, slots=[])):
+                        dict(payload, archive_commit='wrong'), dict(payload, slots=[]),
+                        dict(payload, batch=0), dict(payload, batch=4), dict(payload, batch='1')):
             with self.subTest(changed=changed):
                 completed, out, calls = self.receiver(notice=event(action=SUPPLEMENT, client_payload=changed))
                 self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -251,6 +257,16 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(dict(payload, parent_run='2')))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertFalse(calls)
+        batches = [dict(payload, batch=ordinal) for ordinal in (1, 2, 3)]
+        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(batches))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual([call[1]['client_payload'] for call in calls], batches)
+        for changed in ([batches[0], batches[0]], [batches[0], batches[2]], batches + [batches[0]],
+                        [batches[0], dict(batches[1], archive_commit='c' * 40)]):
+            with self.subTest(changed=changed):
+                completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(changed))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(calls)
 
     def test_wrong_repository_head_attempt_or_readback_is_held(self):
         for meta in (attempt(path='.github/workflows/other.yml'), attempt(run_attempt=1),

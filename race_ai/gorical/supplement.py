@@ -1,4 +1,4 @@
-"""Bound a second P1 batch to an independently attested first batch."""
+"""Bind bounded P1 supplement batches to an independently attested parent."""
 
 from datetime import timedelta
 import json
@@ -17,6 +17,9 @@ from .shadow_archive import PREFIX, frozen_slots, verify_day_records
 NOTICE = 'keirin-gorical-p1-supplement-ready'
 READBACK_RESERVE = timedelta(minutes=6)
 _SCHEMA = 'GORICAL_P1_SUPPLEMENT_V1'
+_BATCH_SCHEMA = 'GORICAL_P1_SUPPLEMENT_V2'
+_BATCH_SIZE = 2
+_MAX_BATCHES = 3
 _SLOTS = re.compile(r'[a-f0-9]{64}')
 
 
@@ -31,19 +34,30 @@ def origin_packet_path(run_id):
 
 
 def _checked_slots(slots):
-    return (type(slots) is list and 1 <= len(slots) <= 2
+    return (type(slots) is list and 1 <= len(slots) <= _BATCH_SIZE
             and all(type(slot) is str and _SLOTS.fullmatch(slot) for slot in slots)
             and sorted(set(slots)) == slots)
 
 
 def checked_plan(value):
+    keys = {'schema', 'parent_run', 'parent_code', 'parent_slots', 'source'}
     archive.need(type(value) is dict
-                 and value.keys() == {'schema', 'parent_run', 'parent_code', 'parent_slots', 'source', 'slots'}
-                 and value['schema'] == _SCHEMA
+                 and ((value.get('schema') == _SCHEMA and value.keys() == keys | {'slots'})
+                      or (value.get('schema') == _BATCH_SCHEMA and value.keys() == keys | {'batches'}))
                  and type(value['parent_run']) is str and archive.RUN.fullmatch(value['parent_run'])
                  and type(value['parent_code']) is str and archive.COMMIT.fullmatch(value['parent_code'])
-                 and _checked_slots(value['parent_slots']) and _checked_slots(value['slots'])
-                 and not set(value['parent_slots']).intersection(value['slots']), 'GORICAL_SUPPLEMENT_PLAN')
+                 and _checked_slots(value['parent_slots']), 'GORICAL_SUPPLEMENT_PLAN')
+    if value['schema'] == _BATCH_SCHEMA:
+        batches = value['batches']
+        archive.need(type(batches) is list and 2 <= len(batches) <= _MAX_BATCHES
+                     and all(_checked_slots(batch) for batch in batches)
+                     and all(len(batch) == _BATCH_SIZE for batch in batches[:-1]), 'GORICAL_SUPPLEMENT_BATCHES')
+    else:
+        archive.need(_checked_slots(value['slots']), 'GORICAL_SUPPLEMENT_PLAN')
+        batches = [value['slots']]
+    slots = [slot for batch in batches for slot in batch]
+    archive.need(len(set(slots)) == len(slots) and not set(value['parent_slots']).intersection(slots),
+                 'GORICAL_SUPPLEMENT_OVERLAPPING_SLOTS')
     source = value['source']
     archive.need(type(source) is dict and source.keys() == {'day', 'run_id', 'run_attempt', 'head_sha'}
                  and type(source['day']) is str and checked_day(source['day']).isoformat() == source['day']
@@ -55,11 +69,15 @@ def checked_plan(value):
 
 
 def checked_notice(value):
-    archive.need(type(value) is dict and value.keys() == {'day', 'parent_run', 'archive_commit'}
+    keys = {'day', 'parent_run', 'archive_commit'}
+    archive.need(type(value) is dict and value.keys() in (keys, keys | {'batch'})
                  and type(value['day']) is str and checked_day(value['day']).isoformat() == value['day']
                  and type(value['parent_run']) is str and archive.RUN.fullmatch(value['parent_run'])
                  and type(value['archive_commit']) is str and archive.COMMIT.fullmatch(value['archive_commit']),
                  'GORICAL_SUPPLEMENT_NOTICE')
+    if 'batch' in value:
+        archive.need(type(value['batch']) is int and 1 <= value['batch'] <= _MAX_BATCHES,
+                     'GORICAL_SUPPLEMENT_NOTICE_BATCH')
     return value
 
 
@@ -79,13 +97,16 @@ def plan(repo, pin, source, proofs, *, at):
         if slot in present:
             continue
         slots.append(slot)
-        if len(slots) == 2:
+        if len(slots) == _MAX_BATCHES * _BATCH_SIZE:
             break
     if not slots:
         return None
-    return checked_plan(dict(schema=_SCHEMA, parent_run=proofs[0]['run_id'], parent_code=proofs[0]['code_sha'],
-                             parent_slots=sorted(row['slot_sha256'] for row in proofs), source=source,
-                             slots=sorted(slots)))
+    parent = dict(parent_run=proofs[0]['run_id'], parent_code=proofs[0]['code_sha'],
+                  parent_slots=sorted(row['slot_sha256'] for row in proofs), source=source)
+    if len(slots) <= _BATCH_SIZE:
+        return checked_plan(dict(parent, schema=_SCHEMA, slots=sorted(slots)))
+    batches = [sorted(slots[start:start + _BATCH_SIZE]) for start in range(0, len(slots), _BATCH_SIZE)]
+    return checked_plan(dict(parent, schema=_BATCH_SCHEMA, batches=batches))
 
 
 def authorized_slots(repo, index, *, day, notice):
@@ -104,8 +125,15 @@ def authorized_slots(repo, index, *, day, notice):
     request = checked_plan(json.loads(raw))
     archive.need(request['parent_run'] == parent and request['source']['day'] == day,
                  'GORICAL_SUPPLEMENT_MARKER_BINDING')
+    if request['schema'] == _BATCH_SCHEMA:
+        ordinal = notice.get('batch')
+        archive.need(ordinal is not None and ordinal <= len(request['batches']), 'GORICAL_SUPPLEMENT_MARKER_BATCH')
+        slots = request['batches'][ordinal - 1]
+    else:
+        archive.need('batch' not in notice, 'GORICAL_SUPPLEMENT_MARKER_BATCH')
+        slots = request['slots']
     proven = [proof for _, _, proof in verify_day_records(repo, pin, day, slots=tuple(request['parent_slots']))]
     archive.need({proof['slot_sha256'] for proof in proven} == set(request['parent_slots'])
                  and all(proof['run_id'] == parent and proof['code_sha'] == request['parent_code'] for proof in proven),
                  'GORICAL_SUPPLEMENT_PARENT_ORIGIN')
-    return tuple(request['slots'])
+    return tuple(slots)

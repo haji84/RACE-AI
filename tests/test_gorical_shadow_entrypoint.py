@@ -273,12 +273,21 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
             event.write_text(json.dumps(dict(action='completed', repository=identity, workflow_run=upstream)))
             env = dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT='1',
                        GORICAL_COMPLETED_SOURCE_SUPPLEMENT=json.dumps(binding))
-            for changes, eligible in (({}, True), ({'GITHUB_RUN_ATTEMPT': '2'}, False),
-                                      ({'GORICAL_COMPLETED_SOURCE_SUPPLEMENT': json.dumps(dict(binding, day='2026-12-02'))}, False)):
-                with self.subTest(changes=changes), patch.dict(os.environ, dict(env, **changes), clear=True):
+            for changes, eligible, multiple in (
+                    ({}, True, False), ({}, True, True), ({'GITHUB_RUN_ATTEMPT': '2'}, False, False),
+                    ({'GORICAL_COMPLETED_SOURCE_SUPPLEMENT': json.dumps(dict(binding, day='2026-12-02'))}, False, False)):
+                plan.return_value = {'source': binding}
+                if multiple:
+                    plan.return_value['batches'] = [['1' * 64, '2' * 64], ['3' * 64]]
+                with self.subTest(changes=changes, multiple=multiple), patch.dict(os.environ, dict(env, **changes), clear=True):
                     report = shadow._preserve_origins(repo, pin, run, code, bundle, prepare_supplement=True)
                 self.assertEqual(report['genuine_gorical_pre_cutoff_originals'], 1)
-                self.assertEqual('supplement_notice' in report, eligible)
+                self.assertEqual('supplement_notice' in report, eligible and not multiple)
+                self.assertEqual('supplement_notices' in report, eligible and multiple)
+                if multiple:
+                    base = dict(parent_run=run, day=day, archive_commit='e' * 40)
+                    self.assertEqual(report['supplement_notices'],
+                                     [dict(base, batch=1), dict(base, batch=2)])
                 self.assertEqual(plan.called, eligible)
                 self.assertEqual('supplement_plan' in append.call_args.kwargs, eligible)
                 if eligible:

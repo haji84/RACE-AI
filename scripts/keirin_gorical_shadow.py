@@ -432,8 +432,14 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepa
                   origin_evidence_hashes=[proof['evidence_sha256'] for proof in verified], held=held,
                   archive_revision=pin, verified_origin_revision=receipt_pin)
     if extra is not None:
-        report['supplement_notice'] = supplement.checked_notice(dict(
-            parent_run=run, day=extra['source']['day'], archive_commit=receipt_pin))
+        notice = dict(parent_run=run, day=extra['source']['day'], archive_commit=receipt_pin)
+        if 'batches' in extra:
+            report['supplement_notices'] = [
+                supplement.checked_notice(dict(notice, batch=ordinal))
+                for ordinal, _ in enumerate(extra['batches'], start=1)
+            ]
+        else:
+            report['supplement_notice'] = supplement.checked_notice(notice)
     for timing in ('baseline_final_lap_verified', 'baseline_early_half_lap_verified'):
         count = sum(proof.get(timing) is True for proof in verified)
         if count:
@@ -556,10 +562,10 @@ def main(argv=None):
                     raise ValueError('GORICAL_SHADOW_PREVIEW_ORIGIN_REQUIRED')
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                     print('preview_revision=' + revision, file=output)
-            if report.get('supplement_notice'):
+            notices = report.get('supplement_notices') or report.get('supplement_notice')
+            if notices:
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-                    print('supplement_notice=' + json.dumps(report['supplement_notice'], separators=(',', ':')),
-                          file=output)
+                    print('supplement_notice=' + json.dumps(notices, separators=(',', ':')), file=output)
         else:
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             if not private or args.output is None:

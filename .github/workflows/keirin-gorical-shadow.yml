@@ -125,7 +125,9 @@ jobs:
                 select(.repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
                   and .sender.id == 41898282 and .sender.login == "github-actions[bot]" and .sender.type == "Bot")
                 | .client_payload
-                | select(type == "object" and keys == ["archive_commit","day","parent_run"] and .day == $day
+                | select(type == "object" and .day == $day
+                  and (keys == ["archive_commit","day","parent_run"] or
+                    (keys == ["archive_commit","batch","day","parent_run"] and (.batch == 1 or .batch == 2 or .batch == 3)))
                   and (.parent_run | type == "string" and test("^[1-9][0-9]{0,16}$"))
                   and (.archive_commit | type == "string" and test("^[0-9a-f]{40}$")))' "$GITHUB_EVENT_PATH")" || exit 0
               printf 'ready=true\np1_supplement_notice=%s\n' "$supplement" >> "$GITHUB_OUTPUT"
@@ -393,12 +395,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          notice="$(jq -ec --arg run "$GITHUB_RUN_ID" --arg day "$(TZ=Asia/Tokyo date +%F)" '
-            select(type == "object" and keys == ["archive_commit","day","parent_run"]
-              and .day == $day and .parent_run == $run
-              and (.archive_commit | type == "string" and test("^[0-9a-f]{40}$")))
-            | {event_type: "keirin-gorical-p1-supplement-ready", client_payload: .}' <<< "$NOTICE_PAYLOAD")" || exit 0
-          printf '%s\n' "$notice" | timeout 15s gh api --method POST --silent "repos/$GITHUB_REPOSITORY/dispatches" --input -
+          notices="$(jq -ec --arg run "$GITHUB_RUN_ID" --arg day "$(TZ=Asia/Tokyo date +%F)" '
+            if type == "object" then [.] else . end
+            | select(type == "array" and length >= 1 and length <= 3)
+            | select(all(.[]; type == "object" and .day == $day and .parent_run == $run
+                and (.archive_commit | type == "string" and test("^[0-9a-f]{40}$"))))
+            | select(([.[].archive_commit] | unique | length) == 1)
+            | length as $count
+            | if $count == 1 then select(.[0] | keys == ["archive_commit","day","parent_run"])
+              else select(all(.[]; keys == ["archive_commit","batch","day","parent_run"])
+                and map(.batch) == [range(1; $count + 1)]) end
+            | .[] | {event_type: "keirin-gorical-p1-supplement-ready", client_payload: .}' \
+            <<< "$NOTICE_PAYLOAD")" || exit 0
+          status=0
+          while IFS= read -r notice; do
+            printf '%s\n' "$notice" | timeout 15s gh api --method POST --silent "repos/$GITHUB_REPOSITORY/dispatches" --input - || status=$?
+          done <<< "$notices"
+          exit "$status"
 
   pages-preview:
     needs: attest
