@@ -38,6 +38,7 @@ READBACK_JOB = "official-sp-independent-readback"
 PUBLISH_JOB = "official-sp-publish"
 SETTLE_JOB = "official-sp-settle"
 CAPTURE_STEP = "Register the official day and preserve future original forecasts"
+PUBLISH_STEP = "Publish authenticated saved originals and day coverage without provider requests"
 CAPTURE_SCHEMA = "RACE_AI_KEIRIN_GITHUB_ONLY_LIVE_AB_DAY_V1"
 READBACK_SCHEMA = "RACE_AI_KEIRIN_GITHUB_ONLY_AB_SECOND_RUNNER_V1"
 SAFE_SETTLEMENT_STATES = ("NO_DUE_ADMITTED_OFFICIAL_ORIGINALS", "OFFICIAL_SP_RESULT_POLL_COMPLETE",
@@ -72,6 +73,13 @@ REPAIR_FILES = frozenset(("race_ai/keirin_nationwide_cipher_history.py",
 class ArchiveTimeoutEvidence(NamedTuple):
     capture_job_end: datetime
     settlement_window: tuple[datetime, datetime]
+
+
+class PublicationFailureEvidence(NamedTuple):
+    capture_job_end: datetime
+    readback_window: tuple[datetime, datetime] | None
+    settlement_window: tuple[datetime, datetime] | None
+    source_free_display_window: tuple[datetime, datetime] | None = None
 
 
 class Hold(ValueError):
@@ -211,19 +219,39 @@ def publication_failure_jobs(jobs, run, now, created, updated, capture_started, 
     publication = window(PUBLISH_JOB)
     require(capture_job[0] <= capture_started <= capture_finished <= capture_job[1] <= publication[0],
             JOB_HOLD)
-    settlement = by_name[SETTLE_JOB]["conclusion"]
+    settle_job = by_name[SETTLE_JOB]
+    settlement = settle_job["conclusion"]
     readback_job = by_name[READBACK_JOB]
     if readback_job["conclusion"] == "skipped":
         require(readback_job.get("steps") == [] and run["event"] == "workflow_dispatch"
                 and run["run_attempt"] == 1 and settlement == "success", JOB_HOLD)
         settlement_window = window(SETTLE_JOB)
         require(publication[1] <= settlement_window[0], JOB_HOLD)
-        return capture_job[1], None, settlement_window
+        return PublicationFailureEvidence(capture_job[1], None, settlement_window)
     readback = window(READBACK_JOB)
     require(readback_job["conclusion"] == "success"
             and capture_job[1] <= readback[0] <= readback[1] <= publication[0], JOB_HOLD)
-    require(settlement == "success" or (run["event"] == "schedule" and settlement == "skipped"), JOB_HOLD)
-    return capture_job[1], readback, window(SETTLE_JOB) if settlement == "success" else None
+    if settlement == "success":
+        return PublicationFailureEvidence(capture_job[1], readback, window(SETTLE_JOB))
+    require(settlement == "skipped", JOB_HOLD)
+    if run["event"] == "schedule":
+        return PublicationFailureEvidence(capture_job[1], readback, None)
+    require(run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
+            and settle_job.get("steps") == [], JOB_HOLD)
+    # A capture-only dispatch skips settlement by design. Confirm the test gate and
+    # the exact failed display step before considering its separate failure receipt.
+    tests = [job for job in jobs if job.get("name") == "source-free-tests"]
+    require(len(tests) == 1 and tests[0].get("conclusion") == "success"
+            and tests[0].get("run_id") == run["id"] and tests[0].get("run_attempt") == run["run_attempt"]
+            and tests[0].get("head_sha") == run["head_sha"]
+            and job_window(tests[0], now, created, updated)[1] <= capture_job[0], JOB_HOLD)
+    steps = by_name[PUBLISH_JOB].get("steps")
+    require(type(steps) is list and len(steps) <= 50 and all(isinstance(step, dict)
+            and step.get("status") == "completed" for step in steps), JOB_HOLD)
+    failures = [step for step in steps if step.get("conclusion") == "failure"]
+    require(len(failures) == 1 and failures[0].get("name") == PUBLISH_STEP, JOB_HOLD)
+    _, step_finished = job_window(failures[0], now, *publication)
+    return PublicationFailureEvidence(capture_job[1], readback, None, (step_finished, publication[1]))
 
 
 def archive_timeout_jobs(jobs, run, now, created, updated, started, finished):
@@ -347,7 +375,7 @@ def baseline_receipt_ids(rows, count, day, *, readback=False):
 
 
 def require_publication_failure_proof(gh, run, now, summary, evidence, capture_step_window):
-    _, readback_window, settlement_window = evidence
+    _, readback_window, settlement_window, display_window = evidence
     day = summary.get("day_jst")
     if readback_window is None:
         zero_counts = ("new_A_B_sealed", "new_A_B_git_archived", "new_conditioned_A_B_git_archived",
@@ -370,6 +398,16 @@ def require_publication_failure_proof(gh, run, now, summary, evidence, capture_s
                         for key in ("new_archived", "independently_verified"))
                 and baseline_receipt_ids(readback.get("records"), count, day, readback=True) == originals,
                 OUTCOME_HOLD)
+    if display_window is not None:
+        display = safe_job_report(gh, run, now, "display", "summary.json", *display_window)
+        require(display.get("schema") == CAPTURE_SCHEMA and display.get("day_jst") == day
+                and display.get("state") == "HOLD_OFFICIAL_CONTINUATION_RUNTIME_OR_CONTRACT_FAILED"
+                and type(display.get("source_requests")) is int and display["source_requests"] == 0
+                and display.get("provider_denied") is False
+                and display.get("source_or_forecast_plaintext_exposed") is False, OUTCOME_HOLD)
+        _, entries = source_leases(gh, day)
+        closed_source_lease(gh, run, now, day, CAPTURE_JOB, entries, capture_step_window, summary["source_requests"])
+        require(not any(name.startswith(f"{run['id']}.{SETTLE_JOB}.") for name in entries), OUTCOME_HOLD)
     if settlement_window is None:
         return
     settlement = safe_job_report(gh, run, now, "settlement", "summary.json", *settlement_window)
