@@ -116,8 +116,8 @@ def _observer_prior_days(repo, index, at):
                  if day < today)[:official.OFFICIAL_RESULT_WATCH_DAY_LIMIT]
 
 
-def _writer_window():
-    raw = json.loads(os.environ['GORICAL_RESULT_WRITER_WINDOW'])
+def _writer_window(wire=None):
+    raw = json.loads(os.environ['GORICAL_RESULT_WRITER_WINDOW'] if wire is None else wire)
     started = _aware(raw['started_at'])
     completed = _aware(raw['completed_at']) if raw['completed_at'] is not None else None
     if completed is not None and completed < started:
@@ -183,6 +183,29 @@ def _late_completed_observer_days(repo, index, at):
                 late.append(day)
                 break
     return tuple(sorted(late))
+
+
+def _has_partial_settlement_result(repo, index, days, at, window):
+    run_id = os.getenv('GORICAL_RESULT_COMPLETION_RUN_ID', '')
+    head = os.getenv('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
+    if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or os.getenv('GITHUB_JOB') != 'official-score'
+            or not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or not re.fullmatch(r'[a-f0-9]{40}', head)):
+        raise ValueError('GORICAL_SCORE_UNTRUSTED_PARTIAL_SETTLEMENT')
+    started, completed = _writer_window(window)
+    if completed is None or completed > at:
+        raise ValueError('GORICAL_SCORE_PARTIAL_SETTLEMENT_WINDOW')
+    for day in days:
+        store = official.RecordStore(repo, day, index_commit=index)
+        for versions in store.index['results'].values():
+            match = next((row for row in versions
+                          if row['kind'] == 'result' and row['producer_run_id'] == run_id
+                          and row['producer_commit'] == head
+                          and started <= _aware(row['observed_at']) <= at
+                          and _aware(row['observed_at']) < completed + timedelta(seconds=1)), None)
+            if match is not None:
+                store.read_cipher(match)
+                return True
+    return False
 
 
 def _recent_days(at):
@@ -554,6 +577,10 @@ def main():
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        partial_window = os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')
+        if partial_window and not _has_partial_settlement_result(repo, index, days, at, partial_window):
+            print(json.dumps(dict(state='HELD_PARTIAL_SETTLEMENT_NO_RESULT')), flush=True)
+            return 0
         if review_ordered_result:
             if result_notice is not None:
                 _verify_result_notice(repo, result_notice, at)

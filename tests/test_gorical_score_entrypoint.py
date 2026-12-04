@@ -619,6 +619,40 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(late, (days[10], days[3]))
         self.assertEqual(cipher.call_count, 2)
 
+    def test_partial_settlement_checks_pinned_result_before_entering_daily_scoring(self):
+        started = NOW - timedelta(minutes=18)
+        completed = NOW - timedelta(minutes=3)
+        clock = json.dumps(dict(started_at=started.isoformat(), completed_at=completed.isoformat()))
+        env = dict(GITHUB_EVENT_NAME='workflow_run', GORICAL_RESULT_WRITER_WINDOW='',
+                   GORICAL_PARTIAL_SETTLEMENT_WINDOW=clock,
+                   GORICAL_RESULT_COMPLETION_RUN_ID=str(RUN), GORICAL_RESULT_COMPLETION_HEAD_SHA=HEAD)
+        receipt = dict(kind='result', producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=(completed + timedelta(microseconds=999999)).isoformat())
+        accepted = self.run_entrypoint({}, archive_results={'slot': [receipt]}, **env)
+        self.assertEqual(accepted.result, 0, accepted.error)
+        self.assertEqual(accepted.archive.call_args.kwargs['index_commit'], 'a' * 40)
+        accepted.read_cipher.assert_called_once_with(receipt)
+        self.assertEqual([call.args[1] for call in accepted.settle.call_args_list], ['2026-12-01', '2026-12-02'])
+        for wrong in ([], [dict(receipt, producer_run_id='12')], [dict(receipt, producer_commit='a' * 40)],
+                      [dict(receipt, observed_at=(started - timedelta(microseconds=1)).isoformat())],
+                      [dict(receipt, observed_at=(completed + timedelta(seconds=1)).isoformat())]):
+            with self.subTest(wrong=wrong):
+                held = self.run_entrypoint({}, archive_results={'slot': wrong}, **env)
+                self.assertEqual(held.result, 0, held.error)
+                held.read_cipher.assert_not_called()
+                held.settle.assert_not_called()
+                held.append.assert_not_called()
+        corrupt = self.run_entrypoint({}, archive_results={'slot': [receipt]},
+                                     cipher_error=ValueError('EVIDENCE_CIPHER_SHA'), **env)
+        self.assertEqual(corrupt.result, 2)
+        corrupt.settle.assert_not_called()
+        corrupt.append.assert_not_called()
+        forged = self.run_entrypoint(notice(), archive_results={'slot': [receipt]},
+                                     **dict(env, GITHUB_EVENT_NAME='repository_dispatch'))
+        self.assertEqual(forged.result, 2)
+        forged.read_cipher.assert_not_called()
+        forged.settle.assert_not_called()
+
     def test_recovered_late_day_is_scored_without_expanding_the_two_day_preview(self):
         late_day = '2026-11-29'
         counts = dict(verified_originals=1, result_revisions_in_index=1, scored=1)
