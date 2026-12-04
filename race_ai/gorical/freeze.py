@@ -14,10 +14,11 @@ from research.chatgpt_dt_r1.policy import checked_day, check_race_day, checked_s
 from scripts.keirin_capture_official_form_history import _private_directory
 
 from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_calibration_trial
+from .first_home_trial import checked_first_home_trial, make_first_home_trial_with_budget, verify_first_home_source
 from .model import (ACCELERATION_CROSSINGS_VERSION, COMPLETED_ACTIVITY_VERSION, LATE_LINE_FOLLOWING_VERSION,
                     PROGRAMMED_MOTION_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
                     RIDER_PACE_VERSION, SimulationConfig, _bounded)
-from .official import OfficialInputs, T15, _source_bundle
+from .official import OfficialInputs, T15, _official_programmed_distance, _source_bundle
 from .pace_archive import read_future_registration_with_budget
 from .pace_trial import (check_early_half_lap_times, check_final_lap_times, check_half_lap_times, checked_pace_trial,
                          make_pace_trial_with_budget)
@@ -35,6 +36,7 @@ _COMPARISON_RESERVE = timedelta(seconds=60)
 _AUTOMATIC_COMPARISON_RESERVE = timedelta(minutes=4)
 _PACE_TRIAL_RESERVE = timedelta(seconds=75)
 _FINAL_LAP_DEADLINE_RESERVE = timedelta(seconds=30)
+_FIRST_HOME_DEADLINE_RESERVE = timedelta(seconds=90)
 
 
 def _need(ok, code):
@@ -181,7 +183,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
                 count, predict, config, now, existing_slots=(), compare=None,
                 automatic_comparison=False, source_ready_comparison=False, prepare_comparators=None,
                 pace_registration=None, load_pace_registration=None, eligible_slots=None,
-                readback_reserve=timedelta(0)):
+                readback_reserve=timedelta(0), collect_first_home_trial=False):
     _check_source_ready_comparison(source_ready_comparison, automatic_comparison)
     _need(type(count) is int and 1 <= count <= 96 and private_pem and owner_public_pem, 'BOUNDED_AUTHORIZED_RUN')
     archive_commit, code_commit = _git_pin(store.head), _git_pin(code_commit)
@@ -202,6 +204,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
     candidates = sorted((clock(meta['cutoff_at']), race_id, meta) for race_id, meta in originals.items())
     coverage = Counter()
     automatic_attempted = False
+    first_home_attempted = False
     reserve = _COMPARISON_RESERVE
     if automatic_comparison:
         existing_slots = tuple(existing_slots)
@@ -354,6 +357,26 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
                 if not timely:
                     coverage['outside_margin_after_pace_trial'] += 1
                     continue
+        first_home = None
+        if collect_first_home_trial and not first_home_attempted and config == SimulationConfig():
+            if cutoff - T15 - seal_at < _FIRST_HOME_DEADLINE_RESERVE:
+                coverage['first_home_trial_outside_compute_reserve'] += 1
+            else:
+                try:
+                    schedule = _official_programmed_distance(source)
+                except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                    coverage['first_home_trial_distance_held'] += 1
+                else:
+                    first_home_attempted = True
+                    try:
+                        first_home = make_first_home_trial_with_budget(source, forecast, schedule,
+                                                                      prediction_at=seal_at, predict=predict)
+                    except (ArithmeticError, AttributeError, KeyError, OSError, TypeError, ValueError):
+                        coverage['first_home_trial_held'] += 1
+                    seal_at, timely = observe(cutoff)
+                    if not timely:
+                        coverage['outside_margin_after_first_home_trial'] += 1
+                        continue
         payload = dict(
             schema=SCHEMA, scope=SHADOW, stage=STAGE, day_jst=day, race_id=race_id,
             slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
@@ -367,6 +390,13 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             payload['baseline_final_lap_times'] = final_lap
         if early_half_lap is not None:
             payload['baseline_early_half_lap_times'] = early_half_lap
+        if first_home is not None:
+            payload['first_home_trial'] = first_home
+            try:
+                checked_first_home_trial(payload)
+            except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+                payload.pop('first_home_trial')
+                coverage['first_home_trial_held'] += 1
         if models:
             try:
                 payload['matched_inputs'] = make_matched_inputs(
@@ -406,6 +436,8 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage['baseline_final_lap_saved'] += 1
         if early_half_lap is not None:
             coverage['baseline_early_half_lap_saved'] += 1
+        if 'first_home_trial' in payload:
+            coverage['first_home_trial_saved'] += 1
         if 'pace_trial' in payload:
             coverage['pace_trial_saved'] += 1
         if 'ordered_mc_calibration_trial' in payload:
@@ -479,7 +511,8 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
                          automatic_comparison=automatic_comparison, source_ready_comparison=source_ready_comparison,
                          prepare_comparators=prepare_comparators,
                          load_pace_registration=load_pace_registration if config == SimulationConfig() else None,
-                         eligible_slots=eligible_slots, readback_reserve=readback_reserve)
+                         eligible_slots=eligible_slots, readback_reserve=readback_reserve,
+                         collect_first_home_trial=eligible_slots is None)
     if compare_existing or automatic_comparison:
         report['matched_models_available'] = sorted(available)
     return report
@@ -487,7 +520,7 @@ def freeze_official_day(*, repo, day, index_commit, private_pem, owner_public_pe
 
 def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected_slot=None,
                            expected_archive_commit=None, independent_at=None, load_pace_registration=None,
-                           verify_ordered_mc_calibration=False):
+                           verify_ordered_mc_calibration=False, load_first_home_source=None):
     """Validate ciphertext from a separately authenticated origin.
 
     The caller must authenticate transport digest and the independent receipt's
@@ -546,6 +579,18 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
             result['baseline_early_half_lap_read'] = True
         except (KeyError, TypeError, ValueError):
             result['baseline_early_half_lap_held'] = True
+    if independent_at is not None and 'first_home_trial' in payload:
+        try:
+            first_home = checked_first_home_trial(payload)
+            if load_first_home_source is None:
+                result['first_home_trial_pending'] = True
+            else:
+                source_binding = load_first_home_source(archive_commit, race_id, at.isoformat(),
+                                                        forecast['training_sha256'])
+                verify_first_home_source(first_home, forecast, source_binding)
+                result['first_home_trial_sha256'] = first_home['trial_sha256']
+        except (ArithmeticError, AttributeError, KeyError, OSError, TypeError, ValueError):
+            result['first_home_trial_held'] = True
     if verify_ordered_mc_calibration and independent_at is not None and 'ordered_mc_calibration_trial' in payload:
         try:
             calibration_sha, _ = checked_ordered_mc_calibration_trial(payload)

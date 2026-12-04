@@ -54,6 +54,14 @@ def step(workflow, name):
 
 
 class GoricalSourceNoticeTests(unittest.TestCase):
+    def test_independent_readback_has_the_existing_read_only_token_for_official_evidence(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        readback = workflow.split('  independent-readback:\n', 1)[1].split('  attest:\n', 1)[0]
+        self.assertIn('permissions:\n      contents: read\n      actions: read\n', readback)
+        source_step = readback.split('- name: Independently restore and decrypt exact first ciphertexts\n', 1)[1]
+        environment = source_step.split('        run: |', 1)[0]
+        self.assertIn('GITHUB_TOKEN: ${{ github.token }}', environment)
+
     def test_new_notices_share_a_queue_and_preserve_queued_manual_runs(self):
         for name in ('keirin-gorical-shadow.yml', 'keirin-gorical-pages-preview.yml'):
             with self.subTest(workflow=name):

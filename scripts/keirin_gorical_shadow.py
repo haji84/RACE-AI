@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 from importlib.util import find_spec
 import json
@@ -22,6 +22,7 @@ from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEv
 from race_ai.keirin_nationwide_cipher_history import _cmd
 from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
 from race_ai.gorical import supplement
+from race_ai.gorical.first_home_trial import load_first_home_source_with_budget
 from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
 from race_ai.gorical.official import T15
@@ -37,6 +38,7 @@ _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
 _AUTOMATIC_EVENTS = (*_PREVIEW_EVENTS, 'workflow_run')
 _RESULT_WAKEUP_CONCLUSIONS = ('success', 'failure', 'cancelled', 'timed_out')
 _OFFICIAL_SOURCE_WORKFLOW = '.github/workflows/keirin-nationwide-ab-auto.yml'
+_FIRST_HOME_READBACK_RESERVE = timedelta(seconds=75)
 
 
 def _now():
@@ -83,7 +85,8 @@ def _read_manifest(path, pin, role='producer'):
     if evidence_report(role, report.get('rows'), pin, pace_trials=report.get('pace_trials'),
                        ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
                        final_lap_slots=report.get('final_lap_slots'),
-                       early_half_lap_slots=report.get('early_half_lap_slots')) != report:
+                       early_half_lap_slots=report.get('early_half_lap_slots'),
+                       first_home_trials=report.get('first_home_trials')) != report:
         raise ValueError('GORICAL_SAFE_MANIFEST_INVALID')
     return report['rows']
 
@@ -264,6 +267,9 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
     final_lap_held = 0
     early_half_lap_slots = []
     early_half_lap_held = 0
+    first_home_trials = {}
+    first_home_pending = None
+    first_home_held = 0
 
     @lru_cache(maxsize=4)
     def load_pace_registration(index, day, code):
@@ -308,12 +314,35 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
             early_half_lap_slots.append(row['slot_sha256'])
         elif check.get('baseline_early_half_lap_held') or check.get('baseline_early_half_lap_read'):
             early_half_lap_held += 1
+        if check.get('first_home_trial_pending') and first_home_pending is None:
+            first_home_pending = row, raw
+        elif check.get('first_home_trial_held') or check.get('first_home_trial_pending'):
+            first_home_held += 1
+    if first_home_pending is not None:
+        row, raw = first_home_pending
+        check_at = _now()
+        earliest_cutoff = min(clock(item['cutoff_at']) for item in checked)
+        proof = {}
+        if earliest_cutoff - T15 - check_at >= _FIRST_HOME_READBACK_RESERVE:
+            try:
+                proof = validate_shadow_cipher(
+                    raw, private_pem=private, expected_cipher_sha256=row['cipher_sha256'],
+                    expected_slot=row['slot_sha256'], expected_archive_commit=row['archive_commit'],
+                    independent_at=check_at,
+                    load_first_home_source=partial(load_first_home_source_with_budget, repo, private))
+            except (KeyError, OSError, TypeError, ValueError):
+                pass
+        if 'first_home_trial_sha256' in proof:
+            first_home_trials[row['slot_sha256']] = proof['first_home_trial_sha256']
+        else:
+            first_home_held += 1
     if checked:
         _file(folder / POLICY.readback_report_member,
               evidence_report('readback', checked, pin, pace_trials=pace_digests or None,
                               ordered_mc_calibration_trials=ordered_calibration_digests or None,
                               final_lap_slots=final_lap_slots or None,
-                              early_half_lap_slots=early_half_lap_slots or None))
+                              early_half_lap_slots=early_half_lap_slots or None,
+                              first_home_trials=first_home_trials or None))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
@@ -324,6 +353,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private):
         report['baseline_final_lap'] = dict(read=len(final_lap_slots), held=final_lap_held)
     if early_half_lap_slots or early_half_lap_held:
         report['baseline_early_half_lap'] = dict(read=len(early_half_lap_slots), held=early_half_lap_held)
+    if first_home_trials or first_home_held:
+        report['first_home_trials'] = dict(read=len(first_home_trials), held=first_home_held)
     if pace:
         report['pace_trials'] = dict(pace)
     if ordered_calibration:
@@ -393,6 +424,9 @@ def _preserve_origins(repo, pin, run, commit, bundle, *, recovery_at=None, prepa
         count = sum(proof.get(timing) is True for proof in verified)
         if count:
             report[timing] = count
+    first_home_count = sum('first_home_trial_sha256' in proof for proof in verified)
+    if first_home_count:
+        report['first_home_trials_verified'] = first_home_count
     return report
 
 

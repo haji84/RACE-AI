@@ -20,7 +20,7 @@ ROW = dict(slot_sha256='a'*64, cipher_sha256=sha256(CIPHER).hexdigest(),
 
 
 def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pace=None, readback_ordered=None,
-            readback_final_lap=None, readback_early_half_lap=None, other_row=None):
+            readback_final_lap=None, readback_early_half_lap=None, readback_first_home=None, other_row=None):
     producer, reader = evidence_fixture()
     for role, packet, values in (('producer', producer, row), ('readback', reader, readback_row or row)):
         packet['run']['path'] = getattr(POLICY, role + '_workflow_path')
@@ -33,6 +33,8 @@ def packets(*, row=ROW, readback_row=None, archive_revision=WRITER, readback_pac
             extra['final_lap_slots'] = readback_final_lap
         if role == 'readback' and readback_early_half_lap is not None:
             extra['early_half_lap_slots'] = readback_early_half_lap
+        if role == 'readback' and readback_first_home is not None:
+            extra['first_home_trials'] = readback_first_home
         rows = [values] if other_row is None else [values, other_row]
         packet['archive_bytes'] = archive_bytes(getattr(POLICY, role + '_report_member'),
                                                 report_bytes(evidence_report(role, rows, archive_revision, **extra)))
@@ -75,6 +77,22 @@ class GoricalOriginTests(unittest.TestCase):
             evidence_report('readback', [ROW], WRITER, ordered_mc_calibration_trials={'9' * 64: '8' * 64})
         with self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_ORDERED_MC_REPORT_INVALID'):
             evidence_report('producer', [ROW], WRITER, ordered_mc_calibration_trials=trials)
+
+    def test_first_home_digest_requires_the_exact_slot_and_strict_independent_runner_proof(self):
+        digest_by_slot = {ROW['slot_sha256']: '7' * 64}
+        first, second = packets(readback_first_home=digest_by_slot)
+        saved = retain_server_evidence({'producer': first, 'readback': second})
+        to_verify = restore_server_evidence(saved)
+        proof = self.verify(to_verify['producer'], to_verify['readback'])
+        self.assertEqual(proof['first_home_trial_sha256'], '7' * 64)
+        second['job'].pop('runner_id')
+        self.assertNotIn('first_home_trial_sha256', self.verify(first, second))
+        boundary = dict(ROW, cutoff_at='2026-11-18T01:19:00+00:00')
+        boundary_proof = self.verify(*packets(row=boundary, readback_first_home=digest_by_slot), expected=boundary)
+        self.assertNotIn('first_home_trial_sha256', boundary_proof)
+        for role, trials in (('producer', digest_by_slot), ('readback', {'9' * 64: '7' * 64})):
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, 'GORICAL_ORIGIN_FIRST_HOME_REPORT_INVALID'):
+                evidence_report(role, [ROW], WRITER, first_home_trials=trials)
 
     def test_independent_final_lap_marker_survives_origin_replay(self):
         marked = [ROW['slot_sha256']]

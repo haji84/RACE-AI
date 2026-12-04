@@ -112,9 +112,7 @@ def official_history_record(row, prediction_at):
                 back_leader_source='official')
 
 
-def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None):
-    # Both the source and prior-result verifier come from the existing chain.
-    # GORICAL consumes its facts without invoking an existing forecast model.
+def _read_official_target(store, race_id, *, private_pem, client, cache, at):
     from race_ai import keirin_official_nationwide_records as records
     from research.chatgpt_dt_r1 import official_inputs
     from scripts.keirin_dt_r1_future_shadow import _source_verifier
@@ -124,6 +122,16 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
     original, _ = records.admit_original(store, payload, private_pem, origin_client=client, packet_cache=cache)
     target = official_inputs.project(payload, original, prediction_at=at,
         source_verifier=_source_verifier(store, payload, private_pem, client, cache, {}))
+    return meta, payload, original, target
+
+
+def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None):
+    # Both the source and prior-result verifier come from the existing chain.
+    # GORICAL consumes its facts without invoking an existing forecast model.
+    from research.chatgpt_dt_r1 import official_inputs
+
+    meta, payload, original, target = _read_official_target(
+        store, race_id, private_pem=private_pem, client=client, cache=cache, at=at)
     history_options = {} if history_lookback_days is None else dict(lookback_days=history_lookback_days)
     support = reader._arguments_for_target(target, at, **history_options)
     history_receipt = None

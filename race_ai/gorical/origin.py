@@ -119,7 +119,7 @@ def checked_row(row):
 
 
 def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_mc_calibration_trials=None,
-                    final_lap_slots=None, early_half_lap_slots=None):
+                    final_lap_slots=None, early_half_lap_slots=None, first_home_trials=None):
     """Limit the uploaded job report to provenance and the official cutoff."""
     _need(role in ('producer', 'readback') and isinstance(rows, list) and 1 <= len(rows) <= 32
           and isinstance(archive_revision, str) and COMMIT.fullmatch(archive_revision), 'GORICAL_ORIGIN_REPORT_REQUIRED')
@@ -133,6 +133,7 @@ def evidence_report(role, rows, archive_revision, *, pace_trials=None, ordered_m
     for key, trials, error in (
         ('pace_trials', pace_trials, 'GORICAL_ORIGIN_PACE_REPORT_INVALID'),
         ('ordered_mc_calibration_trials', ordered_mc_calibration_trials, 'GORICAL_ORIGIN_ORDERED_MC_REPORT_INVALID'),
+        ('first_home_trials', first_home_trials, 'GORICAL_ORIGIN_FIRST_HOME_REPORT_INVALID'),
     ):
         if trials is not None:
             _need(role == 'readback' and type(trials) is dict and trials
@@ -156,7 +157,8 @@ def _verified_rows(bundle, role):
     _need(isinstance(report, dict) and report == evidence_report(
         role, report.get('rows'), report.get('archive_revision'), pace_trials=report.get('pace_trials'),
         ordered_mc_calibration_trials=report.get('ordered_mc_calibration_trials'),
-        final_lap_slots=report.get('final_lap_slots'), early_half_lap_slots=report.get('early_half_lap_slots')),
+        final_lap_slots=report.get('final_lap_slots'), early_half_lap_slots=report.get('early_half_lap_slots'),
+        first_home_trials=report.get('first_home_trials')),
           'GORICAL_ORIGIN_REPORT_ROLE_OR_SCHEMA')
     return {row['slot_sha256']: row for row in report['rows']}
 
@@ -210,9 +212,12 @@ def verify_shadow_origin(expected, *, raw_cipher, expected_run_id, expected_code
     if expected['slot_sha256'] in second['report'].get('final_lap_slots', ()):
         receipt['baseline_final_lap_verified'] = True
     runners = first['runner_id'], second['runner_id']
-    if (expected['slot_sha256'] in second['report'].get('early_half_lap_slots', ()) and margin > minimum_margin
-            and all(type(runner) is int and runner > 0 for runner in runners) and runners[0] != runners[1]):
-        receipt['baseline_early_half_lap_verified'] = True
+    if margin > minimum_margin and all(type(runner) is int and runner > 0 for runner in runners) and runners[0] != runners[1]:
+        if expected['slot_sha256'] in second['report'].get('early_half_lap_slots', ()):
+            receipt['baseline_early_half_lap_verified'] = True
+        first_home = second['report'].get('first_home_trials', {}).get(expected['slot_sha256'])
+        if first_home is not None:
+            receipt['first_home_trial_sha256'] = first_home
     return dict(receipt, evidence_sha256=digest(receipt))
 
 
