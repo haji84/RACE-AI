@@ -15,6 +15,7 @@ from race_ai import keirin_official_learned_replay as learned_replay
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as history
 from race_ai import keirin_public_forecasts as public
+from race_ai.keirin_nationwide_forecast_view import JST
 from race_ai.keirin_official_paired_measurement import SCHEMA, measure_day
 from scripts import keirin_capture_official_form_history as capture_files
 from scripts import keirin_official_nationwide_continuation as continuation
@@ -30,6 +31,18 @@ def _freeze(output, public_pem, stage, payload, *, prefix='combined-study'):
     records.need(readback == sealed, 'STUDY_FREEZE_READBACK')
     return dict(file=name, frozen_at=at, sealed_sha256=sha256(readback).hexdigest(),
                 plaintext_sha256=history._checked_cipher(readback)['evidence_plaintext_sha256'])
+
+
+def _awaiting_scheduled_calendar(store, report, at):
+    local = at.astimezone(JST)
+    if (os.getenv('GITHUB_EVENT_NAME') != 'schedule' or os.getenv('GITHUB_REF_PROTECTED') != 'true'
+            or local.hour >= 8 or store.day != local.date().isoformat()
+            or report['state'] != 'HOLD_OFFICIAL_CALENDAR_UNAVAILABLE' or store.index != records._empty(store.day)):
+        return False
+    # RecordStore normalizes a missing index to the empty shape. A present but
+    # empty index, or an unavailable blob in a partial clone, is still a hold.
+    archive._require_absent_path(store.repo, store.head, store.path)
+    return True
 
 
 def main(argv=None):
@@ -84,9 +97,10 @@ def main(argv=None):
                 report = measure_day(store, private, admit_condition_pair=admit_pair,
                                      requested_race_ids=requested,
                                      combined_replay_at=checked_at.isoformat() if requested is not None else None)
+            awaiting_calendar = args.publish and _awaiting_scheduled_calendar(store, report, checked_at)
             index_sha = model.digest(store.index)
         report.update(scoring_code_commit=code_commit, scoring_action_run_id=os.environ['GITHUB_RUN_ID'])
-        if args.publish:
+        if args.publish and not awaiting_calendar:
             from race_ai import keirin_measurement_publication as publication
 
             report['publication'] = publication.publish_day(public.PublicForecastGit(repo), report,
