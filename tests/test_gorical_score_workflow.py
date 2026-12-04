@@ -290,12 +290,16 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def test_recent_race_load_replay_only_uploads_the_bound_encrypted_metrics(self):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
-        self.assertIn("options: ['round-form', 'recent-race-load', 'acceleration-crossings']", workflow)
+        self.assertIn("options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings']", workflow)
         self.assertIn("default: 'round-form'", workflow)
         self.assertIn("inputs.study != 'round-form' && format('-{0}', inputs.study) || ''", workflow)
-        self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load'"), 2)
+        self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load' || inputs.study == 'completed-activity'"), 2)
         trial = workflow.split('      - name: Measure pre-cutoff recent race load', 1)[1]
         self.assertIn('--compare-recent-race-load --sealed-recent-race-load-metrics "$sealed"', trial)
+        self.assertIn('--include-completed-activity', trial)
+        self.assertIn('"$INDEX_COMMIT" == dc9dd255ff5d2f595977f4b242ce97768ab5538a && "$REPLAY_COUNT" == 96', trial)
+        self.assertIn('INITIAL_RESERVE_WITH_VERIFIED_COMPLETIONS_OUTSIDE_STRICT_HISTORY_V1', trial)
+        self.assertIn('and (.recent_race_load_comparison |', trial)
         self.assertIn('and .metrics_cipher_sha256 == $sha', trial)
         self.assertIn('and .independent_future_races == 0', trial)
         self.assertIn('path: ${{ runner.temp }}/gorical-recent-race-load.metrics.sealed.json', trial)

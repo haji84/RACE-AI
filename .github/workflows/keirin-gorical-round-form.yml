@@ -23,7 +23,7 @@ on:
       study:
         description: 'Official rider research comparison'
         type: choice
-        options: ['round-form', 'recent-race-load', 'acceleration-crossings']
+        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings']
         default: 'round-form'
 
 permissions:
@@ -100,12 +100,13 @@ jobs:
           if-no-files-found: error
           retention-days: 21
       - name: Measure pre-cutoff recent race load on the same official races
-        if: inputs.study == 'recent-race-load'
+        if: inputs.study == 'recent-race-load' || inputs.study == 'completed-activity'
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           REPLAY_COUNT: ${{ inputs.count }}
           HISTORY_DAYS: ${{ inputs.history_days }}
+          STUDY: ${{ inputs.study }}
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
@@ -115,21 +116,28 @@ jobs:
              "$REPLAY_COUNT" =~ ^[1-9][0-9]?$ && "$REPLAY_COUNT" -le 96 && "$HISTORY_DAYS" == 7 ]] || exit 2
           [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)" == "$GITHUB_SHA" ]] || exit 2
           sealed="$RUNNER_TEMP/gorical-recent-race-load.metrics.sealed.json"
+          args=(--compare-recent-race-load --sealed-recent-race-load-metrics "$sealed")
+          rule=OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1
+          if [ "$STUDY" = completed-activity ]; then
+            [[ "$JST_DAY" =~ ^(2026-11-(29|30)|2026-12-0[12])$ &&
+               "$INDEX_COMMIT" == dc9dd255ff5d2f595977f4b242ce97768ab5538a && "$REPLAY_COUNT" == 96 ]] || exit 2
+            args+=(--include-completed-activity)
+            rule=INITIAL_RESERVE_WITH_VERIFIED_COMPLETIONS_OUTSIDE_STRICT_HISTORY_V1
+          fi
           evidence="$(python -m scripts.keirin_gorical official-replay --repo "$GITHUB_WORKSPACE" \
-            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count "$REPLAY_COUNT" --trials 1000 \
-            --compare-recent-race-load --sealed-recent-race-load-metrics "$sealed")"
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --count "$REPLAY_COUNT" --trials 1000 "${args[@]}")"
           metrics_sha="$(sha256sum "$sealed" | cut -d ' ' -f 1)"
-          jq -ce --arg day "$JST_DAY" --arg pin "$INDEX_COMMIT" --arg code "$GITHUB_SHA" --arg sha "$metrics_sha" '
+          jq -ce --arg day "$JST_DAY" --arg pin "$INDEX_COMMIT" --arg code "$GITHUB_SHA" --arg sha "$metrics_sha" --arg rule "$rule" '
             select(.schema == "GORICAL_RECENT_RACE_LOAD_REPLAY_PUBLIC_V1" and .day == $day and .archive_commit == $pin
                    and .metrics_cipher_sha256 == $sha and (.recent_race_load_comparison |
-                     .feature_rule == "OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1"
+                     .feature_rule == $rule
                      and .independent_future_races == 0))
             | . + {code_sha: $code}' <<< "$evidence" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         name: Upload encrypted recent race load metrics
-        if: inputs.study == 'recent-race-load'
+        if: inputs.study == 'recent-race-load' || inputs.study == 'completed-activity'
         with:
-          name: gorical-recent-race-load-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gorical-${{ inputs.study }}-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-recent-race-load.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21

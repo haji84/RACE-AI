@@ -15,6 +15,7 @@ from .replay import JST, _scores, _summarize, seed_for
 
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
 LATE_LINE_FOLLOWING_RULE = 'OFFICIAL_T15_HALF_FOLLOW_PREFERENCE_AFTER_LEADER_FINAL_BACK_V1'
+COMPLETED_ACTIVITY_RULE = 'INITIAL_RESERVE_WITH_VERIFIED_COMPLETIONS_OUTSIDE_STRICT_HISTORY_V1'
 T15 = timedelta(minutes=15)
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
 _ROLE_PRIOR_STARTS = 8
@@ -678,7 +679,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False,
                         compare_late_line_following=False, compare_recent_race_load=False,
                         compare_acceleration_crossings=False,
-                        round_history_lookback_days=None):
+                        round_history_lookback_days=None, include_completed_activity=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -687,6 +688,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
 
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
+    if type(include_completed_activity) is not bool or (include_completed_activity and (
+        not compare_recent_race_load or day not in ACCELERATION_CROSSINGS_DAYS
+        or index_commit != ACCELERATION_CROSSINGS_ARCHIVE or count != 96
+    )):
+        raise ValueError('GORICAL_COMPLETED_ACTIVITY_REQUIRES_REGISTERED_REPLAY')
     if round_history_lookback_days is not None and (
         not compare_round_stage_form or type(round_history_lookback_days) is not int or
         round_history_lookback_days not in (LOOKBACK_DAYS, EXTENDED_RESEARCH_LOOKBACK_DAYS)
@@ -716,10 +722,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         if config != SimulationConfig():
             raise ValueError('GORICAL_LATE_LINE_FOLLOWING_STUDY_REQUIRES_STANDARD_TRIALS')
     if compare_recent_race_load:
-        from .model import RECENT_RACE_LOAD_ABLATION_VERSION, SimulationConfig
+        from .model import COMPLETED_ACTIVITY_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION, SimulationConfig
 
         if config != SimulationConfig():
             raise ValueError('GORICAL_RECENT_RACE_LOAD_STUDY_REQUIRES_STANDARD_TRIALS')
+        load_version = COMPLETED_ACTIVITY_VERSION if include_completed_activity else RECENT_RACE_LOAD_ABLATION_VERSION
     if compare_acceleration_crossings:
         from .model import ACCELERATION_CROSSINGS_VERSION, SimulationConfig
         from .pace_trial import check_half_lap_times
@@ -749,6 +756,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days, round_stages, geometry_support, recent_load_starts = {}, {}, {}, {}
+    completed_activity_exposures = {}
     target_round_stages = Counter()
     if compare_historical_geometry:
         pair_coverage.update(dict.fromkeys(_GEOMETRY_SUPPORT_COUNTS, 0))
@@ -937,7 +945,23 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             candidate_options.update(rider_final_speed_mps=adjustments, include_half_lap_times=True)
         elif compare_recent_race_load:
             card, history = inputs.card, inputs.history
-            candidate_options.update(omit_recent_race_load=True, include_half_lap_times=include_times)
+            if include_completed_activity:
+                from .completed_activity import completed_activity_days
+
+                try:
+                    sources = inputs.comparison_args
+                    activity = completed_activity_days(sources['target'], sources['history_args']['history_records'],
+                                                       history, clock(at))
+                except (KeyError, TypeError, ValueError):
+                    pair_coverage.update(candidate_inputs=1, completed_activity_source_held=1)
+                    continue
+                if not activity:
+                    pair_coverage.update(candidate_inputs=1, no_recent_race_load_held=1)
+                    continue
+                candidate_options['completed_activity_days'] = activity
+            else:
+                candidate_options['omit_recent_race_load'] = True
+            candidate_options['include_half_lap_times'] = include_times
         elif compare_acceleration_crossings:
             if 'lap_m' not in inputs.card['context']:
                 pair_coverage['geometry_missing_held'] += 1
@@ -965,7 +989,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                             or str(error) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE'):
                         raise
                     pair_coverage['candidate_half_lap_held'] += 1
-                    candidate = predict(card, history, seed=seed, config=config, omit_recent_race_load=True)
+                    candidate_options.pop('include_half_lap_times')
+                    candidate = predict(card, history, seed=seed, config=config, **candidate_options)
                 expected_version = model_version
                 if compare_programmed_motion:
                     expected_version = PROGRAMMED_MOTION_VERSION
@@ -974,7 +999,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 if compare_late_line_following:
                     expected_version = LATE_LINE_FOLLOWING_VERSION
                 if compare_recent_race_load:
-                    expected_version = RECENT_RACE_LOAD_ABLATION_VERSION
+                    expected_version = load_version
                 if compare_acceleration_crossings:
                     expected_version = ACCELERATION_CROSSINGS_VERSION
                 if candidate['model_version'] != expected_version:
@@ -994,11 +1019,20 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                             candidate['phases'][phase] != prediction['phases'][phase] for phase in PHASES[4:])
                     pair_coverage['through_final_back_invariance_verified'] += 1
                 if compare_recent_race_load:
-                    if any(candidate[key] != prediction[key] for key in ('seed', 'training_sha256', 'input_sha256')):
+                    same_input = candidate['input_sha256'] == prediction['input_sha256']
+                    expected_same_input = not include_completed_activity
+                    if (any(candidate[key] != prediction[key] for key in ('seed', 'training_sha256'))
+                            or same_input != expected_same_input):
                         raise ValueError('GORICAL_RECENT_RACE_LOAD_INPUT_CHANGED')
                     loaded = candidate['coverage']['riders_with_recent_race_load']
                     if type(loaded) is not int or not 0 <= loaded <= 9:
                         raise ValueError('GORICAL_RECENT_RACE_LOAD_COVERAGE')
+                    if include_completed_activity:
+                        exposures = sum(map(len, activity.values()))
+                        reported = (loaded, candidate['coverage']['additional_verified_completions'])
+                        if reported != (len(activity), exposures):
+                            raise ValueError('GORICAL_COMPLETED_ACTIVITY_COVERAGE')
+                        completed_activity_exposures[race_id] = exposures
                     if not loaded:
                         pair_coverage['no_recent_race_load_held'] += 1
                         continue
@@ -1086,6 +1120,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['paired_target_rider_starts_with_prior_geometry'] += geometry_support[race_id]
             if compare_recent_race_load:
                 pair_coverage['paired_rider_starts_with_recent_race_load'] += recent_load_starts[race_id]
+                if include_completed_activity:
+                    pair_coverage['paired_additional_verified_completions'] += completed_activity_exposures[race_id]
             if compare_acceleration_crossings:
                 used, eligible = acceleration_steps[race_id]
                 pair_coverage['acceleration_aware_rider_steps'] += used
@@ -1200,8 +1236,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             )
         if compare_recent_race_load:
             report['recent_race_load_comparison'] = dict(
-                timing_comparison, model_version=RECENT_RACE_LOAD_ABLATION_VERSION,
-                feature_rule='OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1',
+                timing_comparison, model_version=load_version,
+                feature_rule=(COMPLETED_ACTIVITY_RULE if include_completed_activity
+                              else 'OMIT_INITIAL_RESERVE_PENALTY_FOR_RECENT_OFFICIAL_STARTS_V1'),
             )
         if compare_acceleration_crossings:
             report['acceleration_crossings_comparison'] = dict(

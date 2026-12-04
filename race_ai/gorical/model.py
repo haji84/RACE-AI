@@ -21,6 +21,7 @@ import numpy as np
 MODEL_VERSION = 'gorical-motion-v3'
 LATE_LINE_FOLLOWING_VERSION = MODEL_VERSION + '-late-line-following'
 RECENT_RACE_LOAD_ABLATION_VERSION = MODEL_VERSION + '-no-recent-race-load'
+COMPLETED_ACTIVITY_VERSION = MODEL_VERSION + '-verified-completed-activity'
 ACCELERATION_CROSSINGS_VERSION = MODEL_VERSION + '-acceleration-crossings'
 _LATE_LINE_FOLLOWING_SCALE = 0.5
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
@@ -991,7 +992,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
-            omit_recent_race_load=False, acceleration_aware_crossings=False):
+            omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1003,6 +1004,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Programmed distance extends a rolling pack using caller-authenticated nominal geometry.
     Research rider speed offsets and optional line-following utility apply after FINAL_BACK.
     The research load ablation removes only the initial energy cost of dated recent starts.
+    Independently verified completions outside ranking history can contribute to that same cost.
     Research acceleration-aware crossings use the same curve for position, speed and the clock.
     """
     started = perf_counter()
@@ -1024,11 +1026,12 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_RECENT_RACE_LOAD_FLAG')
     if type(acceleration_aware_crossings) is not bool:
         raise ValueError('GORICAL_ACCELERATION_CROSSINGS_FLAG')
-    if omit_recent_race_load and (
+    if (omit_recent_race_load or completed_activity_days is not None) and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
         or line_role_form is not None or profile_finish_evidence is not None or rider_final_speed_mps is not None
-        or weaken_late_line_following
+        or weaken_late_line_following or (completed_activity_days is not None
+                                        and (omit_recent_race_load or acceleration_aware_crossings))
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
@@ -1080,6 +1083,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if profile_finish_evidence is not None:
         profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
     states = _rider_state(card, admitted, as_of, config, profile_samples)
+    if completed_activity_days is not None:
+        if (type(completed_activity_days) is not dict or not completed_activity_days
+                or any(type(car) is not int or car not in states or type(days) is not tuple or not days
+                       or any(type(day) is not int or not 1 <= day < 7 for day in days)
+                       or tuple(sorted(days)) != days for car, days in completed_activity_days.items())):
+            raise ValueError('GORICAL_COMPLETED_ACTIVITY_INPUT')
+        for car, days in completed_activity_days.items():
+            states[car]['recent_load'] += fsum(exp(-day / 2.5) for day in days)
     if corrections is not None:
         for car, delta in corrections.items():
             states[car]['form'] += delta
@@ -1186,6 +1197,11 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if omit_recent_race_load:
         forecast_config['recent_race_load_scale'] = 0.0
         model_version = RECENT_RACE_LOAD_ABLATION_VERSION
+    if completed_activity_days is not None:
+        activity_sha = _sha({str(car): days for car, days in sorted(completed_activity_days.items())})
+        forecast_config['additional_completed_activity_sha256'] = activity_sha
+        input_evidence['additional_completed_activity_sha256'] = activity_sha
+        model_version = COMPLETED_ACTIVITY_VERSION
     if acceleration_aware_crossings:
         forecast_config['acceleration_aware_crossings'] = True
         model_version = ACCELERATION_CROSSINGS_VERSION
@@ -1232,6 +1248,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         )
     if omit_recent_race_load:
         result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
+    if completed_activity_days is not None:
+        result['coverage'].update(riders_with_recent_race_load=len(completed_activity_days),
+                                  additional_verified_completions=sum(map(len, completed_activity_days.values())))
     if acceleration_diagnostics is not None:
         result['coverage'].update(acceleration_diagnostics)
     if profile_metadata is not None:
