@@ -141,6 +141,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                       "needs.signal.outputs.line_hold_run != '')", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
+        self.assertIn("(github.event_name == 'push' && 'gorical-first-home-review')", score)
+        self.assertNotIn("'push'", pages)
         self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
         self.assertIn("(github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && "
                       "'gorical-matched-period-review'", score)

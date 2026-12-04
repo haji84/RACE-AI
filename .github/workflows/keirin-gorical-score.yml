@@ -348,7 +348,8 @@ jobs:
       actions: read
     concurrency:
       group: >-
-        ${{ (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
+        ${{ (github.event_name == 'push' && 'gorical-first-home-review') ||
+        (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
         (needs.signal.outputs.line_hold_run != '' && 'gorical-line-hold-retention') ||
         (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '' && 'gorical-weather-score-retention') ||
         ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||
