@@ -16,10 +16,11 @@ from .weather_trial_receipts import _id, _inventory, _matches_job, _named, _step
 PREFIX = 'gorical-lap-segment-result-'
 RECEIPT = 'lap-segment-receipt.json'
 METRICS = 'gorical-lap-segment.metrics.sealed.json'
-EVENTS = ('repository_dispatch', 'workflow_run', 'schedule')
+EVENTS = ('repository_dispatch', 'workflow_run', 'schedule', 'push')
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 CALLABLE = '.github/workflows/keirin-gorical-lap-segment-audit.yml'
 REUSED_SCHEMA = 'GORICAL_PROSPECTIVE_LAP_SEGMENT_REUSED_V1'
+VIDEO_HELD_SCHEMA = 'GORICAL_PROSPECTIVE_LAP_VIDEO_HELD_V1'
 _OUTER = {'code_sha', 'run_id', 'run_attempt', 'evidence_sha256', 'metrics_cipher_sha256'}
 _REPO_ID = 1416489937
 _MISS = (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError)

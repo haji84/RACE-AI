@@ -88,6 +88,22 @@ class LapSegmentRegistrationTests(TestCase):
             with self.assertRaises(ValueError):
                 registry.check_registered_study(DAY, registry.STUDY_REF, changed, cases)
 
+    def test_video_only_plan_requires_an_approval_for_the_selected_latest_result(self):
+        store = SimpleNamespace(repo='repo', head=PIN, index=self.index)
+        original = self.index['originals'][self.first]['evidence_sha256']
+        revision = self.index['results'][self.first][-1]['evidence_sha256']
+        row = dict(official_original_sha256=original, result_revision_sha256=revision)
+        with (patch.object(registry.records, 'RecordStore', return_value=store),
+              patch.object(registry.archive, '_cmd', return_value=(0, '')),
+              patch('race_ai.gorical.lap_video_approvals.load_approvals', return_value=(row,)) as load):
+            options = dict(at=AT, private_pem=b'fixture', approved_video_only=True)
+            plan = registry.plan_lap_segment_audit('repo', DAY, PIN, **options)
+            self.assertEqual(plan['study_ref'], registry.STUDY_REF)
+            load.assert_called_once_with('repo', DAY, as_of=AT)
+            self.index['results'][self.first].append(self.revision(self.first, 4, '2026-12-03T11:52:00Z'))
+            self.assertIsNone(registry.plan_lap_segment_audit('repo', DAY, PIN, **options))
+            self.assertIsNotNone(registry.plan_lap_segment_audit('repo', DAY, PIN, at=AT, private_pem=b'fixture'))
+
     def test_planner_uses_only_trusted_index_and_all_five_strings(self):
         store = SimpleNamespace(repo='repo', head=PIN, index=self.index)
         with (patch.object(registry.records, 'RecordStore', return_value=store) as open_index,

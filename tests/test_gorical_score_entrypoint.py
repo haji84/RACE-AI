@@ -268,11 +268,12 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 plan.assert_not_called()
                 self.assertFalse(path.exists())
 
-                for event in ('repository_dispatch', 'workflow_run', 'schedule'):
+                for event in ('repository_dispatch', 'workflow_run', 'schedule', 'push'):
                     os.environ.update(GITHUB_EVENT_NAME=event, GORICAL_RESULT_COMPLETION_RUN_ID='123',
                                       GORICAL_RESULT_COMPLETION_HEAD_SHA='d' * 40)
                     score._publish_lap_segment_audit(Path('.'), index, (day, day), b'fixture', NOW)
-                    plan.assert_called_once_with(Path('.'), day, index, at=NOW, private_pem=b'fixture')
+                    plan.assert_called_once_with(Path('.'), day, index, at=NOW, private_pem=b'fixture',
+                                                 approved_video_only=event == 'push')
                     self.assertEqual(json.loads(path.read_text().split('=', 1)[1]), request)
                     path.unlink()
                     plan.reset_mock()
@@ -456,6 +457,30 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             held = self.run_entrypoint(payload, GITHUB_EVENT_NAME='push', review_diff='')
             self.assertEqual(held.result, 0)
             held.settle.assert_not_called()
+
+    def test_protected_lap_video_push_plans_only_the_registered_research_day(self):
+        day = '2026-12-03'
+        reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        payload = dict(repository={'id': 1416489937, 'full_name': 'haji84/RACE-AI'}, before='a' * 40,
+                       after=HEAD, ref='refs/heads/main', created=False, deleted=False, forced=False)
+        changed = '\n'.join((f'docs/evidence/gorical-611/lap-video/{day}.approvals.json',
+                             'docs/evidence/gorical-611/lap-video/2026-12-04.approvals.json',
+                             'docs/evidence/gorical-611/lap-video/archive/2026-12-02.approvals.json'))
+        with patch.object(score, '_publish_lap_segment_audit') as plan:
+            run = self.run_entrypoint(payload, GITHUB_EVENT_NAME='push', at=reviewed_at, review_diff=changed)
+            self.assertEqual(run.result, 0, run.error)
+            plan.assert_called_once()
+            self.assertEqual(plan.call_args.args[1:], ('a' * 40, (day,), b'fixture-private', reviewed_at))
+            run.settle.assert_not_called()
+            run.append.assert_not_called()
+            self.assertNotIn('pages_refresh', run.outputs)
+
+            plan.reset_mock()
+            held = self.run_entrypoint(payload | {'forced': True}, GITHUB_EVENT_NAME='push',
+                                       at=reviewed_at, review_diff=changed)
+            self.assertEqual(held.result, 2)
+            held.fetch.assert_not_called()
+            plan.assert_not_called()
 
     def test_untrusted_notifications_and_non_manual_day_hold_before_checkout_key_and_fetch(self):
         for payload, changes in ((notice(action='other'), {}),
