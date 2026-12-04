@@ -56,6 +56,8 @@ def _metadata(packet):
             for key, names in _META_FIELDS.items()}
     for name in ('repository', 'head_repository'):
         kept['run'][name] = {key: packet['run'][name][key] for key in ('id', 'full_name')}
+    if packet['run']['event'] == 'repository_dispatch':
+        kept['run']['actor'] = {key: packet['run']['actor'][key] for key in ('id', 'login', 'type')}
     kept['artifact']['workflow_run'] = {
         key: packet['artifact']['workflow_run'][key]
         for key in ('id', 'repository_id', 'head_repository_id', 'head_branch', 'head_sha')
@@ -64,12 +66,14 @@ def _metadata(packet):
 
 
 def _verified(packets, run_id, code_sha):
+    event = packets['producer']['run']['event']
     for packet in packets.values():
         run, job, artifact = (packet[name] for name in ('run', 'job', 'artifact'))
         _need(all(type(row.get(key)) is int and row[key] == expected for row, key, expected in (
             (run, 'id', int(run_id)), (run, 'run_attempt', 1), (job, 'run_attempt', 1)))
               and run['status'] == 'completed' and run['conclusion'] == 'success'
-              and run['head_sha'] == code_sha and artifact['expired'] is False, 'RUN')
+              and run['head_sha'] == code_sha and run['event'] == event and native.trusted_run_event(run)
+              and artifact['expired'] is False, 'RUN')
     first = origin._bundle(packets['producer'], role='producer', policy=native.POLICY)
     first['artifact_created_at'] = origin._time(packets['producer']['artifact']['created_at'])
     second = origin._bundle(packets['readback'], role='readback', policy=native.POLICY)
@@ -94,6 +98,16 @@ def _slot_ref(day, run_id, row, evidence):
     path = f'{PREFIX}/{day}/{slot}.origin.json'
     return path, _json(dict(schema=SCHEMA, day_jst=day, run_id=run_id, slot_sha256=slot,
                             cutoff_at=row['cutoff_at'], evidence_sha256=evidence))
+
+
+def retained_slots(repo, pin, day):
+    """Find slots that already have an immutable research origin on the pinned archive."""
+    folder = f'{PREFIX}/{checked_day(day).isoformat()}/'
+    _, files = archive._cmd(repo, '--no-replace-objects', 'ls-tree', '-r', '--name-only', pin, '--', folder)
+    paths = files.splitlines()
+    matches = [re.fullmatch(re.escape(folder) + r'([a-f0-9]{64})\.origin\.json', path) for path in paths]
+    _need(len(paths) <= official.MAX_RACES and all(matches), 'RETAINED_SLOT_TREE')
+    return frozenset(match[1] for match in matches)
 
 
 def _check_official_input(repo, pin, proof):

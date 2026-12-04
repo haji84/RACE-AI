@@ -27,6 +27,10 @@ _SOURCE_PROOF_FIELDS = ('capture_run_id', 'store_sha', 'readback_at', 'producer_
                         'registry_cipher_sha256', 'receipt_sha256')
 
 
+def forecast_slot(day, race_id):
+    return digest(dict(scope=PROSPECTIVE_SCOPE, day=day, race_id=race_id))
+
+
 def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, source_run_id, *, cohort):
     cutoff = clock(card['official_cutoff_at'])
     input_at = input_clock.isoformat()
@@ -65,10 +69,11 @@ def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, so
     )
 
 
-def _restore_cards(store, source_run_id, private_pem, at):
+def _restore_cards(store, source_run_id, private_pem, at, *, fresh_source_commit=None):
     try:
         cards, source_held = line_hold_inputs.restore_cards(
-            store, source_run_id, private_pem, client=GitHubEvidenceClient(), now=at)
+            store, source_run_id, private_pem, client=GitHubEvidenceClient(), now=at,
+            **({'fresh_source_commit': fresh_source_commit} if fresh_source_commit is not None else {}))
     except (KeyError, OSError, TypeError, ValueError):
         return {}, 0, 1
     return cards, source_held, 0
@@ -131,7 +136,8 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, private_pem, now=_now):
+def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, private_pem,
+                                fresh_source_commit=None, retained_slots=(), now=_now):
     """Prepare predictions at the real input clock, leaving time for independent readback."""
     started = _utc(now())
     if (checked_day(day) != started.astimezone(RACE_TIMEZONE).date() or
@@ -142,9 +148,11 @@ def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, priva
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     if store.head != index_commit or store.day != day:
         raise ValueError('GORICAL_LINE_HOLD_PROSPECTIVE_ARCHIVE')
-    cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, started)
+    cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, started,
+                                                             fresh_source_commit=fresh_source_commit)
     candidates = {race_id: (card, proof) for race_id, (card, proof) in cards.items()
-                  if card['line_status'] in _LINE_STATUSES and race_id not in store.index['originals']}
+                  if (card['line_status'] in _LINE_STATUSES and race_id not in store.index['originals']
+                      and forecast_slot(day, race_id) not in retained_slots)}
     cases = []
     if candidates:
         reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)

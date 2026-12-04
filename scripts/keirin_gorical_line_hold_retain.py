@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from race_ai import keirin_nationwide_cipher_history as archive
-from scripts.keirin_gorical_line_hold_shadow import WORKFLOW as SOURCE_WORKFLOW
+from scripts.keirin_gorical_line_hold_shadow import WORKFLOW as SOURCE_WORKFLOW, trusted_run_event
 from scripts.keirin_gorical_score import GENUINE_RUNTIME
 
 
@@ -24,8 +24,9 @@ def _verify_event(run_id, source_sha):
     run = packet['workflow_run']
     repository = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
     required = dict(id=int(run_id), path=SOURCE_WORKFLOW, head_branch='main', head_sha=source_sha,
-                    event='workflow_dispatch', status='completed', conclusion='success', run_attempt=1)
+                    status='completed', conclusion='success', run_attempt=1)
     if (packet.get('action') != 'completed' or any(run.get(key) != value for key, value in required.items())
+            or not trusted_run_event(run)
             or any(any(run[field].get(key) != value for key, value in repository.items())
                    for field in ('repository', 'head_repository'))):
         raise ValueError('GORICAL_LINE_HOLD_RETAIN_EVENT_BINDING')

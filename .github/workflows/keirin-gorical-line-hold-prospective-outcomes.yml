@@ -1,6 +1,10 @@
 name: GORICAL prospective line-hold outcomes
 
 on:
+  workflow_run:
+    workflows: ['KEIRIN public Site result updates']
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       day:
@@ -25,14 +29,24 @@ permissions:
   actions: read
 
 concurrency:
-  group: gorical-line-hold-prospective-outcomes-${{ inputs.day }}
+  group: gorical-line-hold-prospective-outcomes-${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.day }}
   cancel-in-progress: false
 
 jobs:
   official-line-hold-prospective-outcomes:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'haji84/RACE-AI' &&
-      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected
+      github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.run_attempt == '1' && github.event.action == 'completed' &&
+        github.event.workflow_run.path == '.github/workflows/keirin-public-site-results.yml' &&
+        github.event.workflow_run.run_attempt == 1 &&
+        (github.event.workflow_run.event == 'schedule' ||
+         (github.event.workflow_run.event == 'repository_dispatch' && github.event.workflow_run.actor.id == 41898282 &&
+          github.event.workflow_run.actor.login == 'github-actions[bot]' && github.event.workflow_run.actor.type == 'Bot')) &&
+        github.event.workflow_run.status == 'completed' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.repository.id == 1416489937 &&
+        github.event.workflow_run.head_repository.id == 1416489937))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -54,7 +68,22 @@ jobs:
         run: >-
           git -c protocol.version=2 fetch --no-tags --filter=blob:none origin
           +refs/heads/state/keirin-public-results:refs/remotes/origin/state/keirin-public-results
+      - name: Verify the native public push and plan retained line-hold outcomes
+        id: plan
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-result-plan"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_result_plan --repo . --write-plan "$folder/plan.json"
+          if [ -s "$folder/plan.json" ]; then
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+          fi
       - name: Compare the independently witnessed forecasts with pinned results
+        if: github.event_name == 'workflow_dispatch'
         env:
           JST_DAY: ${{ inputs.day }}
           ARCHIVE_COMMIT: ${{ inputs.archive_commit }}
@@ -84,10 +113,32 @@ jobs:
           ' "$folder/summary.json" >/dev/null
           cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: gorical-line-hold-prospective-outcomes-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/gorical-line-hold-prospective-outcomes/summary.json
             ${{ runner.temp }}/gorical-line-hold-prospective-outcomes/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+      - name: Score only the planned retained line-hold forecasts
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.ready == 'true'
+        env:
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          folder="$RUNNER_TEMP/gorical-line-hold-prospective-outcomes-auto"
+          mkdir -m 700 "$folder"
+          python -m scripts.keirin_gorical_line_hold_prospective_outcomes --repo . \
+            --plan "$RUNNER_TEMP/gorical-line-hold-result-plan/plan.json" --output-directory "$folder" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.ready == 'true'
+        with:
+          name: gorical-line-hold-prospective-outcomes-auto-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-line-hold-prospective-outcomes-auto/*/summary.json
+            ${{ runner.temp }}/gorical-line-hold-prospective-outcomes-auto/*/metrics.sealed.json
           if-no-files-found: error
           retention-days: 21

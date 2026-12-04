@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from research.chatgpt_dt_r1 import official_line_hold_inputs as inputs
 from research.chatgpt_dt_r1.data import input_digest
@@ -63,7 +63,7 @@ class TestOfficialLineHoldInputs(unittest.TestCase):
             report=dict(day_jst=DAY, line_hold_registry=dict(archive_commit=pin, producer_run_id=run, total=1,
                         cipher_sha256='f'*64, state='SECOND_RUNNER_LINE_HOLD_REGISTRY_SHA_CONFIRMED')))
         current = SimpleNamespace(repo=Path.cwd(), day=DAY, head=head, index={'originals': {}})
-        client = SimpleNamespace(read_run_bundle=lambda *_, **__: dict(producer=producer, readback=reader))
+        client = SimpleNamespace(read_run_bundle=Mock(return_value=dict(producer=producer, readback=reader)))
         with patch.object(inputs.origin, '_bundle', side_effect=lambda packet, **_: packet), \
                 patch.object(inputs.records, 'RecordStore') as store:
             with self.assertRaisesRegex(ValueError, 'LINE_HOLD_READBACK_BINDING'):
@@ -95,3 +95,17 @@ class TestOfficialLineHoldInputs(unittest.TestCase):
             verified, held = inputs.restore_cards(current, run, b'private-fixture', client=client,
                                                   now=AT + timedelta(minutes=2))
             self.assertEqual((verified, held), ({}, 1))
+
+            parse.return_value = card()
+            stored['unadmitted_line_evidence'][RACE] = {'validated_at': (AT - timedelta(seconds=1)).isoformat()}
+            verified, held = inputs.restore_cards(current, run, b'private-fixture', client=client,
+                                                  now=AT + timedelta(minutes=2), fresh_source_commit=head)
+            client.read_run_bundle.assert_called_with(run, policy=inputs.records.POLICY, attempt=1)
+            self.assertEqual((verified, held), ({}, 0))
+            stored['unadmitted_line_evidence'][RACE]['validated_at'] = observed.isoformat()
+            verified, _ = inputs.restore_cards(current, run, b'private-fixture', client=client,
+                                               now=AT + timedelta(minutes=2), fresh_source_commit=head)
+            self.assertIn(RACE, verified)
+            with self.assertRaisesRegex(ValueError, 'LINE_HOLD_NOTIFIED_SOURCE_COMMIT'):
+                inputs.restore_cards(current, run, b'private-fixture', client=client,
+                                     now=AT + timedelta(minutes=2), fresh_source_commit='f' * 40)

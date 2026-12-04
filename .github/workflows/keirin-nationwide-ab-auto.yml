@@ -1708,6 +1708,27 @@ jobs:
             timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches --input -
           printf 'GORICAL source notice sent run=%s attempt=%s day=%s\n' \
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CAPTURED_DAY"
+      - name: Notify GORICAL of independently verified unresolved official lines
+        if: >-
+          github.ref_protected && github.run_attempt == '1' &&
+          needs.official-sp-capture.outputs.line_cards_archived == 'true' &&
+          needs.official-sp-independent-readback.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAPTURED_DAY: ${{ needs.official-sp-capture.outputs.day }}
+        run: |
+          set -euo pipefail
+          [[ "$CAPTURED_DAY" == "$(TZ=Asia/Tokyo date +%F)" &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,14}$ &&
+             "$GITHUB_RUN_ATTEMPT" == '1' && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          jq -nc --argjson run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg day "$CAPTURED_DAY" \
+            '{event_type:"keirin-gorical-line-hold-source-ready",
+              client_payload:{run_id:$run, run_attempt:1, head_sha:$head, day:$day}}' |
+            timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches --input -
+          printf 'GORICAL line-hold source notice sent run=%s day=%s\n' "$GITHUB_RUN_ID" "$CAPTURED_DAY"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 1

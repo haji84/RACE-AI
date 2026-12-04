@@ -19,9 +19,14 @@ class LineHoldRetentionEntrypointTests(TestCase):
             with patch.dict(os.environ, dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(payload)), clear=True):
                 payload.write_text(json.dumps(dict(action='completed', workflow_run=run)))
                 retention._verify_event('123', 'b' * 40)
+                bot = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
+                automated = dict(run, event='repository_dispatch', actor=bot)
+                payload.write_text(json.dumps(dict(action='completed', workflow_run=automated)))
+                retention._verify_event('123', 'b' * 40)
                 for forged in (dict(id=456), dict(run_attempt=2), dict(head_branch='topic'), dict(conclusion='failure'),
-                               dict(head_sha='a' * 40), dict(head_repository=dict(repo, id=947))):
-                    payload.write_text(json.dumps(dict(action='completed', workflow_run=dict(run, **forged))))
+                               dict(head_sha='a' * 40), dict(head_repository=dict(repo, id=947)),
+                               dict(actor=dict(bot, type='User'))):
+                    payload.write_text(json.dumps(dict(action='completed', workflow_run=dict(automated, **forged))))
                     with self.subTest(forged=forged), self.assertRaisesRegex(
                         ValueError, 'GORICAL_LINE_HOLD_RETAIN_EVENT_BINDING',
                     ):

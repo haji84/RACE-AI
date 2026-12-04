@@ -29,9 +29,10 @@ def _need(ok, code):
         raise ValueError('DT_R1_LINE_HOLD_' + code)
 
 
-def restore_cards(current, producer_run, private, *, client, now):
+def restore_cards(current, producer_run, private, *, client, now, fresh_source_commit=None):
     """Use the protected producer and independent ciphertext readback to pin one registry."""
-    pair = client.read_run_bundle(producer_run, policy=records.POLICY)
+    pair = client.read_run_bundle(producer_run, policy=records.POLICY,
+                                  **({'attempt': 1} if fresh_source_commit is not None else {}))
     producer = origin._bundle(pair['producer'], role='producer', policy=records.POLICY)
     reader = origin._bundle(pair['readback'], role='readback', policy=records.POLICY)
     _need(str(producer['run_id']) == str(reader['run_id']) == producer_run and
@@ -39,6 +40,8 @@ def restore_cards(current, producer_run, private, *, client, now):
           producer['completed_at'] <= reader['started_at'] <= reader['completed_at'] <= now and
           (not producer['runner_id'] or not reader['runner_id'] or producer['runner_id'] != reader['runner_id']),
           'INDEPENDENT_READER_LINEAGE')
+    if fresh_source_commit is not None:
+        _need(producer['commit'] == fresh_source_commit, 'NOTIFIED_SOURCE_COMMIT')
     p, r = producer['report'], reader['report']
     count, fresh = p['unadmitted_line_cards_archived'], p['new_unadmitted_line_cards_archived']
     pin, cipher = p['line_hold_registry_archive_commit'], p['line_hold_registry_cipher_sha256']
@@ -70,6 +73,8 @@ def restore_cards(current, producer_run, private, *, client, now):
             continue
         try:
             card = line_hold.verify(source, now=clock(meta['observed_at']))
+            if fresh_source_commit is not None and clock(source['validated_at']) < producer['started_at']:
+                continue
             _need(card['race_id'] == rid and reader['completed_at'] <= clock(card['official_cutoff_at']) - MARGIN,
                   'CARD_WITNESS_CLOCK')
         except (ValueError, KeyError, TypeError, OSError):

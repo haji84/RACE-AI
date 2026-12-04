@@ -89,6 +89,40 @@ class RecoveryTests(TestCase):
         with self.assertRaises(ValueError):
             recovery._pushed_revision(push.replace(b'03:07:23', b'03:07:25'), before, after)
 
+    def test_native_bot_publication_is_opt_in_and_requires_matching_api_actor(self):
+        repository = {'id': recovery.github.REPO_ID, 'full_name': recovery.github.REPO}
+        actor = dict(id=41898282, login='github-actions[bot]', type='Bot')
+        run = dict(path=recovery.SITE_WORKFLOW, id=ID, run_attempt=1, event='repository_dispatch',
+                   repository=repository, head_repository=repository, head_branch='main', head_sha=CODE,
+                   actor=actor, status='completed', conclusion='success',
+                   created_at='2026-12-03T03:19:00Z', updated_at='2026-12-03T03:23:00Z')
+        step = dict(name=recovery.SITE_STEP, status='completed', conclusion='success',
+                    started_at='2026-12-03T03:21:00Z', completed_at='2026-12-03T03:22:10Z')
+        job = dict(step, name=recovery.SITE_JOB, id=73, run_id=ID, run_attempt=1, head_sha=CODE, steps=[step])
+        jobs = dict(jobs=[job], total_count=1)
+        gh = Mock(return_value=b'2026-12-03T03:22:00Z aaaaaaa..bbbbbbb HEAD -> state/keirin-public-results\n')
+        payload = dict(action='completed', workflow_run=run)
+        with patch.object(recovery.github, 'metadata', side_effect=[run, jobs]) as metadata:
+            with self.assertRaisesRegex(ValueError, 'RECOVERY_EVIDENCE'):
+                recovery._verify_publication(gh, payload, CODE, NOW)
+            metadata.assert_not_called()
+            self.assertEqual(recovery._verify_publication(gh, payload, CODE, NOW, allow_bot_dispatch=True),
+                             (DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED))
+        gh.reset_mock()
+        for event_actor, api_actor in (
+            (dict(actor, id=12), actor),
+            (actor, dict(actor, type='User')),
+            (actor, dict(actor, login='unknown[bot]')),
+        ):
+            with (self.subTest(event_actor=event_actor, api_actor=api_actor),
+                  patch.object(recovery.github, 'metadata', return_value=dict(run, actor=api_actor))):
+                with self.assertRaisesRegex(ValueError, 'RECOVERY_EVIDENCE'):
+                    recovery._verify_publication(
+                        gh, dict(payload, workflow_run=dict(run, actor=event_actor)),
+                        CODE, NOW, allow_bot_dispatch=True,
+                    )
+        gh.assert_not_called()
+
     def test_ready_wake_is_recheckable_and_dry_run_never_posts(self):
         with (patch.object(recovery, '_verify_publication', return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED)),
               patch.object(recovery, '_state_slots', return_value=('c' * 64,)) as slots,

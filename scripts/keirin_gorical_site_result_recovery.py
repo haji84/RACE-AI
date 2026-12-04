@@ -59,6 +59,14 @@ def _completed(row):
     return row.get('status') == 'completed' and row.get('conclusion') == 'success'
 
 
+def _publication_event(run, *, allow_bot_dispatch=False):
+    if run.get('event') == 'schedule':
+        return True
+    actor = run.get('actor')
+    return (allow_bot_dispatch and run.get('event') == 'repository_dispatch' and type(actor) is dict
+            and (actor.get('id'), actor.get('login'), actor.get('type')) == (41898282, 'github-actions[bot]', 'Bot'))
+
+
 def _pushed_revision(raw, started, completed):
     _need(type(raw) is bytes and len(raw) <= 2_000_000)
     log = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode('utf-8')
@@ -75,15 +83,17 @@ def _pushed_revision(raw, started, completed):
     return before, after, at
 
 
-def _verify_publication(gh, payload, checkout, now):
+def _verify_publication(gh, payload, checkout, now, *, allow_bot_dispatch=False):
     event = payload.get('workflow_run')
     _need(payload.get('action') == 'completed' and _repo_run(event, SITE_WORKFLOW)
-          and _completed(event) and event.get('event') == 'schedule' and event['run_attempt'] == 1)
+          and _completed(event) and event['run_attempt'] == 1
+          and _publication_event(event, allow_bot_dispatch=allow_bot_dispatch))
     run_id = event['id']
     root = f'{API}/actions/runs/{run_id}/attempts/1'
     wire = github.metadata(gh, root)
     run_keys = ('id', 'head_sha', 'head_branch', 'event', 'path', 'run_attempt', 'status', 'conclusion', 'created_at')
-    _need(_repo_run(wire, SITE_WORKFLOW) and all(wire.get(key) == event.get(key) for key in run_keys))
+    _need(_repo_run(wire, SITE_WORKFLOW) and all(wire.get(key) == event.get(key) for key in run_keys)
+          and _publication_event(wire, allow_bot_dispatch=allow_bot_dispatch))
     created, updated = (github.utc(wire.get(key), now, INVALID) for key in ('created_at', 'updated_at'))
     _need(created < updated <= now)
     if wire['head_sha'] != checkout:

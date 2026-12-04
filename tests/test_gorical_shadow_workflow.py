@@ -214,6 +214,23 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
                                   '--input', '-'], {'event_type': NOTICE, 'client_payload': PAYLOAD}]])
 
+    def test_line_hold_sender_has_its_own_first_attempt_and_readback_gate(self):
+        name = 'Notify GORICAL of independently verified unresolved official lines'
+        workflow = (ROOT / 'keirin-nationwide-ab-auto.yml').read_text()
+        guard = workflow.split('- name: ' + name, 1)[1].split('continue-on-error:', 1)[0]
+        self.assertIn("github.ref_protected && github.run_attempt == '1'", guard)
+        self.assertIn("needs.official-sp-capture.outputs.line_cards_archived == 'true'", guard)
+        self.assertIn("needs.official-sp-independent-readback.result == 'success'", guard)
+        code = step('keirin-nationwide-ab-auto.yml', name)
+        result, _, calls = self.execute(code, GITHUB_RUN_ATTEMPT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
+                                  '--input', '-'], {'event_type': 'keirin-gorical-line-hold-source-ready',
+                                                     'client_payload': dict(PAYLOAD, run_attempt=1)}]])
+        result, _, calls = self.execute(code, GITHUB_RUN_ATTEMPT='2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(calls)
+
     def test_failed_signal_api_does_not_enable_freeze(self):
         completed, out, calls = self.receiver(API_FAIL='1')
         self.assertEqual(completed.returncode, 0, completed.stderr)

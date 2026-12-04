@@ -133,6 +133,22 @@ class LineHoldArchiveTests(TestCase):
         self.assertIsNone(store.read_prospective_origin(
             self.repo, self.source_pin, str(RUN_ID), synthetic_local=True))
 
+    def test_automatic_origin_keeps_bot_identity_for_cold_reload(self):
+        packets, raw = self.packets()
+        automatic = dict(event='repository_dispatch',
+                         actor=dict(id=41898282, login='github-actions[bot]', type='Bot'))
+        wrong = deepcopy(packets)
+        for packet in wrong.values():
+            packet['run'].update(automatic, actor=dict(id=7, login='someone', type='User'))
+        with self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_ARCHIVE_RUN'):
+            self.retain(wrong)
+        for packet in packets.values():
+            packet['run'].update(automatic)
+        saved = self.retain(packets)
+        restored = store.read_prospective_origin(self.repo, saved['archive_commit'], str(RUN_ID), synthetic_local=True)
+        self.assertEqual(restored['forecast_cipher'], raw)
+        self.assertEqual(store.retained_slots(self.repo, saved['archive_commit'], DAY), {SLOT})
+
     def test_competing_slot_rejects_entire_append_and_preserves_all_existing_bytes(self):
         packets, _ = self.packets()
         saved = self.retain(packets)
