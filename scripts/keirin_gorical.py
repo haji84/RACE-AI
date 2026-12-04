@@ -337,7 +337,9 @@ def _lap_segment_report(args):
     runtime = {}
     if args.lap_receipt is not None:
         from race_ai import keirin_nationwide_cipher_history as archive
-        from race_ai.gorical.lap_segment_receipts import EVENTS, REUSED_SCHEMA, find_retained_lap_score, lap_scope
+        from race_ai.gorical.lap_segment_receipts import (
+            EVENTS, REUSED_SCHEMA, VIDEO_HELD_SCHEMA, find_retained_lap_score, lap_scope,
+        )
         from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
         from scripts.keirin_gorical_score import GENUINE_RUNTIME
 
@@ -355,6 +357,9 @@ def _lap_segment_report(args):
     if runtime:
         scope = lap_scope(report, runtime['code_sha'])
         report['lap_scope_sha256'] = scope
+        if os.getenv('GITHUB_EVENT_NAME') == 'push' and 'video_review_set_sha256' not in report:
+            return dict(schema=VIDEO_HELD_SCHEMA, day=args.day, archive_commit=args.index_commit,
+                        result_set_sha256=args.result_set_sha256, lap_scope_sha256=scope, **runtime)
         previous = find_retained_lap_score(GitHubEvidenceClient(), report, runtime['code_sha'])
         if previous is not None:
             ancestor, _ = archive._cmd(args.repo, '--no-replace-objects', 'merge-base', '--is-ancestor',

@@ -5,7 +5,9 @@ on:
     - cron: '19 15 * * *'
   push:
     branches: [main]
-    paths: ['docs/evidence/gorical-611/first-home/*.observations.json']
+    paths:
+      - 'docs/evidence/gorical-611/first-home/*.observations.json'
+      - 'docs/evidence/gorical-611/lap-video/*.approvals.json'
   workflow_dispatch:
     inputs:
       line_hold_retain_run:
@@ -348,7 +350,7 @@ jobs:
       actions: read
     concurrency:
       group: >-
-        ${{ (github.event_name == 'push' && 'gorical-first-home-review') ||
+        ${{ (github.event_name == 'push' && 'gorical-video-review') ||
         (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
         (needs.signal.outputs.line_hold_run != '' && 'gorical-line-hold-retention') ||
         (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '' && 'gorical-weather-score-retention') ||
@@ -788,7 +790,8 @@ jobs:
     needs: official-score
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule') &&
+      (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule' ||
+       (github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced)) &&
       needs.official-score.result == 'success' && needs.official-score.outputs.lap_segment_audit != ''
     permissions:
       contents: read

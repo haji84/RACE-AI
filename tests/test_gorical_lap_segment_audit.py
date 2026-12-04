@@ -175,6 +175,41 @@ class LapSegmentAuditTests(unittest.TestCase):
             settled, _ = run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT)
             self.assertEqual(settled['state'], 'SCORED_OFFICIAL_LATE_SEGMENT')
 
+    def test_pinned_audit_prefers_the_exact_approved_review_and_holds_broken_video_only(self):
+        store = SimpleNamespace(head=INDEX, index={'results': {}})
+        with (patch('race_ai.gorical.lap_segment_audit.read_verified_lap_study',
+                    return_value=(ATTESTATION, self.cases)),
+              patch('race_ai.gorical.lap_segment_audit.records.RecordStore', return_value=store),
+              patch('race_ai.gorical.lap_segment_audit._official_lookups',
+                    return_value=(None, self.timed.__getitem__, self.official.__getitem__)),
+              patch('race_ai.gorical.lap_video_approvals.read_approved_lap_review') as read,
+              patch('race_ai.gorical.komatsushima_video.read_approved_lap_review', return_value=None) as legacy):
+            read.side_effect = [self.video_review(next(iter(self.official))), ValueError('invalid approval')]
+            report, _ = run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT)
+            self.assertEqual(report['state'], 'SCORED_OFFICIAL_LATE_SEGMENT')
+            self.assertEqual(report['segments']['early']['paired_rider_starts'], 1)
+            self.assertEqual(report['holds']['independent_video_review_held'], 1)
+            self.assertEqual([call.args[1] for call in read.call_args_list], [INDEX, INDEX])
+            legacy.assert_not_called()
+
+            read.side_effect = None
+            read.return_value = None
+            report, _ = run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT)
+            self.assertEqual(report['segments']['early']['state'], 'HOLD_NO_INDEPENDENT_MEASUREMENT')
+            legacy.assert_not_called()
+
+            first = next(iter(self.official))
+            row, result, _ = self.official[first]
+            read.side_effect = ValueError('malformed generic approvals')
+            legacy.return_value = (self.video_review(first), {}, {})
+            with (patch('race_ai.gorical.komatsushima_video.RACE', first),
+                  patch('race_ai.gorical.komatsushima_video.ORIGINAL_SHA', row['evidence_sha256']),
+                  patch('race_ai.gorical.komatsushima_video.RESULT_SHA', result['result_revision_evidence_sha256'])):
+                report, _ = run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT)
+            self.assertEqual(report['segments']['early']['paired_rider_starts'], 1)
+            self.assertEqual(report['holds']['independent_video_review_held'], 1)
+            legacy.assert_called_once_with('.', INDEX, b'fixture', row, result, AT)
+
     def test_automatic_request_checks_registration_and_exact_pinned_result_set(self):
         result_set = '8' * 64
         study_ref = '47072646079:1'
@@ -207,6 +242,28 @@ class LapSegmentAuditTests(unittest.TestCase):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     run_lap_segment_audit('.', DAY, INDEX, '47072646079:1', b'fixture', now=lambda: AT, **invalid)
             read.assert_not_called()
+
+    def test_approval_push_without_admitted_video_does_not_seal_or_reuse_official_only_metrics(self):
+        from race_ai.gorical import lap_segment_receipts
+        from scripts.keirin_gorical_score import GENUINE_RUNTIME
+
+        report, metrics = self.score()
+        args = SimpleNamespace(repo=Path('.'), day=DAY, index_commit=INDEX, study_ref='47072646079:1',
+                               as_of=AT.isoformat(), result_set_sha256='8' * 64, lap_receipt=Path('unused'))
+        report.update(as_of=args.as_of, result_set_sha256=args.result_set_sha256)
+        runtime = GENUINE_RUNTIME | dict(GITHUB_SHA=INDEX, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
+                                         GITHUB_EVENT_NAME='push', RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        with (patch.dict('os.environ', runtime, clear=True),
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, INDEX)),
+              patch('race_ai.gorical.lap_segment_audit.run_lap_segment_audit', return_value=(report, metrics)),
+              patch.object(lap_segment_receipts, 'find_retained_lap_score') as reused,
+              patch.object(keirin_gorical, '_seal_metrics_report') as seal):
+            visible = keirin_gorical._lap_segment_report(args)
+        self.assertEqual(visible['schema'], lap_segment_receipts.VIDEO_HELD_SCHEMA)
+        self.assertEqual(visible['result_set_sha256'], args.result_set_sha256)
+        self.assertNotIn('segments', visible)
+        reused.assert_not_called()
+        seal.assert_not_called()
 
     def test_research_entrypoint_seals_scores_before_public_output(self):
         report, metrics = self.score()

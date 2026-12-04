@@ -147,10 +147,15 @@ def run_lap_segment_audit(repo, day, index_commit, study_ref, private_pem, *, no
     _, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at)
 
     def approved_video(original, result):
-        from .komatsushima_video import read_approved_lap_review
+        from . import komatsushima_video, lap_video_approvals
 
-        evidence = read_approved_lap_review(repo, index_commit, private_pem, original, result, at)
-        return None if evidence is None else evidence[0]
+        if (result['race_id'] == komatsushima_video.RACE
+                and original['evidence_sha256'] == komatsushima_video.ORIGINAL_SHA
+                and result['result_revision_evidence_sha256'] == komatsushima_video.RESULT_SHA):
+            evidence = komatsushima_video.read_approved_lap_review(repo, index_commit, private_pem, original, result, at)
+            if evidence is not None:
+                return evidence[0]
+        return lap_video_approvals.read_approved_lap_review(repo, index_commit, private_pem, original, result, at)
 
     public, metrics = evaluate_lap_segments(
         attestation, cases, paired_lookup, timing_lookup, index_commit=index_commit, at=at,

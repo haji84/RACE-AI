@@ -112,8 +112,10 @@ def _verify_event(at):
     return payload
 
 
-def _first_home_push_days(repo, code_sha, at):
+def _observation_push_days(repo, code_sha, at):
     from race_ai.gorical.first_home_evaluation import OBSERVATION_ROOT, load_observations
+    from race_ai.gorical.lap_segment_registration import registered_day
+    from race_ai.gorical.lap_video_approvals import APPROVAL_ROOT
 
     event = _github_event()
     base, repository = event.get('before'), event.get('repository')
@@ -122,14 +124,21 @@ def _first_home_push_days(repo, code_sha, at):
             or event.get('ref') != 'refs/heads/main' or event.get('after') != code_sha
             or type(base) is not str or not re.fullmatch('[0-9a-f]{40}', base) or base in (code_sha, '0' * 40)
             or any(event.get(field) is not False for field in ('created', 'deleted', 'forced'))):
-        raise ValueError('GORICAL_FIRST_HOME_UNTRUSTED_PUSH')
+        raise ValueError('GORICAL_OBSERVATION_UNTRUSTED_PUSH')
     _cmd(repo, 'fetch', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', base)
     _, changed = _cmd(repo, '--no-replace-objects', 'diff', '--name-only', '--no-renames', '--diff-filter=AM',
-                      base, code_sha, '--', OBSERVATION_ROOT + '/')
-    pattern = re.compile(re.escape(OBSERVATION_ROOT) + r'/(20[0-9]{2}-[0-9]{2}-[0-9]{2})\.observations\.json')
-    days = sorted({match[1] for path in changed.splitlines() if (match := pattern.fullmatch(path))})
-    if len(days) > MAX_PERIOD_DAYS:
-        raise ValueError('GORICAL_FIRST_HOME_TOO_MANY_REVIEW_DAYS')
+                      base, code_sha, '--', OBSERVATION_ROOT + '/', APPROVAL_ROOT + '/')
+    changed_paths = changed.splitlines()
+
+    def matched_days(root, suffix):
+        pattern = re.compile(re.escape(root) + r'/(20[0-9]{2}-[0-9]{2}-[0-9]{2})' + re.escape(suffix))
+        return sorted({match[1] for path in changed_paths if (match := pattern.fullmatch(path))})
+
+    days = matched_days(OBSERVATION_ROOT, '.observations.json')
+    lap_days = tuple(day for day in matched_days(APPROVAL_ROOT, '.approvals.json')
+                     if registered_day(day) and checked_day(day) <= at.astimezone(JST).date())
+    if len(days) + len(lap_days) > MAX_PERIOD_DAYS:
+        raise ValueError('GORICAL_OBSERVATION_TOO_MANY_REVIEW_DAYS')
     approved = []
     for day in days:
         try:
@@ -139,7 +148,7 @@ def _first_home_push_days(repo, code_sha, at):
                     approved.append(day)
         except (KeyError, OSError, TypeError, ValueError):
             print(json.dumps(dict(state='GORICAL_FIRST_HOME_OBSERVATION_HELD', day_jst=day)), flush=True)
-    return tuple(approved)
+    return tuple(approved), lap_days
 
 
 def _observer_prior_days(repo, index, at):
@@ -510,13 +519,14 @@ def _publish_lap_segment_audit(repo, index, days, private, at):
         and re.fullmatch(r'[a-f0-9]{40}', os.environ.get('GORICAL_RESULT_COMPLETION_HEAD_SHA', ''))
     ):
         return
-    if event not in ('repository_dispatch', 'workflow_run', 'schedule'):
+    if event not in ('repository_dispatch', 'workflow_run', 'schedule', 'push'):
         return
     try:
         from race_ai.gorical.lap_segment_registration import plan_lap_segment_audit
 
         for day in dict.fromkeys(days):
-            plan = plan_lap_segment_audit(repo, day, index, at=at, private_pem=private)
+            plan = plan_lap_segment_audit(repo, day, index, at=at, private_pem=private,
+                                         approved_video_only=event == 'push')
             if plan is not None:
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                     print('lap_segment_audit=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
@@ -582,7 +592,8 @@ def main():
         result_notice = _verify_event(at)
         event = os.environ['GITHUB_EVENT_NAME']
         scheduled = event == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
-        first_home_push = event == 'push'
+        observation_push = event == 'push'
+        lap_push_days = ()
         review_ordered_result = job == 'ordered-result-review'
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
@@ -611,13 +622,17 @@ def main():
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
         if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
             raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
-        if first_home_push:
+        if observation_push:
             if job != 'official-score' or scheduled or review_future:
-                raise ValueError('GORICAL_FIRST_HOME_WRONG_JOB_FOR_PUSH')
-            days = _first_home_push_days(repo, code_sha, at)
-            if not days:
+                raise ValueError('GORICAL_OBSERVATION_WRONG_JOB_FOR_PUSH')
+            days, lap_push_days = _observation_push_days(repo, code_sha, at)
+            if not (days or lap_push_days):
                 return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if lap_push_days:
+            _publish_lap_segment_audit(repo, index, lap_push_days, private, at)
+        if observation_push and not days:
+            return 0
         partial_window = os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')
         if partial_window and not _has_partial_settlement_result(repo, index, days, at, partial_window):
             print(json.dumps(dict(state='HELD_PARTIAL_SETTLEMENT_NO_RESULT')), flush=True)
@@ -665,7 +680,7 @@ def main():
             print(json.dumps(public, sort_keys=True, allow_nan=False), flush=True)
             return 0
         preview_days = _recent_days(at)
-        if result_notice is None:
+        if result_notice is None and not observation_push:
             try:
                 late = _late_completed_observer_days(repo, index, at)
                 if late:
@@ -688,7 +703,7 @@ def main():
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
                                     publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
             projection = dict(report)
-            if first_home_push:
+            if observation_push:
                 if report.get('first_home_crossing', {}).get('observation_packet_sha256') is None:
                     print(json.dumps(dict(state='GORICAL_FIRST_HOME_NO_TRIALS_TO_REVIEW', day_jst=day)), flush=True)
                     continue
@@ -725,7 +740,7 @@ def main():
             if trajectory is not None:
                 logged['trajectory_coverage'] = trajectory
             print(json.dumps(logged, sort_keys=True, allow_nan=False), flush=True)
-        if first_home_push:
+        if observation_push:
             return 0
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:

@@ -45,7 +45,8 @@ jobs:
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_dispatch' && inputs.official_request == '' &&
         github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-lap-segment-audit.yml@refs/heads/main') ||
-       ((github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule') &&
+       ((github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule' ||
+         (github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced)) &&
         inputs.official_request != '' &&
         github.workflow_ref == 'haji84/RACE-AI/.github/workflows/keirin-gorical-score.yml@refs/heads/main'))
     runs-on: ubuntu-24.04
@@ -111,7 +112,8 @@ jobs:
               select(.archive_commit == $pin and .result_set_sha256 == $result_set and .code_sha == $code
                      and .run_id == $run and .run_attempt == $attempt
                      and (.lap_scope_sha256 | test("^[a-f0-9]{64}$"))) | .lap_scope_sha256' <<< "$evidence")"
-            if jq -e '.schema == "GORICAL_PROSPECTIVE_LAP_SEGMENT_REUSED_V1"' <<< "$evidence" >/dev/null; then
+            if jq -e '.schema | IN("GORICAL_PROSPECTIVE_LAP_SEGMENT_REUSED_V1",
+                                  "GORICAL_PROSPECTIVE_LAP_VIDEO_HELD_V1")' <<< "$evidence" >/dev/null; then
               exit 0
             fi
             metrics_sha="$(sha256sum "$sealed" | cut -d ' ' -f 1)"

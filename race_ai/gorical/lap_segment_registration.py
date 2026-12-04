@@ -92,8 +92,8 @@ def lap_result_set_sha256(store_index, day, at):
                        results=revisions))
 
 
-def plan_lap_segment_audit(repo, day, index_commit, *, at, private_pem):
-    """Use only protected index metadata to decide whether to wake the scorer."""
+def plan_lap_segment_audit(repo, day, index_commit, *, at, private_pem, approved_video_only=False):
+    """Use the protected records to decide whether to wake the scorer."""
     if not registered_day(day) or not private_pem:
         return None
     at = _utc(at)
@@ -106,5 +106,16 @@ def plan_lap_segment_audit(repo, day, index_commit, *, at, private_pem):
     result_set = lap_result_set_sha256(store.index, day, at)
     if result_set is None:
         return None
+    if approved_video_only:
+        from .lap_video_approvals import load_approvals
+
+        current_revisions = {
+            (store.index['originals'][race]['evidence_sha256'],
+             store.index['results'][race][-1]['evidence_sha256'])
+            for race in _CASES
+        }
+        if not any((row['official_original_sha256'], row['result_revision_sha256']) in current_revisions
+                   for row in load_approvals(repo, day, as_of=at)):
+            return None
     return dict(day=day, index_commit=index_commit, study_ref=STUDY_REF, as_of=at.isoformat(),
                 result_set_sha256=result_set)

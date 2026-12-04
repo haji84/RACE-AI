@@ -64,6 +64,19 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
+    def test_protected_lap_approval_push_reaches_only_the_research_audit(self):
+        caller = WORKFLOW.read_text()
+        callee = WORKFLOW.with_name('keirin-gorical-lap-segment-audit.yml').read_text()
+        self.assertIn("'docs/evidence/gorical-611/lap-video/*.approvals.json'",
+                      caller.split('  workflow_dispatch:', 1)[0])
+        job = caller.split('  lap-segment-audit:', 1)[1].split('  retained-pace-replay:', 1)[0]
+        self.assertIn("github.event_name == 'push'", job)
+        self.assertIn('!github.event.forced', job)
+        self.assertIn("github.event_name == 'push'", callee)
+        self.assertIn('!github.event.forced', callee)
+        refresh = caller.split('  pages-refresh:', 1)[1].split('  ordered-result-review:', 1)[0]
+        self.assertNotIn("github.event_name == 'push'", refresh)
+
     def test_job_guard_requires_protected_main_and_trusted_source_repositories(self):
         text = WORKFLOW.read_text()
         guard = text.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
@@ -141,7 +154,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                       "needs.signal.outputs.line_hold_run != '')", score)
         self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
-        self.assertIn("(github.event_name == 'push' && 'gorical-first-home-review')", score)
+        self.assertIn("(github.event_name == 'push' && 'gorical-video-review')", score)
         self.assertNotIn("'push'", pages)
         self.assertIn(f"schedule:\n    - cron: '{MATCHED_REVIEW_CRON}'", read_only)
         self.assertIn("(github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && "
