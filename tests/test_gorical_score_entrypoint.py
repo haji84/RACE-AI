@@ -226,7 +226,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             review.assert_called_once_with(repo, 'a' * 40, HEAD, b'fixture-private', scheduled)
             self.assertEqual(json.loads(reread.output)['ordered_mc_calibration_review']['state'], 'fixture-reviewed')
 
-    def test_closed_pace_review_runs_once_from_both_protected_nightly_entry_points(self):
+    def test_closed_pace_parent_publishes_a_plan_without_replaying_forecasts(self):
         at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
         observed = at + timedelta(seconds=12)
         native = notice(action=NIGHTLY_ACTION, client_payload={
@@ -236,40 +236,123 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             ({'schedule': MATCHED_REVIEW_CRON}, {'GITHUB_EVENT_NAME': 'schedule'}),
             (native, {'GITHUB_RUN_ATTEMPT': '1', 'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': at.isoformat()}),
         )
+        plan = dict(official_index_commit='a' * 40, registration_sha256='b' * 64, input_tree_sha256='c' * 64)
         for payload, settings in events:
             with (self.subTest(event=settings),
-                  patch.object(score, 'next_closed_future_review', return_value=None) as future,
+                  patch('race_ai.gorical.comparators._bounded_worker', return_value=plan) as planner,
+                  patch.object(score, '_review_future_pace') as future,
                   patch.object(score, '_publish_ordered_result_review') as ordered,
                   patch.object(score, '_review_matched_period', return_value={'state': 'fixture'}) as matched,
                   patch.object(score, '_publish_lap_segment_audit') as laps):
                 run = self.run_entrypoint(payload, at=at, after_fetch_at=observed, **settings)
                 self.assertEqual(run.result, 0, run.error)
+                argument, = [line.split('=', 1)[1] for line in run.outputs.splitlines()
+                             if line.startswith('nightly_future_pace_plan=')]
+                self.assertEqual(json.loads(argument), plan)
+                future.assert_not_called()
+                planner.assert_called_once()
                 (repo,) = run.fetch.call_args.args
-                future.assert_called_once_with(repo, 'a' * 40, observed)
+                self.assertEqual(planner.call_args.args[1], (repo, 'a' * 40, observed))
+                self.assertLessEqual(planner.call_args.args[2], 8)
                 ordered.assert_called_once()
                 matched.assert_called_once()
                 laps.assert_called_once()
                 self.assertEqual(json.loads(run.output), {'matched_comparison_review': {'state': 'fixture'}})
-                self.assertEqual(json.loads(run.error), {'future_pace_review': {'state': 'NO_NEW_CLOSED_PACE_WINDOW',
-                                                                                'official_index_commit': 'a' * 40}})
                 run.settle.assert_not_called()
                 run.append.assert_not_called()
 
-    def test_nightly_pace_read_failure_keeps_fixed_review_and_lap_audits_running(self):
+    def test_nightly_pace_plan_empty_or_error_leaves_existing_outputs_intact(self):
         at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
-        with (patch.object(score, 'next_closed_future_review', side_effect=OSError('fixture-private-path')) as pace,
-              patch.object(score, '_publish_ordered_result_review') as ordered,
-              patch.object(score, '_review_matched_period', return_value={'state': 'fixture'}) as matched,
+        for error in (None, OSError('fixture-private-path'), TimeoutError('fixture-private-path')):
+            with (self.subTest(error=type(error).__name__),
+                  patch('race_ai.gorical.comparators._bounded_worker', return_value=None, side_effect=error) as planner,
+                  patch.object(score, '_review_future_pace') as future,
+                  patch.object(score, '_publish_ordered_result_review') as ordered,
+                  patch.object(score, '_review_matched_period', return_value={'state': 'fixture'}) as matched,
+                  patch.object(score, '_publish_lap_segment_audit') as laps):
+                run = self.run_entrypoint({'schedule': MATCHED_REVIEW_CRON}, at=at, GITHUB_EVENT_NAME='schedule')
+                self.assertEqual(run.result, 0, run.error)
+                planner.assert_called_once()
+                future.assert_not_called()
+                ordered.assert_called_once()
+                matched.assert_called_once()
+                laps.assert_called_once()
+                self.assertNotIn('nightly_future_pace_plan=', run.outputs)
+                self.assertNotIn('fixture-private-path', run.output + run.error)
+                if error is not None:
+                    self.assertIn('HELD_NIGHTLY_FUTURE_PACE_PLAN', run.error)
+
+    def test_nightly_pace_child_replays_only_the_exact_still_current_plan(self):
+        at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
+        target = dict(REGISTERED, evidence_sha256='b' * 64), 'c' * 64
+        plan = dict(official_index_commit='e' * 40, registration_sha256='b' * 64, input_tree_sha256='c' * 64)
+        scheduled = {'schedule': MATCHED_REVIEW_CRON}
+        settings = dict(GITHUB_JOB='nightly-future-pace-review', GITHUB_EVENT_NAME='schedule',
+                        GORICAL_NIGHTLY_FUTURE_PACE_PLAN=json.dumps(plan))
+        with (patch.object(score, 'next_closed_future_review', return_value=target) as look,
+              patch.object(score, '_review_future_pace', return_value={'saved': {'written': True}}) as review,
+              patch.object(score, '_review_matched_period') as matched,
               patch.object(score, '_publish_lap_segment_audit') as laps):
-            run = self.run_entrypoint({'schedule': MATCHED_REVIEW_CRON}, at=at, GITHUB_EVENT_NAME='schedule')
-        self.assertEqual(run.result, 0, run.error)
-        pace.assert_called_once()
-        ordered.assert_called_once()
-        matched.assert_called_once()
-        laps.assert_called_once()
-        self.assertEqual(json.loads(run.error), {'future_pace_review': {'state': 'HELD_FUTURE_PACE_REVIEW',
-                                                                        'error_type': 'OSError'}})
-        self.assertNotIn('fixture-private-path', run.output + run.error)
+            good = self.run_entrypoint(scheduled, at=at, **settings)
+            self.assertEqual(good.result, 0, good.error)
+            (repo,) = good.fetch.call_args.args
+            self.assertEqual([call.args for call in look.call_args_list],
+                             [(repo, 'e' * 40, at), (repo, 'a' * 40, at)])
+            review.assert_called_once_with(repo, 'e' * 40, HEAD, b'fixture-private', at, target=target)
+            self.assertEqual(json.loads(good.output)['future_pace_review'], {'saved': {'written': True}})
+            matched.assert_not_called()
+            laps.assert_not_called()
+            good.settle.assert_not_called()
+            review.reset_mock()
+            for changed in (None, (target[0], 'f' * 64)):
+                look.side_effect = [target, changed]
+                stale = self.run_entrypoint(scheduled, at=at, **settings)
+                self.assertEqual(stale.result, 0, stale.error)
+                self.assertIn('NIGHTLY_FUTURE_PACE_PLAN_STALE', stale.output)
+                review.assert_not_called()
+            look.side_effect = None
+            look.reset_mock()
+            fork = self.run_entrypoint(scheduled, at=at, archive_ancestor=False, **settings)
+            self.assertEqual(fork.result, 2)
+            look.assert_not_called()
+            review.assert_not_called()
+
+            look.return_value = (target[0], 'f' * 64)
+            mismatch = self.run_entrypoint(scheduled, at=at, **settings)
+            self.assertEqual(mismatch.result, 2)
+            look.assert_called_once()
+            review.assert_not_called()
+            look.return_value = target
+            look.reset_mock()
+            for payload, change in (
+                (scheduled, {'GORICAL_NIGHTLY_FUTURE_PACE_PLAN': '{}'}),
+                (scheduled, {'GORICAL_SCORE_DAY': '2026-12-09'}),
+                (scheduled, {'GORICAL_PACE_CLOSED_CHECK': 'true'}),
+                (scheduled, {'GITHUB_REF_PROTECTED': 'false'}),
+                ({'schedule': '0 0 * * *'}, {}),
+                (notice(), {'GITHUB_EVENT_NAME': 'repository_dispatch'}),
+            ):
+                denied = self.run_entrypoint(payload, at=at, **(settings | change))
+                self.assertEqual(denied.result, 2)
+                denied.fetch.assert_not_called()
+            look.assert_not_called()
+            review.assert_not_called()
+
+            native = notice(action=NIGHTLY_ACTION, client_payload={
+                'run_id': RUN, 'run_attempt': 1, 'head_sha': HEAD, 'day': '2026-12-10',
+            })
+            admitted = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_RUN_ATTEMPT='1',
+                            GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=at.isoformat())
+            bot = self.run_entrypoint(native, at=at, **(settings | admitted))
+            self.assertEqual(bot.result, 0, bot.error)
+            review.assert_called_once()
+            review.reset_mock()
+            denied = self.run_entrypoint(native, at=at, **(settings | admitted | {
+                'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': '',
+            }))
+            self.assertEqual(denied.result, 2)
+            denied.fetch.assert_not_called()
+            review.assert_not_called()
 
     def test_ordinary_result_notice_does_not_trigger_future_pace_review(self):
         at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
@@ -512,7 +595,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertFalse(check(dict(verified_originals=0, result_revisions_in_index=0, scored=0)))
 
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
-                       archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
+                       archive_results=None, archive_error=None, cipher_error=None, archive_delta=None, archive_ancestor=True,
                        score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
                        after_fetch_at=None, append_error=None, review_diff='', first_home_score=None,
                        v2_settlement_proofs=None, owner_result_proof=None, owner_held_result_proof=None, **changes):
@@ -536,7 +619,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             if archive_delta is None:
                 archive_delta = f'M\t{store.path}\nA\t{path}/{"c" * 64}.sealed.json'
 
-            def git(_repo, *args):
+            def git(_repo, *args, **kwargs):
+                if 'merge-base' in args and not archive_ancestor:
+                    return 1, ''
                 if 'diff' in args:
                     return 0, review_diff
                 return (0, archive_delta if 'diff-tree' in args else env['GITHUB_SHA'])
