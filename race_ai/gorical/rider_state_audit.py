@@ -84,8 +84,44 @@ def _revision_checks(source, reader, card, model_at, config, states, state_sha):
     return checks, held
 
 
-def _state_effect(payload, source, *, reader=None):
-    """Rebuild the original state and isolate the last admitted official result."""
+def _selected_history_row(source, reader, card, admitted, at, revision_sha):
+    if reader is None:
+        return None
+    rows = source.comparison_args['history_args']['history_records']
+    selected = [row for row in rows if row.get('result_revision_evidence_sha256') == revision_sha]
+    if len(selected) != 1:
+        return None
+    row = selected[0]
+    race_id, observed = row['race_id'], clock(row['result_at'])
+    projection = official_history_record(row, at.isoformat())
+    if observed >= at or projection is None:
+        return None
+    store = reader._store(row['day'])
+    original = store.index['originals'].get(race_id)
+    versions = store.index['results'].get(race_id, ())
+    visible = [version for version in versions if clock(version['observed_at']) <= at]
+    clocks = [clock(version['observed_at']) for version in visible]
+    if (not original or original['race_id'] != race_id
+            or original['evidence_sha256'] != checked_sha(row['source_original_evidence_sha256'])
+            or not visible or any(earlier >= later for earlier, later in zip(clocks, clocks[1:]))
+            or visible[-1]['race_id'] != race_id or visible[-1]['evidence_sha256'] != revision_sha
+            or clocks[-1] != observed or sum(version['evidence_sha256'] == revision_sha for version in versions) != 1):
+        return None
+
+    projected, _ = _admit_history([projection], card['race_id'], at)
+    if len(projected) != 1:
+        return None
+    positions = [position for position, item in enumerate(admitted) if item == projected[0]]
+    if len(positions) != 1:
+        return None
+    position = positions[0]
+    past_riders = {rider['rider_id'] for rider in admitted[position][3].values()}
+    shared_cars = {car for car, rider in card['cars'].items() if rider['rider_id'] in past_riders}
+    return (row, observed, position, shared_cars) if shared_cars else None
+
+
+def _state_effect(payload, source, *, reader=None, result_revision_sha256=None):
+    """Verify frozen state, then isolate the requested or most recent admitted result."""
     race_id = payload['race_id']
     at = clock(payload['input_at'])
     cutoff = clock(payload['cutoff_at'])
@@ -116,6 +152,21 @@ def _state_effect(payload, source, *, reader=None):
     proof = dict(training_races=len(admitted), with_result_state_sha256=state_sha,
                  riders_with_history=sum(bool(state['observations']) for state in states.values()),
                  changed_ability_riders=0)
+    if result_revision_sha256 is not None:
+        selected = _selected_history_row(source, reader, card, admitted, model_at, result_revision_sha256)
+        proof['selected_revision'] = None
+        if selected is None:
+            return proof
+        row, observed, position, shared_cars = selected
+        without = _rider_state(card, admitted[:position] + admitted[position + 1:], model_at, config)
+        proof['changed_ability_riders'] = sum(
+            any(states[car][field] != without[car][field] for field in _STATE_FIELDS) for car in shared_cars)
+        proof['selected_revision'] = dict(
+            result_revision_sha256=result_revision_sha256, result_available_at=observed.isoformat(),
+            official_result_race_id=row['race_id'], official_original_sha256=row['source_original_evidence_sha256'],
+            shared_riders=len(shared_cars),
+            without_result_state_sha256=_sha({str(car): value for car, value in without.items()}))
+        return proof
     if admitted:
         latest_available, latest_race = admitted[-1][:2]
         matches = [row for row in args['history_args']['history_records'] if row['race_id'] == latest_race]
@@ -144,17 +195,24 @@ def _earliest_retained(repo, index, day, originals, *, limit=AUDIT_LIMIT):
     return tuple(slot for race in ordered if (slot := _slot(day, race)) in retained)[:limit]
 
 
-def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, slots=None):
+def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, slots=None,
+                       result_revision_sha256=None):
     """Read a bounded cohort of genuine origins and verify their effective rider state.
 
     Explicit slots must all belong to this day's independently verified originals.
-    Without a selection, inspect the same earliest retained cohort as usual.
+    An exact result revision requires explicit slots and must have been admitted
+    to the frozen inputs. Without a selection, inspect the earliest cohort.
     """
     repo, index, at = Path(repo), _git_pin(index), _utc(at)
     if (not private_pem or checked_day(day) > at.astimezone(JST).date()
             or type(limit) is not int or not 1 <= limit <= AUDIT_LIMIT):
         raise ValueError('GORICAL_RIDER_STATE_AUDIT_SCOPE')
     explicit_scope = slots is not None
+    selected_revision = result_revision_sha256 is not None
+    if selected_revision:
+        if not explicit_scope:
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_SELECTED_REVISION')
+        result_revision_sha256 = checked_sha(result_revision_sha256, 'GORICAL_RIDER_STATE_AUDIT_SELECTED_REVISION')
     if explicit_scope:
         if type(slots) not in (tuple, list) or not 1 <= len(slots) <= limit:
             raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
@@ -172,7 +230,10 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, 
     else:
         slots = _earliest_retained(repo, index, day, originals, limit=limit)
     counts = Counter(target_slots=len(slots))
-    if explicit_scope:
+    if selected_revision:
+        counts.update(selected_revision_admitted=0, selected_revision_effect_forecasts=0,
+                      selected_revision_ability_riders_changed=0)
+    elif explicit_scope:
         counts['material_result_revision_pairs_changing_states'] = 0
     holds = Counter()
     records, readers = [], {}
@@ -206,7 +267,7 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, 
             holds['source_history'] += 1
             continue
         try:
-            replay = _state_effect(payload, source, reader=reader)
+            replay = _state_effect(payload, source, reader=reader, result_revision_sha256=result_revision_sha256)
         except _ERRORS:
             holds['state_binding'] += 1
             continue
@@ -215,17 +276,26 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, 
         counts['training_race_references'] += replay['training_races']
         counts['states_changed_by_official_result'] += bool(replay['changed_ability_riders'])
         counts['ability_riders_changed'] += replay['changed_ability_riders']
-        revisions = replay['revision_checks']
-        counts['result_revision_pairs_read_back'] += len(revisions)
-        counts['material_result_revision_pairs'] += sum(row['model_facts_changed'] for row in revisions)
-        counts['result_revision_pairs_changing_states'] += sum(bool(row['riders_changed']) for row in revisions)
-        if explicit_scope:
-            counts['material_result_revision_pairs_changing_states'] += sum(
-                row['model_facts_changed'] and bool(row['riders_changed']) for row in revisions)
-        counts['equivalent_revisions_preserving_states'] += sum(
-            not row['model_facts_changed'] and not row['riders_changed'] for row in revisions)
-        if replay['revision_checks_held']:
-            holds['result_revision_binding'] += replay['revision_checks_held']
+        if selected_revision:
+            if replay['selected_revision'] is None:
+                holds['selected_revision_not_admitted'] += 1
+            else:
+                changed = replay['changed_ability_riders']
+                counts['selected_revision_admitted'] += 1
+                counts['selected_revision_effect_forecasts'] += bool(changed)
+                counts['selected_revision_ability_riders_changed'] += changed
+        else:
+            revisions = replay['revision_checks']
+            counts['result_revision_pairs_read_back'] += len(revisions)
+            counts['material_result_revision_pairs'] += sum(row['model_facts_changed'] for row in revisions)
+            counts['result_revision_pairs_changing_states'] += sum(bool(row['riders_changed']) for row in revisions)
+            if explicit_scope:
+                counts['material_result_revision_pairs_changing_states'] += sum(
+                    row['model_facts_changed'] and bool(row['riders_changed']) for row in revisions)
+            counts['equivalent_revisions_preserving_states'] += sum(
+                not row['model_facts_changed'] and not row['riders_changed'] for row in revisions)
+            if replay['revision_checks_held']:
+                holds['result_revision_binding'] += replay['revision_checks_held']
         records.append(dict(replay, origin_sha256=origin['evidence_sha256'],
                             producer_code_sha256=payload['code_commit'], input_archive_commit=pin,
                             forecast_sha256=payload['forecast_sha256']))
@@ -237,5 +307,8 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, 
     report = dict(schema=PUBLIC_SCHEMA, day_jst=day, archive_commit=index, state=state,
                   counts=dict(counts), holds=dict(holds), details_sha256=digest(records))
     if explicit_scope:
-        report['selected_scope_sha256'] = digest(dict(day=day, slots=sorted(slots)))
+        scope = dict(day=day, slots=sorted(slots))
+        if selected_revision:
+            scope['result_revision_sha256'] = result_revision_sha256
+        report['selected_scope_sha256'] = digest(scope)
     return report, dict(records=records)

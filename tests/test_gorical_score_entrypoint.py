@@ -1320,6 +1320,36 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                     self.assertTrue(run.intact)
                     run.fetch.assert_not_called()
 
+    def test_rider_state_exact_result_revision_is_private_and_requires_manual_slots(self):
+        from race_ai.gorical import rider_state_audit
+
+        revision = 'c' * 64
+        slot = 'b' * 64
+        inputs = dict(rider_state_audit_slots=slot, rider_state_audit_result_revision=revision)
+        day = '2026-12-01'
+        public = dict(schema=rider_state_audit.PUBLIC_SCHEMA, counts={'target_slots': 1})
+        private = dict(records=[dict(official_revision_sha256=revision)])
+        with TemporaryDirectory() as directory:
+            settings = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                            GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day,
+                            GORICAL_RIDER_STATE_AUDIT='true',
+                            GORICAL_COMPARISON_METRICS=str(Path(directory) / 'exact-revision.sealed.json'))
+            with patch.object(rider_state_audit, 'audit_rider_states', return_value=(public, private)) as audit:
+                good = self.run_entrypoint(dict(inputs=inputs), **settings)
+                self.assertEqual(good.result, 0, good.error)
+                self.assertEqual(audit.call_args.kwargs['result_revision_sha256'], revision)
+                self.assertEqual(audit.call_args.kwargs['slots'], (slot,))
+            self.assertNotIn(revision, good.output + good.error)
+            self.assertEqual(good.seal.call_args.kwargs['metrics']['metrics'], private)
+            for change in (dict(rider_state_audit_slots=''), dict(rider_state_audit_result_revision='x' * 64),
+                           dict(rider_state_audit_result_revision=123)):
+                with self.subTest(change=change):
+                    held = self.run_entrypoint(dict(inputs=inputs | change), **settings)
+                    self.assertEqual(held.result, 2)
+                    self.assertNotIn(revision, held.output + held.error)
+                    held.fetch.assert_not_called()
+                    held.seal.assert_not_called()
+
     def test_nightly_rider_state_audit_uses_the_just_closed_day_before_future_comparison_closes(self):
         from race_ai.gorical import rider_state_audit, score_privacy
 
