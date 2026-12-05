@@ -12,7 +12,7 @@ from research.chatgpt_dt_r1.venues import VenueStore
 
 from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, _git_pin, _slot, _utc
 from .model import MODEL_VERSION, SimulationConfig, _admit_history, _card, _history_digest, _rider_state, _sha
-from .official import _source_bundle
+from .official import _source_bundle, official_history_record
 from .replay import JST
 from .settlement import _verified_payload
 from .shadow_archive import _origin_paths, verify_day_records
@@ -24,7 +24,67 @@ _STATE_FIELDS = ('baseline', 'form')
 _ERRORS = (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError)
 
 
-def _state_effect(payload, source):
+def _previous_revision(row, reader, input_at):
+    if clock(row['result_at']) >= input_at:
+        return None
+    race_id = row['race_id']
+    store = reader._store(row['day'])
+    visible = [version for version in store.index['results'].get(race_id, ())
+               if clock(version['observed_at']) < input_at]
+    if len(visible) < 2:
+        return None
+    latest, predecessor = visible[-1], visible[-2]
+    if (latest['evidence_sha256'] != checked_sha(row['result_revision_evidence_sha256']) or
+            clock(latest['observed_at']) != clock(row['result_at'])):
+        raise ValueError('GORICAL_RIDER_STATE_REVISION_BINDING')
+    earlier_at = clock(predecessor['observed_at'])
+    earlier = reader._latest(store, store.index['originals'][race_id], visible[:-1], earlier_at)
+    if (earlier is None or earlier['race_id'] != race_id or clock(earlier['result_at']) != earlier_at or
+            checked_sha(earlier['result_revision_evidence_sha256']) != predecessor['evidence_sha256']):
+        raise ValueError('GORICAL_RIDER_STATE_REVISION_READBACK')
+    return earlier
+
+
+def _revision_checks(source, reader, card, model_at, config, states, state_sha):
+    current_inputs = {row['race_id']: row for row in source.history}
+    input_clock = model_at.isoformat()
+    checks, held = [], 0
+    for current in source.comparison_args['history_args']['history_records']:
+        try:
+            previous = _previous_revision(current, reader, model_at)
+            if previous is None:
+                continue
+            old_input = official_history_record(previous, input_clock)
+            new_input = official_history_record(current, input_clock)
+            race_id = current['race_id']
+            if new_input != current_inputs.get(race_id):
+                raise ValueError('GORICAL_RIDER_STATE_REVISION_INPUT')
+            # Use the same target and result availability clocks so delivery
+            # ordering alone cannot change the order of floating-point sums.
+            alternate_history = [row for rid, row in current_inputs.items() if rid != race_id]
+            if old_input is not None:
+                alternate_history.append(dict(old_input, available_at=clock(current['result_at']).isoformat()))
+            alternate, _ = _admit_history(alternate_history, card['race_id'], model_at)
+            previous_states = _rider_state(card, alternate, model_at, config)
+            old_facts = {key: item for key, item in old_input.items() if key != 'available_at'} if old_input else None
+            new_facts = {key: item for key, item in new_input.items() if key != 'available_at'} if new_input else None
+            checks.append(dict(previous_revision_sha256=previous['result_revision_evidence_sha256'],
+                               forecast_revision_sha256=current['result_revision_evidence_sha256'],
+                               previous_result_available_at=previous['result_at'],
+                               forecast_result_available_at=current['result_at'],
+                               previous_revision_admitted=old_input is not None,
+                               forecast_revision_admitted=new_input is not None,
+                               model_facts_changed=old_facts != new_facts,
+                               with_previous_revision_state_sha256=_sha(
+                                   {str(car): value for car, value in previous_states.items()}),
+                               with_forecast_revision_state_sha256=state_sha,
+                               riders_changed=sum(value != previous_states[car] for car, value in states.items())))
+        except _ERRORS:
+            held += 1
+    return checks, held
+
+
+def _state_effect(payload, source, *, reader=None):
     """Rebuild the original state and isolate the last admitted official result."""
     race_id = payload['race_id']
     at = clock(payload['input_at'])
@@ -68,6 +128,9 @@ def _state_effect(payload, source):
                      official_revision_sha256=checked_sha(matches[0]['result_revision_evidence_sha256']),
                      without_result_state_sha256=_sha({str(car): value for car, value in without.items()}),
                      changed_ability_riders=changed)
+    if reader is not None:
+        proof['revision_checks'], proof['revision_checks_held'] = _revision_checks(
+            source, reader, card, model_at, config, states, state_sha)
     return proof
 
 
@@ -120,7 +183,7 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
             holds['source_history'] += 1
             continue
         try:
-            replay = _state_effect(payload, source)
+            replay = _state_effect(payload, source, reader=reader)
         except _ERRORS:
             holds['state_binding'] += 1
             continue
@@ -129,6 +192,14 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
         counts['training_race_references'] += replay['training_races']
         counts['states_changed_by_official_result'] += bool(replay['changed_ability_riders'])
         counts['ability_riders_changed'] += replay['changed_ability_riders']
+        revisions = replay['revision_checks']
+        counts['result_revision_pairs_read_back'] += len(revisions)
+        counts['material_result_revision_pairs'] += sum(row['model_facts_changed'] for row in revisions)
+        counts['result_revision_pairs_changing_states'] += sum(bool(row['riders_changed']) for row in revisions)
+        counts['equivalent_revisions_preserving_states'] += sum(
+            not row['model_facts_changed'] and not row['riders_changed'] for row in revisions)
+        if replay['revision_checks_held']:
+            holds['result_revision_binding'] += replay['revision_checks_held']
         records.append(dict(replay, origin_sha256=origin['evidence_sha256'],
                             producer_code_sha256=payload['code_commit'], input_archive_commit=pin,
                             forecast_sha256=payload['forecast_sha256']))
