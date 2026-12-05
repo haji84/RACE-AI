@@ -669,6 +669,30 @@ def _publish_lap_segment_audit(repo, index, days, private, at):
         print(json.dumps(dict(state='HELD_LAP_SEGMENT_AUDIT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_joint_finish_score(repo, index, days, at, result_notice=None):
+    if os.environ.get('GITHUB_JOB') != 'official-score':
+        return
+    try:
+        from race_ai.gorical.joint_finish_auto import DAY, EVENTS, plan_joint_finish_score
+
+        event = os.environ['GITHUB_EVENT_NAME']
+        if DAY not in days or event not in EVENTS or os.getenv(NIGHTLY_SOURCE):
+            return
+        completion = None
+        if event == 'workflow_run':
+            run_id = os.environ.get('GORICAL_RESULT_COMPLETION_RUN_ID', '')
+            head_sha = os.environ.get('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
+            if not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or not re.fullmatch(r'[a-f0-9]{40}', head_sha):
+                return
+            completion = dict(run_id=run_id, head_sha=head_sha)
+        plan = plan_joint_finish_score(repo, index, at=at, notice=result_notice, completion=completion)
+        if plan is not None:
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('joint_finish_request=' + json.dumps(plan, separators=(',', ':'), allow_nan=False), file=output)
+    except (GitCipherArchiveError, ImportError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_JOINT_FINISH_SCORE_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _publish_weather_result_plan(repo, index, days, at):
     if os.environ['GITHUB_EVENT_NAME'] not in ('repository_dispatch', 'workflow_run'):
         return
@@ -915,6 +939,7 @@ def main():
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
+            _publish_joint_finish_score(repo, index, days, datetime.now(timezone.utc))
             _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
             return 0
         if review_future:
@@ -1091,6 +1116,7 @@ def main():
         followup_at = datetime.now(timezone.utc)
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
         _publish_lap_segment_audit(repo, index, days, private, followup_at)
+        _publish_joint_finish_score(repo, index, days, followup_at, result_notice)
         _publish_weather_result_plan(repo, index, days, followup_at)
         _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:
