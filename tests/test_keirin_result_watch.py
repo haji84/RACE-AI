@@ -225,6 +225,37 @@ class ResultWatchTests(unittest.TestCase):
         self.assertEqual(out['state'], 'RESULT_OBSERVER_WINDOW_ENDED')
         self.assertEqual((out['ticks'], out['publication_acks']), (1, 1))
 
+    def test_scoped_official_recovery_uses_the_existing_window_and_keeps_its_notice(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        evidence = dict(day=DAY, archive_commit='b' * 40, result_sha256='c' * 64)
+        slots = {'a' * 64, 'b' * 64}
+        admissions = []
+
+        def settle(**kwargs):
+            self.assertEqual(kwargs['days'], (DAY,))
+            self.assertEqual(kwargs['slot_hashes'], slots)
+            window = kwargs.get('within_window', lambda: True)
+            admissions.append(window())
+            kwargs['on_result_ready'](**evidence)
+            self.clock.sleep(60)
+            admissions.append(window())
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=1,
+                        provider_denied=False, source_unavailable=False, publication_acks=1,
+                        published_races=1, safe_diagnostics=[])
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results',
+                   'GITHUB_ACTOR_ID': '41898282', 'GITHUB_ACTOR': 'github-actions[bot]'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', side_effect=settle),
+              patch.object(watch, '_dispatch_official_result_ready', return_value=True) as dispatch):
+            report = self.run_case(duration_seconds=60, observation_day=DAY,
+                                   observation_slots=','.join(sorted(slots)))
+        self.assertEqual(admissions, [True, False])
+        self.assertEqual(report['state'], 'RESULT_OBSERVER_WINDOW_ENDED')
+        self.assertEqual((report['ticks'], report['published_races'], report['result_ready_notices_sent']), (1, 1, 1))
+        self.assertEqual(dispatch.call_args.args[:3], (DAY, 'b' * 40, 'c' * 64))
+
     def test_scoped_observer_notifies_each_archived_result_before_interrupted_tick(self):
         from scripts import keirin_official_nationwide_continuation as continuation
 

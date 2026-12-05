@@ -234,29 +234,31 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         sent = _dispatch_official_result_ready(day, archive_commit, result_sha256, commit=commit, clock=clock)
         summary['result_ready_notices_sent' if sent else 'result_ready_notices_held'] += 1
 
-    observer_clock = monotonic
-    immediate_limit = 0
-    if selection is None:
-        started = None
+    started = None
 
-        def observer_clock():
-            nonlocal started
+    def observer_clock():
+        nonlocal started
+        current = monotonic()
+        if started is None:
+            started = current
+        return current
+
+    def within_window():
+        try:
             current = monotonic()
-            if started is None:
-                started = current
-            return current
+            return type(current) in (int, float) and started <= current < started + duration_seconds
+        except Exception:
+            return False
 
-        def within_window():
-            try:
-                current = monotonic()
-                return type(current) in (int, float) and started <= current < started + duration_seconds
-            except Exception:
-                return False
-
-        scope = dict(within_window=within_window)
-    else:
+    # Automatic recovery shares the ordinary observer's deadline. Explicit
+    # owner rechecks keep their selected-race behavior.
+    automatic = selection is None or (
+        os.getenv('GITHUB_ACTOR_ID') == '41898282' and os.getenv('GITHUB_ACTOR') == 'github-actions[bot]')
+    scope = dict(within_window=within_window) if automatic else {}
+    immediate_limit = 0
+    if selection is not None:
         day, slots = selection
-        scope = dict(days=(day,), slot_hashes=slots)
+        scope.update(days=(day,), slot_hashes=slots)
         if 1 <= len(slots) <= RESULT_IMMEDIATE_NOTICE_SLOT_LIMIT:
             immediate_limit = len(slots)
         summary['requested_slot_count'] = len(slots)
