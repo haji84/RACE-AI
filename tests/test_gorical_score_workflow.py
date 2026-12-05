@@ -64,6 +64,34 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
+    def test_nightly_rider_audit_has_an_independent_protected_schedule_and_source_gate(self):
+        text = WORKFLOW.read_text()
+        audit = text.split('  nightly-rider-state:\n', 1)[1].split('\n  weather-result-score:', 1)[0]
+        guard = audit.split('${{', 1)[1].split('}}', 1)[0]
+        guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+
+        def allowed(event, *, action='', cron=MATCHED_REVIEW_CRON, protected=True, ready='true', nightly=''):
+            github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                     event_name=event, event=SimpleNamespace(action=action, schedule=cron))
+            needs = SimpleNamespace(signal=SimpleNamespace(result='success',
+                outputs=SimpleNamespace(ready=ready, nightly_source=nightly)))
+            return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs))
+
+        admitted = dict(action=NIGHTLY_ACTION, nightly='2026-12-06T00:24:00+09:00')
+        self.assertTrue(allowed('schedule'))
+        self.assertTrue(allowed('repository_dispatch', **admitted))
+        self.assertFalse(allowed('repository_dispatch', action=NIGHTLY_ACTION))
+        self.assertFalse(allowed('repository_dispatch', **(admitted | {'action': EARLY_ACTION})))
+        self.assertFalse(allowed('repository_dispatch', protected=False, **admitted))
+        self.assertFalse(allowed('schedule', cron='0 15 * * *'))
+        self.assertFalse(allowed('schedule', ready='false'))
+        self.assertFalse(allowed('workflow_dispatch'))
+        self.assertIn('contents: read', audit)
+        self.assertNotIn('contents: write', audit)
+        self.assertIn('cancel-in-progress: false', audit)
+        self.assertIn('GORICAL_NIGHTLY_SOURCE_ADMITTED_AT: ${{ needs.signal.outputs.nightly_source }}', audit)
+        self.assertNotIn('TICKET_POLICY_REPLAY', audit)
+
     def test_rider_audit_selection_is_never_exported_into_a_step_environment(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('      rider_state_audit_slots:', workflow)
