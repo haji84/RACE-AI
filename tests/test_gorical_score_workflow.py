@@ -64,6 +64,31 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
+    def test_authenticated_result_updates_have_their_own_serial_queue(self):
+        text = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
+        group = text.split('      group: >-\n', 1)[1].split('      cancel-in-progress:', 1)[0].strip()
+        expr = ' '.join(group.removeprefix('${{').removesuffix('}}').split())
+        expr = expr.replace('&&', ' and ').replace('||', ' or ')
+
+        def queue(event_name, *, action='', path='', nightly='', line_hold='', weather='', humidity=''):
+            github = SimpleNamespace(event_name=event_name,
+                                     event=SimpleNamespace(action=action, workflow_run=SimpleNamespace(path=path)))
+            inputs = SimpleNamespace(weather_retain_run=weather, weather_score_retain_run=humidity)
+            needs = SimpleNamespace(signal=SimpleNamespace(
+                outputs=SimpleNamespace(nightly_source=nightly, line_hold_run=line_hold)))
+            return eval(expr, {'__builtins__': {}}, dict(github=github, inputs=inputs, needs=needs))
+
+        self.assertEqual(queue('repository_dispatch', action=EARLY_ACTION), 'gorical-official-result-ready')
+        self.assertEqual(queue('workflow_run', action='completed', path=RESULT_PATH), 'gorical-official-score')
+        self.assertEqual(queue('workflow_run', action='completed', path=OFFICIAL_PATH), 'gorical-official-score')
+        self.assertEqual(queue('repository_dispatch', action=ACTION), 'gorical-official-score')
+        self.assertEqual(queue('repository_dispatch', action=NIGHTLY_ACTION, nightly='2026-12-05T00:00:00Z'),
+                         'gorical-matched-period-review')
+        self.assertEqual(queue('workflow_dispatch', humidity='1'), 'gorical-weather-score-retention')
+        self.assertEqual(queue('workflow_run', path=WEATHER_PATH), 'gorical-weather-evidence')
+        self.assertEqual(queue('workflow_run', path=PACE_PATH), 'gorical-pace-evidence')
+        self.assertIn('      cancel-in-progress: false\n      queue: max\n', text)
+
     def test_protected_lap_approval_push_reaches_only_the_research_audit(self):
         caller = WORKFLOW.read_text()
         callee = WORKFLOW.with_name('keirin-gorical-lap-segment-audit.yml').read_text()

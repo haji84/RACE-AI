@@ -356,9 +356,13 @@ jobs:
       contents: write
       actions: read
     concurrency:
+      # A single-day result notice can be scored while completed observers reconcile older dates.
+      # Both paths use the archive's fast-forward append and verify existing revisions on retry.
       group: >-
         ${{ (github.event_name == 'push' && 'gorical-video-review') ||
         (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '') && 'gorical-matched-period-review' ||
+        (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+          'gorical-official-result-ready') ||
         (needs.signal.outputs.line_hold_run != '' && 'gorical-line-hold-retention') ||
         (github.event_name == 'workflow_dispatch' && inputs.weather_score_retain_run != '' && 'gorical-weather-score-retention') ||
         ((github.event.workflow_run.path == '.github/workflows/keirin-gorical-research.yml' ||

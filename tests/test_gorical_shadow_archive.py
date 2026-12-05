@@ -268,15 +268,31 @@ class GoricalShadowArchiveTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         args = dict(official_index_commit=pin, code_commit=code, synthetic_local=True,
                     refresh=dict(run_id='12345', observed_at=f'{day}T04:00:00+00:00'))
-        saved = append_score_revision(self.writer, day, projected, encrypted_metrics=first, **args)
+        concurrent_args = dict(args, refresh=dict(args['refresh'], run_id='12346'))
+        push_archive_files = archive._push_archive_files
+
+        def finish_first_scoring_run_then_push_stale_parent(repo, parent, files, message):
+            # The slower job has prepared its write when another clone wins the first push.
+            with patch.object(archive, '_push_archive_files', push_archive_files):
+                first_result = append_score_revision(self.writer, day, projected, encrypted_metrics=first, **args)
+            self.assertTrue(first_result['written'])
+            status, commit = push_archive_files(repo, parent, files, message)
+            self.assertNotEqual(status, 0)
+            return status, commit
+
+        with patch.object(archive, '_push_archive_files', side_effect=finish_first_scoring_run_then_push_stale_parent) as push:
+            overlapping = append_score_revision(self.reader, day, projected, encrypted_metrics=second, **concurrent_args)
+        push.assert_called_once()
+        self.assertFalse(overlapping['written'])
+        self.assertFalse(overlapping['preview'])
         retry = append_score_revision(self.reader, day, projected, encrypted_metrics=second, **args)
-        self.assertTrue(saved['written'])
-        self.assertEqual(retry, dict(written=False, revision=saved['revision'], preview=True))
+        revision_commit = overlapping['revision']
+        self.assertEqual(retry, dict(written=False, revision=revision_commit, preview=True))
         revision = projected['evaluation_sha256']
         cipher_path = f'{shadow_archive.PREFIX}/scores/{day}/{revision}.metrics.sealed.json'
-        self.assertEqual(archive.read_blob_bytes(self.reader, saved['revision'], cipher_path), first)
+        self.assertEqual(archive.read_blob_bytes(self.reader, revision_commit, cipher_path), first)
         self.assertEqual(shadow_archive.score_preview_source(
-            self.reader, saved['revision'], day, revision, code_commit=code, run_id='12345')['scored'], 1)
+            self.reader, revision_commit, day, revision, code_commit=code, run_id='12345')['scored'], 1)
 
         with_diagnostic = dict(internal, exceptional_podium_races=1)
         public = shadow_archive.public_score_report(day, with_diagnostic, {'input_binding_sha256': 'd' * 64})
