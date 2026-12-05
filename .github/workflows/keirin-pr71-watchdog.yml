@@ -501,6 +501,7 @@ jobs:
           vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
           ((github.event_name == 'schedule' && github.event.schedule == '1-56/5 * * * *') ||
            (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' &&
+            github.event.workflow_run.conclusion == 'success' &&
             github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml'))
         continue-on-error: true
         timeout-minutes: 1

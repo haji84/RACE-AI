@@ -369,6 +369,8 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         registered = steps.split('Check registered prospective studies', 1)[1].split('      - name:', 1)[0]
         self.assertIn("conclusion == 'success'", registered)
         self.assertIn("startsWith(github.event.workflow_run.display_title, 'KEIRIN registered result ')", registered)
+        capture = steps.split('Check for a verified gap in the official capture schedule', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", capture)
 
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)
