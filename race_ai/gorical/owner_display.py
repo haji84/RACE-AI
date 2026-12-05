@@ -122,6 +122,8 @@ def restore_preview(raw, owner_private_pem, destination, *, cipher_sha256, rende
     parent = out.parent
     _require(out.name not in ('', '.', '..') and parent.resolve(strict=True) == parent
              and not any((ancestor / '.git').exists() for ancestor in (parent, *parent.parents)))
+    parent_stat = parent.stat()
+    _require(parent_stat.st_uid == os.geteuid() and not parent_stat.st_mode & 0o022)
     out.mkdir(mode=0o700)
     try:
         (out / 'gorical').mkdir(mode=0o700)

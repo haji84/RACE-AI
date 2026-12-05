@@ -83,6 +83,15 @@ class OwnerDisplayTests(unittest.TestCase):
         self.assertFalse((self.root / 'offline').exists())
         self.assertFalse((self.stage / 'nested').exists())
 
+    def test_restore_refuses_a_parent_writable_by_other_users(self):
+        raw, receipt = self.seal()
+        shared = self.root / 'shared'
+        shared.mkdir()
+        shared.chmod(0o777)
+        with self.assertRaises(ValueError):
+            self.restore(raw, receipt, 'shared/offline')
+        self.assertFalse((shared / 'offline').exists())
+
     def test_even_a_valid_cipher_with_an_unapproved_member_cannot_restore(self):
         raw, receipt = self.seal()
         payload = decrypt_evidence(raw, self.private)
