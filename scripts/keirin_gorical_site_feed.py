@@ -10,7 +10,7 @@ from subprocess import SubprocessError
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.gorical.publication import build_preview_packet
 from race_ai.gorical.shadow_archive import prefetch_day_record_blobs
-from race_ai.gorical.site_feed import _now, preview, publish, scheduled_noop_report
+from race_ai.gorical.site_feed import _now, preview, publish, scheduled_recovery_scope
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE
 from scripts.keirin_gorical_pages_preview import _notification_day, _read_pin
 from scripts.keirin_gorical_shadow import _trusted
@@ -45,20 +45,22 @@ def main(argv=None):
         current = official.fetch_partial_head(repo, with_ancestry=True)
         at = _now()
         day = at.astimezone(RACE_TIMEZONE).date().isoformat()
+        projection_options = {}
         if args.scheduled_recovery:
-            report = scheduled_noop_report(repo, day, current, at=at)
-            if report is not None:
-                print(json.dumps(report, sort_keys=True))
+            slots, current_site = scheduled_recovery_scope(repo, day, current, at=at)
+            if not slots:
+                print(json.dumps(current_site, sort_keys=True))
                 return 0
             if not key:
                 raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
-            prefetch_day_record_blobs(repo, current, day)
+            prefetch_day_record_blobs(repo, current, day, slots=slots)
+            projection_options['slots'] = slots
         if operation == 'attest':
             pin = _read_pin(repo, args.archive_revision, current)
             origin_day = _notification_day(repo, pin, run, code, required_event=event)
             if origin_day != day:
                 raise ValueError('GORICAL_SITE_ORIGIN_DAY')
-        packet = build_preview_packet(repo, day, current, key, at=at)
+        packet = build_preview_packet(repo, day, current, key, at=at, **projection_options)
         if args.preview:
             report = dict(state='GORICAL_SITE_VALIDATED_PRIVATE', day_jst=day, archive_commit=current,
                           code_sha=code, eligible_races=len(preview(packet, now=_now)['races']), published=False)

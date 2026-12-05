@@ -244,7 +244,8 @@ def _result(payload, store, reader, at, cars, *, owner_result=None):
 
 
 def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=None,
-                         owner_result_sha256=None, owner_result_witness=None, forecast_coverage=None):
+                         owner_result_sha256=None, owner_result_witness=None, forecast_coverage=None,
+                         slots=None):
     """Read a fixed archive and return optional diagnostic witnesses outside the packet."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -254,7 +255,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
 
     day = checked_day(day).isoformat()
     _need(type(at) is datetime and bool(private_pem) and type(pin) is str and _COMMIT.fullmatch(pin), 'INPUTS')
-    _need(forecast_coverage is None or (type(forecast_coverage) is dict and not forecast_coverage),
+    _need(forecast_coverage is None or (slots is None and type(forecast_coverage) is dict and not forecast_coverage),
           'COVERAGE_WITNESS_INPUT')
     at = clock(at.isoformat())
     store = official.RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
@@ -274,7 +275,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
     holds, archive_holds, admitted = Counter(), Counter(), {}
     verified_slots = set()
     errors = (KeyError, TypeError, ValueError, OSError, OverflowError)
-    for expected, raw, proof in verify_day_records(repo, pin, day, holds=archive_holds):
+    for expected, raw, proof in verify_day_records(repo, pin, day, holds=archive_holds, slots=slots):
         try:
             verified = clock(proof['latest_server_evidence_at'])
             if forecast_coverage is not None and verified <= at:

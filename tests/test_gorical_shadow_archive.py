@@ -74,6 +74,20 @@ class GoricalArchivePrefetchTests(unittest.TestCase):
                 listing.assert_not_called()
                 fetch.assert_not_called()
 
+    def test_scheduled_recovery_warms_only_the_selected_origin(self):
+        selected, existing = 'b' * 64, 'c' * 64
+        origin = self.origin(selected)
+        prefix = f'{shadow_archive.PREFIX}/{self.day}/'
+        paths = {f'{prefix}{selected}.{kind}.json' for kind in ('origin', 'receipt', 'sealed')}
+        with (patch.object(archive, '_remote', return_value=self.repo),
+              patch.object(archive, '_cmd', side_effect=[(0, 'true'), (0, 'blob:none')]),
+              patch.object(shadow_archive, '_origin_paths', return_value=[origin, self.origin(existing)]),
+              patch.object(archive, 'read_blob_bytes', return_value=self.proof(selected, '123')) as read,
+              patch.object(archive, 'prefetch_pinned_blobs', return_value='PINNED_BATCH_FETCHED') as prefetch):
+            shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day, slots={selected})
+        self.assertEqual(prefetch.call_args_list[0], call(self.repo, self.pin, paths, (prefix,)))
+        read.assert_called_once_with(self.repo, self.pin, origin, max_bytes=16_384)
+
     def test_failed_bulk_fetch_leaves_normal_lazy_reads_available(self):
         for outcome in ('BOUNDED_LAZY_READ_FALLBACK', archive.GitCipherArchiveError('fixture')):
             with (self.subTest(outcome=outcome), patch.object(archive, '_remote', return_value=self.repo),

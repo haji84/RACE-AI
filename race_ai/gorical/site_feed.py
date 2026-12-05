@@ -76,8 +76,8 @@ def preview(packet, *, now=_now):
     return _document(packet['day'], rows)
 
 
-def scheduled_noop_report(repo, day, pin, *, at, store=None):
-    """Decide whether any still-open retained origin needs the full publisher."""
+def scheduled_recovery_scope(repo, day, pin, *, at, store=None):
+    """Find still-open origins that may need publication without decrypting forecasts."""
     from race_ai import keirin_official_nationwide_records as official
 
     from .freeze import _slot
@@ -91,16 +91,17 @@ def scheduled_noop_report(repo, day, pin, *, at, store=None):
     previous = public._previous_candidates(store, head, f'gorical/{day}.json', day, checked)
     published = {row['race_id']: clock(row['cutoff_at']) for row in previous['races']} if previous else {}
     sources = official.RecordStore(repo, day, index_commit=pin).index['originals']
-    paths = set()
+    slots = set()
     for race_id, meta in sources.items():
         cutoff = clock(meta['cutoff_at'])
         if published.get(race_id) == cutoff or not (clock(meta['observed_at']) <= at < cutoff - _WRITE_RESERVE):
             continue
-        paths.add(f'{PREFIX}/{day}/{_slot(day, race_id)}.origin.json')
-    if paths and not paths.isdisjoint(_origin_paths(repo, pin, day)):
-        return None
-    return dict(state='GORICAL_SITE_CURRENT', day_jst=day, added_races=0, published_races=len(published),
-                commit=head, reason='NO_UNPUBLISHED_OPEN_ORIGINS')
+        slots.add(_slot(day, race_id))
+    if slots:
+        paths = set(_origin_paths(repo, pin, day))
+        slots = {slot for slot in slots if f'{PREFIX}/{day}/{slot}.origin.json' in paths}
+    return slots, dict(state='GORICAL_SITE_CURRENT', day_jst=day, added_races=0, published_races=len(published),
+                       commit=head, reason='NO_UNPUBLISHED_OPEN_ORIGINS')
 
 
 def publish(repo, packet, *, store=None, now=_now):

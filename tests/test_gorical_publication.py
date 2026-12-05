@@ -105,6 +105,14 @@ class GoricalPublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publication.checked_packet(packet)
 
+    def test_scoped_projection_passes_only_the_requested_slots_to_origin_verification(self):
+        slots = {self.records[0][0]['slot_sha256']}
+        with self._pinned_reader() as (verify, _):
+            packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                                                      self.witness.private, at=self.at, slots=slots)
+        self.assertEqual(verify.call_args.kwargs['slots'], slots)
+        self.assertEqual([row['race_id'] for row in packet['races']], [fixture.RACE])
+
     def test_preview_coverage_exposes_stage_and_cutoff_without_changing_packet(self):
         from race_ai.gorical import preservation
 

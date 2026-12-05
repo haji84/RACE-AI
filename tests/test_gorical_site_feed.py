@@ -156,9 +156,12 @@ class SiteFeedTests(TestCase):
         with (patch('race_ai.keirin_official_nationwide_records.RecordStore', return_value=SimpleNamespace(
                 index={'originals': sources})) as archive,
               patch('race_ai.gorical.shadow_archive._origin_paths', return_value=paths) as origins):
-            self.assertIsNone(site_feed.scheduled_noop_report(self.repo, DAY, PIN, at=AT, store=self.store))
+            scoped, _ = site_feed.scheduled_recovery_scope(self.repo, DAY, PIN, at=AT, store=self.store)
+            self.assertEqual(scoped, {_slot(DAY, missing['race_id'])})
             origins.return_value = paths[1:]
-            self.assertEqual(site_feed.scheduled_noop_report(self.repo, DAY, PIN, at=AT, store=self.store), {
+            scoped, current = site_feed.scheduled_recovery_scope(self.repo, DAY, PIN, at=AT, store=self.store)
+            self.assertFalse(scoped)
+            self.assertEqual(current, {
                 'state': 'GORICAL_SITE_CURRENT', 'day_jst': DAY, 'added_races': 0,
                 'published_races': 1, 'commit': initial, 'reason': 'NO_UNPUBLISHED_OPEN_ORIGINS',
             })
@@ -237,7 +240,7 @@ class SiteFeedCommandTests(TestCase):
               patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
               patch.object(command.official, 'fetch_partial_head', return_value=PIN),
               patch.object(command, '_now', return_value=AT),
-              patch.object(command, 'scheduled_noop_report', return_value=report) as probe,
+              patch.object(command, 'scheduled_recovery_scope', return_value=(set(), report)) as probe,
               patch.object(command, 'build_preview_packet') as build,
               patch.object(command, 'publish') as writer, redirect_stdout(output)):
             self.assertEqual(command.main(['--repo', '.', '--scheduled-recovery']), 0)
@@ -255,19 +258,20 @@ class SiteFeedCommandTests(TestCase):
         env = {'GORICAL_SITE_PUBLIC_APPROVED': 'true', 'GITHUB_JOB': 'site-trifecta',
                'GITHUB_EVENT_NAME': 'schedule', 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture'}
         projection = packet(row())
+        slots = {'a'*64}
         with (patch.dict('os.environ', env, clear=True),
               patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
               patch.object(command.official, 'fetch_partial_head', return_value=PIN),
               patch.object(command, '_now', return_value=AT),
-              patch.object(command, 'scheduled_noop_report', return_value=None),
+              patch.object(command, 'scheduled_recovery_scope', return_value=(slots, {})),
               patch.object(command, 'prefetch_day_record_blobs') as warm,
               patch.object(command, 'build_preview_packet', return_value=projection) as build,
               patch.object(command, 'publish', return_value={'state': 'GORICAL_SITE_UPDATED'}) as writer,
               redirect_stdout(StringIO())):
             self.assertEqual(command.main(['--repo', '.', '--scheduled-recovery']), 0)
             trusted.assert_called_once_with(Path.cwd(), 'recover', job='site-trifecta')
-        warm.assert_called_once_with(Path.cwd(), PIN, DAY)
-        build.assert_called_once_with(Path.cwd(), DAY, PIN, b'fixture', at=AT)
+        warm.assert_called_once_with(Path.cwd(), PIN, DAY, slots=slots)
+        build.assert_called_once_with(Path.cwd(), DAY, PIN, b'fixture', at=AT, slots=slots)
         writer.assert_called_once_with(Path.cwd(), projection)
 
     def test_only_the_protected_schedule_can_request_recovery_without_an_attestation(self):
