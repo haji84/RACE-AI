@@ -210,7 +210,8 @@ def _shortlists(forecast, cars, selection):
     return ranked
 
 
-def _result(payload, store, reader, at, cars):
+def _result(payload, store, reader, at, cars, *, owner_result=None):
+    from .official import _admitted_result_at
     from .settlement import _official_finish
 
     race_id = payload['race_id']
@@ -222,8 +223,18 @@ def _result(payload, store, reader, at, cars):
         loader = (lambda: reader._latest(store, original, eligible, at)) if eligible else None
         return original, loader, [meta['evidence_sha256'] for meta in eligible]
 
-    decision, indexed, _, admitted = _official_finish(payload, lookup, at)
-    if admitted is not None:
+    decision, indexed, revision, admitted = _official_finish(
+        payload, lookup, at, keep_nonnormal=owner_result is not None)
+    if owner_result is not None:
+        expected = owner_result['evidence_sha256']
+        _need(admitted is not None and revision == expected, 'OWNER_RESULT_REVISION')
+        truth, source, _ = admitted
+        _need(_admitted_result_at(source, at.isoformat()) == clock(owner_result['observed_at'])
+              and sorted(rider['car'] for rider in source['riders']) == cars, 'OWNER_RESULT_ADMISSION')
+        _need(truth is not None or decision == 'normal_official_result_unavailable', 'OWNER_RESULT_ADMISSION')
+        if truth is not None:
+            _need(sorted(truth['finish']) == cars, 'OWNER_RESULT_FIELD')
+    if admitted is not None and admitted[0] is not None:
         finish = admitted[0]['finish']
         if set(finish) == set(cars):
             return 'VERIFIED', finish[:3]
@@ -232,8 +243,9 @@ def _result(payload, store, reader, at, cars):
     return 'HELD', None
 
 
-def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=None):
-    """Read a fixed archive and return only fields approved for the public preview."""
+def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=None,
+                         owner_result_sha256=None, owner_result_witness=None):
+    """Read a fixed archive, keeping the optional exact owner result witness outside the packet."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
 
@@ -247,6 +259,15 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
     _need(store.head == pin, 'ARCHIVE_BINDING')
     originals = {race_id: meta for race_id, meta in store.index['originals'].items()
                  if clock(meta['observed_at']) <= at}
+    owner_race = owner_result = None
+    if owner_result_sha256 is not None or owner_result_witness is not None:
+        _need(type(owner_result_sha256) is str and re.fullmatch(r'[0-9a-f]{64}', owner_result_sha256)
+              and type(owner_result_witness) is dict and not owner_result_witness, 'OWNER_RESULT_INPUT')
+        matches = [(race_id, result) for race_id, versions in store.index['results'].items()
+                   for result in versions if result['evidence_sha256'] == owner_result_sha256]
+        _need(len(matches) == 1, 'OWNER_RESULT_INDEX')
+        owner_race, owner_result = matches[0]
+        _need(clock(owner_result['observed_at']) < at, 'OWNER_RESULT_CLOCK')
     reader = OfficialHistory(store, private_pem)
     holds, archive_holds, admitted = Counter(), Counter(), {}
     errors = (KeyError, TypeError, ValueError, OSError, OverflowError)
@@ -264,6 +285,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
         identity = row['cipher_sha256'], proof['evidence_sha256']
         identities, _, _ = admitted.setdefault(race_id, (set(), payload, verified))
         if identity in identities:
+            _need(race_id != owner_race, 'OWNER_RESULT_DUPLICATE')
             holds['duplicate_original'] += 1
         identities.add(identity)
 
@@ -282,7 +304,8 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
         except errors:
             holds['forecast_market_held'] += 1
             continue
-        status, top3 = _result(payload, store, reader, at, cars)
+        status, top3 = _result(payload, store, reader, at, cars,
+                               owner_result=owner_result if race_id == owner_race else None)
         if status == 'HELD':
             holds['official_result_held'] += 1
         races.append(dict(race_id=race_id, cutoff_at=clock(payload['cutoff_at']).isoformat(),
@@ -291,5 +314,10 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
     if archive_holds:
         holds['archive_origin_held'] = sum(archive_holds.values())
     races.sort(key=lambda row: (clock(row['cutoff_at']), row['race_id']))
-    return checked_packet(dict(schema=SCHEMA, day=day, observed_at=at.isoformat(), archive_commit=pin,
-                               official_originals=len(originals), holds=dict(holds), races=races))
+    packet = checked_packet(dict(schema=SCHEMA, day=day, observed_at=at.isoformat(), archive_commit=pin,
+                                 official_originals=len(originals), holds=dict(holds), races=races))
+    if owner_result_witness is not None:
+        row = next((row for row in packet['races'] if row['race_id'] == owner_race), None)
+        _need(row is not None and row['result_status'] in ('HELD', 'VERIFIED'), 'OWNER_RESULT_ROW')
+        owner_result_witness.update(race_id=owner_race, status=row['result_status'])
+    return packet

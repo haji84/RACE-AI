@@ -192,6 +192,51 @@ class GoricalPublicationTests(unittest.TestCase):
         row, = self.build()['races']
         self.assertEqual((row['result_status'], row['result_top3']), ('HELD', None))
 
+    def test_owner_witness_binds_exact_current_verified_or_authenticated_held_row(self):
+        expected = self.indexed_result['evidence_sha256']
+        for status in ('VERIFIED', 'HELD'):
+            if status == 'HELD':
+                self.result['result_rows'][-1].update(status='DISQUALIFIED', rank=None)
+            with self.subTest(status=status), self._pinned_reader():
+                witness = {}
+                packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                    self.witness.private, at=self.at, owner_result_sha256=expected, owner_result_witness=witness)
+                self.assertEqual(witness, {'race_id': fixture.RACE, 'status': status})
+                self.assertEqual(packet['races'][0]['result_status'], status)
+                self.assertNotIn(expected, str(packet))
+
+    def test_owner_witness_rejects_missing_future_stale_conflicting_and_unauthenticated_rows(self):
+        expected = self.indexed_result['evidence_sha256']
+        self.result['result_rows'][-1].update(status='DISQUALIFIED', rank=None)
+        for failure in ('missing', 'future', 'stale', 'conflict', 'untrusted', 'clock', 'duplicate', 'unrendered'):
+            self.result['official_result_authenticated'] = failure != 'untrusted'
+            if failure == 'duplicate':
+                original_records = self.records
+                self.records = original_records * 2
+            elif failure == 'unrendered':
+                self.records = []
+            with self.subTest(failure=failure), self._pinned_reader() as (_, store):
+                results = store.return_value.index['results']
+                if failure == 'future':
+                    results[fixture.RACE] = [dict(self.indexed_result, observed_at=self.at.isoformat())]
+                elif failure == 'stale':
+                    results[fixture.RACE].append(dict(evidence_sha256='a' * 64,
+                        observed_at=(self.at - timedelta(seconds=1)).isoformat()))
+                elif failure == 'conflict':
+                    results[fixture.RACE[:-2] + '02'] = [self.indexed_result]
+                elif failure == 'clock':
+                    results[fixture.RACE] = [dict(self.indexed_result,
+                        observed_at=(self.at - timedelta(seconds=1)).isoformat())]
+                witness = {}
+                with self.assertRaisesRegex(ValueError, 'OWNER_RESULT_'):
+                    publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                        self.witness.private, at=self.at,
+                        owner_result_sha256='f' * 64 if failure == 'missing' else expected,
+                        owner_result_witness=witness)
+                self.assertEqual(witness, {})
+            if failure == 'duplicate':
+                self.records = original_records
+
     def test_official_result_from_a_substituted_field_is_held(self):
         self.result = deepcopy(self.result)
         self.result['riders'][-1]['car'] = 8

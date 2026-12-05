@@ -211,6 +211,37 @@ class GoricalSettlementTests(unittest.TestCase):
             self.score(**({'records': [legacy]} | arguments), publication_binding=attempted)
             self.assertNotIn('owner_display_result_proof_sha256', attempted)
 
+    def test_owner_held_result_is_bound_without_granting_an_accuracy_proof(self):
+        selected = self.result['result_revision_evidence_sha256']
+        result = dict(self.result, result_rows=self.result['result_rows'][:-1] +
+                      [dict(car=7, rank=None, status='DISQUALIFIED')])
+        expected = digest(dict(slot_sha256=self.row['slot_sha256'],
+                               origin_evidence_sha256=self.proof['evidence_sha256'],
+                               official_result_revision_sha256=selected, result_status='HELD'))
+        binding = dict(owner_display_result_revision=selected, v2_settlement_proofs={})
+        report = self.score(result=result, publication_binding=binding)
+        self.assertEqual(report, self.score(result=result))
+        self.assertEqual(report['counts']['scored'], 0)
+        self.assertEqual(report['coverage'], {'normal_official_result_unavailable': 1})
+        self.assertEqual(binding['owner_display_held_result_proof_sha256'], expected)
+        self.assertNotIn('owner_display_result_proof_sha256', binding)
+        self.assertEqual(binding['v2_settlement_proofs'], {})
+
+        legacy = self.legacy_record()
+        for overrides in (
+                dict(result=dict(result, official_result_authenticated=False)),
+                dict(result=dict(result, result_at=(fixture.CUTOFF + timedelta(minutes=10)).isoformat())),
+                dict(result=dict(result, source_original_evidence_sha256='f' * 64)),
+                dict(result=dict(result, result_revision_evidence_sha256='a' * 64), revisions=[selected, 'a' * 64]),
+                dict(revisions=[selected, selected]),
+                dict(records=[(self.row, self.raw, self.proof), legacy]),
+                dict(exceptional_pending={fixture.RACE})):
+            with self.subTest(overrides=tuple(overrides)):
+                self.score(**(dict(result=result, publication_binding=binding) | overrides))
+                self.assertNotIn('owner_display_held_result_proof_sha256', binding)
+                self.assertNotIn('owner_display_result_proof_sha256', binding)
+                self.assertEqual(binding['v2_settlement_proofs'], {})
+
     def test_error_hypotheses_are_bound_to_the_same_score_and_exclude_duplication_and_holds(self):
         record = (self.row, self.raw, self.proof)
         result = dict(self.result, official_back_leader_car=3)

@@ -890,15 +890,24 @@ def main():
                             if key in preservation_counts and type(count) is int and count >= 0})
             logged = dict(report=public_report, origin_holds=dict(holds), preservation_coverage=public_preservation,
                           saved=saved, code_sha=code_sha, official_index_commit=index)
-            if (result_notice is not None and result_notice['day'] == day and public_report['counts'].get('scored', 0)
-                    and re.fullmatch(r'[0-9a-f]{40}', saved.get('revision') or '')):
+            if (result_notice is not None and result_notice['day'] == day and
+                    re.fullmatch(r'[0-9a-f]{40}', saved.get('revision') or '')):
+                scored = public_report['counts'].get('scored', 0)
                 selection_proof = publication_binding['v2_settlement_proofs'].get(result_notice['result_sha256'])
-                if type(selection_proof) is str and re.fullmatch(r'[0-9a-f]{64}', selection_proof):
+                if scored and type(selection_proof) is str and re.fullmatch(r'[0-9a-f]{64}', selection_proof):
                     logged['v2_settlement_proof_sha256'] = selection_proof
-                owner_proof = publication_binding.get('owner_display_result_proof_sha256')
-                if type(owner_proof) is str and re.fullmatch(r'[0-9a-f]{64}', owner_proof):
-                    if owner_proof != selection_proof:
-                        logged['owner_display_result_proof_sha256'] = owner_proof
+                owner_fields = (
+                    ('owner_display_result_proof_sha256', scored),
+                    ('owner_display_held_result_proof_sha256',
+                     public_report['coverage'].get('normal_official_result_unavailable', 0)),
+                )
+                owner_proofs = [(field, proof) for field, eligible in owner_fields
+                                if eligible and type(proof := publication_binding.get(field)) is str
+                                and re.fullmatch(r'[0-9a-f]{64}', proof)]
+                if len(owner_proofs) == 1:
+                    field, proof = owner_proofs[0]
+                    if proof != selection_proof:
+                        logged[field] = proof
                     if preview_ready and saved['written'] is True:
                         owner_display_day = day
             trajectory = _trajectory_evidence(day, index, code_sha, public_report, trajectory_coverage)

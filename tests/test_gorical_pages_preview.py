@@ -494,16 +494,17 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                        GITHUB_WORKSPACE=str(ROOT), GITHUB_SHA=code, GORICAL_SCORE_OWNER_DISPLAY_DAY=DAY,
                        RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         with (patch.dict(os.environ, genuine, clear=True),
-              patch('scripts.keirin_gorical_score._verify_event', return_value={'day': DAY}),
+              patch('scripts.keirin_gorical_score._verify_event', return_value={'day': DAY, 'result_sha256': 'f' * 64}),
               patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
               patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
               patch.object(pages, '_score_refresh', return_value={'published': False}) as refresh,
               redirect_stdout(StringIO())):
             self.assertEqual(pages.main(flags), 0)
-            refresh.assert_called_once_with(ROOT, pin, b'fixture', code, owner_display_day=DAY)
+            refresh.assert_called_once_with(ROOT, pin, b'fixture', code, owner_display_day=DAY,
+                                            owner_result_sha256='f' * 64)
         for change, notice in (({'GITHUB_EVENT_NAME': 'workflow_run'}, {'day': DAY}),
                                ({'GORICAL_SCORE_OWNER_DISPLAY_DAY': ''}, {'day': DAY}),
-                               ({'GORICAL_SCORE_OWNER_DISPLAY_DAY': '2026-12-2'}, {'day': DAY}),
+                               ({'GORICAL_SCORE_OWNER_DISPLAY_DAY': '2026-12-2'}, {'day': DAY}), ({}, {'day': DAY}),
                                ({}, {'day': '2026-12-01'}), ({}, None)):
             with (self.subTest(change=change, notice=notice),
                   patch.dict(os.environ, dict(genuine, **change), clear=True),
@@ -515,6 +516,7 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 self.assertIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', os.environ)
 
     def test_owner_score_refresh_limits_bundle_to_one_authenticated_day(self):
+        notice_sha = 'f' * 64
         previous = '2026-12-01'
         at = clock(DAY + 'T10:47:00+09:00')
         rows = [dict(day=day, score_commit='a' * 40, evaluation_sha256='b' * 64) for day in (DAY, previous)]
@@ -525,7 +527,7 @@ class GoricalPagesPreviewTests(unittest.TestCase):
             report = dict(rendered_results=1, published=False)
             if flags:
                 self.assertEqual(day, DAY)
-                self.assertEqual(flags, dict(owner_display_bundle=True, expected_results=1))
+                self.assertEqual(flags, dict(owner_display_bundle=True, expected_results=1, owner_result_sha256=notice_sha))
                 report['owner_display_hold'] = {'state': 'GORICAL_OWNER_DISPLAY_TRANSPORT_HELD'}
             return report
 
@@ -533,7 +535,8 @@ class GoricalPagesPreviewTests(unittest.TestCase):
               patch.object(pages, '_read_pin', return_value='a' * 40),
               patch('race_ai.gorical.shadow_archive.score_preview_source', return_value=source) as callback,
               patch.object(pages, '_render_report', side_effect=render) as renderer):
-            result = pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+            result = pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY,
+                                 owner_result_sha256=notice_sha)
             self.assertEqual([row['evaluation_sha256'] for row in result['previews']], ['b' * 64] * 2)
             self.assertIn('owner_display_hold', result['previews'][0])
             self.assertNotIn('owner_display_hold', result['previews'][1])
@@ -541,7 +544,8 @@ class GoricalPagesPreviewTests(unittest.TestCase):
             renderer.reset_mock()
             callback.reset_mock()
             with self.assertRaisesRegex(ValueError, 'OWNER_DISPLAY_DAY_MISSING'):
-                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day='2026-12-03')
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day='2026-12-03',
+                                     owner_result_sha256=notice_sha)
             renderer.assert_not_called()
             callback.assert_not_called()
 
@@ -554,13 +558,28 @@ class GoricalPagesPreviewTests(unittest.TestCase):
 
             callback.side_effect = [source, ValueError('fixture unauthenticated second row')]
             with self.assertRaisesRegex(ValueError, 'unauthenticated second row'):
-                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY,
+                                 owner_result_sha256=notice_sha)
             renderer.assert_not_called()
             callback.side_effect = None
-            callback.return_value = dict(source, scored=0)
+            callback.return_value = dict(source, scored=-1)
             with self.assertRaisesRegex(ValueError, 'OWNER_DISPLAY_NO_RESULT'):
-                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY,
+                                 owner_result_sha256=notice_sha)
             renderer.assert_not_called()
+
+    def test_zero_score_refresh_still_checks_the_exact_held_owner_render(self):
+        row = dict(day=DAY, score_commit='a' * 40, evaluation_sha256='b' * 64)
+        at = clock(DAY + 'T10:47:00+09:00')
+        source = dict(official_index_commit='c' * 40, observed_at=at.isoformat(), scored=0)
+        with (patch.dict(os.environ, {'GORICAL_SCORE_PREVIEW': json.dumps([row]), 'GITHUB_RUN_ID': '1234'}),
+              patch.object(pages, '_read_pin', return_value='a' * 40),
+              patch('race_ai.gorical.shadow_archive.score_preview_source', return_value=source),
+              patch.object(pages, '_render_report', return_value=dict(rendered_results=0)) as renderer):
+            pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY,
+                                 owner_result_sha256='f' * 64)
+            renderer.assert_called_once_with(ROOT, DAY, 'c' * 40, b'fixture', at, 'd' * 40,
+                owner_display_bundle=True, expected_results=0, owner_result_sha256='f' * 64)
 
     def test_owner_score_render_holds_result_count_before_sealing(self):
         from race_ai.gorical import owner_display
@@ -575,6 +594,44 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                                      owner_display_bundle=True, expected_results=1)
             seal.assert_not_called()
             self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_exact_held_owner_row_can_seal_with_zero_verified_results(self):
+        from race_ai.gorical import owner_display
+
+        built = packet()
+        built['observed_at'] = clock(DAY + 'T10:40:00+09:00').isoformat()
+        built['races'][0]['result_status'] = 'HELD'
+        notice_sha = 'f' * 64
+
+        def project(*args, **kwargs):
+            self.assertEqual(kwargs.pop('owner_result_sha256'), notice_sha)
+            kwargs.pop('owner_result_witness').update(race_id=RACE, status='HELD')
+            return built
+
+        original_stage = pages.stage_preview
+
+        def tamper(repo, out, *args, **kwargs):
+            report = original_stage(repo, out, *args, **kwargs)
+            path = out / 'gorical' / 'index.html'
+            path.write_text(path.read_text().replace('data-result-state="HELD"', 'data-result-state="PENDING"'))
+            return report
+
+        with (TemporaryDirectory() as tmp, patch.dict(os.environ, {'RUNNER_TEMP': tmp}),
+              patch.object(publication, 'build_preview_packet', side_effect=project),
+              patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+              patch.object(owner_display, 'seal_preview', return_value=(b'cipher', {'private_readback': True})) as seal):
+            kwargs = dict(owner_display_bundle=True, expected_results=0, owner_result_sha256=notice_sha)
+            args = (ROOT, DAY, built['archive_commit'], b'fixture', clock(built['observed_at']), 'c' * 40)
+            with patch.object(pages, 'stage_preview', side_effect=tamper):
+                with self.assertRaisesRegex(ValueError, 'OWNER_RESULT_RENDER'):
+                    pages._render_report(*args, **kwargs)
+                seal.assert_not_called()
+            report = pages._render_report(*args, **kwargs)
+            self.assertEqual(report['rendered_results'], 0)
+            self.assertEqual(report['owner_display'], {'private_readback': True})
+            self.assertNotIn(notice_sha, str(report))
+            self.assertNotIn(RACE, str(report))
+            seal.assert_called_once()
 
     def test_render_uses_known_race_and_only_the_published_candidates(self):
         html, counters = pages.render_preview(packet(), odds())

@@ -364,7 +364,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     An optional empty publication_binding['v2_settlement_proofs'] collects
     private official revision to proof digest bindings after conflict removal.
     An owner display may also request proof for one named official revision,
-    including a verified legacy original without variable ticket selection.
+    including a verified legacy original or an authenticated result held by
+    the normal-finish scoring rules.
     The optional first-home input contains the pinned observation packet SHA
     and reviewed rows. A held packet is represented by a missing row sequence.
     """
@@ -407,11 +408,13 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     selection_outcomes = {}
     selection_proofs, owner_result_revision = None, None
     owner_result_matches = []
+    owner_held_slots = set()
     if publication_binding is not None:
         selection_proofs = publication_binding.get('v2_settlement_proofs')
         if 'owner_display_result_revision' in publication_binding:
             owner_result_revision = checked_sha(publication_binding['owner_display_result_revision'])
             publication_binding.pop('owner_display_result_proof_sha256', None)
+            publication_binding.pop('owner_display_held_result_proof_sha256', None)
     lap_readbacks = {} if trajectory_coverage is not None else None
     first_home_trials = {}
     if first_home_observations is not None:
@@ -471,14 +474,20 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if ordered_mc_only and ordered_hold:
             reason, revisions, selected, metrics = ordered_hold, [], None, None
         else:
-            finish = _official_finish(payload, primary_lookup, at, keep_nonnormal=(
-                diagnostic_groups is not None and payload['race_id'] not in exceptional_pending))
-            outcome, _, _, admitted = finish
+            result_clock_clear = payload['race_id'] not in exceptional_pending
+            diagnose_exception = diagnostic_groups is not None and result_clock_clear
+            check_owner_hold = owner_result_revision is not None and result_clock_clear
+            finish = _official_finish(payload, primary_lookup, at,
+                                      keep_nonnormal=diagnose_exception or check_owner_hold)
+            outcome, _, result_revision, admitted = finish
             if outcome == 'normal_official_result_unavailable' and admitted is not None:
                 _, result, _ = admitted
-                exceptional = _exceptional_podium_score(payload['forecast'], result, at)
-                if exceptional is not None:
-                    exceptional_scores[slot] = exceptional
+                if diagnose_exception:
+                    exceptional = _exceptional_podium_score(payload['forecast'], result, at)
+                    if exceptional is not None:
+                        exceptional_scores[slot] = exceptional
+                if check_owner_hold and result_revision == owner_result_revision and _admitted_result_at(result, at.isoformat()):
+                    owner_held_slots.add(slot)
             reason, revisions, selected, metrics = _official_score(
                 payload, finish, at, official_baseline_lookup, trial_sha,
                 pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial,
@@ -560,6 +569,21 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         prepared_arms.update(prepared)
         common_prepared = common_matched_days is not None and set(prepared) == _MATCHED_ARMS
         common_prepared_races += common_prepared
+        record_v2 = slot in selection_outcomes and selection_proofs is not None
+        record_owner_result = metrics is not None and owner_result_revision is not None and selected == owner_result_revision
+        record_owner_hold = slot in owner_held_slots
+        if record_v2 or record_owner_result or record_owner_hold:
+            result_binding = dict(slot_sha256=slot, origin_evidence_sha256=seen[slot][1],
+                                  official_result_revision_sha256=selected)
+            if record_owner_hold:
+                owner_result_matches.append(('owner_display_held_result_proof_sha256',
+                                             digest(dict(result_binding, result_status='HELD'))))
+            else:
+                result_proof = digest(result_binding)
+                if record_v2:
+                    selection_proofs[selected] = None if selected in selection_proofs else result_proof
+                if record_owner_result:
+                    owner_result_matches.append(('owner_display_result_proof_sha256', result_proof))
         if metrics is None:
             coverage[reason] += 1
             if prepared:
@@ -569,15 +593,6 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if slot in selection_outcomes:
             policy, outcome = selection_outcomes[slot]
             selection_scores[policy][version].append(outcome)
-        record_v2 = slot in selection_outcomes and selection_proofs is not None
-        record_owner_result = owner_result_revision is not None and selected == owner_result_revision
-        if record_v2 or record_owner_result:
-            result_proof = digest(dict(slot_sha256=slot, origin_evidence_sha256=seen[slot][1],
-                                       official_result_revision_sha256=selected))
-            if record_v2:
-                selection_proofs[selected] = None if selected in selection_proofs else result_proof
-            if record_owner_result:
-                owner_result_matches.append(result_proof)
         scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
         if diagnostic_groups is not None:
             timing_diagnosis = (None, 'baseline_timing_evidence_held') if baseline_hold else half_lap
@@ -715,7 +730,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         publication_binding['input_binding_sha256'] = digest(dict(
             day_jst=day, verified_inputs=[entry[:6] for entry in fingerprint]))
         if len(owner_result_matches) == 1:
-            publication_binding['owner_display_result_proof_sha256'] = owner_result_matches[0]
+            field, proof = owner_result_matches[0]
+            publication_binding[field] = proof
     if trajectory_coverage is not None:
         accepted_readbacks = [lap_readbacks[slot] for slot in decisions.keys() & lap_readbacks.keys()]
         trajectory_coverage.update(
@@ -811,7 +827,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
                 official_paired_lookup=paired_lookup)
     preservation_evidence = {} if preservation_coverage is not None else None
     exceptional_pending = set()
-    if error_hypotheses is not None:
+    if error_hypotheses is not None or 'owner_display_result_revision' in (publication_binding or {}):
         exceptional_pending = {race_id for race_id, versions in store.index['results'].items()
                                if any(clock(item['observed_at']) >= at for item in versions)}
     report = score_verified(day, verified_records, lookup, private_pem=private_pem, at=at,
