@@ -93,7 +93,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
              profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
              late_line_prefix_changed=False, recent_load_starts=2, recent_load_input_changed=False,
              recent_load_timing_held=False, acceleration_steps=(100, 130), use_real_acceleration=False,
-             completed_activity_fixture=None, matchup_evidence=None, **options):
+             completed_activity_fixture=None, matchup_evidence=None, matchup_day='2026-12-02',
+             matchup_source_error=None, **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
@@ -102,6 +103,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         acceleration_study = options.get('compare_acceleration_crossings')
         completed_activity_study = options.get('include_completed_activity')
         matchup_study = options.get('compare_matchup')
+        screened = matchup_study and matchup_day == '2026-11-28'
         fixed_study = acceleration_study or completed_activity_study or matchup_study
         study_pin = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
         store = SimpleNamespace(head=study_pin if fixed_study else 'a' * 40, index={
@@ -243,13 +245,14 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             patch.object(gh, 'GitHubEvidenceClient'),
             patch.object(official_history, 'OfficialHistory', return_value=reader),
             patch.object(venues.VenueStore, 'load', return_value=venue_store),
-            patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs) as source,
+            patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs,
+                         side_effect=matchup_source_error) as source,
             patch.object(official, '_scores', wraps=official._scores) as scores,
             patch.object(completed_activity, 'completed_activity_days', return_value=completed_activity_fixture),
             patch.object(matchup_trial, '_evidence', return_value=matchup_evidence),
         ):
             output = official.run_official_replay(
-                repo='.', day='2026-12-02' if matchup_study else '2026-12-01',
+                repo='.', day=matchup_day if matchup_study else '2026-12-01',
                 index_commit=store.head, private_pem=b'fixture',
                 count=96 if fixed_study else 1, predict=predict, config=config, compare_cutoff_time_band=compare,
                 verify_half_lap_time=verify_half_lap, **options,
@@ -263,7 +266,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 or options.get('compare_late_line_following') or options.get('compare_recent_race_load')
                 or acceleration_study):
             reader.with_half_lap.assert_not_called()
-        self.assertEqual(reader._latest.call_count, 1)
+        self.assertEqual(reader._latest.call_count, 0 if screened and not observed else 1)
         return output, observed, [call.args[1:] for call in scores.call_args_list], config
 
     def geometry_fixture(self, *, retrieved='2026-11-30T00:33:00+00:00', complete=True):
@@ -554,6 +557,67 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         self.assertEqual(held['matchup_comparison']['coverage']['matchup_insufficient_support_held'], 1)
         self.assertEqual(held['matchup_comparison']['coverage']['paired_official_results'], 0)
         self.assertEqual(held['scores'], report['scores'])
+
+    def test_nov28_matchup_screen_precedes_both_mc_and_outcome_lookup(self):
+        options = dict(compare=False, compare_matchup=True, matchup_day='2026-11-28')
+        no_support, calls, truth, _ = self._run(**options)
+        self.assertEqual(calls, [])
+        self.assertEqual(truth, [])
+        comparable = official.public_matchup_replay(no_support)
+        self.assertEqual(comparable['cohort'], 'NOV28_MATCHUP_SUPPORT_V1')
+        self.assertEqual(comparable['coverage']['matchup_insufficient_support_held'], 1)
+        self.assertEqual(comparable['coverage']['matchup_target_authenticated'], 1)
+        self.assertEqual(comparable['replayed_inputs'], 0)
+        legacy, calls, truth, _ = self._run(compare=False, compare_matchup=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(truth), 1)
+        self.assertNotIn('cohort', official.public_matchup_replay(legacy))
+        self.assertNotIn('matchup_target_authenticated', legacy['matchup_comparison']['coverage'])
+
+        evidence = SimpleNamespace(official_sha256='f' * 64)
+        paired, calls, truth, _ = self._run(**options, matchup_evidence=evidence)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(truth[0], truth[1])
+        self.assertEqual(official.public_matchup_replay(paired)['coverage']['paired_official_results'], 1)
+
+    def test_nov28_matchup_hold_categories_are_separate_safe_counts(self):
+        options = dict(compare=False, compare_matchup=True, matchup_day='2026-11-28')
+        for failure, kind in ((official._MatchupTargetAfterT15(), 'matchup_target_after_t15_held'),
+                              (ValueError('fixture not authenticated'), 'matchup_source_or_history_held')):
+            with self.subTest(kind=kind):
+                held, calls, truth, _ = self._run(**options, matchup_source_error=failure)
+                self.assertEqual(calls, [])
+                self.assertEqual(truth, [])
+                self.assertEqual(official.public_matchup_replay(held)['coverage'][kind], 1)
+                self.assertEqual(held['coverage']['official_source_or_history_held'], 1)
+                self.assertNotIn('fixture not authenticated', repr(held))
+
+    def test_nov28_late_target_classification_requires_native_original_authentication(self):
+        from race_ai import keirin_official_nationwide_records as records
+        from research.chatgpt_dt_r1 import official_inputs
+        from scripts import keirin_dt_r1_future_shadow as runtime
+
+        race, cutoff = self.row['race_id'], self.row['cutoff_at']
+        at = '2026-12-01T00:33:00+00:00'
+        origin = dict(race_id=race, official_cutoff_at=cutoff, latest_server_evidence_at=at)
+        original = dict(race_id=race, origin_receipts={'baseline_origin': origin})
+        store = SimpleNamespace(index={'originals': {race: {'cutoff_at': cutoff}}}, read=Mock(return_value={}))
+        flags = dict(private_pem=b'fixture', client=Mock(), cache={}, at=at, classify_late_target=True)
+        with (patch.object(records, 'admit_original', return_value=(original, None)) as admit,
+              patch.object(runtime, '_source_verifier'), patch.object(official_inputs, 'project') as project):
+            official._read_official_target(store, race, **flags)
+            project.assert_called_once()
+            project.reset_mock()
+            origin['latest_server_evidence_at'] = '2026-12-01T00:33:01+00:00'
+            with self.assertRaises(official._MatchupTargetAfterT15):
+                official._read_official_target(store, race, **flags)
+            project.assert_not_called()
+            origin['race_id'] = '202612012802'
+            with self.assertRaisesRegex(ValueError, 'TARGET_CLOCK_BINDING'):
+                official._read_official_target(store, race, **flags)
+            admit.side_effect = ValueError('invalid source witness')
+            with self.assertRaisesRegex(ValueError, 'invalid source witness'):
+                official._read_official_target(store, race, **flags)
 
     def test_matchup_refuses_nonregistered_day_or_other_study(self):
         args = dict(repo='.', day='2026-12-03', index_commit='a' * 40, private_pem=b'fixture',
