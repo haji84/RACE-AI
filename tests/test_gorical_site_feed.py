@@ -139,6 +139,32 @@ class SiteFeedTests(TestCase):
             self.publish(source)
         self.assertEqual(self.store.head(), invalid_parent)
 
+    def test_recovery_checks_missing_open_retained_slots_only(self):
+        from types import SimpleNamespace
+        from race_ai.gorical.freeze import _slot
+        from race_ai.gorical.shadow_archive import PREFIX
+
+        published, missing, expired, absent = row(), row(2), row(3, cutoff='08:16:00'), row(4)
+        self.publish(published)
+        initial = self.store.head()
+        sources = {
+            entry['race_id']: {'cutoff_at': entry['cutoff_at'], 'observed_at': (AT - timedelta(minutes=40)).isoformat()}
+            for entry in (published, missing, expired, absent)
+        }
+        paths = [f'{PREFIX}/{DAY}/{_slot(DAY, entry["race_id"])}.origin.json'
+                 for entry in (missing, expired)]
+        with (patch('race_ai.keirin_official_nationwide_records.RecordStore', return_value=SimpleNamespace(
+                index={'originals': sources})) as archive,
+              patch('race_ai.gorical.shadow_archive._origin_paths', return_value=paths) as origins):
+            self.assertIsNone(site_feed.scheduled_noop_report(self.repo, DAY, PIN, at=AT, store=self.store))
+            origins.return_value = paths[1:]
+            self.assertEqual(site_feed.scheduled_noop_report(self.repo, DAY, PIN, at=AT, store=self.store), {
+                'state': 'GORICAL_SITE_CURRENT', 'day_jst': DAY, 'added_races': 0,
+                'published_races': 1, 'commit': initial, 'reason': 'NO_UNPUBLISHED_OPEN_ORIGINS',
+            })
+        archive.assert_called_with(self.repo, DAY, index_commit=PIN)
+        self.assertEqual(self.store.head(), initial)
+
 
 class SiteFeedCommandTests(TestCase):
     def test_unapproved_cli_never_reads_archives_or_calls_git(self):
@@ -198,6 +224,68 @@ class SiteFeedCommandTests(TestCase):
         bind.assert_called_once_with(Path.cwd(), PIN, current)
         authenticate.assert_called_once_with(Path.cwd(), PIN, '123', 'b' * 40, required_event='schedule')
         preview.assert_called_once_with(Path.cwd(), DAY, current, b'fixture', at=AT)
+
+    def test_scheduled_recovery_avoids_decryption_when_no_open_retained_origin_is_missing(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        report = {'state': 'GORICAL_SITE_CURRENT', 'reason': 'NO_UNPUBLISHED_OPEN_ORIGINS'}
+        env = {'GORICAL_SITE_PUBLIC_APPROVED': 'true', 'GITHUB_JOB': 'site-trifecta', 'GITHUB_EVENT_NAME': 'schedule'}
+        output = StringIO()
+        with (patch.dict('os.environ', env, clear=True),
+              patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
+              patch.object(command.official, 'fetch_partial_head', return_value=PIN),
+              patch.object(command, '_now', return_value=AT),
+              patch.object(command, 'scheduled_noop_report', return_value=report) as probe,
+              patch.object(command, 'build_preview_packet') as build,
+              patch.object(command, 'publish') as writer, redirect_stdout(output)):
+            self.assertEqual(command.main(['--repo', '.', '--scheduled-recovery']), 0)
+        trusted.assert_called_once_with(Path.cwd(), 'recover', job='site-trifecta')
+        probe.assert_called_once_with(Path.cwd(), DAY, PIN, at=AT)
+        build.assert_not_called()
+        writer.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), report)
+
+    def test_scheduled_recovery_with_a_candidate_uses_the_original_authenticated_writer(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        env = {'GORICAL_SITE_PUBLIC_APPROVED': 'true', 'GITHUB_JOB': 'site-trifecta',
+               'GITHUB_EVENT_NAME': 'schedule', 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture'}
+        projection = packet(row())
+        with (patch.dict('os.environ', env, clear=True),
+              patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
+              patch.object(command.official, 'fetch_partial_head', return_value=PIN),
+              patch.object(command, '_now', return_value=AT),
+              patch.object(command, 'scheduled_noop_report', return_value=None),
+              patch.object(command, 'prefetch_day_record_blobs') as warm,
+              patch.object(command, 'build_preview_packet', return_value=projection) as build,
+              patch.object(command, 'publish', return_value={'state': 'GORICAL_SITE_UPDATED'}) as writer,
+              redirect_stdout(StringIO())):
+            self.assertEqual(command.main(['--repo', '.', '--scheduled-recovery']), 0)
+            trusted.assert_called_once_with(Path.cwd(), 'recover', job='site-trifecta')
+        warm.assert_called_once_with(Path.cwd(), PIN, DAY)
+        build.assert_called_once_with(Path.cwd(), DAY, PIN, b'fixture', at=AT)
+        writer.assert_called_once_with(Path.cwd(), projection)
+
+    def test_only_the_protected_schedule_can_request_recovery_without_an_attestation(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        for event, flag in (('repository_dispatch', True), ('workflow_dispatch', True), ('schedule', False)):
+            with (self.subTest(event=event, flag=flag),
+                  patch.dict('os.environ', {'GITHUB_EVENT_NAME': event, 'GITHUB_JOB': 'site-trifecta',
+                                             'GORICAL_SITE_PUBLIC_APPROVED': 'true'}, clear=True),
+                  patch.object(command, '_trusted') as trusted,
+                  patch.object(command.official, 'fetch_partial_head') as fetch, redirect_stdout(StringIO()) as output):
+                args = ['--repo', '.'] + (['--scheduled-recovery'] if flag else [])
+                self.assertEqual(command.main(args), 2)
+                self.assertEqual(json.loads(output.getvalue())['reason'], 'GORICAL_SITE_RUNTIME_REQUIRED')
+                trusted.assert_not_called()
+                fetch.assert_not_called()
 
     def test_manual_preview_without_release_approval_reports_counts_without_using_the_writer(self):
         from contextlib import redirect_stdout

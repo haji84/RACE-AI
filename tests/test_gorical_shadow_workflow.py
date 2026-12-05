@@ -54,6 +54,17 @@ def step(workflow, name):
 
 
 class GoricalSourceNoticeTests(unittest.TestCase):
+    def test_site_scheduled_recovery_needs_a_successful_no_new_origin_producer(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
+        self.assertIn('needs: [freeze, attest]', site)
+        self.assertIn(
+            "(github.event_name == 'schedule' && needs.freeze.result == 'success' &&\n"
+            "          needs.freeze.outputs.has_archived == 'false' && needs.attest.result == 'skipped')", site)
+        self.assertIn("vars.GORICAL_SITE_PUBLIC_APPROVED == 'true'", site)
+        self.assertIn("if: github.event_name != 'schedule' || needs.attest.result == 'success'", site)
+        self.assertIn('args+=(--scheduled-recovery)', site)
+
     def test_site_publisher_warms_only_the_encrypted_day_before_the_publish_budget(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
         site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
