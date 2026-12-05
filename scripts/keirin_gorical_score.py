@@ -39,8 +39,8 @@ from race_ai.gorical.shadow_archive import (
 )
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 from scripts.keirin_gorical_nightly_admission import (
-    NIGHTLY_SOURCE, RIDER_AUDIT_JOB, SCORE_RUNTIME, has_admitted_source, has_verified_rider_audit,
-    rider_audit_artifact_name,
+    NIGHTLY_SOURCE, RIDER_AUDIT_JOB, SCORE_RUNTIME, has_admitted_late_rider_result, has_admitted_source,
+    has_verified_rider_audit, rider_audit_artifact_name,
 )
 
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
@@ -223,6 +223,7 @@ def _verify_result_notice(repo, notice, at):
     if set(delta) != {f'M\t{store.path}', f'A\t{cipher_path}'}:
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_NOT_WRITE_COMMIT')
     store.read_cipher(receipt)
+    return observed
 
 
 def _late_completed_observer_days(repo, index, at):
@@ -723,8 +724,11 @@ def main():
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
         rider_revision_screen = os.getenv('GORICAL_RIDER_STATE_REVISION_SCREEN') == 'true'
         nightly_rider_audit = job == RIDER_AUDIT_JOB
+        nightly_rider_result = has_admitted_late_rider_result(os.environ, result_notice, now=at)
+        if nightly_rider_result and not nightly_rider_audit:
+            raise ValueError('GORICAL_NIGHTLY_RIDER_RESULT_WRONG_JOB')
         if nightly_rider_audit:
-            if not scheduled or not rider_state_audit or os.getenv('GORICAL_SCORE_DAY'):
+            if not (scheduled or nightly_rider_result) or not rider_state_audit or os.getenv('GORICAL_SCORE_DAY'):
                 raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_UNTRUSTED_SCOPE')
             comparison_days = _recent_days(at)[:1]
         audit_slots = None
@@ -903,7 +907,9 @@ def main():
             _publish_retained_pace_replay(repo, index, code_sha, private, review_at)
             return 0
         if result_notice is not None:
-            _verify_result_notice(repo, result_notice, at)
+            result_observed = _verify_result_notice(repo, result_notice, at)
+            if nightly_rider_result and result_observed.astimezone(JST).date() != at.astimezone(JST).date():
+                raise ValueError('GORICAL_NIGHTLY_RIDER_RESULT_BEFORE_DAY_BOUNDARY')
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             observed = datetime.now(timezone.utc)

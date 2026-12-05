@@ -21,6 +21,8 @@ SCORE_RUNTIME = {
     'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{WORKFLOW}@refs/heads/main',
 }
 NIGHTLY_SOURCE = 'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT'
+NIGHTLY_RIDER_RESULT = 'GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT'
+_RESULT_READY_NOTICE = 'keirin-official-sp-result-ready'
 MAX_QUEUE_AGE = timedelta(hours=2)
 RIDER_AUDIT_JOB = 'nightly-rider-state'
 
@@ -63,12 +65,19 @@ def has_verified_rider_audit(day, code_sha, *, client=None):
         path = f'/actions/runs/{run_id}'
         run = client.json(path)
         actor = run.get('actor')
-        is_source = (run.get('event') == 'repository_dispatch' and run.get('display_title') == SOURCE_READY_NOTICE
-                     and type(actor) is dict and actor.get('id') == DISPATCH_ACTOR_ID
-                     and actor.get('login') == DISPATCH_ACTOR and actor.get('type') == 'Bot')
+        is_bot_dispatch = (run.get('event') == 'repository_dispatch' and type(actor) is dict
+                           and actor.get('id') == DISPATCH_ACTOR_ID and actor.get('login') == DISPATCH_ACTOR
+                           and actor.get('type') == 'Bot')
+        is_source = is_bot_dispatch and run.get('display_title') == SOURCE_READY_NOTICE
+        attempt, status = run.get('run_attempt'), run.get('status')
+        is_late_result = (is_bot_dispatch and run.get('display_title') == _RESULT_READY_NOTICE
+                          and type(attempt) is int and attempt >= 1)
+        # A later rerun can be queued while the first attempt's artifact remains valid.
+        retained_run = (status in ('in_progress', 'completed') or
+                        (is_late_result and attempt > 1 and status in ('queued', 'requested', 'pending', 'waiting')))
         if (run.get('id') != run_id or run.get('head_sha') != code_sha or run.get('head_branch') != 'main'
-                or run.get('path') != WORKFLOW or run.get('status') not in ('in_progress', 'completed')
-                or not (run.get('event') == 'schedule' or is_source)
+                or run.get('path') != WORKFLOW or not retained_run
+                or not (run.get('event') == 'schedule' or is_source or is_late_result)
                 or not all(_source_repository(run.get(field)) for field in ('repository', 'head_repository'))):
             continue
         jobs = _complete_items(client.json(path + '/jobs?per_page=100&filter=all'), 'jobs')
@@ -76,7 +85,8 @@ def has_verified_rider_audit(day, code_sha, *, client=None):
             job = _job_for_artifact(jobs, RIDER_AUDIT_JOB, artifact)
         except GitHubEvidenceError:
             continue
-        if job.get('run_id') == run_id and job.get('head_sha') == code_sha:
+        if (job.get('run_id') == run_id and job.get('head_sha') == code_sha
+                and (not is_late_result or type(job.get('run_attempt')) is int and job['run_attempt'] == 1)):
             return True
     return False
 
@@ -102,6 +112,28 @@ def has_admitted_source(env, *, now):
             or not in_recovery_window(admitted) or not timedelta() <= now - admitted <= MAX_QUEUE_AGE):
         raise ValueError('GORICAL_NIGHTLY_SOURCE_UNTRUSTED_ADMISSION')
     checked_official_source_notice(env, now=now)
+    return True
+
+
+def has_admitted_late_rider_result(env, notice, *, now):
+    """Accept the preceding day's result notice only in its admitted nightly audit window."""
+    stamp = env.get(NIGHTLY_RIDER_RESULT)
+    if stamp in (None, ''):
+        return False
+    admitted = clock(stamp)
+    previous = admitted.astimezone(RACE_TIMEZONE).date() - timedelta(days=1)
+    # The scorer separately authenticates the GitHub event and the pinned result write.
+    if (env.get('GITHUB_EVENT_NAME') != 'repository_dispatch' or env.get('GITHUB_RUN_ATTEMPT') != '1'
+            or env.get('GITHUB_ACTOR') != DISPATCH_ACTOR or env.get('GITHUB_ACTOR_ID') != str(DISPATCH_ACTOR_ID)
+            or not in_recovery_window(admitted) or not timedelta() <= now - admitted <= MAX_QUEUE_AGE
+            or type(notice) is not dict
+            or set(notice) != {'archive_commit', 'day', 'head_sha', 'result_sha256', 'run_attempt', 'run_id'}
+            or checked_day(notice['day']) != previous
+            or not all(type(notice[key]) is str and re.fullmatch(f'[a-f0-9]{{{size}}}', notice[key])
+                       for key, size in (('archive_commit', 40), ('head_sha', 40), ('result_sha256', 64)))
+            or type(notice['run_id']) is not int or not 1 <= notice['run_id'] < 10**15
+            or type(notice['run_attempt']) is not int or not 1 <= notice['run_attempt'] <= 999):
+        raise ValueError('GORICAL_NIGHTLY_RIDER_RESULT_UNTRUSTED_ADMISSION')
     return True
 
 

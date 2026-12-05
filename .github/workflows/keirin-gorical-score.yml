@@ -113,6 +113,7 @@ jobs:
     outputs:
       ready: ${{ steps.source.outputs.ready || steps.nightly.outputs.ready }}
       nightly_source: ${{ steps.nightly.outputs.nightly_source }}
+      nightly_rider_result: ${{ steps.source.outputs.nightly_rider_result }}
       writer_window: ${{ steps.source.outputs.writer_window }}
       matched_observer_review: ${{ steps.source.outputs.matched_observer_review }}
       partial_settlement_window: ${{ steps.source.outputs.partial_settlement_window }}
@@ -305,10 +306,10 @@ jobs:
               | select((.archive_commit | hex(40)) and (.head_sha | hex(40)) and (.result_sha256 | hex(64))
                   and (.run_id | positive(999999999999999)) and (.run_attempt | positive(999))
                   and (.day | iso_day) and .day <= ($jst | strftime("%Y-%m-%d")))
-              | [.run_id, .run_attempt, .head_sha] | @tsv' "$GITHUB_EVENT_PATH")"; then
+              | [.run_id, .run_attempt, .head_sha, .day] | @tsv' "$GITHUB_EVENT_PATH")"; then
               exit 0
             fi
-            read -r UPSTREAM_RUN_ID UPSTREAM_RUN_ATTEMPT UPSTREAM_HEAD_SHA <<< "$binding"
+            read -r UPSTREAM_RUN_ID UPSTREAM_RUN_ATTEMPT UPSTREAM_HEAD_SHA RESULT_NOTICE_DAY <<< "$binding"
             producer="$(github_read "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/attempts/$UPSTREAM_RUN_ATTEMPT")"
             if ! jq -e --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" '
               (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and .head_sha == $head
@@ -383,6 +384,17 @@ jobs:
               else true end' <<< "$inventory")"; then
             if [ "$evidence" != true ]; then
               printf 'writer_window=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
+              if [ "$early_result" = true ] && [ "${GITHUB_RUN_ATTEMPT:-}" = '1' ]; then
+                at="$(date -u +%s)"
+                admitted="$(jq -nr --arg day "$RESULT_NOTICE_DAY" --argjson at "$at" '
+                  ($at + 32400) as $jst
+                  | ($jst | strftime("%H%M") | tonumber) as $time
+                  | select(19 <= $time and $time < 800 and $day == ($jst - 86400 | strftime("%Y-%m-%d")))
+                  | $at | todateiso8601')"
+                if [ -n "$admitted" ]; then
+                  printf 'nightly_rider_result=%s\n' "$admitted" >> "$GITHUB_OUTPUT"
+                fi
+              fi
               if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$expected_job" = observe-results ] &&
                  [ "$UPSTREAM_EVENT" = schedule ] && [ "$UPSTREAM_RUN_ATTEMPT" = 1 ] &&
                  jq -e '(.completed_at | fromdateiso8601) >= ("2026-12-09T15:00:00Z" | fromdateiso8601)' \
@@ -812,7 +824,9 @@ jobs:
       needs.signal.result == 'success' && needs.signal.outputs.ready == 'true' &&
       ((github.event_name == 'schedule' && github.event.schedule == '19 15 * * *') ||
        (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-source-ready' &&
-        needs.signal.outputs.nightly_source != '')) }}
+        needs.signal.outputs.nightly_source != '') ||
+       (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+        needs.signal.outputs.nightly_rider_result != '')) }}
     permissions:
       contents: read
       actions: read
@@ -840,6 +854,8 @@ jobs:
         continue-on-error: true
         env:
           GORICAL_NIGHTLY_SOURCE_ADMITTED_AT: ${{ needs.signal.outputs.nightly_source }}
+          GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT: ${{ needs.signal.outputs.nightly_rider_result }}
+          GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
           GORICAL_RIDER_STATE_AUDIT: 'true'
           GORICAL_COMPARISON_METRICS: ${{ runner.temp }}/gorical-nightly-rider-state.sealed.json
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
