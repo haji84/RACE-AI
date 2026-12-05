@@ -132,10 +132,37 @@ def _recheck(gh, plan, now, *, current=None):
     official.require(open_cutoffs(evidence._index_at_tip(gh, pin, day), day, now) > 0, NO_WINDOW)
 
 
+def _claims(gh, day):
+    query = urlencode(dict(name=CLAIM_PREFIX + day, per_page=100))
+    rows, total = official.listing(official.metadata(gh, f'{official.REPO_API}/actions/artifacts?{query}'),
+                                   'artifacts', 100, INVALID)
+    official.require(len(rows) == total, INVALID)
+    trusted = []
+    for row in rows:
+        origin = row.get('workflow_run')
+        if (type(origin) is not dict or origin.get('head_branch') != 'main'
+                or origin.get('repository_id') != official.REPO_ID
+                or origin.get('head_repository_id') != official.REPO_ID):
+            continue
+        official.require(official.positive_id(origin.get('id')) and official.sha(origin.get('head_sha')), INVALID)
+        run = official.metadata(gh, f"{official.REPO_API}/actions/runs/{origin['id']}/attempts/1")
+        if run.get('workflow_id') != WATCH_WORKFLOW_ID or run.get('path') != WATCH_PATH:
+            continue
+        official.require(row.get('name') == CLAIM_PREFIX + day and row.get('expired') is False
+                         and official.positive_id(row.get('id'))
+                         and run.get('id') == origin['id'] and run.get('head_sha') == origin['head_sha']
+                         and run.get('head_branch') == 'main' and run.get('run_attempt') == 1
+                         and run.get('event') in ('schedule', 'workflow_run')
+                         and all(type(run.get(key)) is dict and run[key].get('id') == official.REPO_ID
+                                 for key in ('repository', 'head_repository')), INVALID)
+        trusted.append((row, run))
+    return trusted
+
+
 def prepare(gh, checkout, run_id, now):
     day = _day(now)
     official.require(official.main_head(gh) == checkout, 'HOLD_CAPTURE_RECOVERY_MAIN_OR_WINDOW_CHANGED')
-    official.require(not evidence._claims(gh, day, prefix=CLAIM_PREFIX), 'HOLD_CAPTURE_RECOVERY_ALREADY_CLAIMED')
+    official.require(not _claims(gh, day), 'HOLD_CAPTURE_RECOVERY_ALREADY_CLAIMED')
     workflow = official.active_workflow(gh)
     official.require_idle(gh, workflow)
     run, started, finished, publication = official.latest_capture(gh, workflow, now)
@@ -160,18 +187,11 @@ def prepare(gh, checkout, run_id, now):
 
 def _verify_claim_job(gh, artifact, plan, now):
     base = f"{official.REPO_API}/actions/runs/{plan['watch_run_id']}/attempts/1"
-    run = official.metadata(gh, base)
-    official.require(run.get('id') == plan['watch_run_id'] and run.get('workflow_id') == WATCH_WORKFLOW_ID
-                     and run.get('path') == WATCH_PATH and run.get('head_sha') == plan['head']
-                     and run.get('head_branch') == 'main' and run.get('run_attempt') == 1
-                     and run.get('event') in ('schedule', 'workflow_run')
-                     and all(type(run.get(key)) is dict and run[key].get('id') == official.REPO_ID
-                             for key in ('repository', 'head_repository')), INVALID)
     rows, total = official.listing(official.metadata(gh, f'{base}/jobs?per_page=100'), 'jobs', 100, INVALID)
     watchdog = [job for job in rows if job.get('name') == 'trusted-fallback']
     official.require(total == len(rows) and len(watchdog) == 1, INVALID)
     job, = watchdog
-    official.require(job.get('run_id') == run['id'] and job.get('head_sha') == plan['head']
+    official.require(job.get('run_id') == plan['watch_run_id'] and job.get('head_sha') == plan['head']
                      and job.get('run_attempt') == 1 and type(job.get('steps')) is list, INVALID)
     names = ('Check for a verified gap in the official capture schedule',
              'Preserve one capture recovery claim per JST day')
@@ -188,25 +208,25 @@ def _verify_claim_job(gh, artifact, plan, now):
 
 
 def read_claim(gh, artifact_id, head, day, now):
-    matches = evidence._claims(gh, day, prefix=CLAIM_PREFIX)
-    official.require(len(matches) == 1 and matches[0]['id'] == artifact_id, INVALID)
-    artifact, = matches
+    matches = _claims(gh, day)
+    official.require(len(matches) == 1, INVALID)
+    (artifact, run), = matches
+    size = artifact.get('size_in_bytes')
+    official.require(artifact['id'] == artifact_id and run['head_sha'] == head
+                     and type(size) is int and 0 < size <= 4096
+                     and type(artifact.get('digest')) is str and
+                     re.fullmatch(r'sha256:[0-9a-f]{64}', artifact['digest']) is not None, INVALID)
     raw = official.api(gh, f'{official.REPO_API}/actions/artifacts/{artifact_id}/zip')
-    official.require(type(artifact.get('size_in_bytes')) is int and len(raw) == artifact['size_in_bytes']
-                     and 0 < len(raw) <= 4096 and artifact.get('digest') == 'sha256:' + sha256(raw).hexdigest(), INVALID)
+    official.require(len(raw) == size and artifact['digest'] == 'sha256:' + sha256(raw).hexdigest(), INVALID)
     with ZipFile(BytesIO(raw)) as packet:
         members = packet.infolist()
         official.require(len(members) == 1 and members[0].filename == CLAIM_FILE and members[0].file_size <= 4096,
                          INVALID)
         plan = official.decode(packet.read(members[0]), 4096, INVALID)
-    origin = artifact.get('workflow_run')
     official.require(plan.get('schema') == SCHEMA and plan.get('day') == day and plan.get('head') == head
-                     and official.positive_id(plan.get('watch_run_id'))
+                     and plan.get('watch_run_id') == run['id']
                      and official.positive_id(plan.get('previous_capture_run_id'))
-                     and official.sha(plan.get('archive_commit'))
-                     and origin == dict(id=plan['watch_run_id'], repository_id=official.REPO_ID,
-                                        head_repository_id=official.REPO_ID, head_branch='main', head_sha=head),
-                     INVALID)
+                     and official.sha(plan.get('archive_commit')), INVALID)
     _verify_claim_job(gh, artifact, plan, now)
     return plan
 

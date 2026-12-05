@@ -109,7 +109,8 @@ class CaptureRecoveryTests(TestCase):
         with ZipFile(buf, 'w') as archive:
             archive.writestr(recovery.CLAIM_FILE, json.dumps(plan))
         raw = buf.getvalue()
-        artifact = dict(id=185, created_at=time(-3), digest='sha256:' + sha256(raw).hexdigest(),
+        artifact = dict(id=185, name=recovery.CLAIM_PREFIX + DAY, expired=False,
+                        created_at=time(-3), digest='sha256:' + sha256(raw).hexdigest(),
                         size_in_bytes=len(raw), workflow_run=dict(id=55, repository_id=official.REPO_ID,
                             head_repository_id=official.REPO_ID, head_branch='main', head_sha=HEAD))
         watch = dict(BASE, id=55, workflow_id=recovery.WATCH_WORKFLOW_ID, path=recovery.WATCH_PATH, event='schedule')
@@ -119,22 +120,38 @@ class CaptureRecoveryTests(TestCase):
             ('Preserve one capture recovery claim per JST day', -4, -2),
         )]
         job = dict(name='trusted-fallback', run_id=55, head_sha=HEAD, run_attempt=1, steps=steps)
-        with patch.object(recovery.evidence, '_claims', return_value=[artifact]) as claims, \
-             patch.object(official, 'api', return_value=raw) as pull, \
-             patch.object(official, 'metadata', side_effect=[watch, {'total_count': 1, 'jobs': [job]}]) as meta:
+        listing = {'total_count': 1, 'artifacts': [artifact]}
+        with patch.object(official, 'api', return_value=raw) as pull, \
+             patch.object(official, 'metadata', side_effect=[listing, watch, {'total_count': 1, 'jobs': [job]}]) as meta:
             self.assertEqual(recovery.read_claim(Mock(), 185, HEAD, DAY, NOW), plan)
-            meta.side_effect = [dict(watch, workflow_id=111)]
+            pull.reset_mock()
+            meta.side_effect = [listing, dict(watch, workflow_id=111)]
             with self.assertRaises(official.Hold):
                 recovery.read_claim(Mock(), 185, HEAD, DAY, NOW)
-            meta.side_effect = [watch, {'total_count': 1, 'jobs': [dict(job, name='untrusted-job')]}]
+            pull.assert_not_called()
+            meta.side_effect = [listing, watch, {'total_count': 1, 'jobs': [dict(job, name='untrusted-job')]}]
             with self.assertRaises(official.Hold):
                 recovery.read_claim(Mock(), 185, HEAD, DAY, NOW)
             pull.return_value = raw[:-1] + b'!'
+            meta.side_effect = [listing, watch]
             with self.assertRaises(official.Hold):
                 recovery.read_claim(Mock(), 185, HEAD, DAY, NOW)
-            claims.return_value = [artifact, dict(artifact, id=186)]
+            meta.side_effect = [{'total_count': 2, 'artifacts': [artifact, dict(artifact, id=186)]}, watch, watch]
             with self.assertRaises(official.Hold):
                 recovery.read_claim(Mock(), 185, HEAD, DAY, NOW)
+
+    def test_foreign_records_do_not_consume_the_day_and_an_older_trusted_claim_does(self):
+        origin = dict(id=55, repository_id=official.REPO_ID, head_repository_id=official.REPO_ID,
+                      head_branch='main', head_sha=ARCHIVE)
+        trusted = dict(id=185, name=recovery.CLAIM_PREFIX + DAY, expired=False, workflow_run=origin)
+        fork = dict(trusted, id=186, workflow_run=dict(origin, head_repository_id=9))
+        different = dict(trusted, id=187, workflow_run=dict(origin, id=56))
+        watch = dict(BASE, id=55, head_sha=ARCHIVE, workflow_id=recovery.WATCH_WORKFLOW_ID,
+                     path=recovery.WATCH_PATH, event='schedule')
+        observed = {'total_count': 3, 'artifacts': [fork, different, trusted]}
+        with patch.object(official, 'metadata', side_effect=[observed, dict(watch, workflow_id=111), watch]) as meta:
+            self.assertEqual(recovery._claims(Mock(), DAY), [(trusted, watch)])
+            self.assertEqual(meta.call_count, 3)
 
     def test_destination_requires_the_first_protected_automated_dispatch(self):
         planned = dict(head=HEAD, prepared_at=(NOW - timedelta(minutes=2)).isoformat())
