@@ -64,17 +64,17 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
-    def test_nightly_rider_audit_has_an_independent_protected_schedule_and_source_gate(self):
+    def test_nightly_rider_audit_has_independent_protected_schedule_source_and_late_result_gates(self):
         text = WORKFLOW.read_text()
         audit = text.split('  nightly-rider-state:\n', 1)[1].split('\n  weather-result-score:', 1)[0]
         guard = audit.split('${{', 1)[1].split('}}', 1)[0]
         guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
 
-        def allowed(event, *, action='', cron=MATCHED_REVIEW_CRON, protected=True, ready='true', nightly=''):
+        def allowed(event, *, action='', cron=MATCHED_REVIEW_CRON, protected=True, ready='true', nightly='', late=''):
             github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
                                      event_name=event, event=SimpleNamespace(action=action, schedule=cron))
             needs = SimpleNamespace(signal=SimpleNamespace(result='success',
-                outputs=SimpleNamespace(ready=ready, nightly_source=nightly)))
+                outputs=SimpleNamespace(ready=ready, nightly_source=nightly, nightly_rider_result=late)))
             return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs))
 
         admitted = dict(action=NIGHTLY_ACTION, nightly='2026-12-06T00:24:00+09:00')
@@ -82,6 +82,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertTrue(allowed('repository_dispatch', **admitted))
         self.assertFalse(allowed('repository_dispatch', action=NIGHTLY_ACTION))
         self.assertFalse(allowed('repository_dispatch', **(admitted | {'action': EARLY_ACTION})))
+        self.assertTrue(allowed('repository_dispatch', action=EARLY_ACTION, late='2026-12-05T15:24:00Z'))
+        self.assertFalse(allowed('repository_dispatch', action=ACTION, late='2026-12-05T15:24:00Z'))
+        self.assertFalse(allowed('repository_dispatch', action=EARLY_ACTION, late='2026-12-05T15:24:00Z', ready=''))
         self.assertFalse(allowed('repository_dispatch', protected=False, **admitted))
         self.assertFalse(allowed('schedule', cron='0 15 * * *'))
         self.assertFalse(allowed('schedule', ready='false'))
@@ -90,6 +93,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('contents: write', audit)
         self.assertIn('cancel-in-progress: false', audit)
         self.assertIn('GORICAL_NIGHTLY_SOURCE_ADMITTED_AT: ${{ needs.signal.outputs.nightly_source }}', audit)
+        self.assertIn('GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT: ${{ needs.signal.outputs.nightly_rider_result }}', audit)
+        self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', audit)
+        self.assertEqual(text.count('GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT:'), 1)
         self.assertNotIn('TICKET_POLICY_REPLAY', audit)
 
     def test_rider_audit_selection_is_never_exported_into_a_step_environment(self):
@@ -565,7 +571,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
                  conclusion='success', backfill='', score_backfill='', line_hold_backfill='',
                  day='', comparison_from='', comparison_to='',
-                 run_statuses='', job_statuses='', include_diagnostics=False):
+                 run_statuses='', job_statuses='', include_diagnostics=False, clock_at=None, receiver_attempt=''):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
         script = re.search(r'^        run: \|\n((?:          .*\n)+)', block, re.M).group(1)
@@ -608,9 +614,14 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 path_shim = folder / command
                 path_shim.write_text('#!/bin/sh\n' + body)
                 path_shim.chmod(0o700)
+            if clock_at is not None:
+                date = folder / 'date'
+                date.write_text(f'#!/bin/sh\nprintf "%s\\n" "{int(clock_at.timestamp())}"\n')
+                date.chmod(0o700)
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
                        GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_EVENT_PATH=str(event_file),
                        GITHUB_ACTOR=actor, GITHUB_ACTOR_ID=str(actor_id),
+                       GITHUB_RUN_ATTEMPT=receiver_attempt,
                        GITHUB_REF=ref, GITHUB_REF_PROTECTED=protected,
                        GITHUB_OUTPUT=str(output), MOCK_REQUEST=str(request), MOCK_INVENTORY=str(inventory),
                        MOCK_RUN=str(run_file), MOCK_RUN_STATUSES=run_statuses, MOCK_JOB_STATUSES=job_statuses,
@@ -1024,6 +1035,26 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             self.assertEqual(lines.get('ready'), 'true')
             self.assertEqual(json.loads(lines['writer_window']),
                              {'started_at': step['started_at'], 'completed_at': step['completed_at']})
+
+    def test_only_the_previous_days_result_within_the_overnight_window_wakes_rider_audit(self):
+        jst = timezone(timedelta(hours=9))
+        midnight = datetime.now(jst).replace(hour=0, minute=0, second=0, microsecond=0)
+        prior = midnight.date() - timedelta(days=1)
+        step = dict(name=RESULT_STEP, status='in_progress', started_at=midnight.isoformat())
+        job = _unit(name='observe-results', status='in_progress', conclusion=None, steps=[step])
+        for minute, day, attempt, eligible in (
+                (18, prior, '1', False), (19, prior, '1', True), (479, prior, '1', True),
+                (480, prior, '1', False), (19, midnight.date(), '1', False),
+                (19, prior - timedelta(days=1), '1', False), (19, prior, '2', False)):
+            with self.subTest(minute=minute, day=day, attempt=attempt):
+                at = midnight + timedelta(minutes=minute)
+                result = self.run_gate(event='repository_dispatch', event_payload=early_notice(day=day.isoformat()),
+                                       jobs=[job], run_metadata=observer_run(), clock_at=at, receiver_attempt=attempt)
+                self.assertEqual(result[0], 0)
+                lines = dict(line.split('=', 1) for line in result[1].splitlines())
+                self.assertEqual(lines['ready'], 'true')
+                expected = at.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if eligible else None
+                self.assertEqual(lines.get('nightly_rider_result'), expected)
 
 
 class GoricalAutomaticComparisonTests(unittest.TestCase):

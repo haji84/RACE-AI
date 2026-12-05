@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -43,3 +44,50 @@ class NightlyRiderRetentionTests(TestCase):
         self.assertFalse(seen(execution=job | {'completed_at': '2026-12-05T15:24:10Z'}))
         with self.assertRaises(ValueError):
             seen(total=2)
+
+        late = run | {'display_title': 'keirin-official-sp-result-ready', 'run_attempt': 1}
+        audited = job | {'run_attempt': 1}
+        self.assertTrue(seen(owner=late, execution=audited))
+        self.assertTrue(seen(owner=late | {'run_attempt': 2}, execution=audited))
+        self.assertTrue(seen(owner=late | {'run_attempt': 2, 'status': 'queued'}, execution=audited))
+        self.assertFalse(seen(owner=late | {'status': 'queued'}, execution=audited))
+        self.assertFalse(seen(owner=late | {'run_attempt': True}, execution=audited))
+        self.assertFalse(seen(owner=late, execution=audited | {'run_attempt': 2}))
+        self.assertFalse(seen(owner=late | {'actor': dict(run['actor'], type='User')}, execution=audited))
+        self.assertFalse(seen(owner=late | {'display_title': 'keirin-official-sp-settled'}, execution=audited))
+
+    def test_late_result_only_admits_the_previous_jst_day_on_the_protected_clock(self):
+        admitted = datetime.fromisoformat('2026-12-05T15:19:00Z')
+        stamp = nightly.NIGHTLY_RIDER_RESULT
+        env = {'GITHUB_EVENT_NAME': 'repository_dispatch', 'GITHUB_RUN_ATTEMPT': '1',
+               'GITHUB_ACTOR': 'github-actions[bot]', 'GITHUB_ACTOR_ID': '41898282', stamp: admitted.isoformat()}
+        notice = {'day': '2026-12-05', 'archive_commit': 'a' * 40, 'head_sha': 'b' * 40,
+                  'result_sha256': 'c' * 64, 'run_attempt': 1, 'run_id': 47533511890}
+
+        def accepted(*, runtime=env, payload=notice, now=admitted):
+            return nightly.has_admitted_late_rider_result(runtime, payload, now=now)
+
+        self.assertFalse(accepted(runtime={}, payload=None))
+        self.assertFalse(accepted(runtime=env | {stamp: ''}))
+        self.assertTrue(accepted())
+        self.assertTrue(accepted(now=admitted + nightly.MAX_QUEUE_AGE))
+        last = datetime.fromisoformat('2026-12-06T07:59:59+09:00')
+        self.assertTrue(accepted(runtime=env | {stamp: last.isoformat()}, now=last + timedelta(minutes=2)))
+        for runtime, payload, now in (
+                (env | {'GITHUB_EVENT_NAME': 'workflow_dispatch'}, notice, admitted),
+                (env | {'GITHUB_RUN_ATTEMPT': '2'}, notice, admitted),
+                (env | {'GITHUB_ACTOR_ID': '1'}, notice, admitted),
+                (env | {'GITHUB_ACTOR': 'other[bot]'}, notice, admitted),
+                (env | {stamp: 'not-a-clock'}, notice, admitted),
+                (env | {stamp: (admitted - timedelta(seconds=1)).isoformat()}, notice, admitted),
+                (env | {stamp: '2026-12-06T08:00:00+09:00'}, notice, last + timedelta(minutes=2)),
+                (env, notice, admitted - timedelta(seconds=1)),
+                (env, notice, admitted + nightly.MAX_QUEUE_AGE + timedelta(seconds=1)),
+                (env, None, admitted),
+                (env, notice | {'day': '2026-12-06'}, admitted),
+                (env, notice | {'day': '2026-12-04'}, admitted),
+                (env, notice | {'run_id': True}, admitted),
+                (env, notice | {'archive_commit': 'z' * 40}, admitted),
+                (env, notice | {'unrecognized': True}, admitted)):
+            with self.subTest(runtime=runtime, payload=payload, now=now), self.assertRaises(ValueError):
+                accepted(runtime=runtime, payload=payload, now=now)

@@ -1435,6 +1435,57 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertEqual(audit.call_args.kwargs['limit'], 2)
             fresh.settle.assert_not_called()
 
+    def test_late_result_wakes_one_read_only_audit_after_verifying_the_result_archive(self):
+        from race_ai.gorical import rider_state_audit, score_privacy
+
+        at = datetime(2026, 12, 5, 15, 40, tzinfo=timezone.utc)
+        day = '2026-12-05'
+        payload = early_notice(day=day)
+        result_ref = payload['client_payload']['result_sha256']
+        result = dict(evidence_sha256=result_ref, producer_run_id=str(RUN), producer_commit=HEAD,
+                      observed_at=(at - timedelta(minutes=3)).isoformat())
+        receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, state='OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
+        window = json.dumps(dict(started_at=(at - timedelta(minutes=50)).isoformat(), completed_at=None))
+        with (TemporaryDirectory() as directory,
+              patch.object(score, 'has_verified_rider_audit', return_value=False) as retained,
+              patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {})) as audit):
+            target = Path(directory) / 'rider-audit.sealed.json'
+            settings = dict(at=at, archive_day=day, archive_results={'slot': [result]},
+                            GITHUB_JOB='nightly-rider-state', GITHUB_RUN_ATTEMPT='1',
+                            GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT=at.isoformat(),
+                            GORICAL_RESULT_WRITER_WINDOW=window, GORICAL_RIDER_STATE_AUDIT='true',
+                            GORICAL_COMPARISON_METRICS=str(target))
+            stale_result = dict(result, observed_at=(at - timedelta(minutes=41)).isoformat())
+            for rejected in (
+                    self.run_entrypoint(payload, **(settings | dict(archive_results={'slot': [stale_result]}))),
+                    self.run_entrypoint(payload, **(settings | dict(archive_results={}))),
+                    self.run_entrypoint(early_notice(day='2026-12-04'), **settings)):
+                self.assertEqual(rejected.result, 2)
+                rejected.seal.assert_not_called()
+                rejected.append.assert_not_called()
+            audit.assert_not_called()
+            self.assertFalse(target.exists())
+
+            fresh = self.run_entrypoint(payload, **settings)
+            self.assertEqual(fresh.result, 0, fresh.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertEqual(fresh.outputs, 'verified_artifact=gorical-nightly-rider-state-2026-12-05\n')
+            self.assertEqual(json.loads(fresh.output.splitlines()[0])['early_result_source'], payload['client_payload'])
+            fresh.read_cipher.assert_called_once_with(result)
+            fresh.append.assert_not_called()
+            fresh.settle.assert_not_called()
+            self.assertEqual(audit.call_args.args[1:4], (day, 'a' * 40, b'fixture-private'))
+            self.assertEqual(audit.call_args.kwargs['limit'], 2)
+            self.assertEqual(fresh.seal.call_args.kwargs['scope'], score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE)
+
+            retained.return_value = True
+            duplicate = self.run_entrypoint(payload, **settings)
+            self.assertEqual(duplicate.result, 0, duplicate.error)
+            self.assertIn('NIGHTLY_RIDER_AUDIT_ALREADY_VERIFIED', duplicate.output)
+            duplicate.fetch.assert_not_called()
+            duplicate.seal.assert_not_called()
+            audit.assert_called_once()
+
     def test_champion_monitor_audit_reads_one_exact_daily_cipher_without_rescoring(self):
         revision = 'f' * 64
         reported = {'schema': 'GORICAL_CHAMPION_DAILY_MONITOR_V1', 'counts': {'champion_scored': 2}}
