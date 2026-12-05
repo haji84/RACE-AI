@@ -1,10 +1,12 @@
+from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
 from datetime import datetime
 import json
+from io import StringIO
 from types import SimpleNamespace
 import os
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from research.chatgpt_dt_r1.policy import digest
 from scripts import keirin_gorical_site_result_recovery as recovery
@@ -142,6 +144,70 @@ class RecoveryTests(TestCase):
                         CODE, NOW, allow_bot_dispatch=True,
                     )
         gh.assert_not_called()
+
+    def cli_report(self, patches=(), *, dispatch=False):
+        env = dict(recovery.RUNTIME, GITHUB_SHA=CODE, GH_TOKEN='fixture', GITHUB_RUN_ID=str(CHILD),
+                   GITHUB_EVENT_PATH='event.json')
+        event_open = mock_open(read_data=b'{"action":"completed"}')
+        output = StringIO()
+        with (ExitStack() as stack, redirect_stdout(output),
+              patch.dict(os.environ, env, clear=True),
+              patch('pathlib.Path.open', event_open),
+              patch.object(recovery.archive, '_remote', return_value='.'),
+              patch.object(recovery.archive, '_cmd', return_value=(0, CODE)),
+              patch.object(recovery, '_dispatch') as send):
+            for module, name, options in patches:
+                stack.enter_context(patch.object(module, name, **options))
+            flags = ['--repo', '.'] + (['--dispatch'] if dispatch else [])
+            self.assertEqual(recovery.main(flags), 0)
+            send.assert_not_called()
+        return json.loads(output.getvalue())
+
+    def test_generic_holds_report_only_the_fixed_failing_stage(self):
+        pin = 'b' * 40
+        private_error = ValueError('internal details that must not be printed')
+        publication = (recovery, '_verify_publication',
+                       dict(return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED)))
+        site = (recovery, '_site_revisions', dict(return_value=('aaaaaaa', 'bbbbbbb')))
+        rows = (recovery, '_rows', dict(side_effect=[{RACE: self.row}, {}, self.roster]))
+        official = ((recovery.records, 'fetch_partial_head', dict(return_value=pin)),
+                    (recovery.records, 'RecordStore', dict(return_value=self.store)))
+        origin = ((recovery, 'frozen_slots', dict(return_value={recovery._slot(DAY, RACE)})),
+                  (recovery.continuation.legacy, '_fixed_marker', {}),
+                  (recovery.continuation, '_reconciliation_proof', {}),
+                  (recovery.continuation, '_check_run_namespace', {}))
+        cases = (
+            ('PUBLICATION', ((recovery, '_verify_publication', dict(side_effect=private_error)),)),
+            ('SITE_READBACK', (publication, (recovery, '_site_revisions', dict(side_effect=private_error)))),
+            ('OFFICIAL_ARCHIVE_LEASE', (publication, site, rows,
+                                       (recovery.records, 'fetch_partial_head', dict(side_effect=private_error)))),
+            ('ORIGIN', (publication, site, rows, *official, *origin,
+                        (recovery, 'verify_day_records', dict(side_effect=private_error)))),
+            ('SITE_READBACK', (publication, site, rows, *official, *origin,
+                               (recovery, 'verify_day_records', dict(return_value=[])),
+                               (recovery, '_matches_market', dict(side_effect=private_error)))),
+            ('ORIGIN', (publication, site, rows, *official, *origin,
+                        (recovery, 'verify_day_records', dict(return_value=[])),
+                        (recovery, '_official_check', dict(side_effect=private_error)))),
+            ('DISPATCH_GUARD', (publication, (recovery, '_state_slots', dict(return_value=('c' * 64,))),
+                                (recovery, '_dispatch_guard', dict(side_effect=recovery.github.Hold(recovery.INVALID))))),
+        )
+        for stage, patches in cases:
+            with self.subTest(stage=stage):
+                self.assertEqual(self.cli_report(patches, dispatch=True),
+                                 {'state': recovery.INVALID, 'stage': stage})
+
+    def test_named_hold_and_no_publication_keep_their_existing_reports(self):
+        for result, state in (({'side_effect': recovery.github.Hold('HOLD_SITE_RESULT_RECOVERY_STALE_PUBLICATION')},
+                               'HOLD_SITE_RESULT_RECOVERY_STALE_PUBLICATION'),
+                              ({'return_value': None}, 'SITE_RESULT_RECOVERY_NO_PUBLICATION')):
+            with self.subTest(state=state):
+                self.assertEqual(self.cli_report(((recovery, '_verify_publication', result),)), {'state': state})
+        active = 'HOLD_SITE_RESULT_RECOVERY_ACTIVE_OBSERVER'
+        patches = ((recovery, '_verify_publication', dict(return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED))),
+                   (recovery, '_state_slots', dict(return_value=('c' * 64,))),
+                   (recovery, '_dispatch_guard', dict(side_effect=recovery.github.Hold(active))))
+        self.assertEqual(self.cli_report(patches, dispatch=True), {'state': active})
 
     def test_ready_wake_is_recheckable_and_dry_run_never_posts(self):
         with (patch.object(recovery, '_verify_publication', return_value=(DAY, ID, 'aaaaaaa', 'bbbbbbb', PUBLISHED)),
