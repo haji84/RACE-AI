@@ -199,7 +199,14 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("needs.official-score.outputs.pages_refresh != ''", pages)
         self.assertNotIn('workflow_dispatch', pages)
         self.assertNotIn('contents: write', pages)
-        self.assertNotIn('upload-artifact', pages)
+        self.assertIn("github.event.action == 'keirin-official-sp-result-ready'", pages)
+        self.assertIn('needs.official-score.outputs.score_owner_display_day', pages)
+        upload = pages.split('      - uses: actions/upload-artifact@', 1)[1]
+        self.assertIn("if: steps.result-preview.outputs.owner_display_ready == 'true'", upload)
+        self.assertEqual(re.findall(r'^\s+path: (.+)$', upload, re.M),
+                         ['${{ runner.temp }}/gorical-owner-display.sealed.json'])
+        self.assertIn('retention-days: 1', upload)
+        self.assertNotIn('deploy-pages', pages)
         self.assertIn('persist-credentials: false', pages)
         for event, first, last, ready, retention, expected in (
                 ('workflow_dispatch', '2026-12-01', '2026-12-02', 'true', '', (False, True)),

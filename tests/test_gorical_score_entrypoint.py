@@ -768,15 +768,23 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertEqual(logged.pop('v2_settlement_proof_sha256'), proof)
             self.assertNotIn(proof, json.dumps(logged))
             self.assertNotIn('v2_settlement_proofs', str(run.seal.call_args))
+            self.assertNotIn('score_owner_display_day=', run.outputs)
+        for written in (True, False):
+            preview = dict(written=written, revision='d' * 40, preview=True)
+            run = self.run_entrypoint(payload, **options, saved=preview)
+            self.assertIn('pages_refresh=', run.outputs)
+            self.assertEqual('score_owner_display_day=2026-12-02' in run.outputs, written)
         for changed in ({'v2_settlement_proofs': {'a' * 64: 'f' * 64}, 'saved': saved},
                         {'saved': {'written': False, 'revision': None}},
                         {'append_error': ValueError('fixture persist failed')}):
             run = self.run_entrypoint(payload, **(options | changed))
             self.assertNotIn('v2_settlement_proof_sha256', run.output)
+            self.assertNotIn('score_owner_display_day=', run.outputs)
         ordinary = self.run_entrypoint({}, **options, GITHUB_EVENT_NAME='workflow_dispatch',
                                        GORICAL_SCORE_DAY='2026-12-02', saved=saved)
         self.assertNotIn('v2_settlement_proof_sha256', ordinary.output)
         self.assertNotIn('v2_settlement_proofs', ordinary.settle.call_args.kwargs['publication_binding'])
+        self.assertNotIn('score_owner_display_day=', ordinary.outputs)
 
     def test_early_result_with_wrong_binding_holds_before_decryption_or_scoring(self):
         payload = early_notice(day='2026-12-02')
