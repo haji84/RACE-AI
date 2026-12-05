@@ -1050,6 +1050,18 @@ def _same_line_back_to_winner(lines, back_leaders, winners):
                 independent_marginals=float(back_counts @ winner_counts))
 
 
+def _joint_finish_time(cars, finish_order, half_lap_seconds):
+    """Contrast coupled results with independent timing and exacta samples."""
+    car_index = np.zeros(10, dtype=int)
+    car_index[list(cars)] = np.arange(len(cars))
+    first, second = car_index[finish_order[:, :2]].T
+    sample = np.arange(len(first))
+    comparisons = half_lap_seconds[:, :, None] < half_lap_seconds[:, None, :]
+    exacta = np.bincount(first * len(cars) + second, minlength=len(cars) ** 2).reshape((len(cars), -1))
+    return dict(same_trial=float(comparisons[sample, first, second].mean()),
+                factorized_exacta_timing=float(np.sum(comparisons.sum(axis=0) * exacta) / len(first) ** 2))
+
+
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
@@ -1057,7 +1069,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
-            _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None):
+            _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None, include_joint_finish_time=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1133,6 +1145,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
+    if type(include_joint_finish_time) is not bool or (include_joint_finish_time and not include_half_lap_times):
+        raise ValueError('GORICAL_JOINT_FINISH_REQUIRES_HALF_LAP_TELEMETRY')
     if type(include_line_joint) is not bool:
         raise ValueError('GORICAL_LINE_JOINT_FLAG')
     if include_line_joint:
@@ -1512,6 +1526,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         if batches is None:
             continue
         seconds = np.concatenate(batches)
+        if field == 'half_lap_times' and include_joint_finish_time:
+            result['joint_finish_time'] = _joint_finish_time(cars, final_ranks, seconds)
         if field != 'half_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
             if field == 'early_half_lap_times':
                 if allow_missing_early_half_lap_times:
