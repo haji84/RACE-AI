@@ -1039,6 +1039,17 @@ def _profile_finish_inputs(card, admitted, as_of, packet):
     return samples, dict(proof_sha256=proof, effective_events_sha256=_sha(effective))
 
 
+def _same_line_back_to_winner(lines, back_leaders, winners):
+    car_line = np.zeros(10, dtype=int)
+    for line, cars in enumerate(lines):
+        car_line[cars] = line
+    back_lines, winner_lines = car_line[back_leaders], car_line[winners]
+    back_counts = np.bincount(back_lines, minlength=len(lines)) / len(back_lines)
+    winner_counts = np.bincount(winner_lines, minlength=len(lines)) / len(winner_lines)
+    return dict(same_trial=float(np.mean(back_lines == winner_lines)),
+                independent_marginals=float(back_counts @ winner_counts))
+
+
 def predict(race, history, *, seed, config=None, include_half_lap_times=False, final_pace_scale=1.0,
             line_role_form: dict[int, float] | None = None, profile_finish_evidence=None, programmed_distance=None,
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
@@ -1046,7 +1057,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
-            _dynamic_review=None):
+            _dynamic_review=None, include_line_joint=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1063,6 +1074,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Research opening placement may use caller-authenticated, complete reviewed INITIAL orders.
     Research tactical evidence must be an independently reviewed surge-choice packet.
     A bound observed line fit adjusts only the first open following choice after FINAL_BACK.
+    Optional line diagnostics pair FINAL_BACK and GOAL leaders within each trial.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1110,6 +1122,13 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
+    if type(include_line_joint) is not bool:
+        raise ValueError('GORICAL_LINE_JOINT_FLAG')
+    if include_line_joint:
+        lines = card['line_hypotheses'][0][0]
+        if (card['line_source'] != 'supplied_lines' or not 2 <= len(lines)
+                or not any(len(line) > 1 for line in lines)):
+            raise ValueError('GORICAL_LINE_JOINT_REQUIRES_PUBLISHED_GROUPS')
     dynamic_binding = None
     if _dynamic_review is not None:
         from .dynamic_trial import DYNAMIC_SCHEMA, DYNAMIC_VERSION, _approved_review
@@ -1418,6 +1437,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             'elapsed_seconds': perf_counter() - started, 'numpy_version': np.__version__,
         },
     }
+    if include_line_joint:
+        back_leaders = np.concatenate([batch[PHASES.index('FINAL_BACK')][:, 0] for batch in phase_order])
+        result['same_line_back_to_winner'] = _same_line_back_to_winner(lines, back_leaders, final_ranks[:, 0])
     if config.ability_trend:
         adjustments = [state['ability_trend_adjustment'] for state in states.values()]
         result['coverage'].update(
