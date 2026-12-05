@@ -16,6 +16,7 @@ from .keirin_github_origin_evidence import DEFAULT_POLICY
 API = 'https://api.github.com/repos/haji84/RACE-AI'
 MAX_BYTES = 8_000_000
 PACE_WORKFLOW_RUNS = '/actions/workflows/keirin-gorical-pace.yml/runs?per_page=100'
+LINE_HOLD_WORKFLOW_RUNS = '/actions/workflows/keirin-gorical-line-hold-shadow.yml/runs?branch=main&status=success&per_page=100'
 WEATHER_WORKFLOW_RUNS = re.compile(
     r'/actions/workflows/keirin-gorical-research\.yml/runs\?per_page=100&branch=main&status=success&'
     r'created=20[0-9]{2}-[0-9]{2}-[0-9]{2}T15%3A00%3A00Z\.\.20[0-9]{2}-[0-9]{2}-[0-9]{2}T14%3A59%3A59Z',
@@ -133,7 +134,8 @@ class GitHubEvidenceClient:
         return self._stopped_reason
 
     def _read(self, path, *, archive=False):
-        need(type(path) is str and (path == PACE_WORKFLOW_RUNS or WEATHER_WORKFLOW_RUNS.fullmatch(path) or
+        need(type(path) is str and (path in (PACE_WORKFLOW_RUNS, LINE_HOLD_WORKFLOW_RUNS) or
+            WEATHER_WORKFLOW_RUNS.fullmatch(path) or
             WEATHER_SCORE_ARTIFACTS.fullmatch(path) or WEATHER_SCORE_RUNS.fullmatch(path) or
             CHECKPOINT_ARTIFACTS.fullmatch(path) or
             LAP_SEGMENT_ARTIFACTS.fullmatch(path) or re.fullmatch(
