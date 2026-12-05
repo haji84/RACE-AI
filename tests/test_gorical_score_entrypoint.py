@@ -15,7 +15,7 @@ from race_ai.gorical.pace_archive import FUTURE_MIN_DAYS
 from race_ai.gorical.pace_calibration import EVALUATION_MIN_RACES
 from research.chatgpt_dt_r1.policy import digest
 from tests.test_gorical_pace_trial import REGISTERED
-from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, MATCHED_REVIEW_CRON, RUN, early_notice, notice
+from tests.test_gorical_score_workflow import BOT, BOT_ID, HEAD, MATCHED_REVIEW_CRON, NIGHTLY_ACTION, RUN, early_notice, notice
 
 
 NOW = datetime(2026, 12, 2, 4, tzinfo=timezone.utc)
@@ -1152,8 +1152,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 held = self.run_entrypoint(request, **(settings | change))
                 self.assertEqual(held.result, 2)
                 held.fetch.assert_not_called()
-            with patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {'records': []})) as audit:
-                nightly_settings = settings | dict(GITHUB_EVENT_NAME='schedule',
+            with (patch.object(score, 'has_verified_rider_audit', return_value=False, create=True),
+                  patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {'records': []})) as audit):
+                nightly_settings = settings | dict(GITHUB_EVENT_NAME='schedule', GITHUB_JOB='nightly-rider-state',
                                                      GORICAL_COMPARISON_FROM='', GORICAL_COMPARISON_TO='',
                                                      GORICAL_COMPARISON_METRICS=str(target.with_name('nightly.sealed.json')))
                 nightly = self.run_entrypoint(dict(event, schedule=score.MATCHED_REVIEW_CRON),
@@ -1184,9 +1185,10 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, state='OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
         details = {'records': [{'fixture_private_revision': 'b' * 64}]}
         with (TemporaryDirectory() as directory,
+              patch.object(score, 'has_verified_rider_audit', return_value=False, create=True) as retained,
               patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, details)) as audit):
             target = Path(directory) / 'nightly-retained-state.sealed.json'
-            settings = dict(GITHUB_EVENT_NAME='schedule', GITHUB_JOB='comparison-period',
+            settings = dict(GITHUB_EVENT_NAME='schedule', GITHUB_JOB='nightly-rider-state',
                             GORICAL_RIDER_STATE_AUDIT='true', GORICAL_COMPARISON_METRICS=str(target))
             forged = self.run_entrypoint(dict(schedule='*/5 * * * *'), at=at, **settings)
             self.assertEqual(forged.result, 2)
@@ -1198,6 +1200,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             run = self.run_entrypoint(dict(schedule=score.MATCHED_REVIEW_CRON), at=at, **settings)
             self.assertEqual(run.result, 0, run.error)
             self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertEqual(run.outputs, 'verified_artifact=gorical-nightly-rider-state-2026-12-05\n')
+        retained.assert_called_once_with('2026-12-05', HEAD)
         audit.assert_called_once()
         self.assertEqual(audit.call_args.args[1:4], ('2026-12-05', 'a' * 40, b'fixture-private'))
         self.assertEqual(audit.call_args.kwargs['limit'], 2)
@@ -1206,6 +1210,58 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertNotIn('fixture_private_revision', run.output)
         run.append.assert_not_called()
         run.settle.assert_not_called()
+
+    def test_authenticated_source_runs_closed_rider_audit_once_and_keeps_holds_retryable(self):
+        from race_ai.gorical import rider_state_audit
+
+        at = datetime(2026, 12, 5, 15, 38, tzinfo=timezone.utc)
+        payload = notice(action=NIGHTLY_ACTION, client_payload={
+            'run_id': RUN, 'run_attempt': 1, 'head_sha': HEAD, 'day': '2026-12-06',
+        })
+        receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, state='HELD')
+        with (TemporaryDirectory() as directory,
+              patch.object(score, 'has_verified_rider_audit', create=True) as retained,
+              patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {})) as audit):
+            target = Path(directory) / 'rider-audit.sealed.json'
+            settings = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_JOB='nightly-rider-state',
+                            GITHUB_RUN_ATTEMPT='1', GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=at.isoformat(),
+                            GORICAL_RIDER_STATE_AUDIT='true', GORICAL_COMPARISON_METRICS=str(target))
+            for changed in (dict(GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=''), dict(GITHUB_RUN_ATTEMPT='2'),
+                            dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_NIGHTLY_SOURCE_ADMITTED_AT='')):
+                with self.subTest(changed=changed):
+                    rejected = self.run_entrypoint(payload, at=at, **(settings | changed))
+                    self.assertEqual(rejected.result, 2)
+                    self.assertTrue(rejected.intact)
+                    rejected.fetch.assert_not_called()
+            retained.assert_not_called()
+
+            retained.return_value = True
+            duplicate = self.run_entrypoint(payload, at=at, **settings)
+            self.assertEqual(duplicate.result, 0, duplicate.error)
+            self.assertTrue(duplicate.intact)
+            duplicate.fetch.assert_not_called()
+            duplicate.seal.assert_not_called()
+            self.assertFalse(target.exists())
+            audit.assert_not_called()
+
+            retained.side_effect = OSError('fixture unavailable')
+            unknown = self.run_entrypoint(payload, at=at, **settings)
+            self.assertEqual(unknown.result, 0, unknown.error)
+            self.assertIn('HELD_NIGHTLY_RIDER_RETENTION_LOOKUP', unknown.output)
+            self.assertTrue(unknown.intact)
+            unknown.fetch.assert_not_called()
+            unknown.seal.assert_not_called()
+            audit.assert_not_called()
+
+            retained.side_effect = None
+            retained.return_value = False
+            fresh = self.run_entrypoint(payload, at=at, **settings)
+            self.assertEqual(fresh.result, 0, fresh.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertEqual(fresh.outputs, '')
+            self.assertEqual(audit.call_args.args[1], '2026-12-05')
+            self.assertEqual(audit.call_args.kwargs['limit'], 2)
+            fresh.settle.assert_not_called()
 
     def test_champion_monitor_audit_reads_one_exact_daily_cipher_without_rescoring(self):
         revision = 'f' * 64

@@ -38,7 +38,10 @@ from race_ai.gorical.shadow_archive import (
     verify_day_records,
 )
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
-from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE, SCORE_RUNTIME, has_admitted_source
+from scripts.keirin_gorical_nightly_admission import (
+    NIGHTLY_SOURCE, RIDER_AUDIT_JOB, SCORE_RUNTIME, has_admitted_source, has_verified_rider_audit,
+    rider_audit_artifact_name,
+)
 
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
 EARLY_RESULT_NOTICE = 'keirin-official-sp-result-ready'
@@ -642,7 +645,7 @@ def _trajectory_evidence(day, index, code_sha, public_report, counts):
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
-        if (job not in ('official-score', 'comparison-period', 'ordered-result-review')
+        if (job not in ('official-score', 'comparison-period', 'ordered-result-review', RIDER_AUDIT_JOB)
                 or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
@@ -657,7 +660,11 @@ def main():
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
         rider_revision_screen = os.getenv('GORICAL_RIDER_STATE_REVISION_SCREEN') == 'true'
-        nightly_rider_audit = event == 'schedule' and rider_state_audit
+        nightly_rider_audit = job == RIDER_AUDIT_JOB
+        if nightly_rider_audit:
+            if not scheduled or not rider_state_audit or os.getenv('GORICAL_SCORE_DAY'):
+                raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_UNTRUSTED_SCOPE')
+            comparison_days = _recent_days(at)[:1]
         audit_slots = None
         audit_scope = ''
         if event == 'workflow_dispatch' and os.getenv('GITHUB_EVENT_PATH'):
@@ -680,10 +687,9 @@ def main():
                 or rider_state_audit or rider_revision_screen or ticket_policy_replay):
             raise ValueError('GORICAL_CHAMPION_MONITOR_REQUIRES_ONE_DATE_AND_ONE_SAVED_SCORE')
         if rider_state_audit:
-            if nightly_rider_audit and not os.getenv('GORICAL_SCORE_DAY'):
-                comparison_days = _recent_days(at)[:1]
-            if (event not in ('workflow_dispatch', 'schedule') or job != 'comparison-period'
-                    or len(comparison_days) != 1 or ticket_policy_replay or not comparison_metrics):
+            manual_audit = event == 'workflow_dispatch' and job == 'comparison-period'
+            if (not (nightly_rider_audit or manual_audit) or len(comparison_days) != 1
+                    or ticket_policy_replay or not comparison_metrics):
                 raise ValueError('GORICAL_RIDER_STATE_AUDIT_REQUIRES_ONE_DAY_AND_ENCRYPTED_OUTPUT')
         if rider_revision_screen and (event != 'workflow_dispatch' or job != 'comparison-period'
                                       or len(comparison_days) != 1 or rider_state_audit or ticket_policy_replay
@@ -697,7 +703,7 @@ def main():
             if not comparison_days:
                 print(json.dumps(dict(state='HELD_REGISTERED_COMPARISON_OPEN')), flush=True)
                 return 0
-        if bool(comparison_days) != (job == 'comparison-period'):
+        if bool(comparison_days) != (job in ('comparison-period', RIDER_AUDIT_JOB)):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
         if ticket_policy_replay:
             if not comparison_days or checked_day(comparison_days[-1]) >= at.astimezone(JST).date():
@@ -732,11 +738,21 @@ def main():
             if job != 'official-score' or result_notice is not None or os.environ.get('GORICAL_SCORE_DAY'):
                 raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_FUTURE_PACE')
             _verify_future_review_trigger(repo)
+        if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
+            raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
+        if nightly_rider_audit:
+            try:
+                retained = has_verified_rider_audit(days[0], code_sha)
+            except (OSError, TypeError, KeyError, ValueError) as error:
+                print(json.dumps(dict(state='HELD_NIGHTLY_RIDER_RETENTION_LOOKUP',
+                                      error_type=type(error).__name__)), flush=True)
+                return 0
+            if retained:
+                print(json.dumps(dict(state='NIGHTLY_RIDER_AUDIT_ALREADY_VERIFIED', day_jst=days[0])), flush=True)
+                return 0
         private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         if not private:
             raise ValueError('GORICAL_SCORE_OWNER_KEY_REQUIRED')
-        if not re.fullmatch(r'[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] != code_sha:
-            raise ValueError('GORICAL_SCORE_CHECKOUT_MISMATCH')
         if observation_push:
             if job != 'official-score' or scheduled or review_future:
                 raise ValueError('GORICAL_OBSERVATION_WRONG_JOB_FOR_PUSH')
@@ -840,6 +856,9 @@ def main():
                                                           observed_at=public['observed_at'], metrics=evaluation)
                 with Path(comparison_metrics).open('xb') as stream:
                     stream.write(sealed)
+                if nightly_rider_audit and receipt.get('state') == 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED':
+                    with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                        print('verified_artifact=' + rider_audit_artifact_name(days[0]), file=output)
             print(json.dumps(public, sort_keys=True, allow_nan=False), flush=True)
             return 0
         preview_days = _recent_days(at)
