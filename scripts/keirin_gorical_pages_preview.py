@@ -525,7 +525,8 @@ def _read_pin(repo, pin, current):
 
 
 def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False,
-                   allow_display_hold=False, display_reference=None, owner_display_bundle=False):
+                   allow_display_hold=False, display_reference=None, owner_display_bundle=False,
+                   expected_results=None):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -544,6 +545,8 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     bundle = None
     with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
         report = stage_preview(repo, Path(folder), packet, book, cutoff_witnesses=cutoff_witnesses)
+        if expected_results is not None and report['rendered_results'] != expected_results:
+            raise ValueError('GORICAL_PAGES_SCORE_RESULT_COUNT_MISMATCH')
         if browser_executable is not None:
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
@@ -591,7 +594,7 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     return report | context
 
 
-def _score_refresh(repo, current, secret, code_sha):
+def _score_refresh(repo, current, secret, code_sha, *, owner_display_day=None):
     from race_ai.gorical.shadow_archive import score_preview_source
 
     raw = os.environ['GORICAL_SCORE_PREVIEW']
@@ -603,24 +606,35 @@ def _score_refresh(repo, current, secret, code_sha):
         type(row) is not dict or row.keys() != {'day', 'evaluation_sha256', 'score_commit'} for row in rows
     ):
         raise ValueError('GORICAL_PAGES_SCORE_OUTPUT_INVALID')
-    reports, seen = [], set()
+    days = [checked_day(row['day']).isoformat() for row in rows]
+    if len(set(days)) != len(days):
+        raise ValueError('GORICAL_PAGES_SCORE_DUPLICATE_DAY')
+    if owner_display_day is not None and owner_display_day not in days:
+        raise ValueError('GORICAL_PAGES_SCORE_OWNER_DISPLAY_DAY_MISSING')
+
+    sources = []
     now = datetime.now(timezone.utc)
-    for row in rows:
-        day = checked_day(row['day']).isoformat()
-        if day in seen:
-            raise ValueError('GORICAL_PAGES_SCORE_DUPLICATE_DAY')
-        seen.add(day)
+    for day, row in zip(days, rows, strict=True):
         score_pin = _read_pin(repo, row['score_commit'], current)
         revision = row['evaluation_sha256']
         source = score_preview_source(repo, score_pin, day, revision, code_commit=code_sha, run_id=run_id)
         observed = clock(source['observed_at'])
         if observed > now:
             raise ValueError('GORICAL_PAGES_SCORE_CLOCK_INVALID')
-        report = _render_report(repo, day, source['official_index_commit'], secret, observed, code_sha)
+        if day == owner_display_day and (type(source['scored']) is not int or source['scored'] <= 0):
+            raise ValueError('GORICAL_PAGES_SCORE_OWNER_DISPLAY_NO_RESULT')
+        sources.append((day, score_pin, revision, observed, source))
+
+    # Finish checking the other preview before writing the one downloadable
+    # bundle. Preserve the receipt order for both ordinary and owner refreshes.
+    reports = {}
+    for day, score_pin, revision, observed, source in sorted(sources, key=lambda item: item[0] == owner_display_day):
+        options = dict(owner_display_bundle=True, expected_results=source['scored']) if day == owner_display_day else {}
+        report = _render_report(repo, day, source['official_index_commit'], secret, observed, code_sha, **options)
         if report['rendered_results'] != source['scored']:
             raise ValueError('GORICAL_PAGES_SCORE_RESULT_COUNT_MISMATCH')
-        reports.append(dict(report, score_archive_commit=score_pin, evaluation_sha256=revision))
-    return dict(schema='GORICAL_SCORE_PAGES_REFRESH_V1', published=False, previews=reports)
+        reports[day] = dict(report, score_archive_commit=score_pin, evaluation_sha256=revision)
+    return dict(schema='GORICAL_SCORE_PAGES_REFRESH_V1', published=False, previews=[reports[day] for day in days])
 
 
 def main(argv=None):
@@ -640,7 +654,7 @@ def main(argv=None):
     parser.add_argument('--display-dry-run', action='store_true',
                         help='Read back a private display from a pinned manual preview or the attested P1 job.')
     parser.add_argument('--owner-display-bundle', action='store_true',
-                        help='Seal the exact private preview for its owner on an attested or pinned run.')
+                        help='Seal the exact private preview on an attested, pinned, or verified result refresh.')
     parser.add_argument('--display-reference-run',
                         help='Authenticate a prior pinned manual display receipt before applying official results.')
     args = parser.parse_args(argv)
@@ -658,12 +672,23 @@ def main(argv=None):
         if event not in allowed_events:
             raise ValueError('GORICAL_PAGES_EVENT_INVALID')
         render_options = {}
+        owner_display_day = None
         pinned_manual = (event == 'workflow_dispatch' and args.day and args.index_commit
                          and not (args.upstream_run or args.upstream_sha))
         if args.owner_display_bundle:
-            if not (args.p1_refresh or pinned_manual):
-                raise ValueError('GORICAL_PAGES_OWNER_DISPLAY_PINNED_MANUAL_REQUIRED')
-            render_options['owner_display_bundle'] = True
+            if args.score_refresh:
+                from scripts.keirin_gorical_score import _verify_event
+
+                if event != 'repository_dispatch':
+                    raise ValueError('GORICAL_PAGES_SCORE_OWNER_DISPLAY_EARLY_RESULT_REQUIRED')
+                owner_display_day = checked_day(os.environ['GORICAL_SCORE_OWNER_DISPLAY_DAY']).isoformat()
+                notice = _verify_event(datetime.now(timezone.utc))
+                if notice is None or notice['day'] != owner_display_day:
+                    raise ValueError('GORICAL_PAGES_SCORE_OWNER_DISPLAY_EARLY_RESULT_REQUIRED')
+            else:
+                if not (args.p1_refresh or pinned_manual):
+                    raise ValueError('GORICAL_PAGES_OWNER_DISPLAY_PINNED_MANUAL_REQUIRED')
+                render_options['owner_display_bundle'] = True
         if args.display_dry_run:
             if not (args.p1_refresh or pinned_manual):
                 raise ValueError('GORICAL_PAGES_DISPLAY_PINNED_MANUAL_REQUIRED')
@@ -695,7 +720,8 @@ def main(argv=None):
             raise ValueError('GORICAL_PAGES_OFFICIAL_KEY_REQUIRED')
         current = fetch_partial_head(repo, with_ancestry=True)
         if args.score_refresh:
-            print(json.dumps(_score_refresh(repo, current, secret, code_sha), sort_keys=True, allow_nan=False))
+            options = {'owner_display_day': owner_display_day} if owner_display_day else {}
+            print(json.dumps(_score_refresh(repo, current, secret, code_sha, **options), sort_keys=True, allow_nan=False))
             return 0
         pin = _read_pin(repo, args.index_commit or current, current)
         if args.p1_refresh:

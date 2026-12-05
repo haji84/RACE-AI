@@ -816,6 +816,7 @@ def main():
         from race_ai.gorical.shadow_archive import public_score_report
 
         previews = []
+        owner_display_day = None
         for day in days:
             prefetch_day_record_blobs(repo, index, day)
             holds = Counter()
@@ -849,7 +850,8 @@ def main():
                                  scoring_code_commit=code_sha))
                 saved = append_score_revision(repo, day, public_report, official_index_commit=index,
                                               code_commit=code_sha, encrypted_metrics=encrypted, **refresh)
-            if refresh and saved.pop('preview', False):
+            preview_ready = bool(refresh and saved.pop('preview', False))
+            if preview_ready:
                 previews.append(dict(day=day, evaluation_sha256=revision, score_commit=saved['revision']))
             public_preservation = {key: preservation_coverage[key] for key in (
                 'schema', 'day_jst', 'official_index_commit', 'observed_at', 'state', 'scope', 'registry_complete')
@@ -866,6 +868,8 @@ def main():
                 proof = publication_binding['v2_settlement_proofs'].get(result_notice['result_sha256'])
                 if type(proof) is str and re.fullmatch(r'[0-9a-f]{64}', proof):
                     logged['v2_settlement_proof_sha256'] = proof
+                    if preview_ready and saved['written'] is True:
+                        owner_display_day = day
             trajectory = _trajectory_evidence(day, index, code_sha, public_report, trajectory_coverage)
             if trajectory is not None:
                 logged['trajectory_coverage'] = trajectory
@@ -875,6 +879,8 @@ def main():
         if previews:
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                 print('pages_refresh=' + json.dumps(previews, separators=(',', ':')), file=output)
+                if owner_display_day is not None:
+                    print(f'score_owner_display_day={owner_display_day}', file=output)
         followup_at = datetime.now(timezone.utc)
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
         _publish_lap_segment_audit(repo, index, days, private, followup_at)

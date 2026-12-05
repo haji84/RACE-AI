@@ -401,6 +401,7 @@ jobs:
     timeout-minutes: ${{ github.event.workflow_run.path == '.github/workflows/keirin-gorical-pace.yml' && 35 || 20 }}
     outputs:
       pages_refresh: ${{ steps.score.outputs.pages_refresh }}
+      score_owner_display_day: ${{ steps.score.outputs.score_owner_display_day }}
       retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}
       checkpoint_audit: ${{ steps.score.outputs.checkpoint_audit }}
       lap_segment_audits: ${{ steps.score.outputs.lap_segment_audits }}
@@ -598,15 +599,23 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
       - name: Refresh the private Pages preview from the exact scored revision
+        id: result-preview
         env:
           GORICAL_SCORE_PREVIEW: ${{ needs.official-score.outputs.pages_refresh }}
+          GORICAL_SCORE_OWNER_DISPLAY_DAY: >-
+            ${{ github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+                needs.official-score.outputs.score_owner_display_day || '' }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
+          args=(--score-refresh)
+          if [ -n "$GORICAL_SCORE_OWNER_DISPLAY_DAY" ]; then
+            args+=(--owner-display-bundle)
+          fi
           status=0
-          output="$(python -m scripts.keirin_gorical_pages_preview --score-refresh)" || status=$?
+          output="$(python -m scripts.keirin_gorical_pages_preview "${args[@]}")" || status=$?
           if [ "$status" -ne 0 ]; then
             printf '%s\n' "$output"
             exit "$status"
@@ -617,6 +626,23 @@ jobs:
             jq '.' <<< "$output"
             printf '~~~\n'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$GORICAL_SCORE_OWNER_DISPLAY_DAY" ] &&
+            [ -s "$RUNNER_TEMP/gorical-owner-display.sealed.json" ] &&
+            jq -e --arg day "$GORICAL_SCORE_OWNER_DISPLAY_DAY" '
+              [.previews[] | select(.day == $day and .published == false and
+                .owner_display.schema == "GORICAL_OWNER_DISPLAY_V1" and
+                .owner_display.files_verified == 3 and .owner_display.private_readback == true)]
+              | length == 1' <<< "$output" >/dev/null; then
+            printf 'owner_display_ready=true\n' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.result-preview.outputs.owner_display_ready == 'true'
+        continue-on-error: true
+        with:
+          name: gorical-owner-result-display-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-owner-display.sealed.json
+          retention-days: 1
+          if-no-files-found: error
 
   ordered-result-review:
     needs: [signal, official-score]

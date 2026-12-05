@@ -487,6 +487,95 @@ class GoricalPagesPreviewTests(unittest.TestCase):
             corrected = pages._score_refresh(ROOT, 'e' * 40, b'fixture-only', code)
             self.assertEqual(corrected['previews'][0]['rendered_results'], 0)
 
+    def test_owner_score_refresh_requires_a_matching_authenticated_early_event(self):
+        code, pin = 'c' * 40, 'b' * 40
+        flags = ['--score-refresh', '--owner-display-bundle']
+        genuine = dict(pages.SCORE_RUNTIME, GITHUB_EVENT_NAME='repository_dispatch',
+                       GITHUB_WORKSPACE=str(ROOT), GITHUB_SHA=code, GORICAL_SCORE_OWNER_DISPLAY_DAY=DAY,
+                       RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        with (patch.dict(os.environ, genuine, clear=True),
+              patch('scripts.keirin_gorical_score._verify_event', return_value={'day': DAY}),
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+              patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
+              patch.object(pages, '_score_refresh', return_value={'published': False}) as refresh,
+              redirect_stdout(StringIO())):
+            self.assertEqual(pages.main(flags), 0)
+            refresh.assert_called_once_with(ROOT, pin, b'fixture', code, owner_display_day=DAY)
+        for change, notice in (({'GITHUB_EVENT_NAME': 'workflow_run'}, {'day': DAY}),
+                               ({'GORICAL_SCORE_OWNER_DISPLAY_DAY': ''}, {'day': DAY}),
+                               ({'GORICAL_SCORE_OWNER_DISPLAY_DAY': '2026-12-2'}, {'day': DAY}),
+                               ({}, {'day': '2026-12-01'}), ({}, None)):
+            with (self.subTest(change=change, notice=notice),
+                  patch.dict(os.environ, dict(genuine, **change), clear=True),
+                  patch('scripts.keirin_gorical_score._verify_event', return_value=notice),
+                  patch('race_ai.keirin_official_nationwide_records.fetch_partial_head') as fetch,
+                  redirect_stdout(StringIO())):
+                self.assertEqual(pages.main(flags), 2)
+                fetch.assert_not_called()
+                self.assertIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', os.environ)
+
+    def test_owner_score_refresh_limits_bundle_to_one_authenticated_day(self):
+        previous = '2026-12-01'
+        at = clock(DAY + 'T10:47:00+09:00')
+        rows = [dict(day=day, score_commit='a' * 40, evaluation_sha256='b' * 64) for day in (DAY, previous)]
+        source = dict(official_index_commit='c' * 40, observed_at=at.isoformat(), scored=1)
+
+        def render(_repo, day, *_args, **flags):
+            self.assertEqual(callback.call_count, 2)
+            report = dict(rendered_results=1, published=False)
+            if flags:
+                self.assertEqual(day, DAY)
+                self.assertEqual(flags, dict(owner_display_bundle=True, expected_results=1))
+                report['owner_display_hold'] = {'state': 'GORICAL_OWNER_DISPLAY_TRANSPORT_HELD'}
+            return report
+
+        with (patch.dict(os.environ, {'GORICAL_SCORE_PREVIEW': json.dumps(rows), 'GITHUB_RUN_ID': '1234'}),
+              patch.object(pages, '_read_pin', return_value='a' * 40),
+              patch('race_ai.gorical.shadow_archive.score_preview_source', return_value=source) as callback,
+              patch.object(pages, '_render_report', side_effect=render) as renderer):
+            result = pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+            self.assertEqual([row['evaluation_sha256'] for row in result['previews']], ['b' * 64] * 2)
+            self.assertIn('owner_display_hold', result['previews'][0])
+            self.assertNotIn('owner_display_hold', result['previews'][1])
+            self.assertEqual([call.args[1] for call in renderer.call_args_list], [previous, DAY])
+            renderer.reset_mock()
+            callback.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'OWNER_DISPLAY_DAY_MISSING'):
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day='2026-12-03')
+            renderer.assert_not_called()
+            callback.assert_not_called()
+
+            ordinary = pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40)
+            self.assertEqual([call.args[1] for call in renderer.call_args_list], [DAY, previous])
+            self.assertTrue(all(not call.kwargs for call in renderer.call_args_list))
+            self.assertTrue(all('owner_display_hold' not in row for row in ordinary['previews']))
+            renderer.reset_mock()
+            callback.reset_mock()
+
+            callback.side_effect = [source, ValueError('fixture unauthenticated second row')]
+            with self.assertRaisesRegex(ValueError, 'unauthenticated second row'):
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+            renderer.assert_not_called()
+            callback.side_effect = None
+            callback.return_value = dict(source, scored=0)
+            with self.assertRaisesRegex(ValueError, 'OWNER_DISPLAY_NO_RESULT'):
+                pages._score_refresh(ROOT, 'e' * 40, b'fixture', 'd' * 40, owner_display_day=DAY)
+            renderer.assert_not_called()
+
+    def test_owner_score_render_holds_result_count_before_sealing(self):
+        from race_ai.gorical import owner_display
+
+        pinned = packet()['archive_commit']
+        with (TemporaryDirectory() as tmp, patch.dict(os.environ, {'RUNNER_TEMP': tmp}),
+              patch.object(publication, 'build_preview_packet', return_value=packet()),
+              patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+              patch.object(owner_display, 'seal_preview') as seal):
+            with self.assertRaisesRegex(ValueError, 'SCORE_RESULT_COUNT_MISMATCH'):
+                pages._render_report(ROOT, DAY, pinned, b'fixture', clock(OBSERVED), 'c' * 40,
+                                     owner_display_bundle=True, expected_results=1)
+            seal.assert_not_called()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_render_uses_known_race_and_only_the_published_candidates(self):
         html, counters = pages.render_preview(packet(), odds())
         self.assertIn('立川', html)
