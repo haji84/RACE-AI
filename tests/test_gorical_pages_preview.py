@@ -260,6 +260,43 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 self.assertNotIn('1-2-3', str(receipt))
                 self.assertEqual(list(Path(runner).iterdir()), [])
 
+    def test_first_release_rehearsal_uses_exact_display_rows_and_registered_odds(self):
+        source = packet()
+        source['races'][0].update(
+            trifecta=['1-2-3'], ticket_selection=dict(policy='gorical-variable-v1',
+                confidence=dict(status='UNCALIBRATED', main_probability=.4, selected_probability=.4,
+                                selected_mc_standard_error=.015, trials=1000)))
+        base = 'b' * 40
+        rendered_pages = []
+
+        def inspect(repo, candidate, supplied_base):
+            self.assertEqual((repo, supplied_base), (ROOT, base))
+            html = (candidate / 'gorical/index.html').read_text()
+            self.assertIn('先行版', html)
+            rendered_pages.append(html)
+            return dict(schema='GORICAL_PAGES_RELEASE_REHEARSAL_V1', pages_base=supplied_base, published=False)
+
+        for book, quotes in ((odds(), 1), (None, 0)):
+            with (self.subTest(quotes=quotes), TemporaryDirectory() as runner,
+                  patch('race_ai.gorical.pages_release.rehearse_first_release', side_effect=inspect)):
+                receipt, view = pages._stage_display_dry_run(
+                    ROOT, Path(runner), source, digest(source), publication_at=clock(OBSERVED),
+                    publication_base=base, book=book)
+                release = view['release_rehearsal']
+                self.assertEqual(release['snapshot_sha256'], receipt['snapshot_sha256'])
+                self.assertEqual((release['rendered_races'], release['rendered_quotes']), (1, quotes))
+                self.assertEqual('21.5倍' in rendered_pages[-1], bool(quotes))
+                self.assertFalse(release['published'])
+                self.assertEqual(list(Path(runner).iterdir()), [])
+
+    def test_first_release_rehearsal_cannot_reuse_a_private_display_reference(self):
+        env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch')
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()) as output:
+            exit_code = pages.main(['--day', DAY, '--index-commit', 'a' * 40, '--display-dry-run',
+                                    '--display-reference-run', '123', '--publication-base', 'b' * 40])
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(json.loads(output.getvalue())['reason'], 'GORICAL_PAGES_RELEASE_PINNED_DRY_RUN_REQUIRED')
+
     def test_private_display_reads_original_receipt_then_retains_the_first_display_with_official_result(self):
         before = packet()
         first = clock(OBSERVED) + timedelta(seconds=5)

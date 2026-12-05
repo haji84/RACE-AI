@@ -24,6 +24,9 @@ on:
       display_reference_run:
         description: 'Earlier initial private display dry-run to verify against the new official results'
         type: string
+      publication_base:
+        description: 'Current gh-pages commit for a private first-release and restore rehearsal'
+        type: string
   workflow_run:
     workflows: ['GORICAL protected P1 shadow']
     types: [completed]
@@ -129,6 +132,7 @@ jobs:
           PAGES_DAY: ${{ inputs.day }}
           PAGES_INDEX: ${{ inputs.index_commit }}
           PAGES_DISPLAY_REFERENCE_RUN: ${{ inputs.display_reference_run }}
+          PAGES_PUBLICATION_BASE: ${{ inputs.publication_base }}
           GORICAL_PREVIEW_BROWSER_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_check && 'true' || 'false' }}
           GORICAL_OWNER_DISPLAY_BUNDLE: ${{ github.event_name == 'workflow_dispatch' && inputs.owner_display_bundle && 'true' || 'false' }}
           GORICAL_DISPLAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.display_dry_run && 'true' || 'false' }}
@@ -140,6 +144,7 @@ jobs:
           umask 077
           status=0
           reference_run="${PAGES_DISPLAY_REFERENCE_RUN:-}"
+          publication_base="${PAGES_PUBLICATION_BASE:-}"
           args=(--day "$PAGES_DAY" --index-commit "$PAGES_INDEX" --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")
           if [ "$GORICAL_PREVIEW_BROWSER_CHECK" = true ]; then
             args+=(--browser-check)
@@ -153,13 +158,16 @@ jobs:
           if [ -n "$reference_run" ]; then
             args+=(--display-reference-run "$reference_run")
           fi
+          if [ -n "$publication_base" ]; then
+            args+=(--publication-base "$publication_base")
+          fi
           output="$(python -m scripts.keirin_gorical_pages_preview "${args[@]}")" || status=$?
           if [ "$status" -ne 0 ]; then
             printf '%s\n' "$output"
             exit "$status"
           fi
           proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" \
-            --arg reference "$reference_run" '
+            --arg reference "$reference_run" --arg base "$publication_base" '
             select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false and .display_hold == null
               and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1")
               and (if $display == "true" then
@@ -198,6 +206,22 @@ jobs:
                 and (.verified_result_updates | type == "number" and . == floor and . > 0)
                 and .verified_result_updates <= .retained_races
                 and .verified_result_updates <= $preview.display_view.rendered_results
+              end)
+              and (if $base == "" then .release_rehearsal == null else
+                . as $preview | .release_rehearsal |
+                keys == (["schema", "pages_base", "base_tree", "staged_tree", "restored_tree",
+                  "shared_stylesheet_blob", "release_paths", "file_sha256", "published", "snapshot_sha256",
+                  "rendered_races", "rendered_results", "rendered_quotes", "evidence_sha256"] | sort)
+                  and .schema == "GORICAL_PAGES_RELEASE_REHEARSAL_V1" and .published == false
+                  and .pages_base == $base and .base_tree == .restored_tree and .base_tree != .staged_tree
+                  and .release_paths == ["gorical/gorical.css", "gorical/index.html"]
+                  and (.file_sha256 | keys == ["gorical/gorical.css", "gorical/index.html"]
+                      and all(.[]; test("^[a-f0-9]{64}$")))
+                  and (.evidence_sha256 | test("^[a-f0-9]{64}$"))
+                  and .snapshot_sha256 == $preview.display_dry_run.snapshot_sha256
+                  and .rendered_races == $preview.display_view.rendered_races and .rendered_races > 0
+                  and .rendered_results == $preview.display_view.rendered_results
+                  and ($browser != "true" or $preview.browser_verification.html_sha256 == .file_sha256["gorical/index.html"])
               end))' <<< "$output")"
           printf '%s\n' "$proof"
           {
