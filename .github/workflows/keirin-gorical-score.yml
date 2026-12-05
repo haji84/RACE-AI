@@ -474,6 +474,19 @@ jobs:
         run: |
           set -euo pipefail
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Recover verified line-hold forecasts from completed runs
+        if: >-
+          ${{ !cancelled() && steps.score-runtime.outcome == 'success' &&
+          (github.event_name == 'schedule' || needs.signal.outputs.nightly_source != '' ||
+           (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-settled')) }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_line_hold_retain --repo "$GITHUB_WORKSPACE" \
+            --reconcile-recent | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Reconcile missed prospective line-hold outcomes
         if: >-
           ${{ !cancelled() && steps.score-runtime.outcome == 'success' &&
