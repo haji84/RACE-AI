@@ -975,3 +975,37 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 run.checkout.assert_not_called()
                 run.fetch.assert_not_called()
                 run.settle.assert_not_called()
+
+    def test_closed_ticket_replay_is_read_only_and_keeps_metrics_owner_encrypted(self):
+        from race_ai.gorical import score_privacy, ticket_policy_review
+
+        receipt = dict(schema=ticket_policy_review.PUBLIC_SCHEMA, state='HELD_INSUFFICIENT_CHRONOLOGICAL_SUPPORT',
+                       counts={'scored_races': 7})
+        private = {'fixture_owner_metrics': {'brier': .064}}
+        day = '2026-12-01'
+        with (TemporaryDirectory() as directory,
+              patch.object(ticket_policy_review, 'run_ticket_policy_review', return_value=(receipt, private)) as review):
+            target = Path(directory) / 'comparison.metrics.sealed.json'
+            run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day, GORICAL_TICKET_POLICY_REPLAY='true',
+                GORICAL_COMPARISON_METRICS=str(target))
+            self.assertEqual(run.result, 0, run.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+        run.append.assert_not_called()
+        run.settle.assert_not_called()
+        self.assertEqual(review.call_args.args[1:4], ((day,), 'a' * 40, b'fixture-private'))
+        self.assertEqual(run.seal.call_args.kwargs['scope'], score_privacy.TICKET_POLICY_METRICS_SCOPE)
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['metrics'], private)
+        self.assertEqual(json.loads(run.output)['report'], receipt)
+        self.assertNotIn('fixture_owner_metrics', run.output)
+
+    def test_ticket_replay_rejects_current_day_and_missing_encrypted_output_before_key(self):
+        for day, target in (('2026-12-02', 'fixture.sealed.json'), ('2026-12-01', '')):
+            with self.subTest(day=day):
+                run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                    GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day, GORICAL_TICKET_POLICY_REPLAY='true',
+                    GORICAL_COMPARISON_METRICS=target)
+                self.assertEqual(run.result, 2)
+                self.assertTrue(run.intact)
+                run.fetch.assert_not_called()
+                run.seal.assert_not_called()

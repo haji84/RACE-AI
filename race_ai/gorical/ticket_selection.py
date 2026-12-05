@@ -19,21 +19,29 @@ def _monte_carlo_error(mass, trials):
     return sqrt(adjusted * (1 - adjusted) / trials)
 
 
-def make_selection(forecast):
+def ranked_tickets(forecast):
+    """Return the complete trifecta market in canonical probability order."""
     marginals = forecast['marginals']
     if (type(marginals) is not dict or not 3 <= len(marginals) <= 9
             or any(type(car) is not str or len(car) != 1 or car not in '123456789' for car in marginals)):
         raise ValueError('GORICAL_SELECTION_STARTERS')
     expected = {'-'.join(order) for order in permutations(marginals, 3)}
-    law, trials = forecast['trifecta'], forecast['simulation']['trials']
+    law = forecast['trifecta']
     if not _complete_market(law, expected):
         raise ValueError('GORICAL_SELECTION_DISTRIBUTION')
+    return sorted(law, key=lambda ticket: (-law[ticket], ticket))
+
+
+def make_selection(forecast):
+    ranked = ranked_tickets(forecast)
+    law, trials = forecast['trifecta'], forecast['simulation']['trials']
     if type(trials) is not int or not 1 <= trials <= 100_000:
         raise ValueError('GORICAL_SELECTION_TRIALS')
 
-    ranked = sorted((ticket for ticket in law if law[ticket] > 0), key=lambda ticket: (-law[ticket], ticket))
     selected = []
     for ticket in ranked[:MAX_TICKETS]:
+        if law[ticket] == 0:
+            break
         selected.append(ticket)
         mass = min(1., fsum(law[pick] for pick in selected))
         error = _monte_carlo_error(mass, trials)
