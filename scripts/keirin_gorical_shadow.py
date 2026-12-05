@@ -47,14 +47,14 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _trusted(repo, operation):
+def _trusted(repo, operation, *, job=None):
     env = os.environ
     run, commit = env.get('GITHUB_RUN_ID', ''), env.get('GITHUB_SHA', '')
     if not (env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REPOSITORY') == POLICY.repository_full_name
             and env.get('GITHUB_REPOSITORY_ID') == str(POLICY.repository_id)
             and env.get('GITHUB_REF') == POLICY.allowed_ref and env.get('GITHUB_REF_PROTECTED') == 'true'
             and env.get('GITHUB_WORKFLOW_REF') == f'{POLICY.repository_full_name}/{WORKFLOW}@{POLICY.allowed_ref}'
-            and env.get('GITHUB_EVENT_NAME') in POLICY.allowed_events and env.get('GITHUB_JOB') == JOBS[operation]
+            and env.get('GITHUB_EVENT_NAME') in POLICY.allowed_events and env.get('GITHUB_JOB') == (job or JOBS[operation])
             and re.fullmatch(r'[1-9][0-9]{0,16}', run) and re.fullmatch(r'[a-f0-9]{40}', commit)
             and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
         raise ValueError('GORICAL_UNTRUSTED_RUNTIME')

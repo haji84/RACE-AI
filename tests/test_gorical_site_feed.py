@@ -162,7 +162,7 @@ class SiteFeedCommandTests(TestCase):
 
         output = StringIO()
         report = dict(state='GORICAL_SITE_UPDATED', added_races=1)
-        settings = dict(GORICAL_SITE_PUBLIC_APPROVED='true', GITHUB_JOB='recover-origins',
+        settings = dict(GORICAL_SITE_PUBLIC_APPROVED='true', GITHUB_JOB='site-trifecta',
                         GITHUB_EVENT_NAME='workflow_dispatch', RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         with (patch.dict('os.environ', settings, clear=True), patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
               patch.object(command.official, 'fetch_partial_head', return_value=PIN),
@@ -172,7 +172,7 @@ class SiteFeedCommandTests(TestCase):
             result = command.main(['--repo', '.'])
         self.assertEqual(result, 0)
         self.assertEqual(json.loads(output.getvalue()), report)
-        trusted.assert_called_once_with(Path.cwd(), 'recover')
+        trusted.assert_called_once_with(Path.cwd(), 'recover', job='site-trifecta')
         preview.assert_called_once_with(Path.cwd(), DAY, PIN, b'fixture', at=AT)
 
     def test_automatic_cli_requires_same_day_attested_origin_and_reads_current_archive(self):
@@ -181,7 +181,7 @@ class SiteFeedCommandTests(TestCase):
         from scripts import keirin_gorical_site_feed as command
 
         current = 'c' * 40
-        settings = dict(GORICAL_SITE_PUBLIC_APPROVED='true', GITHUB_JOB='attest',
+        settings = dict(GORICAL_SITE_PUBLIC_APPROVED='true', GITHUB_JOB='site-trifecta',
                         GITHUB_EVENT_NAME='schedule', RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         output = StringIO()
         with (patch.dict('os.environ', settings, clear=True),
@@ -205,7 +205,7 @@ class SiteFeedCommandTests(TestCase):
         from scripts import keirin_gorical_site_feed as command
 
         output = StringIO()
-        settings = dict(GITHUB_JOB='recover-origins', GITHUB_EVENT_NAME='workflow_dispatch',
+        settings = dict(GITHUB_JOB='site-trifecta', GITHUB_EVENT_NAME='workflow_dispatch',
                         RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         source = row(tickets=['3-2-1'])
         with (patch.dict('os.environ', settings, clear=True),

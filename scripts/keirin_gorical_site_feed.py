@@ -26,13 +26,13 @@ def main(argv=None):
         if not args.preview and os.getenv('GORICAL_SITE_PUBLIC_APPROVED') != 'true':
             raise ValueError('GORICAL_SITE_APPROVAL_REQUIRED')
         job, event = os.getenv('GITHUB_JOB'), os.getenv('GITHUB_EVENT_NAME')
-        if job == 'attest' and event in ('repository_dispatch', 'schedule') and args.archive_revision and not args.preview:
+        if job == 'site-trifecta' and event in ('repository_dispatch', 'schedule') and args.archive_revision and not args.preview:
             operation = 'attest'
-        elif job == 'recover-origins' and event == 'workflow_dispatch' and args.archive_revision is None:
+        elif job == 'site-trifecta' and event == 'workflow_dispatch' and args.archive_revision is None:
             operation = 'recover'
         else:
             raise ValueError('GORICAL_SITE_RUNTIME_REQUIRED')
-        run, code = _trusted(repo, operation)
+        run, code = _trusted(repo, operation, job='site-trifecta')
         key = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         if not key:
             raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
