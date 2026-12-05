@@ -14,6 +14,8 @@ from .replay import JST
 
 MATCHUP_VERSION = 'gorical-official-matchup-v1'
 MATCHUP_SCHEMA = 'RACE_AI_GORICAL_MATCHUP_DISTRIBUTION_V1'
+PROSPECTIVE_SCHEMA = 'GORICAL_MATCHUP_SHADOW_TRIAL_V1'
+_PROSPECTIVE_INVALID = 'GORICAL_PROSPECTIVE_MATCHUP_INVALID'
 _MIN_PAIR_DAYS = 2
 _HALF_LIFE_DAYS = 14
 _PRIOR_DAYS = 6
@@ -33,7 +35,7 @@ def _projected_digest(history):
     return digest(sorted(history, key=lambda row: row['race_id']))
 
 
-def _evidence(inputs):
+def _evidence(inputs, *, exact_t15=True):
     card, arguments, proof = inputs.card, inputs.comparison_args, inputs.comparison_proof
     at = clock(card['inputs_as_of'])
     if type(arguments) is not dict or type(proof) is not dict:
@@ -42,7 +44,8 @@ def _evidence(inputs):
     target_day = checked_day(target['day'])
     cutoff = clock(target['cutoff_at'])
     target_projection = official_race(target, at.isoformat())
-    if (at != cutoff - T15 or target_day != cutoff.astimezone(JST).date()
+    if (at > cutoff - T15 or (exact_t15 and at != cutoff - T15)
+            or target_day != cutoff.astimezone(JST).date()
             or clock(card['cutoff_at']) != cutoff or card['race_id'] != target['race_id']
             or card['entrants'] != target_projection['entrants']
             or card.get('lines') != target_projection.get('lines')
@@ -120,3 +123,95 @@ def predict_matchup_challenger(inputs, *, seed, config=None):
 
     evidence = _evidence(inputs)
     return predict(inputs.card, inputs.history, seed=seed, config=config, _matchup_evidence=evidence)
+
+
+def _need_prospective(ok):
+    if not ok:
+        raise ValueError(_PROSPECTIVE_INVALID)
+
+
+def build_prospective_matchup_trial(payload, inputs, *, source_archive_commit, prediction_at):
+    """Build a private comparison from an authenticated P1 and its pinned official inputs.
+
+    The caller supplies an already independently authenticated Champion and
+    reloads OfficialInputs from source_archive_commit at its exact frozen
+    input clock. A readback runner repeats this function with the recorded
+    producer clock and checks trial_sha256 against the sealed private record.
+    Server timing and experimental enrollment remain the caller's responsibility.
+    """
+    from . import freeze, model
+    from .pace_trial import _laws, _primary
+    from .ticket_selection import validate_selection_metadata
+
+    try:
+        _need_prospective(type(payload) is dict and payload['schema'] in (freeze.SCHEMA, freeze.LEGACY_SCHEMA)
+                          and payload['scope'] == freeze.SHADOW and payload['stage'] == freeze.STAGE)
+        day, race = payload['day_jst'], payload['race_id']
+        cutoff, at, source_read, seal = (clock(payload[field]) for field in
+                                        ('cutoff_at', 'input_at', 'source_read_at', 'seal_started_at'))
+        start = freeze._utc(prediction_at)
+        archive_commit = freeze._git_pin(source_archive_commit)
+        champion_code = freeze._git_pin(payload['code_commit'])
+        meta = inputs.comparison_args['original_meta']
+        _need_prospective(
+            archive_commit == payload['archive_commit'] and meta['race_id'] == race
+            and clock(meta['cutoff_at']) == cutoff and checked_sha(meta['evidence_sha256'])
+            and digest(meta) == payload['source_record_sha256']
+            and payload['slot_sha256'] == freeze._slot(day, race) and payload['safe_report'] == freeze._safe_report(day)
+            and freeze._timely(at, at, cutoff, day) and freeze._timely(source_read, at, cutoff, day)
+            and freeze._timely(seal, source_read, cutoff, day) and freeze._timely(start, seal, cutoff, day)
+        )
+        freeze._check_card(inputs.card, inputs.history, race, day, at, cutoff)
+        forecast = payload['forecast']
+        _need_prospective(checked_sha(payload['forecast_sha256']) == digest(forecast))
+        freeze._check_forecast(forecast, race_id=race, cutoff=cutoff, at=at)
+        cars = _primary(forecast, race, cutoff, at)
+        _laws(forecast, cars)
+        if payload['schema'] == freeze.SCHEMA:
+            selection = payload['ticket_selection']
+            _need_prospective(selection == freeze._frozen_selection(forecast, adaptive=False))
+            validate_selection_metadata({key: selection[key] for key in ('policy', 'confidence')})
+        else:
+            _need_prospective('ticket_selection' not in payload)
+
+        card, _ = model._card(inputs.card)
+        admitted, _ = model._admit_history(inputs.history, race, at)
+        training_sha = model._history_digest(admitted)
+        base_input = dict(card=card, history_sha256=training_sha)
+        _need_prospective(forecast['training_sha256'] == training_sha
+                          and forecast['input_sha256'] == model._sha(base_input)
+                          and forecast['scratch_cars'] == card['scratches']
+                          and cars == {str(car) for car in card['cars']}
+                          and type(forecast['simulation']['trials']) is int)
+        evidence = _evidence(inputs, exact_t15=False)
+        if evidence is None:
+            return None
+
+        candidate = model.predict(inputs.card, inputs.history, seed=forecast['seed'],
+                                  config=model.SimulationConfig(), _matchup_evidence=evidence)
+        if candidate['model_version'] == model.MODEL_VERSION:
+            # Supported pairs can cancel exactly, leaving no challenger.
+            return None
+        binding = dict(matchup_evidence_sha256=evidence.official_sha256)
+        _need_prospective(
+            candidate['schema'] == MATCHUP_SCHEMA and candidate['model_version'] == MATCHUP_VERSION
+            and candidate['config'] == dict(forecast['config'], **binding)
+            and candidate['input_sha256'] == model._sha(base_input | binding)
+            and all(candidate[key] == forecast[key] for key in (
+                'race_id', 'seed', 'cutoff_at', 'inputs_as_of', 'training_sha256', 'scratch_cars'))
+            and candidate['simulation']['trials'] == forecast['simulation']['trials']
+        )
+        _laws(candidate, cars)
+        score_law = dict(trifecta=candidate['trifecta'], exacta=candidate['exacta'],
+                         phases={phase: {'leader': candidate['phases'][phase]['leader']}
+                                 for phase in ('GOAL', 'FINAL_BACK')})
+        trial = dict(schema=PROSPECTIVE_SCHEMA, model_version=MATCHUP_VERSION, day_jst=day,
+                     slot_sha256=payload['slot_sha256'], source_archive_commit=archive_commit,
+                     source_record_sha256=payload['source_record_sha256'], champion_code_sha=champion_code,
+                     champion_forecast_sha256=payload['forecast_sha256'], champion_input_sha256=forecast['input_sha256'],
+                     training_sha256=training_sha, candidate_input_sha256=candidate['input_sha256'],
+                     input_at=at.isoformat(), prediction_at=start.isoformat(), cutoff_at=cutoff.isoformat(),
+                     seed=forecast['seed'], trials=forecast['simulation']['trials'], candidate=score_law, **binding)
+        return dict(trial, trial_sha256=digest(trial))
+    except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+        raise ValueError(_PROSPECTIVE_INVALID) from None

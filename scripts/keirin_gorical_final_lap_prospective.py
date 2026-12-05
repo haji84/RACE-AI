@@ -15,6 +15,7 @@ from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('produce', 'readback', 'attest'))
+    parser.add_argument('--study', choices=('final-lap', 'matchup'), default='final-lap')
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--race-day', required=True)
     parser.add_argument('--origin-sha', required=True)
@@ -26,6 +27,8 @@ def main(argv=None):
     parser.add_argument('--expected-code')
     parser.add_argument('--append', action='store_true')
     args = parser.parse_args(argv)
+    if args.study == 'matchup' and args.append:
+        parser.error('matchup is a read-only server attestation')
     if args.operation == 'attest' and not (args.expected_code and args.source_run_id):
         parser.error('--expected-code and --source-run-id are required to attest')
     if args.operation != 'attest' and (args.append or args.expected_code or args.source_run_id):
@@ -35,12 +38,18 @@ def main(argv=None):
 
     try:
         selection = study.checked_selection(args.race_day, args.origin_sha, args.slots)
+        mode = study
+        if args.study == 'matchup':
+            from race_ai.gorical import matchup_prospective
+
+            mode = matchup_prospective
+            mode._single(selection)
         output = _private_directory(args.output)
         if args.operation == 'attest':
             run = study.checked_run(args.source_run_id, args.attempt, args.expected_code)
-            packets = GitHubEvidenceClient().read_run_bundle(run['run_id'], policy=study.attempt_policy(run['attempt']),
+            packets = GitHubEvidenceClient().read_run_bundle(run['run_id'], policy=mode.attempt_policy(run['attempt']),
                                                             attempt=run['attempt'])
-            report = study.verify_completed_run(packets, selection, run)
+            report = mode.verify_completed_run(packets, selection, run)
             if args.append:
                 report.update(study.append_verified_study(args.repo, study.retain_server_packets(packets, report)))
             study._write(output / 'attestation.json', study.json_bytes(report))
@@ -48,15 +57,17 @@ def main(argv=None):
             run = study.trusted_run(args.repo, args.operation, os.environ)
             owner = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             study._require(owner, 'OWNER_KEY_REQUIRED')
-            report = (study.produce(args.repo, selection, run, output, owner, (args.repo / OWNER_PUBLIC_KEY).read_bytes())
-                      if args.operation == 'produce' else study.readback(args.repo, selection, run, args.input,
-                                                                         output, owner))
+            if args.operation == 'produce':
+                report = mode.produce(args.repo, selection, run, output, owner, (args.repo / OWNER_PUBLIC_KEY).read_bytes())
+            else:
+                report = mode.readback(args.repo, selection, run, args.input, output, owner)
     except study.FinalLapStudyError as error:
         print(str(error), file=sys.stderr)
         return 1
     except Exception as error:
         # A traceback from a decrypted source can contain private text.
-        print(f'GORICAL_FINAL_LAP_HELD_{type(error).__name__}', file=sys.stderr)
+        label = 'PROSPECTIVE_MATCHUP' if args.study == 'matchup' else 'FINAL_LAP'
+        print(f'GORICAL_{label}_HELD_{type(error).__name__}', file=sys.stderr)
         return 1
     print(json.dumps(report, sort_keys=True))
     return 0
