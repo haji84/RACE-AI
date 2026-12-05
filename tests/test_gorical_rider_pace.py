@@ -5,8 +5,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from race_ai.gorical import model
 from race_ai.gorical.official import OfficialInputs, official_history_record
-from race_ai.gorical.rider_pace import learn_rider_final_speed, seal_rider_pace_replay
+from race_ai.gorical.rider_pace import (
+    advance_rider_pace, learn_rider_final_speed, seal_rider_pace_replay, update_rider_pace,
+)
 from race_ai.gorical.score_privacy import RIDER_PACE_REVIEW_SCOPE
 from research.chatgpt_dt_r1.policy import digest
 
@@ -115,6 +118,111 @@ class RiderPaceTests(unittest.TestCase):
         pair.card['inputs_as_of'] = '2026-12-03T11:46:00+09:00'
         with self.assertRaisesRegex(ValueError, 'TARGET_LINKAGE'):
             learn_rider_final_speed(pair, reader)
+
+
+    def test_incremental_fit_replaces_only_reauthenticated_revisions(self):
+        priors = [
+            predecessor('2026-11-28', 1, [10, 14, 12, 12, 12, 12, 12]),
+            predecessor('2026-12-02', 2, [11, 13, 12, 12, 12, 12, 12]),
+        ]
+        reader = TimingReader(priors)
+        fit = update_rider_pace(source(priors), reader)
+        self.assertEqual(fit.rider_final_speed_mps, learn_rider_final_speed(source(priors), reader)[0])
+        retry = update_rider_pace(source(list(reversed(priors))), reader, previous=fit.state)
+        self.assertEqual(retry, fit)
+
+        fixed = deepcopy(priors)
+        fixed[1]['result_at'] = '2026-12-03T11:40:00+09:00'
+        fixed[1]['result_revision_evidence_sha256'] = 'c' * 64
+        fixed[1]['result_source_sha256'] = 'd' * 64
+        fixed[1]['result_rows'][0]['half_lap_seconds'] = 15
+        refit = update_rider_pace(source(fixed), TimingReader(fixed), previous=fit.state)
+        rebuilt = update_rider_pace(source(fixed), TimingReader(fixed))
+        self.assertEqual(refit, rebuilt)
+        self.assertNotEqual(refit.rider_final_speed_mps, fit.rider_final_speed_mps)
+        self.assertNotEqual(refit.training_sha256, fit.training_sha256)
+        self.assertNotEqual(refit.input_sha256, fit.input_sha256)
+
+        # A correction with a missing half-lap removes its earlier observations.
+        fixed[1]['result_at'] = '2026-12-03T11:41:00+09:00'
+        fixed[1]['result_revision_evidence_sha256'] = 'e' * 64
+        fixed[1]['result_source_sha256'] = 'f' * 64
+        fixed[1]['result_rows'][0]['half_lap_seconds'] = None
+        held = update_rider_pace(source(fixed), TimingReader(fixed), previous=refit.state)
+        self.assertEqual(held.rider_final_speed_mps, {})
+        self.assertEqual(held.coverage['prior_race_references_with_complete_half_lap'], 1)
+
+    def test_fit_fails_closed_on_late_conflicting_and_rollback_evidence(self):
+        older = predecessor('2026-11-28', 1, [10, 14, 12, 12, 12, 12, 12])
+        recent = predecessor('2026-12-02', 2, [11, 13, 12, 12, 12, 12, 12])
+        original = update_rider_pace(source([older, recent]), TimingReader([older, recent]))
+        late = dict(recent, result_at=TARGET_AT, result_revision_evidence_sha256='e' * 64)
+        unverified = update_rider_pace(source([older, recent]), TimingReader([older, late]),
+                                      previous=original.state)
+        self.assertEqual(unverified.rider_final_speed_mps, {})
+        self.assertEqual(unverified.coverage['prior_race_references_with_unverified_half_lap'], 1)
+
+        conflict = dict(recent, result_revision_evidence_sha256='f' * 64)
+        ambiguous = update_rider_pace(source([older, conflict]), TimingReader([older, conflict]),
+                                     previous=original.state)
+        self.assertEqual(ambiguous.rider_final_speed_mps, {})
+        self.assertEqual(ambiguous.coverage['prior_race_references_with_conflicting_revision'], 1)
+        retry = update_rider_pace(source([older, recent]), TimingReader([older, recent]),
+                                  previous=ambiguous.state)
+        self.assertEqual(retry.rider_final_speed_mps, {})
+
+        previous_card = source([older, recent])
+        previous_card.card['inputs_as_of'] = '2026-12-03T11:44:00+09:00'
+        previous_card.card['cutoff_at'] = '2026-12-03T11:59:00+09:00'
+        previous_card.comparison_args['target']['cutoff_at'] = previous_card.card['cutoff_at']
+        with self.assertRaisesRegex(ValueError, 'CLOCK'):
+            update_rider_pace(previous_card, TimingReader([older, recent]), previous=original.state)
+
+    def test_result_arrival_is_idempotent_strict_and_usable_at_next_prediction(self):
+        older = predecessor('2026-11-28', 1, [10, 14, 12, 12, 12, 12, 12])
+        recent = predecessor('2026-12-02', 2, [11, 13, 12, 12, 12, 12, 12])
+        at = '2026-12-02T12:16:00+09:00'
+        initial = advance_rider_pace(None, [older], at=recent['result_at'])
+        equal = advance_rider_pace(initial, [recent], at=recent['result_at'])
+        self.assertEqual(initial, equal)
+        updated = advance_rider_pace(initial, [recent], at=at)
+        self.assertEqual(advance_rider_pace(updated, [recent, recent], at=at), updated)
+        self.assertNotEqual(updated.state_sha256, initial.state_sha256)
+
+        new_card = source([older, recent])
+        learned = update_rider_pace(new_card, TimingReader([older, recent]), previous=updated)
+        rebuilt = update_rider_pace(new_card, TimingReader([older, recent]))
+        self.assertEqual(learned, rebuilt)
+        self.assertTrue(learned.rider_final_speed_mps)
+        self.assertEqual(learned.state.state_sha256, updated.state_sha256)
+        new_card.card['context'] = {'lap_m': 400}
+        options = dict(seed=441, config=model.SimulationConfig(trials=128, max_trials=128),
+                       include_half_lap_times=True)
+        baseline = model.predict(new_card.card, new_card.history, **options)
+        evolved = model.predict(new_card.card, new_card.history, **options,
+                                rider_final_speed_mps=learned.rider_final_speed_mps)
+        self.assertEqual(evolved['model_version'], model.RIDER_PACE_VERSION)
+        self.assertEqual(evolved['training_sha256'], baseline['training_sha256'])
+        self.assertNotEqual(evolved['input_sha256'], baseline['input_sha256'])
+        self.assertEqual(evolved['phases']['FINAL_BACK'], baseline['phases']['FINAL_BACK'])
+        self.assertLess(evolved['half_lap_times']['1']['mean_seconds'],
+                        baseline['half_lap_times']['1']['mean_seconds'])
+
+        corrected = deepcopy(recent)
+        corrected['result_at'] = '2026-12-02T12:17:00+09:00'
+        corrected['result_revision_evidence_sha256'] = 'c' * 64
+        corrected['result_source_sha256'] = 'd' * 64
+        corrected['result_rows'][0]['status'] = 'DNF'
+        corrected['result_rows'][0]['rank'] = None
+        revised = advance_rider_pace(updated, [corrected, recent], at='2026-12-02T12:18:00+09:00')
+        self.assertNotEqual(revised.state_sha256, updated.state_sha256)
+        self.assertEqual(advance_rider_pace(revised, [recent], at='2026-12-02T12:18:00+09:00'), revised)
+        omitted = update_rider_pace(source([older]), TimingReader([older]), previous=revised)
+        self.assertEqual(omitted.rider_final_speed_mps, {})
+        expired = advance_rider_pace(revised, [], at='2026-12-10T00:00:00+09:00')
+        self.assertEqual(expired.observations, ())
+        with self.assertRaisesRegex(ValueError, 'UNVERIFIED'):
+            advance_rider_pace(None, [dict(recent, official_result_authenticated=False)], at=at)
 
 
 class RiderPacePublicationTests(unittest.TestCase):

@@ -147,11 +147,13 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             if options.get('compare_rider_pace'):
                 from race_ai.gorical.model import RIDER_PACE_VERSION
 
-                prediction.update(seed=seed, training_sha256='a' * 64)
+                prediction.update(seed=seed, training_sha256='a' * 64, input_sha256='b' * 64)
                 prediction['phases'].update({name: {} for name in ('INITIAL', 'BELL', 'FINAL_HOME')})
                 if rider_final_speed_mps is not None:
                     self.assertEqual(rider_final_speed_mps, {1: .25})
                     prediction['model_version'] = RIDER_PACE_VERSION
+                    prediction['input_sha256'] = 'e' * 64
+                    prediction['config'] = {'rider_final_speed_mps_sha256': official.digest({'1': .25})}
             if options.get('compare_late_line_following'):
                 from race_ai.gorical.model import LATE_LINE_FOLLOWING_VERSION
 
@@ -284,8 +286,10 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         _, inputs, _ = self.geometry_fixture()
         for corrected in (False, True):
             with self.subTest(corrected=corrected), patch.object(
-                rider_pace, 'learn_rider_final_speed',
-                return_value=({1: .25}, {'adjusted_rider_starts': 1}),
+                rider_pace, 'update_rider_pace',
+                return_value=SimpleNamespace(state=SimpleNamespace(state_sha256='c' * 64, observations=(None,)),
+                    rider_final_speed_mps={1: .25}, coverage={'adjusted_rider_starts': 1},
+                    training_sha256='a' * 64, input_sha256='d' * 64),
             ) as learn:
                 report, observed, scores, _ = self._run(
                     compare=False, inputs=inputs, corrected=corrected, compare_rider_pace=True,
@@ -296,6 +300,9 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             comparison = report['rider_pace_comparison']
             self.assertEqual(comparison['model_version'], RIDER_PACE_VERSION)
             self.assertEqual(comparison['coverage']['through_final_back_invariance_verified'], 1)
+            self.assertEqual(comparison['coverage']['rider_state_predictions_verified'], 1)
+            self.assertEqual(comparison['state_use_bindings'][0]['state_sha256'], 'c' * 64)
+            self.assertEqual(comparison['state_use_bindings'][0]['simulation_input_sha256'], 'e' * 64)
             self.assertEqual(comparison['coverage']['paired_official_results'], 1)
             self.assertEqual(comparison['coverage']['matched_time_held'], int(corrected))
             self.assertEqual(comparison['timings']['current']['starts'], 0 if corrected else 2)

@@ -544,7 +544,7 @@ def main(argv=None):
 
                 report = run_replay(args.archive, first=TUNE_FIRST, last=TUNE_LAST, predict=predict,
                                     config=config, alternatives=research_candidates(config))
-                report['candidate_screening'] = choose_research_candidate(report)
+                report['candidate_screening'] = choose_research_candidate(report, prioritize_hit1=True)
             else:
                 report = run_replay(args.archive, first=args.first, last=args.last, predict=predict, config=config)
     except (CalledProcessError, ImportError, KeyError, OSError, TypeError, ValueError, OverflowError) as error:
