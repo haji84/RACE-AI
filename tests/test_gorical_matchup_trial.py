@@ -148,6 +148,14 @@ class MatchupTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
             self.build(payload, inputs)
 
+    def test_prospective_pair_evidence_without_a_net_adjustment_does_not_simulate(self):
+        payload, inputs = self.prospective()
+        with (patch.object(model, 'predict') as simulate,
+              patch.object(matchup, '_matchup_adjustments', return_value={}) as check):
+            self.assertIsNone(self.build(payload, inputs))
+        check.assert_called_once()
+        simulate.assert_not_called()
+
     def test_one_day_or_different_opponents_keep_champion_forecast(self):
         copy = official_row('2026-11-30', 2, ['000001', '000002', '000108'], [1, 2, 3])
         other = official_row('2026-12-02', 2, ['000001', '000101', '000108'], [1, 3, 2])
