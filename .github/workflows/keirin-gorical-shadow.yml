@@ -177,9 +177,10 @@ jobs:
                   (.event == "workflow_dispatch" and .display_title == "KEIRIN official result observation"))' >/dev/null; then
               exit 0
             fi
+            current_day="$(TZ=Asia/Tokyo date +%F)"
             if ! result_window="$(timeout 15s gh api --paginate "$result_url/jobs?per_page=100" |
               jq -ecs --arg run "$UPSTREAM_RUN_ID" --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" \
-                --arg day "$(TZ=Asia/Tokyo date +%F)" '
+                --arg day "$current_day" '
               . as $pages | [.[].jobs[]] as $jobs
               | select(length > 0 and all(.[]; (.jobs | type == "array") and .total_count == $pages[0].total_count)
                 and ($jobs | length) == $pages[0].total_count and ([$jobs[].id] | unique | length) == ($jobs | length))
@@ -196,17 +197,23 @@ jobs:
               | {started_at, completed_at}')"; then
               exit 0
             fi
-            result_day="$(TZ=Asia/Tokyo date +%F)"
-            index_path="state/keirin/ab/official-sp/v1/$result_day/index.json"
-            if timeout 15s gh api -H 'Accept: application/vnd.github.raw+json' \
-                 "repos/$GITHUB_REPOSITORY/contents/$index_path?ref=state%2Fkeirin-encrypted-history" |
-               jq -e --argjson window "$result_window" --arg run "$UPSTREAM_RUN_ID" --arg head "$UPSTREAM_HEAD_SHA" '
-                 def seconds: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
-                 any(.results[][] | select(.producer_run_id == $run and .producer_commit == $head);
-                     (.observed_at | seconds) as $seen | ($window.started_at | seconds) <= $seen and
-                     $seen <= ($window.completed_at | seconds))' >/dev/null; then
-              printf 'ready=true\nresult_wakeup=true\nresult_window=%s\n' "$result_window" >> "$GITHUB_OUTPUT"
-            fi
+            # The observer can finish a previous day's official result after midnight.
+            previous_day="$(jq -er '.completed_at | fromdateiso8601 + 32400 - 86400 | strftime("%Y-%m-%d")' \
+              <<< "$result_window")"
+            for result_day in "$current_day" "$previous_day"; do
+              index_path="state/keirin/ab/official-sp/v1/$result_day/index.json"
+              if timeout 15s gh api -H 'Accept: application/vnd.github.raw+json' \
+                   "repos/$GITHUB_REPOSITORY/contents/$index_path?ref=state%2Fkeirin-encrypted-history" |
+                 jq -e --argjson window "$result_window" --arg run "$UPSTREAM_RUN_ID" --arg head "$UPSTREAM_HEAD_SHA" '
+                   def seconds: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
+                   any((.results // {})[][] | select(.producer_run_id == $run and .producer_commit == $head);
+                       (.observed_at | seconds) as $seen | ($window.started_at | seconds) <= $seen and
+                       $seen <= ($window.completed_at | seconds))' >/dev/null; then
+                selected_window="$(jq -ec --arg day "$result_day" '. + {result_day: $day}' <<< "$result_window")"
+                printf 'ready=true\nresult_wakeup=true\nresult_window=%s\n' "$selected_window" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
             exit 0
           fi
           inventory="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/jobs?per_page=100")"

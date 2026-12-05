@@ -183,17 +183,22 @@ def _result_wakeup_retained(repo, pin, day):
             or not re.fullmatch('[a-f0-9]{40}', upstream['head_sha'])):
         raise ValueError('GORICAL_RESULT_WAKEUP_EVENT')
     window = json.loads(os.environ['GORICAL_RESULT_WAKEUP_WINDOW'])
-    started, ended = (clock(window[key]) for key in ('started_at', 'completed_at'))
-    if started > ended or ended.astimezone(JST).date().isoformat() != day:
+    if type(window) is not dict or set(window) != {'started_at', 'completed_at', 'result_day'}:
         raise ValueError('GORICAL_RESULT_WAKEUP_WINDOW')
-    store = official.RecordStore(repo, day, index_commit=pin)
+    started, ended = (clock(window[key]) for key in ('started_at', 'completed_at'))
+    completed_day = ended.astimezone(JST).date()
+    result_day = window['result_day']
+    previous_day = (completed_day - timedelta(days=1)).isoformat()
+    if started > ended or completed_day.isoformat() != day or result_day not in (day, previous_day):
+        raise ValueError('GORICAL_RESULT_WAKEUP_WINDOW')
+    store = official.RecordStore(repo, result_day, index_commit=pin)
     receipt = next((row for revisions in store.index['results'].values() for row in revisions
                     if row['producer_run_id'] == str(upstream['id']) and row['producer_commit'] == upstream['head_sha']
                     and started <= clock(row['observed_at']) < ended + timedelta(seconds=1)), None)
     if receipt is None:
         return False
     store.read_cipher(receipt)
-    return True
+    return result_day
 
 
 def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adaptive_monte_carlo=False,
@@ -249,6 +254,7 @@ def _freeze(repo, folder, run, commit, private, *, compare_existing=False, adapt
         print(f"archive_revision={saved['write_commit'] or ''}", file=output)
     if result_wakeup:
         report['verified_official_result_wakeup'] = True
+        report['official_result_wakeup_day'] = result_wakeup
     if supplement_notice is not None:
         report['supplement_parent_run'] = supplement_notice['parent_run']
     return dict(report, archived_count=len(saved['archived']), archive_revision=saved['write_commit'],

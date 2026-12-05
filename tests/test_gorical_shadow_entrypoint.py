@@ -24,7 +24,7 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                         repository=repo_info, head_repository=repo_info, display_title='KEIRIN official result observation')
         event = dict(action='completed', repository=repo_info, workflow_run=upstream)
         receipt = dict(producer_run_id=str(run), producer_commit=commit, observed_at='2026-12-02T05:10:12.5+00:00')
-        window = dict(started_at='2026-12-02T05:10:00Z', completed_at='2026-12-02T05:10:12Z')
+        window = dict(started_at='2026-12-02T05:10:00Z', completed_at='2026-12-02T05:10:12Z', result_day=day)
         with TemporaryDirectory() as directory:
             payload = Path(directory) / 'event.json'
             payload.write_text(json.dumps(event))
@@ -33,7 +33,7 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
             reader = SimpleNamespace(index={'results': {'fixture': [receipt]}}, read_cipher=Mock(return_value=b'cipher'))
             with (patch.dict(os.environ, env, clear=True),
                   patch.object(shadow.official, 'RecordStore', return_value=reader) as load):
-                self.assertTrue(shadow._result_wakeup_retained(Path('.'), pin, day))
+                self.assertEqual(shadow._result_wakeup_retained(Path('.'), pin, day), day)
                 reader.read_cipher.assert_called_once_with(receipt)
                 load.assert_called_once_with(Path('.'), day, index_commit=pin)
                 reader.index['results']['fixture'] = [dict(receipt, producer_commit='c' * 40)]
@@ -42,6 +42,22 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                 self.assertFalse(shadow._result_wakeup_retained(Path('.'), pin, day))
                 reader.read_cipher.assert_called_once()
             reader.index['results']['fixture'] = [receipt]
+            reader.read_cipher.reset_mock()
+            prior = '2026-12-01'
+            prior_env = dict(env, GORICAL_RESULT_WAKEUP_WINDOW=json.dumps(dict(window, result_day=prior)))
+            with (patch.dict(os.environ, prior_env, clear=True),
+                  patch.object(shadow.official, 'RecordStore', return_value=reader) as load):
+                self.assertEqual(shadow._result_wakeup_retained(Path('.'), pin, day), prior)
+                load.assert_called_once_with(Path('.'), prior, index_commit=pin)
+                reader.read_cipher.assert_called_once_with(receipt)
+            for untrusted_day in ('2026-11-30', '2026-12-03', True):
+                invalid_window = json.dumps(dict(window, result_day=untrusted_day))
+                with (self.subTest(day=untrusted_day),
+                      patch.dict(os.environ, dict(env, GORICAL_RESULT_WAKEUP_WINDOW=invalid_window), clear=True),
+                      patch.object(shadow.official, 'RecordStore') as load,
+                      self.assertRaisesRegex(ValueError, 'GORICAL_RESULT_WAKEUP_WINDOW')):
+                    shadow._result_wakeup_retained(Path('.'), pin, day)
+                load.assert_not_called()
             for conclusion in ('failure', 'cancelled', 'timed_out'):
                 with self.subTest(terminal_conclusion=conclusion):
                     payload.write_text(json.dumps(dict(event, workflow_run=dict(upstream, conclusion=conclusion))))

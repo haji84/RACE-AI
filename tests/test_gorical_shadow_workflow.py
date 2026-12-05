@@ -195,7 +195,8 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                 elif '/jobs?' in sys.argv[-1]:
                     print(os.environ['INVENTORY'])
                 elif '/contents/' in sys.argv[-1]:
-                    print(os.environ['RESULT_INDEX'])
+                    key = 'RESULT_PRIOR_INDEX' if '/2026-12-01/index.json?' in sys.argv[-1] else 'RESULT_INDEX'
+                    print(os.environ.get(key, '{}'))
                 else:
                     print(os.environ['META'])
                 """))
@@ -477,10 +478,24 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         completed, out, calls = self.receiver(meta=run, inventory=[observer], index=index, **env)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(out.splitlines()[:2], ['ready=true', 'result_wakeup=true'])
-        self.assertEqual(json.loads(out.splitlines()[2].split('=', 1)[1]), window)
+        self.assertEqual(json.loads(out.splitlines()[2].split('=', 1)[1]), dict(window, result_day=DAY))
         self.assertEqual([call[0][-1] for call in calls],
                          [f'{BASE}/attempts/{ATTEMPT}', f'{BASE}/attempts/{ATTEMPT}/jobs?per_page=100',
                           f'repos/{REPO}/contents/state/keirin/ab/official-sp/v1/{DAY}/index.json?ref=state%2Fkeirin-encrypted-history'])
+        prior = '2026-12-01'
+        for candidate, expected in ((receipt, True), (dict(receipt, producer_run_id='1'), False),
+                                    (dict(receipt, observed_at='2026-12-01T22:20:23Z'), False)):
+            with self.subTest(previous_day_receipt=candidate):
+                completed, out, calls = self.receiver(meta=run, inventory=[observer], index=dict(results={}),
+                    RESULT_PRIOR_INDEX=json.dumps(dict(results={'fixture': [candidate]})), **env)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(len(calls), 4)
+                self.assertIn(f'/{prior}/index.json?', calls[-1][0][-1])
+                if expected:
+                    self.assertEqual(out.splitlines()[:2], ['ready=true', 'result_wakeup=true'])
+                    self.assertEqual(json.loads(out.splitlines()[2].split('=', 1)[1]), dict(window, result_day=prior))
+                else:
+                    self.assertFalse(out)
         for conclusion in ('failure', 'cancelled', 'timed_out'):
             with self.subTest(terminal_conclusion=conclusion):
                 completed, out, calls = self.receiver(meta=dict(run, conclusion=conclusion), inventory=[observer],
