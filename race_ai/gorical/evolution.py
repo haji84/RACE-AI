@@ -132,7 +132,7 @@ def research_candidates(control):
             if any(getattr(control, key) != value for key, value in alteration.items())}
 
 
-def choose_research_candidate(report):
+def choose_research_candidate(report, *, prioritize_hit1=False):
     """Retrospective success only qualifies a fixed parameter set for a later cohort."""
     control = report['scores']['dynamic']
     days = report['period']['scored_days']
@@ -149,6 +149,8 @@ def choose_research_candidate(report):
             reasons.append('INSUFFICIENT_PAIRED_HISTORY')
             state = 'HOLD_INSUFFICIENT_MATCHED_HISTORY'
         else:
+            if prioritize_hit1 and trifecta['hit1'] < control['trifecta']['hit1']:
+                reasons.append('MAIN_TRIFECTA_HIT1_REGRESSION')
             if delta[1] >= 0 or trifecta['log_loss'] >= control['trifecta']['log_loss']:
                 reasons.append('TRIFECTA_LOG_LOSS_GAIN_UNCERTAIN')
             for name_in_row, compare, failure in (
@@ -166,11 +168,13 @@ def choose_research_candidate(report):
                 state = 'RETROSPECTIVE_REJECTED'
             else:
                 state = 'FUTURE_VALIDATION_REQUIRED'
-                eligible.append((trifecta['log_loss'], name))
+                hits_priority = -trifecta['hit1'] if prioritize_hit1 else 0
+                eligible.append((hits_priority, trifecta['log_loss'], name))
         decisions[name] = dict(state=state, reasons=reasons, parameter_sha256=digest(profile))
     return dict(
-        policy='GORICAL_RETROSPECTIVE_SCREEN_V1', decisions=decisions,
+        policy='GORICAL_RETROSPECTIVE_HIT1_SCREEN_V1' if prioritize_hit1 else 'GORICAL_RETROSPECTIVE_SCREEN_V1',
+        decisions=decisions,
         minimum_paired_races=MIN_TUNE_RACES, minimum_scored_days=MIN_TUNE_DAYS,
-        research_candidate=min(eligible)[1] if eligible else None,
+        research_candidate=min(eligible)[2] if eligible else None,
         independent_future_races=0, operational_model_changed=False,
     )

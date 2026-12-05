@@ -409,16 +409,20 @@ class GoricalFreezeTests(unittest.TestCase):
         for version, field, reason in (
             (freeze.START_VERSION, 'reviewed_start_orders_sha256', 'RESEARCH_REVIEWED_START_NOT_ADMITTED_FOR_P1'),
             (freeze.TACTICAL_VERSION, 'tactical_review_packet_sha256', 'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1'),
+            (freeze.LINE_FOLLOW_VERSION, 'reviewed_line_follow_sha256', 'RESEARCH_LINE_FOLLOW_NOT_ADMITTED_FOR_P1'),
+            (freeze.MATCHUP_VERSION, 'matchup_evidence_sha256', 'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1'),
+            (freeze.DYNAMIC_VERSION, 'dynamic_review_sha256', 'RESEARCH_DYNAMIC_NOT_ADMITTED_FOR_P1'),
         ):
-            with self.subTest(version=version):
-                payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
-                payload['forecast']['config'][field] = 'c' * 64
-                payload['forecast']['model_version'] = version
-                payload['forecast_sha256'] = freeze.digest(payload['forecast'])
-                raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
-                with self.assertRaisesRegex(ValueError, reason):
-                    freeze.validate_shadow_cipher(
-                        raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
+            payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+            forecast = payload['forecast']
+            for change in ({'model_version': version}, {'config': dict(forecast['config'], **{field: 'c' * 64})}):
+                with self.subTest(version=version, fields=tuple(change)):
+                    adjusted = dict(forecast, **change)
+                    sealed = dict(payload, forecast=adjusted, forecast_sha256=freeze.digest(adjusted))
+                    raw = freeze.codec.seal_evidence(sealed, self.public, DAY, payload['seal_started_at'])
+                    with self.assertRaisesRegex(ValueError, reason):
+                        freeze.validate_shadow_cipher(
+                            raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
 
     def test_fixed_pace_trial_is_read_back_without_replacing_primary_p1(self):
         registration = dict(REGISTERED, evidence_sha256=freeze.digest(REGISTERED))

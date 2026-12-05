@@ -28,6 +28,7 @@ PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
 START_VERSION = MODEL_VERSION + '-reviewed-start'
 TACTICAL_VERSION = MODEL_VERSION + '-reviewed-surge-choice'
+LINE_FOLLOW_VERSION = MODEL_VERSION + '-reviewed-line-follow'
 RIDER_FINAL_SPEED_BOUND = .5
 MIN_FINAL_PACE_SCALE = 0.94
 MAX_FINAL_PACE_SCALE = 1.06
@@ -39,6 +40,7 @@ _MAX_MOTION_BATCH = 4096
 _MAX_MOTION_STEPS = 32
 _MAX_MOTION_STEP_SECONDS = 20
 _MIN_SAME_LANE_GAP_M = 2.0
+_LANE_CLEARANCE_M = 2.05
 _ROLLING_PACE_MPS = 10.0
 _ROLLING_MAX_MPS = 40 / 3.6
 # The timing starts during the phase that reaches FINAL_BACK or a later one.
@@ -609,7 +611,11 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None,
                   weaken_late_line_following=False, omit_recent_race_load=False, acceleration_diagnostics=None,
-                  initial_logit_offsets=None, tactical_surge_shifts=None):
+                  initial_logit_offsets=None, tactical_surge_shifts=None, line_follow_shifts=None,
+                  dynamic_diagnostics=None):
+    if dynamic_diagnostics is not None:
+        from .dynamic_trial import closing_lane_conflict
+
     cars = np.array(list(card['cars']), dtype=np.int8)
     rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
                    if rider_final_speed_offsets is not None else None)
@@ -718,6 +724,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
         finish_motion = np.zeros((*shape, 3))
         first_surge_opportunity = (np.ones(shape, dtype=bool)
                                    if tactical_surge_shifts is not None and not rolling and stage == 1 else None)
+        first_line_opportunity = (np.ones(shape, dtype=bool)
+                                  if line_follow_shifts is not None and not rolling and stage == 3 else None)
         for step in range(_MAX_MOTION_STEPS):
             active = ~checkpoint_reached
             if not active.any():
@@ -750,13 +758,29 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                 choose_surge = willingness > 0.31 - tactical_surge_shifts
                 action[eligible] = 2 * choose_surge[eligible]
                 first_surge_opportunity[eligible] = False
+            if first_line_opportunity is not None:
+                eligible = (active & first_line_opportunity & can_follow & (front_gap > 2) & ~close
+                            & (line_follow_shifts != 0))
+                keep_following = willingness <= 0.31 + line_follow_shifts
+                action[eligible] = 2 + keep_following[eligible]
+                first_line_opportunity[eligible] = False
             desired_lane = np.isin(action, (2, 4, 5)) & close & (wheel_gap < 7)
             if stage >= 3:
                 desired_lane |= (lane == 1) & (wheel_gap < 3.5)
             lane_clearance = np.where(desired_lane, 1, 0)
             obstruction = np.any((lane_clearance[:, :, None] == lane[:, None, :])
-                                 & (np.abs(ahead_gap) < 2.05)
+                                 & (np.abs(ahead_gap) < _LANE_CLEARANCE_M)
                                  & (indices[:, None] != indices[None, :]), axis=2)
+            if dynamic_diagnostics is not None and stage >= 3:
+                considered = active & ~obstruction & (lane_clearance != lane) & np.isin(action, (2, 4, 5))
+                if final:
+                    considered &= np.isinf(finish_time)
+                deferred = considered & closing_lane_conflict(
+                    ahead_gap, speed, lane, lane_clearance, clearance_m=_LANE_CLEARANCE_M)
+                dynamic_diagnostics['dynamic_lateral_actions_considered'] += int(np.count_nonzero(considered))
+                dynamic_diagnostics['dynamic_lateral_actions_deferred'] += int(np.count_nonzero(deferred))
+                lane_clearance[deferred] = lane[deferred]
+                action[deferred] = np.where(can_follow[deferred], 3, 0)
             lane = np.where(active & ~obstruction, lane_clearance, lane)
             headwind = wind_speed * np.cos(wind_offset - headings[stage])
             drag = (np.maximum(speed + headwind, 2) / 16) ** 2 * (1 - config.draft_strength * drafting)
@@ -1021,7 +1045,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
-            reviewed_start=False, tactical_evidence=None, _matchup_evidence=None):
+            reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
+            _dynamic_review=None):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1037,6 +1062,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Research acceleration-aware crossings use the same curve for position, speed and the clock.
     Research opening placement may use caller-authenticated, complete reviewed INITIAL orders.
     Research tactical evidence must be an independently reviewed surge-choice packet.
+    A bound observed line fit adjusts only the first open following choice after FINAL_BACK.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1084,6 +1110,43 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
+    dynamic_binding = None
+    if _dynamic_review is not None:
+        from .dynamic_trial import DYNAMIC_SCHEMA, DYNAMIC_VERSION, _approved_review
+
+        dynamic_binding = _approved_review(_dynamic_review, as_of)
+        if dynamic_binding is not None and (
+            config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+            or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
+            or any(value is not None for value in (line_role_form, profile_finish_evidence, rider_final_speed_mps,
+                                                   completed_activity_days, tactical_evidence, _matchup_evidence,
+                                                   observed_line_follow))
+            or weaken_late_line_following or omit_recent_race_load or acceleration_aware_crossings or reviewed_start
+        ):
+            raise ValueError('GORICAL_DYNAMIC_REQUIRES_FIXED_UNPERTURBED_BATCH')
+    line_follow_vector = None
+    if observed_line_follow is not None:
+        from .line_trial import MAX_LINE_FOLLOW_SHIFT, ObservedFollowingFit
+
+        if (not isinstance(observed_line_follow, ObservedFollowingFit)
+                or card['line_source'] != 'supplied_lines' or _sha(card) != observed_line_follow.card_sha256):
+            raise ValueError('GORICAL_LINE_FOLLOW_CARD_BINDING')
+        if (config != SimulationConfig(trials=config.trials, max_trials=config.trials) or config.trials > 1000
+                or final_pace_scale != 1. or reviewed_start
+                or any(value is not None for value in (line_role_form, profile_finish_evidence, programmed_distance,
+                                                       rider_final_speed_mps, completed_activity_days,
+                                                       tactical_evidence, _matchup_evidence))
+                or weaken_late_line_following or omit_recent_race_load or acceleration_aware_crossings):
+            raise ValueError('GORICAL_LINE_FOLLOW_REQUIRES_SINGLE_UNPERTURBED_BATCH')
+        shifts = dict(observed_line_follow.adjustments)
+        rear_cars = {car for line in card['line_hypotheses'][0][0] for car in line[1:]}
+        if (not shifts or shifts.keys() - rear_cars
+                or type(observed_line_follow.evidence_sha256) is not str
+                or not _SHA256.fullmatch(observed_line_follow.evidence_sha256)
+                or any(_bounded(value, -MAX_LINE_FOLLOW_SHIFT, MAX_LINE_FOLLOW_SHIFT) in (None, 0)
+                       for value in shifts.values())):
+            raise ValueError('GORICAL_LINE_FOLLOW_OFFSETS')
+        line_follow_vector = np.array([shifts.get(car, 0.) for car in card['cars']])
     if acceleration_aware_crossings and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
@@ -1129,6 +1192,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     early_half_lap_batches = [] if include_early_half_lap_times else None
     start_orders = {} if reviewed_start else None
     admitted, excluded = _admit_history(history, card['race_id'], as_of, reviewed_starts=start_orders)
+    history_sha = _history_digest(admitted)
+    if observed_line_follow is not None and history_sha != observed_line_follow.history_sha256:
+        raise ValueError('GORICAL_LINE_FOLLOW_HISTORY_BINDING')
     tactical_shifts, tactical_summary, surge_vector = {}, None, None
     if tactical_evidence is not None:
         from .tactical_trial import fit_open_space_surge
@@ -1195,6 +1261,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     next_probe = config.trials
     precision_met = False
     acceleration_diagnostics = Counter() if acceleration_aware_crossings else None
+    dynamic_diagnostics = Counter() if dynamic_binding is not None else None
     while wanted < budget:
         count = min(batch_size, next_probe - wanted)
         half_lap_seconds = np.empty((count, len(cars))) if half_lap_batches is not None else None
@@ -1206,7 +1273,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets, weaken_late_line_following=weaken_late_line_following,
             omit_recent_race_load=omit_recent_race_load, acceleration_diagnostics=acceleration_diagnostics,
-            initial_logit_offsets=start_vector, tactical_surge_shifts=surge_vector,
+            initial_logit_offsets=start_vector, tactical_surge_shifts=surge_vector, line_follow_shifts=line_follow_vector,
+            dynamic_diagnostics=dynamic_diagnostics,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1252,7 +1320,6 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     marginals = {car: {'win': probs[0], 'top2': sum(probs[:2]), 'top3': sum(probs[:3]),
                        'ranks': probs}
                  for car, probs in finish['positions'].items()}
-    history_sha = _history_digest(admitted)
     input_evidence = dict(card=card, history_sha256=history_sha)
     forecast_config = config.forecast_config()
     if profile_metadata is not None:
@@ -1264,10 +1331,23 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         input_evidence['line_role_form'] = serialized
         forecast_config['line_role_form'] = serialized
     model_version = MODEL_VERSION
+    schema = 'RACE_AI_GORICAL_DISTRIBUTION_V1'
+    if dynamic_binding is not None:
+        input_evidence['dynamic_review_sha256'] = dynamic_binding
+        forecast_config['dynamic_review_sha256'] = dynamic_binding
+        model_version = DYNAMIC_VERSION
+        schema = DYNAMIC_SCHEMA
+    if observed_line_follow is not None:
+        evidence_sha = observed_line_follow.evidence_sha256
+        forecast_config['reviewed_line_follow_sha256'] = evidence_sha
+        history_sha = _sha(dict(history_sha256=history_sha, reviewed_line_follow_sha256=evidence_sha))
+        input_evidence['history_sha256'] = history_sha
+        model_version = LINE_FOLLOW_VERSION
     if matchup_adjustments:
         input_evidence['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
         forecast_config['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
         model_version = MATCHUP_VERSION
+        schema = MATCHUP_SCHEMA
     if start_vector is not None:
         start_hash = _sha(start_evidence)
         forecast_config['reviewed_start_orders_sha256'] = start_hash
@@ -1306,7 +1386,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,
-        'schema': MATCHUP_SCHEMA if matchup_adjustments else 'RACE_AI_GORICAL_DISTRIBUTION_V1',
+        'schema': schema,
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
         'inputs_as_of': card['inputs_as_of'], 'config': forecast_config,
         'input_sha256': _sha(input_evidence),
@@ -1359,6 +1439,11 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             matchup_supported_pair_days=sum(pair[4] for pair in _matchup_evidence.pairs),
             matchup_adjusted_rider_starts=len(matchup_adjustments),
         )
+    if observed_line_follow is not None:
+        result['coverage'].update(reviewed_following_opportunities=observed_line_follow.opportunities,
+                                  reviewed_following_adjusted_pairs=len(observed_line_follow.adjustments))
+    if dynamic_diagnostics is not None:
+        result['coverage'].update(dynamic_diagnostics)
     if omit_recent_race_load:
         result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
     if completed_activity_days is not None:

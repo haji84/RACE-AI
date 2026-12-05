@@ -61,6 +61,23 @@ class GoricalEvolutionTests(unittest.TestCase):
         decisions = choose_research_candidate(candidate_report(days=2))
         self.assertEqual(decisions['decisions']['shorter_form_memory']['state'], 'HOLD_INSUFFICIENT_MATCHED_HISTORY')
 
+    def test_new_screen_prioritizes_main_trifecta_without_changing_registered_gate(self):
+        report = candidate_report()
+        original = 'shorter_form_memory'
+        challenger = 'stronger_shrinkage'
+        report['scores'][original]['trifecta']['hit1'] = 3
+        self.assertEqual(choose_research_candidate(report)['research_candidate'], original)
+        screened = choose_research_candidate(report, prioritize_hit1=True)
+        self.assertIsNone(screened['research_candidate'])
+        self.assertIn('MAIN_TRIFECTA_HIT1_REGRESSION', screened['decisions'][original]['reasons'])
+
+        report['scores'][original]['trifecta']['hit1'] = 4
+        report['scores'][challenger] = deepcopy(report['scores'][original])
+        report['scores'][challenger]['trifecta'].update(hit1=5, log_loss=4.95)
+        report['simulation']['profiles'][challenger] = {'shrinkage': 16.0}
+        report['candidate_minus_dynamic_log_loss_ci95'][challenger] = {'trifecta': [-.15, -.01]}
+        self.assertEqual(choose_research_candidate(report, prioritize_hit1=True)['research_candidate'], challenger)
+
     def test_half_count_calibrates_one_joint_law_and_preserves_rank_ties(self):
         for size in (7, 9):
             with self.subTest(size=size):
