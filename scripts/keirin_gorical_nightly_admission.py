@@ -4,11 +4,15 @@ from datetime import datetime, time, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
-from race_ai.gorical.origin import checked_official_source_notice, verify_official_source_ready
-from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
-from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, clock
+from race_ai.gorical.origin import (
+    DISPATCH_ACTOR, DISPATCH_ACTOR_ID, SOURCE_READY_NOTICE, _source_repository,
+    checked_official_source_notice, verify_official_source_ready,
+)
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, GitHubEvidenceError, _job_for_artifact
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, clock
 
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
 SCORE_RUNTIME = {
@@ -18,6 +22,63 @@ SCORE_RUNTIME = {
 }
 NIGHTLY_SOURCE = 'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT'
 MAX_QUEUE_AGE = timedelta(hours=2)
+RIDER_AUDIT_JOB = 'nightly-rider-state'
+
+
+def rider_audit_artifact_name(day):
+    return f'gorical-nightly-rider-state-{checked_day(day).isoformat()}'
+
+
+def _complete_items(inventory, key):
+    rows = inventory.get(key)
+    if (type(rows) is not list or type(inventory.get('total_count')) is not int
+            or inventory['total_count'] != len(rows) or len(rows) > 100
+            or not all(type(row) is dict for row in rows)):
+        raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_INCOMPLETE_INVENTORY')
+    return rows
+
+
+def has_verified_rider_audit(day, code_sha, *, client=None):
+    """Find the closed day's encrypted proof from a successful protected audit job."""
+    if not re.fullmatch(r'[a-f0-9]{40}', code_sha):
+        raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_CODE')
+    client = GitHubEvidenceClient() if client is None else client
+    name = rider_audit_artifact_name(day)
+    repo_id = int(SCORE_RUNTIME['GITHUB_REPOSITORY_ID'])
+    artifacts = _complete_items(client.json(f'/actions/artifacts?per_page=100&name={name}'), 'artifacts')
+    for artifact in artifacts:
+        origin = artifact.get('workflow_run')
+        checksum = artifact.get('digest')
+        if (artifact.get('name') != name or artifact.get('expired') is not False
+                or type(artifact.get('id')) is not int or artifact['id'] <= 0
+                or type(artifact.get('size_in_bytes')) is not int or artifact['size_in_bytes'] <= 0
+                or type(checksum) is not str or not re.fullmatch(r'sha256:[a-f0-9]{64}', checksum)
+                or type(origin) is not dict or origin.get('repository_id') != repo_id
+                or origin.get('head_repository_id') != repo_id or origin.get('head_branch') != 'main'
+                or origin.get('head_sha') != code_sha):
+            continue
+        run_id = origin.get('id')
+        if type(run_id) is not int or not 0 < run_id < 10**18:
+            continue
+        path = f'/actions/runs/{run_id}'
+        run = client.json(path)
+        actor = run.get('actor')
+        is_source = (run.get('event') == 'repository_dispatch' and run.get('display_title') == SOURCE_READY_NOTICE
+                     and type(actor) is dict and actor.get('id') == DISPATCH_ACTOR_ID
+                     and actor.get('login') == DISPATCH_ACTOR and actor.get('type') == 'Bot')
+        if (run.get('id') != run_id or run.get('head_sha') != code_sha or run.get('head_branch') != 'main'
+                or run.get('path') != WORKFLOW or run.get('status') not in ('in_progress', 'completed')
+                or not (run.get('event') == 'schedule' or is_source)
+                or not all(_source_repository(run.get(field)) for field in ('repository', 'head_repository'))):
+            continue
+        jobs = _complete_items(client.json(path + '/jobs?per_page=100&filter=all'), 'jobs')
+        try:
+            job = _job_for_artifact(jobs, RIDER_AUDIT_JOB, artifact)
+        except GitHubEvidenceError:
+            continue
+        if job.get('run_id') == run_id and job.get('head_sha') == code_sha:
+            return True
+    return False
 
 
 def in_recovery_window(at):

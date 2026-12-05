@@ -28,6 +28,7 @@ WEATHER_SCORE_RUNS = re.compile(
 )
 CHECKPOINT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-checkpoint-metrics-[0-9a-f]{64}')
 LAP_SEGMENT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-lap-segment-result-[0-9a-f]{64}')
+RIDER_AUDIT_ARTIFACTS = re.compile(r'/actions/artifacts\?per_page=100&name=gorical-nightly-rider-state-20[0-9]{2}-[0-9]{2}-[0-9]{2}')
 
 
 class GitHubEvidenceError(ValueError):
@@ -138,7 +139,7 @@ class GitHubEvidenceClient:
             WEATHER_WORKFLOW_RUNS.fullmatch(path) or
             WEATHER_SCORE_ARTIFACTS.fullmatch(path) or WEATHER_SCORE_RUNS.fullmatch(path) or
             CHECKPOINT_ARTIFACTS.fullmatch(path) or
-            LAP_SEGMENT_ARTIFACTS.fullmatch(path) or re.fullmatch(
+            LAP_SEGMENT_ARTIFACTS.fullmatch(path) or RIDER_AUDIT_ARTIFACTS.fullmatch(path) or re.fullmatch(
             r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
             r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
             r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),
