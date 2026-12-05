@@ -1,0 +1,109 @@
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from race_ai.gorical import official, rider_state_audit as audit
+from race_ai.gorical.freeze import _slot
+from race_ai.gorical.model import predict
+from research.chatgpt_dt_r1.policy import digest
+from tests.test_gorical_model import card
+
+
+DAY = '2026-10-08'
+RACE = '202610080104'
+PRIOR_RACE = '202610070102'
+AT = '2026-10-08T00:40:00+00:00'
+PIN = 'c' * 40
+
+
+def example():
+    target = dict(card(), race_id=RACE, inputs_as_of=AT)
+    meta = dict(race_id=RACE, cutoff_at=target['cutoff_at'])
+    raw = dict(day='2026-10-07', race_id=PRIOR_RACE, venue_code='28',
+               cutoff_at='2026-10-07T01:00:00+00:00', result_at='2026-10-07T01:20:00+00:00',
+               source_admission_status='ADMITTED', result_admission_status='ADMITTED',
+               official_result_authenticated=True, result_revision_evidence_sha256='a' * 64,
+               riders=[dict(car=n, official_registration_id=f'{100+n:06d}', competition_points=90)
+                       for n in range(1, 8)],
+               result_rows=[dict(car=n, rank=8-n, status='FINISHED') for n in range(1, 8)])
+    target['entrants'] = [dict(number=n, rider_id=f'official:{100+n:06d}') for n in range(1, 8)]
+    rows = [official.official_history_record(raw, AT)]
+    source = official.OfficialInputs(target, rows, dict(original_meta=meta, history_args=dict(history_records=[raw])))
+    forecast = predict(target, rows, seed=411)
+    payload = dict(race_id=RACE, day_jst=DAY, input_at=AT, cutoff_at=target['cutoff_at'],
+                   source_record_sha256=digest(meta), forecast=forecast, forecast_sha256=digest(forecast),
+                   archive_commit=PIN, code_commit='b' * 40)
+    return payload, source
+
+
+class GoricalRiderStateAuditTests(unittest.TestCase):
+    def test_official_revision_changes_the_ability_in_the_frozen_forecast(self):
+        payload, source = example()
+        proof = audit._state_effect(payload, source)
+        self.assertEqual(proof['training_races'], 1)
+        self.assertEqual(proof['riders_with_history'], 7)
+        self.assertGreater(proof['changed_ability_riders'], 0)
+        self.assertEqual(proof['official_revision_sha256'], 'a' * 64)
+        self.assertNotEqual(proof['with_result_state_sha256'], proof['without_result_state_sha256'])
+
+    def test_held_clock_input_and_forecast_mismatches_are_not_admitted(self):
+        original, source = example()
+        altered = deepcopy(original)
+        altered['forecast']['rider_state']['1']['baseline'] += .5
+        wrong_training = deepcopy(original)
+        wrong_training['forecast']['training_sha256'] = 'd' * 64
+        for payload in (altered, wrong_training, dict(original, source_record_sha256='d' * 64)):
+            with self.subTest(body=payload['source_record_sha256']), self.assertRaises(ValueError):
+                audit._state_effect(payload, source)
+        late = deepcopy(source)
+        late.history[0]['available_at'] = AT
+        with self.assertRaises(ValueError):
+            audit._state_effect(original, late)
+
+    def test_audit_uses_only_the_fixed_number_of_retained_slots(self):
+        original_meta = {f'2026100801{n:02}': {'cutoff_at': f'2026-10-08T{n:02}:00:00Z'}
+                         for n in range(1, 10)}
+        paths = [str(PurePosixPath('retained', _slot(DAY, race) + '.origin.json'))
+                 for race in reversed(tuple(original_meta)[1:])]
+        with patch.object(audit, '_origin_paths', return_value=paths):
+            slots = audit._earliest_retained('.', PIN, DAY, original_meta)
+        self.assertEqual(slots, tuple(_slot(DAY, race) for race in tuple(original_meta)[1:1+audit.AUDIT_LIMIT]))
+
+    def test_audit_never_uses_a_future_day(self):
+        with self.assertRaises(ValueError):
+            audit.audit_rider_states('.', '2026-10-09', PIN, b'fixture',
+                                     at=datetime(2026, 10, 8, tzinfo=timezone.utc))
+
+    def test_independent_audit_uses_the_producer_index_and_original_input_clock(self):
+        payload, source = example()
+        index = 'd' * 40
+        slot = _slot(DAY, RACE)
+        current = SimpleNamespace(head=index, index={'originals': {RACE: {'cutoff_at': payload['cutoff_at']}}})
+        saved = SimpleNamespace(head=PIN)
+        origin = dict(latest_server_evidence_at='2026-10-08T00:43:00+00:00', evidence_sha256='b' * 64)
+        item = (dict(slot_sha256=slot), b'cipher-fixture', origin)
+        with (
+            patch.object(audit, 'RecordStore', side_effect=(current, saved)) as open_store,
+            patch.object(audit, '_origin_paths', return_value=['retained/' + slot + '.origin.json']),
+            patch.object(audit, 'verify_day_records', return_value=iter((item,))) as verify,
+            patch.object(audit, '_verified_payload', return_value=(item[0], payload)),
+            patch.object(audit, '_cmd', return_value=(0, '')) as git,
+            patch.object(audit, 'OfficialHistory'),
+            patch.object(audit, 'VenueStore'),
+            patch.object(audit, '_source_bundle', return_value=source) as load_source,
+        ):
+            receipt, private = audit.audit_rider_states('.', DAY, index, b'fixture',
+                at=datetime(2026, 10, 8, 0, 44, tzinfo=timezone.utc))
+        self.assertEqual(receipt['state'], 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
+        self.assertEqual(receipt['counts']['verified_originals'], 1)
+        self.assertEqual(receipt['counts']['states_changed_by_official_result'], 1)
+        self.assertEqual(receipt['details_sha256'], digest(private['records']))
+        self.assertNotIn('official_revision_sha256', receipt)
+        self.assertEqual([call.kwargs['index_commit'] for call in open_store.call_args_list], [index, PIN])
+        self.assertEqual(verify.call_args.kwargs['slots'], (slot,))
+        self.assertEqual(git.call_args.args[-2:], (PIN, index))
+        self.assertIs(load_source.call_args.args[0], saved)
+        self.assertEqual(load_source.call_args.kwargs['at'], AT)

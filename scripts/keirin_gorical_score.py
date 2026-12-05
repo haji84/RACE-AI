@@ -654,6 +654,11 @@ def main():
         review_ordered_result = job == 'ordered-result-review' and not matched_observer_review
         comparison_days = _comparison_days(at)
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
+        rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
+        comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
+        if rider_state_audit and (event != 'workflow_dispatch' or job != 'comparison-period'
+                                  or len(comparison_days) != 1 or ticket_policy_replay or not comparison_metrics):
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_REQUIRES_ONE_DAY_AND_ENCRYPTED_OUTPUT')
         nightly_ticket = event == 'schedule' and job == 'comparison-period' and ticket_policy_replay
         if nightly_ticket:
             if os.getenv('GORICAL_SCORE_DAY'):
@@ -664,7 +669,6 @@ def main():
                 return 0
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
-        comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
         if ticket_policy_replay:
             if not comparison_days or checked_day(comparison_days[-1]) >= at.astimezone(JST).date():
                 raise ValueError('GORICAL_TICKET_POLICY_REPLAY_REQUIRES_CLOSED_DAYS')
@@ -763,15 +767,21 @@ def main():
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             observed = datetime.now(timezone.utc)
-            if ticket_policy_replay:
-                from race_ai.gorical.ticket_policy_review import run_ticket_policy_review
+            if ticket_policy_replay or rider_state_audit:
+                if rider_state_audit:
+                    from race_ai.gorical.rider_state_audit import audit_rider_states
 
-                receipt, details = run_ticket_policy_review(repo, days, index, private, at=observed)
+                    receipt, details = audit_rider_states(repo, days[0], index, private, at=observed)
+                    scope = score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE
+                else:
+                    from race_ai.gorical.ticket_policy_review import run_ticket_policy_review
+
+                    receipt, details = run_ticket_policy_review(repo, days, index, private, at=observed)
+                    scope = score_privacy.TICKET_POLICY_METRICS_SCOPE
                 proof = dict(report=receipt, code_sha=code_sha, official_index_commit=index,
                              observed_at=observed.isoformat())
                 public = dict(proof, evaluation_sha256=digest(proof))
                 evaluation = dict(public, metrics=details)
-                scope = score_privacy.TICKET_POLICY_METRICS_SCOPE
             else:
                 evaluation = _evaluate_period(repo, index, code_sha, private, days, observed)
                 public = score_privacy.public_matched_evaluation(evaluation)

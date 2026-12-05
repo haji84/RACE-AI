@@ -39,6 +39,11 @@ on:
         required: false
         type: boolean
         default: false
+      rider_state_audit:
+        description: 'Audit the use of official rider history in the preserved forecasts for one JST date'
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [keirin-official-sp-settled, keirin-official-sp-result-ready, keirin-official-sp-source-ready]
   workflow_run:
@@ -120,6 +125,7 @@ jobs:
           COMPARISON_FROM: ${{ inputs.comparison_from }}
           COMPARISON_TO: ${{ inputs.comparison_to }}
           TICKET_POLICY_REPLAY: ${{ inputs.ticket_policy_replay }}
+          RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
           UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
           UPSTREAM_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           UPSTREAM_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -160,6 +166,14 @@ jobs:
                [ -z "$COMPARISON_TO" ] || [ -n "$SCORE_DAY" ] || [ -n "$LINE_HOLD_RETAIN_RUN" ] ||
                [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; }; then
             printf '%s\n' 'ticket_policy_replay requires comparison dates alone.' >&2
+            exit 1
+          fi
+          if [ "${RIDER_STATE_AUDIT:-}" = true ] &&
+             { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ -z "$COMPARISON_FROM" ] ||
+               [ "$COMPARISON_FROM" != "$COMPARISON_TO" ] || [ "${TICKET_POLICY_REPLAY:-}" = true ] ||
+               [ -n "$SCORE_DAY" ] || [ -n "$LINE_HOLD_RETAIN_RUN" ] ||
+               [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; }; then
+            printf '%s\n' 'rider_state_audit requires one comparison date alone.' >&2
             exit 1
           fi
           line_hold_run=""
@@ -698,6 +712,7 @@ jobs:
           GORICAL_COMPARISON_FROM: ${{ inputs.comparison_from }}
           GORICAL_COMPARISON_TO: ${{ inputs.comparison_to }}
           GORICAL_TICKET_POLICY_REPLAY: ${{ github.event_name == 'schedule' || inputs.ticket_policy_replay }}
+          GORICAL_RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
           GORICAL_COMPARISON_METRICS: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
