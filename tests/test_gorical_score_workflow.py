@@ -64,6 +64,12 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
+    def test_checkout_actions_in_the_score_workflow_use_full_commit_shas(self):
+        revisions = re.findall(r'^\s+- uses: actions/checkout@(\S+)', WORKFLOW.read_text(), re.M)
+        self.assertTrue(revisions)
+        for revision in revisions:
+            self.assertRegex(revision, r'^[0-9a-f]{40}$')
+
     def test_nightly_rider_audit_has_independent_protected_schedule_source_and_late_result_gates(self):
         text = WORKFLOW.read_text()
         audit = text.split('  nightly-rider-state:\n', 1)[1].split('\n  weather-result-score:', 1)[0]
