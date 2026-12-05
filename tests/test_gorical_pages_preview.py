@@ -14,6 +14,7 @@ from race_ai.gorical import publication
 from race_ai.keirin_note_view import canonical
 from research.chatgpt_dt_r1.policy import clock, digest
 from scripts import keirin_gorical_pages_preview as pages, keirin_publish_live_odds as odds_publisher
+from scripts import keirin_publish_racecard_forecasts as racecard_publisher
 
 ROOT = Path(__file__).resolve().parents[1]
 DAY = '2026-12-02'
@@ -40,6 +41,26 @@ def odds():
                                                 observed_at=DAY + 'T10:18:00+09:00', state='open',
                                                 quotes={'1-2-3': 21.5, '3-2-1': 76.1},
                                                 checked_tickets=['1-2-3', '3-2-1'])})])
+
+
+def odds_projections():
+    registered_at = DAY + 'T09:50:00+09:00'
+    market_cutoff = DAY + 'T10:28:00+09:00'
+    models = {arm: dict(trifecta=[[1, 2, 3]], exacta=[[1, 2]]) for arm in racecard_publisher.ARMS}
+    riders = [dict(number=i, registration=f'{i:06d}', name=f'Starter {i}') for i in range(1, 4)]
+    projections = {
+        'forecasts': dict(schema='RACE_AI_KEIRIN_PUBLIC_FORECASTS_V1', day=DAY, published_at=OBSERVED,
+                          races=[dict(race_id=RACE, cutoff_at=CUTOFF, status='saved',
+                                      saved_at=DAY + 'T10:00:00+09:00', a=[[1, 2, 3]], b=[[1, 3, 2]])]),
+        'starters': dict(schema='RACE_AI_KEIRIN_PUBLIC_STARTERS_V1', day=DAY, published_at=OBSERVED,
+                         races=[dict(race_id=RACE, source_at=registered_at, riders=riders)]),
+        'racecard-forecasts': dict(schema=racecard_publisher.SCHEMA, day=DAY, published_at=OBSERVED,
+                                   model_sha256=racecard_publisher.MODELS,
+                                   races=[dict(race_id=RACE, cutoff_at=market_cutoff, observed_at=registered_at,
+                                               generated_at=registered_at, starter_cars=[1, 2, 3], models=models)]),
+    }
+    witness = (clock(registered_at), digest([(r['number'], r['registration']) for r in riders]))
+    return projections, witness, market_cutoff
 
 
 class GoricalPagesPreviewTests(unittest.TestCase):
@@ -417,6 +438,73 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         self.assertIn('21.5倍', html)
         self.assertNotIn('76.1倍', html)
         self.assertEqual(counters, {'rendered_races': 1, 'rendered_quotes': 1, 'rendered_results': 0})
+
+    def test_private_preview_requires_verified_roster_and_both_cutoffs_for_an_early_market(self):
+        cases = ('match', 'missing', 'store-unavailable', 'wrong-official-clock', 'wrong-market-clock',
+                 'changed-rider', 'changed-roster-clock', 'future-projection')
+        for case in cases:
+            projections, witness, market_cutoff = odds_projections()
+            body = odds()
+            body['races'][0]['cutoff_at'] = market_cutoff
+            if case == 'missing':
+                del projections['starters']
+            elif case == 'wrong-official-clock':
+                projections['forecasts']['races'][0]['cutoff_at'] = DAY + 'T10:29:00+09:00'
+            elif case == 'wrong-market-clock':
+                projections['racecard-forecasts']['races'][0]['cutoff_at'] = DAY + 'T10:27:00+09:00'
+            elif case == 'changed-rider':
+                projections['starters']['races'][0]['riders'][0]['registration'] = '000004'
+            elif case == 'changed-roster-clock':
+                projections['starters']['races'][0]['source_at'] = DAY + 'T09:53:00+09:00'
+            elif case == 'future-projection':
+                projections['forecasts']['published_at'] = DAY + 'T10:21:00+09:00'
+
+            def read_previous(pin, path):
+                self.assertEqual(pin, 'b' * 40)
+                lane = path.split('/')[0]
+                if lane in projections:
+                    return json.dumps(projections[lane]).encode()
+                return None
+
+            def project(*args, at, starter_witnesses=None):
+                if starter_witnesses is not None:
+                    starter_witnesses[RACE] = witness
+                return packet()
+
+            store = Mock(read_previous=Mock(side_effect=read_previous))
+            unavailable = OSError('fixture Git unavailable') if case == 'store-unavailable' else None
+            with (self.subTest(case=case), TemporaryDirectory() as runner,
+                  patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+                  patch.object(pages, '_odds_snapshot', return_value=('b' * 40, body)),
+                  patch('race_ai.keirin_public_forecasts.PublicForecastGit', return_value=store, side_effect=unavailable),
+                  patch('race_ai.gorical.publication.build_preview_packet', side_effect=project)):
+                report = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture', clock(OBSERVED), 'c' * 40)
+                self.assertEqual(report['rendered_quotes'], int(case == 'match'))
+                self.assertEqual(report['packet_sha256'], digest(packet()))
+                self.assertFalse(report['published'])
+
+    def test_earlier_market_stops_open_quotes_at_its_cutoff_and_checks_final_time(self):
+        _, witness, market_cutoff = odds_projections()
+        page, body = packet(), odds()
+        row = body['races'][0]
+        row['cutoff_at'] = market_cutoff
+        bindings = {RACE: (clock(market_cutoff), witness[0])}
+        mark = row['markets']['3t']
+        mark.update(source_at=DAY + 'T10:26:00+09:00', observed_at=DAY + 'T10:27:00+09:00')
+        for now, state, source_at, expected in (
+            ('10:27:00', 'open', '10:26:00', 1),
+            ('10:28:00', 'open', '10:26:00', 0),
+            ('10:32:00', 'final', '10:29:00', 0),
+            ('10:32:00', 'final', '10:31:00', 1),
+        ):
+            with self.subTest(now=now, state=state, source_at=source_at):
+                body['published_at'] = DAY + f'T{now}+09:00'
+                page['observed_at'] = clock(body['published_at']).isoformat()
+                mark.update(state=state, source_at=DAY + f'T{source_at}+09:00',
+                            observed_at=(DAY + f'T{now}+09:00') if state == 'final' else DAY + 'T10:27:00+09:00')
+                html, counts = pages.render_preview(page, body, cutoff_witnesses=bindings)
+                self.assertEqual(counts['rendered_quotes'], expected)
+                self.assertEqual('オッズ表示の締切' in html, bool(expected))
 
     def test_open_quote_holds_on_stale_source_roster_or_cutoff_change(self):
         for change in (

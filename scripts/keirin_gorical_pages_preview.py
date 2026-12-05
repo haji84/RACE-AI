@@ -43,21 +43,25 @@ def _time_tag(value, *, with_day=False):
     return f'<time datetime="{escape(value, quote=True)}">{stamp.strftime(fmt)}</time>'
 
 
-def _odds_markets(row, quote_row, at):
-    if (quote_row is None or row['starter_cars'] != quote_row['starter_cars']
-            or clock(row['cutoff_at']) != clock(quote_row['cutoff_at'])):
+def _odds_markets(row, quote_row, at, cutoff_witness=None):
+    if quote_row is None or row['starter_cars'] != quote_row['starter_cars']:
         return {}
     cutoff = clock(row['cutoff_at'])
+    market_cutoff = clock(quote_row['cutoff_at'])
+    if market_cutoff != cutoff and (cutoff_witness is None or cutoff_witness[0] != market_cutoff
+                                    or market_cutoff > cutoff):
+        return {}
+    roster_at = cutoff_witness[1] if market_cutoff < cutoff else None
     usable = {}
     for key, market in quote_row['markets'].items():
         observed = clock(market['observed_at'])
         stamp = market['source_at'] or market['observed_at']
-        if observed > at:
+        priced_at = clock(stamp)
+        if observed > at or (roster_at is not None and priced_at < roster_at):
             continue
-        if market['state'] == 'final' and cutoff <= at:
+        if market['state'] == 'final' and cutoff <= priced_at <= at:
             usable[key] = market['quotes'], stamp, '確定'
-        elif (market['state'] == 'open' and at < cutoff
-                and clock(stamp) >= at - MAX_ODDS_AGE):
+        elif market['state'] == 'open' and at < market_cutoff and priced_at >= at - MAX_ODDS_AGE:
             usable[key] = market['quotes'], stamp, '現在' if market['source_at'] else '取得'
     return usable
 
@@ -78,7 +82,7 @@ def _tickets(title, selected, market, *, show_odds=True):
     return f'<section class="gp-market"><h4>{title}</h4>{quote_time}<ol>{"".join(items)}</ol></section>', shown
 
 
-def _render_race(row, quotes, at):
+def _render_race(row, quotes, at, market_cutoff=None):
     race_id = row['race_id']
     open_race = at < clock(row['cutoff_at'])
     status = {'PENDING': '結果待ち', 'HELD': '公式結果の確認中', 'VERIFIED': '公式結果'}
@@ -96,11 +100,13 @@ def _render_race(row, quotes, at):
     t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'), show_odds=show_odds)
     first_display = (f"\n    <div><dt>初回表示時刻</dt><dd>{_time_tag(row['first_display_at'])}</dd></div>"
                      if 'first_display_at' in row else '')
+    odds_cutoff = (f'\n    <div><dt>オッズ表示の締切</dt><dd>{_time_tag(market_cutoff.isoformat())}</dd></div>'
+                   if market_cutoff is not None and (n3 or n2) else '')
     html = f"""<article class="gp-race" data-race-id="{escape(race_id)}">
   <header class="gp-race-head"><h3>第{int(race_id[-2:])}レース</h3><span>{'締切前' if open_race else '締切済み'}</span></header>
   <dl class="gp-clocks">
     <div><dt>投票締切</dt><dd>{_time_tag(row['cutoff_at'])}</dd></div>
-    <div><dt>独立読戻し</dt><dd>{_time_tag(row['verified_at'])}</dd></div>{first_display}
+    <div><dt>独立読戻し</dt><dd>{_time_tag(row['verified_at'])}</dd></div>{first_display}{odds_cutoff}
   </dl>
   <div class="gp-tickets">{t3}{t2}</div>
   <div class="gp-result" data-result-state="{row['result_status']}">{title}{outcome_text}</div>
@@ -109,11 +115,11 @@ def _render_race(row, quotes, at):
     return html, n3 + n2
 
 
-def render_preview(packet, book=None):
-    return _render_page(checked_packet(packet), book)
+def render_preview(packet, book=None, *, cutoff_witnesses=None):
+    return _render_page(checked_packet(packet), book, cutoff_witnesses=cutoff_witnesses)
 
 
-def _render_page(packet, book, *, display=False):
+def _render_page(packet, book, *, display=False, cutoff_witnesses=None):
     at = clock(packet['published_at' if display else 'observed_at'])
     odds_by_race = {}
     if book is not None:
@@ -124,7 +130,9 @@ def _render_page(packet, book, *, display=False):
     quoted = results = 0
     for row in packet['races']:
         rid = row['race_id']
-        card, count = _render_race(row, _odds_markets(row, odds_by_race.get(rid), at), at)
+        witness = (cutoff_witnesses or {}).get(rid)
+        quotes = _odds_markets(row, odds_by_race.get(rid), at, witness)
+        card, count = _render_race(row, quotes, at, witness[0] if witness else None)
         groups[rid[8:10]].append(card)
         quoted += count
         results += row['result_status'] == 'VERIFIED'
@@ -182,17 +190,18 @@ def _render_page(packet, book, *, display=False):
     return html, dict(rendered_races=len(packet['races']), rendered_quotes=quoted, rendered_results=results)
 
 
-def stage_preview(repo, out, packet, book):
+def stage_preview(repo, out, packet, book, *, cutoff_witnesses=None):
     """Build the Pages subtree without deploying it or retaining forecast JSON."""
-    return _stage_page(repo, out, packet, book)
+    return _stage_page(repo, out, packet, book, cutoff_witnesses=cutoff_witnesses)
 
 
-def _stage_page(repo, out, packet, book, *, display=False):
+def _stage_page(repo, out, packet, book, *, display=False, cutoff_witnesses=None):
     from bs4 import BeautifulSoup
 
     if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
         raise ValueError('GORICAL_PAGES_EMPTY_TARGET_REQUIRED')
-    html, counts = _render_page(packet, None, display=True) if display else render_preview(packet, book)
+    html, counts = (_render_page(packet, None, display=True) if display
+                    else render_preview(packet, book, cutoff_witnesses=cutoff_witnesses))
     source = BeautifulSoup(html, 'html.parser')
     site = BeautifulSoup((repo / 'web' / 'index.html').read_bytes(), 'html.parser')
     if site.find(id='page-keirin-public') is None:
@@ -384,6 +393,59 @@ def _odds_snapshot(repo, day):
     return None, None
 
 
+def _retained_odds_clocks(repo, odds_pin, book, packet, starter_witnesses):
+    """Prove distinct official and market clocks from one retained public revision."""
+    day, at = packet['day'], clock(packet['observed_at'])
+    if not starter_witnesses or book['day'] != day or clock(book['published_at']) > at:
+        return {}
+    candidates = {row['race_id']: row for row in book['races']}
+    earlier = [(row, candidates[row['race_id']]) for row in packet['races']
+               if row['race_id'] in starter_witnesses and row['race_id'] in candidates
+               and clock(candidates[row['race_id']]['cutoff_at']) < clock(row['cutoff_at'])]
+    if not earlier:
+        return {}
+
+    from race_ai import keirin_public_forecasts as public
+    from scripts.keirin_publish_racecard_forecasts import checked as checked_cards
+    from scripts.keirin_public_rider_projection import _checked_starters
+
+    try:
+        store = public.PublicForecastGit(repo)
+        documents = []
+        for lane, checked in (('forecasts', public.checked), ('starters', _checked_starters),
+                              ('racecard-forecasts', checked_cards)):
+            raw = store.read_previous(odds_pin, f'{lane}/{day}.json')
+            if raw is None:
+                return {}
+            document = checked(json.loads(raw))
+            if document['day'] != day or clock(document['published_at']) > at:
+                return {}
+            documents.append({row['race_id']: row for row in document['races']})
+    except (OSError, SubprocessError, ValueError, KeyError, TypeError, OverflowError):
+        return {}
+    forecasts, starters, cards = documents
+
+    confirmed = {}
+    for row, market in earlier:
+        rid, cars = row['race_id'], row['starter_cars']
+        if rid not in forecasts or rid not in starters or rid not in cards:
+            continue
+        registration, roster, card = forecasts[rid], starters[rid], cards[rid]
+        if registration['status'] != 'saved' or 'source_at' not in roster:
+            continue
+        market_cutoff = clock(market['cutoff_at'])
+        if (clock(row['cutoff_at']) != clock(registration['cutoff_at'])
+                or market_cutoff != clock(card['cutoff_at'])
+                or cars != market['starter_cars'] or cars != card['starter_cars']):
+            continue
+        pairs = sorted((rider['number'], rider['registration']) for rider in roster['riders'])
+        source_at = clock(roster['source_at'])
+        expected_at, identity = starter_witnesses[rid]
+        if [car for car, _ in pairs] == cars and digest(pairs) == identity and source_at == expected_at:
+            confirmed[rid] = market_cutoff, source_at
+    return confirmed
+
+
 def _retry_notification_day(repo, pin, run_id, code_sha, witnesses):
     from race_ai.gorical.origin import _shadow_bundle, _verified_rows
     from race_ai.gorical.shadow_archive import _run_manifest_path, verify_day_records
@@ -455,12 +517,15 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     odds_pin, book = _odds_snapshot(repo, day)
     if at is None:
         at = datetime.now(timezone.utc)
-    packet = build_preview_packet(repo, day, pin, secret, at=at)
+    witnesses = {}
+    preview_args = {'starter_witnesses': witnesses} if book is not None else {}
+    packet = build_preview_packet(repo, day, pin, secret, at=at, **preview_args)
+    cutoff_witnesses = _retained_odds_clocks(repo, odds_pin, book, packet, witnesses) if witnesses else {}
     runner_temp = Path(os.environ['RUNNER_TEMP']).resolve()
     if runner_temp.is_relative_to(repo):
         raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
     with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
-        report = stage_preview(repo, Path(folder), packet, book)
+        report = stage_preview(repo, Path(folder), packet, book, cutoff_witnesses=cutoff_witnesses)
         if browser_executable is not None:
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
