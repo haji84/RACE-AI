@@ -70,12 +70,20 @@ class GoricalRiderStateAuditTests(unittest.TestCase):
                  for race in reversed(tuple(original_meta)[1:])]
         with patch.object(audit, '_origin_paths', return_value=paths):
             slots = audit._earliest_retained('.', PIN, DAY, original_meta)
+            nightly = audit._earliest_retained('.', PIN, DAY, original_meta, limit=2)
         self.assertEqual(slots, tuple(_slot(DAY, race) for race in tuple(original_meta)[1:1+audit.AUDIT_LIMIT]))
+        self.assertEqual(nightly, slots[:2])
 
     def test_audit_never_uses_a_future_day(self):
         with self.assertRaises(ValueError):
             audit.audit_rider_states('.', '2026-10-09', PIN, b'fixture',
                                      at=datetime(2026, 10, 8, tzinfo=timezone.utc))
+
+    def test_audit_enforces_the_maximum_read_budget(self):
+        for limit in (0, audit.AUDIT_LIMIT + 1, True):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                audit.audit_rider_states('.', DAY, PIN, b'fixture',
+                    at=datetime(2026, 10, 8, tzinfo=timezone.utc), limit=limit)
 
     def test_independent_audit_uses_the_producer_index_and_original_input_clock(self):
         payload, source = example()
