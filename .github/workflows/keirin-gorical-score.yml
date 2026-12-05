@@ -130,7 +130,6 @@ jobs:
           COMPARISON_TO: ${{ inputs.comparison_to }}
           TICKET_POLICY_REPLAY: ${{ inputs.ticket_policy_replay }}
           RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
-          RIDER_STATE_AUDIT_SLOTS: ${{ inputs.rider_state_audit_slots }}
           UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
           UPSTREAM_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           UPSTREAM_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -173,7 +172,9 @@ jobs:
             printf '%s\n' 'ticket_policy_replay requires comparison dates alone.' >&2
             exit 1
           fi
-          if [ -n "${RIDER_STATE_AUDIT_SLOTS:-}" ] && [ "${RIDER_STATE_AUDIT:-}" != true ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "${RIDER_STATE_AUDIT:-}" != true ] &&
+             [ -r "${GITHUB_EVENT_PATH:-}" ] &&
+             jq -e '(.inputs.rider_state_audit_slots // "") != ""' "$GITHUB_EVENT_PATH" >/dev/null; then
             printf '%s\n' 'rider_state_audit_slots requires rider_state_audit.' >&2
             exit 1
           fi
@@ -749,7 +750,6 @@ jobs:
           GORICAL_COMPARISON_TO: ${{ inputs.comparison_to }}
           GORICAL_TICKET_POLICY_REPLAY: ${{ github.event_name == 'schedule' || inputs.ticket_policy_replay }}
           GORICAL_RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
-          GORICAL_RIDER_STATE_AUDIT_SLOTS: ${{ inputs.rider_state_audit_slots }}
           GORICAL_COMPARISON_METRICS: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}

@@ -658,7 +658,13 @@ def main():
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
         nightly_rider_audit = event == 'schedule' and rider_state_audit
         audit_slots = None
-        audit_scope = os.getenv('GORICAL_RIDER_STATE_AUDIT_SLOTS', '')
+        audit_scope = ''
+        if event == 'workflow_dispatch':
+            inputs = _github_event().get('inputs')
+            if inputs is not None:
+                if type(inputs) is not dict or type(inputs.get('rider_state_audit_slots', '')) is not str:
+                    raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
+                audit_scope = inputs.get('rider_state_audit_slots', '')
         if audit_scope:
             from race_ai.gorical.rider_state_audit import AUDIT_LIMIT
 
