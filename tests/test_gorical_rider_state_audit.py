@@ -96,6 +96,26 @@ class GoricalRiderStateAuditTests(unittest.TestCase):
         self.assertFalse(effect['forecast_revision_admitted'])
         self.assertGreater(effect['riders_changed'], 0)
 
+    def test_identical_copy_has_no_numeric_state_change_when_other_results_arrived_between_versions(self):
+        payload, source = example()
+        reader, *_ = revision_reader(source)
+        history_records = source.comparison_args['history_args']['history_records']
+        for offset in range(1, 7):
+            day = f'2026-10-{7 - offset:02d}'
+            row = deepcopy(history_records[0])
+            row.update(race_id=f"{day.replace('-', '')}0102", day=day,
+                       cutoff_at=f'{day}T00:30:00+00:00',
+                       result_at=f'2026-10-07T01:19:{offset:02d}+00:00')
+            for finish in row['result_rows']:
+                finish['rank'] = (finish['rank'] + offset - 1) % 7 + 1
+            history_records.append(row)
+            source.history.append(official.official_history_record(row, AT))
+        payload['forecast'] = predict(source.card, source.history, seed=411)
+        result, = audit._state_effect(payload, source, reader=reader)['revision_checks']
+        self.assertFalse(result['model_facts_changed'])
+        self.assertEqual(result['riders_changed'], 0)
+        self.assertEqual(result['with_previous_revision_state_sha256'], result['with_forecast_revision_state_sha256'])
+
     def test_audit_cannot_reassign_a_revision_or_use_one_at_the_forecast_clock(self):
         payload, source = example()
         reader, _, _, revisions = revision_reader(source)

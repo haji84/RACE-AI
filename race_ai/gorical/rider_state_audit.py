@@ -59,11 +59,11 @@ def _revision_checks(source, reader, card, model_at, config, states, state_sha):
             race_id = current['race_id']
             if new_input != current_inputs.get(race_id):
                 raise ValueError('GORICAL_RIDER_STATE_REVISION_INPUT')
-            # Both cases use the frozen target clock. Substitute only the
-            # earlier result, including dropping or restoring a strict finish.
+            # Use the same target and result availability clocks so delivery
+            # ordering alone cannot change the order of floating-point sums.
             alternate_history = [row for rid, row in current_inputs.items() if rid != race_id]
             if old_input is not None:
-                alternate_history.append(old_input)
+                alternate_history.append(dict(old_input, available_at=clock(current['result_at']).isoformat()))
             alternate, _ = _admit_history(alternate_history, card['race_id'], model_at)
             previous_states = _rider_state(card, alternate, model_at, config)
             old_facts = {key: item for key, item in old_input.items() if key != 'available_at'} if old_input else None
