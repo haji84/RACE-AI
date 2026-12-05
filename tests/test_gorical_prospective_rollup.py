@@ -77,6 +77,8 @@ class GoricalProspectiveRollupTests(unittest.TestCase):
         self.assertTrue(group['information_clock_shared'])
         self.assertTrue(group['previous_results_replayed_for_existing'])
         self.assertIsNone(group['scores']['trifecta']['paired_jst_day_log_loss_ci95'])
+        self.assertEqual(group['scores']['trifecta']['gorical_minus_existing_hit1_rate'], 0)
+        self.assertIsNone(group['scores']['trifecta']['paired_jst_day_hit1_ci95'])
         self.assertEqual(summarize_matched_days({}), [])
 
     def test_gorione_keeps_its_pin_and_marks_verified_history(self):
@@ -110,6 +112,12 @@ class GoricalProspectiveRollupTests(unittest.TestCase):
         self.assertEqual(trifecta['paired_jst_day_log_loss_ci95'], paired_day_interval(intervals))
         self.assertAlmostEqual(trifecta['gorical_minus_existing_log_loss'],
                                fsum(a['log_loss'] - b['log_loss'] for a, b in first + second) / 3)
+        hit_intervals = {
+            day: [(a['hit1'], b['hit1']) for a, b in pairs]
+            for day, pairs in ((DAY_1, first), (DAY_2, second))
+        }
+        self.assertAlmostEqual(trifecta['gorical_minus_existing_hit1_rate'], -1 / 3)
+        self.assertEqual(trifecta['paired_jst_day_hit1_ci95'], paired_day_interval(hit_intervals))
         pooled = trifecta['gorical']['ece_10_equal_width']
         day_calibration = [_summarize([a for a, _ in pairs])['ece_10_equal_width'] for pairs in (first, second)]
         self.assertNotAlmostEqual(pooled, fsum(day_calibration) / 2)
@@ -117,6 +125,8 @@ class GoricalProspectiveRollupTests(unittest.TestCase):
         exact = group['scores']['exacta']
         self.assertEqual((exact['gorical']['races'], exact['existing']['races'], exact['paired_days']), (1, 1, 1))
         self.assertIsNone(exact['paired_jst_day_log_loss_ci95'])
+        self.assertEqual(exact['gorical_minus_existing_hit1_rate'], 0)
+        self.assertIsNone(exact['paired_jst_day_hit1_ci95'])
 
     def test_versions_and_markets_stay_separate_under_reordered_input(self):
         modified_file = (*DT[:4], 'e' * 64)
