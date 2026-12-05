@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from race_ai.keirin_official_nationwide_records import INDEX_SCHEMA, ROOT
+from race_ai.keirin_official_run_history import _canonical
 from scripts.keirin_gorical_nationwide_inventory import ledger_inventory, labeled_inventory, official_inventory
 
 
@@ -67,11 +68,29 @@ class NationwideInventoryTests(unittest.TestCase):
                      for seconds in (0, 1)]
         index = dict(schema=INDEX_SCHEMA, day_jst=day, registry=None, originals=originals, results={first: revisions})
         path = f'{ROOT}/{day}/index.json'
-        with (patch('scripts.keirin_gorical_nationwide_inventory._git', return_value=(path + '\n').encode()),
+        empty_day = '2026-12-04'
+        empty_path = f'{ROOT}/{empty_day}/index.json'
+        empty = dict(index, day_jst=empty_day, originals={}, results={})
+        module = 'scripts.keirin_gorical_nationwide_inventory'
+        with (patch(module + '.archive._remote', autospec=True, return_value=Path('.')),
+              patch(module + '.official._check_archive_commit') as guard,
+              patch(module + '._git', return_value=f'{path}\n{empty_path}\n'.encode()),
               patch('scripts.keirin_gorical_nationwide_inventory.archive.read_blob_bytes',
-                    return_value=json.dumps(index).encode()) as reader):
+                    side_effect=[_canonical(value) for value in (index, empty)]) as reader):
             result = official_inventory(Path('.'), 'a' * 40)
         self.assertEqual(result['counts'], dict(official_originals_indexed=2, with_official_result_index=1,
                                                 result_revision_rows=2, original_indexed_before_t15=1))
         self.assertFalse(result['originals_and_results_independently_replayed'])
-        self.assertEqual(reader.call_args.args, (Path('.'), 'a' * 40, path))
+        self.assertEqual(reader.call_args_list[0].args, (Path('.'), 'a' * 40, path))
+        guard.assert_called_once_with(Path('.'), 'a' * 40)
+        self.assertEqual(result['index_days']['observed_days'], 2)
+        self.assertEqual(result['days']['observed_days'], 1)
+
+    def test_official_index_rejects_a_commit_without_canonical_archive_ancestry(self):
+        module = 'scripts.keirin_gorical_nationwide_inventory'
+        with (patch(module + '.archive._remote', autospec=True, return_value=Path('.')),
+              patch(module + '.official._check_archive_commit', side_effect=ValueError('ARCHIVE_ANCESTRY')),
+              patch(module + '._git') as read_tree,
+              self.assertRaisesRegex(ValueError, 'ARCHIVE_ANCESTRY')):
+            official_inventory(Path('.'), 'a' * 40)
+        read_tree.assert_not_called()

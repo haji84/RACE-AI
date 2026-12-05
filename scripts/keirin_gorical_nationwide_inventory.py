@@ -103,6 +103,8 @@ def _git(repo, *args):
 def official_inventory(repo, revision):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('OFFICIAL_ARCHIVE_COMMIT_REQUIRED')
+    repo = archive._remote(repo, synthetic_local=False)
+    official._check_archive_commit(repo, revision)
     paths = _git(repo, 'ls-tree', '-r', '--name-only', revision, '--', official.ROOT).decode().splitlines()
     days, venues, index_digests = set(), {}, {}
     for path in paths:
@@ -111,9 +113,10 @@ def official_inventory(repo, revision):
             continue
         day = match[1]
         raw = archive.read_blob_bytes(repo, revision, path, max_bytes=official.MAX_INDEX_BYTES)
-        index = official.checked_index(json.loads(raw), day)
+        index = official.checked_index(official.history._json(raw), day)
         index_digests[day] = digest(index)
-        days.add(day)
+        if index['originals']:
+            days.add(day)
         for rid, original in index['originals'].items():
             venue = venues.setdefault(rid[8:10], Counter())
             revisions = index['results'].get(rid, ())
@@ -124,7 +127,8 @@ def official_inventory(repo, revision):
     for source in venues.values():
         counts.update(source)
     return dict(index_commit=revision, ordered_day_index_sha256=digest(index_digests),
-                days=_day_range(days), counts=dict(counts), by_venue=venues, men_only=False,
+                days=_day_range(days), index_days=_day_range(index_digests),
+                counts=dict(counts), by_venue=venues, men_only=False,
                 originals_and_results_independently_replayed=False)
 
 
