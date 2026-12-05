@@ -404,6 +404,8 @@ class GoricalFreezeTests(unittest.TestCase):
             freeze.validate_shadow_cipher(raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest())
 
     def test_reviewed_motion_challengers_cannot_be_admitted_as_primary_p1(self):
+        from race_ai.gorical.matchup_trial import COMMON_OPPONENT_VERSION
+
         self.freeze_day()
         path, = self.folder.iterdir()
         for version, field, reason in (
@@ -411,6 +413,7 @@ class GoricalFreezeTests(unittest.TestCase):
             (freeze.TACTICAL_VERSION, 'tactical_review_packet_sha256', 'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1'),
             (freeze.LINE_FOLLOW_VERSION, 'reviewed_line_follow_sha256', 'RESEARCH_LINE_FOLLOW_NOT_ADMITTED_FOR_P1'),
             (freeze.MATCHUP_VERSION, 'matchup_evidence_sha256', 'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1'),
+            (COMMON_OPPONENT_VERSION, 'matchup_evidence_sha256', 'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1'),
             (freeze.DYNAMIC_VERSION, 'dynamic_review_sha256', 'RESEARCH_DYNAMIC_NOT_ADMITTED_FOR_P1'),
         ):
             payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
