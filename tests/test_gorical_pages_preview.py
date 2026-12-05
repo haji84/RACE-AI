@@ -66,6 +66,25 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 fetch.assert_not_called()
                 self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
+    def test_referenced_preview_failure_reports_fixed_codes_and_masks_source_details(self):
+        pin, code = 'a' * 40, 'c' * 40
+        env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),
+                   GITHUB_SHA=code, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        args = ['--display-dry-run', '--day', DAY, '--index-commit', pin, '--display-reference-run', '12345']
+        for message, expected in (('GORICAL_PAGES_DISPLAY_REFERENCE_PACKET', 'GORICAL_PAGES_DISPLAY_REFERENCE_PACKET'),
+                                  ('GORICAL_PAGES_DISPLAY_REFERENCE_PACKET private details', None)):
+            with (self.subTest(expected=expected), patch.dict(os.environ, env, clear=True),
+                  redirect_stdout(StringIO()) as out,
+                  patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+                  patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
+                  patch.object(pages, '_read_pin', return_value=pin),
+                  patch.object(pages, '_load_display_reference', side_effect=ValueError(message))):
+                self.assertEqual(pages.main(args), 2)
+                report = json.loads(out.getvalue())
+                self.assertEqual(report['state'], 'GORICAL_PAGES_PREVIEW_HELD')
+                self.assertEqual(report.get('reason'), expected)
+                self.assertNotIn('private details', out.getvalue())
+
     def test_dry_run_stage_binds_the_same_packet_stages_only_private_and_holds_late_first_rows(self):
         fresh = packet()
         historical = deepcopy(fresh)

@@ -543,6 +543,7 @@ def main(argv=None):
     parser.add_argument('--display-reference-run',
                         help='Authenticate a prior pinned manual display receipt before applying official results.')
     args = parser.parse_args(argv)
+    phase = 'PREFLIGHT'
     try:
         if args.score_refresh:
             runtime, allowed_events = SCORE_RUNTIME, ('workflow_run', 'repository_dispatch')
@@ -604,11 +605,19 @@ def main(argv=None):
             day = args.day or datetime.now(JST).date().isoformat()
         day = checked_day(day).isoformat()
         if args.display_reference_run:
+            phase = 'REFERENCE_RECEIPT'
             render_options['display_reference'] = _load_display_reference(repo, args.display_reference_run, day, code_sha)
+        phase = 'RENDER'
         report = _render_report(repo, day, pin, secret, None, code_sha, **render_options)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
-        print(json.dumps(dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)))
+        hold = dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)
+        if args.display_reference_run:
+            hold['phase'] = phase
+            reason = str(error)
+            if re.fullmatch(r'(?:GORICAL_PAGES_|GORICAL_PUBLIC_PREVIEW_|GITHUB_EVIDENCE_)[A-Z0-9_]{1,64}', reason):
+                hold['reason'] = reason
+        print(json.dumps(hold, sort_keys=True))
         return 2
     return 0
 
