@@ -25,7 +25,7 @@ def matched_comparison_study():
 
 
 def _market_summary(by_day):
-    paired_log_losses = {}
+    paired_log_losses, paired_hit1 = {}, {}
     gorical_rows, existing_rows = [], []
     for day, pairs in sorted(by_day.items()):
         # Use stable order even when equally eligible races arrive in a
@@ -34,6 +34,7 @@ def _market_summary(by_day):
         gorical_rows.extend(gorical for gorical, _ in ordered)
         existing_rows.extend(existing for _, existing in ordered)
         paired_log_losses[day] = [(gorical['log_loss'], existing['log_loss']) for gorical, existing in ordered]
+        paired_hit1[day] = [(gorical['hit1'], existing['hit1']) for gorical, existing in ordered]
     gorical, existing = _summarize(gorical_rows), _summarize(existing_rows)
     return {
         'gorical': gorical,
@@ -41,6 +42,8 @@ def _market_summary(by_day):
         'paired_days': len(paired_log_losses),
         'gorical_minus_existing_log_loss': gorical['log_loss'] - existing['log_loss'],
         'paired_jst_day_log_loss_ci95': paired_day_interval(paired_log_losses),
+        'gorical_minus_existing_hit1_rate': (gorical['hit1'] - existing['hit1']) / gorical['races'],
+        'paired_jst_day_hit1_ci95': paired_day_interval(paired_hit1),
     }
 
 

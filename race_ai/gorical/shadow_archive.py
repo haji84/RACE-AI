@@ -924,8 +924,18 @@ def _finite_range(value, low, high):
     return type(value) in (int, float) and low <= value <= high and isfinite(value)
 
 
+def _paired_interval(interval, days, bound):
+    if days == 1:
+        return interval is None
+    return (type(interval) is list and len(interval) == 2
+            and all(_finite_range(value, -bound, bound) for value in interval)
+            and interval[0] <= interval[1])
+
+
 def _check_matched_market(market, entry, races, paired_days):
-    _matched_fields(entry, 'gorical existing paired_days gorical_minus_existing_log_loss paired_jst_day_log_loss_ci95')
+    base = {'gorical', 'existing', 'paired_days', 'gorical_minus_existing_log_loss', 'paired_jst_day_log_loss_ci95'}
+    hit1 = {'gorical_minus_existing_hit1_rate', 'paired_jst_day_hit1_ci95'}
+    archive.need(type(entry) is dict and entry.keys() in (base, base | hit1), _MATCHED_PERIOD_INVALID)
     top = 'hit4' if market == 'trifecta' else 'hit2'
     count = None
     for arm in ('gorical', 'existing'):
@@ -943,10 +953,14 @@ def _check_matched_market(market, entry, races, paired_days):
     archive.need(_count_in(days, min(count, paired_days)) and days > 0
                  and _finite_range(difference, -100, 100)
                  and difference == entry['gorical']['log_loss'] - entry['existing']['log_loss']
-                 and (interval is None if days == 1 else
-                      type(interval) is list and len(interval) == 2 and
-                      all(_finite_range(x, -100, 100) for x in interval) and interval[0] <= interval[1]),
+                 and _paired_interval(interval, days, 100),
                  _MATCHED_PERIOD_INVALID)
+    if hit1 <= entry.keys():
+        difference = entry['gorical_minus_existing_hit1_rate']
+        archive.need(_finite_range(difference, -1, 1)
+                     and difference == (entry['gorical']['hit1'] - entry['existing']['hit1']) / count
+                     and _paired_interval(entry['paired_jst_day_hit1_ci95'], days, 1),
+                     _MATCHED_PERIOD_INVALID)
 
 
 def _check_matched_group(group, paired, paired_days, *, public=False):

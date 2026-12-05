@@ -99,7 +99,42 @@ class MatchedPeriodArchiveTests(unittest.TestCase):
         self.assertEqual(report['days'][0]['eligible_matches'], 1)
         self.assertNotIn('input_evaluation_sha256', report['days'][0])
         self.assertNotIn('log_loss', str(report))
+        self.assertNotIn('hit1_rate', str(report))
+        self.assertNotIn('hit1_ci95', str(report))
         self.assertNotEqual(published['evaluation_sha256'], exact['evaluation_sha256'])
+
+    def test_paired_hit1_fields_are_bounded_and_legacy_reports_still_verify(self):
+        def rebind(record):
+            record['evaluation_sha256'] = digest({key: record[key] for key in (
+                'report', 'code_sha', 'official_index_commit',
+            )})
+
+        exact = evaluation(self.pin)
+        shadow._check_matched_evaluation(exact, STUDY)
+        legacy = deepcopy(exact)
+        for market in legacy['report']['model_comparisons'][0]['scores'].values():
+            del market['gorical_minus_existing_hit1_rate']
+            del market['paired_jst_day_hit1_ci95']
+        rebind(legacy)
+        shadow._check_matched_evaluation(legacy, STUDY)
+        self.assertEqual(score_privacy.public_matched_evaluation(legacy), score_privacy.public_matched_evaluation(exact))
+
+        for changes in ({'gorical_minus_existing_hit1_rate': .5},
+                        {'paired_jst_day_hit1_ci95': [0, 1.01]},
+                        {'paired_jst_day_hit1_ci95': [.2, -.2]},
+                        {'paired_jst_day_hit1_ci95': None}):
+            with self.subTest(changes=changes):
+                malformed = deepcopy(exact)
+                malformed['report']['model_comparisons'][0]['scores']['trifecta'].update(changes)
+                rebind(malformed)
+                with self.assertRaisesRegex(ValueError, 'MATCHED_PERIOD_REVIEW_REPORT'):
+                    shadow._check_matched_evaluation(malformed, STUDY)
+
+        incomplete = deepcopy(exact)
+        del incomplete['report']['model_comparisons'][0]['scores']['trifecta']['paired_jst_day_hit1_ci95']
+        rebind(incomplete)
+        with self.assertRaisesRegex(ValueError, 'MATCHED_PERIOD_REVIEW_REPORT'):
+            shadow._check_matched_evaluation(incomplete, STUDY)
 
     def test_common_coverage_is_public_and_its_metrics_stay_in_the_exact_report(self):
         exact = evaluation_with_common_cohort(self.pin)
