@@ -7,7 +7,7 @@ from math import fsum, isfinite
 from research.chatgpt_dt_r1.policy import checked_day, clock
 
 from . import pace_calibration as pace
-from .pace_archive import FUTURE_MIN_DAYS
+from .pace_archive import FUTURE_HIT1_SELECTION_POLICY, FUTURE_MIN_DAYS, _hit1_future_verdict
 from .pace_trial import _registration_fields
 from .replay import JST, _scores, day_total_interval
 
@@ -188,6 +188,16 @@ def combine_future_pace(registration, day_reports, *, observed_at):
                   row['outcomes']['current']['trifecta']['log_loss'], row['paired_races'])
             for day, row in eligible.items()
         })
+        hit1_review = {}
+        if 'selection_policy' in registration:
+            _need(registration['selection_policy'] == FUTURE_HIT1_SELECTION_POLICY)
+            hit1_ci = day_total_interval({
+                day: (row['outcomes']['candidate']['trifecta']['hits']['hit1']
+                      - row['outcomes']['current']['trifecta']['hits']['hit1'], row['paired_races'])
+                for day, row in eligible.items()
+            })
+            hit1_review.update(selection_policy=registration['selection_policy'],
+                               candidate_minus_current_trifecta_hit1_ci95=hit1_ci)
         missing = sorted(dates - by_day.keys())
         reasons = []
         if observed_day <= last:
@@ -199,15 +209,18 @@ def combine_future_pace(registration, day_reports, *, observed_at):
         else:
             reasons = pace._study_reasons(arms, timing_ci)
             state = 'FUTURE_REJECTED' if reasons else 'FUTURE_VALIDATED_SHADOW_ONLY'
-        return pace._seal(dict(
+        report = dict(
             schema=EVALUATION_SCHEMA, state=state, **reg, observed_at=now.isoformat(), reasons=reasons,
             operational_model_changed=False, paired_jst_days=len(eligible), paired_races=paired,
             paired_rider_starts=arms['current']['timing']['starts'], missing_days=missing, arms=arms,
             coverage={key: sum(row['coverage'][key] for row in reports) for key in _COVERAGE},
             candidate_minus_current_mae_ci95_seconds=timing_ci,
             candidate_minus_current_trifecta_log_loss_ci95=order_ci,
+            **hit1_review,
             by_day=[{key: row[key] for key in ('day', 'paired_races', 'paired_rider_starts', 'evidence_sha256')}
                     for row in reports],
-        ))
+        )
+        report['state'], report['reasons'] = _hit1_future_verdict(report, state, reasons)
+        return pace._seal(report)
     except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         raise ValueError('GORICAL_PACE_PROSPECTIVE_INVALID') from None
