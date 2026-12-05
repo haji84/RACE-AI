@@ -261,6 +261,11 @@ def _stage_display_view(repo, out, snapshot, snapshot_sha):
 
 
 def _load_display_reference(repo, run_id, day, code_sha):
+    _, proof, job_id = _load_preview_reference(repo, run_id, day, code_sha)
+    return dict(proof['display_dry_run'], run_id=int(run_id), job_id=job_id)
+
+
+def _load_preview_reference(repo, run_id, day, code_sha):
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, only_named
     from race_ai.gorical.publication import display_snapshot_path
 
@@ -311,7 +316,7 @@ def _load_display_reference(repo, run_id, day, code_sha):
             <= observed.replace(microsecond=0) <= logged.replace(microsecond=0)
             <= clock(step['completed_at']) <= clock(job['completed_at'])):
         raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_CLOCK')
-    return dict(dry, run_id=int(run_id), job_id=job['id'])
+    return logged, proof, job['id']
 
 
 def _display_reference_proof(log):

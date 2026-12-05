@@ -27,6 +27,12 @@ on:
       publication_base:
         description: 'Current gh-pages commit for a private first-release and restore rehearsal'
         type: string
+      live_preview_run:
+        description: 'Protected, rehearsed preview run for an existing live release'
+        type: string
+      live_deployment_run:
+        description: 'Native Pages deployment run to read back with the rehearsed preview'
+        type: string
   workflow_run:
     workflows: ['GORICAL protected P1 shadow']
     types: [completed]
@@ -99,7 +105,10 @@ jobs:
 
   preview:
     needs: signal
-    if: needs.signal.outputs.ready == 'true'
+    if: >-
+      needs.signal.outputs.ready == 'true' &&
+      (github.event_name != 'workflow_dispatch' ||
+       (inputs.live_preview_run == '' && inputs.live_deployment_run == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -248,3 +257,31 @@ jobs:
           path: ${{ runner.temp }}/gorical-owner-display.sealed.json
           retention-days: 1
           if-no-files-found: error
+
+  live-readback:
+    needs: signal
+    if: >-
+      needs.signal.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' &&
+      (inputs.live_preview_run != '' || inputs.live_deployment_run != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
+      - name: Verify the exact deployed Git tree and public Pages bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PAGES_DAY: ${{ inputs.day }}
+          PREVIEW_RUN: ${{ inputs.live_preview_run }}
+          DEPLOYMENT_RUN: ${{ inputs.live_deployment_run }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_pages_readback --day "$PAGES_DAY" \
+            --preview-run "$PREVIEW_RUN" --deployment-run "$DEPLOYMENT_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
