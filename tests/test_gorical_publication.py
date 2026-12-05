@@ -101,6 +101,21 @@ class GoricalPublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publication.checked_packet(packet)
 
+    def test_private_starter_witness_uses_the_same_verified_snapshot_and_never_enters_the_packet(self):
+        witnesses = {}
+        with self._pinned_reader() as (_, read):
+            snapshot = read.return_value.read.return_value['snapshot']
+            snapshot['cutoff_source'] = {'captured_at': fixture.START.isoformat()}
+            for rider in snapshot['riders']:
+                rider['athlete_id'] = f"{rider['car']:06d}"
+            packet = publication.build_preview_packet(
+                '.', fixture.DAY, fixture.COMMIT, self.witness.private, at=self.at, starter_witnesses=witnesses)
+            read.return_value.read.assert_called_once()
+        self.assertEqual(witnesses, {fixture.RACE: (
+            fixture.START, digest([(i, f'{i:06d}') for i in range(1, 8)]))})
+        self.assertEqual(packet, self.build())
+        self.assertNotIn('athlete_id', str(packet))
+
     def test_ignores_future_readback_and_waits_for_future_result_revision(self):
         self.at = fixture.START + timedelta(minutes=3)
         self.assertEqual(self.build()['races'], [])

@@ -151,7 +151,7 @@ def project_display_snapshot(packet, *, publication_at, previous=None, is_archiv
     return deepcopy(result)
 
 
-def _starter_cars(store, original, payload, private_pem):
+def _starter_cars(store, original, payload, private_pem, *, starter_witnesses=None):
     race_id, cutoff = payload['race_id'], clock(payload['cutoff_at'])
     _need(original['race_id'] == race_id and digest(original) == payload['source_record_sha256']
           and clock(original['cutoff_at']) == cutoff
@@ -160,6 +160,18 @@ def _starter_cars(store, original, payload, private_pem):
     _need(snapshot['race_id'] == race_id and clock(snapshot['published_cutoff_at']) == cutoff, 'SOURCE_SNAPSHOT')
     cars = [rider['car'] for rider in snapshot['riders']]
     _need(_car_numbers(cars) and 3 <= len(cars) <= 9, 'SOURCE_STARTERS')
+    if starter_witnesses is not None:
+        source = snapshot.get('cutoff_source')
+        starters = sorted((rider['car'], rider.get('athlete_id')) for rider in snapshot['riders'])
+        if (type(source) is dict and type(source.get('captured_at')) is str
+                and all(type(person) is str and re.fullmatch(r'[0-9]{6}', person) and person != '000000'
+                        for _, person in starters)):
+            try:
+                capture_at = clock(source['captured_at'])
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                starter_witnesses[race_id] = capture_at, digest(starters)
     return sorted(cars)
 
 
@@ -201,7 +213,7 @@ def _result(payload, store, reader, at, cars):
     return 'HELD', None
 
 
-def build_preview_packet(repo, day, pin, private_pem, *, at):
+def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=None):
     """Read a fixed archive and return only fields approved for the public preview."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -242,7 +254,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at):
             holds['conflicting_originals'] += 1
             continue
         try:
-            cars = _starter_cars(store, originals[race_id], payload, private_pem)
+            cars = _starter_cars(store, originals[race_id], payload, private_pem, starter_witnesses=starter_witnesses)
         except errors:
             holds['official_original_held'] += 1
             continue
