@@ -44,6 +44,10 @@ on:
         required: false
         type: boolean
         default: false
+      rider_state_audit_slots:
+        description: 'Optional comma-separated list of up to six independently preserved forecast slot hashes'
+        required: false
+        type: string
   repository_dispatch:
     types: [keirin-official-sp-settled, keirin-official-sp-result-ready, keirin-official-sp-source-ready]
   workflow_run:
@@ -166,6 +170,12 @@ jobs:
                [ -z "$COMPARISON_TO" ] || [ -n "$SCORE_DAY" ] || [ -n "$LINE_HOLD_RETAIN_RUN" ] ||
                [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; }; then
             printf '%s\n' 'ticket_policy_replay requires comparison dates alone.' >&2
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "${RIDER_STATE_AUDIT:-}" != true ] &&
+             [ -r "${GITHUB_EVENT_PATH:-}" ] &&
+             jq -e '(.inputs.rider_state_audit_slots // "") != ""' "$GITHUB_EVENT_PATH" >/dev/null; then
+            printf '%s\n' 'rider_state_audit_slots requires rider_state_audit.' >&2
             exit 1
           fi
           if [ "${RIDER_STATE_AUDIT:-}" = true ] &&

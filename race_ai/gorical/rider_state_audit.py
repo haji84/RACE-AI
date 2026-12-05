@@ -134,23 +134,46 @@ def _state_effect(payload, source, *, reader=None):
     return proof
 
 
+def _retained_slots(repo, index, day):
+    return {PurePosixPath(path).name.removesuffix('.origin.json') for path in _origin_paths(repo, index, day)}
+
+
 def _earliest_retained(repo, index, day, originals, *, limit=AUDIT_LIMIT):
-    retained = {PurePosixPath(path).name.removesuffix('.origin.json') for path in _origin_paths(repo, index, day)}
+    retained = _retained_slots(repo, index, day)
     ordered = sorted(originals, key=lambda race: (clock(originals[race]['cutoff_at']), race))
     return tuple(slot for race in ordered if (slot := _slot(day, race)) in retained)[:limit]
 
 
-def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
-    """Read a bounded cohort of genuine origins and verify their effective rider state."""
+def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT, slots=None):
+    """Read a bounded cohort of genuine origins and verify their effective rider state.
+
+    Explicit slots must all belong to this day's independently verified originals.
+    Without a selection, inspect the same earliest retained cohort as usual.
+    """
     repo, index, at = Path(repo), _git_pin(index), _utc(at)
     if (not private_pem or checked_day(day) > at.astimezone(JST).date()
             or type(limit) is not int or not 1 <= limit <= AUDIT_LIMIT):
         raise ValueError('GORICAL_RIDER_STATE_AUDIT_SCOPE')
+    explicit_scope = slots is not None
+    if explicit_scope:
+        if type(slots) not in (tuple, list) or not 1 <= len(slots) <= limit:
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
+        slots = tuple(checked_sha(slot, 'GORICAL_RIDER_STATE_AUDIT_SLOTS') for slot in slots)
+        if len(set(slots)) != len(slots):
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
     target_day = RecordStore(repo, day, index_commit=index, reuse_owner_key=True)
     if target_day.head != index:
         raise ValueError('GORICAL_RIDER_STATE_ARCHIVE')
-    slots = _earliest_retained(repo, index, day, target_day.index['originals'], limit=limit)
+    originals = target_day.index['originals']
+    if explicit_scope:
+        official_slots = {_slot(day, race) for race in originals}
+        if not set(slots) <= official_slots & _retained_slots(repo, index, day):
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOT_NOT_RETAINED')
+    else:
+        slots = _earliest_retained(repo, index, day, originals, limit=limit)
     counts = Counter(target_slots=len(slots))
+    if explicit_scope:
+        counts['material_result_revision_pairs_changing_states'] = 0
     holds = Counter()
     records, readers = [], {}
     client, packet_cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
@@ -196,6 +219,9 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
         counts['result_revision_pairs_read_back'] += len(revisions)
         counts['material_result_revision_pairs'] += sum(row['model_facts_changed'] for row in revisions)
         counts['result_revision_pairs_changing_states'] += sum(bool(row['riders_changed']) for row in revisions)
+        if explicit_scope:
+            counts['material_result_revision_pairs_changing_states'] += sum(
+                row['model_facts_changed'] and bool(row['riders_changed']) for row in revisions)
         counts['equivalent_revisions_preserving_states'] += sum(
             not row['model_facts_changed'] and not row['riders_changed'] for row in revisions)
         if replay['revision_checks_held']:
@@ -203,9 +229,13 @@ def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
         records.append(dict(replay, origin_sha256=origin['evidence_sha256'],
                             producer_code_sha256=payload['code_commit'], input_archive_commit=pin,
                             forecast_sha256=payload['forecast_sha256']))
+    if explicit_scope and counts['verified_originals'] != len(slots):
+        raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOT_NOT_VERIFIED')
     if origin_holds:
         holds['archive_origin'] = sum(origin_holds.values())
     state = 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED' if counts['states_changed_by_official_result'] else 'HELD'
     report = dict(schema=PUBLIC_SCHEMA, day_jst=day, archive_commit=index, state=state,
                   counts=dict(counts), holds=dict(holds), details_sha256=digest(records))
+    if explicit_scope:
+        report['selected_scope_sha256'] = digest(dict(day=day, slots=sorted(slots)))
     return report, dict(records=records)

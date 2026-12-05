@@ -1097,6 +1097,43 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         run.append.assert_not_called()
         run.settle.assert_not_called()
 
+    def test_rider_state_audit_passes_a_selected_scope_only_for_the_manual_day(self):
+        from race_ai.gorical import rider_state_audit
+
+        day = '2026-12-01'
+        slots = ('b' * 64, 'a' * 64)
+        wire = ','.join(slots)
+        event = dict(inputs=dict(rider_state_audit_slots=wire))
+        receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, counts={'target_slots': 2})
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / 'selected-state.sealed.json'
+            settings = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                            GORICAL_RIDER_STATE_AUDIT='true',
+                            GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day,
+                            GORICAL_COMPARISON_METRICS=str(target))
+            with patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {'records': []})) as audit:
+                result = self.run_entrypoint(event, **settings)
+            self.assertEqual(result.result, 0, result.error)
+            self.assertEqual(audit.call_args.kwargs['slots'], slots)
+            self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertNotIn(slots[0], result.output)
+            too_many = dict(inputs=dict(rider_state_audit_slots=','.join(str(n) * 64 for n in range(7))))
+            for request, change in ((event, dict(GORICAL_RIDER_STATE_AUDIT='false')), (too_many, {}),
+                                    (dict(inputs=dict(rider_state_audit_slots=42)), {})):
+                held = self.run_entrypoint(request, **(settings | change))
+                self.assertEqual(held.result, 2)
+                held.fetch.assert_not_called()
+            with patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, {'records': []})) as audit:
+                nightly_settings = settings | dict(GITHUB_EVENT_NAME='schedule',
+                                                     GORICAL_COMPARISON_FROM='', GORICAL_COMPARISON_TO='',
+                                                     GORICAL_COMPARISON_METRICS=str(target.with_name('nightly.sealed.json')))
+                nightly = self.run_entrypoint(dict(event, schedule=score.MATCHED_REVIEW_CRON),
+                                              at=datetime(2026, 12, 5, 15, 19, tzinfo=timezone.utc),
+                                              **nightly_settings)
+            self.assertEqual(nightly.result, 0, nightly.error)
+            self.assertNotIn('slots', audit.call_args.kwargs)
+            self.assertEqual(audit.call_args.kwargs['limit'], 2)
+
     def test_rider_state_audit_rejects_mixed_period_and_missing_output_before_key(self):
         with TemporaryDirectory() as directory:
             settings = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',

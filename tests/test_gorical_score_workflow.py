@@ -64,6 +64,12 @@ def _unit(**changes):
 
 
 class GoricalScoreWorkflowTests(unittest.TestCase):
+    def test_rider_audit_selection_is_never_exported_into_a_step_environment(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn('      rider_state_audit_slots:', workflow)
+        self.assertNotIn('${{ inputs.rider_state_audit_slots }}', workflow)
+        self.assertIn("jq -e '(.inputs.rider_state_audit_slots", workflow)
+
     def test_authenticated_result_updates_have_their_own_serial_queue(self):
         text = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
         group = text.split('      group: >-\n', 1)[1].split('      cancel-in-progress:', 1)[0].strip()

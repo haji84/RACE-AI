@@ -167,37 +167,101 @@ class GoricalRiderStateAuditTests(unittest.TestCase):
                 audit.audit_rider_states('.', DAY, PIN, b'fixture',
                     at=datetime(2026, 10, 8, tzinfo=timezone.utc), limit=limit)
 
+    def test_explicit_scope_rejects_invalid_slot_lists_before_opening_the_archive(self):
+        slot = _slot(DAY, RACE)
+        other = _slot(DAY, '202610080101')
+        cases = (((), 1), ((slot, slot), 2), ((slot, other), 1),
+                 ((slot.upper(),), 1), ((None,), 1), (slot, 1))
+        for selection, limit in cases:
+            with self.subTest(selection=selection, limit=limit), patch.object(audit, 'RecordStore') as store:
+                with self.assertRaisesRegex(ValueError, 'GORICAL_RIDER_STATE_AUDIT_SLOTS'):
+                    audit.audit_rider_states('.', DAY, PIN, b'fixture',
+                                             at=audit.clock(AT), limit=limit, slots=selection)
+                store.assert_not_called()
+
+    def test_explicit_scope_rejects_an_unretained_or_wrong_day_slot(self):
+        slot = _slot(DAY, RACE)
+        unretained = _slot(DAY, '202610080101')
+        wrong_day = _slot('2026-10-07', PRIOR_RACE)
+        current = SimpleNamespace(head=PIN, index={'originals': {
+            RACE: {'cutoff_at': '2026-10-08T01:00:00Z'},
+            '202610080101': {'cutoff_at': '2026-10-08T00:59:00Z'},
+        }})
+        for missing in (unretained, wrong_day):
+            with (
+                self.subTest(missing=missing),
+                patch.object(audit, 'RecordStore', return_value=current),
+                patch.object(audit, '_origin_paths', return_value=['retained/' + slot + '.origin.json',
+                                                                   'retained/' + wrong_day + '.origin.json']),
+                patch.object(audit, 'verify_day_records') as verify,
+            ):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_RIDER_STATE_AUDIT_SLOT_NOT_RETAINED'):
+                    audit.audit_rider_states('.', DAY, PIN, b'fixture', at=audit.clock(AT), slots=(slot, missing))
+                verify.assert_not_called()
+
+    def test_explicit_scope_requires_verified_originals_for_every_slot(self):
+        slot = _slot(DAY, RACE)
+        current = SimpleNamespace(head=PIN, index={'originals': {RACE: {'cutoff_at': '2026-10-08T01:00:00Z'}}})
+        row = dict(slot_sha256=slot)
+        cases = (
+            (),
+            ((row, b'cipher-fixture', {'latest_server_evidence_at': AT}),),
+            ((row, b'cipher-fixture', {'latest_server_evidence_at': '2026-10-08T00:20:00Z'}),),
+        )
+        for verified in cases:
+            with (
+                self.subTest(verified=bool(verified)),
+                patch.object(audit, 'RecordStore', return_value=current),
+                patch.object(audit, '_origin_paths', return_value=['retained/' + slot + '.origin.json']),
+                patch.object(audit, 'verify_day_records', return_value=iter(verified)),
+                patch.object(audit, '_verified_payload', side_effect=ValueError('FIXTURE_BAD_CIPHER')),
+                patch.object(audit, 'VenueStore'),
+            ):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_RIDER_STATE_AUDIT_SLOT_NOT_VERIFIED'):
+                    audit.audit_rider_states('.', DAY, PIN, b'fixture', at=audit.clock(AT), slots=(slot,))
+
     def test_independent_audit_uses_the_producer_index_and_original_input_clock(self):
         payload, source = example()
-        reader, *_ = revision_reader(source)
         index = 'd' * 40
         slot = _slot(DAY, RACE)
-        current = SimpleNamespace(head=index, index={'originals': {RACE: {'cutoff_at': payload['cutoff_at']}}})
+        earlier_race = '202610080101'
+        earlier_slot = _slot(DAY, earlier_race)
+        current = SimpleNamespace(head=index, index={'originals': {
+            RACE: {'cutoff_at': payload['cutoff_at']},
+            earlier_race: {'cutoff_at': '2026-10-08T00:50:00Z'},
+        }})
         saved = SimpleNamespace(head=PIN)
         origin = dict(latest_server_evidence_at='2026-10-08T00:43:00+00:00', evidence_sha256='b' * 64)
         item = (dict(slot_sha256=slot), b'cipher-fixture', origin)
-        with (
-            patch.object(audit, 'RecordStore', side_effect=(current, saved)) as open_store,
-            patch.object(audit, '_origin_paths', return_value=['retained/' + slot + '.origin.json']),
-            patch.object(audit, 'verify_day_records', return_value=iter((item,))) as verify,
-            patch.object(audit, '_verified_payload', return_value=(item[0], payload)),
-            patch.object(audit, '_cmd', return_value=(0, '')) as git,
-            patch.object(audit, 'OfficialHistory', return_value=reader),
-            patch.object(audit, 'VenueStore'),
-            patch.object(audit, '_source_bundle', return_value=source) as load_source,
-        ):
-            receipt, private = audit.audit_rider_states('.', DAY, index, b'fixture',
-                at=datetime(2026, 10, 8, 0, 44, tzinfo=timezone.utc))
-        self.assertEqual(receipt['state'], 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
-        self.assertEqual(receipt['counts']['verified_originals'], 1)
-        self.assertEqual(receipt['counts']['states_changed_by_official_result'], 1)
-        self.assertEqual(receipt['counts']['result_revision_pairs_read_back'], 1)
-        self.assertEqual(receipt['counts']['equivalent_revisions_preserving_states'], 1)
-        self.assertEqual(receipt['details_sha256'], digest(private['records']))
-        self.assertNotIn('official_revision_sha256', receipt)
-        self.assertNotIn('e' * 64, str(receipt))
-        self.assertEqual([call.kwargs['index_commit'] for call in open_store.call_args_list], [index, PIN])
-        self.assertEqual(verify.call_args.kwargs['slots'], (slot,))
-        self.assertEqual(git.call_args.args[-2:], (PIN, index))
-        self.assertIs(load_source.call_args.args[0], saved)
-        self.assertEqual(load_source.call_args.kwargs['at'], AT)
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                reader, *_ = revision_reader(source, finish_changed=changed)
+                with (
+                    patch.object(audit, 'RecordStore', side_effect=(current, saved)) as open_store,
+                    patch.object(audit, '_origin_paths', return_value=[
+                        'retained/' + earlier_slot + '.origin.json', 'retained/' + slot + '.origin.json']),
+                    patch.object(audit, 'verify_day_records', return_value=iter((item,))) as verify,
+                    patch.object(audit, '_verified_payload', return_value=(item[0], payload)),
+                    patch.object(audit, '_cmd', return_value=(0, '')) as git,
+                    patch.object(audit, 'OfficialHistory', return_value=reader),
+                    patch.object(audit, 'VenueStore'),
+                    patch.object(audit, '_source_bundle', return_value=source) as load_source,
+                ):
+                    receipt, private = audit.audit_rider_states('.', DAY, index, b'fixture',
+                        at=datetime(2026, 10, 8, 0, 44, tzinfo=timezone.utc), limit=1, slots=[slot])
+                self.assertEqual(receipt['state'], 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
+                self.assertEqual(receipt['counts']['verified_originals'], 1)
+                self.assertEqual(receipt['counts']['states_changed_by_official_result'], 1)
+                self.assertEqual(receipt['counts']['result_revision_pairs_read_back'], 1)
+                self.assertEqual(receipt['counts']['equivalent_revisions_preserving_states'], int(not changed))
+                self.assertEqual(receipt['counts']['material_result_revision_pairs_changing_states'], int(changed))
+                self.assertEqual(receipt['selected_scope_sha256'], digest(dict(day=DAY, slots=[slot])))
+                self.assertEqual(receipt['details_sha256'], digest(private['records']))
+                self.assertNotIn('official_revision_sha256', receipt)
+                self.assertNotIn(slot, str(receipt))
+                self.assertNotIn('e' * 64, str(receipt))
+                self.assertEqual([call.kwargs['index_commit'] for call in open_store.call_args_list], [index, PIN])
+                self.assertEqual(verify.call_args.kwargs['slots'], (slot,))
+                self.assertEqual(git.call_args.args[-2:], (PIN, index))
+                self.assertIs(load_source.call_args.args[0], saved)
+                self.assertEqual(load_source.call_args.kwargs['at'], AT)

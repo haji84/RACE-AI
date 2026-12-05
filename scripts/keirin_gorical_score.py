@@ -657,6 +657,20 @@ def main():
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
         nightly_rider_audit = event == 'schedule' and rider_state_audit
+        audit_slots = None
+        audit_scope = ''
+        if event == 'workflow_dispatch' and os.getenv('GITHUB_EVENT_PATH'):
+            inputs = _github_event().get('inputs')
+            if inputs is not None:
+                if type(inputs) is not dict or type(inputs.get('rider_state_audit_slots', '')) is not str:
+                    raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
+                audit_scope = inputs.get('rider_state_audit_slots', '')
+        if audit_scope:
+            from race_ai.gorical.rider_state_audit import AUDIT_LIMIT
+
+            if not rider_state_audit or event != 'workflow_dispatch' or len(audit_scope) > AUDIT_LIMIT * 65 - 1:
+                raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS_REQUIRE_MANUAL_SINGLE_DAY')
+            audit_slots = tuple(audit_scope.split(','))
         comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
         if rider_state_audit:
             if nightly_rider_audit and not os.getenv('GORICAL_SCORE_DAY'):
@@ -778,6 +792,8 @@ def main():
                     from race_ai.gorical.rider_state_audit import audit_rider_states
 
                     options = dict(limit=NIGHTLY_RIDER_AUDIT_LIMIT) if nightly_rider_audit else {}
+                    if audit_slots is not None:
+                        options['slots'] = audit_slots
                     receipt, details = audit_rider_states(repo, days[0], index, private, at=observed, **options)
                     scope = score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE
                 else:
