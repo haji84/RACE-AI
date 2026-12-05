@@ -93,15 +93,16 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
              profile_uses=1, venue_store=None, zero_true=False, ablation_fixture=False,
              late_line_prefix_changed=False, recent_load_starts=2, recent_load_input_changed=False,
              recent_load_timing_held=False, acceleration_steps=(100, 130), use_real_acceleration=False,
-             completed_activity_fixture=None, **options):
+             completed_activity_fixture=None, matchup_evidence=None, **options):
         from race_ai import keirin_official_nationwide_records as records
         from race_ai import keirin_github_evidence_client as gh
         from research.chatgpt_dt_r1 import official_history, venues
-        from race_ai.gorical import completed_activity
+        from race_ai.gorical import completed_activity, matchup_trial
 
         acceleration_study = options.get('compare_acceleration_crossings')
         completed_activity_study = options.get('include_completed_activity')
-        fixed_study = acceleration_study or completed_activity_study
+        matchup_study = options.get('compare_matchup')
+        fixed_study = acceleration_study or completed_activity_study or matchup_study
         study_pin = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
         store = SimpleNamespace(head=study_pin if fixed_study else 'a' * 40, index={
             'originals': {self.row['race_id']: self.meta}, 'results': {self.row['race_id']: [object()]},
@@ -109,7 +110,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         reader = Mock()
         timed_reader = Mock()
         config, observed = SimpleNamespace(trials=1000, max_trials=1000, tolerance=None), []
-        if options.get('compare_late_line_following') or options.get('compare_recent_race_load') or acceleration_study:
+        if options.get('compare_late_line_following') or options.get('compare_recent_race_load') or acceleration_study or matchup_study:
             from race_ai.gorical.model import SimulationConfig
 
             config = SimulationConfig()
@@ -118,7 +119,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         def predict(card, history, *, seed, config, include_half_lap_times=False, line_role_form=None,
                     profile_finish_evidence=None, programmed_distance=None, rider_final_speed_mps=None,
                     weaken_late_line_following=False, omit_recent_race_load=False, acceleration_aware_crossings=False,
-                    completed_activity_days=None):
+                    completed_activity_days=None, _matchup_evidence=None):
             self.assertFalse(result_opened)
             observed.append((deepcopy(card), deepcopy(history), seed, config))
             if use_real_acceleration:
@@ -131,7 +132,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                          or line_role_form is not None or profile_finish_evidence is not None
                          or programmed_distance is not None or rider_final_speed_mps is not None
                          or weaken_late_line_following or omit_recent_race_load or acceleration_aware_crossings
-                         or completed_activity_days is not None
+                         or completed_activity_days is not None or _matchup_evidence is not None
                          or (ablation_fixture and 'lines' not in card))
             main = 0.0 if zero_true else 0.4 if candidate else 0.2
             orders = tuple(permutations((1, 2, 3)))
@@ -144,6 +145,13 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             if programmed_distance is not None:
                 self.assertEqual(programmed_distance, (2025, 5))
                 prediction['model_version'] = 'gorical-programmed-motion-v1'
+            if matchup_study:
+                prediction.update(seed=seed, training_sha256='a' * 64, input_sha256='b' * 64)
+                if _matchup_evidence is not None:
+                    prediction.update(schema=matchup_trial.MATCHUP_SCHEMA, model_version=matchup_trial.MATCHUP_VERSION,
+                                      input_sha256='c' * 64, config={'matchup_evidence_sha256': 'f' * 64},
+                                      coverage={'matchup_supported_pairs': 1, 'matchup_supported_pair_days': 2},
+                                      )
             if options.get('compare_rider_pace'):
                 from race_ai.gorical.model import RIDER_PACE_VERSION
 
@@ -238,9 +246,11 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             patch.object(official, '_source_bundle', return_value=self.inputs if inputs is None else inputs) as source,
             patch.object(official, '_scores', wraps=official._scores) as scores,
             patch.object(completed_activity, 'completed_activity_days', return_value=completed_activity_fixture),
+            patch.object(matchup_trial, '_evidence', return_value=matchup_evidence),
         ):
             output = official.run_official_replay(
-                repo='.', day='2026-12-01', index_commit=store.head, private_pem=b'fixture',
+                repo='.', day='2026-12-02' if matchup_study else '2026-12-01',
+                index_commit=store.head, private_pem=b'fixture',
                 count=96 if fixed_study else 1, predict=predict, config=config, compare_cutoff_time_band=compare,
                 verify_half_lap_time=verify_half_lap, **options,
             )
@@ -524,6 +534,34 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 self.assertEqual(comparison['coverage'][hold], 1)
                 self.assertEqual(comparison['coverage']['historical_official_back_marks_used'], 0)
                 self.assertEqual(comparison['coverage']['candidate_inputs'], 0)
+
+    def test_matchup_same_seed_and_one_truth_with_weak_support_held(self):
+        evidence = SimpleNamespace(official_sha256='f' * 64)
+        report, calls, truth, _ = self._run(compare=False, compare_matchup=True, matchup_evidence=evidence)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(truth[0], truth[1])
+        paired = report['matchup_comparison']
+        self.assertEqual(paired['coverage']['paired_official_results'], 1)
+        self.assertEqual(paired['coverage']['matchup_supported_pair_days'], 2)
+        self.assertIn('hit1', paired['scores']['candidate']['trifecta'])
+        self.assertIn('hit1', paired['scores']['current']['trifecta'])
+        self.assertEqual(paired['independent_future_races'], 0)
+
+        held, calls, truth, _ = self._run(compare=False, compare_matchup=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(truth), 1)
+        self.assertEqual(held['matchup_comparison']['coverage']['matchup_insufficient_support_held'], 1)
+        self.assertEqual(held['matchup_comparison']['coverage']['paired_official_results'], 0)
+        self.assertEqual(held['scores'], report['scores'])
+
+    def test_matchup_refuses_nonregistered_day_or_other_study(self):
+        args = dict(repo='.', day='2026-12-03', index_commit='a' * 40, private_pem=b'fixture',
+                    count=96, predict=Mock(), config=SimpleNamespace())
+        with self.assertRaisesRegex(ValueError, 'MATCHUP_REQUIRES_REGISTERED'):
+            official.run_official_replay(**args, compare_matchup=True)
+        with self.assertRaisesRegex(ValueError, 'COMPARE_ONE'):
+            official.run_official_replay(**args, compare_matchup=True, compare_rider_pace=True)
 
     def test_line_formation_sensitivity_ablates_only_verified_line_input(self):
         from race_ai.gorical.pace_calibration import _summarize_outcomes
