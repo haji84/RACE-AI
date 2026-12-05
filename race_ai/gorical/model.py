@@ -1237,7 +1237,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     states = _rider_state(card, admitted, as_of, config, profile_samples)
     matchup_adjustments = {}
     if _matchup_evidence is not None:
-        from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION, _matchup_adjustments
+        from .matchup_trial import MATCHUP_SCHEMA, _matchup_adjustments
 
         if (config != SimulationConfig(trials=config.trials, max_trials=config.trials)
                 or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
@@ -1365,7 +1365,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if matchup_adjustments:
         input_evidence['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
         forecast_config['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
-        model_version = MATCHUP_VERSION
+        model_version = _matchup_evidence.model_version
         schema = MATCHUP_SCHEMA
     if start_vector is not None:
         start_hash = _sha(start_evidence)
@@ -1461,6 +1461,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             matchup_supported_pair_days=sum(pair[4] for pair in _matchup_evidence.pairs),
             matchup_adjusted_rider_starts=len(matchup_adjustments),
         )
+        if _matchup_evidence.common_opponent_links:
+            result['coverage']['matchup_common_opponent_links'] = _matchup_evidence.common_opponent_links
     if observed_line_follow is not None:
         result['coverage'].update(reviewed_following_opportunities=observed_line_follow.opportunities,
                                   reviewed_following_adjusted_pairs=len(observed_line_follow.adjustments))

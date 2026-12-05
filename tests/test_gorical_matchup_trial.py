@@ -163,6 +163,56 @@ class MatchupTrialTests(unittest.TestCase):
             inputs = source(rows)
             self.assertEqual(forecast(inputs, True), forecast(inputs, False))
 
+    @staticmethod
+    def common_opponent_history():
+        # A beats the common opponent. The same opponent beats B.
+        return [
+            *(official_row(day, 3, ['000001', '000101', '000121'], [1, 2, 3])
+              for day in ('2026-11-27', '2026-11-28')),
+            *(official_row(day, 4, ['000102', '000101', '000002'], [2, 3, 1])
+              for day in ('2026-11-30', '2026-12-02')),
+        ]
+
+    def common_opponent_forecast(self, rows, config=CONFIG):
+        inputs = source(rows)
+        candidate = matchup.predict_matchup_challenger(
+            inputs, seed=seed_for(inputs.card['race_id']), config=config, common_opponents=True)
+        candidate['simulation'].pop('elapsed_seconds')
+        return candidate
+
+    def test_indirect_approach_changes_the_simulation_only_through_supported_target_pairs(self):
+        rows = self.common_opponent_history()
+        inputs = source(rows)
+        seed = seed_for(inputs.card['race_id'])
+        config = model.SimulationConfig()
+        base = model.predict(inputs.card, inputs.history, seed=seed, config=config)
+        self.assertEqual(forecast(inputs, True), forecast(inputs, False))
+        candidate = self.common_opponent_forecast(rows, config)
+        self.assertEqual(candidate, self.common_opponent_forecast(rows[::-1], config))
+        self.assertEqual(candidate['model_version'], matchup.COMMON_OPPONENT_VERSION)
+        self.assertEqual(candidate['coverage']['matchup_supported_pairs'], 1)
+        self.assertEqual(candidate['coverage']['matchup_common_opponent_links'], 1)
+        self.assertEqual(candidate['training_sha256'], base['training_sha256'])
+        self.assertEqual(candidate['seed'], base['seed'])
+        self.assertNotEqual(candidate['trifecta'], base['trifecta'])
+        offsets = {car: state['baseline'] - base['rider_state'][car]['baseline']
+                   for car, state in candidate['rider_state'].items()}
+        self.assertGreater(offsets['1'], 0)
+        self.assertLess(offsets['2'], 0)
+        self.assertAlmostEqual(sum(offsets.values()), 0)
+        self.assertTrue(all(delta == 0 for car, delta in offsets.items() if car not in ('1', '2')))
+
+    def test_common_opponent_keeps_directly_supported_and_weak_pairs_out_of_the_research_arm(self):
+        rows = self.common_opponent_history()
+        duplicate_date = official_row('2026-12-02', 5, ['000002', '000101', '000102'], [2, 1, 3])
+        for examples in ([*rows[:2], rows[-1], duplicate_date], rows + [self.old, self.recent]):
+            self.assertEqual(self.common_opponent_forecast(examples), forecast(source(examples), False))
+
+    def test_common_opponent_does_not_use_a_result_available_at_the_cutoff_clock(self):
+        rows = self.common_opponent_history()
+        rows[-1]['result_at'] = TARGET_AT
+        self.assertEqual(self.common_opponent_forecast(rows), forecast(source(rows), False))
+
     def test_shrunk_pair_effect_changes_matchup_only_and_three_ticket_law(self):
         inputs = source([self.old, self.recent])
         base, candidate = (forecast(inputs, arm) for arm in (False, True))
