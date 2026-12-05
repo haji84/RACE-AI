@@ -91,7 +91,7 @@ def _tickets(title, selected, market, *, show_odds=True, confidence=None):
     return f'<section class="gp-market"><h4>{title}</h4>{evidence}{quote_time}<ol>{"".join(items)}</ol></section>', shown
 
 
-def _render_race(row, quotes, at, market_cutoff=None, *, show_odds):
+def _render_race(row, quotes, at, market_cutoff=None, *, release_candidate=False):
     race_id = row['race_id']
     selection = row.get('ticket_selection')
     open_race = at < clock(row['cutoff_at'])
@@ -108,6 +108,7 @@ def _render_race(row, quotes, at, market_cutoff=None, *, show_odds):
         outcome_text += f'<span>三連単 {"的中" if trifecta else "不的中"} · 二車単 {"的中" if exacta else "不的中"}</span>'
     else:
         outcome_text = ''
+    show_odds = release_candidate or 'first_display_at' not in row
     title_trifecta = f'三連単 {len(row["trifecta"])}点' if selection is not None else '三連単 上位4点'
     t3, n3 = _tickets(title_trifecta, row['trifecta'], quotes.get('3t'),
                       show_odds=show_odds, confidence=selection['confidence'] if selection is not None else None)
@@ -135,7 +136,6 @@ def render_preview(packet, book=None, *, cutoff_witnesses=None):
 
 def _render_page(packet, book, *, display=False, release_candidate=False, cutoff_witnesses=None):
     at = clock(packet['published_at' if display else 'observed_at'])
-    show_odds = release_candidate or not display
     odds_by_race = {}
     if book is not None:
         book = live.checked(book)
@@ -147,7 +147,7 @@ def _render_page(packet, book, *, display=False, release_candidate=False, cutoff
         rid = row['race_id']
         witness = (cutoff_witnesses or {}).get(rid)
         quotes = _odds_markets(row, odds_by_race.get(rid), at, witness)
-        card, count = _render_race(row, quotes, at, witness[0] if witness else None, show_odds=show_odds)
+        card, count = _render_race(row, quotes, at, witness[0] if witness else None, release_candidate=release_candidate)
         groups[rid[8:10]].append(card)
         quoted += count
         results += row['result_status'] == 'VERIFIED'
