@@ -103,3 +103,32 @@ def summarize_preservation(store, private_pem, evidence, *, at, evaluation_sha25
                   scope='REGISTERED_RACES_WITH_ARCHIVED_OFFICIAL_CUTOFF_DUE_AT_T15', registry_complete=complete,
                   scoring_evaluation_sha256=evaluation_sha256, counts=dict(counts), preservation_rate_among_t15_due=rate)
     return dict(report, evidence_sha256=digest(report))
+
+
+def summarize_preview_gaps(store, originals, verified_slots, displayed_races, *, at):
+    """Diagnose the indexed slots at the preview clock without changing its packet."""
+    report = dict(schema='GORICAL_PREVIEW_FORECAST_COVERAGE_V1', day_jst=store.day,
+                  official_index_commit=store.head, observed_at=at.isoformat(),
+                  scope='ARCHIVED_OFFICIAL_INPUTS_AVAILABLE_AT_PREVIEW',
+                  state='HELD_P1_ARCHIVE_CARDINALITY', counts=None, next_missing_origin_t15=None)
+    deadlines = {_slot(store.day, race): clock(meta['cutoff_at']) - T15 for race, meta in originals.items()}
+    displayed = {_slot(store.day, race) for race in displayed_races}
+    try:
+        frozen = frozen_slots(store.repo, store.head, store.day) & deadlines.keys()
+    except _HOLDS:
+        return report
+
+    verified = verified_slots & deadlines.keys()
+    if not displayed <= verified <= frozen:
+        return report
+
+    unfrozen = deadlines.keys() - frozen
+    awaiting_origin = frozen - verified
+    next_t15 = min((deadlines[slot] for slot in unfrozen | awaiting_origin if deadlines[slot] > at), default=None)
+    return dict(
+        report, state='MEASURED', next_missing_origin_t15=next_t15.isoformat() if next_t15 else None,
+        counts=dict(official_inputs=len(deadlines), ready_for_preview_projection=len(displayed),
+                    without_frozen_forecast=len(unfrozen), frozen_without_verified_origin=len(awaiting_origin),
+                    verified_origin_held_at_projection=len(verified - displayed),
+                    t15_due_without_frozen_forecast=sum(deadlines[slot] <= at for slot in unfrozen),
+                    t15_due_frozen_without_verified_origin=sum(deadlines[slot] <= at for slot in awaiting_origin)))

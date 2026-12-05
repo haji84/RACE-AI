@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from shutil import which
 from subprocess import SubprocessError
+import sys
 from tempfile import TemporaryDirectory
 
 from race_ai import keirin_public_live_odds as live
@@ -626,8 +627,9 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     odds_pin, book = _odds_snapshot(repo, day, at=at)
     if at is None:
         at = datetime.now(timezone.utc)
-    witnesses = {}
+    witnesses, coverage = {}, {}
     preview_args = {'starter_witnesses': witnesses} if book is not None else {}
+    preview_args['forecast_coverage'] = coverage
     owner_witness = None
     if owner_result_sha256 is not None:
         owner_witness = {}
@@ -639,7 +641,8 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
         raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
     context = dict(schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
                    archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
-                   official_originals=packet['official_originals'], holds=packet['holds'])
+                   official_originals=packet['official_originals'], holds=packet['holds'],
+                   forecast_coverage=coverage)
     bundle = None
     with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
         report = stage_preview(repo, Path(folder), packet, book, cutoff_witnesses=cutoff_witnesses)
@@ -869,6 +872,8 @@ def main(argv=None):
             render_options['display_reference'] = _load_display_reference(repo, args.display_reference_run, day, code_sha)
         phase = 'RENDER'
         report = _render_report(repo, day, pin, secret, None, code_sha, **render_options)
+        if args.p1_refresh and report.get('forecast_coverage'):
+            _warn_forecast_gaps(report['forecast_coverage'])
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
         hold = dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)
@@ -880,6 +885,21 @@ def main(argv=None):
         print(json.dumps(hold, sort_keys=True))
         return 2
     return 0
+
+
+def _warn_forecast_gaps(coverage):
+    counts = coverage['counts']
+    if counts is None:
+        print('::warning title=GORICAL forecast coverage::Unable to reconcile the forecast archive.',
+              file=sys.stderr)
+        return
+    unfrozen = counts['t15_due_without_frozen_forecast']
+    awaiting_origin = counts['t15_due_frozen_without_verified_origin']
+    projection_holds = counts['verified_origin_held_at_projection']
+    if unfrozen or awaiting_origin or projection_holds:
+        print(f'::warning title=GORICAL forecast coverage::Missing at T-15: {unfrozen} forecasts, '
+              f'{awaiting_origin} independent origins. Verified origins held from preview: {projection_holds}.',
+              file=sys.stderr)
 
 
 if __name__ == '__main__':

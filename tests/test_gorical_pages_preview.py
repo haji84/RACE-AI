@@ -111,7 +111,8 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         self.assertEqual(result['rendered_quotes'], 1)
         self.assertEqual(result['odds_commit'], head)
         store.run.assert_not_called()
-        build.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture', at=at, starter_witnesses={})
+        build.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture', at=at, starter_witnesses={},
+                                      forecast_coverage={})
 
     def test_odds_history_with_only_future_snapshots_holds_quotes(self):
         head, previous = 'f' * 40, 'e' * 40
@@ -239,7 +240,7 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 publication_at = at + timedelta(seconds=5)
                 runtime_clock.now.return_value = publication_at
                 result = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture-only', at, 'c' * 40, display_dry_run=True)
-                project.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture-only', at=at)
+                project.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture-only', at=at, forecast_coverage={})
                 receipt = result['display_dry_run']
                 self.assertEqual(receipt['snapshot_path'], f'gorical-display/{DAY}.json')
                 self.assertEqual(receipt['preview_packet_sha256'], result['packet_sha256'])
@@ -815,7 +816,7 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                     return json.dumps(projections[lane]).encode()
                 return None
 
-            def project(*args, at, starter_witnesses=None):
+            def project(*args, at, starter_witnesses=None, forecast_coverage=None):
                 if starter_witnesses is not None:
                     starter_witnesses[RACE] = witness
                 return packet()
