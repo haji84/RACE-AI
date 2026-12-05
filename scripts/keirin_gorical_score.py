@@ -659,7 +659,7 @@ def main():
         nightly_rider_audit = event == 'schedule' and rider_state_audit
         audit_slots = None
         audit_scope = ''
-        if event == 'workflow_dispatch':
+        if event == 'workflow_dispatch' and os.getenv('GITHUB_EVENT_PATH'):
             inputs = _github_event().get('inputs')
             if inputs is not None:
                 if type(inputs) is not dict or type(inputs.get('rider_state_audit_slots', '')) is not str:
