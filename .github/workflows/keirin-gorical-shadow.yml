@@ -25,6 +25,14 @@ on:
         description: Independently read a prior failed attempt's preserved ciphertext before T−15
         type: boolean
         default: false
+      publish_site_trifecta:
+        description: Reconcile today's approved public GORICAL trifectas from retained independent readbacks
+        type: boolean
+        default: false
+      preview_site_trifecta:
+        description: Validate today's real GORICAL Site projection in memory and report counts only
+        type: boolean
+        default: false
   repository_dispatch:
     types: [keirin-official-sp-source-ready, keirin-gorical-p1-supplement-ready]
   workflow_run:
@@ -35,7 +43,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'repository_dispatch' && github.actor_id != '41898282' && format('gorical-rejected-{0}', github.run_id) || 'gorical-p1-first-originals' }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
+        inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback &&
+        (inputs.preview_site_trifecta != inputs.publish_site_trifecta) && 'gorical-site-trifecta-manual' ||
+        github.event_name == 'repository_dispatch' && github.actor_id != '41898282' &&
+        format('gorical-rejected-{0}', github.run_id) || 'gorical-p1-first-originals' }}
   queue: max
 
 env:
@@ -44,11 +57,58 @@ env:
   RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
 
 jobs:
+  site-trifecta:
+    needs: attest
+    if: >-
+      !cancelled() && github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
+        inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback &&
+        ((inputs.publish_site_trifecta && !inputs.preview_site_trifecta && vars.GORICAL_SITE_PUBLIC_APPROVED == 'true') ||
+         (inputs.preview_site_trifecta && !inputs.publish_site_trifecta))) ||
+       (vars.GORICAL_SITE_PUBLIC_APPROVED == 'true' && needs.attest.result == 'success' &&
+        needs.attest.outputs.preview_revision != '' &&
+        (github.event_name == 'schedule' ||
+         (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
+          github.actor == 'github-actions[bot]'))))
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: ${{ !inputs.preview_site_trifecta }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
+      - name: Reconcile or validate today's GORICAL trifectas without a new simulation
+        timeout-minutes: 2
+        env:
+          GORICAL_SITE_PUBLIC_APPROVED: ${{ vars.GORICAL_SITE_PUBLIC_APPROVED }}
+          GORICAL_SITE_ATTESTED_REVISION: ${{ needs.attest.outputs.preview_revision }}
+          GORICAL_SITE_PREVIEW_ONLY: ${{ inputs.preview_site_trifecta && 'true' || 'false' }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ !inputs.preview_site_trifecta && github.token || '' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_WORKSPACE")
+          if [[ "$GORICAL_SITE_PREVIEW_ONLY" == true ]]; then
+            args+=(--preview)
+          elif [[ -n "$GORICAL_SITE_ATTESTED_REVISION" ]]; then
+            args+=(--archive-revision "$GORICAL_SITE_ATTESTED_REVISION")
+          fi
+          python -m scripts.keirin_gorical_site_feed "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   freeze:
     if: >-
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
-        inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback) || github.event_name == 'schedule' ||
+        inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback &&
+        !inputs.publish_site_trifecta && !inputs.preview_site_trifecta) || github.event_name == 'schedule' ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
