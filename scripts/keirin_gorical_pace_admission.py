@@ -1,6 +1,6 @@
 """Admit one automatic rolling calibration for the same closed official inputs."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from itertools import islice
 import os
 from pathlib import Path
@@ -27,6 +27,7 @@ RUNTIME = {
 READY = 'READY_CLOSED_PACE_WINDOW'
 READY_UNVERIFIED = 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED'
 MAX_PRIOR_PROOFS = 8
+MAX_LATE_APPEND_READBACKS = 16
 
 
 def _need(condition, reason):
@@ -34,11 +35,63 @@ def _need(condition, reason):
         raise ValueError(reason)
 
 
-def _official_scope(repo, pin, fit_day, today):
+def _official_scope_paths(fit_day, today):
     first = fit_day - timedelta(days=LOOKBACK_DAYS)
-    paths = [f'{prefix}/{first + timedelta(days=offset)}'
-             for prefix in (official.ROOT, archive.ROOT) for offset in range((today - first).days)]
+    return [f'{prefix}/{first + timedelta(days=offset)}'
+            for prefix in (official.ROOT, archive.ROOT) for offset in range((today - first).days)]
+
+
+def _official_scope(repo, pin, fit_day, today):
+    paths = _official_scope_paths(fit_day, today)
     return archive._cmd(repo, '--no-replace-objects', 'ls-tree', '--full-tree', pin, '--', *paths)[1]
+
+
+def _late_appended_results(before, after, cutoff):
+    """Return a suffix of post-window additions from an otherwise identical index."""
+    if {key: value for key, value in before.items() if key != 'results'} != {
+            key: value for key, value in after.items() if key != 'results'}:
+        return ()
+    old, new = before['results'], after['results']
+    if any(new.get(race, ())[:len(prior)] != prior for race, prior in old.items()):
+        return ()
+    appended = [row for race, revisions in new.items() for row in revisions[len(old.get(race, ())):]]
+    if any(clock(row['observed_at']) < cutoff for row in appended):
+        return ()
+    return appended
+
+
+def _only_late_result_appends(repo, previous, current, fit_day, today):
+    status, _ = archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', previous, current, okay=True)
+    if status != 0:
+        return False
+    paths = _official_scope_paths(fit_day, today)
+    cutoff = datetime.combine(today, time(), JST)
+    _, delta = archive._cmd(repo, '--no-replace-objects', 'diff-tree', '--no-commit-id', '--name-status', '-r',
+                            '--no-renames', previous, current, '--', *paths)
+    changed = set(delta.splitlines())
+    expected = set()
+    late_receipts = []
+    for folder in paths:
+        index_update = f'M\t{folder}/index.json'
+        if not folder.startswith(official.ROOT + '/') or index_update not in changed:
+            continue
+        day = folder.rsplit('/', 1)[-1]
+        before = official.RecordStore(repo, day, index_commit=previous).index
+        after = official.RecordStore(repo, day, index_commit=current)
+        appended = _late_appended_results(before, after.index, cutoff)
+        if not appended:
+            return False
+        result_changes = {f"A\t{folder}/{row['evidence_sha256']}.sealed.json" for row in appended}
+        if len(result_changes) != len(appended):
+            return False
+        expected.add(index_update)
+        expected.update(result_changes)
+        late_receipts.extend((after, row) for row in appended)
+    if changed != expected or not 0 < len(late_receipts) <= MAX_LATE_APPEND_READBACKS:
+        return False
+    for store, row in late_receipts:
+        store.read_cipher(row)
+    return True
 
 
 def _completed_rolling_pins(client, head, current_id, now, fit_day, evaluation_days):
@@ -86,7 +139,9 @@ def automatic_pace_decision(repo, client, env, *, now):
             if current_scope is None:
                 current = official.fetch_partial_head(repo, with_ancestry=True)
                 current_scope = _official_scope(repo, current, fit_day, today)
-            if current_scope == _official_scope(repo, pin, fit_day, today):
+            # A closed fit and evaluation can reuse their previous decision after a late official append.
+            if (current_scope == _official_scope(repo, pin, fit_day, today)
+                    or _only_late_result_appends(repo, pin, current, fit_day, today)):
                 return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'
     except (KeyError, ValueError, TypeError, OSError, OverflowError):
         return READY_UNVERIFIED
