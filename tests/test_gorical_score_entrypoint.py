@@ -1651,6 +1651,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         receipt = dict(schema=ticket_policy_review.PUBLIC_SCHEMA,
                        state='HELD_INSUFFICIENT_CHRONOLOGICAL_SUPPORT', counts={'scored_races': 0})
         with (TemporaryDirectory() as directory,
+              patch.object(score, 'has_verified_ticket_review', return_value=False, create=True),
               patch.object(ticket_policy_review, 'run_ticket_policy_review', return_value=(receipt, {})) as review):
             target = Path(directory) / 'nightly.metrics.sealed.json'
             configured = dict(GITHUB_JOB='comparison-period', GITHUB_EVENT_NAME='schedule',
@@ -1668,9 +1669,71 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             ready = self.run_entrypoint(event, at=at, archive_results=results, **configured)
             self.assertEqual(ready.result, 0, ready.error)
             self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertEqual(ready.outputs, '')
         review.assert_called_once()
         days = review.call_args.args[1]
         self.assertEqual((days[0], days[-1], len(days)), ('2026-12-04', '2026-12-09', 6))
         ready.append.assert_not_called()
         ready.settle.assert_not_called()
         self.assertEqual(ready.seal.call_args.kwargs['scope'], score_privacy.TICKET_POLICY_METRICS_SCOPE)
+
+    def test_nightly_ticket_replay_accepts_authenticated_source_without_repeating_the_same_day(self):
+        from race_ai.gorical import ticket_policy_review
+
+        at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
+        open_at = at - timedelta(days=1)
+        payload = notice(action=NIGHTLY_ACTION, client_payload={
+            'run_id': RUN, 'run_attempt': 1, 'head_sha': HEAD, 'day': '2026-12-10',
+        })
+        receipt = dict(schema=ticket_policy_review.PUBLIC_SCHEMA, state='REPLAYED_RESEARCH_ONLY')
+        with (TemporaryDirectory() as directory, patch.object(score, 'has_verified_ticket_review', create=True) as retained,
+              patch.object(ticket_policy_review, 'run_ticket_policy_review', return_value=(receipt, {})) as review):
+            target = Path(directory) / 'ticket-review.sealed.json'
+            settings = dict(GITHUB_EVENT_NAME='repository_dispatch', GITHUB_JOB='comparison-period',
+                            GITHUB_RUN_ATTEMPT='1', GORICAL_NIGHTLY_SOURCE_ADMITTED_AT=at.isoformat(),
+                            GORICAL_TICKET_POLICY_REPLAY='true', GORICAL_COMPARISON_METRICS=str(target))
+            opened = self.run_entrypoint(notice(action=NIGHTLY_ACTION, client_payload=payload['client_payload'] |
+                                        {'day': '2026-12-09'}), at=open_at,
+                                        **(settings | {'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': open_at.isoformat()}))
+            self.assertEqual(opened.result, 0, opened.error)
+            self.assertEqual(json.loads(opened.output)['state'], 'HELD_REGISTERED_COMPARISON_OPEN')
+            opened.fetch.assert_not_called()
+            for invalid in ({'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': ''}, {'GITHUB_RUN_ATTEMPT': '2'}):
+                rejected = self.run_entrypoint(payload, at=at, **(settings | invalid))
+                self.assertEqual(rejected.result, 2)
+                rejected.fetch.assert_not_called()
+            retained.assert_not_called()
+
+            retained.return_value = True
+            duplicate = self.run_entrypoint(payload, at=at, **settings)
+            self.assertEqual(duplicate.result, 0, duplicate.error)
+            self.assertEqual(json.loads(duplicate.output)['state'], 'NIGHTLY_TICKET_REVIEW_ALREADY_VERIFIED')
+            duplicate.fetch.assert_not_called()
+            review.assert_not_called()
+            self.assertFalse(target.exists())
+
+            retained.side_effect = OSError('fixture unavailable')
+            unknown = self.run_entrypoint(payload, at=at, **settings)
+            self.assertEqual(unknown.result, 0, unknown.error)
+            self.assertEqual(json.loads(unknown.output)['state'], 'HELD_NIGHTLY_TICKET_RETENTION_LOOKUP')
+            unknown.fetch.assert_not_called()
+
+            retained.side_effect = None
+            retained.return_value = False
+            results = {'slot': [dict(observed_at=(at - timedelta(minutes=30)).isoformat())]}
+            review.return_value = (dict(receipt, state='HELD_INSUFFICIENT_CHRONOLOGICAL_SUPPORT'), {})
+            held = self.run_entrypoint(payload, at=at, archive_results=results, **settings)
+            self.assertEqual(held.result, 0, held.error)
+            self.assertEqual(held.outputs, '')
+            self.assertEqual(target.read_bytes(), b'fixture')
+            target.unlink()
+            review.return_value = (receipt, {})
+            fresh = self.run_entrypoint(payload, at=at, archive_results=results, **settings)
+            self.assertEqual(fresh.result, 0, fresh.error)
+            self.assertEqual(fresh.outputs, 'verified_artifact=gorical-nightly-ticket-review-2026-12-09\n')
+            self.assertEqual(target.read_bytes(), b'fixture')
+            fresh.append.assert_not_called()
+            fresh.settle.assert_not_called()
+            self.assertEqual(review.call_count, 2)
+            self.assertEqual(review.call_args.args[1], tuple(f'2026-12-{day:02d}' for day in range(4, 10)))
+            self.assertTrue(all(call.args == ('2026-12-09', HEAD) for call in retained.call_args_list))

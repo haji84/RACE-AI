@@ -39,8 +39,8 @@ from race_ai.gorical.shadow_archive import (
 )
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 from scripts.keirin_gorical_nightly_admission import (
-    NIGHTLY_SOURCE, RIDER_AUDIT_JOB, SCORE_RUNTIME, has_admitted_late_rider_result, has_admitted_source,
-    has_verified_rider_audit, rider_audit_artifact_name,
+    NIGHTLY_SOURCE, RIDER_AUDIT_JOB, SCORE_RUNTIME, TICKET_REVIEW_JOB, has_admitted_late_rider_result, has_admitted_source,
+    has_verified_rider_audit, has_verified_ticket_review, rider_audit_artifact_name, ticket_review_artifact_name,
 )
 
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
@@ -779,7 +779,7 @@ def main():
                                       or len(comparison_days) != 1 or rider_state_audit or ticket_policy_replay
                                       or not comparison_metrics):
             raise ValueError('GORICAL_RIDER_REVISION_SCREEN_REQUIRES_MANUAL_ONE_DAY_AND_ENCRYPTED_OUTPUT')
-        nightly_ticket = event == 'schedule' and job == 'comparison-period' and ticket_policy_replay
+        nightly_ticket = scheduled and job == TICKET_REVIEW_JOB and ticket_policy_replay
         if nightly_ticket:
             if os.getenv('GORICAL_SCORE_DAY'):
                 raise ValueError('GORICAL_TICKET_POLICY_NIGHTLY_MANUAL_DAY')
@@ -846,6 +846,16 @@ def main():
                 return 0
             if retained:
                 print(json.dumps(dict(state='NIGHTLY_RIDER_AUDIT_ALREADY_VERIFIED', day_jst=days[0])), flush=True)
+                return 0
+        if nightly_ticket:
+            try:
+                retained = has_verified_ticket_review(days[-1], code_sha)
+            except (OSError, TypeError, KeyError, ValueError) as error:
+                print(json.dumps(dict(state='HELD_NIGHTLY_TICKET_RETENTION_LOOKUP',
+                                      error_type=type(error).__name__)), flush=True)
+                return 0
+            if retained:
+                print(json.dumps(dict(state='NIGHTLY_TICKET_REVIEW_ALREADY_VERIFIED', day_jst=days[-1])), flush=True)
                 return 0
         private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
         if not private:
@@ -971,6 +981,9 @@ def main():
                 if nightly_rider_audit and receipt.get('state') == 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED':
                     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
                         print('verified_artifact=' + rider_audit_artifact_name(days[0]), file=output)
+                if nightly_ticket and receipt.get('state') == 'REPLAYED_RESEARCH_ONLY':
+                    with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                        print('verified_artifact=' + ticket_review_artifact_name(days[-1]), file=output)
             print(json.dumps(public, sort_keys=True, allow_nan=False), flush=True)
             return 0
         preview_days = _recent_days(at)
