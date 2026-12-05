@@ -1,0 +1,139 @@
+"""Verify official result use in already preserved, pre-cutoff GORICAL forecasts."""
+
+from collections import Counter
+from pathlib import Path, PurePosixPath
+
+from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from race_ai.keirin_nationwide_cipher_history import GitCipherArchiveError, _cmd
+from race_ai.keirin_official_nationwide_records import RecordStore
+from research.chatgpt_dt_r1.official_history import OfficialHistory
+from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
+from research.chatgpt_dt_r1.venues import VenueStore
+
+from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, _git_pin, _slot, _utc
+from .model import MODEL_VERSION, SimulationConfig, _admit_history, _card, _history_digest, _rider_state, _sha
+from .official import _source_bundle
+from .replay import JST
+from .settlement import _verified_payload
+from .shadow_archive import _origin_paths, verify_day_records
+
+
+PUBLIC_SCHEMA = 'GORICAL_RETAINED_RIDER_STATE_AUDIT_V1'
+AUDIT_LIMIT = 6
+_STATE_FIELDS = ('baseline', 'form')
+_ERRORS = (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError)
+
+
+def _state_effect(payload, source):
+    """Rebuild the original state and isolate the last admitted official result."""
+    race_id = payload['race_id']
+    at = clock(payload['input_at'])
+    cutoff = clock(payload['cutoff_at'])
+    _check_card(source.card, source.history, race_id, payload['day_jst'], at, cutoff)
+    args = source.comparison_args
+    if digest(args['original_meta']) != payload['source_record_sha256']:
+        raise ValueError('GORICAL_RIDER_STATE_SOURCE_REVISION')
+
+    forecast = payload['forecast']
+    versions = {
+        MODEL_VERSION: SimulationConfig(),
+        MODEL_VERSION + _ADAPTIVE_MODEL_SUFFIX: ADAPTIVE_P1_CONFIG,
+    }
+    config = versions.get(forecast['model_version'])
+    if config is None or forecast['config'] != config.forecast_config():
+        raise ValueError('GORICAL_RIDER_STATE_MODEL')
+    card, model_at = _card(source.card)
+    admitted, _ = _admit_history(source.history, race_id, model_at)
+    training_sha = _history_digest(admitted)
+    if (training_sha != forecast['training_sha256'] or
+            _sha(dict(card=card, history_sha256=training_sha)) != forecast['input_sha256']):
+        raise ValueError('GORICAL_RIDER_STATE_TRAINING_INPUT')
+
+    states = _rider_state(card, admitted, model_at, config)
+    state_sha = _sha({str(car): value for car, value in states.items()})
+    if state_sha != _sha(forecast['rider_state']):
+        raise ValueError('GORICAL_RIDER_STATE_FROZEN_STATE')
+    proof = dict(training_races=len(admitted), with_result_state_sha256=state_sha,
+                 riders_with_history=sum(bool(state['observations']) for state in states.values()),
+                 changed_ability_riders=0)
+    if admitted:
+        latest_available, latest_race = admitted[-1][:2]
+        matches = [row for row in args['history_args']['history_records'] if row['race_id'] == latest_race]
+        if len(matches) != 1 or clock(matches[0]['result_at']) != latest_available:
+            raise ValueError('GORICAL_RIDER_STATE_OFFICIAL_REVISION')
+        without = _rider_state(card, admitted[:-1], model_at, config)
+        changed = sum(any(state[field] != without[car][field] for field in _STATE_FIELDS)
+                      for car, state in states.items())
+        proof.update(latest_result_available_at=latest_available.isoformat(),
+                     official_revision_sha256=checked_sha(matches[0]['result_revision_evidence_sha256']),
+                     without_result_state_sha256=_sha({str(car): value for car, value in without.items()}),
+                     changed_ability_riders=changed)
+    return proof
+
+
+def _earliest_retained(repo, index, day, originals):
+    retained = {PurePosixPath(path).name.removesuffix('.origin.json') for path in _origin_paths(repo, index, day)}
+    ordered = sorted(originals, key=lambda race: (clock(originals[race]['cutoff_at']), race))
+    return tuple(slot for race in ordered if (slot := _slot(day, race)) in retained)[:AUDIT_LIMIT]
+
+
+def audit_rider_states(repo, day, index, private_pem, *, at):
+    """Read a bounded cohort of genuine origins and verify their effective rider state."""
+    repo, index, at = Path(repo), _git_pin(index), _utc(at)
+    if not private_pem or checked_day(day) > at.astimezone(JST).date():
+        raise ValueError('GORICAL_RIDER_STATE_AUDIT_SCOPE')
+    target_day = RecordStore(repo, day, index_commit=index, reuse_owner_key=True)
+    if target_day.head != index:
+        raise ValueError('GORICAL_RIDER_STATE_ARCHIVE')
+    slots = _earliest_retained(repo, index, day, target_day.index['originals'])
+    counts = Counter(target_slots=len(slots))
+    holds = Counter()
+    records, readers = [], {}
+    client, packet_cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
+    origin_holds = Counter()
+    for row, raw, origin in verify_day_records(repo, index, day, slots=slots, holds=origin_holds):
+        try:
+            if clock(origin['latest_server_evidence_at']) >= at:
+                holds['origin_clock'] += 1
+                continue
+            _, payload = _verified_payload(row, raw, origin, day, private_pem)
+            counts['verified_originals'] += 1
+        except _ERRORS:
+            holds['forecast_binding'] += 1
+            continue
+        try:
+            pin = payload['archive_commit']
+            if pin not in readers:
+                status, _ = _cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', pin, index, okay=True)
+                if status:
+                    raise ValueError('GORICAL_RIDER_STATE_ARCHIVE_ANCESTRY')
+                saved_day = RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
+                if saved_day.head != pin:
+                    raise ValueError('GORICAL_RIDER_STATE_ARCHIVE')
+                readers[pin] = saved_day, OfficialHistory(
+                    saved_day, private_pem, include_back=True, preselect_by_verified_roster=True)
+            saved_day, reader = readers[pin]
+            source = _source_bundle(saved_day, payload['race_id'], private_pem=private_pem, client=client,
+                                    cache=packet_cache, reader=reader, venues=venues, at=payload['input_at'])
+        except _ERRORS:
+            holds['source_history'] += 1
+            continue
+        try:
+            replay = _state_effect(payload, source)
+        except _ERRORS:
+            holds['state_binding'] += 1
+            continue
+        counts['states_read_back'] += 1
+        counts['riders_with_history'] += replay['riders_with_history']
+        counts['training_race_references'] += replay['training_races']
+        counts['states_changed_by_official_result'] += bool(replay['changed_ability_riders'])
+        counts['ability_riders_changed'] += replay['changed_ability_riders']
+        records.append(dict(replay, origin_sha256=origin['evidence_sha256'],
+                            producer_code_sha256=payload['code_commit'], input_archive_commit=pin,
+                            forecast_sha256=payload['forecast_sha256']))
+    if origin_holds:
+        holds['archive_origin'] = sum(origin_holds.values())
+    state = 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED' if counts['states_changed_by_official_result'] else 'HELD'
+    report = dict(schema=PUBLIC_SCHEMA, day_jst=day, archive_commit=index, state=state,
+                  counts=dict(counts), holds=dict(holds), details_sha256=digest(records))
+    return report, dict(records=records)

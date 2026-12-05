@@ -1010,6 +1010,44 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 run.fetch.assert_not_called()
                 run.seal.assert_not_called()
 
+    def test_rider_state_audit_reads_only_the_explicit_day_and_outputs_encrypted_details(self):
+        from race_ai.gorical import rider_state_audit, score_privacy
+
+        day = '2026-12-02'
+        receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, state='OFFICIAL_RESULT_STATE_EFFECT_VERIFIED',
+                       counts={'states_changed_by_official_result': 2})
+        details = {'records': [{'fixture_private_revision': 'a' * 64}]}
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / 'retained-state.sealed.json'
+            with patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, details)) as audit:
+                run = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                    GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day, GORICAL_RIDER_STATE_AUDIT='true',
+                    GORICAL_COMPARISON_METRICS=str(target))
+            self.assertEqual(run.result, 0, run.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+        audit.assert_called_once()
+        self.assertEqual(audit.call_args.args[1:4], (day, 'a' * 40, b'fixture-private'))
+        self.assertEqual(run.seal.call_args.kwargs['scope'], score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE)
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['metrics'], details)
+        self.assertEqual(json.loads(run.output)['report'], receipt)
+        self.assertNotIn('fixture_private_revision', run.output)
+        run.append.assert_not_called()
+        run.settle.assert_not_called()
+
+    def test_rider_state_audit_rejects_mixed_period_and_missing_output_before_key(self):
+        with TemporaryDirectory() as directory:
+            settings = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                            GORICAL_COMPARISON_FROM='2026-12-01', GORICAL_COMPARISON_TO='2026-12-01',
+                            GORICAL_RIDER_STATE_AUDIT='true',
+                            GORICAL_COMPARISON_METRICS=str(Path(directory) / 'retained-state.sealed.json'))
+            for changes in (dict(GORICAL_TICKET_POLICY_REPLAY='true'), dict(GORICAL_COMPARISON_TO='2026-12-02'),
+                            dict(GORICAL_COMPARISON_METRICS='')):
+                with self.subTest(changes=changes):
+                    run = self.run_entrypoint({}, **dict(settings, **changes))
+                    self.assertEqual(run.result, 2)
+                    self.assertTrue(run.intact)
+                    run.fetch.assert_not_called()
+
     def test_nightly_ticket_replay_waits_for_registered_close_and_new_official_results(self):
         from race_ai.gorical import score_privacy, ticket_policy_review
 
