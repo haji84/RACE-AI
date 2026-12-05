@@ -1,7 +1,12 @@
 """Production gates for the result observer, separate from forecast jobs."""
+from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import textwrap
 from types import SimpleNamespace as NS
 import unittest
 
@@ -499,12 +504,53 @@ class LiveWorkflowTests(unittest.TestCase):
         signal = signal.split('      - name: ', 1)[0]
         self.assertIn('steps.result-task.outputs.public_results_updated', signal)
         self.assertIn('steps.observer-receipt.outputs.artifact-id', signal)
+        self.assertIn("github.ref_protected && github.ref == 'refs/heads/main' && github.run_attempt == '1'", signal)
         self.assertIn("github.event_name == 'schedule'", signal)
         self.assertIn("inputs.mode == 'observe'", signal)
         self.assertNotIn('workflow_run', signal)
         self.assertIn('keirin-official-sp-settled', signal)
         self.assertIn('(.published_races | type == "number" and . > 0)', block)
         self.assertIn("github.event.workflow_run.display_title == 'KEIRIN public Site result updates'", block)
+
+    @unittest.skipUnless(shutil.which('jq'), 'jq is required to execute the notice producer')
+    def test_pace_notice_reuses_publication_step_only_in_early_jst_window(self):
+        signal = self.job().split('      - name: Request public reconciliation after newly published official results\n', 1)[1]
+        script = textwrap.dedent(signal.split('      - name: ', 1)[0].split('        run: |\n', 1)[1])
+        shell = textwrap.dedent('''\
+            date() {
+              case "$*" in
+                +%s) printf '%s\\n' "$TEST_EPOCH" ;;
+                "-d @$TEST_EPOCH +%H%M") [[ "$TZ" = Asia/Tokyo ]] && printf '%s\\n' "$TEST_JST" ;;
+                "-d @$TEST_PREVIOUS_EPOCH +%F") [[ "$TZ" = Asia/Tokyo ]] && printf '%s\\n' 2026-11-30 ;;
+                *) return 2 ;;
+              esac
+            }
+            gh() {
+              printf '%s\\n' "$*"
+              if [[ "${*: -2}" = '--input -' ]]; then cat; else return "$TEST_SETTLED_STATUS"; fi
+            }
+        ''')
+        for clock, eligible, settled_status in (('0018', False, 0), ('0019', True, 0), ('0759', True, 0),
+                                                ('0800', False, 0), ('1600', False, 0), ('0019', True, 23),
+                                                ('0800', False, 23)):
+            with self.subTest(clock=clock, settled_status=settled_status):
+                epoch = int(datetime.fromisoformat(f'2026-12-01T{clock[:2]}:{clock[2:]}:00+09:00').timestamp())
+                result = subprocess.run(['bash', '-e', '-c', shell + script], capture_output=True, text=True,
+                                        env=dict(os.environ, TEST_JST=clock, TEST_EPOCH=str(epoch),
+                                                 TEST_SETTLED_STATUS=str(settled_status),
+                                                 TEST_PREVIOUS_EPOCH=str(epoch - 86400), GITHUB_RUN_ID='47537075537',
+                                                 GITHUB_RUN_ATTEMPT='1', GITHUB_SHA='a' * 40), check=False)
+                self.assertEqual(result.returncode, settled_status, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(len(lines), 3 if eligible else 1)
+                self.assertTrue(lines[0].endswith('-f event_type=keirin-official-sp-settled'))
+                if eligible:
+                    self.assertTrue(lines[1].endswith('repos/haji84/RACE-AI/dispatches --input -'))
+                    self.assertEqual(json.loads(lines[2]), {
+                        'event_type': 'keirin-gorical-pace-late-results-ready',
+                        'client_payload': {'run_id': 47537075537, 'run_attempt': 1,
+                                           'head_sha': 'a' * 40, 'day': '2026-11-30'},
+                    })
 
     def test_dossier_update_reuses_scheduled_result_run_or_source_free_dispatch(self):
         text = self.text()

@@ -963,8 +963,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def test_nightly_source_notice_admission_is_serial_and_precedes_private_fit(self):
         pace = PACE_WORKFLOW.read_text()
-        self.assertIn('types: [keirin-official-sp-source-ready]', pace)
+        self.assertIn('types: [keirin-official-sp-source-ready, keirin-gorical-pace-late-results-ready]', pace)
         self.assertIn('queue: max', pace)
+        self.assertIn("github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected", pace)
         self.assertIn("github.actor_id == '41898282'", pace)
         self.assertIn("github.actor == 'github-actions[bot]'", pace)
         before_fit, fit = pace.split('      - id: fit\n', 1)
@@ -977,22 +978,29 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' || steps.admission.outputs.ready == 'true'", fit)
         self.assertIn('[ "$GITHUB_EVENT_NAME" = repository_dispatch ]', fit)
 
-    def test_daytime_pace_source_notice_skips_checkout_and_fit_dependencies(self):
+    def test_pace_notice_clocks_skip_checkout_and_fit_dependencies_outside_their_windows(self):
         workflow = PACE_WORKFLOW.read_text()
         before_fit = workflow.split('      - id: fit\n', 1)[0]
         self.assertEqual(before_fit.count("if: github.event_name != 'repository_dispatch' || steps.notice_clock.outputs.eligible == 'true'"), 3)
         clock = before_fit.split('        id: notice_clock\n', 1)[1].split('      - uses:', 1)[0]
         self.assertIn("if: github.event_name == 'repository_dispatch'", clock)
+        self.assertIn('NOTICE_ACTION: ${{ github.event.action }}', clock)
         script = textwrap.dedent(clock.split('        run: |\n', 1)[1])
-        for hour, admitted in (('00', False), ('01', True), ('07', True), ('08', False), ('16', False)):
-            with self.subTest(hour=hour), TemporaryDirectory() as temp:
+        source_ready = 'keirin-official-sp-source-ready'
+        pace_late = 'keirin-gorical-pace-late-results-ready'
+        cases = ((source_ready, '0019', False), (source_ready, '0059', False), (source_ready, '0100', True),
+                 (source_ready, '0759', True), (source_ready, '0800', False), (source_ready, '1600', False),
+                 (pace_late, '0018', False), (pace_late, '0019', True), (pace_late, '0759', True),
+                 (pace_late, '0800', False), (pace_late, '1600', False), ('unexpected', '0100', False))
+        for action, jst_clock, admitted in cases:
+            with self.subTest(action=action, jst_clock=jst_clock), TemporaryDirectory() as temp:
                 folder = Path(temp)
                 source, output = folder / 'date', folder / 'output'
-                source.write_text('#!/bin/sh\nprintf "%s\\n" "$MOCK_HOUR"\n')
+                source.write_text('#!/bin/sh\n[ "$1" = +%H%M ] && [ "$TZ" = Asia/Tokyo ] && printf "%s\\n" "$MOCK_CLOCK"\n')
                 source.chmod(0o700)
                 run = subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
                                      env=dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
-                                              MOCK_HOUR=hour, GITHUB_OUTPUT=str(output)), check=False)
+                                              NOTICE_ACTION=action, MOCK_CLOCK=jst_clock, GITHUB_OUTPUT=str(output)), check=False)
                 self.assertEqual(run.returncode, 0)
                 self.assertEqual(output.read_text() if output.exists() else '', 'eligible=true\n' if admitted else '')
 

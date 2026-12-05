@@ -1344,8 +1344,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          settled_status=0
           gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches \
-            -f event_type=keirin-official-sp-settled
+            -f event_type=keirin-official-sp-settled || settled_status=$?
+          now_epoch=$(date +%s)
+          jst_clock=$(TZ=Asia/Tokyo date -d "@$now_epoch" +%H%M)
+          if [[ "$jst_clock" =~ ^[0-9]{4}$ ]] && (( 10#$jst_clock >= 19 && 10#$jst_clock < 800 )); then
+            previous_jst_day=$(TZ=Asia/Tokyo date -d "@$((now_epoch - 86400))" +%F)
+            jq -nc --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
+              --arg head_sha "$GITHUB_SHA" --arg day "$previous_jst_day" \
+              '{event_type:"keirin-gorical-pace-late-results-ready",client_payload:{$run_id,$run_attempt,$head_sha,$day}}' |
+              gh api --hostname github.com --method POST --silent repos/haji84/RACE-AI/dispatches --input -
+          fi
+          exit "$settled_status"
 
       - name: Notify the archived DT-R1 batch
         if: >-
