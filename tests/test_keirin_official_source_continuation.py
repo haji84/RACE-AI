@@ -103,11 +103,12 @@ class ContinuationTests(unittest.TestCase):
     def read(self, path):
         return git(self.origin, 'show', legacy.archive.BRANCH+':'+path)
 
-    def mutate(self, path, raw):
+    def mutate(self, path, raw, *, executable=False):
         git(self.other, 'fetch', 'origin', legacy.archive.BRANCH)
         git(self.other, 'reset', '--hard', 'origin/'+legacy.archive.BRANCH)
         p = self.other/path; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(raw)
-        git(self.other, 'add', '--', path); git(self.other, 'commit', '-m', 'synthetic external append')
+        flags = ('--chmod=+x',) if executable else ()
+        git(self.other, 'add', *flags, '--', path); git(self.other, 'commit', '-m', 'synthetic external append')
         git(self.other, 'push', 'origin', legacy.archive.BRANCH)
 
     def request(self, lease, **kw):
@@ -268,7 +269,7 @@ class ContinuationTests(unittest.TestCase):
                 lease.remaining_capture_capacity(now=NOW)
 
     def test_expiry_during_remote_recheck_cannot_authorize_using_stale_caller_clock(self):
-        ticks = iter((10.0, 10.0, 11.0, 80.0))
+        ticks = iter((10.0, 10.0, 10.0, 11.0, 80.0))
         with patch.object(self.api.time, 'monotonic', side_effect=lambda:next(ticks)):
             lease = self.begin(lease_seconds=60)
             with self.assertRaises(self.api.ContinuationError): self.request(lease)
@@ -308,6 +309,103 @@ class ContinuationTests(unittest.TestCase):
             with patch.dict(self.api.os.environ, {'GITHUB_JOB':job, 'GITHUB_WORKFLOW_REF':workflow}):
                 with self.assertRaises(self.api.ContinuationError): self.begin()
 
+    def test_unrelated_archive_append_during_replay_preserves_both_writes(self):
+        advanced = []
+
+        def replay(*_):
+            self.mutate('unrelated.enc', b'RETAIN CONCURRENT STATE')
+            advanced.append(git(self.origin, 'rev-parse', legacy.archive.BRANCH))
+            return {'gate.enc': self.gate_blob}
+
+        with (patch.object(self.api, '_replay_gate', side_effect=replay) as gate,
+              patch.object(self.api, '_append_files', wraps=self.api._append_files) as append):
+            lease = self.begin(lease_seconds=60)
+
+        gate.assert_called_once()
+        append.assert_called_once()
+        self.assertEqual(git(self.origin, 'rev-parse', lease.claim_commit+'^'), advanced[0])
+        self.assertEqual(self.read('unrelated.enc'), 'RETAIN CONCURRENT STATE')
+        claim = json.loads(self.read(lease.claim_path))
+        self.assertEqual(datetime.fromisoformat(claim['started_at']), NOW)
+        self.assertEqual(datetime.fromisoformat(claim['expires_at']), NOW+timedelta(seconds=60))
+
+    def test_valid_first_decision_written_during_replay_is_preserved(self):
+        decision = dict(self.api._decision_facts(), created_at=NOW.isoformat(),
+                        created_by_run='987654321', source_commit=self.source)
+
+        def replay(*_):
+            self.mutate(self.api.DECISION_PATH, canonical(decision))
+            return {'gate.enc': self.gate_blob}
+
+        with (patch.object(self.api, '_replay_gate', side_effect=replay),
+              patch.object(self.api, '_append_files', wraps=self.api._append_files) as append):
+            lease = self.begin()
+
+        append.assert_called_once()
+        self.assertEqual(set(append.call_args.args[2]), {lease.claim_path})
+        self.assertEqual(json.loads(self.read(self.api.DECISION_PATH)), decision)
+
+    def check_advanced_archive_holds(self, path, raw, reason, *, executable=False):
+        def replay(*_):
+            self.mutate(path, raw, executable=executable)
+            return {'gate.enc': self.gate_blob}
+
+        with (patch.object(self.api, '_replay_gate', side_effect=replay),
+              patch.object(self.api, '_append_files') as append,
+              self.assertRaisesRegex(self.api.ContinuationError, reason)):
+            self.begin()
+        append.assert_not_called()
+
+    def test_new_stop_during_gate_replay_prevents_claim_push(self):
+        marker = dict(schema=stop.SCHEMA, day_jst='2026-11-21', code=stop.DENIED,
+                      observed_at=NOW.isoformat())
+        self.check_advanced_archive_holds(stop.ROOT+'/2026-11-21.json', canonical(marker),
+                                         'ADMISSION_NOT_VERIFIED')
+
+    def test_changed_gate_blob_during_replay_prevents_claim_push(self):
+        self.check_advanced_archive_holds('gate.enc', b'REPLACED GATE', 'AUTHENTICATED_EVIDENCE_CHANGED')
+
+    def test_replaced_valid_decision_during_replay_prevents_claim_push(self):
+        decision = dict(self.api._decision_facts(), created_at=NOW.isoformat(),
+                        created_by_run='987654321', source_commit=self.source)
+        self.mutate(self.api.DECISION_PATH, canonical(decision))
+        replaced = dict(decision, created_by_run='987654322')
+        self.check_advanced_archive_holds(self.api.DECISION_PATH, canonical(replaced),
+                                         'DECISION_CHANGED_OR_UNVERIFIED')
+
+    def test_decision_mode_change_during_replay_prevents_claim_push(self):
+        decision = dict(self.api._decision_facts(), created_at=NOW.isoformat(),
+                        created_by_run='987654321', source_commit=self.source)
+        raw = canonical(decision)
+        self.mutate(self.api.DECISION_PATH, raw)
+        self.check_advanced_archive_holds(self.api.DECISION_PATH, raw, 'ADMISSION_NOT_VERIFIED', executable=True)
+
+    def test_competing_claim_created_during_replay_prevents_second_push(self):
+        claim = dict(schema=self.api.CLAIM_SCHEMA, policy=self.api.POLICY, event_day='2026-11-21',
+                     run_id='987654321', job='official-sp-capture', attempt_id='c'*32,
+                     source_commit=self.source, started_at=NOW.isoformat(),
+                     expires_at=(NOW+timedelta(seconds=60)).isoformat(), max_source_requests=3,
+                     gate_cipher_sha256=self.api.GATE_CIPHER_SHA256, general_source_release=False)
+        path, _ = self.api._paths(claim['event_day'], claim['run_id'], claim['job'])
+        self.check_advanced_archive_holds(path, canonical(claim), 'ANOTHER_SOURCE_LEASE_ACTIVE')
+
+    def test_non_descendant_archive_tip_prevents_claim_push(self):
+        self.mutate('unrelated.enc', b'NEWER STATE')
+        advanced = legacy.archive._refresh(self.writer)
+        with (patch.object(legacy.archive, '_refresh', side_effect=(advanced, self.source)),
+              patch.object(self.api, '_append_files') as append,
+              self.assertRaisesRegex(self.api.ContinuationError, 'STATE_ANCESTRY_UNVERIFIED')):
+            self.begin()
+        append.assert_not_called()
+
+    def test_expiry_before_first_push_cannot_write_a_claim(self):
+        ticks = iter((10.0, 70.0))
+        with (patch.object(self.api.time, 'monotonic', side_effect=lambda: next(ticks)),
+              patch.object(self.api, '_append_files') as append,
+              self.assertRaisesRegex(self.api.ContinuationError, 'LEASE_EXPIRED_OR_CLOCK_CHANGED')):
+            self.begin(lease_seconds=60)
+        append.assert_not_called()
+
     def test_concurrent_claimants_grant_at_most_one_lease(self):
         barrier = Barrier(2); original = self.api._append_files
         def synchronized(*args, **kwargs):
@@ -325,8 +423,9 @@ class ContinuationTests(unittest.TestCase):
         def lost(*args, **kwargs):
             original(*args, **kwargs)
             raise OSError('private transport response')
-        with patch.object(self.api, '_append_files', side_effect=lost):
+        with patch.object(self.api, '_append_files', side_effect=lost) as append:
             with self.assertRaises(self.api.ContinuationError): self.begin()
+        append.assert_called_once()
         with self.assertRaises(self.api.ContinuationError): self.begin()
 
     def test_remote_readback_failure_never_grants_lease_or_reusable_claim(self):
