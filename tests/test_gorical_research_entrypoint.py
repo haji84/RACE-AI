@@ -89,6 +89,47 @@ class LateLineFollowingEntrypointTests(TestCase):
         self.assertNotIn('PRIVATE_EXACT_MARKER', stream.getvalue())
 
 
+class MatchupReplayEntrypointTests(TestCase):
+    def test_requires_sealed_output_and_emits_counts_instead_of_hit_rates(self):
+        from race_ai.gorical.matchup_trial import MATCHUP_VERSION
+
+        base = ['official-replay', '--repo', '.', '--day', official.MATCHUP_REPLAY_DAY,
+                '--index-commit', official.MATCHUP_REPLAY_ARCHIVE, '--count', '96', '--compare-matchup']
+        counts = dict.fromkeys(official._MATCHUP_COUNTS, 0)
+        counts.update(candidate_inputs=1, candidate_forecasts=1, paired_official_results=1)
+        report = dict(scope=official.OFFICIAL_REPLAY, day=official.MATCHUP_REPLAY_DAY,
+                      archive_commit=official.MATCHUP_REPLAY_ARCHIVE, attempted=41, replayed_inputs=41,
+                      genuine_gorical_pre_cutoff_originals=0,
+                      matchup_comparison=dict(model_version=MATCHUP_VERSION, state='PAIRED_RETROSPECTIVE_RESULTS',
+                                              coverage=counts, scores={'trifecta': {'hit1': .123456}}))
+        with (patch.object(official, 'run_official_replay', return_value=report) as run,
+              patch.object(keirin_gorical, '_seal_metrics_report', side_effect=lambda _, public, *rest: public) as seal,
+              patch.dict(os.environ, {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture-only'}),
+              redirect_stdout(StringIO()) as output, redirect_stderr(StringIO())):
+            self.assertEqual(keirin_gorical.main(base), 2)
+            run.assert_not_called()
+            self.assertEqual(keirin_gorical.main(base + ['--sealed-matchup-metrics', 'encrypted.json']), 0)
+        self.assertTrue(run.call_args.kwargs['compare_matchup'])
+        self.assertEqual(seal.call_args.args[2:], (report, score_privacy.MATCHUP_METRICS_SCOPE))
+        self.assertEqual(seal.call_args.args[0].sealed_metrics, Path('encrypted.json'))
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['coverage']['paired_official_results'], 1)
+        self.assertNotIn('hit1', output.getvalue())
+
+    def test_workflow_keeps_existing_choices_and_separates_matchup_from_source_jobs(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/keirin-gorical-research.yml').read_text()
+        choice = workflow.split('      compare_line_formation_sensitivity:', 1)[1].split('\n      compare_historical', 1)[0]
+        self.assertIn("default: 'false'", choice)
+        for value in ("'false'", "'true'", 'late-following', 'matchup'):
+            self.assertIn('          - ' + value, choice)
+        self.assertRegex(workflow, r'matchup\)\s*args\+=\(--compare-matchup')
+        self.assertIn("        if: inputs.compare_line_formation_sensitivity == 'matchup'", workflow)
+        self.assertIn('GORICAL_MATCHUP_PUBLIC_REPORT_REQUIRED', workflow)
+        for name in ('parameter-screen', 'weather-observation', 'weather-trial-score'):
+            job = workflow.split(f'  {name}:\n', 1)[1].split('    runs-on:', 1)[0]
+            self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup'", job)
+
+
 class LineHoldReplayEntrypointTests(TestCase):
     module = 'race_ai.gorical.line_hold_replay'
     secret = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'

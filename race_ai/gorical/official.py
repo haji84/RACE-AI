@@ -679,6 +679,41 @@ ACCELERATION_CROSSINGS_DAYS = ('2026-11-29', '2026-11-30', '2026-12-01', '2026-1
 ACCELERATION_CROSSINGS_RULE = 'ACCELERATION_AWARE_UNCONSTRAINED_CHECKPOINT_CROSSINGS_V1'
 
 
+MATCHUP_REPLAY_DAY = '2026-12-02'
+MATCHUP_REPLAY_ARCHIVE = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
+MATCHUP_REPLAY_PUBLIC_SCHEMA = 'GORICAL_MATCHUP_REPLAY_PUBLIC_V1'
+_MATCHUP_COUNTS = (
+    'candidate_inputs', 'candidate_forecasts', 'paired_official_results',
+    'matchup_insufficient_support_held', 'matchup_evidence_held', 'matchup_unchanged_held',
+    'candidate_forecast_held', 'candidate_official_result_held', 'candidate_scoring_held',
+    'matchup_supported_pairs', 'matchup_supported_pair_days',
+)
+
+
+def public_matchup_replay(report):
+    """Project only scope, status, and bounded coverage for a private replay."""
+    from .matchup_trial import MATCHUP_VERSION
+
+    comparison = report['matchup_comparison']
+    counts = {key: comparison['coverage'][key] for key in _MATCHUP_COUNTS}
+    attempted, replayed, originals = (report[key] for key in (
+        'attempted', 'replayed_inputs', 'genuine_gorical_pre_cutoff_originals'))
+    state = comparison['state']
+    if (type(attempted) is not int or type(replayed) is not int or type(originals) is not int
+            or not 0 <= counts['paired_official_results'] <= counts['candidate_forecasts']
+            <= counts['candidate_inputs'] <= replayed <= attempted <= 96 or originals != 0
+            or any(type(count) is not int or count < 0 for count in counts.values())
+            or state not in ('HOLD_NO_VALIDATED_CANDIDATE_INPUTS', 'HOLD_NO_CANDIDATE_FORECASTS',
+                             'HOLD_NO_PAIRED_OFFICIAL_RESULTS', 'PAIRED_RETROSPECTIVE_RESULTS')
+            or (report['scope'], report['day'], report['archive_commit'], comparison['model_version'])
+            != (OFFICIAL_REPLAY, MATCHUP_REPLAY_DAY, MATCHUP_REPLAY_ARCHIVE, MATCHUP_VERSION)):
+        raise ValueError('GORICAL_MATCHUP_PUBLIC_BINDING')
+    return dict(schema=MATCHUP_REPLAY_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=MATCHUP_REPLAY_DAY,
+                archive_commit=MATCHUP_REPLAY_ARCHIVE, attempted=attempted, replayed_inputs=replayed,
+                genuine_gorical_pre_cutoff_originals=0, model_version=MATCHUP_VERSION, state=state,
+                coverage=counts, independent_future_races=0, operational_model_changed=False)
+
+
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
                         compare_cutoff_time_band=False, verify_half_lap_time=False, verify_line_evidence=False,
                         compare_line_role_form=False, compare_meeting_day_form=False, compare_round_stage_form=False,
@@ -686,7 +721,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_ordered_mc_calibration=False, compare_line_formation_sensitivity=False,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False,
                         compare_late_line_following=False, compare_recent_race_load=False,
-                        compare_acceleration_crossings=False,
+                        compare_acceleration_crossings=False, compare_matchup=False,
                         round_history_lookback_days=None, include_completed_activity=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
@@ -712,8 +747,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
             compare_rider_pace, compare_late_line_following, compare_recent_race_load,
-            compare_acceleration_crossings)) > 1:
+            compare_acceleration_crossings, compare_matchup)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
+    if compare_matchup:
+        from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION, _evidence as matchup_evidence
+        from .model import SimulationConfig
+
+        if (day != MATCHUP_REPLAY_DAY or index_commit != MATCHUP_REPLAY_ARCHIVE or count != 96
+                or config != SimulationConfig() or verify_half_lap_time or verify_line_evidence
+                or datetime.now(timezone.utc).astimezone(JST).date() <= checked_day(day)):
+            raise ValueError('GORICAL_MATCHUP_REQUIRES_REGISTERED_REPLAY')
     if compare_programmed_motion:
         from .model import PROGRAMMED_MOTION_VERSION
         from .race_distance import RaceDistanceHold
@@ -766,6 +809,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     cases, candidates = {}, {}
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
+    if compare_matchup:
+        pair_coverage.update(dict.fromkeys(_MATCHUP_COUNTS, 0))
     ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days, round_stages, geometry_support, recent_load_starts = {}, {}, {}, {}
@@ -980,6 +1025,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             else:
                 candidate_options['omit_recent_race_load'] = True
             candidate_options['include_half_lap_times'] = include_times
+        elif compare_matchup:
+            try:
+                evidence = matchup_evidence(inputs)
+            except (KeyError, TypeError, ValueError):
+                pair_coverage['matchup_evidence_held'] += 1
+                continue
+            if evidence is None:
+                pair_coverage['matchup_insufficient_support_held'] += 1
+                continue
+            card, history = inputs.card, inputs.history
+            candidate_options['_matchup_evidence'] = evidence
         elif compare_acceleration_crossings:
             if 'lap_m' not in inputs.card['context']:
                 pair_coverage['geometry_missing_held'] += 1
@@ -1010,6 +1066,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                     candidate_options.pop('include_half_lap_times')
                     candidate = predict(card, history, seed=seed, config=config, **candidate_options)
                 expected_version = model_version
+                if compare_matchup:
+                    expected_version = MATCHUP_VERSION
+                    if candidate.get('model_version') == prediction.get('model_version'):
+                        pair_coverage['matchup_unchanged_held'] += 1
+                        continue
+                    if (candidate['model_version'] != MATCHUP_VERSION or candidate['schema'] != MATCHUP_SCHEMA
+                            or candidate['seed'] != prediction['seed']
+                            or candidate['training_sha256'] != prediction['training_sha256']
+                            or candidate['input_sha256'] == prediction['input_sha256']
+                            or candidate['config']['matchup_evidence_sha256'] != evidence.official_sha256):
+                        raise ValueError('GORICAL_MATCHUP_CANDIDATE_LINEAGE')
+                    for key in ('matchup_supported_pairs', 'matchup_supported_pair_days'):
+                        pair_coverage[key] += candidate['coverage'][key]
                 if compare_programmed_motion:
                     expected_version = PROGRAMMED_MOTION_VERSION
                 if compare_rider_pace:
@@ -1225,6 +1294,12 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             feature_rule='HALF_COUNT_PER_LEGAL_ORDERED_TRIFECTA_V1',
             true_trifecta_zero_counts_before_scoring_floor=ordered_zero_counts,
             outcome_totals=_paired_outcome_totals(matched),
+        )
+    if compare_matchup:
+        report['matchup_comparison'] = dict(
+            _single_day_comparison(pair_coverage, matched), feature='official_same_field_matchup',
+            model_version=MATCHUP_VERSION, outcome_totals=_paired_outcome_totals(matched),
+            operational_model_changed=False,
         )
     if compare_line_formation_sensitivity:
         report['line_formation_sensitivity_comparison'] = dict(
