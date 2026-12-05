@@ -59,11 +59,20 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
         self.assertIn('needs: [freeze, attest]', site)
         self.assertIn(
-            "(github.event_name == 'schedule' && needs.freeze.result == 'success' &&\n"
-            "          needs.freeze.outputs.has_archived == 'false' && needs.attest.result == 'skipped')", site)
+            "(needs.freeze.result == 'success' && needs.freeze.outputs.has_archived == 'false' &&\n"
+            "          needs.attest.result == 'skipped' && (github.event_name == 'schedule' ||", site)
         self.assertIn("vars.GORICAL_SITE_PUBLIC_APPROVED == 'true'", site)
-        self.assertIn("if: github.event_name != 'schedule' || needs.attest.result == 'success'", site)
-        self.assertIn('args+=(--scheduled-recovery)', site)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || needs.attest.result == 'success'", site)
+        self.assertIn('args+=(--recover-retained)', site)
+
+    def test_site_completed_source_recovery_reuses_the_authenticated_freeze_binding(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
+        self.assertIn("(github.event_name == 'workflow_run' &&\n"
+                      "            (needs.freeze.outputs.completed_source_comparison != '' ||\n"
+                      "             needs.freeze.outputs.retained_source_supplement != ''))", site)
+        self.assertIn('GORICAL_SITE_COMPLETED_SOURCE: ${{ needs.freeze.outputs.completed_source_comparison || '
+                      'needs.freeze.outputs.retained_source_supplement }}', site)
 
     def test_site_publisher_warms_only_the_encrypted_day_before_the_publish_budget(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
