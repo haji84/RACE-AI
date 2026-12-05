@@ -97,6 +97,10 @@ on:
         description: Intended JST day for official-capture-only
         type: string
         required: false
+      official_capture_recovery_claim:
+        description: Immutable attempt artifact from the protected automated recovery
+        type: string
+        required: false
   schedule:
     # Can be delayed, so published cutoff is checked again at actual save.
     - cron: '*/10 * * * *'
@@ -105,7 +109,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: keirin-nationwide-ab-${{ github.ref }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.official_capture_recovery_claim != '' &&
+        format('keirin-nationwide-ab-recovery-{0}', github.ref) ||
+        format('keirin-nationwide-ab-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -143,6 +150,7 @@ jobs:
             tests.test_keirin_official_canary_join \
             tests.test_keirin_official_nationwide_extension \
             tests.test_keirin_official_line_hold_evidence \
+            tests.test_gorical_capture_recovery \
             tests.test_keirin_official_source_continuation \
             tests.test_keirin_official_class_evidence \
             tests.test_keirin_official_nationwide_continuation \
@@ -1540,6 +1548,10 @@ jobs:
           inputs.official_capture_day != '')) &&
         needs.source-free-tests.result == 'success'))
     runs-on: ubuntu-24.04
+    concurrency:
+      group: keirin-official-sp-capture-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: write
@@ -1566,6 +1578,7 @@ jobs:
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           OFFICIAL_CAPTURE_MODE: ${{ inputs.mode }}
           OFFICIAL_CAPTURE_DAY: ${{ inputs.official_capture_day }}
+          OFFICIAL_CAPTURE_RECOVERY_CLAIM: ${{ inputs.official_capture_recovery_claim }}
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5'
@@ -1576,6 +1589,13 @@ jobs:
           if [[ "$OFFICIAL_CAPTURE_MODE" == official-capture-only ]]; then
             [[ "$OFFICIAL_CAPTURE_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
             capture_day_args+=(--day "$OFFICIAL_CAPTURE_DAY")
+          fi
+          if [[ -n "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" ]]; then
+            [[ "$OFFICIAL_CAPTURE_MODE" == official-capture-only &&
+               "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" =~ ^[1-9][0-9]{0,17}$ &&
+               "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 2
+            GH_TOKEN="$GITHUB_TOKEN" python -m scripts.keirin_gorical_capture_recovery \
+              --verify-claim "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           status=0
           python -m scripts.keirin_official_nationwide_continuation capture \
