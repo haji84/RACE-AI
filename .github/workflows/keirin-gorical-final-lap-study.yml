@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: 'Existing final-lap study or one-slot prospective MATCHUP'
+        description: 'Existing final-lap study or a bounded prospective MATCHUP search'
         type: choice
         default: final-lap
         options: [final-lap, matchup]
@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       slots:
-        description: 'Comma-separated GORICAL slot hashes (64 hex characters each)'
+        description: 'Comma-separated GORICAL slot hashes (64 hex characters, up to four for MATCHUP)'
         type: string
         required: true
 

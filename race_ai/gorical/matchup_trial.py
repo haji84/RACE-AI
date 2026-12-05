@@ -186,12 +186,13 @@ def build_prospective_matchup_trial(payload, inputs, *, source_archive_commit, p
         evidence = _evidence(inputs, exact_t15=False)
         if evidence is None:
             return None
+        _need_prospective(cars == set(forecast['rider_state']))
+        states = {int(car): state for car, state in forecast['rider_state'].items()}
+        if not _matchup_adjustments(evidence, inputs.card, inputs.history, states):
+            return None
 
         candidate = model.predict(inputs.card, inputs.history, seed=forecast['seed'],
                                   config=model.SimulationConfig(), _matchup_evidence=evidence)
-        if candidate['model_version'] == model.MODEL_VERSION:
-            # Supported pairs can cancel exactly, leaving no challenger.
-            return None
         binding = dict(matchup_evidence_sha256=evidence.official_sha256)
         _need_prospective(
             candidate['schema'] == MATCHUP_SCHEMA and candidate['model_version'] == MATCHUP_VERSION

@@ -1,4 +1,4 @@
-"""Protected one-slot prospective MATCHUP producer and independent reproduction."""
+"""Bounded prospective MATCHUP admission and independent reproduction."""
 
 from dataclasses import replace
 from hashlib import sha256
@@ -23,6 +23,7 @@ from .shadow_archive import verify_day_records
 SCHEMA = 'GORICAL_PROSPECTIVE_MATCHUP_V1'
 SEALED = 'matchup.sealed.json'
 SCOPE = 'PRIVATE_MATCHUP_SHADOW_RESEARCH'
+MAX_SCREENED_SLOTS = 4
 _now = host._now
 
 
@@ -31,31 +32,44 @@ def _need(ok, reason):
         raise host.FinalLapStudyError('GORICAL_MATCHUP_PROSPECTIVE_' + reason)
 
 
-def _single(selection):
-    _need(len(selection['slots']) == 1, 'ONE_SLOT_REQUIRED')
+def check_slot_budget(selection):
+    _need(1 <= len(selection['slots']) <= MAX_SCREENED_SLOTS, 'SLOT_BUDGET')
 
 
 def _gate(case):
     return clock(case['cutoff_at']) - T15
 
 
-def _load(repo, selection, private_pem):
-    _single(selection)
+def _load_cases(repo, selection, private_pem):
+    check_slot_budget(selection)
     day, pin, slots = (selection[key] for key in ('day_jst', 'origin_sha', 'slots'))
     records._check_archive_commit(repo, pin)
-    results = list(verify_day_records(repo, pin, day, slots=slots))
-    _need(len(results) == 1 and results[0][0]['slot_sha256'] == slots[0], 'ORIGINAL_NOT_VERIFIED')
-    row, raw, proof = results[0]
-    case = dict(slot_sha256=row['slot_sha256'], cutoff_at=row['cutoff_at'],
-                origin_evidence_sha256=proof['evidence_sha256'], origin_verified_at=proof['latest_server_evidence_at'])
-    _need(clock(case['origin_verified_at']) <= _now() < _gate(case), 'ORIGIN_CLOCK')
-    _, champion = _verified_payload(row, raw, proof, day, private_pem)
-    store = records.RecordStore(repo, day, index_commit=champion['archive_commit'], reuse_owner_key=True)
-    _need(store.head == champion['archive_commit'], 'SOURCE_PIN')
-    reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
-    source = _source_bundle(store, champion['race_id'], private_pem=private_pem, client=GitHubEvidenceClient(),
-                            cache={}, reader=reader, venues=VenueStore.load(), at=champion['input_at'])
-    return case, champion, source
+    results = sorted(verify_day_records(repo, pin, day, slots=slots),
+                     key=lambda entry: (clock(entry[0]['cutoff_at']), entry[0]['slot_sha256']))
+    _need(sorted(row['slot_sha256'] for row, _, _ in results) == sorted(slots), 'ORIGINAL_NOT_VERIFIED')
+    client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
+    pinned_readers = {}
+    for row, raw, proof in results:
+        case = dict(slot_sha256=row['slot_sha256'], cutoff_at=row['cutoff_at'],
+                    origin_evidence_sha256=proof['evidence_sha256'],
+                    origin_verified_at=proof['latest_server_evidence_at'])
+        _need(clock(case['origin_verified_at']) <= _now() < _gate(case), 'ORIGIN_CLOCK')
+        _, champion = _verified_payload(row, raw, proof, day, private_pem)
+        source_pin = champion['archive_commit']
+        if source_pin not in pinned_readers:
+            store = records.RecordStore(repo, day, index_commit=source_pin, reuse_owner_key=True)
+            _need(store.head == source_pin, 'SOURCE_PIN')
+            reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+            pinned_readers[source_pin] = store, reader
+        store, reader = pinned_readers[source_pin]
+        source = _source_bundle(store, champion['race_id'], private_pem=private_pem, client=client,
+                                cache=cache, reader=reader, venues=venues, at=champion['input_at'])
+        yield case, champion, source
+
+
+def _load(repo, selection, private_pem):
+    chosen, = _load_cases(repo, selection, private_pem)
+    return chosen
 
 
 def _private(selection, run, case, trial, nonce):
@@ -66,18 +80,23 @@ def _private(selection, run, case, trial, nonce):
 
 def _candidate(loaded, prediction_at):
     _, champion, source = loaded
-    trial = build_prospective_matchup_trial(champion, source, source_archive_commit=champion['archive_commit'],
-                                            prediction_at=prediction_at)
-    _need(trial is not None, 'NO_SUPPORT')
-    return trial
+    return build_prospective_matchup_trial(champion, source, source_archive_commit=champion['archive_commit'],
+                                          prediction_at=prediction_at)
 
 
 def produce(repo, selection, run, output, private_pem, owner_public_pem):
-    loaded = _load(repo, selection, private_pem)
-    case = loaded[0]
-    prediction_at = _now()
-    _need(clock(case['origin_verified_at']) <= prediction_at < _gate(case), 'PRODUCER_CLOCK')
-    trial = _candidate(loaded, prediction_at.isoformat())
+    check_slot_budget(selection)
+    candidates = ((_load(repo, selection, private_pem),) if len(selection['slots']) == 1
+                  else _load_cases(repo, selection, private_pem))
+    for screened, loaded in enumerate(candidates, start=1):
+        case = loaded[0]
+        prediction_at = _now()
+        _need(clock(case['origin_verified_at']) <= prediction_at < _gate(case), 'PRODUCER_CLOCK')
+        trial = _candidate(loaded, prediction_at.isoformat())
+        if trial is not None:
+            break
+    else:
+        raise host.FinalLapStudyError('GORICAL_MATCHUP_PROSPECTIVE_NO_SUPPORT')
     sealed = _now()
     _need(prediction_at <= sealed < _gate(case), 'SEAL_AFTER_T15')
     payload = _private(selection, run, case, trial, token_hex(16))
@@ -88,12 +107,12 @@ def produce(repo, selection, run, output, private_pem, owner_public_pem):
                     cipher_sha256=sha256(raw).hexdigest(), trial_sha256=trial['trial_sha256'])
     host._write(output / SEALED, raw)
     host._write(output / host.MANIFEST, host.json_bytes(manifest))
-    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=1, cipher_sha256=manifest['cipher_sha256'],
+    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=1, screened=screened, cipher_sha256=manifest['cipher_sha256'],
                 trial_sha256=manifest['trial_sha256'])
 
 
 def _check_manifest(manifest, raw, selection, run):
-    _single(selection)
+    check_slot_budget(selection)
     _need(type(manifest) is dict and manifest.keys() == {
         'schema', 'selection', 'run', 'case', 'prediction_at', 'sealed_at', 'cipher_sha256', 'trial_sha256',
     } and manifest['schema'] == SCHEMA + '_PRODUCER' and manifest['selection'] == selection and manifest['run'] == run,
@@ -101,7 +120,7 @@ def _check_manifest(manifest, raw, selection, run):
     case = manifest['case']
     _need(type(case) is dict and case.keys() == {
         'slot_sha256', 'cutoff_at', 'origin_evidence_sha256', 'origin_verified_at',
-    } and case['slot_sha256'] == selection['slots'][0], 'CASE_BINDING')
+    } and case['slot_sha256'] in selection['slots'], 'CASE_BINDING')
     check_race_day(selection['day_jst'], case['cutoff_at'])
     checked_sha(case['origin_evidence_sha256'])
     checked_sha(manifest['trial_sha256'])
@@ -124,9 +143,10 @@ def readback(repo, selection, run, input_dir, output, private_pem):
     started, gate = _now(), _gate(manifest['case'])
     _need(clock(manifest['sealed_at']) <= started < gate, 'READBACK_CLOCK')
     payload = codec.decrypt_evidence(raw, private_pem)
-    loaded = _load(repo, selection, private_pem)
+    loaded = _load(repo, dict(selection, slots=[manifest['case']['slot_sha256']]), private_pem)
     _need(started <= _now() < gate, 'READBACK_CLOCK')
     trial = _candidate(loaded, manifest['prediction_at'])
+    _need(trial is not None, 'NO_SUPPORT')
     nonce = payload['private_nonce']
     _need(type(nonce) is str and re.fullmatch('[0-9a-f]{32}', nonce) and loaded[0] == manifest['case']
           and trial['trial_sha256'] == manifest['trial_sha256']

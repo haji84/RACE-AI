@@ -43,7 +43,7 @@ def main(argv=None):
             from race_ai.gorical import matchup_prospective
 
             mode = matchup_prospective
-            mode._single(selection)
+            mode.check_slot_budget(selection)
         output = _private_directory(args.output)
         if args.operation == 'attest':
             run = study.checked_run(args.source_run_id, args.attempt, args.expected_code)
