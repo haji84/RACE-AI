@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: 'Final-lap, bounded prospective MATCHUP, or its paired post-race score'
+        description: 'Final-lap or MATCHUP preservation and their paired post-race research scores'
         type: choice
         default: final-lap
-        options: [final-lap, matchup, matchup-score]
+        options: [final-lap, matchup, matchup-score, joint-finish-interval-score]
+      joint_finish_interval:
+        description: 'Preserve the joint finish and timing draws for up to four final-lap slots'
+        type: boolean
+        default: false
       race_day:
         description: 'JST race date (YYYY-MM-DD)'
         type: string
@@ -17,21 +21,21 @@ on:
         type: string
         required: true
       slots:
-        description: 'Comma-separated GORICAL slot hashes (64 hex characters, up to four for MATCHUP)'
+        description: 'Comma-separated GORICAL slot hashes (64 hex characters, up to four for a paired score)'
         type: string
         required: true
       source_run_id:
-        description: 'Completed prospective MATCHUP run ID (matchup-score)'
+        description: 'Completed prospective source run ID (paired score)'
         type: string
       source_attempt:
-        description: 'Prospective MATCHUP run attempt (matchup-score)'
+        description: 'Prospective source run attempt (paired score)'
         type: string
         default: '1'
       source_code_sha:
-        description: 'Full protected code SHA of the source run (matchup-score)'
+        description: 'Full protected code SHA of the source run (paired score)'
         type: string
       result_index_sha:
-        description: 'Full Git SHA of the official result archive (matchup-score)'
+        description: 'Full Git SHA of the official result archive (paired score)'
         type: string
 
 permissions:
@@ -39,7 +43,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup-score' && '-matchup-score' || inputs.study == 'matchup' && '-matchup' || '' }}
+  group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup-score' && '-matchup-score' || inputs.study == 'joint-finish-interval-score' && '-joint-finish-interval-score' || inputs.study == 'matchup' && '-matchup' || inputs.joint_finish_interval && '-joint-finish-interval' || '' }}
   cancel-in-progress: false
 
 env:
@@ -50,6 +54,7 @@ env:
   ORIGIN_SHA: ${{ inputs.origin_sha }}
   SLOTS: ${{ inputs.slots }}
   STUDY: ${{ inputs.study || 'final-lap' }}
+  JOINT_FINISH_INTERVAL: ${{ inputs.joint_finish_interval && 'true' || 'false' }}
 
 jobs:
   producer:
@@ -68,7 +73,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Fetch the existing encrypted archive index and ancestry
-        if: inputs.study != 'matchup-score'
+        if: inputs.study != 'matchup-score' && inputs.study != 'joint-finish-interval-score'
         run: |
           python - <<'PYBLOCK'
           from pathlib import Path
@@ -77,7 +82,7 @@ jobs:
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
       - name: Seal prospective final-lap clocks
-        if: inputs.study != 'matchup-score'
+        if: inputs.study != 'matchup-score' && inputs.study != 'joint-finish-interval-score'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -85,13 +90,15 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          interval_args=()
+          if [[ "$JOINT_FINISH_INTERVAL" == true ]]; then interval_args+=(--joint-finish-interval); fi
           python -m scripts.keirin_gorical_final_lap_prospective produce --study "$STUDY" --repo . \
             --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
-            --output "$RUNNER_TEMP/gorical-final-lap-producer"
+            --output "$RUNNER_TEMP/gorical-final-lap-producer" "${interval_args[@]}"
           test -s "$RUNNER_TEMP/gorical-final-lap-producer/producer.json"
           test -s "$RUNNER_TEMP/gorical-final-lap-producer/$STUDY.sealed.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.study != 'matchup-score'
+        if: inputs.study != 'matchup-score' && inputs.study != 'joint-finish-interval-score'
         with:
           name: gorical-${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}-producer-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -127,13 +134,40 @@ jobs:
             ${{ runner.temp }}/gorical-matchup-score/matchup-score.sealed.json
           if-no-files-found: error
           retention-days: 21
+      - name: Score independently witnessed joint finish intervals
+        if: inputs.study == 'joint-finish-interval-score'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_ATTEMPT: ${{ inputs.source_attempt }}
+          SOURCE_CODE_SHA: ${{ inputs.source_code_sha }}
+          RESULT_INDEX_SHA: ${{ inputs.result_index_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical_joint_finish_score --repo . \
+            --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
+            --source-run-id "$SOURCE_RUN_ID" --attempt "$SOURCE_ATTEMPT" \
+            --expected-code "$SOURCE_CODE_SHA" --result-index-sha "$RESULT_INDEX_SHA" \
+            --output "$RUNNER_TEMP/gorical-joint-finish-interval-score"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study == 'joint-finish-interval-score'
+        with:
+          name: gorical-joint-finish-interval-score-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-joint-finish-interval-score/score.json
+            ${{ runner.temp }}/gorical-joint-finish-interval-score/joint-finish-interval-score.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   independent-readback:
     needs: producer
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      inputs.study != 'matchup-score' && needs.producer.result == 'success'
+      inputs.study != 'matchup-score' && inputs.study != 'joint-finish-interval-score' && needs.producer.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -165,10 +199,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          interval_args=()
+          if [[ "$JOINT_FINISH_INTERVAL" == true ]]; then interval_args+=(--joint-finish-interval); fi
           python -m scripts.keirin_gorical_final_lap_prospective readback --study "$STUDY" --repo . \
             --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
             --input "$RUNNER_TEMP/gorical-final-lap-producer" \
-            --output "$RUNNER_TEMP/gorical-final-lap-readback"
+            --output "$RUNNER_TEMP/gorical-final-lap-readback" "${interval_args[@]}"
           test -s "$RUNNER_TEMP/gorical-final-lap-readback/readback.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

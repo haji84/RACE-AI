@@ -8,6 +8,8 @@ from math import isclose
 import os
 import re
 
+import numpy as np
+
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
@@ -34,6 +36,9 @@ WORKFLOW = '.github/workflows/keirin-gorical-final-lap-study.yml'
 DEFAULT_POLICY = OriginPolicy()
 MANIFEST, SEALED, READBACK = 'producer.json', 'final-lap.sealed.json', 'readback.json'
 JOBS = {'produce': 'producer', 'readback': 'independent-readback'}
+MAX_JOINT_FINISH_CASES = 4
+_STUDY_COUNTS = ('early_half_lap_cases', 'joint_finish_interval_cases')
+_JOINT_FINISH_COMMITMENT = 'joint_finish_samples_sha256'
 
 
 class FinalLapStudyError(ValueError):
@@ -116,7 +121,7 @@ def reproduce_final_lap(original, source):
     return reproduce_lap_times(original, source, include_early=False)['final_lap_times']
 
 
-def reproduce_lap_times(original, source, *, include_early):
+def reproduce_lap_times(original, source, *, include_early, include_joint_finish=False):
     """Reproduce timing from the exact frozen seed, inputs and output law."""
     _check_card(source.card, source.history, original['race_id'], original['day_jst'],
                 clock(original['input_at']), clock(original['cutoff_at']))
@@ -126,12 +131,15 @@ def reproduce_lap_times(original, source, *, include_early):
     half_lap = checked_baseline_half_lap_times(original)
     _require(half_lap is not None and digest(frozen) == original['forecast_sha256'], 'COMPLETE_ORIGINAL_REQUIRED')
     config = SimulationConfig(**frozen['config'])
+    sampling = {'_include_joint_finish_samples': True} if include_joint_finish else {}
     replayed = predict(source.card, source.history, seed=frozen['seed'], config=config,
-                       include_half_lap_times=True, include_final_lap_times=True, include_early_half_lap_times=include_early)
+                       include_half_lap_times=True, include_final_lap_times=True, include_early_half_lap_times=include_early,
+                       **sampling)
     if config == ADAPTIVE_P1_CONFIG:
         replayed['model_version'] += _ADAPTIVE_MODEL_SUFFIX
     final_lap = replayed.pop('final_lap_times')
     early = replayed.pop('early_half_lap_times', None)
+    samples = replayed.pop('_joint_finish_samples', None)
     official_forecast, replay_forecast = _without_telemetry(frozen), _without_telemetry(replayed)
     if digest(replay_forecast) != digest(official_forecast):
         raise FinalLapStudyError('GORICAL_FINAL_LAP_ORIGINAL_FORECAST_CHANGED_' +
@@ -146,10 +154,36 @@ def reproduce_lap_times(original, source, *, include_early):
         if 'baseline_early_half_lap_times' in original:
             _require(digest(original['baseline_early_half_lap_times']) == digest(early), 'ORIGINAL_EARLY_HALF_LAP_CHANGED')
         timings['early_half_lap_times'] = early
+    if include_joint_finish:
+        _require(samples is not None and len(samples[1]) == replayed['simulation']['trials'], 'JOINT_FINISH_SAMPLES')
+        timings['joint_finish_samples'] = samples
     return timings
 
 
-def _reproduce_cases(repo, selection, private_pem, *, include_early):
+def reproduce_joint_finish_samples(original, source):
+    """Recover the paired samples from an exact, already frozen forecast."""
+    return reproduce_lap_times(original, source, include_early=False, include_joint_finish=True)['joint_finish_samples']
+
+
+def joint_finish_samples_sha256(samples):
+    """Commit to the ordered draw pairs without retaining the raw samples."""
+    cars, top_two, seconds = samples
+    _require(type(cars) is tuple and 3 <= len(cars) <= 9
+             and all(type(car) is int and 1 <= car <= 9 for car in cars) and len(set(cars)) == len(cars)
+             and isinstance(top_two, np.ndarray) and top_two.ndim == 2 and top_two.shape[1] == 2
+             and top_two.dtype.kind in 'iu' and 1 <= len(top_two) <= 1_000_000
+             and isinstance(seconds, np.ndarray) and seconds.shape == (len(top_two), len(cars))
+             and seconds.dtype.kind == 'f' and np.isfinite(seconds).all() and (seconds > 0).all()
+             and np.isin(top_two, cars).all() and (top_two[:, 0] != top_two[:, 1]).all(), 'JOINT_FINISH_SAMPLES')
+    commitment = sha256(b'GORICAL_JOINT_FINISH_SAMPLES_V1\0')
+    commitment.update(bytes((len(cars), *cars)))
+    commitment.update(len(top_two).to_bytes(4, 'big'))
+    commitment.update(top_two.astype('u1', copy=False).tobytes())
+    commitment.update(seconds.astype('<f8', copy=False).tobytes())
+    return commitment.hexdigest()
+
+
+def _reproduce_cases(repo, selection, private_pem, *, include_early, include_joint_finish=False):
     day, pin, slots = (selection[key] for key in ('day_jst', 'origin_sha', 'slots'))
     records._check_archive_commit(repo, pin)
     sources = sorted(verify_day_records(repo, pin, day, slots=slots), key=lambda row: row[0]['slot_sha256'])
@@ -169,7 +203,10 @@ def _reproduce_cases(repo, selection, private_pem, *, include_early):
         store, reader = origin_stores[source_pin]
         source = _source_bundle(store, original['race_id'], private_pem=private_pem, client=client,
                                 cache=cache, reader=reader, venues=venues, at=original['input_at'])
-        timings = reproduce_lap_times(original, source, include_early=include_early)
+        timings = reproduce_lap_times(original, source, include_early=include_early,
+                                      include_joint_finish=include_joint_finish)
+        if include_joint_finish:
+            timings[_JOINT_FINISH_COMMITMENT] = joint_finish_samples_sha256(timings.pop('joint_finish_samples'))
         case = dict(slot_sha256=row['slot_sha256'], cutoff_at=row['cutoff_at'],
                     origin_evidence_sha256=proof['evidence_sha256'])
         case_metadata.append(case)
@@ -208,24 +245,28 @@ def _read(path):
     return raw
 
 
-def produce(repo, selection, run, output, private_pem, owner_public_pem):
-    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=True)
+def produce(repo, selection, run, output, private_pem, owner_public_pem, *, include_joint_finish=False):
+    _require(not include_joint_finish or len(selection['slots']) <= MAX_JOINT_FINISH_CASES, 'JOINT_FINISH_SLOT_BUDGET')
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=True,
+                                            include_joint_finish=include_joint_finish)
     sealed_at = _now().isoformat()
     data = _payload(selection, run, sealed_at, private_cases, os.urandom(16).hex())
     raw = codec.seal_evidence(data, owner_public_pem, selection['day_jst'], sealed_at)
     _require(_now() < _gate(cases), 'SEAL_AFTER_T15')
     manifest = dict(schema=SCHEMA + '_PRODUCER', selection=selection, run=run, cases=cases,
                     sealed_at=sealed_at, cipher_sha256=sha256(raw).hexdigest(), early_half_lap_cases=len(cases))
+    if include_joint_finish:
+        manifest['joint_finish_interval_cases'] = len(cases)
     _write(output / SEALED, raw)
     _write(output / MANIFEST, json_bytes(manifest))
-    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=len(cases), early_half_lap_cases=len(cases),
-                cipher_sha256=manifest['cipher_sha256'])
+    return dict(state='SEALED_PENDING_INDEPENDENT_READBACK', cases=len(cases), cipher_sha256=manifest['cipher_sha256'],
+                **{name: manifest[name] for name in _STUDY_COUNTS if name in manifest})
 
 
 def _verify_manifest(manifest, raw, selection, run):
     header = codec._checked_cipher(raw)
     fields = {'schema', 'selection', 'run', 'cases', 'sealed_at', 'cipher_sha256'}
-    _require(fields <= manifest.keys() <= fields | {'early_half_lap_cases'}
+    _require(fields <= manifest.keys() <= fields.union(_STUDY_COUNTS)
              and manifest['schema'] == SCHEMA + '_PRODUCER' and manifest['selection'] == selection
              and manifest['run'] == run and header['day_jst'] == selection['day_jst']
              and header['observed_at'] == manifest['sealed_at']
@@ -235,6 +276,10 @@ def _verify_manifest(manifest, raw, selection, run):
     if 'early_half_lap_cases' in manifest:
         count = manifest['early_half_lap_cases']
         _require(type(count) is int and count == len(cases), 'EARLY_HALF_LAP_COVERAGE')
+    if 'joint_finish_interval_cases' in manifest:
+        count = manifest['joint_finish_interval_cases']
+        _require(type(count) is int and 1 <= count == len(cases) <= MAX_JOINT_FINISH_CASES
+                 and 'early_half_lap_cases' in manifest, 'JOINT_FINISH_INTERVAL_COVERAGE')
     for case in cases:
         _require(case.keys() == {'slot_sha256', 'cutoff_at', 'origin_evidence_sha256'}, 'CASE_METADATA')
         check_race_day(selection['day_jst'], case['cutoff_at'])
@@ -242,24 +287,24 @@ def _verify_manifest(manifest, raw, selection, run):
 
 
 def readback_receipt(manifest):
-    receipt = dict(schema=SCHEMA + '_INDEPENDENT_READBACK', producer_manifest_sha256=digest(manifest),
-                   cipher_sha256=manifest['cipher_sha256'], cases=len(manifest['cases']))
-    if 'early_half_lap_cases' in manifest:
-        receipt['early_half_lap_cases'] = manifest['early_half_lap_cases']
-    return receipt
+    return dict(schema=SCHEMA + '_INDEPENDENT_READBACK', producer_manifest_sha256=digest(manifest),
+                cipher_sha256=manifest['cipher_sha256'], cases=len(manifest['cases']),
+                **{name: manifest[name] for name in _STUDY_COUNTS if name in manifest})
 
 
-def readback(repo, selection, run, input_dir, output, private_pem):
+def readback(repo, selection, run, input_dir, output, private_pem, *, include_joint_finish=False):
     manifest = _json_report(_read(input_dir / MANIFEST))
     raw = _read(input_dir / SEALED)
     _verify_manifest(manifest, raw, selection, run)
+    _require(include_joint_finish == ('joint_finish_interval_cases' in manifest), 'JOINT_FINISH_INTERVAL_MODE')
     gate = _gate(manifest['cases'])
     include_early = 'early_half_lap_cases' in manifest
     started_at = _now()
     _require(clock(manifest['sealed_at']) <= started_at
              and _within_study_gate(started_at, gate, include_early), 'READBACK_CLOCK')
     private = codec.decrypt_evidence(raw, private_pem)
-    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=include_early)
+    cases, private_cases = _reproduce_cases(repo, selection, private_pem, include_early=include_early,
+                                            include_joint_finish=include_joint_finish)
     nonce = private['private_nonce']
     expected = _payload(selection, run, manifest['sealed_at'], private_cases, nonce)
     _require(re.fullmatch(r'[0-9a-f]{32}', nonce) and cases == manifest['cases'] and digest(private) == digest(expected),
@@ -304,8 +349,7 @@ def verify_completed_run(packets, selection, run):
                  seconds_before_earliest_t15=int((gate - second['completed_at']).total_seconds()),
                  job_ids=[first['job_id'], second['job_id']], artifact_ids=[first['artifact_id'], second['artifact_id']],
                  artifact_zip_sha256=[first['archive_sha256'], second['archive_sha256']])
-    if 'early_half_lap_cases' in manifest:
-        proof['early_half_lap_cases'] = manifest['early_half_lap_cases']
+    proof.update({name: manifest[name] for name in _STUDY_COUNTS if name in manifest})
     return dict(proof, evidence_sha256=digest(proof))
 
 
@@ -353,10 +397,12 @@ def _study_path(day, run_id, attempt):
     return f'{PREFIX}/research/final-lap/{day}/{run_id}-{attempt}.github-origin.json'
 
 
-def _read_verified_case(private, certified, original, origin, *, include_early, sealed_at):
+def _read_verified_case(private, certified, original, origin, *, include_early, include_joint_finish, sealed_at):
     metadata = {key: original[key] for key in ('race_id', 'input_at', 'forecast_sha256', 'archive_commit',
                                                'code_commit', 'source_record_sha256')}
     timing_fields = {'final_lap_times', 'early_half_lap_times'} if include_early else {'final_lap_times'}
+    if include_joint_finish:
+        timing_fields.add(_JOINT_FINISH_COMMITMENT)
     _require(private.keys() == certified.keys() | metadata.keys() | timing_fields
              and all(private[key] == value for key, value in dict(certified, **metadata).items())
              and original['cutoff_at'] == certified['cutoff_at']
@@ -373,7 +419,10 @@ def _read_verified_case(private, certified, original, origin, *, include_early, 
         check_early_half_lap_times(early, final, late)
         recorded_early = checked_baseline_early_half_lap_times(original)
         _require(recorded_early is None or digest(recorded_early) == digest(early), 'ORIGINAL_EARLY_HALF_LAP_CHANGED')
-    return dict(payload=original, origin=origin, late=late, final=final, early=early)
+    result = dict(payload=original, origin=origin, late=late, final=final, early=early)
+    if include_joint_finish:
+        result[_JOINT_FINISH_COMMITMENT] = checked_sha(private[_JOINT_FINISH_COMMITMENT])
+    return result
 
 
 def read_verified_lap_study(repo, day, index_commit, run_id, attempt, private_pem):
@@ -409,11 +458,12 @@ def read_verified_lap_study(repo, day, index_commit, run_id, attempt, private_pe
                  'ARCHIVED_PRIVATE_HEADER')
         sealed_at = clock(manifest['sealed_at'])
         include_early = 'early_half_lap_cases' in proof
+        include_joint_finish = 'joint_finish_interval_cases' in proof
         cases = []
         for actual, certified, (row, ciphertext, origin) in zip(saved, proof['cases'], originals, strict=True):
             _, original = _verified_payload(row, ciphertext, origin, day, private_pem)
             cases.append(_read_verified_case(actual, certified, original, origin, include_early=include_early,
-                                             sealed_at=sealed_at))
+                                             include_joint_finish=include_joint_finish, sealed_at=sealed_at))
         return proof, cases
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         raise FinalLapStudyError('GORICAL_FINAL_LAP_ARCHIVED_STUDY_UNVERIFIED') from None

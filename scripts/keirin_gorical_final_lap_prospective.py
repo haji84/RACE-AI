@@ -26,7 +26,10 @@ def main(argv=None):
     parser.add_argument('--attempt', type=int, default=1)
     parser.add_argument('--expected-code')
     parser.add_argument('--append', action='store_true')
+    parser.add_argument('--joint-finish-interval', action='store_true')
     args = parser.parse_args(argv)
+    if args.joint_finish_interval and args.study != 'final-lap':
+        parser.error('joint finish intervals require the final-lap study')
     if args.study == 'matchup' and args.append:
         parser.error('matchup is a read-only server attestation')
     if args.operation == 'attest' and not (args.expected_code and args.source_run_id):
@@ -39,6 +42,7 @@ def main(argv=None):
     try:
         selection = study.checked_selection(args.race_day, args.origin_sha, args.slots)
         mode = study
+        study_options = {'include_joint_finish': True} if args.joint_finish_interval else {}
         if args.study == 'matchup':
             from race_ai.gorical import matchup_prospective
 
@@ -50,6 +54,9 @@ def main(argv=None):
             packets = GitHubEvidenceClient().read_run_bundle(run['run_id'], policy=mode.attempt_policy(run['attempt']),
                                                             attempt=run['attempt'])
             report = mode.verify_completed_run(packets, selection, run)
+            if args.joint_finish_interval:
+                study._require(report.get('joint_finish_interval_cases') == len(selection['slots']),
+                               'JOINT_FINISH_INTERVAL_MODE')
             if args.append:
                 report.update(study.append_verified_study(args.repo, study.retain_server_packets(packets, report)))
             study._write(output / 'attestation.json', study.json_bytes(report))
@@ -58,9 +65,10 @@ def main(argv=None):
             owner = os.environ.get('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             study._require(owner, 'OWNER_KEY_REQUIRED')
             if args.operation == 'produce':
-                report = mode.produce(args.repo, selection, run, output, owner, (args.repo / OWNER_PUBLIC_KEY).read_bytes())
+                report = mode.produce(args.repo, selection, run, output, owner, (args.repo / OWNER_PUBLIC_KEY).read_bytes(),
+                                      **study_options)
             else:
-                report = mode.readback(args.repo, selection, run, args.input, output, owner)
+                report = mode.readback(args.repo, selection, run, args.input, output, owner, **study_options)
     except study.FinalLapStudyError as error:
         print(str(error), file=sys.stderr)
         return 1

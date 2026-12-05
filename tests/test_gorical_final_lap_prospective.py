@@ -7,6 +7,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import numpy as np
+
 from race_ai.gorical import final_lap_prospective as study
 from race_ai.gorical.freeze import _slot
 from race_ai.gorical.model import SimulationConfig, predict
@@ -68,6 +70,26 @@ class ProspectiveFinalLapTests(TestCase):
                                    times['final_lap_times'][car]['mean_seconds'])
         self.assertEqual(digest(self.original), before)
 
+    def test_joint_finish_commitment_binds_rank_and_clock_to_the_same_trial(self):
+        source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
+        original_before = digest(self.original)
+        samples = study.reproduce_joint_finish_samples(self.original, source)
+        cars, top_two, clocks = samples
+        self.assertEqual((top_two.shape, clocks.shape), ((CONFIG.trials, 2), (CONFIG.trials, len(cars))))
+        commitment = study.joint_finish_samples_sha256(samples)
+        early = study.reproduce_lap_times(self.original, source, include_early=True, include_joint_finish=True)
+        self.assertEqual(commitment, study.joint_finish_samples_sha256(early['joint_finish_samples']))
+        self.assertEqual(commitment, study.joint_finish_samples_sha256((cars, top_two.astype('>i8'), clocks.astype('>f8'))))
+        self.assertNotEqual(commitment, study.joint_finish_samples_sha256((cars, top_two[:, ::-1], clocks)))
+        self.assertNotEqual(commitment, study.joint_finish_samples_sha256((cars, top_two, np.roll(clocks, 1, axis=0))))
+        self.assertEqual(digest(self.original), original_before)
+        with self.assertRaisesRegex(ValueError, 'JOINT_FINISH_SAMPLES'):
+            study.joint_finish_samples_sha256((cars, top_two[:-1], clocks))
+        bad_clocks = clocks.copy()
+        bad_clocks[0, 0] = np.nan
+        with self.assertRaisesRegex(ValueError, 'JOINT_FINISH_SAMPLES'):
+            study.joint_finish_samples_sha256((cars, top_two, bad_clocks))
+
     def test_failed_replay_reports_only_safe_forecast_components(self):
         source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
         result = predict(self.card, [], seed=seed_for(RID), config=CONFIG,
@@ -83,7 +105,8 @@ class ProspectiveFinalLapTests(TestCase):
         with self.assertRaisesRegex(ValueError, r'^GORICAL_FINAL_LAP_ORIGINAL_FORECAST_CHANGED_INPUT'):
             study.reproduce_final_lap(self.original, OfficialInputs(changed, [], source.comparison_args))
 
-    def packets(self, *, early_half_lap_cases=None, readback_count=None):
+    def packets(self, *, early_half_lap_cases=None, readback_count=None,
+                joint_finish_interval_cases=None, joint_readback_count=None):
         chosen = study.checked_selection(DAY, 'e' * 40, _slot(DAY, RID))
         run = dict(run_id=str(RUN_ID), attempt=1, code_sha=HEAD)
         raw = b'fixture: ciphertext only'
@@ -92,6 +115,8 @@ class ProspectiveFinalLapTests(TestCase):
                         sealed_at=SEALED_AT, cipher_sha256=sha256(raw).hexdigest())
         if early_half_lap_cases is not None:
             manifest['early_half_lap_cases'] = early_half_lap_cases
+        if joint_finish_interval_cases is not None:
+            manifest['joint_finish_interval_cases'] = joint_finish_interval_cases
         packets = dict(zip(('producer', 'readback'), evidence_fixture(), strict=True))
         policy = study.attempt_policy(1)
         for role, packet in packets.items():
@@ -101,6 +126,8 @@ class ProspectiveFinalLapTests(TestCase):
             content = manifest if role == 'producer' else study.readback_receipt(manifest)
             if role == 'readback' and readback_count is not None:
                 content['early_half_lap_cases'] = readback_count
+            if role == 'readback' and joint_readback_count is not None:
+                content['joint_finish_interval_cases'] = joint_readback_count
             buffer = BytesIO()
             with ZipFile(buffer, 'w') as archive:
                 archive.writestr(getattr(policy, role + '_report_member'), report_bytes(content))
@@ -156,10 +183,27 @@ class ProspectiveFinalLapTests(TestCase):
             self.assertEqual(study.verify_completed_run(legacy, legacy_selection, legacy_run)
                              ['seconds_before_earliest_t15'], 0)
 
-    def _read_study_fixture(self, include_early, *, mutate=lambda _: None, lineage=0, runner_alias=False):
+    def test_joint_finish_witness_requires_matching_coverage_and_strict_pre_cutoff(self):
+        with patch.object(study.codec, '_checked_cipher', return_value={'observed_at': SEALED_AT, 'day_jst': DAY}):
+            packets, chosen, run = self.packets(early_half_lap_cases=1, joint_finish_interval_cases=1)
+            proof = study.verify_completed_run(packets, chosen, run)
+            self.assertEqual(proof['joint_finish_interval_cases'], 1)
+            self.assertNotIn('joint_finish_samples_sha256', proof['cases'][0])
+            with self.assertRaisesRegex(ValueError, 'SERVER_READBACK_CHANGED'):
+                study.verify_completed_run(*self.packets(early_half_lap_cases=1, joint_finish_interval_cases=1,
+                                                         joint_readback_count=0))
+            with self.assertRaisesRegex(ValueError, 'JOINT_FINISH_INTERVAL_COVERAGE'):
+                study.verify_completed_run(*self.packets(joint_finish_interval_cases=True))
+            packets['readback']['job']['completed_at'] = '2026-11-18T01:15:00Z'
+            with self.assertRaisesRegex(ValueError, 'SERVER_READBACK_AFTER_T15'):
+                study.verify_completed_run(packets, chosen, run)
+
+    def _read_study_fixture(self, include_early, *, include_joint_finish=False, mutate=lambda _: None,
+                            lineage=0, runner_alias=False):
         from copy import deepcopy
 
-        packets, selection, run = self.packets(early_half_lap_cases=1 if include_early else None)
+        packets, selection, run = self.packets(early_half_lap_cases=1 if include_early else None,
+                                               joint_finish_interval_cases=1 if include_joint_finish else None)
         with patch.object(study.codec, '_checked_cipher', return_value={'observed_at': SEALED_AT, 'day_jst': DAY}):
             proof = study.verify_completed_run(packets, selection, run)
             if runner_alias:
@@ -169,6 +213,9 @@ class ProspectiveFinalLapTests(TestCase):
             original.update(archive_commit='b' * 40, code_commit='c' * 40)
             source = OfficialInputs(self.card, [], {'original_meta': self.input_meta})
             times = study.reproduce_lap_times(original, source, include_early=include_early)
+            if include_joint_finish:
+                samples = study.reproduce_joint_finish_samples(original, source)
+                times['joint_finish_samples_sha256'] = study.joint_finish_samples_sha256(samples)
             private_case = dict(proof['cases'][0], **times, **{name: original[name] for name in
                 ('race_id', 'input_at', 'forecast_sha256', 'archive_commit', 'code_commit', 'source_record_sha256')})
             private = study._payload(selection, run, SEALED_AT, [private_case], 'b' * 32)
@@ -196,6 +243,18 @@ class ProspectiveFinalLapTests(TestCase):
                 self.assertEqual(cases, [dict(payload=payload, origin=origin,
                     late=payload['baseline_half_lap_times'], final=times['final_lap_times'],
                     early=times.get('early_half_lap_times'))])
+
+    def test_durable_study_restores_commitment_only_from_the_encrypted_payload(self):
+        (attestation, cases), _, _, _, timings = self._read_study_fixture(True, include_joint_finish=True)
+        self.assertEqual(attestation['joint_finish_interval_cases'], 1)
+        self.assertEqual(cases[0]['joint_finish_samples_sha256'], timings['joint_finish_samples_sha256'])
+        self.assertNotIn('joint_finish_samples_sha256', attestation['cases'][0])
+
+        def remove_commitment(private):
+            del private['cases'][0]['joint_finish_samples_sha256']
+
+        with self.assertRaisesRegex(ValueError, 'ARCHIVED_STUDY_UNVERIFIED'):
+            self._read_study_fixture(True, include_joint_finish=True, mutate=remove_commitment)
 
     def test_read_study_holds_forged_private_case_or_server_evidence(self):
         def tamper_source(private):
