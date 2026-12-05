@@ -440,7 +440,7 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         self.assertEqual(counters, {'rendered_races': 1, 'rendered_quotes': 1, 'rendered_results': 0})
 
     def test_private_preview_requires_verified_roster_and_both_cutoffs_for_an_early_market(self):
-        cases = ('match', 'missing', 'wrong-official-clock', 'wrong-market-clock',
+        cases = ('match', 'missing', 'store-unavailable', 'wrong-official-clock', 'wrong-market-clock',
                  'changed-rider', 'changed-roster-clock', 'future-projection')
         for case in cases:
             projections, witness, market_cutoff = odds_projections()
@@ -472,10 +472,11 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 return packet()
 
             store = Mock(read_previous=Mock(side_effect=read_previous))
+            unavailable = OSError('fixture Git unavailable') if case == 'store-unavailable' else None
             with (self.subTest(case=case), TemporaryDirectory() as runner,
                   patch.dict(os.environ, {'RUNNER_TEMP': runner}),
                   patch.object(pages, '_odds_snapshot', return_value=('b' * 40, body)),
-                  patch('race_ai.keirin_public_forecasts.PublicForecastGit', return_value=store),
+                  patch('race_ai.keirin_public_forecasts.PublicForecastGit', return_value=store, side_effect=unavailable),
                   patch('race_ai.gorical.publication.build_preview_packet', side_effect=project)):
                 report = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture', clock(OBSERVED), 'c' * 40)
                 self.assertEqual(report['rendered_quotes'], int(case == 'match'))

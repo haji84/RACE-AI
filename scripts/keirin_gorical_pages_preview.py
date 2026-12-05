@@ -409,20 +409,20 @@ def _retained_odds_clocks(repo, odds_pin, book, packet, starter_witnesses):
     from scripts.keirin_publish_racecard_forecasts import checked as checked_cards
     from scripts.keirin_public_rider_projection import _checked_starters
 
-    store = public.PublicForecastGit(repo)
-    documents = []
-    for lane, checked in (('forecasts', public.checked), ('starters', _checked_starters),
-                          ('racecard-forecasts', checked_cards)):
-        try:
+    try:
+        store = public.PublicForecastGit(repo)
+        documents = []
+        for lane, checked in (('forecasts', public.checked), ('starters', _checked_starters),
+                              ('racecard-forecasts', checked_cards)):
             raw = store.read_previous(odds_pin, f'{lane}/{day}.json')
             if raw is None:
                 return {}
             document = checked(json.loads(raw))
             if document['day'] != day or clock(document['published_at']) > at:
                 return {}
-        except (OSError, SubprocessError, ValueError, KeyError, TypeError, OverflowError):
-            return {}
-        documents.append({row['race_id']: row for row in document['races']})
+            documents.append({row['race_id']: row for row in document['races']})
+    except (OSError, SubprocessError, ValueError, KeyError, TypeError, OverflowError):
+        return {}
     forecasts, starters, cards = documents
 
     confirmed = {}
