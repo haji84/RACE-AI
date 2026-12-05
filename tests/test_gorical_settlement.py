@@ -158,6 +158,36 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(first, changed_calculation)
         self.assertEqual(current, self.score())
 
+    def test_v2_proof_uses_only_scored_slots_and_exact_selected_revision(self):
+        original = self.score()
+        entry = (self.row, self.raw, self.proof)
+        selected = self.result['result_revision_evidence_sha256']
+        expected = digest(dict(slot_sha256=self.row['slot_sha256'],
+                               origin_evidence_sha256=self.proof['evidence_sha256'],
+                               official_result_revision_sha256=selected))
+        bindings = {'v2_settlement_proofs': {}}
+        self.assertEqual(self.score(publication_binding=bindings), original)
+        self.assertEqual(bindings['v2_settlement_proofs'], {selected: expected})
+
+        corrected = dict(self.result, result_revision_evidence_sha256='a' * 64)
+        updated = {'v2_settlement_proofs': {}}
+        self.score(result=corrected, revisions=[selected, 'a' * 64], publication_binding=updated)
+        self.assertEqual(set(updated['v2_settlement_proofs']), {'a' * 64})
+        self.assertNotIn(expected, updated['v2_settlement_proofs'].values())
+
+        legacy = freeze.codec.decrypt_evidence(self.raw, self.private)
+        legacy['schema'] = freeze.LEGACY_SCHEMA
+        legacy.pop('ticket_selection')
+        raw = freeze.codec.seal_evidence(legacy, self.public, fixture.DAY, legacy['seal_started_at'])
+        row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
+        proof = dict(self.proof, cipher_sha256=row['cipher_sha256'])
+        proof['evidence_sha256'] = digest({k: v for k, v in proof.items() if k != 'evidence_sha256'})
+        for records, revisions in (([entry], []), ([(row, raw, proof)], [selected]),
+                                   ([entry, (row, raw, proof)], [selected])):
+            sink = {'v2_settlement_proofs': {}}
+            self.score(records=records, revisions=revisions, publication_binding=sink)
+            self.assertFalse(sink['v2_settlement_proofs'])
+
     def test_error_hypotheses_are_bound_to_the_same_score_and_exclude_duplication_and_holds(self):
         record = (self.row, self.raw, self.proof)
         result = dict(self.result, official_back_leader_car=3)

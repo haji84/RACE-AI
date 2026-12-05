@@ -361,6 +361,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     whose pinned official index already contains a revision at or after at.
     The daily trajectory output counts pre-cutoff clock readbacks and scored
     official timing observations using the same admitted slots.
+    An optional empty publication_binding['v2_settlement_proofs'] collects
+    private official revision to proof digest bindings after conflict removal.
     The optional first-home input contains the pinned observation packet SHA
     and reviewed rows. A held packet is represented by a missing row sequence.
     """
@@ -401,6 +403,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     diagnostic_groups = {} if error_hypotheses is not None else None
     exceptional_scores = {}
     selection_outcomes = {}
+    selection_proofs = publication_binding.get('v2_settlement_proofs') if publication_binding is not None else None
     lap_readbacks = {} if trajectory_coverage is not None else None
     first_home_trials = {}
     if first_home_observations is not None:
@@ -558,6 +561,12 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if slot in selection_outcomes:
             policy, outcome = selection_outcomes[slot]
             selection_scores[policy][version].append(outcome)
+            if selection_proofs is not None:
+                # The authenticated encrypted selection is V2-only. Bind the
+                # official revision actually scored, even if later than a notice.
+                selection_proofs[selected] = None if selected in selection_proofs else digest(dict(
+                    slot_sha256=slot, origin_evidence_sha256=seen[slot][1],
+                    official_result_revision_sha256=selected))
         scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
         if diagnostic_groups is not None:
             timing_diagnosis = (None, 'baseline_timing_evidence_held') if baseline_hold else half_lap
