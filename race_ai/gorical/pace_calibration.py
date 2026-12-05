@@ -123,7 +123,8 @@ def _check_record(record, schema):
 def _fit_from_summary(plan, training):
     summary_fields = {'paired_races', 'measured_starts', 'coverage'}
     coverage_fields = {'attempted', 'source_held', 'geometry_held', 'simulated',
-                       'strict_official_result_held', 'missing_official_rider_times', 'official_timing_held'}
+                       'strict_official_result_held', 'indexed_result_held', 'official_result_verification_held',
+                       'strict_finish_held', 'missing_official_rider_times', 'official_timing_held'}
     if (set(training) - {'simulated_to_official_ratio'} != summary_fields
             or not isinstance(training['coverage'], dict) or set(training['coverage']) - coverage_fields
             or any(type(count) is not int or count < 0 for count in (
@@ -325,7 +326,8 @@ def _day_samples(repo, plan, day, private_pem, *, profile=None):
     records.prefetch_original_sources(store, result_candidates)
     coverage = Counter(attempted=len(selected))
     if len(result_candidates) < len(selected):
-        coverage['strict_official_result_held'] = len(selected) - len(result_candidates)
+        held = len(selected) - len(result_candidates)
+        coverage.update(indexed_result_held=held, strict_official_result_held=held)
     config = SimulationConfig(trials=plan['trials'], max_trials=plan['trials'])
     predictions = {}
     for race_id in result_candidates:
@@ -350,13 +352,19 @@ def _day_samples(repo, plan, day, private_pem, *, profile=None):
     samples = []
     for race_id, (current, candidate) in predictions.items():
         meta = store.index['originals'][race_id]
+        # The shared history reader accepts equality, but a closed study only
+        # sees versions sealed strictly before its registered boundary.
+        revisions = [revision for revision in store.index['results'].get(race_id, ())
+                     if clock(revision['observed_at']) < boundary]
         try:
-            row = timed_reader._latest(store, meta, store.index['results'].get(race_id, []), boundary)
+            row = timed_reader._latest(store, meta, revisions, boundary)
             truth = official_history_record(row, boundary.isoformat()) if row else None
         except (_HistoryHold, KeyError, ValueError):
-            truth = None
+            row = truth = None
         if truth is None:
             coverage['strict_official_result_held'] += 1
+            reason = 'official_result_verification_held' if row is None else 'strict_finish_held'
+            coverage[reason] += 1
             continue
         starts = _official_timing(row, current['half_lap_times'])
         coverage['missing_official_rider_times'] += len(current['half_lap_times']) - len(starts)
