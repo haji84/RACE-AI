@@ -85,6 +85,19 @@ class ContinuationWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertFalse(self.allowed(name,mode=mode,window='skipped'))
 
+    def test_hosted_fallback_revalidates_its_claim_before_opening_any_provider_lease(self):
+        workflow, blocks = jobs()
+        self.assertIn('official_capture_recovery_claim:', workflow)
+        capture = blocks['official-sp-capture']
+        self.assertIn('OFFICIAL_CAPTURE_RECOVERY_CLAIM:', capture)
+        self.assertIn("format('keirin-nationwide-ab-recovery-{0}', github.ref)", workflow)
+        self.assertIn("format('keirin-nationwide-ab-{0}', github.ref)", workflow)
+        self.assertIn('group: keirin-official-sp-capture-', capture)
+        self.assertIn('queue: max', capture)
+        self.assertLess(capture.index('--verify-claim'), capture.index('keirin_official_nationwide_continuation capture'))
+        self.assertIn('if [[ -n "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" ]]; then', capture)
+        self.assertLess(capture.index('set -euo pipefail'), capture.index('--verify-claim'))
+
     def test_recovery_settlement_waits_for_writers_without_requiring_their_success(self):
         self.assertTrue(self.allowed('official-sp-settle',capture='failure',readback='failure'))
         self.assertTrue(self.allowed('official-sp-settle',capture='skipped',readback='skipped'))

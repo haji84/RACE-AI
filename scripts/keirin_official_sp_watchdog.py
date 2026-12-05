@@ -496,6 +496,17 @@ def require_closed_settlement_lease(gh, run, now, day, evidence, requests):
     closed_source_lease(gh, run, now, day, SETTLE_JOB, entries, evidence.settlement_window, requests)
 
 
+def require_unchanged_provider_stop(gh, head):
+    stops = api(gh, f"{REPO_API}/contents/{LEGACY_STOP_ROOT}?ref={head}")
+    require(type(stops) is bytes and len(stops) <= 8192, OUTCOME_HOLD)
+    try:
+        rows = json.loads(stops)
+    except (ValueError, UnicodeError):
+        raise Hold(OUTCOME_HOLD) from None
+    require(type(rows) is list and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get("type") == "file"
+            and (rows[0].get("name"), rows[0].get("sha")) == LEGACY_STOP, "HOLD_CAPTURE_PROVIDER_STOP")
+
+
 def require_calendar_rollover(gh, capture, now, summary, statuses):
     run, started, finished, evidence = capture
     today = now.astimezone(JST).date()
@@ -529,14 +540,7 @@ def require_calendar_rollover(gh, capture, now, summary, statuses):
             type(purpose_counts["OFFICIAL_CALENDAR"]) is int and purpose_counts["OFFICIAL_CALENDAR"] == 1,
             OUTCOME_HOLD)
 
-    stops = api(gh, f"{REPO_API}/contents/{LEGACY_STOP_ROOT}?ref={head}")
-    require(type(stops) is bytes and len(stops) <= 8192, OUTCOME_HOLD)
-    try:
-        rows = json.loads(stops)
-    except (ValueError, UnicodeError):
-        raise Hold(OUTCOME_HOLD) from None
-    require(type(rows) is list and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get("type") == "file"
-            and (rows[0].get("name"), rows[0].get("sha")) == LEGACY_STOP, "HOLD_CAPTURE_PROVIDER_STOP")
+    require_unchanged_provider_stop(gh, head)
 
 
 def require_pre_source_recovery(gh, capture, now, head):

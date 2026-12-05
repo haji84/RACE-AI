@@ -45,6 +45,7 @@ on:
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorical_site_result_recovery.py'
       - 'scripts/keirin_gorical_overnight_result_recovery.py'
+      - 'scripts/keirin_gorical_capture_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
   pull_request:
     paths:
@@ -58,6 +59,7 @@ on:
       - 'scripts/keirin_official_sp_watchdog.py'
       - 'scripts/keirin_gorical_site_result_recovery.py'
       - 'scripts/keirin_gorical_overnight_result_recovery.py'
+      - 'scripts/keirin_gorical_capture_recovery.py'
       - 'scripts/keirin_gorione_watch.py'
       - 'tests/test_keirin_pr71_watchdog.py'
       - 'tests/test_keirin_dt_r1_actions_followup.py'
@@ -66,6 +68,7 @@ on:
       - 'tests/test_keirin_dt_r1_registered_results.py'
       - 'tests/test_gorical_site_result_recovery.py'
       - 'tests/test_gorical_overnight_result_recovery.py'
+      - 'tests/test_gorical_capture_recovery.py'
 
 permissions:
   contents: read
@@ -107,6 +110,7 @@ jobs:
           tests.test_keirin_official_sp_watchdog
           tests.test_gorical_site_result_recovery
           tests.test_gorical_overnight_result_recovery
+          tests.test_gorical_capture_recovery
 
   official-sp-hosted-shadow:
     if: >-
@@ -472,3 +476,45 @@ jobs:
           [ "$(TZ=Asia/Tokyo date +%H)" -lt 8 ] || exit 0
           python -m pip install --disable-pip-version-check numpy==2.3.5 cryptography==50.0.0
           python -m scripts.keirin_gorical_overnight_result_recovery --repo "$GITHUB_WORKSPACE" --dispatch | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check for a verified gap in the official capture schedule
+        id: official-capture-recovery
+        if: >-
+          !cancelled() && github.ref_protected && github.run_attempt == '1' &&
+          vars.RACE_AI_AB_SOURCE_S3_PREFIX == '' &&
+          ((github.event_name == 'schedule' && github.event.schedule == '1-56/5 * * * *') ||
+           (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' &&
+            github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml'))
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          python -m scripts.keirin_gorical_capture_recovery --prepare "$RUNNER_TEMP/gorical-official-capture-recovery.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve one capture recovery claim per JST day
+        id: official-capture-recovery-claim
+        if: steps.official-capture-recovery.outputs.day != '' && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gorical-official-capture-recovery-${{ steps.official-capture-recovery.outputs.day }}
+          path: ${{ runner.temp }}/gorical-official-capture-recovery.json
+          retention-days: 21
+          if-no-files-found: error
+
+      - name: Recover the official capture once through its existing protected entry point
+        if: steps.official-capture-recovery-claim.outcome == 'success' && steps.official-capture-recovery-claim.outputs.artifact-id != '' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_CLAIM: ${{ steps.official-capture-recovery-claim.outputs.artifact-id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          python -m scripts.keirin_gorical_capture_recovery --dispatch-claim "$RECOVERY_CLAIM" | tee -a "$GITHUB_STEP_SUMMARY"

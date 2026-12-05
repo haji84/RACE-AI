@@ -97,6 +97,10 @@ on:
         description: Intended JST day for official-capture-only
         type: string
         required: false
+      official_capture_recovery_claim:
+        description: Immutable attempt artifact from the protected automated recovery
+        type: string
+        required: false
   schedule:
     # Can be delayed, so published cutoff is checked again at actual save.
     - cron: '*/10 * * * *'
@@ -105,7 +109,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: keirin-nationwide-ab-${{ github.ref }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'official-capture-only' &&
+        inputs.official_capture_recovery_claim != '' &&
+        github.actor_id == '41898282' && github.actor == 'github-actions[bot]' &&
+        format('keirin-nationwide-ab-recovery-{0}', github.ref) ||
+        format('keirin-nationwide-ab-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -143,6 +152,7 @@ jobs:
             tests.test_keirin_official_canary_join \
             tests.test_keirin_official_nationwide_extension \
             tests.test_keirin_official_line_hold_evidence \
+            tests.test_gorical_capture_recovery \
             tests.test_keirin_official_source_continuation \
             tests.test_keirin_official_class_evidence \
             tests.test_keirin_official_nationwide_continuation \
@@ -1540,6 +1550,10 @@ jobs:
           inputs.official_capture_day != '')) &&
         needs.source-free-tests.result == 'success'))
     runs-on: ubuntu-24.04
+    concurrency:
+      group: keirin-official-sp-capture-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
     timeout-minutes: 20
     permissions:
       contents: write
@@ -1566,6 +1580,7 @@ jobs:
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           OFFICIAL_CAPTURE_MODE: ${{ inputs.mode }}
           OFFICIAL_CAPTURE_DAY: ${{ inputs.official_capture_day }}
+          OFFICIAL_CAPTURE_RECOVERY_CLAIM: ${{ inputs.official_capture_recovery_claim }}
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5'
@@ -1576,6 +1591,13 @@ jobs:
           if [[ "$OFFICIAL_CAPTURE_MODE" == official-capture-only ]]; then
             [[ "$OFFICIAL_CAPTURE_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
             capture_day_args+=(--day "$OFFICIAL_CAPTURE_DAY")
+          fi
+          if [[ -n "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" ]]; then
+            [[ "$OFFICIAL_CAPTURE_MODE" == official-capture-only &&
+               "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" =~ ^[1-9][0-9]{0,17}$ &&
+               "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 2
+            GH_TOKEN="$GITHUB_TOKEN" python -m scripts.keirin_gorical_capture_recovery \
+              --verify-claim "$OFFICIAL_CAPTURE_RECOVERY_CLAIM" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           status=0
           python -m scripts.keirin_official_nationwide_continuation capture \
@@ -1729,14 +1751,19 @@ jobs:
               client_payload:{run_id:$run, run_attempt:1, head_sha:$head, day:$day}}' |
             timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches --input -
           printf 'GORICAL line-hold source notice sent run=%s day=%s\n' "$GITHUB_RUN_ID" "$CAPTURED_DAY"
+      # The recovery supplies the existing independently verified source notices.
+      # The normal workflow retains sole ownership of publication.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == ''
         with:
           fetch-depth: 1
           persist-credentials: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        if: github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == ''
         with:
           python-version: '3.11'
       - name: Publish authenticated saved originals and day coverage without provider requests
+        if: github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == ''
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -1758,14 +1785,14 @@ jobs:
           fi
           exit "$status"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == '')
         with:
           name: keirin-official-sp-display-${{ github.run_id }}
           path: ${{ runner.temp }}/keirin-official-sp-publish-${{ github.run_id }}/safe/summary.json
           retention-days: 21
           if-no-files-found: warn
       - name: Destroy temporary decoded forecasts
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == '')
         shell: bash
         run: |
           root="$RUNNER_TEMP/keirin-official-sp-publish-$GITHUB_RUN_ID"
