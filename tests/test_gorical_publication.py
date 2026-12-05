@@ -113,6 +113,28 @@ class GoricalPublicationTests(unittest.TestCase):
         self.assertEqual(verify.call_args.kwargs['slots'], slots)
         self.assertEqual([row['race_id'] for row in packet['races']], [fixture.RACE])
 
+    def test_preview_counts_placing_probabilities_against_the_same_saved_trifecta_law(self):
+        cases = [self.records[0]]
+
+        def inconsistent(payload):
+            rows = payload['forecast']['marginals']
+            row = next(item for item in rows.values() if abs(item['ranks'][1] - item['ranks'][2]) > 1e-9)
+            row['ranks'][1], row['ranks'][2] = row['ranks'][2], row['ranks'][1]
+            row['top2'] = row['win'] + row['ranks'][1]
+
+        cases.append(self.reseal(inconsistent))
+        for record, passed in zip(cases, (1, 0), strict=True):
+            with self.subTest(passed=passed):
+                self.records = [record]
+                evidence = {}
+                with (self._pinned_reader(), patch('race_ai.gorical.preservation.frozen_slots', return_value=set())):
+                    preview = publication.build_preview_packet(
+                        '.', fixture.DAY, fixture.COMMIT, self.witness.private, at=self.at, forecast_coverage=evidence)
+                self.assertEqual(len(preview['races']), 1)
+                self.assertEqual(evidence['finish_probability_consistency'],
+                                 dict(checked=1, consistent=passed, held=1 - passed))
+                self.assertNotIn(fixture.RACE, str(evidence['finish_probability_consistency']))
+
     def test_preview_coverage_exposes_stage_and_cutoff_without_changing_packet(self):
         from race_ai.gorical import preservation
 

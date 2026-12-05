@@ -69,10 +69,14 @@ def main(argv=None):
                 raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
             prefetch_day_record_blobs(repo, current, day, slots=slots)
             projection_options['slots'] = slots
+        if args.preview:
+            coverage = {}
+            projection_options['forecast_coverage'] = coverage
         packet = build_preview_packet(repo, day, current, key, at=at, **projection_options)
         if args.preview:
             report = dict(state='GORICAL_SITE_VALIDATED_PRIVATE', day_jst=day, archive_commit=current,
-                          code_sha=code, eligible_races=len(preview(packet, now=_now)['races']), published=False)
+                          code_sha=code, eligible_races=len(preview(packet, now=_now)['races']), published=False,
+                          finish_probability_consistency=coverage['finish_probability_consistency'])
         else:
             report = publish(repo, packet)
     except (KeyError, TypeError, ValueError, OSError, OverflowError, SubprocessError) as error:
