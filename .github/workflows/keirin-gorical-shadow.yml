@@ -78,13 +78,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           filter: blob:none
           persist-credentials: ${{ !inputs.preview_site_trifecta }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5 cryptography==50.0.0
+      - name: Prepare the day's encrypted archive objects
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from pathlib import Path
+
+          from race_ai.gorical.shadow_archive import prefetch_day_record_blobs
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+          from research.chatgpt_dt_r1.policy import RACE_TIMEZONE
+
+          repo = Path.cwd()
+          pin = fetch_partial_head(repo, with_ancestry=True)
+          day = datetime.now(RACE_TIMEZONE).date().isoformat()
+          prefetch_day_record_blobs(repo, pin, day)
+          PY
       - name: Reconcile or validate today's GORICAL trifectas without a new simulation
         timeout-minutes: 2
         env:

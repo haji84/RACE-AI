@@ -54,6 +54,19 @@ def step(workflow, name):
 
 
 class GoricalSourceNoticeTests(unittest.TestCase):
+    def test_site_publisher_warms_only_the_encrypted_day_before_the_publish_budget(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
+        prepare, publish = site.split("- name: Reconcile or validate today's GORICAL trifectas", 1)
+        self.assertIn('fetch-depth: 1\n', prepare)
+        self.assertNotIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', prepare)
+        self.assertIn('timeout-minutes: 1', prepare)
+        self.assertIn('continue-on-error: true', prepare)
+        self.assertIn('pin = fetch_partial_head(repo, with_ancestry=True)', prepare)
+        self.assertIn('prefetch_day_record_blobs(repo, pin, day)', prepare)
+        self.assertIn('timeout-minutes: 2', publish)
+        self.assertIn('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', publish)
+
     def test_independent_readback_has_the_existing_read_only_token_for_official_evidence(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
         readback = workflow.split('  independent-readback:\n', 1)[1].split('  attest:\n', 1)[0]
