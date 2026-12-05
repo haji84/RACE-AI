@@ -123,7 +123,12 @@ class GoricalPublicationTests(unittest.TestCase):
             row['top2'] = row['win'] + row['ranks'][1]
 
         cases.append(self.reseal(inconsistent))
-        for record, passed in zip(cases, (1, 0), strict=True):
+
+        def oversized_cumulative(payload):
+            payload['forecast']['marginals']['1']['top3'] = 10 ** 400
+
+        cases.append(self.reseal(oversized_cumulative))
+        for record, passed in zip(cases, (1, 0, 0), strict=True):
             with self.subTest(passed=passed):
                 self.records = [record]
                 evidence = {}

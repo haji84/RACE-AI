@@ -232,7 +232,8 @@ def _finish_probabilities_agree(forecast, cars):
             return False
         for i, name in enumerate(('win', 'top2', 'top3'), start=1):
             value = row.get(name)
-            if type(value) not in (int, float) or not isclose(value, fsum(placing[:i]), rel_tol=0, abs_tol=1e-9):
+            if (type(value) not in (int, float) or not 0 <= value <= 1 + 1e-9
+                    or not isclose(value, fsum(placing[:i]), rel_tol=0, abs_tol=1e-9)):
                 return False
         ranks_by_car.append(ranks)
     return all(isclose(fsum(column), 1, rel_tol=0, abs_tol=1e-9) for column in zip(*ranks_by_car, strict=True))
