@@ -317,13 +317,43 @@ class OfficialWorkflow(unittest.TestCase):
             with self.subTest(event=event, actor=actor):
                 self.assertEqual(bool(eval(guard, {'__builtins__': {}}, {'github': github})), expected)
 
-    def test_production_uses_official_capture_and_one_concurrency_group(self):
+    def test_production_keeps_its_existing_group_and_isolates_only_bot_capture_recovery(self):
         text, blocks = jobs()
         capture = blocks['github-only-owner-capture']
         self.assertIn('scripts.keirin_official_day_pipeline capture', capture)
         self.assertIn('vars.RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', capture)
         self.assertIn('mkdir -m 700 -p "$root/safe"', capture)
-        self.assertIn('group: keirin-nationwide-ab-${{ github.ref }}\n', text)
+        block = text.split('\nconcurrency:\n', 1)[1].split('\njobs:', 1)[0]
+        group = block.split('${{', 1)[1].split('}}', 1)[0]
+        expression = ' '.join(group.split()).replace('&&', ' and ').replace('||', ' or ')
+        cases = (
+            ('workflow_dispatch', 'official-capture-only', '15', '41898282', 'github-actions[bot]', True),
+            ('workflow_dispatch', 'official-capture-only', '15', '173585154', 'haji84', False),
+            ('workflow_dispatch', 'official-capture-only', '', '41898282', 'github-actions[bot]', False),
+            ('workflow_dispatch', 'official-continue', '15', '41898282', 'github-actions[bot]', False),
+            ('schedule', '', '', '41898282', 'github-actions[bot]', False),
+        )
+        for event, mode, claim, actor_id, actor, separate in cases:
+            with self.subTest(event=event, mode=mode, claim=claim, actor=actor):
+                context = dict(github=NS(event_name=event, ref='refs/heads/main', actor_id=actor_id, actor=actor),
+                               inputs=NS(mode=mode, official_capture_recovery_claim=claim),
+                               format=lambda template, ref: template.format(ref))
+                middle = 'recovery-' if separate else ''
+                self.assertEqual(eval(expression, {'__builtins__': {}}, context),
+                                 f'keirin-nationwide-ab-{middle}refs/heads/main')
+        self.assertIn('cancel-in-progress: false', block)
+
+    def test_recovery_notifies_gorical_but_the_normal_group_owns_publication(self):
+        _, blocks = jobs()
+        publisher = blocks['official-sp-publish']
+        publish_name = 'Publish authenticated saved originals and day coverage without provider requests\n'
+        step = publisher.split(publish_name, 1)[1]
+        guard = step.split('        if: ', 1)[1].splitlines()[0].replace('||', ' or ')
+        for event, claim, publishes in (('schedule', '', True), ('workflow_dispatch', '', True),
+                                         ('workflow_dispatch', '185', False)):
+            context = dict(github=NS(event_name=event), inputs=NS(official_capture_recovery_claim=claim))
+            self.assertEqual(bool(eval(guard, {'__builtins__': {}}, context)), publishes)
+        self.assertIn('keirin-official-sp-source-ready', publisher.split(publish_name, 1)[0])
 
     def test_historical_live_probes_and_external_store_cannot_auto_run(self):
         _, blocks = jobs()
