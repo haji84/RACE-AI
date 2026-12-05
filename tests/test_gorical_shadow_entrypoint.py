@@ -173,6 +173,37 @@ class GoricalShadowEntrypointTests(unittest.TestCase):
                     expected = f'preview_revision={revision}\n' if eligible and revision and not invalid else ''
                     self.assertEqual(output.read_text(), expected)
 
+    def test_only_bound_official_capture_completion_emits_its_attested_revision(self):
+        policy = shadow.POLICY
+        identity = dict(id=policy.repository_id, full_name=policy.repository_full_name)
+        binding = dict(run_id=19, run_attempt=1, head_sha='a' * 40, day='2026-12-06')
+        upstream = dict(id=19, run_attempt=1, head_sha='a' * 40, head_branch='main', status='completed',
+                        event='schedule', path='.github/workflows/keirin-nationwide-ab-auto.yml',
+                        repository=identity, head_repository=identity)
+        at = datetime.fromisoformat('2026-12-05T23:00:00+00:00')
+        revision = 'b' * 40
+        for candidate, receipt, accepted in (
+            (upstream, binding, True),
+            (dict(upstream, path='.github/workflows/keirin-result-live.yml'), binding, False),
+            (upstream, dict(binding, day='2026-12-05'), False),
+        ):
+            with (self.subTest(candidate=candidate, receipt=receipt), TemporaryDirectory() as directory,
+                  patch.object(shadow, '_trusted', return_value=('42', 'a' * 40)),
+                  patch.object(shadow, '_attest', return_value={
+                      'verified_origin_revision': revision, 'genuine_gorical_pre_cutoff_originals': 1,
+                  }), patch.object(shadow, '_now', return_value=at), redirect_stdout(StringIO())):
+                root = Path(directory)
+                event, output = root / 'event.json', root / 'output'
+                event.write_text(json.dumps(dict(action='completed', repository=identity, workflow_run=candidate)))
+                output.touch()
+                with patch.dict(os.environ, dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_EVENT_PATH=str(event),
+                                                 GITHUB_OUTPUT=str(output),
+                                                 GORICAL_COMPLETED_SOURCE_SUPPLEMENT=json.dumps(receipt)),
+                                clear=True):
+                    result = shadow.main(['attest', '--repo', '.', '--archive-revision', 'c' * 40])
+                self.assertEqual(result, 0)
+                self.assertEqual(output.read_text(), f'preview_revision={revision}\n' if accepted else '')
+
     def test_recovery_entry_uses_only_explicit_prior_attempt_without_accessing_owner_key(self):
         head = 'a' * 40
         args = ['recover', '--repo', '.', '--source-run-id', '19', '--source-attempt', '1']

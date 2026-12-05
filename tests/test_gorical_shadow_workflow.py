@@ -62,7 +62,6 @@ class GoricalSourceNoticeTests(unittest.TestCase):
             "(needs.freeze.result == 'success' && needs.freeze.outputs.has_archived == 'false' &&\n"
             "          needs.attest.result == 'skipped' && (github.event_name == 'schedule' ||", site)
         self.assertIn("vars.GORICAL_SITE_PUBLIC_APPROVED == 'true'", site)
-        self.assertIn("if: github.event_name == 'workflow_dispatch' || needs.attest.result == 'success'", site)
         self.assertIn('args+=(--recover-retained)', site)
 
     def test_site_completed_source_recovery_reuses_the_authenticated_freeze_binding(self):
@@ -73,6 +72,19 @@ class GoricalSourceNoticeTests(unittest.TestCase):
                       "             needs.freeze.outputs.retained_source_supplement != ''))", site)
         self.assertIn('GORICAL_SITE_COMPLETED_SOURCE: ${{ needs.freeze.outputs.completed_source_comparison || '
                       'needs.freeze.outputs.retained_source_supplement }}', site)
+
+    def test_site_can_use_attestation_from_a_bound_official_capture_completion(self):
+        workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
+        site = workflow.split('  site-trifecta:\n', 1)[1].split('  freeze:\n', 1)[0]
+        attested = site.split("needs.attest.outputs.preview_revision != ''", 1)[1].split(
+            "needs.freeze.result == 'success'", 1)[0]
+        self.assertIn("github.event_name == 'workflow_run'", attested)
+        self.assertIn("needs.freeze.outputs.completed_source_comparison != ''", attested)
+        self.assertIn("needs.freeze.outputs.retained_source_supplement != ''", attested)
+        self.assertIn("needs.attest.outputs.supplement_delivered != 'true'", attested)
+        self.assertIn('supplement_delivered: ${{ steps.notify.outputs.delivered }}', workflow)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' ||\n"
+                      "          (needs.attest.result == 'success' && github.event_name != 'workflow_run')", site)
 
     def test_site_publisher_warms_only_the_encrypted_day_before_the_publish_budget(self):
         workflow = (ROOT / 'keirin-gorical-shadow.yml').read_text()
@@ -328,16 +340,23 @@ class GoricalSourceNoticeTests(unittest.TestCase):
     def test_supplement_sender_relays_only_its_own_attested_parent(self):
         code = step('keirin-gorical-shadow.yml', 'Notify GORICAL after attestation')
         payload = dict(day=DAY, parent_run=str(RUN), archive_commit=HEAD)
-        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(payload))
+        completed, out, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(payload))
         self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, 'delivered=true\n')
         self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
                                   '--input', '-'], {'event_type': SUPPLEMENT, 'client_payload': payload}]])
-        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(dict(payload, parent_run='2')))
+        completed, out, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(payload), API_FAIL='1')
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(out)
+        completed, out, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(dict(payload, parent_run='2')))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertFalse(calls)
+        self.assertFalse(out)
         batches = [dict(payload, batch=ordinal) for ordinal in (1, 2, 3)]
-        completed, _, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(batches))
+        completed, out, calls = self.execute(code, NOTICE_PAYLOAD=json.dumps(batches))
         self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, 'delivered=true\n')
         self.assertEqual([call[1]['client_payload'] for call in calls], batches)
         for changed in ([batches[0], batches[0]], [batches[0], batches[2]], batches + [batches[0]],
                         [batches[0], dict(batches[1], archive_commit='c' * 40)]):
