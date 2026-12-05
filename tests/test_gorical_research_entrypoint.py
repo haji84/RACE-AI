@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from race_ai.gorical import official, retained_phase_audit, score_privacy
+from race_ai.gorical import official, profile_home_trial, retained_phase_audit, score_privacy
 from scripts import keirin_gorical
 
 
@@ -184,6 +184,39 @@ class MatchupReplayEntrypointTests(TestCase):
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup'", job)
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup-common-opponents'", job)
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d'", job)
+
+
+class ProfileHomeReplayEntrypointTests(TestCase):
+    def test_private_comparison_requires_the_first_protected_attempt_and_prints_only_the_projection(self):
+        workflow = '.github/workflows/keirin-gorical-research.yml'
+        key = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+        head = 'b' * 40
+        runtime = dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY='haji84/RACE-AI',
+                       GITHUB_REPOSITORY_ID='1416489937', GITHUB_REF='refs/heads/main', GITHUB_REF_PROTECTED='true',
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='official-replay', GITHUB_RUN_ATTEMPT='1',
+                       GITHUB_WORKFLOW_REF=f'haji84/RACE-AI/{workflow}@refs/heads/main', GITHUB_SHA=head)
+        day, archive = profile_home_trial.PROFILE_HOME_DAY, profile_home_trial.PROFILE_HOME_ARCHIVE
+        argv = ['official-profile-home-replay', '--repo', '.', '--day', day,
+                '--index-commit', archive, '--sealed-metrics', 'profile-home.metrics.sealed.json']
+        projection = dict(schema=profile_home_trial.PROFILE_HOME_PUBLIC_SCHEMA, evidence_sha256='a' * 64)
+        expected = dict(schema=profile_home_trial.PROFILE_HOME_PUBLIC_SCHEMA, study_evidence_sha256='a' * 64)
+        details = dict(scores='private metrics sentinel')
+        with (patch.object(profile_home_trial, 'run_profile_home_replay', return_value=(projection, details)) as run,
+              patch.object(keirin_gorical, 'check_output', return_value=head),
+              patch.object(keirin_gorical, '_seal_metrics_report', return_value=expected) as seal):
+            for change in ({'GITHUB_REF_PROTECTED': 'false'}, {'GITHUB_RUN_ATTEMPT': '2'}):
+                with (patch.dict(os.environ, (runtime | change) | {key: 'fixture-only'}, clear=True),
+                      redirect_stderr(StringIO())):
+                    self.assertEqual(keirin_gorical.main(argv), 2)
+            run.assert_not_called()
+            seal.assert_not_called()
+            with (patch.dict(os.environ, runtime | {key: 'fixture-only'}, clear=True),
+                  redirect_stdout(StringIO()) as output):
+                self.assertEqual(keirin_gorical.main(argv), 0)
+                self.assertNotIn(key, os.environ)
+        run.assert_called_once_with(Path('.'), day, index_commit=archive, private_pem=b'fixture-only')
+        self.assertEqual(seal.call_args.args[1:], (expected, details, score_privacy.PROFILE_HOME_METRICS_SCOPE))
+        self.assertEqual(json.loads(output.getvalue()), expected)
 
 
 class LineHoldReplayEntrypointTests(TestCase):

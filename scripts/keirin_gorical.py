@@ -86,6 +86,12 @@ def _parser():
                           help='Compare authenticated historical bank geometry in the official replay.')
     official.add_argument('--compare-profile-finish-form', action='store_true',
                           help='Compare prior form with authenticated individual finishes.')
+    profile_home = commands.add_parser('official-profile-home-replay',
+                                        help='Run the fixed official H-count research comparison.')
+    profile_home.add_argument('--repo', type=Path, required=True)
+    profile_home.add_argument('--day', required=True)
+    profile_home.add_argument('--index-commit', required=True)
+    profile_home.add_argument('--sealed-metrics', type=Path, required=True)
     line_hold = commands.add_parser('official-line-hold-replay',
                                     help='Replay independently witnessed official starter cards with unconfirmed lines.')
     line_hold.add_argument('--repo', type=Path, required=True)
@@ -262,8 +268,7 @@ def _seal_metrics_report(args, report, metrics, scope):
     return dict(report, evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
 
 
-def _require_line_hold_runtime(repo, task):
-    workflow = f'.github/workflows/keirin-gorical-{task.removeprefix("official-")}.yml'
+def _require_protected_replay(repo, job, workflow, error_prefix):
     runtime = {
         'GITHUB_ACTIONS': 'true',
         'GITHUB_REPOSITORY': 'haji84/RACE-AI',
@@ -271,14 +276,37 @@ def _require_line_hold_runtime(repo, task):
         'GITHUB_REF': 'refs/heads/main',
         'GITHUB_REF_PROTECTED': 'true',
         'GITHUB_EVENT_NAME': 'workflow_dispatch',
-        'GITHUB_JOB': task,
+        'GITHUB_JOB': job,
         'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{workflow}@refs/heads/main',
     }
     if any(os.getenv(key) != value for key, value in runtime.items()):
-        raise ValueError('GORICAL_LINE_HOLD_UNTRUSTED_RUNTIME')
+        raise ValueError(f'{error_prefix}_UNTRUSTED_RUNTIME')
     head = check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=repo, text=True).strip()
     if re.fullmatch(r'[a-f0-9]{40}', head) is None or os.getenv('GITHUB_SHA') != head:
-        raise ValueError('GORICAL_LINE_HOLD_CHECKOUT_MISMATCH')
+        raise ValueError(f'{error_prefix}_CHECKOUT_MISMATCH')
+
+
+def _require_line_hold_runtime(repo, task):
+    workflow = f'.github/workflows/keirin-gorical-{task.removeprefix("official-")}.yml'
+    _require_protected_replay(repo, task, workflow, 'GORICAL_LINE_HOLD')
+
+
+def _profile_home_report(args):
+    from race_ai.gorical.profile_home_trial import run_profile_home_replay
+    from race_ai.gorical.score_privacy import PROFILE_HOME_METRICS_SCOPE
+    from research.chatgpt_dt_r1.policy import checked_sha
+
+    _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
+                              'GORICAL_PROFILE_HOME')
+    key = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+    if os.getenv('GITHUB_RUN_ATTEMPT') != '1' or not os.getenv(key):
+        raise ValueError('GORICAL_PROFILE_HOME_FIRST_PROTECTED_ATTEMPT_REQUIRED')
+    private = os.environ.pop(key).encode()
+    projection, metrics = run_profile_home_replay(args.repo, args.day, index_commit=args.index_commit,
+                                                   private_pem=private)
+    projection = projection.copy()
+    projection['study_evidence_sha256'] = checked_sha(projection.pop('evidence_sha256'))
+    return _seal_metrics_report(args, projection, metrics, PROFILE_HOME_METRICS_SCOPE)
 
 
 def _line_hold_replay_report(args, config):
@@ -444,6 +472,10 @@ def main(argv=None):
             return 0 if report['replayed_races'] else 2
         if args.command == 'official-line-hold-outcomes':
             report = _line_hold_outcomes_report(args)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'official-profile-home-replay':
+            report = _profile_home_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'previous-venue-audit':

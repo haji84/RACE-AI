@@ -752,8 +752,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             if stage == 4:
                 action[(energy > 0.11) & (willingness > 0.22)] = 5
             if first_surge_opportunity is not None:
-                # Only the first eligible surge choice can use the reviewed
-                # teacher. Motion, lane clearance and effort use the usual rules.
+                # Change only the first eligible surge choice. Motion, lane
+                # clearance and effort use the usual rules.
                 eligible = active & first_surge_opportunity & (front_gap > 2) & ~can_follow & ~close
                 choose_surge = willingness > 0.31 - tactical_surge_shifts
                 action[eligible] = 2 * choose_surge[eligible]
@@ -1057,7 +1057,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
-            _dynamic_review=None, include_line_joint=False):
+            _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1073,6 +1073,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Research acceleration-aware crossings use the same curve for position, speed and the clock.
     Research opening placement may use caller-authenticated, complete reviewed INITIAL orders.
     Research tactical evidence must be an independently reviewed surge-choice packet.
+    The official profile H-count prior is a separate fixed research input for the same surge choice.
     A bound observed line fit adjusts only the first open following choice after FINAL_BACK.
     Optional line diagnostics pair FINAL_BACK and GOAL leaders within each trial.
     """
@@ -1097,6 +1098,16 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_ACCELERATION_CROSSINGS_FLAG')
     if type(reviewed_start) is not bool:
         raise ValueError('GORICAL_REVIEWED_START_FLAG')
+    if _profile_home_evidence is not None and (
+        config != SimulationConfig(trials=1000, max_trials=1000) or final_pace_scale != 1.
+        or any(value is not None for value in (tactical_evidence, programmed_distance, _matchup_evidence,
+                                               profile_finish_evidence, line_role_form, rider_final_speed_mps,
+                                               completed_activity_days, observed_line_follow, _dynamic_review))
+        or any((reviewed_start, weaken_late_line_following, omit_recent_race_load,
+                acceleration_aware_crossings, include_line_joint, include_half_lap_times,
+                include_final_lap_times, include_early_half_lap_times))
+    ):
+        raise ValueError('GORICAL_PROFILE_HOME_FIXED_RESEARCH')
     if reviewed_start and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.
@@ -1221,6 +1232,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         tactical_shifts, tactical_summary = fit_open_space_surge(card, admitted, tactical_evidence, as_of)
         if tactical_shifts:
             surge_vector = np.array([tactical_shifts.get(car, 0.) for car in card['cars']])
+    profile_home_shifts_used = {}
+    if _profile_home_evidence is not None:
+        from .profile_home_trial import PROFILE_HOME_VERSION, profile_home_shifts
+
+        profile_home_shifts_used = profile_home_shifts(_profile_home_evidence, card, as_of)
+        if not profile_home_shifts_used:
+            raise ValueError('GORICAL_PROFILE_HOME_NO_VARIATION')
+        surge_vector = np.array([profile_home_shifts_used.get(car, 0.) for car in card['cars']])
     start_offsets, start_evidence, start_vector = {}, (), None
     if start_orders:
         from .start_trial import fit_reviewed_start
@@ -1373,12 +1392,18 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         history_sha = _sha(dict(history_sha256=history_sha, reviewed_start_orders_sha256=start_hash))
         input_evidence['history_sha256'] = history_sha
         model_version = START_VERSION
-    if surge_vector is not None:
+    if tactical_summary is not None and tactical_shifts:
         review_sha = tactical_summary['review_packet_sha256']
         forecast_config['tactical_review_packet_sha256'] = review_sha
         history_sha = _sha(dict(history_sha256=history_sha, tactical_review_packet_sha256=review_sha))
         input_evidence['history_sha256'] = history_sha
         model_version = TACTICAL_VERSION
+    if profile_home_shifts_used:
+        profile_sha = _profile_home_evidence.evidence_sha256
+        input_evidence['profile_home_evidence_sha256'] = profile_sha
+        forecast_config['profile_home_evidence_sha256'] = profile_sha
+        model_version = PROFILE_HOME_VERSION
+        schema = 'RACE_AI_GORICAL_PROFILE_HOME_DISTRIBUTION_V1'
     if programmed_evidence is not None:
         input_evidence['programmed_distance'] = programmed_evidence
         forecast_config['programmed_distance'] = programmed_evidence
@@ -1449,12 +1474,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if start_vector is not None:
         result['coverage'].update(start_reviewed_order_races=len(start_evidence),
                                   start_adjusted_rider_starts=sum(bool(offset) for offset in start_offsets.values()))
-    if surge_vector is not None:
+    if tactical_summary is not None and tactical_shifts:
         result['coverage'].update(
             tactical_reviewed_opportunities=tactical_summary['admitted_opportunities'],
             tactical_reviewed_surge_starts=tactical_summary['admitted_starts'],
             tactical_adjusted_rider_starts=len(tactical_shifts),
         )
+    if profile_home_shifts_used:
+        result['coverage']['profile_home_adjusted_rider_starts'] = len(profile_home_shifts_used)
     if matchup_adjustments:
         result['coverage'].update(
             matchup_supported_pairs=len(_matchup_evidence.pairs),

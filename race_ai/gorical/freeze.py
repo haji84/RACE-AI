@@ -26,6 +26,7 @@ from .pace_archive import read_future_registration_with_budget
 from .pace_trial import (check_early_half_lap_times, check_final_lap_times, check_half_lap_times, checked_pace_trial,
                          make_pace_trial_with_budget)
 from .pairing import checked_matched_models, make_matched_inputs
+from .profile_home_trial import PROFILE_HOME_VERSION
 from .replay import JST, seed_for
 from .ticket_selection import make_selection, validate_selection_metadata
 
@@ -117,6 +118,8 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           'RESEARCH_REVIEWED_START_NOT_ADMITTED_FOR_P1')
     _need('tactical_review_packet_sha256' not in forecast['config'] and forecast['model_version'] != TACTICAL_VERSION,
           'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1')
+    _need('profile_home_evidence_sha256' not in forecast['config']
+          and forecast['model_version'] != PROFILE_HOME_VERSION, 'RESEARCH_PROFILE_HOME_NOT_ADMITTED_FOR_P1')
     _need('reviewed_line_follow_sha256' not in forecast['config'] and forecast['model_version'] != LINE_FOLLOW_VERSION,
           'RESEARCH_LINE_FOLLOW_NOT_ADMITTED_FOR_P1')
     _need('matchup_evidence_sha256' not in forecast['config']
