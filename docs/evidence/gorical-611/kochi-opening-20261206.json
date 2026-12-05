@@ -1,0 +1,973 @@
+{
+  "code": {
+    "engine_sha256": "497e5ec624eb2ad59b6b74c9e8da50226d1bbf5ecf1e7e47babcd494c375eab4",
+    "evaluator_sha256": "19a5b08a4801eaca83fe2beae41aeb4bbff927ad154532612578189f6224a1ba",
+    "model_version": "gorical-motion-v3",
+    "numpy_version": "2.3.5",
+    "replay_sha256": "20208b48879e9437361e22a4799b8129837ed88140573250839bb5b014be34f9",
+    "study_sha256": "9d3adbc90796dc25cc02f94b200884a9d88fad97f49064c24c2b1e2463f5ac3f"
+  },
+  "dataset": {
+    "ledger_sha256": "a8027f49de32b84ca7ea9037a8123405e164ad5055c2a56033c63fbb6db8aa3b",
+    "program_sha256": "d2c567875d9cf59b6eb2e4383bc121512fa949b5595717ac1b60922c921e9c35",
+    "supplement_sha256": [
+      "abcbb8e5487fa5e2345541b552dc29c7d1dc9e7510cecd29deb5c01ed8163f10",
+      "b9543f11784ac7f8d19ce7980fe91bce7f24cf78f28793db5567ba796470d2aa"
+    ]
+  },
+  "inventory": {
+    "cancelled": {
+      "female": 2,
+      "male": 5
+    },
+    "chronological_coverage": {
+      "fit": {
+        "B_marker": 424,
+        "S_marker": 100,
+        "admitted_S_marker": 99,
+        "archived_lines_unclocked": 886,
+        "dead_heat": 4,
+        "female": 94,
+        "incident_or_disqualification": 73,
+        "incomplete_finish": 15,
+        "male": 1274,
+        "male_entrant_starts": 9018,
+        "male_ledger": 1274,
+        "male_results_in_census": 1236,
+        "male_starts_with_registration": 3135,
+        "ordered_finish": 1181,
+        "races_with_scratches": 16,
+        "result_missing": 1,
+        "reviewed_full_initial": 0,
+        "scratches": 22,
+        "strict_admitted_history_candidate": 1179,
+        "usable_unique_podium": 1236
+      },
+      "test": {
+        "B_marker": 356,
+        "S_marker": 345,
+        "admitted_S_marker": 345,
+        "archived_lines_unclocked": 294,
+        "dead_heat": 1,
+        "female": 28,
+        "incident_or_disqualification": 16,
+        "incomplete_finish": 4,
+        "male": 358,
+        "male_entrant_starts": 2595,
+        "male_ledger": 358,
+        "male_results_in_census": 358,
+        "male_starts_with_registration": 2567,
+        "ordered_finish": 337,
+        "races_with_scratches": 0,
+        "reviewed_full_initial": 0,
+        "scratches": 0,
+        "strict_admitted_history_candidate": 337,
+        "usable_unique_podium": 356
+      },
+      "tune": {
+        "B_marker": 352,
+        "S_marker": 333,
+        "admitted_S_marker": 333,
+        "archived_lines_unclocked": 334,
+        "cancelled": 5,
+        "cancelled_calendar_slots": 5,
+        "dead_heat": 2,
+        "female": 53,
+        "incident_or_disqualification": 17,
+        "incomplete_finish": 2,
+        "male": 357,
+        "male_entrant_starts": 2432,
+        "male_ledger": 357,
+        "male_results_in_census": 352,
+        "male_starts_with_registration": 2321,
+        "ordered_finish": 331,
+        "races_with_scratches": 7,
+        "reviewed_full_initial": 0,
+        "scratches": 8,
+        "strict_admitted_history_candidate": 331,
+        "usable_unique_podium": 348
+      }
+    },
+    "classification": {
+      "female": 175,
+      "male": 1989
+    },
+    "known_calendar_slots": 2164,
+    "male_class": {
+      "A12": 526,
+      "CHALLENGE": 229,
+      "S": 293,
+      "unknown": 941
+    },
+    "male_count_bounds_in_enumerated_slots": [
+      1989,
+      1989
+    ],
+    "male_field_sizes": {
+      "5": 31,
+      "6": 93,
+      "7": 1698,
+      "8": 3,
+      "9": 158,
+      "unknown": 1
+    },
+    "male_grade": {
+      "F1": 610,
+      "F2": 856,
+      "G2": 48,
+      "G3": 47,
+      "unknown": 428
+    },
+    "male_reviewed_phase_records": {
+      "FINAL_BACK": 1,
+      "FOURTH_CORNER": 1
+    },
+    "normalized_ledgers": 2164,
+    "result_available": {
+      "female": 172,
+      "male": 1946
+    },
+    "result_held": {
+      "female": 1,
+      "male": 38
+    }
+  },
+  "marker_models": {
+    "test": {
+      "arms": {
+        "A": {
+          "brier": 0.681784468939884,
+          "ece_10_equal_width": 0.034918107132805194,
+          "hit1": 183.0,
+          "hit3": 270.5,
+          "log_loss": 1.5199464105355667,
+          "races": 345
+        },
+        "B": {
+          "brier": 0.8632527933479761,
+          "ece_10_equal_width": 0.03447902699865804,
+          "hit1": 58.76111111111111,
+          "hit3": 152.0095238095238,
+          "log_loss": 1.9856486767877848,
+          "races": 345
+        },
+        "uniform": {
+          "brier": 0.8608925695882217,
+          "ece_10_equal_width": 0.0,
+          "hit1": 47.99206349206349,
+          "hit3": 143.97619047619048,
+          "log_loss": 1.9762910445397508,
+          "races": 345
+        }
+      },
+      "b_minus_a_log_loss_ci95": [
+        0.3704527627907969,
+        0.5602813008373152
+      ],
+      "common_days": 39,
+      "feature_coverage": {
+        "A": {
+          "all_supported_races": 299,
+          "partial_or_full_races": 345,
+          "starts": 2500,
+          "supported_starts": 2408
+        },
+        "B": {
+          "all_supported_races": 0,
+          "partial_or_full_races": 239,
+          "starts": 2500,
+          "supported_starts": 374
+        }
+      },
+      "marked_races": 345,
+      "with_rider_history": {
+        "A": {
+          "brier": 0.6735264236942917,
+          "ece_10_equal_width": 0.03232732263473272,
+          "hit1": 128.0,
+          "hit3": 193.5,
+          "log_loss": 1.4887584079449283,
+          "races": 239
+        },
+        "B": {
+          "brier": 0.8631400321058817,
+          "ece_10_equal_width": 0.0497709803955524,
+          "hit1": 44.292857142857144,
+          "hit3": 108.6047619047619,
+          "log_loss": 1.9807847320065683,
+          "races": 239
+        },
+        "uniform": {
+          "brier": 0.85973301454473,
+          "ece_10_equal_width": 0.0,
+          "hit1": 33.52380952380952,
+          "hit3": 100.57142857142857,
+          "log_loss": 1.9672768528200757,
+          "races": 239
+        }
+      }
+    },
+    "tune": {
+      "arms": {
+        "A": {
+          "brier": 0.651126973579626,
+          "ece_10_equal_width": 0.01794048957741603,
+          "hit1": 182.0,
+          "hit3": 276.5,
+          "log_loss": 1.4103444850942617,
+          "races": 333
+        },
+        "B": {
+          "brier": 0.8421346288759677,
+          "ece_10_equal_width": 0.012394634861538936,
+          "hit1": 64.62380952380953,
+          "hit3": 157.47142857142856,
+          "log_loss": 1.9015698365907507,
+          "races": 333
+        },
+        "uniform": {
+          "brier": 0.855097955097955,
+          "ece_10_equal_width": 0.0,
+          "hit1": 48.25238095238095,
+          "hit3": 144.75714285714284,
+          "log_loss": 1.933073056373023,
+          "races": 333
+        }
+      },
+      "b_minus_a_log_loss_ci95": [
+        0.3623770132042998,
+        0.615980199851102
+      ],
+      "common_days": 45,
+      "feature_coverage": {
+        "A": {
+          "all_supported_races": 333,
+          "partial_or_full_races": 333,
+          "starts": 2304,
+          "supported_starts": 2304
+        },
+        "B": {
+          "all_supported_races": 0,
+          "partial_or_full_races": 185,
+          "starts": 2304,
+          "supported_starts": 261
+        }
+      },
+      "marked_races": 333,
+      "with_rider_history": {
+        "A": {
+          "brier": 0.677966218347812,
+          "ece_10_equal_width": 0.009759555763982717,
+          "hit1": 96.0,
+          "hit3": 146.0,
+          "log_loss": 1.4847655316479058,
+          "races": 185
+        },
+        "B": {
+          "brier": 0.8327277888621988,
+          "ece_10_equal_width": 0.022310342750770092,
+          "hit1": 43.0,
+          "hit3": 92.6,
+          "log_loss": 1.8823861030927114,
+          "races": 185
+        },
+        "uniform": {
+          "brier": 0.856061776061776,
+          "ece_10_equal_width": 0.0,
+          "hit1": 26.628571428571426,
+          "hit3": 79.88571428571429,
+          "log_loss": 1.9390918987008012,
+          "races": 185
+        }
+      }
+    }
+  },
+  "operational_model_changed": false,
+  "paired_simulation": {
+    "arms": {
+      "control": {
+        "B_marker": {
+          "brier": 0.8331792306924354,
+          "ece_10_equal_width": 0.07905654171742445,
+          "hit1": 93,
+          "hit3": 208,
+          "log_loss": 1.8923164951365365,
+          "races": 354
+        },
+        "S_marker": {
+          "brier": 0.8622016770427064,
+          "ece_10_equal_width": 0.04177549390406775,
+          "hit1": 39,
+          "hit3": 149,
+          "log_loss": 1.9808472158925798,
+          "races": 343
+        },
+        "reviewed_FINAL_BACK": {
+          "brier": 0.8684099871800016,
+          "ece_10_equal_width": 0.16599997685714288,
+          "hit1": 0,
+          "hit3": 0,
+          "log_loss": 1.9805015586282455,
+          "races": 1
+        },
+        "reviewed_FOURTH_CORNER": {
+          "brier": 0.8724179831640015,
+          "ece_10_equal_width": 0.16499997785714288,
+          "hit1": 0,
+          "hit3": 0,
+          "log_loss": 1.9951003428259182,
+          "races": 1
+        },
+        "top3": {
+          "brier": 0.24098246684761535,
+          "ece_10_equal_width": 0.016594804187669707,
+          "log_loss": 0.6748550264040665,
+          "picked_hits": 490,
+          "picked_total": 1068,
+          "races": 356,
+          "starts": 2579
+        },
+        "trifecta": {
+          "brier": 0.9964459023610013,
+          "ece_10_equal_width": 0.009485947226636347,
+          "hit1": 1,
+          "hit4": 9,
+          "log_loss": 6.047989872862992,
+          "races": 356
+        },
+        "winner": {
+          "brier": 0.8593629003640842,
+          "ece_10_equal_width": 0.019766815327670773,
+          "hit1": 59,
+          "hit3": 177,
+          "log_loss": 1.9684538893680044,
+          "races": 356
+        }
+      },
+      "opening_prior": {
+        "B_marker": {
+          "brier": 0.8336389556938625,
+          "ece_10_equal_width": 0.07540954944466864,
+          "hit1": 81,
+          "hit3": 202,
+          "log_loss": 1.8895368167149755,
+          "races": 354
+        },
+        "S_marker": {
+          "brier": 0.682671964102319,
+          "ece_10_equal_width": 0.025859784288490915,
+          "hit1": 182,
+          "hit3": 269,
+          "log_loss": 1.524976049256354,
+          "races": 343
+        },
+        "reviewed_FINAL_BACK": {
+          "brier": 1.0065398169200337,
+          "ece_10_equal_width": 0.3019998408571428,
+          "hit1": 0,
+          "hit3": 0,
+          "log_loss": 2.465103341819783,
+          "races": 1
+        },
+        "reviewed_FOURTH_CORNER": {
+          "brier": 1.0100838138320332,
+          "ece_10_equal_width": 0.2999998428571428,
+          "hit1": 0,
+          "hit3": 0,
+          "log_loss": 2.4889139500154034,
+          "races": 1
+        },
+        "top3": {
+          "brier": 0.23528541837921677,
+          "ece_10_equal_width": 0.01966421093447047,
+          "log_loss": 0.6637806429137227,
+          "picked_hits": 534,
+          "picked_total": 1068,
+          "races": 356,
+          "starts": 2579
+        },
+        "trifecta": {
+          "brier": 0.9954198286153962,
+          "ece_10_equal_width": 0.008407288192928481,
+          "hit1": 4,
+          "hit4": 15,
+          "log_loss": 5.853098311584283,
+          "races": 356
+        },
+        "winner": {
+          "brier": 0.8443383239300971,
+          "ece_10_equal_width": 0.020924076075129278,
+          "hit1": 90,
+          "hit3": 198,
+          "log_loss": 1.924126630113453,
+          "races": 356
+        }
+      }
+    },
+    "excluded_normalized_male_races": {
+      "dead_heat": 1,
+      "incomplete_finish": 1
+    },
+    "mean_distinct_sampled_openings": {
+      "control": 912.0505617977528,
+      "opening_prior": 714.5477528089888
+    },
+    "opening_minus_control": {
+      "B_marker_brier": {
+        "day_bootstrap_ci95": [
+          -0.012757144231374798,
+          0.012377531097748072
+        ],
+        "mean": 0.0004597250014270847
+      },
+      "B_marker_hit1": {
+        "day_bootstrap_ci95": [
+          -0.10160427807486631,
+          0.0345821325648415
+        ],
+        "mean": -0.03389830508474576
+      },
+      "B_marker_log_loss": {
+        "day_bootstrap_ci95": [
+          -0.04376005033266088,
+          0.033473731406842656
+        ],
+        "mean": -0.0027796784215609856
+      },
+      "S_marker_brier": {
+        "day_bootstrap_ci95": [
+          -0.21718165532093314,
+          -0.14225416463095977
+        ],
+        "mean": -0.17952971294038741
+      },
+      "S_marker_hit1": {
+        "day_bootstrap_ci95": [
+          0.35398230088495575,
+          0.4782608695652174
+        ],
+        "mean": 0.41690962099125367
+      },
+      "S_marker_log_loss": {
+        "day_bootstrap_ci95": [
+          -0.5430241885724829,
+          -0.3668062525570852
+        ],
+        "mean": -0.4558711666362257
+      },
+      "reviewed_FINAL_BACK_brier": {
+        "day_bootstrap_ci95": null,
+        "mean": 0.13812982974003207
+      },
+      "reviewed_FINAL_BACK_hit1": {
+        "day_bootstrap_ci95": null,
+        "mean": 0
+      },
+      "reviewed_FINAL_BACK_log_loss": {
+        "day_bootstrap_ci95": null,
+        "mean": 0.4846017831915377
+      },
+      "reviewed_FOURTH_CORNER_brier": {
+        "day_bootstrap_ci95": null,
+        "mean": 0.13766583066803162
+      },
+      "reviewed_FOURTH_CORNER_hit1": {
+        "day_bootstrap_ci95": null,
+        "mean": 0
+      },
+      "reviewed_FOURTH_CORNER_log_loss": {
+        "day_bootstrap_ci95": null,
+        "mean": 0.4938136071894852
+      },
+      "top3_brier": {
+        "day_bootstrap_ci95": [
+          -0.01206685773026316,
+          7.573938942665649e-05
+        ],
+        "mean": -0.0056970484683986035
+      },
+      "top3_hit_share": {
+        "day_bootstrap_ci95": [
+          0.008680555555555554,
+          0.0784313725490196
+        ],
+        "mean": 0.04119850187265917
+      },
+      "top3_log_loss": {
+        "day_bootstrap_ci95": [
+          -0.02445183289820909,
+          0.0011623113346846447
+        ],
+        "mean": -0.011074383490343799
+      },
+      "trifecta_brier": {
+        "day_bootstrap_ci95": [
+          -0.0022059813637921926,
+          5.868910093343822e-06
+        ],
+        "mean": -0.0010260737456050076
+      },
+      "trifecta_hit1": {
+        "day_bootstrap_ci95": [
+          0.0,
+          0.01775147928994083
+        ],
+        "mean": 0.008426966292134831
+      },
+      "trifecta_log_loss": {
+        "day_bootstrap_ci95": [
+          -0.48544443311000546,
+          0.1381641284188951
+        ],
+        "mean": -0.19489156127870855
+      },
+      "winner_brier": {
+        "day_bootstrap_ci95": [
+          -0.03380533122853142,
+          0.0017476253821058362
+        ],
+        "mean": -0.015024576433987193
+      },
+      "winner_hit1": {
+        "day_bootstrap_ci95": [
+          0.027855153203342618,
+          0.14534883720930233
+        ],
+        "mean": 0.08707865168539326
+      },
+      "winner_log_loss": {
+        "day_bootstrap_ci95": [
+          -0.10120873100069949,
+          0.005683688786351946
+        ],
+        "mean": -0.04432725925455152
+      }
+    },
+    "paired_days": 39,
+    "paired_races": 356
+  },
+  "protocol": {
+    "calibration": "tune_temperature_log_loss",
+    "geometry": {
+      "bank_angle_deg": 24.4975,
+      "lap_m": 500,
+      "source_url": "https://keirin.jp/pc/dfw/portal/guest/report/nikkan/H23/japanese/tenbo.html",
+      "straight_m": 52
+    },
+    "known_rider_id_only": true,
+    "lag_days": 2,
+    "marker_hit_tie_policy": "expected_hit_under_equal_likelihood_ties",
+    "marker_model_selected_on_tune": "A",
+    "outcome_admission": "source_census_scorable_and_consistent_local_ranks",
+    "rank_history": "fit_period_only",
+    "seed": "sha256_race_id_first_u64",
+    "selected_target": "published_S_marker",
+    "simulation": {
+      "baseline_days": 365.0,
+      "draft_strength": 0.19,
+      "form_weight": 1.0,
+      "max_trials": 1000,
+      "recency_days": 21.0,
+      "shrinkage": 8.0,
+      "tolerance": null,
+      "travel_weight": 1.0,
+      "trials": 1000
+    },
+    "target_roster": "date_based_archival_starter_roster",
+    "target_unclocked_card_features": false,
+    "temperatures": {
+      "A": 1.0,
+      "B": 2.0
+    },
+    "win_probabilities_not_bet_confidence": true
+  },
+  "schema": "GORICAL_OPENING_MARKER_STUDY_V1",
+  "scope": "SECONDARY_DATE_LAG_REPLAY",
+  "test_top3_conditions": {
+    "adjusted": [
+      {
+        "adjustment": "also_same_unclocked_line_size_and_role",
+        "day_bootstrap_ci95": [
+          -0.2608695652173913,
+          0.6875
+        ],
+        "days": 10,
+        "marker": "B",
+        "races": 17,
+        "risk_difference": 0.17647058823529413
+      },
+      {
+        "adjustment": "same_race_and_historical_strength",
+        "day_bootstrap_ci95": [
+          -0.05952380952380952,
+          0.1989247311827957
+        ],
+        "days": 32,
+        "marker": "B",
+        "races": 93,
+        "risk_difference": 0.07616487455197134
+      },
+      {
+        "adjustment": "also_same_unclocked_line_size_and_role",
+        "day_bootstrap_ci95": [
+          -0.6666666666666666,
+          0.16666666666666666
+        ],
+        "days": 10,
+        "marker": "S",
+        "races": 13,
+        "risk_difference": -0.3076923076923077
+      },
+      {
+        "adjustment": "same_race_and_historical_strength",
+        "day_bootstrap_ci95": [
+          -0.08939393939393939,
+          0.15183333333333335
+        ],
+        "days": 37,
+        "marker": "S",
+        "races": 101,
+        "risk_difference": 0.025742574257425748
+      }
+    ],
+    "by_condition": [
+      {
+        "group": "B_marker",
+        "rate": 0.556497175141243,
+        "starts": 354,
+        "top3": 197,
+        "value": "marked",
+        "wilson_ci95": [
+          0.5044137493150327,
+          0.6073675969041126
+        ]
+      },
+      {
+        "group": "B_marker",
+        "rate": 0.3912256897331524,
+        "starts": 2211,
+        "top3": 865,
+        "value": "others",
+        "wilson_ci95": [
+          0.37108903314741476,
+          0.4117396663586386
+        ]
+      },
+      {
+        "group": "S_marker",
+        "rate": 0.5714285714285714,
+        "starts": 343,
+        "top3": 196,
+        "value": "marked",
+        "wilson_ci95": [
+          0.5185509495198253,
+          0.6227239723612161
+        ]
+      },
+      {
+        "group": "S_marker",
+        "rate": 0.38907052779075196,
+        "starts": 2141,
+        "top3": 833,
+        "value": "others",
+        "wilson_ci95": [
+          0.3686353519754133,
+          0.40990305791658344
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.6123595505617978,
+        "starts": 356,
+        "top3": 218,
+        "value": "1",
+        "wilson_ci95": [
+          0.5608061159227731,
+          0.6615140143428819
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.4887640449438202,
+        "starts": 356,
+        "top3": 174,
+        "value": "2",
+        "wilson_ci95": [
+          0.43723593707919256,
+          0.5405320498942421
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.41292134831460675,
+        "starts": 356,
+        "top3": 147,
+        "value": "3",
+        "wilson_ci95": [
+          0.36297098472142414,
+          0.4647309143226935
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.40168539325842695,
+        "starts": 356,
+        "top3": 143,
+        "value": "4",
+        "wilson_ci95": [
+          0.3520716371239827,
+          0.4533982488935694
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.3848314606741573,
+        "starts": 356,
+        "top3": 137,
+        "value": "5",
+        "wilson_ci95": [
+          0.3357740550017887,
+          0.43634781147591517
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.21629213483146068,
+        "starts": 356,
+        "top3": 77,
+        "value": "6",
+        "wilson_ci95": [
+          0.17667389080385254,
+          0.26196778027536893
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.4183381088825215,
+        "starts": 349,
+        "top3": 146,
+        "value": "7",
+        "wilson_ci95": [
+          0.36774912899301526,
+          0.47070522897695866
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.1702127659574468,
+        "starts": 47,
+        "top3": 8,
+        "value": "8",
+        "wilson_ci95": [
+          0.0888636387649026,
+          0.3013977597262439
+        ]
+      },
+      {
+        "group": "car",
+        "rate": 0.3829787234042553,
+        "starts": 47,
+        "top3": 18,
+        "value": "9",
+        "wilson_ci95": [
+          0.25790681096421997,
+          0.5257343304358642
+        ]
+      },
+      {
+        "group": "class",
+        "rate": 0.42857142857142855,
+        "starts": 147,
+        "top3": 63,
+        "value": "A12",
+        "wilson_ci95": [
+          0.35139623824120986,
+          0.5093847422386808
+        ]
+      },
+      {
+        "group": "class",
+        "rate": 0.42857142857142855,
+        "starts": 147,
+        "top3": 63,
+        "value": "S",
+        "wilson_ci95": [
+          0.35139623824120986,
+          0.5093847422386808
+        ]
+      },
+      {
+        "group": "class",
+        "rate": 0.41225382932166305,
+        "starts": 2285,
+        "top3": 942,
+        "value": "unknown",
+        "wilson_ci95": [
+          0.3922346652793049,
+          0.4325675295364901
+        ]
+      },
+      {
+        "group": "field",
+        "rate": 0.5,
+        "starts": 42,
+        "top3": 21,
+        "value": "6",
+        "wilson_ci95": [
+          0.3552598959637448,
+          0.6447401040362553
+        ]
+      },
+      {
+        "group": "field",
+        "rate": 0.42857142857142855,
+        "starts": 2114,
+        "top3": 906,
+        "value": "7",
+        "wilson_ci95": [
+          0.407624311884709,
+          0.44977766750228115
+        ]
+      },
+      {
+        "group": "field",
+        "rate": 0.3333333333333333,
+        "starts": 423,
+        "top3": 141,
+        "value": "9",
+        "wilson_ci95": [
+          0.29008744694097854,
+          0.37957913045859226
+        ]
+      },
+      {
+        "group": "grade",
+        "rate": 0.43034825870646765,
+        "starts": 1206,
+        "top3": 519,
+        "value": "F1",
+        "wilson_ci95": [
+          0.4026688986880804,
+          0.45846993171391315
+        ]
+      },
+      {
+        "group": "grade",
+        "rate": 0.42947368421052634,
+        "starts": 950,
+        "top3": 408,
+        "value": "F2",
+        "wilson_ci95": [
+          0.3983429501784999,
+          0.4611724873600673
+        ]
+      },
+      {
+        "group": "grade",
+        "rate": 0.3333333333333333,
+        "starts": 423,
+        "top3": 141,
+        "value": "G2",
+        "wilson_ci95": [
+          0.29008744694097854,
+          0.37957913045859226
+        ]
+      },
+      {
+        "group": "unclocked_line_role",
+        "rate": 0.43625,
+        "starts": 800,
+        "top3": 349,
+        "value": "leader",
+        "wilson_ci95": [
+          0.40227068897958673,
+          0.47083861773663715
+        ]
+      },
+      {
+        "group": "unclocked_line_role",
+        "rate": 0.465,
+        "starts": 800,
+        "top3": 372,
+        "value": "second",
+        "wilson_ci95": [
+          0.4306869343317673,
+          0.4996475870026301
+        ]
+      },
+      {
+        "group": "unclocked_line_role",
+        "rate": 0.2631578947368421,
+        "starts": 171,
+        "top3": 45,
+        "value": "solo",
+        "wilson_ci95": [
+          0.202883319880773,
+          0.3338398317884871
+        ]
+      },
+      {
+        "group": "unclocked_line_role",
+        "rate": 0.3081232492997199,
+        "starts": 357,
+        "top3": 110,
+        "value": "third_or_later",
+        "wilson_ci95": [
+          0.26248274292332785,
+          0.3578491323336207
+        ]
+      },
+      {
+        "group": "unclocked_line_size",
+        "rate": 0.2631578947368421,
+        "starts": 171,
+        "top3": 45,
+        "value": "1",
+        "wilson_ci95": [
+          0.202883319880773,
+          0.3338398317884871
+        ]
+      },
+      {
+        "group": "unclocked_line_size",
+        "rate": 0.3662420382165605,
+        "starts": 942,
+        "top3": 345,
+        "value": "2",
+        "wilson_ci95": [
+          0.33607720299468835,
+          0.39749336779187694
+        ]
+      },
+      {
+        "group": "unclocked_line_size",
+        "rate": 0.4684385382059801,
+        "starts": 903,
+        "top3": 423,
+        "value": "3",
+        "wilson_ci95": [
+          0.43609424561080956,
+          0.5010502249627723
+        ]
+      },
+      {
+        "group": "unclocked_line_size",
+        "rate": 0.5625,
+        "starts": 112,
+        "top3": 63,
+        "value": "4",
+        "wilson_ci95": [
+          0.4700664958263496,
+          0.6507883357902824
+        ]
+      }
+    ]
+  },
+  "venue": "74",
+  "window": {
+    "first": "2023-12-06",
+    "fit_through": "2025-12-05",
+    "last": "2026-12-05",
+    "tune_through": "2026-06-05"
+  }
+}
