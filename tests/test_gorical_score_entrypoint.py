@@ -31,8 +31,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                         event='schedule', run_attempt=1, status='completed', conclusion='failure',
                         repository=repository, head_repository=repository)
         payload = dict(action='completed', workflow_run=observer)
-        settings = dict(GITHUB_EVENT_NAME='workflow_run', GORICAL_MATCHED_OBSERVER_REVIEW='true',
-                        GITHUB_JOB='ordered-result-review',
+        settings = dict(GITHUB_EVENT_NAME='workflow_run', GITHUB_JOB='matched-result-review',
                         GORICAL_RESULT_COMPLETION_RUN_ID=str(RUN), GORICAL_RESULT_COMPLETION_HEAD_SHA=HEAD,
                         GORICAL_RESULT_WRITER_WINDOW=json.dumps(dict(
                             started_at=(at - timedelta(minutes=8)).isoformat(),
@@ -111,6 +110,78 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         run.append.assert_called_once()
         self.assertEqual(run.result, 2)
         self.assertEqual(run.outputs, 'matched_observer_review=true\n')
+
+    def test_closed_matched_comparison_wakes_from_an_authenticated_registered_result_after_0019(self):
+        closes = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
+        day = '2026-12-09'
+        result = early_notice(day=day)
+        payload = result['client_payload']
+        revision = dict(evidence_sha256=payload['result_sha256'], producer_run_id=str(RUN), producer_commit=HEAD,
+                        observed_at=(closes - timedelta(minutes=1)).isoformat())
+        window = json.dumps(dict(started_at=(closes - timedelta(minutes=6)).isoformat(), completed_at=None))
+        archive = dict(archive_day=day, archive_results={'slot': [revision]}, GORICAL_RESULT_WRITER_WINDOW=window)
+        matched_mode = dict(GITHUB_JOB='matched-result-review')
+        with (patch.object(score, 'period_review_scope', return_value='fixed-scope'),
+              patch.object(score, 'read_matched_period_review', return_value=None) as stored,
+              patch.object(score, '_publish_ordered_result_review'),
+              patch.object(score, '_log_ordered_mc_review') as ordered,
+              patch.object(score, '_review_matched_period', return_value={'state': 'fixture-matched-reviewed'}) as evaluate):
+            open_parent = self.run_entrypoint(result, at=closes - timedelta(seconds=1), **archive)
+            self.assertEqual(open_parent.result, 0, open_parent.error)
+            self.assertNotIn('matched_observer_review=', open_parent.outputs)
+            open_child = self.run_entrypoint(result, at=closes - timedelta(seconds=1), **archive, **matched_mode)
+            self.assertEqual(open_child.result, 2)
+            open_child.fetch.assert_not_called()
+            stored.assert_not_called()
+
+            malformed_parent = self.run_entrypoint(result, at=closes, **(archive | {'archive_results': {}}))
+            self.assertEqual(malformed_parent.result, 2)
+            self.assertNotIn('matched_observer_review=', malformed_parent.outputs)
+            stored.assert_not_called()
+            evaluate.assert_not_called()
+
+            parent = self.run_entrypoint(result, at=closes, **archive)
+            self.assertEqual(parent.result, 0, parent.error)
+            self.assertIn('matched_observer_review=true\n', parent.outputs)
+            parent.read_cipher.assert_called_once_with(revision)
+            stored.return_value = {'evidence_sha256': 'b' * 64}
+            duplicate = self.run_entrypoint(result, at=closes, **archive)
+            self.assertNotIn('matched_observer_review=true\n', duplicate.outputs)
+
+            wrong_day = self.run_entrypoint(early_notice(day='2026-12-02'), at=closes, **archive, **matched_mode)
+            self.assertEqual(wrong_day.result, 2)
+            wrong_day.fetch.assert_not_called()
+            bad_archive = self.run_entrypoint(result, at=closes, **(archive | {'archive_results': {}}), **matched_mode)
+            self.assertEqual(bad_archive.result, 2)
+            evaluate.assert_not_called()
+
+            child = self.run_entrypoint(result, at=closes, **archive, **matched_mode)
+            self.assertEqual(child.result, 0, child.error)
+            child.read_cipher.assert_called_once_with(revision)
+            child.settle.assert_not_called()
+            evaluate.assert_called_once()
+            self.assertEqual(evaluate.call_args.args[1:4], ('a' * 40, HEAD, b'fixture-private'))
+            ordered.assert_not_called()
+            rows = list(map(json.loads, child.output.splitlines()))
+            self.assertEqual(rows[-1]['matched_comparison_review']['state'], 'fixture-matched-reviewed')
+
+    def test_new_matched_notice_waits_for_the_registered_final_days_official_result(self):
+        at = datetime(2026, 12, 9, 15, 22, tzinfo=timezone.utc)
+        notice = early_notice(day='2026-12-03')['client_payload']
+        with (TemporaryDirectory() as directory,
+              patch.object(score, 'period_review_scope', return_value='fixed-scope'),
+              patch.object(score, 'read_matched_period_review', return_value=None),
+              patch.object(score.official, 'RecordStore') as store,
+              patch.dict(os.environ, GITHUB_EVENT_NAME='repository_dispatch',
+                         GITHUB_OUTPUT=str(Path(directory) / 'output'))):
+            path = Path(os.environ['GITHUB_OUTPUT'])
+            store.return_value.index = {'results': {}}
+            score._plan_matched_observer_review(Path('.'), 'index', at, result_notice=notice)
+            store.assert_called_once_with(Path('.'), '2026-12-09', index_commit='index')
+            self.assertEqual(path.read_text(), 'matched_observer_review=false\n')
+            store.return_value.index = {'results': {'slot': ['retained-result']}}
+            score._plan_matched_observer_review(Path('.'), 'index', at, result_notice=notice)
+            self.assertTrue(path.read_text().endswith('matched_observer_review=true\n'))
 
     def test_ordered_result_review_requires_an_enrolled_date_after_jst_close(self):
         closes = datetime(2026, 12, 9, 15, tzinfo=timezone.utc)
