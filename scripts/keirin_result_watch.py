@@ -24,6 +24,7 @@ SCHEMA = 'RACE_AI_KEIRIN_RESULT_WATCH_V1'
 REPOSITORY = 'haji84/RACE-AI'
 JST = timezone(timedelta(hours=9))
 RESULT_RACE_BUDGET = 8
+RESULT_IMMEDIATE_NOTICE_SLOT_LIMIT = 4
 BACKLOG_EVERY_TICKS = 10
 PREFLIGHT_STAGES = frozenset({'RUNTIME_CONTEXT', 'ARCHIVE_AUTHORIZATION', 'OWNER_KEY',
     'PRIVATE_OUTPUT', 'CLOCK', 'SOURCE_COMMIT'})
@@ -234,6 +235,7 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         summary['result_ready_notices_sent' if sent else 'result_ready_notices_held'] += 1
 
     observer_clock = monotonic
+    immediate_limit = 0
     if selection is None:
         started = None
 
@@ -255,6 +257,8 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
     else:
         day, slots = selection
         scope = dict(days=(day,), slot_hashes=slots)
+        if 1 <= len(slots) <= RESULT_IMMEDIATE_NOTICE_SLOT_LIMIT:
+            immediate_limit = len(slots)
         summary['requested_slot_count'] = len(slots)
         summary['backlog_check_every_ticks'] = None
     def stop_check():
@@ -268,9 +272,20 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
         nonlocal last_state
         first = None
         latest_by_day = {}
+        notified = set()
 
         def on_result_ready(**evidence):
             nonlocal first
+            if immediate_limit:
+                # A selected poll can be interrupted after archive readback but
+                # before settle_tick returns. Wake each selected result now.
+                result = evidence['result_sha256']
+                if evidence['day'] != day or (result not in notified and len(notified) >= immediate_limit):
+                    summary['result_ready_notices_held'] += 1
+                elif result not in notified:
+                    notified.add(result)
+                    notify(**evidence)
+                return
             if first is None:
                 first = evidence
                 notify(**evidence)
@@ -280,8 +295,8 @@ def _run_official_sp_watch(*,summary,repo,root,private,commit,clock,monotonic,sl
             clock=clock,max_races=RESULT_RACE_BUDGET,context=context,publish=True,source_commit=commit,
             on_result_ready=on_result_ready,**scope)
         # The final pin for each day includes its intermediate result revisions.
-        for day, latest in latest_by_day.items():
-            if day != first['day'] or latest['result_sha256'] != first['result_sha256']:
+        for result_day, latest in latest_by_day.items():
+            if result_day != first['day'] or latest['result_sha256'] != first['result_sha256']:
                 notify(**latest)
         last_state=out['state']
         summary['provider_requests']+=out['source_requests']

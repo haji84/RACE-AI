@@ -225,6 +225,77 @@ class ResultWatchTests(unittest.TestCase):
         self.assertEqual(out['state'], 'RESULT_OBSERVER_WINDOW_ENDED')
         self.assertEqual((out['ticks'], out['publication_acks']), (1, 1))
 
+    def test_scoped_observer_notifies_each_archived_result_before_interrupted_tick(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        ready = [dict(day=DAY, archive_commit=key * 40, result_sha256=key * 64) for key in '1234']
+        calls_before_interruption = []
+
+        def settle(**kwargs):
+            for payload in ready[:2]:
+                kwargs['on_result_ready'](**payload)
+                calls_before_interruption.append(dispatch.call_count)
+            raise TimeoutError('fixture: observer interrupted after two result writes')
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', side_effect=settle),
+              patch.object(watch, '_dispatch_official_result_ready', return_value=True) as dispatch):
+            report = self.run_case(max_ticks=1, observation_day=DAY,
+                                   observation_slots=','.join(key * 64 for key in 'abcd'))
+        self.assertEqual(report['state'], 'HOLD_RESULT_OBSERVER_TICK_FAILED')
+        self.assertEqual(calls_before_interruption, [1, 2])
+        self.assertEqual(report['result_ready_notices_sent'], 2)
+        self.assertEqual([call.args[:3] for call in dispatch.call_args_list],
+                         [(item['day'], item['archive_commit'], item['result_sha256']) for item in ready[:2]])
+        self.http.assert_not_called()
+
+    def test_immediate_selected_notices_are_bounded_deduplicated_and_leave_large_scope_coalesced(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        ready = [dict(day=DAY, archive_commit=key * 40, result_sha256=key * 64) for key in '12345']
+
+        def settle(**kwargs):
+            wrong_day = dict(ready[0], day='2026-01-02')
+            payloads = [wrong_day] if len(kwargs['slot_hashes']) == 4 else []
+            for payload in [*payloads, ready[0], ready[0], *ready[1:]]:
+                kwargs['on_result_ready'](**payload)
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=0,
+                        provider_denied=False, source_unavailable=False, publication_acks=0,
+                        published_races=0, safe_diagnostics=[])
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        for size, archives in ((4, '1234'), (5, '15')):
+            with (self.subTest(size=size), patch.dict('os.environ', runtime),
+                  patch.object(continuation, 'settle_tick', side_effect=settle),
+                  patch.object(watch, '_dispatch_official_result_ready', return_value=False) as dispatch):
+                report = self.run_case(max_ticks=1, observation_day=DAY,
+                                       observation_slots=','.join(key * 64 for key in 'abcde'[:size]))
+                self.assertEqual([call.args[1] for call in dispatch.call_args_list], [key * 40 for key in archives])
+                self.assertEqual(report['result_ready_notices_held'], len(archives) + (2 if size == 4 else 0))
+                self.assertEqual(report['result_ready_notices_sent'], 0)
+
+    def test_selected_notice_budget_resets_for_a_new_revision_on_a_later_tick(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        revisions = iter('12')
+
+        def settle(**kwargs):
+            key = next(revisions)
+            kwargs['on_result_ready'](day=DAY, archive_commit=key * 40, result_sha256=key * 64)
+            return dict(state='OFFICIAL_SP_RESULT_POLL_COMPLETE', source_requests=0,
+                        provider_denied=False, source_unavailable=False, publication_acks=0,
+                        published_races=0, safe_diagnostics=[])
+
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime), patch.object(continuation, 'settle_tick', side_effect=settle),
+              patch.object(watch, '_dispatch_official_result_ready', return_value=True) as dispatch):
+            report = self.run_case(max_ticks=2, observation_day=DAY, observation_slots='a' * 64)
+        self.assertEqual(report['result_ready_notices_sent'], 2)
+        self.assertEqual([call.args[1] for call in dispatch.call_args_list], ['1' * 40, '2' * 40])
+
     def test_official_observer_notifies_first_result_immediately_and_coalesces_the_rest_of_the_poll(self):
         from scripts import keirin_official_nationwide_continuation as continuation
 
