@@ -1,0 +1,108 @@
+"""Append only independently read-back GORICAL trifectas to the public Site feed."""
+
+from datetime import datetime, timedelta, timezone
+import re
+
+from race_ai import keirin_public_forecasts as public
+from race_ai.keirin_nationwide_forecast_view import MAX_RACES
+from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, check_race_day, checked_day, clock
+
+from .official import T15
+from .publication import checked_packet
+from .ticket_selection import MAX_TICKETS
+
+
+SCHEMA = 'RACE_AI_KEIRIN_GORICAL_SITE_V1'
+_FIELDS = {'race_id', 'cutoff_at', 'verified_at', 'trifecta'}
+_TICKET = re.compile(r'[1-9]-[1-9]-[1-9]')
+# Allow the existing Git writer's remote checks and write to complete by cutoff.
+_WRITE_RESERVE = timedelta(minutes=2)
+_RETRY = {'KEIRIN_NOTE_FEED_CONCURRENT_UPDATE', 'KEIRIN_NOTE_FEED_REMOTE_READBACK'}
+
+
+def _need(ok, reason):
+    if not ok:
+        raise ValueError('GORICAL_SITE_' + reason)
+
+
+def checked(body):
+    _need(type(body) is dict and body.keys() == {'schema', 'day', 'races'} and body['schema'] == SCHEMA,
+          'FIELDS')
+    day = checked_day(body['day']).isoformat()
+    races = body['races']
+    _need(type(races) is list and len(races) <= MAX_RACES, 'RACES')
+    race_id_pattern = re.compile(day.replace('-', '') + r'[0-9]{2}(?:0[1-9]|1[0-2])')
+    previous_id = ''
+    for row in races:
+        _need(type(row) is dict and row.keys() == _FIELDS, 'ROW_FIELDS')
+        race_id, cutoff, verified, tickets = (row[k] for k in ('race_id', 'cutoff_at', 'verified_at', 'trifecta'))
+        _need(type(race_id) is str and race_id_pattern.fullmatch(race_id) and previous_id < race_id,
+              'RACE_ID')
+        previous_id = race_id
+        _need(clock(cutoff).isoformat() == cutoff and clock(verified).isoformat() == verified, 'CLOCK_FORMAT')
+        check_race_day(day, cutoff)
+        check_race_day(day, verified)
+        _need(clock(verified) <= clock(cutoff) - T15, 'T15')
+        _need(type(tickets) is list and 1 <= len(tickets) <= MAX_TICKETS and
+              all(type(ticket) is str and _TICKET.fullmatch(ticket) and len(set(ticket.split('-'))) == 3
+                  for ticket in tickets) and len(set(tickets)) == len(tickets), 'TICKETS')
+    return body
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def publish(repo, packet, *, store=None, now=_now):
+    """Use the existing canonical public branch and change only the daily GORICAL file."""
+    checked_packet(packet)
+    day = packet['day']
+    path = f'gorical/{day}.json'
+    store = store or public.PublicForecastGit(repo)
+    parent = store.head()
+    _need(parent is not None, 'PUBLIC_BRANCH_REQUIRED')
+    previous = public._previous_candidates(store, parent, path, day, checked)
+    prior = {row['race_id']: row for row in previous['races']} if previous else {}
+    proposed = {row['race_id']: {key: row[key] for key in _FIELDS} for row in packet['races']
+                if 'ticket_selection' in row and row['result_status'] == 'PENDING'}
+    for attempt in range(2):
+        _need(all(prior[rid] == proposed[rid] for rid in prior.keys() & proposed.keys()), 'IMMUTABLE_ROW')
+        at = clock(now().isoformat())
+        _need(clock(packet['observed_at']) <= at, 'OBSERVATION_CLOCK')
+        additions = {rid: row for rid, row in proposed.items() if rid not in prior
+                     and at.astimezone(RACE_TIMEZONE).date().isoformat() == day
+                     and at + _WRITE_RESERVE < clock(row['cutoff_at'])}
+        if not additions:
+            return dict(state='GORICAL_SITE_CURRENT', day_jst=day, added_races=0,
+                        published_races=len(prior), commit=parent)
+        merged = prior | additions
+        body = checked(dict(schema=SCHEMA, day=day, races=[merged[rid] for rid in sorted(merged)]))
+        commit, raw = public._commit_projection(store, parent, path, body)
+        cutoff = min(clock(row['cutoff_at']) for row in additions.values())
+        before_push = clock(now().isoformat())
+        _need(at <= before_push and before_push + _WRITE_RESERVE < cutoff, 'CUTOFF')
+        try:
+            public._push_projection(store, parent, path, commit, raw)
+        except ValueError as error:
+            if attempt or str(error) not in _RETRY:
+                raise
+            head = store.head()
+            if head is None or head == parent:
+                raise
+            previous = public._previous_candidates(store, head, path, day, checked)
+            pushed = str(error) == 'KEIRIN_NOTE_FEED_REMOTE_READBACK'
+            ancestor = commit if pushed else parent
+            if ancestor is not None:
+                store.run(['merge-base', '--is-ancestor', ancestor, head])
+            retained = {row['race_id']: row for row in previous['races']} if previous else {}
+            required = merged if pushed else prior
+            _need(all(retained.get(rid) == row for rid, row in required.items()), 'HISTORY_CHANGED')
+            if not pushed:
+                parent, prior = head, retained
+                continue
+            commit, merged = head, retained
+        readback = clock(now().isoformat())
+        confirmed = before_push <= readback < cutoff
+        return dict(state='GORICAL_SITE_UPDATED' if confirmed else 'GORICAL_SITE_READBACK_AFTER_CUTOFF',
+                    day_jst=day, added_races=len(additions), published_races=len(merged), commit=commit,
+                    read_back_at=readback.isoformat(), read_back_before_cutoff=confirmed)
