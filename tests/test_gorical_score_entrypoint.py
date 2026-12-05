@@ -226,6 +226,63 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             review.assert_called_once_with(repo, 'a' * 40, HEAD, b'fixture-private', scheduled)
             self.assertEqual(json.loads(reread.output)['ordered_mc_calibration_review']['state'], 'fixture-reviewed')
 
+    def test_closed_pace_review_runs_once_from_both_protected_nightly_entry_points(self):
+        at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
+        observed = at + timedelta(seconds=12)
+        native = notice(action=NIGHTLY_ACTION, client_payload={
+            'run_id': RUN, 'run_attempt': 1, 'head_sha': HEAD, 'day': '2026-12-10',
+        })
+        events = (
+            ({'schedule': MATCHED_REVIEW_CRON}, {'GITHUB_EVENT_NAME': 'schedule'}),
+            (native, {'GITHUB_RUN_ATTEMPT': '1', 'GORICAL_NIGHTLY_SOURCE_ADMITTED_AT': at.isoformat()}),
+        )
+        for payload, settings in events:
+            with (self.subTest(event=settings),
+                  patch.object(score, 'next_closed_future_review', return_value=None) as future,
+                  patch.object(score, '_publish_ordered_result_review') as ordered,
+                  patch.object(score, '_review_matched_period', return_value={'state': 'fixture'}) as matched,
+                  patch.object(score, '_publish_lap_segment_audit') as laps):
+                run = self.run_entrypoint(payload, at=at, after_fetch_at=observed, **settings)
+                self.assertEqual(run.result, 0, run.error)
+                (repo,) = run.fetch.call_args.args
+                future.assert_called_once_with(repo, 'a' * 40, observed)
+                ordered.assert_called_once()
+                matched.assert_called_once()
+                laps.assert_called_once()
+                self.assertEqual(json.loads(run.output), {'matched_comparison_review': {'state': 'fixture'}})
+                self.assertEqual(json.loads(run.error), {'future_pace_review': {'state': 'NO_NEW_CLOSED_PACE_WINDOW',
+                                                                                'official_index_commit': 'a' * 40}})
+                run.settle.assert_not_called()
+                run.append.assert_not_called()
+
+    def test_nightly_pace_read_failure_keeps_fixed_review_and_lap_audits_running(self):
+        at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
+        with (patch.object(score, 'next_closed_future_review', side_effect=OSError('fixture-private-path')) as pace,
+              patch.object(score, '_publish_ordered_result_review') as ordered,
+              patch.object(score, '_review_matched_period', return_value={'state': 'fixture'}) as matched,
+              patch.object(score, '_publish_lap_segment_audit') as laps):
+            run = self.run_entrypoint({'schedule': MATCHED_REVIEW_CRON}, at=at, GITHUB_EVENT_NAME='schedule')
+        self.assertEqual(run.result, 0, run.error)
+        pace.assert_called_once()
+        ordered.assert_called_once()
+        matched.assert_called_once()
+        laps.assert_called_once()
+        self.assertEqual(json.loads(run.error), {'future_pace_review': {'state': 'HELD_FUTURE_PACE_REVIEW',
+                                                                        'error_type': 'OSError'}})
+        self.assertNotIn('fixture-private-path', run.output + run.error)
+
+    def test_ordinary_result_notice_does_not_trigger_future_pace_review(self):
+        at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
+        with (patch.object(score, 'next_closed_future_review') as future,
+              patch.object(score, '_verify_result_notice'),
+              patch.object(score, '_publish_ordered_result_review')):
+            for payload in (notice(), early_notice(day='2026-12-09')):
+                with self.subTest(event=payload['action']):
+                    run = self.run_entrypoint(payload, at=at)
+                    self.assertEqual(run.result, 0, run.error)
+                    run.settle.assert_called()
+            future.assert_not_called()
+
     def test_schedule_plans_ordered_review_before_unrelated_matched_review_fails(self):
         scheduled = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
         payload = {'schedule': MATCHED_REVIEW_CRON}

@@ -800,6 +800,12 @@ def main():
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
+            try:
+                future = _review_future_pace(repo, index, code_sha, private, datetime.now(timezone.utc))
+            except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+                future = dict(state='HELD_FUTURE_PACE_REVIEW', error_type=type(error).__name__)
+            print(json.dumps(dict(future_pace_review=future), sort_keys=True, allow_nan=False),
+                  file=sys.stderr, flush=True)
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
