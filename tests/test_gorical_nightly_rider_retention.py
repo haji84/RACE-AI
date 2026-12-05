@@ -25,11 +25,18 @@ class NightlyRiderRetentionTests(TestCase):
         job = dict(name='nightly-rider-state', run_id=123, head_sha=code, status='completed', conclusion='success',
                    started_at='2026-12-05T15:21:22Z', completed_at='2026-12-05T15:24:27Z')
 
-        def seen(*, artifact=retained, owner=run, execution=job, total=1):
+        def seen(*, artifact=retained, owner=run, execution=job, total=1, ticket=False):
             api = Mock()
-            data = {artifact_path: {'artifacts': [artifact], 'total_count': total}, run_path: owner,
+            path = artifact_path
+            if ticket:
+                name = artifact_name.replace('rider-state', 'ticket-review')
+                path = path.replace(artifact_name, name)
+                artifact = dict(artifact, name=name)
+            data = {path: {'artifacts': [artifact], 'total_count': total}, run_path: owner,
                     jobs_path: {'jobs': [execution], 'total_count': 1}}
             api.json.side_effect = data.__getitem__
+            if ticket:
+                return nightly.has_verified_ticket_review(day, code, client=api)
             return nightly.has_verified_rider_audit(day, code, client=api)
 
         self.assertTrue(seen())
@@ -55,6 +62,13 @@ class NightlyRiderRetentionTests(TestCase):
         self.assertFalse(seen(owner=late, execution=audited | {'run_attempt': 2}))
         self.assertFalse(seen(owner=late | {'actor': dict(run['actor'], type='User')}, execution=audited))
         self.assertFalse(seen(owner=late | {'display_title': 'keirin-official-sp-settled'}, execution=audited))
+
+        comparison = job | {'name': 'comparison-period', 'run_attempt': 1}
+        self.assertTrue(seen(ticket=True, execution=comparison))
+        self.assertTrue(seen(ticket=True, owner=run | {'event': 'schedule'}, execution=comparison))
+        self.assertFalse(seen(ticket=True, execution=job))
+        self.assertFalse(seen(ticket=True, owner=late, execution=comparison))
+        self.assertFalse(seen(ticket=True, owner=run | {'event': 'workflow_dispatch'}, execution=comparison))
 
     def test_late_result_only_admits_the_previous_jst_day_on_the_protected_clock(self):
         admitted = datetime.fromisoformat('2026-12-05T15:19:00Z')

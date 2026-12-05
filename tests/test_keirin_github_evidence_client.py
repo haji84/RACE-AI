@@ -111,6 +111,24 @@ class GithubEvidenceTransport(unittest.TestCase):
                 client.json(invalid)
         self.assertEqual(calls, [('GET', module.API + endpoint)])
 
+    def test_nightly_ticket_review_lookup_uses_one_exact_read_only_endpoint(self):
+        from scripts.keirin_gorical_nightly_admission import has_verified_ticket_review
+
+        module = self.module()
+        calls = []
+
+        def response(request, **kwargs):
+            calls.append((request.method, request.full_url))
+            return Response(b'{"total_count":0,"artifacts":[]}', url=request.full_url)
+
+        client = module.GitHubEvidenceClient(open_request=response)
+        endpoint = '/actions/artifacts?per_page=100&name=gorical-nightly-ticket-review-2026-12-09'
+        self.assertFalse(has_verified_ticket_review('2026-12-09', 'a' * 40, client=client))
+        for invalid in (endpoint[:-1], endpoint + '&page=2', endpoint.replace('ticket-review', 'other')):
+            with self.assertRaisesRegex(ValueError, 'PATH_NOT_ALLOWED'):
+                client.json(invalid)
+        self.assertEqual(calls, [('GET', module.API + endpoint)])
+
     def test_duplicate_named_job_or_artifact_never_selects_arbitrarily(self):
         module = self.module()
         with self.assertRaisesRegex(ValueError, 'AMBIGUOUS'):

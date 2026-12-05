@@ -247,7 +247,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('secrets.', read_only)
         self.assertIn("needs: signal\n    if: >-\n      (needs.signal.outputs.ready == 'true' || "
                       "needs.signal.outputs.line_hold_run != '')", score)
-        self.assertIn("needs: signal\n    if: >-\n      needs.signal.outputs.ready == 'true'", period)
+        self.assertIn("needs.signal.result == 'success' && needs.signal.outputs.ready == 'true'", period)
         self.assertIn("'gorical-pace-evidence' || 'gorical-official-score'", score)
         self.assertIn("(github.event_name == 'push' && 'gorical-video-review')", score)
         self.assertNotIn("'push'", pages)
@@ -259,7 +259,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('secrets.', writer)
         self.assertIn('python -m scripts.keirin_gorical_retain_pace', writer)
         self.assertIn('GORICAL_PACE_CLOSED_CHECK:', scoring)
-        self.assertIn('    concurrency:\n      group: gorical-official-comparison-period', period)
+        self.assertIn("github.event_name == 'workflow_dispatch' && 'gorical-official-comparison-period'", period)
         self.assertIn('    permissions:\n      contents: read\n      actions: read', period)
         self.assertIn('persist-credentials: false', period)
         self.assertNotIn('contents: write', period)
@@ -286,10 +286,12 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 ('workflow_run', '', '', 'true', '', (True, False)),
                 ('workflow_run', '', '', '', str(RUN), (True, False)),
                 ('workflow_run', '', '', '', '', (False, False))):
-            values = dict(github=SimpleNamespace(event_name=event),
+            values = dict(github=SimpleNamespace(event_name=event, repository_id=str(REPO_ID),
+                                                 ref='refs/heads/main', ref_protected=True,
+                                                 event=SimpleNamespace(action=ACTION, schedule=MATCHED_REVIEW_CRON)),
                           inputs=SimpleNamespace(comparison_from=first, comparison_to=last),
-                          needs=SimpleNamespace(signal=SimpleNamespace(
-                              outputs=SimpleNamespace(ready=ready, line_hold_run=retention))))
+                          needs=SimpleNamespace(signal=SimpleNamespace(result='success',
+                              outputs=SimpleNamespace(ready=ready, line_hold_run=retention, nightly_source=''))))
             active = []
             for job in (score, period):
                 rule = job.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
@@ -300,6 +302,67 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('types: [keirin-official-sp-settled, keirin-official-sp-result-ready, '
                       'keirin-official-sp-source-ready]', read_only)
         self.assertNotIn('client_payload', score + pages + period)
+
+    def test_nightly_ticket_review_accepts_only_the_protected_cron_or_verified_source_and_retains_one_artifact(self):
+        job = WORKFLOW.read_text().split('  comparison-period:\n', 1)[1].split('  nightly-rider-state:\n', 1)[0]
+
+        def expression(raw):
+            return (' '.join(raw.strip().removeprefix('${{').removesuffix('}}').split())
+                    .replace('&&', ' and ').replace('||', ' or '))
+
+        guard = expression(job.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0])
+        group = expression(job.split('      group: ', 1)[1].splitlines()[0])
+        mode = expression(job.split('GORICAL_TICKET_POLICY_REPLAY: ', 1)[1].splitlines()[0])
+        self.assertIn('GORICAL_NIGHTLY_SOURCE_ADMITTED_AT: ${{ needs.signal.outputs.nightly_source }}', job)
+        self.assertIn('    permissions:\n      contents: read\n      actions: read', job)
+        self.assertIn('cancel-in-progress: false', job)
+        self.assertNotIn('queue: max', job)
+        self.assertIn('    timeout-minutes: 25', job)
+        self.assertIn('        timeout-minutes: 20', job)
+        self.assertIn('persist-credentials: false', job)
+
+        def plan(*, event='repository_dispatch', action=NIGHTLY_ACTION, cron=MATCHED_REVIEW_CRON,
+                 admitted='2026-12-10T00:29:00+09:00', signal='success', ready='true', protected=True,
+                 repo=str(REPO_ID), ref='refs/heads/main', first='', last='', ticket=False):
+            github = SimpleNamespace(event_name=event, repository_id=repo, ref=ref, ref_protected=protected,
+                                     event=SimpleNamespace(action=action, schedule=cron))
+            needs = SimpleNamespace(signal=SimpleNamespace(result=signal,
+                                     outputs=SimpleNamespace(ready=ready, nightly_source=admitted)))
+            inputs = SimpleNamespace(comparison_from=first, comparison_to=last, ticket_policy_replay=ticket)
+            context = dict(github=github, needs=needs, inputs=inputs)
+            return tuple(eval(rule, {'__builtins__': {}}, context) for rule in (guard, group, mode))
+
+        nightly, manual = 'gorical-nightly-ticket-review', 'gorical-official-comparison-period'
+        self.assertEqual(plan(), (True, nightly, True))
+        self.assertEqual(plan(event='schedule', admitted=''), (True, nightly, True))
+        self.assertEqual(plan(event='workflow_dispatch', admitted='', first='2026-12-01'), (True, manual, False))
+        self.assertEqual(plan(event='workflow_dispatch', admitted='', last='2026-12-02', ticket=True),
+                         (True, manual, True))
+        for invalid in (dict(admitted=''), dict(action=EARLY_ACTION), dict(signal='failure'), dict(ready='false'),
+                        dict(protected=False), dict(repo='9'), dict(ref='refs/heads/topic'), dict(event='workflow_run'),
+                        dict(event='schedule', cron='20 15 * * *'), dict(event='workflow_dispatch')):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(plan(**invalid)[0])
+
+        upload = job.split('      - uses: actions/upload-artifact@', 1)[1]
+        upload_guard = expression(upload.split('        if:', 1)[1].split('        with:', 1)[0].removeprefix(' >-\n'))
+        name = expression(upload.split('          name:', 1)[1].split('          path:', 1)[0].removeprefix(' >-\n'))
+        self.assertIn('path: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json', upload)
+        self.assertIn('retention-days: 21', upload)
+        verified = 'gorical-nightly-ticket-review-2026-12-05'
+        for event, artifact, metrics, expected in (
+                ('workflow_dispatch', '', '', (True, f'gorical-comparison-metrics-{RUN}')),
+                ('schedule', '', 'true', (True, f'gorical-comparison-metrics-{RUN}')),
+                ('schedule', verified, '', (False, verified)),
+                ('schedule', verified, 'true', (True, verified)),
+                ('repository_dispatch', verified, 'true', (True, verified)),
+                ('repository_dispatch', '', 'true', (True, f'gorical-comparison-metrics-{RUN}'))):
+            with self.subTest(event=event, artifact=artifact, metrics=metrics):
+                github = SimpleNamespace(event_name=event, run_id=RUN)
+                steps = SimpleNamespace(comparison=SimpleNamespace(outputs=SimpleNamespace(
+                    verified_artifact=artifact, has_metrics=metrics)))
+                context = dict(github=github, steps=steps, format=lambda template, run_id: template.format(run_id))
+                self.assertEqual(tuple(eval(rule, {'__builtins__': {}}, context) for rule in (upload_guard, name)), expected)
 
     def test_ordered_calibration_review_requires_a_protected_exact_result_notice_or_cron(self):
         text = WORKFLOW.read_text()

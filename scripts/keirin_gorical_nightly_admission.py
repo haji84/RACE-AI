@@ -25,10 +25,15 @@ NIGHTLY_RIDER_RESULT = 'GORICAL_NIGHTLY_RIDER_RESULT_ADMITTED_AT'
 _RESULT_READY_NOTICE = 'keirin-official-sp-result-ready'
 MAX_QUEUE_AGE = timedelta(hours=2)
 RIDER_AUDIT_JOB = 'nightly-rider-state'
+TICKET_REVIEW_JOB = 'comparison-period'
 
 
 def rider_audit_artifact_name(day):
     return f'gorical-nightly-rider-state-{checked_day(day).isoformat()}'
+
+
+def ticket_review_artifact_name(day):
+    return f'gorical-nightly-ticket-review-{checked_day(day).isoformat()}'
 
 
 def _complete_items(inventory, key):
@@ -36,16 +41,24 @@ def _complete_items(inventory, key):
     if (type(rows) is not list or type(inventory.get('total_count')) is not int
             or inventory['total_count'] != len(rows) or len(rows) > 100
             or not all(type(row) is dict for row in rows)):
-        raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_INCOMPLETE_INVENTORY')
+        raise ValueError('GORICAL_NIGHTLY_RETENTION_INCOMPLETE_INVENTORY')
     return rows
 
 
 def has_verified_rider_audit(day, code_sha, *, client=None):
     """Find the closed day's encrypted proof from a successful protected audit job."""
+    return _has_verified_nightly_artifact(rider_audit_artifact_name(day), RIDER_AUDIT_JOB, code_sha, client=client)
+
+
+def has_verified_ticket_review(day, code_sha, *, client=None):
+    """Find the closed day's encrypted research result from the protected comparison job."""
+    return _has_verified_nightly_artifact(ticket_review_artifact_name(day), TICKET_REVIEW_JOB, code_sha, client=client)
+
+
+def _has_verified_nightly_artifact(name, job_name, code_sha, *, client=None):
     if not re.fullmatch(r'[a-f0-9]{40}', code_sha):
-        raise ValueError('GORICAL_NIGHTLY_RIDER_AUDIT_CODE')
+        raise ValueError('GORICAL_NIGHTLY_RETENTION_CODE')
     client = GitHubEvidenceClient() if client is None else client
-    name = rider_audit_artifact_name(day)
     repo_id = int(SCORE_RUNTIME['GITHUB_REPOSITORY_ID'])
     artifacts = _complete_items(client.json(f'/actions/artifacts?per_page=100&name={name}'), 'artifacts')
     for artifact in artifacts:
@@ -70,7 +83,7 @@ def has_verified_rider_audit(day, code_sha, *, client=None):
                            and actor.get('type') == 'Bot')
         is_source = is_bot_dispatch and run.get('display_title') == SOURCE_READY_NOTICE
         attempt, status = run.get('run_attempt'), run.get('status')
-        is_late_result = (is_bot_dispatch and run.get('display_title') == _RESULT_READY_NOTICE
+        is_late_result = (job_name == RIDER_AUDIT_JOB and is_bot_dispatch and run.get('display_title') == _RESULT_READY_NOTICE
                           and type(attempt) is int and attempt >= 1)
         # A later rerun can be queued while the first attempt's artifact remains valid.
         retained_run = (status in ('in_progress', 'completed') or
@@ -82,7 +95,7 @@ def has_verified_rider_audit(day, code_sha, *, client=None):
             continue
         jobs = _complete_items(client.json(path + '/jobs?per_page=100&filter=all'), 'jobs')
         try:
-            job = _job_for_artifact(jobs, RIDER_AUDIT_JOB, artifact)
+            job = _job_for_artifact(jobs, job_name, artifact)
         except GitHubEvidenceError:
             continue
         if (job.get('run_id') == run_id and job.get('head_sha') == code_sha
