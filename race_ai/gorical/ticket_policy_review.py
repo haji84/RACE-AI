@@ -9,8 +9,9 @@ from math import fsum
 from race_ai.keirin_official_nationwide_records import RecordStore
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
+from .evolution import MIN_TUNE_DAYS, MIN_TUNE_RACES
 from .freeze import _git_pin
-from .replay import JST
+from .replay import JST, paired_day_interval
 from .settlement import _official_finish, _official_lookups, _verified_payload
 from .shadow_archive import prefetch_day_record_blobs, verify_day_records
 from .ticket_selection import MAX_TICKETS, POLICY, make_selection, ranked_tickets
@@ -25,9 +26,11 @@ _MIN_PAIRED_DAYS = 2
 _BIN_EDGES = tuple(i / 10 for i in range(1, 10))
 _PRIOR_WEIGHT = 8
 _MAX_DAYS = 14
-_PROTOCOL_SHA = digest(dict(scope=SCOPE, version=1, baseline=POLICY, targets=TARGETS, bins=_BIN_EDGES,
+_PROTOCOL_SHA = digest(dict(scope=SCOPE, version=2, baseline=POLICY, targets=TARGETS, bins=_BIN_EDGES,
                             prior_weight=_PRIOR_WEIGHT, min_train_races=_MIN_TRAIN_RACES,
                             min_train_days=_MIN_TRAIN_DAYS, min_paired_days=_MIN_PAIRED_DAYS,
+                            min_screen_days=MIN_TUNE_DAYS, min_screen_races=MIN_TUNE_RACES,
+                            screen='MAIN_HIT1_THEN_PAIRED_DAY_SELECTED_HIT_AND_COUNT',
                             weights='equal_per_race', cutoff='strict_input_clock',
                             candidate_probability='monotone_shrinkage', baselines_probability='mc_raw'))
 
@@ -112,6 +115,26 @@ def _averages(totals):
             for arm, row in totals.items() if row['races']}
 
 
+def _screen_candidate(current, proposed, by_day):
+    if (not current or not proposed or len(by_day) < MIN_TUNE_DAYS
+            or current['races'] < MIN_TUNE_RACES or proposed['races'] != current['races']):
+        return {'state': 'HELD_INSUFFICIENT_PAIRED_HISTORY'}
+    both = paired_day_interval(by_day)
+    if proposed['main_hit1'] != current['main_hit1']:
+        state = 'REJECTED_MAIN_RANK_CHANGED'
+    elif both[1] < 0:
+        state = 'REJECTED_SELECTED_HIT_REGRESSION'
+    elif proposed['average_tickets'] > current['average_tickets']:
+        state = 'REJECTED_TICKET_COUNT_REGRESSION'
+    elif proposed['selection_brier'] > current['selection_brier']:
+        state = 'REJECTED_SELECTION_CALIBRATION_REGRESSION'
+    elif (both[0] >= 0 and (both[0] > 0 or proposed['average_tickets'] < current['average_tickets'])):
+        state = 'INDEPENDENT_FUTURE_VALIDATION_REQUIRED'
+    else:
+        state = 'HELD_SELECTION_GAIN_UNCERTAIN'
+    return dict(state=state, selected_hit_difference_ci95=both)
+
+
 def _report(cases, days, pin, counts, *, at):
     counts.setdefault('scored_races', 0)
     counts.setdefault('candidate_paired_races', 0)
@@ -126,6 +149,7 @@ def _report(cases, days, pin, counts, *, at):
                     for case in cases for index, result in enumerate(case.revisions))
     training, event = {}, 0
     defaults, paired = defaultdict(Counter), defaultdict(Counter)
+    paired_hits = defaultdict(lambda: defaultdict(list))
     scored_days, paired_days = set(), set()
     for case in sorted(cases, key=lambda item: (item.input_at, item.race_id)):
         key = case.race_id
@@ -161,11 +185,16 @@ def _report(cases, days, pin, counts, *, at):
         limit = sum(case.forecast['trifecta'][ticket] > 0 for ticket in picks)
         for threshold in TARGETS:
             count = next((i for i, point in enumerate(calibrated[:limit], 1) if point >= threshold), limit)
-            score(paired, f'calibrated-{threshold:.2f}', count, calibrated[count - 1])
+            arm = f'calibrated-{threshold:.2f}'
+            score(paired, arm, count, calibrated[count - 1])
+            paired_hits[arm][case.day].append((final.outcome in picks[:count], final.outcome in picks[:base_count]))
 
     counts['scored_days'] = len(scored_days)
     counts['candidate_paired_days'] = len(paired_days)
     counts['result_pending_or_held'] = len(cases) - counts['scored_races']
+    compared = _averages(paired)
+    decisions = {arm: _screen_candidate(compared.get(POLICY), compared.get(arm), paired_hits.get(arm, {}))
+                 for arm in (f'calibrated-{threshold:.2f}' for threshold in TARGETS)}
     bindings = [(case.origin_sha256, [(row.available_at.isoformat(), row.revision) for row in case.revisions])
                 for case in sorted(cases, key=lambda item: item.race_id)]
     public = dict(schema=PUBLIC_SCHEMA, scope=SCOPE, days=list(days), index_commit=pin, counts=dict(counts),
@@ -173,8 +202,8 @@ def _report(cases, days, pin, counts, *, at):
                   state=('REPLAYED_RESEARCH_ONLY' if len(paired_days) >= _MIN_PAIRED_DAYS else
                          'HELD_INSUFFICIENT_CHRONOLOGICAL_SUPPORT'))
     public['evaluation_sha256'] = digest(public)
-    private = dict(public, default_scores=_averages(defaults), paired_scores=_averages(paired),
-                   operational_policy_changed=False)
+    private = dict(public, default_scores=_averages(defaults), paired_scores=compared,
+                   candidate_decisions=decisions, operational_policy_changed=False)
     return public, private
 
 

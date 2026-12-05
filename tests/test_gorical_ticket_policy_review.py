@@ -89,6 +89,22 @@ class TicketPolicyReviewTests(unittest.TestCase):
             prefetch.assert_called_once_with('.', 'a' * 40, '2026-12-02')
 
 
+    def test_screen_holds_small_cohorts_and_requires_future_evidence_for_a_gain(self):
+        base = dict(races=100, main_hit1=.1, average_tickets=6, selection_brier=.21)
+        candidate = dict(base, average_tickets=4, selection_brier=.20)
+        days = {f'2026-12-0{index}': [(True, True)] * 25 for index in range(1, 5)}
+        self.assertEqual(review._screen_candidate(base, candidate, days)['state'],
+                         'INDEPENDENT_FUTURE_VALIDATION_REQUIRED')
+        self.assertEqual(review._screen_candidate(base, candidate, {'2026-12-01': days['2026-12-01']})['state'],
+                         'HELD_INSUFFICIENT_PAIRED_HISTORY')
+        self.assertEqual(review._screen_candidate(base, dict(candidate, main_hit1=.09), days)['state'],
+                         'REJECTED_MAIN_RANK_CHANGED')
+        self.assertEqual(review._screen_candidate(base, dict(candidate, selection_brier=.24), days)['state'],
+                         'REJECTED_SELECTION_CALIBRATION_REGRESSION')
+        worse = {day: [(False, True)] * 25 for day in days}
+        self.assertEqual(review._screen_candidate(base, candidate, worse)['state'],
+                         'REJECTED_SELECTED_HIT_REGRESSION')
+
     def test_revised_official_result_replayed_at_each_strict_boundary(self):
         race, day = '202612028601', '2026-12-02'
         original = {'race_id': race, 'evidence_sha256': '1' * 64}
