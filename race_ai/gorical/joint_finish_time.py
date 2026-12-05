@@ -159,17 +159,24 @@ def run_joint_finish_time(repo, day, *, index_commit, private_pem):
             store, reader, private_pem, client, cache, venues, config)
     all_results = [row for rows in observations.values() for row in rows]
     total = sum(per_day.values(), Counter())
+    interval = paired_day_interval({
+        date: [(row['same_trial']['log_loss'], row['factorized_exacta_timing']['log_loss']) for row in rows]
+        for date, rows in observations.items()
+    })
+    comparison = 'INCONCLUSIVE'
+    if interval is not None:
+        if interval[1] < 0:
+            comparison = 'SAME_TRIAL_FAVORED'
+        elif interval[0] > 0:
+            comparison = 'FACTORIZED_FAVORED'
     public = dict(schema=PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, archive_commit=index_commit,
                   days=list(DAYS), model_version=MODEL_VERSION, trials_per_case=config.trials,
                   counts={key: total[key] for key in _COUNTS}, per_day=per_day,
                   paired_days=sum(bool(rows) for rows in observations.values()),
                   state='SCORED_RESEARCH_ONLY' if all_results else 'HELD_NO_UNAMBIGUOUS_PAIRS',
-                  independent_future_races=0, operational_model_changed=False)
+                  timing_comparison=comparison, independent_future_races=0, operational_model_changed=False)
     metrics = dict(report=public, paired_input_result_sha256=bindings,
                    endpoint='OFFICIAL_WINNER_OWN_LAST_HALF_LAP_FASTER_THAN_RUNNER_UP_V1',
                    scores={arm: _summarize([row[arm] for row in all_results]) for arm in _ARMS} if all_results else {},
-                   same_trial_minus_factorized_log_loss_ci95=paired_day_interval({
-                       date: [(row['same_trial']['log_loss'], row['factorized_exacta_timing']['log_loss']) for row in rows]
-                       for date, rows in observations.items()
-                   }))
+                   same_trial_minus_factorized_log_loss_ci95=interval)
     return public, metrics

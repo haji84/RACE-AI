@@ -153,6 +153,7 @@ class JointFinishStudyTests(unittest.TestCase):
         self.assertEqual(public['counts']['strict_matches'], 8)
         self.assertEqual(public['counts']['paired_outcomes'], 4)
         self.assertEqual(public['state'], 'SCORED_RESEARCH_ONLY')
+        self.assertEqual(public['timing_comparison'], 'SAME_TRIAL_FAVORED')
         self.assertEqual(public['independent_future_races'], 0)
         self.assertNotIn('log_loss', repr(public))
         self.assertEqual(private['scores']['same_trial']['races'], 4)
