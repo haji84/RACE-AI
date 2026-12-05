@@ -72,7 +72,7 @@ def _tickets(title, selected, market, *, show_odds=True, confidence=None):
     quotes, stamp, label = market if market is not None else ({}, None, None)
     for index, ticket in enumerate(selected):
         price = quotes.get(ticket)
-        shown += price is not None
+        shown += show_odds and price is not None
         details = ''
         if show_odds:
             details = (f'<span class="gp-price">{price:g}倍</span>' if price is not None
@@ -91,7 +91,7 @@ def _tickets(title, selected, market, *, show_odds=True, confidence=None):
     return f'<section class="gp-market"><h4>{title}</h4>{evidence}{quote_time}<ol>{"".join(items)}</ol></section>', shown
 
 
-def _render_race(row, quotes, at, market_cutoff=None):
+def _render_race(row, quotes, at, market_cutoff=None, *, release_candidate=False):
     race_id = row['race_id']
     selection = row.get('ticket_selection')
     open_race = at < clock(row['cutoff_at'])
@@ -108,7 +108,7 @@ def _render_race(row, quotes, at, market_cutoff=None):
         outcome_text += f'<span>三連単 {"的中" if trifecta else "不的中"} · 二車単 {"的中" if exacta else "不的中"}</span>'
     else:
         outcome_text = ''
-    show_odds = 'first_display_at' not in row
+    show_odds = release_candidate or 'first_display_at' not in row
     title_trifecta = f'三連単 {len(row["trifecta"])}点' if selection is not None else '三連単 上位4点'
     t3, n3 = _tickets(title_trifecta, row['trifecta'], quotes.get('3t'),
                       show_odds=show_odds, confidence=selection['confidence'] if selection is not None else None)
@@ -134,7 +134,7 @@ def render_preview(packet, book=None, *, cutoff_witnesses=None):
     return _render_page(checked_packet(packet), book, cutoff_witnesses=cutoff_witnesses)
 
 
-def _render_page(packet, book, *, display=False, cutoff_witnesses=None):
+def _render_page(packet, book, *, display=False, release_candidate=False, cutoff_witnesses=None):
     at = clock(packet['published_at' if display else 'observed_at'])
     odds_by_race = {}
     if book is not None:
@@ -147,7 +147,7 @@ def _render_page(packet, book, *, display=False, cutoff_witnesses=None):
         rid = row['race_id']
         witness = (cutoff_witnesses or {}).get(rid)
         quotes = _odds_markets(row, odds_by_race.get(rid), at, witness)
-        card, count = _render_race(row, quotes, at, witness[0] if witness else None)
+        card, count = _render_race(row, quotes, at, witness[0] if witness else None, release_candidate=release_candidate)
         groups[rid[8:10]].append(card)
         quoted += count
         results += row['result_status'] == 'VERIFIED'
@@ -160,8 +160,12 @@ def _render_page(packet, book, *, display=False, cutoff_witnesses=None):
                         f'<h2 id="{heading}">{name}</h2><div class="gp-races">{"".join(cards)}</div></section>')
     venue_nav = f'<nav class="gp-venues" aria-label="開催場">{"".join(nav)}</nav>' if nav else ''
     cards = ''.join(sections) if sections else '<p class="gp-empty">確認済みの予想はありません。</p>'
-    odds_footer = ('' if display else
-                   '\n      <p>オッズは取得できた時点の表示です。予想と結果の照合は研究用に集計します。</p>')
+    odds_footer = ''
+    if release_candidate or not display:
+        odds_footer = '\n      <p>オッズは取得できた時点の表示です。予想と結果の照合は研究用に集計します。</p>'
+    label = '表示用ドライラン' if display else '公開前プレビュー'
+    if release_candidate:
+        label = '先行版'
     html = f"""<!doctype html>
 <html lang="ja">
 <head>
@@ -178,7 +182,7 @@ def _render_page(packet, book, *, display=False, cutoff_witnesses=None):
   <header class="gp-hero">
     <div class="gp-wrap">
       <a class="gp-back" href="https://haji84.github.io/RACE-AI/#keirin-public">← 競輪の公開予想</a>
-      <p class="gp-mode">{'表示用ドライラン' if display else '公開前プレビュー'}</p>
+      <p class="gp-mode">{label}</p>
       <h1>GORICAL 競輪予想</h1>
       <p>締切15分前までに、別ランナーで原本の読戻しを確認した予想です。</p>
     </div>
@@ -210,12 +214,13 @@ def stage_preview(repo, out, packet, book, *, cutoff_witnesses=None):
     return _stage_page(repo, out, packet, book, cutoff_witnesses=cutoff_witnesses)
 
 
-def _stage_page(repo, out, packet, book, *, display=False, cutoff_witnesses=None):
+def _stage_page(repo, out, packet, book, *, display=False, release_candidate=False, cutoff_witnesses=None):
     from bs4 import BeautifulSoup
 
     if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
         raise ValueError('GORICAL_PAGES_EMPTY_TARGET_REQUIRED')
-    html, counts = (_render_page(packet, None, display=True) if display
+    html, counts = (_render_page(packet, book, display=True, release_candidate=release_candidate,
+                                 cutoff_witnesses=cutoff_witnesses) if display
                     else render_preview(packet, book, cutoff_witnesses=cutoff_witnesses))
     source = BeautifulSoup(html, 'html.parser')
     site = BeautifulSoup((repo / 'web' / 'index.html').read_bytes(), 'html.parser')
@@ -343,7 +348,8 @@ def _restore_display_reference(repo, day, pin, secret, reference):
     return snapshot
 
 
-def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at, previous=None):
+def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at, previous=None,
+                           publication_base=None, book=None, cutoff_witnesses=None, browser_executable=None):
     """Stage and verify display bytes in a private directory outside the HTML tree."""
     from race_ai.gorical.publication import checked_display_snapshot, display_snapshot_path, project_display_snapshot
     from race_ai.keirin_note_view import canonical
@@ -388,7 +394,26 @@ def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, pub
             raise ValueError('GORICAL_PAGES_DISPLAY_RECEIPT_READBACK')
         out = root / 'display-view'
         out.mkdir()
-        return receipt, _stage_display_view(repo, out, retained_snapshot, receipt['snapshot_sha256'])
+        view = _stage_display_view(repo, out, retained_snapshot, receipt['snapshot_sha256'])
+        if publication_base is not None:
+            from race_ai.gorical.pages_release import rehearse_first_release
+
+            races = retained_snapshot['races']
+            if not races or any('ticket_selection' not in row for row in races):
+                raise ValueError('GORICAL_PAGES_RELEASE_VARIABLE_FORECAST_REQUIRED')
+            candidate = root / 'release-view'
+            candidate.mkdir()
+            rendered = _stage_page(repo, candidate, retained_snapshot, book, display=True, release_candidate=True,
+                                   cutoff_witnesses=cutoff_witnesses)
+            proof = rehearse_first_release(repo, candidate, publication_base)
+            proof.update(snapshot_sha256=receipt['snapshot_sha256'],
+                         **{key: rendered[key] for key in ('rendered_races', 'rendered_results', 'rendered_quotes')})
+            view['release_rehearsal'] = dict(proof, evidence_sha256=digest(proof))
+            if browser_executable is not None:
+                from race_ai.gorical.pages_browser import verify_preview_in_browser
+
+                view['browser_verification'] = verify_preview_in_browser(candidate, rendered, browser_executable)
+        return receipt, view
 
 
 def _odds_snapshot(repo, day, *, at=None):
@@ -573,7 +598,7 @@ def _require_owner_result_rendered(folder, packet, witness, expected_results):
 
 def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False,
                    allow_display_hold=False, display_reference=None, owner_display_bundle=False,
-                   expected_results=None, owner_result_sha256=None):
+                   expected_results=None, owner_result_sha256=None, publication_base=None):
     from race_ai.gorical.publication import build_preview_packet
 
     if owner_result_sha256 is not None and (not owner_display_bundle or at is None or type(expected_results) is not int):
@@ -602,7 +627,7 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             raise ValueError('GORICAL_PAGES_SCORE_RESULT_COUNT_MISMATCH')
         if owner_witness is not None:
             _require_owner_result_rendered(Path(folder), packet, owner_witness, expected_results)
-        if browser_executable is not None:
+        if browser_executable is not None and publication_base is None:
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
@@ -617,6 +642,9 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     if display_dry_run:
         try:
             options = {}
+            if publication_base is not None:
+                options.update(publication_base=publication_base, book=book, cutoff_witnesses=cutoff_witnesses,
+                               browser_executable=browser_executable)
             if display_reference is not None:
                 previous = _restore_display_reference(repo, day, pin, secret, display_reference)
                 old = {row['race_id']: row['result_top3'] for row in previous['races']}
@@ -632,6 +660,10 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             report['display_dry_run'], report['display_view'] = _stage_display_dry_run(
                 repo, runner_temp, packet, report['packet_sha256'],
                 publication_at=datetime.now(timezone.utc), **options)
+            if publication_base is not None:
+                report['release_rehearsal'] = report['display_view'].pop('release_rehearsal')
+                if browser_executable is not None:
+                    report['browser_verification'] = report['display_view'].pop('browser_verification')
         except (OSError, TypeError, ValueError, KeyError) as error:
             if not allow_display_hold:
                 raise
@@ -719,6 +751,8 @@ def main(argv=None):
                         help='Seal the exact private preview on an attested, pinned, or verified result refresh.')
     parser.add_argument('--display-reference-run',
                         help='Authenticate a prior pinned manual display receipt before applying official results.')
+    parser.add_argument('--publication-base',
+                        help='Rehearse the first release against this exact current Pages commit without pushing.')
     args = parser.parse_args(argv)
     phase = 'PREFLIGHT'
     try:
@@ -762,6 +796,11 @@ def main(argv=None):
                 render_options['allow_display_hold'] = True
         if args.display_reference_run and not (args.display_dry_run and pinned_manual):
             raise ValueError('GORICAL_PAGES_DISPLAY_REFERENCE_PINNED_MANUAL_REQUIRED')
+        if args.publication_base is not None:
+            if (not pinned_manual or not args.display_dry_run or args.display_reference_run
+                    or not re.fullmatch(r'[a-f0-9]{40}', args.publication_base)):
+                raise ValueError('GORICAL_PAGES_RELEASE_PINNED_DRY_RUN_REQUIRED')
+            render_options['publication_base'] = args.publication_base
         if args.browser_check:
             if event != 'workflow_dispatch' or args.score_refresh or args.p1_refresh:
                 raise ValueError('GORICAL_PAGES_BROWSER_MANUAL_REQUIRED')
@@ -809,7 +848,7 @@ def main(argv=None):
         print(json.dumps(report, sort_keys=True, allow_nan=False))
     except (OSError, SubprocessError, TypeError, ValueError, KeyError) as error:
         hold = dict(state='GORICAL_PAGES_PREVIEW_HELD', error_type=type(error).__name__)
-        if args.display_reference_run:
+        if args.display_reference_run or args.publication_base is not None:
             hold['phase'] = phase
             reason = str(error)
             if re.fullmatch(r'(?:GORICAL_PAGES_|GORICAL_PUBLIC_PREVIEW_|GITHUB_EVIDENCE_)[A-Z0-9_]{1,64}', reason):
