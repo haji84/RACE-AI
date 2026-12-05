@@ -13,7 +13,7 @@ from race_ai.gorical.shadow_archive import prefetch_day_record_blobs
 from race_ai.gorical.site_feed import _now, preview, publish, scheduled_recovery_scope
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE
 from scripts.keirin_gorical_pages_preview import _notification_day, _read_pin
-from scripts.keirin_gorical_shadow import _trusted
+from scripts.keirin_gorical_shadow import _completed_source_binding, _trusted
 
 
 def main(argv=None):
@@ -22,31 +22,40 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--archive-revision')
     mode.add_argument('--preview', action='store_true', help='Validate in memory and report only counts and revision IDs.')
-    mode.add_argument('--scheduled-recovery', action='store_true', help='Check earlier attested originals when nothing new was frozen.')
+    mode.add_argument('--recover-retained', '--scheduled-recovery', action='store_true',
+                      help='Check earlier attested originals when nothing new was frozen.')
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
     try:
         if not args.preview and os.getenv('GORICAL_SITE_PUBLIC_APPROVED') != 'true':
             raise ValueError('GORICAL_SITE_APPROVAL_REQUIRED')
         job, event = os.getenv('GITHUB_JOB'), os.getenv('GITHUB_EVENT_NAME')
-        recovery_event = 'schedule' if args.scheduled_recovery else 'workflow_dispatch'
+        recovery_events = ('schedule', 'workflow_run') if args.recover_retained else ('workflow_dispatch',)
         if job != 'site-trifecta':
             raise ValueError('GORICAL_SITE_RUNTIME_REQUIRED')
         if args.archive_revision and event in ('repository_dispatch', 'schedule'):
             operation = 'attest'
-        elif args.archive_revision is None and event == recovery_event:
+        elif args.archive_revision is None and event in recovery_events:
             operation = 'recover'
         else:
             raise ValueError('GORICAL_SITE_RUNTIME_REQUIRED')
         run, code = _trusted(repo, operation, job='site-trifecta')
         key = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-        if not key and not args.scheduled_recovery:
+        if not key and not args.recover_retained:
             raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
+        completed_source = None
+        if args.recover_retained and event == 'workflow_run':
+            today = _now().astimezone(RACE_TIMEZONE).date().isoformat()
+            completed_source = _completed_source_binding(today, 'GORICAL_SITE_COMPLETED_SOURCE')
+            if completed_source is None:
+                raise ValueError('GORICAL_SITE_RECOVERY_SOURCE_REQUIRED')
         current = official.fetch_partial_head(repo, with_ancestry=True)
         at = _now()
         day = at.astimezone(RACE_TIMEZONE).date().isoformat()
+        if completed_source is not None and completed_source['day'] != day:
+            raise ValueError('GORICAL_SITE_RECOVERY_DAY')
         projection_options = {}
-        if args.scheduled_recovery:
+        if args.recover_retained:
             slots, current_site = scheduled_recovery_scope(repo, day, current, at=at)
             if not slots:
                 print(json.dumps(current_site, sort_keys=True))

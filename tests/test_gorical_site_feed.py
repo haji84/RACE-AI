@@ -291,6 +291,35 @@ class SiteFeedCommandTests(TestCase):
                 trusted.assert_not_called()
                 fetch.assert_not_called()
 
+    def test_completed_capture_must_bind_its_same_day_source_before_recovery(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        env = {'GORICAL_SITE_PUBLIC_APPROVED': 'true', 'GITHUB_JOB': 'site-trifecta',
+               'GITHUB_EVENT_NAME': 'workflow_run'}
+        current = {'state': 'GORICAL_SITE_CURRENT', 'reason': 'NO_UNPUBLISHED_OPEN_ORIGINS'}
+        for source in (None, {'day': DAY}):
+            with (self.subTest(source=source), patch.dict('os.environ', env, clear=True),
+                  patch.object(command, '_trusted', return_value=('123', 'b' * 40)),
+                  patch.object(command, '_completed_source_binding', return_value=source) as binding,
+                  patch.object(command.official, 'fetch_partial_head', return_value=PIN) as fetch,
+                  patch.object(command, '_now', return_value=AT),
+                  patch.object(command, 'scheduled_recovery_scope', return_value=(set(), current)),
+                  patch.object(command, 'build_preview_packet') as build,
+                  redirect_stdout(StringIO()) as output):
+                status = command.main(['--repo', '.', '--recover-retained'])
+                binding.assert_called_once_with(DAY, 'GORICAL_SITE_COMPLETED_SOURCE')
+                if source is None:
+                    self.assertEqual(status, 2)
+                    self.assertEqual(json.loads(output.getvalue())['reason'], 'GORICAL_SITE_RECOVERY_SOURCE_REQUIRED')
+                    fetch.assert_not_called()
+                else:
+                    self.assertEqual(status, 0)
+                    self.assertEqual(json.loads(output.getvalue()), current)
+                    fetch.assert_called_once_with(Path.cwd(), with_ancestry=True)
+                build.assert_not_called()
+
     def test_manual_preview_without_release_approval_reports_counts_without_using_the_writer(self):
         from contextlib import redirect_stdout
         from io import StringIO
