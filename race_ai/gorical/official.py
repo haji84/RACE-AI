@@ -5,13 +5,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from math import fsum, isfinite, sqrt
+from pathlib import Path
 import re
 from statistics import mean
 from time import perf_counter
 
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
 
-from .replay import JST, _scores, _summarize, race_metrics, seed_for
+from .replay import JST, _scores, _summarize, paired_day_interval, race_metrics, seed_for
 
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
 LATE_LINE_FOLLOWING_RULE = 'OFFICIAL_T15_HALF_FOLLOW_PREFERENCE_AFTER_LEADER_FINAL_BACK_V1'
@@ -146,15 +147,9 @@ def _read_official_target(store, race_id, *, private_pem, client, cache, at, cla
     return meta, payload, original, target
 
 
-def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None,
-                   classify_late_target=False):
-    # Both the source and prior-result verifier come from the existing chain.
-    # GORICAL consumes its facts without invoking an existing forecast model.
+def _verified_history_for_target(reader, target, at, history_lookback_days):
     from research.chatgpt_dt_r1 import official_inputs
 
-    meta, payload, original, target = _read_official_target(
-        store, race_id, private_pem=private_pem, client=client, cache=cache, at=at,
-        **({'classify_late_target': True} if classify_late_target else {}))
     history_options = {} if history_lookback_days is None else dict(lookback_days=history_lookback_days)
     support = reader._arguments_for_target(target, at, **history_options)
     history_receipt = None
@@ -166,9 +161,20 @@ def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues
         return receipt
 
     history, verified_history = official_inputs._history(support['history_records'], target, at, verify_history)
-    card, projected_history = official_race(target, at, venues=venues), [
-        projected for row in history if (projected := official_history_record(row, at)) is not None
-    ]
+    projected = [result for row in history if (result := official_history_record(row, at)) is not None]
+    return history, projected, history_receipt, verified_history
+
+
+def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None,
+                   classify_late_target=False):
+    # Both the source and prior-result verifier come from the existing chain.
+    # GORICAL consumes its facts without invoking an existing forecast model.
+    meta, payload, original, target = _read_official_target(
+        store, race_id, private_pem=private_pem, client=client, cache=cache, at=at,
+        **({'classify_late_target': True} if classify_late_target else {}))
+    history, projected_history, history_receipt, verified_history = _verified_history_for_target(
+        reader, target, at, history_lookback_days)
+    card = official_race(target, at, venues=venues)
     return OfficialInputs(card, projected_history,
         dict(payload=payload, original=original, original_meta=meta, target=target,
              history_args=dict(history_records=history, history_verifier=history_receipt)),
@@ -1541,3 +1547,200 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         report['line_evidence'] = dict(scope='AUTHENTICATED_PUBLISHED_LINEUP_T15_STRICT_PRIOR_RESULTS',
                                        **line_coverage)
     return report
+
+
+ABILITY_HISTORY_DAYS = ('2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02')
+ABILITY_HISTORY_ARCHIVE = '20a960e6acdfefadd8d48fc7046201db887cdc7e'
+ABILITY_HISTORY_PUBLIC_SCHEMA = 'GORICAL_OFFICIAL_ABILITY_HISTORY_PUBLIC_V1'
+_ABILITY_HISTORY_COUNTS = (
+    'attempted', 'source_or_history_held', 'recent_history_binding_held', 'forecasts_paired',
+    'forecasts_with_added_history', 'added_race_references', 'added_target_rider_starts',
+    'strict_result_held', 'strict_matches', 'strict_matches_with_added_history',
+    'matched_added_target_rider_starts',
+)
+
+
+def _ability_history_support(short, long, entrants, at):
+    """Keep every identical recent row and admit only earlier, dated additions."""
+    date = at.astimezone(JST).date()
+    recent, older = [], []
+    seen = set()
+    for row in long:
+        day = checked_day(row['activity_day'])
+        lag = (date - day).days
+        identity = row['race_id']
+        if (not 1 <= lag <= 14 or not identity.startswith(day.strftime('%Y%m%d'))
+                or identity in seen or clock(row['available_at']) >= at):
+            raise ValueError('GORICAL_ABILITY_HISTORY_WINDOW')
+        seen.add(identity)
+        (recent if lag <= 7 else older).append(row)
+    if recent != short:
+        raise ValueError('GORICAL_ABILITY_HISTORY_RECENT_CHANGED')
+    rider_ids = {rider['rider_id'] for rider in entrants}
+    exposure = [rider_ids & {rider['rider_id'] for rider in row['entrants']} for row in older]
+    if any(not ids for ids in exposure):
+        raise ValueError('GORICAL_ABILITY_HISTORY_NO_TARGET_RIDER')
+    return len(older), sum(map(len, exposure)), len(set().union(*exposure))
+
+
+def _ability_history_forecasts(inputs, expanded, forecast, config):
+    from .model import MODEL_VERSION, _admit_history, _card, _history_digest, _sha
+
+    race = inputs.card
+    card, at = _card(race)
+    support = _ability_history_support(inputs.history, expanded, race['entrants'], at)
+    seed = seed_for(card['race_id'])
+    short = forecast(race, inputs.history, seed=seed, config=config)
+    long = forecast(race, expanded, seed=seed, config=config) if support[0] else short
+    for history, arm in ((inputs.history, short), (expanded, long)):
+        admitted, _ = _admit_history(history, card['race_id'], at)
+        training_sha = _history_digest(admitted)
+        if (len(admitted) != len(history) or arm['model_version'] != MODEL_VERSION or arm['seed'] != seed
+                or arm['config'] != config.forecast_config() or arm['simulation']['trials'] != config.trials
+                or clock(arm['inputs_as_of']) != at or clock(arm['cutoff_at']) != clock(card['cutoff_at'])
+                or arm['training_sha256'] != training_sha
+                or arm['input_sha256'] != _sha(dict(card=card, history_sha256=training_sha))):
+            raise ValueError('GORICAL_ABILITY_HISTORY_FORECAST_BINDING')
+    return short, long, support
+
+
+def _ability_history_decision(public, metrics, config):
+    from .evolution import choose_research_candidate
+
+    short, long = (metrics['scores'][arm] or {'trifecta': {'races': 0}}
+                   for arm in ('current_7d', 'candidate_14d'))
+    candidate = 'official_ability_history_14d'
+    support = public['counts']['matched_added_target_rider_starts']
+    return choose_research_candidate(dict(
+        scores={'dynamic': short, candidate: long},
+        period=dict(scored_days=public['paired_jst_days'] if support else 0),
+        candidate_minus_dynamic_log_loss_ci95={
+            candidate: metrics['candidate_minus_current_log_loss_ci95'] or {'trifecta': None}},
+        simulation=dict(profiles={candidate: dict(config.forecast_config(), history_lookback_days=14)}),
+    ), prioritize_hit1=True)
+
+
+def run_ability_history_replay(repo, day, *, index_commit, private_pem):
+    """Evaluate the preregistered pre-Dec-3 cohorts without changing the everyday model."""
+    from race_ai import keirin_official_nationwide_records as records
+    from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+    from research.chatgpt_dt_r1.official_history import (
+        EXTENDED_RESEARCH_LOOKBACK_DAYS, ArchiveHistoryCache, OfficialHistory, _HistoryHold,
+    )
+    from research.chatgpt_dt_r1.venues import VenueStore
+
+    from .model import MODEL_VERSION, SimulationConfig, predict
+
+    if (day != ABILITY_HISTORY_DAYS[0] or index_commit != ABILITY_HISTORY_ARCHIVE or not private_pem
+            or datetime.now(timezone.utc).astimezone(JST).date() <= checked_day(ABILITY_HISTORY_DAYS[-1])):
+        raise ValueError('GORICAL_ABILITY_HISTORY_REQUIRES_REGISTERED_REPLAY')
+    repo = Path(repo).resolve()
+    client, cache, venues = GitHubEvidenceClient(), {}, VenueStore.load()
+    config = SimulationConfig()
+    shared = ArchiveHistoryCache(repo, private_pem)
+    daily, pairs, evidence = {}, {}, {}
+    for date in ABILITY_HISTORY_DAYS:
+        store = records.RecordStore(repo, date, index_commit=index_commit, reuse_owner_key=True)
+        if store.head != index_commit:
+            raise ValueError('GORICAL_ABILITY_HISTORY_ARCHIVE')
+        reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True,
+                                 shared_replays=shared)
+        selected = sorted(store.index['originals'])[:96]
+        records.prefetch_original_sources(store, selected)
+        counts = daily[date] = Counter(dict.fromkeys(_ABILITY_HISTORY_COUNTS, 0))
+        counts['attempted'] = len(selected)
+        cases = {}
+        for race_id in selected:
+            meta = store.index['originals'][race_id]
+            at = (clock(meta['cutoff_at']) - T15).isoformat()
+            try:
+                inputs = _source_bundle(store, race_id, private_pem=private_pem, client=client, cache=cache,
+                                        reader=reader, venues=venues, at=at)
+                target = inputs.comparison_args['target']
+                raw, expanded, _, longer_proof = _verified_history_for_target(
+                    reader, target, at, EXTENDED_RESEARCH_LOOKBACK_DAYS)
+            except (KeyError, TypeError, ValueError, OSError):
+                counts['source_or_history_held'] += 1
+                continue
+            try:
+                recent = inputs.comparison_args['history_args']['history_records']
+                recent_days = (checked_day(date) - timedelta(days=7)).isoformat()
+                if ([row for row in raw if row['day'] >= recent_days] != recent
+                        or inputs.card['race_id'] != race_id or clock(inputs.card['inputs_as_of']) != clock(at)
+                        or clock(inputs.card['cutoff_at']) != clock(meta['cutoff_at'])):
+                    raise ValueError('GORICAL_ABILITY_HISTORY_RECENT_SOURCE_CHANGED')
+                short, long, support = _ability_history_forecasts(inputs, expanded, predict, config)
+            except (KeyError, TypeError, ValueError):
+                counts['recent_history_binding_held'] += 1
+                continue
+            older_races, older_starts, _ = support
+            counts.update(forecasts_paired=1, forecasts_with_added_history=int(older_starts > 0),
+                          added_race_references=older_races, added_target_rider_starts=older_starts)
+            cases[race_id] = (short, long, older_starts, inputs.card['entrants'],
+                              inputs.comparison_proof['history_snapshot_sha256'],
+                              longer_proof['history_snapshot_sha256'])
+
+        day_pairs = pairs[date] = defaultdict(list)
+        bindings = []
+        scored_at = datetime.now(timezone.utc)
+        for race_id, (short, long, older_starts, entrants, short_history_sha, long_history_sha) in cases.items():
+            meta, versions = store.index['originals'][race_id], store.index['results'].get(race_id, ())
+            try:
+                row = reader._latest(store, meta, versions, scored_at)
+                truth = official_history_record(row, scored_at.isoformat()) if row else None
+                roster = {(rider['number'], rider['rider_id']) for rider in entrants}
+                if (not truth or {(rider['number'], rider['rider_id']) for rider in truth['entrants']} != roster
+                        or truth['race_id'] != race_id
+                        or clock(row['cutoff_at']) != clock(meta['cutoff_at'])
+                        or row['source_original_evidence_sha256'] != meta['evidence_sha256']):
+                    raise ValueError('GORICAL_ABILITY_HISTORY_RESULT_BINDING')
+                revision = checked_sha(row['result_revision_evidence_sha256'])
+                outcomes = (truth['finish'], truth['back_leader'])
+                base, alternative = _scores(short, *outcomes), _scores(long, *outcomes)
+            except (_HistoryHold, KeyError, TypeError, ValueError):
+                counts['strict_result_held'] += 1
+                continue
+            counts.update(strict_matches=1, strict_matches_with_added_history=int(older_starts > 0),
+                          matched_added_target_rider_starts=older_starts)
+            for market in base:
+                day_pairs[market].append((base[market], alternative[market]))
+            bindings.append(dict(result_revision_sha256=revision, source_sha256=meta['evidence_sha256'],
+                                 short_history_sha256=short_history_sha, long_history_sha256=long_history_sha,
+                                 short_input_sha256=short['input_sha256'], long_input_sha256=long['input_sha256'],
+                                 seed=short['seed']))
+        evidence[date] = digest(bindings)
+
+    total = sum(daily.values(), Counter())
+    supported_days = sum(count['strict_matches_with_added_history'] > 0 for count in daily.values())
+    public = dict(schema=ABILITY_HISTORY_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY,
+                  days=list(ABILITY_HISTORY_DAYS), archive_commit=index_commit, model_version=MODEL_VERSION,
+                  history_windows=[7, 14], trials_per_arm=config.trials, primary_metric='TRIFECTA_HIT_AT_1',
+                  per_day={d: dict(c) for d, c in daily.items()},
+                  counts={key: total[key] for key in _ABILITY_HISTORY_COUNTS},
+                  paired_jst_days=sum(count['strict_matches'] > 0 for count in daily.values()),
+                  supported_paired_jst_days=supported_days, independent_future_races=0, operational_model_changed=False)
+    # Keep every day's pairs together for the uncertainty estimate. Pool races
+    # before computing ECE rather than averaging per-day calibration errors.
+    markets = sorted({market for day_pairs in pairs.values() for market in day_pairs})
+    pooled = {market: [pair for day_pairs in pairs.values() for pair in day_pairs.get(market, ())]
+              for market in markets}
+    primary = {date: [(new['hit1'], old['hit1']) for old, new in day_pairs.get('trifecta', ())]
+               for date, day_pairs in pairs.items()}
+    metrics = dict(
+        report=public, paired_input_result_sha256=evidence,
+        candidate_minus_current_trifecta_hit1=sum(new - old for day in primary.values() for new, old in day),
+        candidate_minus_current_trifecta_hit1_rate_ci95=paired_day_interval(primary),
+        scores={arm: {market: _summarize([pair[index] for pair in market_pairs])
+                      for market, market_pairs in pooled.items()}
+                for index, arm in enumerate(('current_7d', 'candidate_14d'))},
+        candidate_minus_current_log_loss_ci95={
+            market: paired_day_interval({date: [(new['log_loss'], old['log_loss'])
+                                                for old, new in day_pairs.get(market, ())]
+                                         for date, day_pairs in pairs.items()}) for market in markets
+        },
+    )
+    decision = _ability_history_decision(public, metrics, config)
+    verdict = decision['decisions']['official_ability_history_14d']
+    public.update(state=verdict['state'], reasons=verdict['reasons'], candidate_parameter_sha256=verdict['parameter_sha256'])
+    metrics['candidate_screening'] = decision
+    return public, metrics
