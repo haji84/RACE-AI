@@ -391,8 +391,8 @@ def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, pub
         return receipt, _stage_display_view(repo, out, retained_snapshot, receipt['snapshot_sha256'])
 
 
-def _odds_snapshot(repo, day, *, at):
-    """Read the newest retained odds that were public by this preview's clock."""
+def _odds_snapshot(repo, day, *, at=None):
+    """Read the latest odds, bounded by the preview time when supplied."""
     from race_ai.keirin_public_forecasts import PublicForecastGit
 
     path = f'live-odds/{day}.json'
@@ -408,7 +408,7 @@ def _odds_snapshot(repo, day, *, at):
         book = live.checked(json.loads(raw))
         if book['day'] != day:
             return None, None
-        if clock(book['published_at']) <= at:
+        if at is None or clock(book['published_at']) <= at:
             return pin, book
 
         # Read the state immediately preceding each odds update so its
@@ -578,9 +578,9 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
 
     if owner_result_sha256 is not None and (not owner_display_bundle or at is None or type(expected_results) is not int):
         raise ValueError('GORICAL_PAGES_SCORE_OWNER_RESULT_INPUT')
+    odds_pin, book = _odds_snapshot(repo, day, at=at)
     if at is None:
         at = datetime.now(timezone.utc)
-    odds_pin, book = _odds_snapshot(repo, day, at=at)
     witnesses = {}
     preview_args = {'starter_witnesses': witnesses} if book is not None else {}
     owner_witness = None

@@ -88,6 +88,31 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         self.assertIn(head, history)
         self.assertEqual(history[-1], f'live-odds/{DAY}.json')
 
+    def test_current_preview_reads_latest_odds_before_capturing_its_clock(self):
+        head = 'f' * 40
+        at = clock(OBSERVED) + timedelta(minutes=2)
+        book = dict(odds(), published_at=at.isoformat())
+        current_packet = dict(packet(), observed_at=at.isoformat())
+        store = Mock()
+        store.head.return_value = head
+
+        def read_odds(pin, path):
+            runner_clock.now.assert_not_called()
+            return json.dumps(book).encode()
+
+        store.read_previous.side_effect = read_odds
+        with (TemporaryDirectory() as temp, patch.dict(os.environ, {'RUNNER_TEMP': temp}),
+              patch('race_ai.keirin_public_forecasts.PublicForecastGit', return_value=store),
+              patch.object(pages, 'datetime') as runner_clock,
+              patch.object(publication, 'build_preview_packet', return_value=current_packet) as build):
+            runner_clock.now.return_value = at
+            result = pages._render_report(ROOT, DAY, 'a' * 40, b'fixture', None, 'b' * 40)
+
+        self.assertEqual(result['rendered_quotes'], 1)
+        self.assertEqual(result['odds_commit'], head)
+        store.run.assert_not_called()
+        build.assert_called_once_with(ROOT, DAY, 'a' * 40, b'fixture', at=at, starter_witnesses={})
+
     def test_odds_history_with_only_future_snapshots_holds_quotes(self):
         head, previous = 'f' * 40, 'e' * 40
         at = clock(OBSERVED)
