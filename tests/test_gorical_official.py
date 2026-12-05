@@ -103,7 +103,8 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         acceleration_study = options.get('compare_acceleration_crossings')
         completed_activity_study = options.get('include_completed_activity')
         matchup_study = options.get('compare_matchup')
-        screened = matchup_study and matchup_day == '2026-11-28'
+        common_opponents = options.get('matchup_common_opponents')
+        screened = matchup_study and (common_opponents or matchup_day == '2026-11-28')
         fixed_study = acceleration_study or completed_activity_study or matchup_study
         study_pin = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
         store = SimpleNamespace(head=study_pin if fixed_study else 'a' * 40, index={
@@ -150,10 +151,13 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
             if matchup_study:
                 prediction.update(seed=seed, training_sha256='a' * 64, input_sha256='b' * 64)
                 if _matchup_evidence is not None:
-                    prediction.update(schema=matchup_trial.MATCHUP_SCHEMA, model_version=matchup_trial.MATCHUP_VERSION,
+                    version = matchup_trial.COMMON_OPPONENT_VERSION if common_opponents else matchup_trial.MATCHUP_VERSION
+                    prediction.update(schema=matchup_trial.MATCHUP_SCHEMA, model_version=version,
                                       input_sha256='c' * 64, config={'matchup_evidence_sha256': 'f' * 64},
                                       coverage={'matchup_supported_pairs': 1, 'matchup_supported_pair_days': 2},
                                       )
+                    if common_opponents:
+                        prediction['coverage']['matchup_common_opponent_links'] = 1
             if options.get('compare_rider_pace'):
                 from race_ai.gorical.model import RIDER_PACE_VERSION
 
@@ -579,6 +583,23 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         self.assertEqual(calls[0], calls[1])
         self.assertEqual(truth[0], truth[1])
         self.assertEqual(official.public_matchup_replay(paired)['coverage']['paired_official_results'], 1)
+
+    def test_common_opponents_screen_and_score_only_the_registered_retrospective_arm(self):
+        flags = dict(compare=False, compare_matchup=True, matchup_common_opponents=True)
+        held, calls, truth, _ = self._run(**flags)
+        self.assertEqual((calls, truth), ([], []))
+        public = official.public_matchup_replay(held)
+        self.assertEqual(public['coverage']['matchup_insufficient_support_held'], 1)
+        self.assertEqual(public['cohort'], 'DEC02_COMMON_OPPONENT_MATCHUP_V1')
+
+        supported, calls, truth, _ = self._run(**flags, matchup_evidence=SimpleNamespace(official_sha256='f' * 64))
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(truth[0], truth[1])
+        public = official.public_matchup_replay(supported)
+        self.assertEqual(public['coverage']['paired_official_results'], 1)
+        self.assertEqual(public['coverage']['matchup_common_opponent_links'], 1)
+        with self.assertRaisesRegex(ValueError, 'MATCHUP_REQUIRES_REGISTERED'):
+            self._run(**flags, matchup_day='2026-11-28')
 
     def test_nov28_matchup_hold_categories_are_separate_safe_counts(self):
         options = dict(compare=False, compare_matchup=True, matchup_day='2026-11-28')

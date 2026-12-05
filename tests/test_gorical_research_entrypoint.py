@@ -116,18 +116,51 @@ class MatchupReplayEntrypointTests(TestCase):
         self.assertEqual(public['coverage']['paired_official_results'], 1)
         self.assertNotIn('hit1', output.getvalue())
 
+    def test_common_opponents_use_the_separate_sealed_replay_arm(self):
+        from race_ai.gorical.matchup_trial import COMMON_OPPONENT_VERSION
+
+        argv = ['official-replay', '--repo', '.', '--day', official.MATCHUP_REPLAY_DAY,
+                '--index-commit', official.MATCHUP_REPLAY_ARCHIVE, '--count', '96',
+                '--matchup-common-opponents', '--sealed-matchup-metrics', 'encrypted.json']
+        counts = dict.fromkeys(official._MATCHUP_COUNTS, 0)
+        counts.update(candidate_inputs=1, candidate_forecasts=1, paired_official_results=1,
+                      matchup_supported_pairs=1, matchup_supported_pair_days=2, matchup_common_opponent_links=1,
+                      matchup_target_authenticated=1, matchup_target_after_t15_held=0, matchup_source_or_history_held=0)
+        report = dict(scope=official.OFFICIAL_REPLAY, day=official.MATCHUP_REPLAY_DAY,
+                      archive_commit=official.MATCHUP_REPLAY_ARCHIVE, attempted=1, replayed_inputs=1,
+                      genuine_gorical_pre_cutoff_originals=0,
+                      matchup_comparison=dict(model_version=COMMON_OPPONENT_VERSION,
+                                              cohort='DEC02_COMMON_OPPONENT_MATCHUP_V1',
+                                              state='PAIRED_RETROSPECTIVE_RESULTS', coverage=counts,
+                                              scores={'trifecta': {'hit1': .123456}}))
+        with (patch.object(official, 'run_official_replay', return_value=report) as run,
+              patch.object(keirin_gorical, '_seal_metrics_report', side_effect=lambda _, public, *rest: public) as seal,
+              patch.dict(os.environ, {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture-only'}),
+              redirect_stdout(StringIO()) as output, redirect_stderr(StringIO())):
+            self.assertEqual(keirin_gorical.main(argv), 2)
+            run.assert_not_called()
+            self.assertEqual(keirin_gorical.main(argv + ['--compare-matchup']), 0)
+        self.assertTrue(run.call_args.kwargs['matchup_common_opponents'])
+        self.assertEqual(seal.call_args.args[2:], (report, score_privacy.MATCHUP_METRICS_SCOPE))
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['model_version'], COMMON_OPPONENT_VERSION)
+        self.assertEqual(public['coverage']['matchup_common_opponent_links'], 1)
+        self.assertNotIn('hit1', output.getvalue())
+
     def test_workflow_keeps_existing_choices_and_separates_matchup_from_source_jobs(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/keirin-gorical-research.yml').read_text()
         choice = workflow.split('      compare_line_formation_sensitivity:', 1)[1].split('\n      compare_historical', 1)[0]
         self.assertIn("default: 'false'", choice)
-        for value in ("'false'", "'true'", 'late-following', 'matchup'):
+        for value in ("'false'", "'true'", 'late-following', 'matchup', 'matchup-common-opponents'):
             self.assertIn('          - ' + value, choice)
         self.assertRegex(workflow, r'matchup\)\s*args\+=\(--compare-matchup')
+        self.assertRegex(workflow, r'matchup-common-opponents\)\s*args\+=\(--compare-matchup --matchup-common-opponents')
         self.assertIn("        if: inputs.compare_line_formation_sensitivity == 'matchup'", workflow)
         self.assertIn('GORICAL_MATCHUP_PUBLIC_REPORT_REQUIRED', workflow)
         for name in ('parameter-screen', 'weather-observation', 'weather-trial-score'):
             job = workflow.split(f'  {name}:\n', 1)[1].split('    runs-on:', 1)[0]
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup'", job)
+            self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup-common-opponents'", job)
 
 
 class LineHoldReplayEntrypointTests(TestCase):

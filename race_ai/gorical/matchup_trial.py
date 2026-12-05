@@ -13,6 +13,7 @@ from .replay import JST
 
 
 MATCHUP_VERSION = 'gorical-official-matchup-v1'
+COMMON_OPPONENT_VERSION = 'gorical-official-common-opponent-matchup-v1'
 MATCHUP_SCHEMA = 'RACE_AI_GORICAL_MATCHUP_DISTRIBUTION_V1'
 PROSPECTIVE_SCHEMA = 'GORICAL_MATCHUP_SHADOW_TRIAL_V1'
 _PROSPECTIVE_INVALID = 'GORICAL_PROSPECTIVE_MATCHUP_INVALID'
@@ -20,6 +21,7 @@ _MIN_PAIR_DAYS = 2
 _HALF_LIFE_DAYS = 14
 _PRIOR_DAYS = 6
 _MAX_ADJUSTMENT = .12
+_MAX_INDIRECT_ADJUSTMENT = .06
 
 
 @dataclass(frozen=True)
@@ -29,13 +31,74 @@ class _Evidence:
     official_sha256: str
     # (active car A, active car B, weighted signed finishes, weights, day count)
     pairs: tuple[tuple[int, int, float, float, int], ...]
+    common_opponent_links: int = 0
+
+    @property
+    def model_version(self):
+        return COMMON_OPPONENT_VERSION if self.common_opponent_links else MATCHUP_VERSION
 
 
 def _projected_digest(history):
     return digest(sorted(history, key=lambda row: row['race_id']))
 
 
-def _evidence(inputs, *, exact_t15=True):
+def _weighted_outcomes(observations, target_day):
+    daily = [(.5 ** ((target_day - day).days / _HALF_LIFE_DAYS), sum(votes) / len(votes))
+             for day, votes in sorted(observations.items())]
+    return (fsum(weight * vote for weight, vote in daily),
+            fsum(weight for weight, _ in daily), len(daily))
+
+
+def _common_opponent_pairs(projected, target_cars, target_day):
+    observations = defaultdict(lambda: defaultdict(list))
+    direct_days = defaultdict(set)
+    for past in projected:
+        day = checked_day(past['activity_day'])
+        ranks = {car: index for index, car in enumerate(past['finish'])}
+        known = [(row['rider_id'], ranks[row['number']]) for row in past['entrants']]
+        active = sorted((target_cars[rider], rank) for rider, rank in known if rider in target_cars)
+        others = [(rider, rank) for rider, rank in known if rider not in target_cars]
+        for (car, _), (opponent, _) in combinations(active, 2):
+            direct_days[car, opponent].add(day)
+        for car, rank in active:
+            for opponent, other_rank in others:
+                observations[car, opponent][day].append(1 if rank < other_rank else -1)
+
+    by_car = defaultdict(dict)
+    for (car, opponent), outcomes in observations.items():
+        if len(outcomes) >= _MIN_PAIR_DAYS:
+            by_car[car][opponent] = _weighted_outcomes(outcomes, target_day)
+
+    pairs, link_count = [], 0
+    for left, right in combinations(sorted(by_car), 2):
+        if len(direct_days[left, right]) >= _MIN_PAIR_DAYS:
+            continue
+        common = sorted(by_car[left].keys() & by_car[right].keys())
+        if not common:
+            continue
+        contrasts = []
+        for opponent in common:
+            left_wins, left_weight, left_days = by_car[left][opponent]
+            right_wins, right_weight, right_days = by_car[right][opponent]
+            if not left_weight or not right_weight:
+                continue
+            difference = (left_wins / left_weight - right_wins / right_weight) / 2
+            contrasts.append((difference, min(left_weight, right_weight), min(left_days, right_days)))
+        if not contrasts:
+            continue
+        link_count += len(contrasts)
+        # The same races can support several common opponents. Their mean
+        # weight avoids treating those correlated comparisons as extra days.
+        pairs.append((left, right,
+                      fsum(value * weight for value, weight, _ in contrasts) / len(contrasts),
+                      fsum(weight for _, weight, _ in contrasts) / len(contrasts),
+                      max(days for _, _, days in contrasts)))
+    return pairs, link_count
+
+
+def _evidence(inputs, *, exact_t15=True, common_opponents=False):
+    if type(common_opponents) is not bool:
+        raise ValueError('GORICAL_MATCHUP_COMMON_OPPONENT_FLAG')
     card, arguments, proof = inputs.card, inputs.comparison_args, inputs.comparison_proof
     at = clock(card['inputs_as_of'])
     if type(arguments) is not dict or type(proof) is not dict:
@@ -74,6 +137,16 @@ def _evidence(inputs, *, exact_t15=True):
         raise ValueError('GORICAL_MATCHUP_HISTORY_BINDING')
 
     target_cars = {row['rider_id']: row['number'] for row in card['entrants']}
+    if common_opponents:
+        pairs, links = _common_opponent_pairs(projected, target_cars, target_day)
+        if not pairs:
+            return None
+        official_sha = digest(dict(rule=COMMON_OPPONENT_VERSION, source=proof['official_origin_sha256'],
+                                   snapshot=verified['history_snapshot_sha256'],
+                                   history_receipt=verified['verification_receipt_sha256'], pairs=pairs,
+                                   common_opponent_links=links))
+        return _Evidence(digest(card), history_sha, official_sha, tuple(pairs), links)
+
     past_by_pair = defaultdict(lambda: defaultdict(list))
     for past in projected:
         day = checked_day(past['activity_day'])
@@ -87,10 +160,7 @@ def _evidence(inputs, *, exact_t15=True):
     for (car, opponent), observations in sorted(past_by_pair.items()):
         if len(observations) < _MIN_PAIR_DAYS:
             continue
-        daily = [(.5 ** ((target_day - day).days / _HALF_LIFE_DAYS), sum(votes) / len(votes))
-                 for day, votes in sorted(observations.items())]
-        pairs.append((car, opponent, fsum(weight * vote for weight, vote in daily),
-                      fsum(weight for weight, _ in daily), len(daily)))
+        pairs.append((car, opponent, *_weighted_outcomes(observations, target_day)))
     if not pairs:
         return None
     # The existing official receipt commits to the original and all actual
@@ -106,22 +176,23 @@ def _matchup_adjustments(evidence, race, history, states):
             or _projected_digest(history) != evidence.history_sha256):
         raise ValueError('GORICAL_MATCHUP_MODEL_BINDING')
     contributions = defaultdict(list)
+    adjustment_limit = _MAX_INDIRECT_ADJUSTMENT if evidence.common_opponent_links else _MAX_ADJUSTMENT
     for left, right, votes, days_weight, _ in evidence.pairs:
-        # Compare the direct pair evidence to the same Champion's pre-race
+        # Compare the pair evidence to the same Champion's pre-race
         # relative ability, with a fixed, symmetric expectation on [-1, 1].
         expected = tanh((states[left]['baseline'] - states[right]['baseline']) / 2)
         residual = (votes - days_weight * expected) / (_PRIOR_DAYS + days_weight)
-        adjustment = _MAX_ADJUSTMENT * residual / (2 * (len(states) - 1))
+        adjustment = adjustment_limit * residual / (2 * (len(states) - 1))
         contributions[left].append(adjustment)
         contributions[right].append(-adjustment)
     return {car: delta for car, values in contributions.items() if (delta := fsum(values)) != 0.}
 
 
-def predict_matchup_challenger(inputs, *, seed, config=None):
+def predict_matchup_challenger(inputs, *, seed, config=None, common_opponents=False):
     """Simulate the isolated matchup arm or return the ordinary weak-support law."""
     from .model import predict
 
-    evidence = _evidence(inputs)
+    evidence = _evidence(inputs, common_opponents=common_opponents)
     return predict(inputs.card, inputs.history, seed=seed, config=config, _matchup_evidence=evidence)
 
 

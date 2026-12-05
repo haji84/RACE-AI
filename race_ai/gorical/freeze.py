@@ -16,7 +16,7 @@ from scripts.keirin_capture_official_form_history import _private_directory
 from .dynamic_trial import DYNAMIC_VERSION
 from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_calibration_trial
 from .first_home_trial import checked_first_home_trial, make_first_home_trial_with_budget, verify_first_home_source
-from .matchup_trial import MATCHUP_VERSION
+from .matchup_trial import COMMON_OPPONENT_VERSION, MATCHUP_VERSION
 from .model import (ACCELERATION_CROSSINGS_VERSION, COMPLETED_ACTIVITY_VERSION, LATE_LINE_FOLLOWING_VERSION,
                     LINE_FOLLOW_VERSION,
                     PROGRAMMED_MOTION_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
@@ -119,7 +119,8 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1')
     _need('reviewed_line_follow_sha256' not in forecast['config'] and forecast['model_version'] != LINE_FOLLOW_VERSION,
           'RESEARCH_LINE_FOLLOW_NOT_ADMITTED_FOR_P1')
-    _need('matchup_evidence_sha256' not in forecast['config'] and forecast['model_version'] != MATCHUP_VERSION,
+    _need('matchup_evidence_sha256' not in forecast['config']
+          and forecast['model_version'] not in (MATCHUP_VERSION, COMMON_OPPONENT_VERSION),
           'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1')
     _need('dynamic_review_sha256' not in forecast['config'] and forecast['model_version'] != DYNAMIC_VERSION,
           'RESEARCH_DYNAMIC_NOT_ADMITTED_FOR_P1')
