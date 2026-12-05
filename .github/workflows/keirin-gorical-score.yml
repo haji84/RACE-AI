@@ -53,6 +53,10 @@ on:
         required: false
         type: boolean
         default: false
+      champion_score_revision:
+        description: 'Read one retained daily Champion monitoring score SHA using the same comparison date twice'
+        required: false
+        type: string
   repository_dispatch:
     types: [keirin-official-sp-settled, keirin-official-sp-result-ready, keirin-official-sp-source-ready]
   workflow_run:
@@ -136,6 +140,7 @@ jobs:
           TICKET_POLICY_REPLAY: ${{ inputs.ticket_policy_replay }}
           RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
           RIDER_STATE_REVISION_SCREEN: ${{ inputs.rider_state_revision_screen }}
+          CHAMPION_SCORE_REVISION: ${{ inputs.champion_score_revision }}
           UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
           UPSTREAM_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           UPSTREAM_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -194,6 +199,15 @@ jobs:
                [ -n "$SCORE_DAY" ] || [ -n "$LINE_HOLD_RETAIN_RUN" ] ||
                [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; }; then
             printf '%s\n' 'Rider-state research requires one comparison date alone.' >&2
+            exit 1
+          fi
+          if [ -n "${CHAMPION_SCORE_REVISION:-}" ] &&
+             { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ -z "$COMPARISON_FROM" ] ||
+               [ "$COMPARISON_FROM" != "$COMPARISON_TO" ] || [[ ! "$CHAMPION_SCORE_REVISION" =~ ^[a-f0-9]{64}$ ]] ||
+               [ "${TICKET_POLICY_REPLAY:-}" = true ] || [ "${RIDER_STATE_AUDIT:-}" = true ] ||
+               [ "${RIDER_STATE_REVISION_SCREEN:-}" = true ] || [ -n "$SCORE_DAY" ] ||
+               [ -n "$LINE_HOLD_RETAIN_RUN" ] || [ -n "$WEATHER_RETAIN_RUN" ] || [ -n "$WEATHER_SCORE_RETAIN_RUN" ]; }; then
+            printf '%s\n' 'Champion monitor requires one comparison date and one daily score revision.' >&2
             exit 1
           fi
           line_hold_run=""
@@ -761,6 +775,7 @@ jobs:
           GORICAL_TICKET_POLICY_REPLAY: ${{ github.event_name == 'schedule' || inputs.ticket_policy_replay }}
           GORICAL_RIDER_STATE_AUDIT: ${{ inputs.rider_state_audit }}
           GORICAL_RIDER_STATE_REVISION_SCREEN: ${{ inputs.rider_state_revision_screen }}
+          GORICAL_CHAMPION_SCORE_REVISION: ${{ inputs.champion_score_revision }}
           GORICAL_COMPARISON_METRICS: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}

@@ -673,6 +673,12 @@ def main():
                 raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS_REQUIRE_MANUAL_SINGLE_DAY')
             audit_slots = tuple(audit_scope.split(','))
         comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
+        champion_revision = os.getenv('GORICAL_CHAMPION_SCORE_REVISION')
+        if champion_revision and (
+                event != 'workflow_dispatch' or job != 'comparison-period' or len(comparison_days) != 1
+                or not re.fullmatch(r'[a-f0-9]{64}', champion_revision) or not comparison_metrics
+                or rider_state_audit or rider_revision_screen or ticket_policy_replay):
+            raise ValueError('GORICAL_CHAMPION_MONITOR_REQUIRES_ONE_DATE_AND_ONE_SAVED_SCORE')
         if rider_state_audit:
             if nightly_rider_audit and not os.getenv('GORICAL_SCORE_DAY'):
                 comparison_days = _recent_days(at)[:1]
@@ -738,6 +744,14 @@ def main():
             if not (days or lap_push_days):
                 return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if champion_revision:
+            from race_ai.gorical.champion_monitor import read_champion_monitor
+
+            observed, ciphertext = read_champion_monitor(repo, index, days[0], champion_revision, private)
+            with Path(comparison_metrics).open('xb') as stream:
+                stream.write(ciphertext)
+            print(json.dumps(dict(champion_monitor=observed), sort_keys=True, allow_nan=False), flush=True)
+            return 0
         if nightly_ticket:
             latest = official.RecordStore(repo, days[-1], index_commit=index, reuse_owner_key=True)
             if latest.head != index:
@@ -890,6 +904,15 @@ def main():
                             if key in preservation_counts and type(count) is int and count >= 0})
             logged = dict(report=public_report, origin_holds=dict(holds), preservation_coverage=public_preservation,
                           saved=saved, code_sha=code_sha, official_index_commit=index)
+            if saved.get('written') is True and not observation_push:
+                from race_ai.gorical.champion_monitor import champion_daily_monitor
+
+                try:
+                    logged['champion_monitor'] = champion_daily_monitor(
+                        report, public_report, official_index_commit=index, scoring_code_commit=code_sha)
+                except (KeyError, TypeError, ValueError):
+                    logged['champion_monitor'] = dict(state='HELD_CHAMPION_MONITOR_INPUT',
+                                                     day_jst=day, daily_evaluation_sha256=revision)
             if (result_notice is not None and result_notice['day'] == day and
                     re.fullmatch(r'[0-9a-f]{40}', saved.get('revision') or '')):
                 scored = public_report['counts'].get('scored', 0)

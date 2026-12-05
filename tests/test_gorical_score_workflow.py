@@ -70,6 +70,18 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('${{ inputs.rider_state_audit_slots }}', workflow)
         self.assertIn("jq -e '(.inputs.rider_state_audit_slots", workflow)
 
+    def test_champion_monitor_audit_input_is_read_only_and_has_a_single_dispatch_gate(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn('      champion_score_revision:', workflow)
+        score_jobs, period = workflow.split('  comparison-period:\n', 1)
+        self.assertIn("${{ inputs.champion_score_revision }}", period)
+        self.assertEqual(score_jobs.count('GORICAL_CHAMPION_SCORE_REVISION'), 0)
+        self.assertIn('CHAMPION_SCORE_REVISION: ${{ inputs.champion_score_revision }}', score_jobs)
+        self.assertIn('Champion monitor requires one comparison date and one daily score revision.', score_jobs)
+        comparison_job = period.split('  weather-result-score:', 1)[0]
+        self.assertIn('contents: read', comparison_job)
+        self.assertNotIn('contents: write', comparison_job)
+
     def test_revision_screen_uses_only_the_manual_comparison_reader(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('      rider_state_revision_screen:', workflow)
