@@ -174,7 +174,8 @@ class PaceStudyTests(unittest.TestCase):
         cutoff = '2026-11-26T02:00:00Z'
         originals = {race_id: {'race_id': race_id, 'cutoff_at': cutoff} for race_id in race_ids}
         versions = {
-            race_ids[0]: [{'observed_at': '2026-11-26T14:59:59Z'}, {'observed_at': '2026-11-26T15:00:01Z'}],
+            race_ids[0]: [{'observed_at': '2026-11-26T14:59:59Z'}, {'observed_at': '2026-11-26T15:00:00Z'},
+                          {'observed_at': '2026-11-26T15:00:01Z'}],
             race_ids[1]: [{'observed_at': '2026-11-26T15:00:00Z'}],
             race_ids[2]: [{'observed_at': '2026-11-26T15:00:01Z'}],
             race_ids[3]: [{'observed_at': cutoff}],
@@ -196,7 +197,7 @@ class PaceStudyTests(unittest.TestCase):
 
         def truth(_store, meta, history, as_of):
             self.assertEqual(forecasts, [race_ids[0]])
-            self.assertEqual(history, versions[race_ids[0]])
+            self.assertEqual(history, versions[race_ids[0]][:1])
             self.assertEqual(as_of.isoformat(), '2026-11-26T15:00:00+00:00')
             race_id = meta['race_id']
             return {
@@ -227,6 +228,39 @@ class PaceStudyTests(unittest.TestCase):
         self.assertEqual(fit['training']['measured_starts'], 3)
         self.assertNotIn('official_seconds', fit['training'])
         self.assertEqual(fit['training']['coverage']['strict_official_result_held'], 4)
+        self.assertEqual(fit['training']['coverage']['indexed_result_held'], 4)
         self.assertEqual(fit['training']['coverage']['attempted'], 5)
         self.assertEqual(fit['training']['coverage']['simulated'], 1)
         self.assertTrue(all(race_id not in str(fit) for race_id in race_ids))
+
+    def test_distinguishes_unverified_results_from_authenticated_non_strict_finishes(self):
+        from race_ai import keirin_github_evidence_client as github, keirin_official_nationwide_records as records
+        from research.chatgpt_dt_r1 import official_history, venues
+
+        race_id = '202611262801'
+        store = SimpleNamespace(index={
+            'originals': {race_id: {'cutoff_at': '2026-11-26T02:00:00Z'}},
+            'results': {race_id: [{'observed_at': '2026-11-26T02:05:00Z'}]},
+        })
+        card = SimpleNamespace(card={'context': {'lap_m': 400}}, history=[])
+        cases = (
+            (official_history._HistoryHold('FIXTURE'), 'official_result_verification_held'),
+            ({'result_rows': []}, 'strict_finish_held'),
+        )
+        for result, outcome in cases:
+            with (
+                self.subTest(outcome=outcome),
+                patch.object(records, 'RecordStore', return_value=store),
+                patch.object(records, 'prefetch_original_sources'),
+                patch.object(official_history, 'OfficialHistory') as reader,
+                patch.object(github, 'GitHubEvidenceClient'),
+                patch.object(venues.VenueStore, 'load'),
+                patch.object(pace, '_source_bundle', return_value=card),
+                patch.object(pace, 'predict'),
+                patch.object(pace, 'official_history_record', return_value=None),
+            ):
+                reader.return_value.with_half_lap.return_value._latest.side_effect = [result]
+                samples, coverage = pace._day_samples('.', self.plan, self.plan['fit_day'], b'fixture')
+                self.assertFalse(samples)
+                self.assertEqual(coverage['strict_official_result_held'], 1)
+                self.assertEqual(coverage[outcome], 1)
