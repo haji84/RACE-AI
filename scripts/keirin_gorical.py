@@ -92,6 +92,12 @@ def _parser():
     profile_home.add_argument('--day', required=True)
     profile_home.add_argument('--index-commit', required=True)
     profile_home.add_argument('--sealed-metrics', type=Path, required=True)
+    ability_history = commands.add_parser('official-ability-history-replay',
+                                          help='Compare 7 and 14 days of authenticated history in a fixed cohort.')
+    ability_history.add_argument('--repo', type=Path, required=True)
+    ability_history.add_argument('--day', required=True)
+    ability_history.add_argument('--index-commit', required=True)
+    ability_history.add_argument('--sealed-metrics', type=Path, required=True)
     line_hold = commands.add_parser('official-line-hold-replay',
                                     help='Replay independently witnessed official starter cards with unconfirmed lines.')
     line_hold.add_argument('--repo', type=Path, required=True)
@@ -309,6 +315,20 @@ def _profile_home_report(args):
     return _seal_metrics_report(args, projection, metrics, PROFILE_HOME_METRICS_SCOPE)
 
 
+def _ability_history_report(args):
+    from race_ai.gorical.official import run_ability_history_replay
+    from race_ai.gorical.score_privacy import ABILITY_HISTORY_METRICS_SCOPE
+
+    _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
+                              'GORICAL_ABILITY_HISTORY')
+    key = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+    if os.getenv('GITHUB_RUN_ATTEMPT') != '1' or not os.getenv(key):
+        raise ValueError('GORICAL_ABILITY_HISTORY_FIRST_PROTECTED_ATTEMPT_REQUIRED')
+    projection, metrics = run_ability_history_replay(args.repo, args.day, index_commit=args.index_commit,
+                                                      private_pem=os.environ.pop(key).encode())
+    return _seal_metrics_report(args, projection, metrics, ABILITY_HISTORY_METRICS_SCOPE)
+
+
 def _line_hold_replay_report(args, config):
     from race_ai.gorical.line_hold_replay import run_line_hold_replay
     from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE
@@ -472,6 +492,10 @@ def main(argv=None):
             return 0 if report['replayed_races'] else 2
         if args.command == 'official-line-hold-outcomes':
             report = _line_hold_outcomes_report(args)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'official-ability-history-replay':
+            report = _ability_history_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'official-profile-home-replay':
