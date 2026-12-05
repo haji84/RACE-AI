@@ -112,7 +112,11 @@ def official_history_record(row, prediction_at):
                 back_leader_source='official')
 
 
-def _read_official_target(store, race_id, *, private_pem, client, cache, at):
+class _MatchupTargetAfterT15(ValueError):
+    """A reauthenticated original has a proven server receipt after T−15."""
+
+
+def _read_official_target(store, race_id, *, private_pem, client, cache, at, classify_late_target=False):
     from race_ai import keirin_official_nationwide_records as records
     from research.chatgpt_dt_r1 import official_inputs
     from scripts.keirin_dt_r1_future_shadow import _source_verifier
@@ -120,18 +124,28 @@ def _read_official_target(store, race_id, *, private_pem, client, cache, at):
     meta = store.index['originals'][race_id]
     payload = store.read(meta, private_pem)
     original, _ = records.admit_original(store, payload, private_pem, origin_client=client, packet_cache=cache)
+    if classify_late_target:
+        origin = original['origin_receipts']['baseline_origin']
+        cutoff = clock(meta['cutoff_at'])
+        if (origin['race_id'] != race_id or original['race_id'] != race_id
+                or clock(origin['official_cutoff_at']) != cutoff or clock(at) != cutoff - T15):
+            raise ValueError('GORICAL_MATCHUP_TARGET_CLOCK_BINDING')
+        if clock(origin['latest_server_evidence_at']) > clock(at):
+            raise _MatchupTargetAfterT15('GORICAL_MATCHUP_TARGET_AFTER_T15')
     target = official_inputs.project(payload, original, prediction_at=at,
         source_verifier=_source_verifier(store, payload, private_pem, client, cache, {}))
     return meta, payload, original, target
 
 
-def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None):
+def _source_bundle(store, race_id, *, private_pem, client, cache, reader, venues, at, history_lookback_days=None,
+                   classify_late_target=False):
     # Both the source and prior-result verifier come from the existing chain.
     # GORICAL consumes its facts without invoking an existing forecast model.
     from research.chatgpt_dt_r1 import official_inputs
 
     meta, payload, original, target = _read_official_target(
-        store, race_id, private_pem=private_pem, client=client, cache=cache, at=at)
+        store, race_id, private_pem=private_pem, client=client, cache=cache, at=at,
+        **({'classify_late_target': True} if classify_late_target else {}))
     history_options = {} if history_lookback_days is None else dict(lookback_days=history_lookback_days)
     support = reader._arguments_for_target(target, at, **history_options)
     history_receipt = None
@@ -680,6 +694,11 @@ ACCELERATION_CROSSINGS_RULE = 'ACCELERATION_AWARE_UNCONSTRAINED_CHECKPOINT_CROSS
 
 
 MATCHUP_REPLAY_DAY = '2026-12-02'
+_MATCHUP_NOV28_DAY = '2026-11-28'
+_MATCHUP_NOV28_COHORT = 'NOV28_MATCHUP_SUPPORT_V1'
+_MATCHUP_NOV28_COUNTS = (
+    'matchup_target_authenticated', 'matchup_target_after_t15_held', 'matchup_source_or_history_held',
+)
 MATCHUP_REPLAY_ARCHIVE = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
 MATCHUP_REPLAY_PUBLIC_SCHEMA = 'GORICAL_MATCHUP_REPLAY_PUBLIC_V1'
 _MATCHUP_COUNTS = (
@@ -690,28 +709,50 @@ _MATCHUP_COUNTS = (
 )
 
 
+def _matchup_evidence_or_hold(inputs, coverage):
+    from .matchup_trial import _evidence
+
+    try:
+        evidence = _evidence(inputs)
+    except (KeyError, TypeError, ValueError):
+        coverage['matchup_evidence_held'] += 1
+        return None
+    if evidence is None:
+        coverage['matchup_insufficient_support_held'] += 1
+    return evidence
+
+
 def public_matchup_replay(report):
     """Project only scope, status, and bounded coverage for a private replay."""
     from .matchup_trial import MATCHUP_VERSION
 
     comparison = report['matchup_comparison']
-    counts = {key: comparison['coverage'][key] for key in _MATCHUP_COUNTS}
+    day = report['day']
+    screened = day == _MATCHUP_NOV28_DAY
+    keys = _MATCHUP_COUNTS + (_MATCHUP_NOV28_COUNTS if screened else ())
+    counts = {key: comparison['coverage'][key] for key in keys}
     attempted, replayed, originals = (report[key] for key in (
         'attempted', 'replayed_inputs', 'genuine_gorical_pre_cutoff_originals'))
     state = comparison['state']
     if (type(attempted) is not int or type(replayed) is not int or type(originals) is not int
+            or any(type(count) is not int or count < 0 for count in counts.values())
             or not 0 <= counts['paired_official_results'] <= counts['candidate_forecasts']
             <= counts['candidate_inputs'] <= replayed <= attempted <= 96 or originals != 0
-            or any(type(count) is not int or count < 0 for count in counts.values())
             or state not in ('HOLD_NO_VALIDATED_CANDIDATE_INPUTS', 'HOLD_NO_CANDIDATE_FORECASTS',
                              'HOLD_NO_PAIRED_OFFICIAL_RESULTS', 'PAIRED_RETROSPECTIVE_RESULTS')
-            or (report['scope'], report['day'], report['archive_commit'], comparison['model_version'])
-            != (OFFICIAL_REPLAY, MATCHUP_REPLAY_DAY, MATCHUP_REPLAY_ARCHIVE, MATCHUP_VERSION)):
+            or day not in (MATCHUP_REPLAY_DAY, _MATCHUP_NOV28_DAY)
+            or (report['scope'], report['archive_commit'], comparison['model_version'])
+            != (OFFICIAL_REPLAY, MATCHUP_REPLAY_ARCHIVE, MATCHUP_VERSION)
+            or (screened and (comparison.get('cohort') != _MATCHUP_NOV28_COHORT
+                              or sum(counts[key] for key in _MATCHUP_NOV28_COUNTS) != attempted
+                              or counts['matchup_target_authenticated'] != counts['candidate_inputs']
+                              + counts['matchup_insufficient_support_held'] + counts['matchup_evidence_held']))):
         raise ValueError('GORICAL_MATCHUP_PUBLIC_BINDING')
-    return dict(schema=MATCHUP_REPLAY_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=MATCHUP_REPLAY_DAY,
+    return dict(schema=MATCHUP_REPLAY_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=day,
                 archive_commit=MATCHUP_REPLAY_ARCHIVE, attempted=attempted, replayed_inputs=replayed,
                 genuine_gorical_pre_cutoff_originals=0, model_version=MATCHUP_VERSION, state=state,
-                coverage=counts, independent_future_races=0, operational_model_changed=False)
+                coverage=counts, independent_future_races=0, operational_model_changed=False,
+                **({'cohort': _MATCHUP_NOV28_COHORT} if screened else {}))
 
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
@@ -749,14 +790,17 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             compare_rider_pace, compare_late_line_following, compare_recent_race_load,
             compare_acceleration_crossings, compare_matchup)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
+    screened_matchup = compare_matchup and day == _MATCHUP_NOV28_DAY
     if compare_matchup:
-        from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION, _evidence as matchup_evidence
+        from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION
         from .model import SimulationConfig
 
-        if (day != MATCHUP_REPLAY_DAY or index_commit != MATCHUP_REPLAY_ARCHIVE or count != 96
+        if (day not in (MATCHUP_REPLAY_DAY, _MATCHUP_NOV28_DAY) or index_commit != MATCHUP_REPLAY_ARCHIVE or count != 96
                 or config != SimulationConfig() or verify_half_lap_time or verify_line_evidence
                 or datetime.now(timezone.utc).astimezone(JST).date() <= checked_day(day)):
             raise ValueError('GORICAL_MATCHUP_REQUIRES_REGISTERED_REPLAY')
+        if screened_matchup:
+            history_options['classify_late_target'] = True
     if compare_programmed_motion:
         from .model import PROGRAMMED_MOTION_VERSION
         from .race_distance import RaceDistanceHold
@@ -810,7 +854,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
     if compare_matchup:
-        pair_coverage.update(dict.fromkeys(_MATCHUP_COUNTS, 0))
+        pair_coverage.update(dict.fromkeys(_MATCHUP_COUNTS + (_MATCHUP_NOV28_COUNTS if screened_matchup else ()), 0))
     ordered_zero_counts = {'current': 0, 'candidate': 0} if compare_ordered_mc_calibration else None
     target_bands, target_meeting_days, timing_coverage = Counter(), Counter(), Counter()
     meeting_days, round_stages, geometry_support, recent_load_starts = {}, {}, {}, {}
@@ -846,9 +890,18 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         try:
             inputs = _source_bundle(store, race_id, private_pem=private_pem, client=client, cache=cache,
                                     reader=reader, venues=venues, at=at, **history_options)
-        except (KeyError, ValueError, OSError):
+        except (KeyError, ValueError, OSError) as error:
             coverage['official_source_or_history_held'] += 1
+            if screened_matchup:
+                key = ('matchup_target_after_t15_held' if isinstance(error, _MatchupTargetAfterT15)
+                       else 'matchup_source_or_history_held')
+                pair_coverage[key] += 1
             continue
+        if screened_matchup:
+            pair_coverage['matchup_target_authenticated'] += 1
+            evidence = _matchup_evidence_or_hold(inputs, pair_coverage)
+            if evidence is None:
+                continue
         role_form = {}
         if line_coverage is not None or compare_line_role_form:
             line_counts, role_form = _line_evidence_counts(inputs, learn_role_form=compare_line_role_form)
@@ -1026,14 +1079,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 candidate_options['omit_recent_race_load'] = True
             candidate_options['include_half_lap_times'] = include_times
         elif compare_matchup:
-            try:
-                evidence = matchup_evidence(inputs)
-            except (KeyError, TypeError, ValueError):
-                pair_coverage['matchup_evidence_held'] += 1
-                continue
-            if evidence is None:
-                pair_coverage['matchup_insufficient_support_held'] += 1
-                continue
+            if not screened_matchup:
+                evidence = _matchup_evidence_or_hold(inputs, pair_coverage)
+                if evidence is None:
+                    continue
             card, history = inputs.card, inputs.history
             candidate_options['_matchup_evidence'] = evidence
         elif compare_acceleration_crossings:
@@ -1163,6 +1212,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         timing = reader.with_half_lap(store)
     scored_at = datetime.now(timezone.utc)
     for race_id, prediction in cases.items():
+        if screened_matchup and race_id not in candidates:
+            continue
         meta = store.index['originals'][race_id]
         versions = store.index['results'].get(race_id, [])
         simulated_times = prediction.get('half_lap_times') if timing is not None else None
@@ -1300,6 +1351,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             _single_day_comparison(pair_coverage, matched), feature='official_same_field_matchup',
             model_version=MATCHUP_VERSION, outcome_totals=_paired_outcome_totals(matched),
             operational_model_changed=False,
+            **({'cohort': _MATCHUP_NOV28_COHORT} if screened_matchup else {}),
         )
     if compare_line_formation_sensitivity:
         report['line_formation_sensitivity_comparison'] = dict(
