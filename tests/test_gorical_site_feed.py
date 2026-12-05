@@ -320,6 +320,45 @@ class SiteFeedCommandTests(TestCase):
                     fetch.assert_called_once_with(Path.cwd(), with_ancestry=True)
                 build.assert_not_called()
 
+    def test_completed_capture_can_publish_the_same_runs_new_attestation(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        env = {'GORICAL_SITE_PUBLIC_APPROVED': 'true', 'GITHUB_JOB': 'site-trifecta',
+               'GITHUB_EVENT_NAME': 'workflow_run', 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture'}
+        archive = 'c' * 40
+        slots = {'a' * 64}
+        projection = packet(row())
+        for source in (None, {'day': DAY}):
+            with (self.subTest(source=source), patch.dict('os.environ', env, clear=True),
+                  patch.object(command, '_trusted', return_value=('123', 'b' * 40)) as trusted,
+                  patch.object(command, '_completed_source_binding', return_value=source) as binding,
+                  patch.object(command.official, 'fetch_partial_head', return_value=archive) as fetch,
+                  patch.object(command, '_now', return_value=AT),
+                  patch.object(command, '_read_pin', return_value=PIN) as pin,
+                  patch.object(command, '_notification_day', return_value=DAY) as authenticate,
+                  patch.object(command, 'scheduled_recovery_scope', return_value=(slots, {})) as scope,
+                  patch.object(command, 'prefetch_day_record_blobs'),
+                  patch.object(command, 'build_preview_packet', return_value=projection) as build,
+                  patch.object(command, 'publish', return_value={'state': 'GORICAL_SITE_UPDATED'}) as publish,
+                  redirect_stdout(StringIO())):
+                status = command.main(['--repo', '.', '--archive-revision', PIN])
+                trusted.assert_called_once_with(Path.cwd(), 'attest', job='site-trifecta')
+                binding.assert_called_once_with(DAY, 'GORICAL_SITE_COMPLETED_SOURCE')
+                if source is None:
+                    self.assertEqual(status, 2)
+                    fetch.assert_not_called()
+                    publish.assert_not_called()
+                else:
+                    self.assertEqual(status, 0)
+                    pin.assert_called_once_with(Path.cwd(), PIN, archive)
+                    authenticate.assert_called_once_with(Path.cwd(), PIN, '123', 'b' * 40,
+                                                        required_event='workflow_run')
+                    scope.assert_called_once_with(Path.cwd(), DAY, archive, at=AT)
+                    build.assert_called_once_with(Path.cwd(), DAY, archive, b'fixture', at=AT, slots=slots)
+                    publish.assert_called_once_with(Path.cwd(), projection)
+
     def test_manual_preview_without_release_approval_reports_counts_without_using_the_writer(self):
         from contextlib import redirect_stdout
         from io import StringIO
