@@ -22,6 +22,7 @@ from scripts.keirin_public_site_results import JST, VENUE_NAMES
 WORKFLOW = '.github/workflows/keirin-gorical-pages-preview.yml'
 _DISPLAY_STEP = 'Render the independently verified forecasts in a private temporary Pages tree'
 MAX_ODDS_AGE = timedelta(minutes=10)
+_ODDS_HISTORY_LIMIT = 8
 REPOSITORY = 'haji84/RACE-AI'
 RUNTIME = {
     'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': REPOSITORY, 'GITHUB_REPOSITORY_ID': '1416489937',
@@ -390,19 +391,43 @@ def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, pub
         return receipt, _stage_display_view(repo, out, retained_snapshot, receipt['snapshot_sha256'])
 
 
-def _odds_snapshot(repo, day):
+def _odds_snapshot(repo, day, *, at=None):
+    """Read the latest odds, bounded by the preview time when supplied."""
     from race_ai.keirin_public_forecasts import PublicForecastGit
 
+    path = f'live-odds/{day}.json'
     try:
         store = PublicForecastGit(repo)
         pin = store.head()
-        if pin is not None:
-            store.fetch(pin)
-            raw = store.read_previous(pin, f'live-odds/{day}.json')
-            if raw is not None:
-                return pin, live.checked(json.loads(raw))
+        if pin is None:
+            return None, None
+        store.fetch(pin)
+        raw = store.read_previous(pin, path)
+        if raw is None:
             return pin, None
-    except (OSError, SubprocessError, ValueError, KeyError, TypeError):
+        book = live.checked(json.loads(raw))
+        if book['day'] != day:
+            return None, None
+        if at is None or clock(book['published_at']) <= at:
+            return pin, book
+
+        # Read the state immediately preceding each odds update so its
+        # racecard and roster files come from the same retained revision.
+        history = store.run(['--no-replace-objects', 'log', '--first-parent', '--format=%P',
+                             f'--max-count={_ODDS_HISTORY_LIMIT}', pin, '--', path])
+        for parents in history.decode().splitlines():
+            older = parents.partition(' ')[0]
+            if not re.fullmatch(r'[a-f0-9]{40}', older):
+                break
+            raw = store.read_previous(older, path)
+            if raw is None:
+                break
+            book = live.checked(json.loads(raw))
+            if book['day'] != day:
+                break
+            if clock(book['published_at']) <= at:
+                return older, book
+    except (OSError, SubprocessError, ValueError, KeyError, TypeError, OverflowError):
         pass
     return None, None
 
@@ -553,7 +578,7 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
 
     if owner_result_sha256 is not None and (not owner_display_bundle or at is None or type(expected_results) is not int):
         raise ValueError('GORICAL_PAGES_SCORE_OWNER_RESULT_INPUT')
-    odds_pin, book = _odds_snapshot(repo, day)
+    odds_pin, book = _odds_snapshot(repo, day, at=at)
     if at is None:
         at = datetime.now(timezone.utc)
     witnesses = {}
