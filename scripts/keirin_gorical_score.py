@@ -48,6 +48,7 @@ ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
 NIGHTLY_TICKET_REVIEW_DAYS = 6
+NIGHTLY_RIDER_AUDIT_LIMIT = 2
 _TRAJECTORY_COUNTS = frozenset((
     'verified_originals',
     'late_half_lap_forecast_races',
@@ -655,10 +656,14 @@ def main():
         comparison_days = _comparison_days(at)
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
+        nightly_rider_audit = event == 'schedule' and rider_state_audit
         comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
-        if rider_state_audit and (event != 'workflow_dispatch' or job != 'comparison-period'
-                                  or len(comparison_days) != 1 or ticket_policy_replay or not comparison_metrics):
-            raise ValueError('GORICAL_RIDER_STATE_AUDIT_REQUIRES_ONE_DAY_AND_ENCRYPTED_OUTPUT')
+        if rider_state_audit:
+            if nightly_rider_audit and not os.getenv('GORICAL_SCORE_DAY'):
+                comparison_days = _recent_days(at)[:1]
+            if (event not in ('workflow_dispatch', 'schedule') or job != 'comparison-period'
+                    or len(comparison_days) != 1 or ticket_policy_replay or not comparison_metrics):
+                raise ValueError('GORICAL_RIDER_STATE_AUDIT_REQUIRES_ONE_DAY_AND_ENCRYPTED_OUTPUT')
         nightly_ticket = event == 'schedule' and job == 'comparison-period' and ticket_policy_replay
         if nightly_ticket:
             if os.getenv('GORICAL_SCORE_DAY'):
@@ -688,8 +693,9 @@ def main():
             if at.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day']):
                 return 0
             _verify_matched_observer(at)
-        if scheduled and not nightly_ticket and (job not in ('official-score', 'ordered-result-review')
-                                                or os.environ.get('GORICAL_SCORE_DAY') or review_future):
+        nightly_comparison = nightly_ticket or nightly_rider_audit
+        if scheduled and not nightly_comparison and (job not in ('official-score', 'ordered-result-review')
+                                                     or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
         if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
             if scheduled:
@@ -740,7 +746,7 @@ def main():
                 _verify_result_notice(repo, result_notice, at)
             _log_ordered_mc_review(repo, index, code_sha, private, at)
             return 0
-        if scheduled and not nightly_ticket:
+        if scheduled and not nightly_comparison:
             _publish_ordered_result_review(repo, index, private, None, at, scheduled=True)
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
@@ -771,7 +777,8 @@ def main():
                 if rider_state_audit:
                     from race_ai.gorical.rider_state_audit import audit_rider_states
 
-                    receipt, details = audit_rider_states(repo, days[0], index, private, at=observed)
+                    options = dict(limit=NIGHTLY_RIDER_AUDIT_LIMIT) if nightly_rider_audit else {}
+                    receipt, details = audit_rider_states(repo, days[0], index, private, at=observed, **options)
                     scope = score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE
                 else:
                     from race_ai.gorical.ticket_policy_review import run_ticket_policy_review

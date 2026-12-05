@@ -71,21 +71,22 @@ def _state_effect(payload, source):
     return proof
 
 
-def _earliest_retained(repo, index, day, originals):
+def _earliest_retained(repo, index, day, originals, *, limit=AUDIT_LIMIT):
     retained = {PurePosixPath(path).name.removesuffix('.origin.json') for path in _origin_paths(repo, index, day)}
     ordered = sorted(originals, key=lambda race: (clock(originals[race]['cutoff_at']), race))
-    return tuple(slot for race in ordered if (slot := _slot(day, race)) in retained)[:AUDIT_LIMIT]
+    return tuple(slot for race in ordered if (slot := _slot(day, race)) in retained)[:limit]
 
 
-def audit_rider_states(repo, day, index, private_pem, *, at):
+def audit_rider_states(repo, day, index, private_pem, *, at, limit=AUDIT_LIMIT):
     """Read a bounded cohort of genuine origins and verify their effective rider state."""
     repo, index, at = Path(repo), _git_pin(index), _utc(at)
-    if not private_pem or checked_day(day) > at.astimezone(JST).date():
+    if (not private_pem or checked_day(day) > at.astimezone(JST).date()
+            or type(limit) is not int or not 1 <= limit <= AUDIT_LIMIT):
         raise ValueError('GORICAL_RIDER_STATE_AUDIT_SCOPE')
     target_day = RecordStore(repo, day, index_commit=index, reuse_owner_key=True)
     if target_day.head != index:
         raise ValueError('GORICAL_RIDER_STATE_ARCHIVE')
-    slots = _earliest_retained(repo, index, day, target_day.index['originals'])
+    slots = _earliest_retained(repo, index, day, target_day.index['originals'], limit=limit)
     counts = Counter(target_slots=len(slots))
     holds = Counter()
     records, readers = [], {}

@@ -1048,6 +1048,36 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                     self.assertTrue(run.intact)
                     run.fetch.assert_not_called()
 
+    def test_nightly_rider_state_audit_uses_the_just_closed_day_before_future_comparison_closes(self):
+        from race_ai.gorical import rider_state_audit, score_privacy
+
+        at = datetime(2026, 12, 5, 15, 19, tzinfo=timezone.utc)
+        receipt = dict(schema=rider_state_audit.PUBLIC_SCHEMA, state='OFFICIAL_RESULT_STATE_EFFECT_VERIFIED')
+        details = {'records': [{'fixture_private_revision': 'b' * 64}]}
+        with (TemporaryDirectory() as directory,
+              patch.object(rider_state_audit, 'audit_rider_states', return_value=(receipt, details)) as audit):
+            target = Path(directory) / 'nightly-retained-state.sealed.json'
+            settings = dict(GITHUB_EVENT_NAME='schedule', GITHUB_JOB='comparison-period',
+                            GORICAL_RIDER_STATE_AUDIT='true', GORICAL_COMPARISON_METRICS=str(target))
+            forged = self.run_entrypoint(dict(schedule='*/5 * * * *'), at=at, **settings)
+            self.assertEqual(forged.result, 2)
+            forged.fetch.assert_not_called()
+            mixed = self.run_entrypoint(dict(schedule=score.MATCHED_REVIEW_CRON), at=at,
+                                        GORICAL_TICKET_POLICY_REPLAY='true', **settings)
+            self.assertEqual(mixed.result, 2)
+            mixed.fetch.assert_not_called()
+            run = self.run_entrypoint(dict(schedule=score.MATCHED_REVIEW_CRON), at=at, **settings)
+            self.assertEqual(run.result, 0, run.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+        audit.assert_called_once()
+        self.assertEqual(audit.call_args.args[1:4], ('2026-12-05', 'a' * 40, b'fixture-private'))
+        self.assertEqual(audit.call_args.kwargs['limit'], 2)
+        self.assertEqual(run.seal.call_args.kwargs['scope'], score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE)
+        self.assertEqual(run.seal.call_args.kwargs['metrics']['metrics'], details)
+        self.assertNotIn('fixture_private_revision', run.output)
+        run.append.assert_not_called()
+        run.settle.assert_not_called()
+
     def test_nightly_ticket_replay_waits_for_registered_close_and_new_official_results(self):
         from race_ai.gorical import score_privacy, ticket_policy_review
 
