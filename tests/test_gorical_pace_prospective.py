@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import date, timedelta
 from unittest import TestCase
 
+from race_ai.gorical import pace_archive
 from race_ai.gorical.pace_archive import FUTURE_MIN_DAYS, FUTURE_SCHEMA
 from race_ai.gorical.pace_calibration import EVALUATION_MIN_RACES
 from race_ai.gorical.pace_prospective import combine_future_pace, score_pace_trial, summarize_pace_day
@@ -98,6 +99,54 @@ class PaceProspectiveTests(TestCase):
                     self.assertIn('HALF_LAP_MAE_GAIN_UNCERTAIN', result['reasons'])
                 elif not back:
                     self.assertIn('BACK_LEADER_EVIDENCE_REQUIRED', result['reasons'])
+
+    def test_registered_hit1_guard_blocks_regression_and_uncertainty(self):
+        reg = sealed(dict(registration(), selection_policy='TRIFECTA_HIT1_NON_REGRESSION_V1'))
+
+        def review(pairs, registered=reg):
+            reports = []
+            for index, day in enumerate(DAYS):
+                rows = []
+                if index < len(pairs):
+                    case = sample()
+                    current, candidate = pairs[index]
+                    case['outcomes']['current']['trifecta'].update(hit1=current, confidence=current)
+                    case['outcomes']['candidate']['trifecta'].update(hit1=candidate, confidence=candidate, log_loss=1.1)
+                    rows = [case] * 25
+                reports.append(summarize_pace_day(registered, day, rows))
+            return combine_future_pace(registered, reports, observed_at=CLOSED)
+
+        last_approved = review([(1, 1)] * 4)
+        self.assertEqual(last_approved['candidate_minus_current_trifecta_hit1_ci95'], [0, 0])
+        adopted = pace_archive._research_pace_decision(last_approved, None)
+        self.assertEqual(adopted['state'], 'RESEARCH_PACE_ADOPTED')
+        previous = dict(research_decision=adopted, evidence_sha256='a' * 64)
+
+        worse = review([(1, 0)] * 4)
+        self.assertEqual(worse['candidate_minus_current_trifecta_hit1_ci95'], [-1, -1])
+        public = pace_archive.public_future_review_report(worse)
+        self.assertEqual(public['state'], 'FUTURE_REJECTED')
+        self.assertIn('TRIFECTA_HIT1_REGRESSION', public['reasons'])
+        self.assertNotIn('candidate_minus_current_trifecta_hit1_ci95', public)
+        self.assertEqual(pace_archive._research_pace_decision(worse, None)['state'], 'RESEARCH_PACE_REJECTED')
+        rolled_back = pace_archive._research_pace_decision(worse, previous)
+        self.assertEqual(rolled_back['state'], 'RESEARCH_PACE_ROLLED_BACK')
+        self.assertEqual(rolled_back['selected_final_pace_scale'], 1.0)
+
+        uncertain = review([(1, 0), (0, 1), (1, 1), (1, 1)])
+        self.assertLess(uncertain['candidate_minus_current_trifecta_hit1_ci95'][0], 0)
+        self.assertEqual(pace_archive.public_future_review_report(uncertain)['state'], 'HELD_FUTURE_HIT1_UNCERTAIN')
+        self.assertEqual(pace_archive._research_pace_decision(uncertain, None)['state'], 'RESEARCH_PACE_HELD')
+        insufficient = review([(1, 0)] * 3)
+        self.assertEqual(pace_archive._research_pace_decision(insufficient, None)['state'], 'RESEARCH_PACE_HELD')
+        for wrong_interval in ([0, -1], [-2, 1], [0, 1], [False, 0]):
+            with self.subTest(wrong_interval=wrong_interval), self.assertRaises(ValueError):
+                pace_archive._research_pace_decision(
+                    dict(worse, candidate_minus_current_trifecta_hit1_ci95=wrong_interval), None)
+
+        legacy = review([(1, 0)] * 4, registration())
+        self.assertNotIn('candidate_minus_current_trifecta_hit1_ci95', legacy)
+        self.assertEqual(pace_archive._research_pace_decision(legacy, None)['state'], 'RESEARCH_PACE_ADOPTED')
 
     def test_incompatible_reports_and_impossible_clocks_cannot_be_used(self):
         reg = registration()

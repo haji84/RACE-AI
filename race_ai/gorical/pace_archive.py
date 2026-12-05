@@ -32,6 +32,9 @@ VERDICT = 'GORICAL_OFFICIAL_PACE_EVALUATION_V1'
 MAX_ZIP = 65_536
 MAX_RETAINED = 8192
 FUTURE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_REGISTRATION_V1'
+FUTURE_HIT1_SELECTION_POLICY = 'TRIFECTA_HIT1_NON_REGRESSION_V1'
+_HIT1_REGRESSION_REASON = 'TRIFECTA_HIT1_REGRESSION'
+_HIT1_UNCERTAIN_STATE = 'HELD_FUTURE_HIT1_UNCERTAIN'
 _FUTURE_REVIEW_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V1'
 _FUTURE_REVIEW_PRIVATE_SCHEMA = 'GORICAL_OFFICIAL_PACE_FUTURE_RETAINED_V2'
 FUTURE_WINDOW_DAYS = 7
@@ -336,7 +339,8 @@ def _archive_record(retained):
     return report, pin, f'{PREFIX}/{day}/{evidence}.json'
 
 
-def _future_registration(retained, registered_at):
+def _future_registration(retained, registered_at, *, selection_policy=FUTURE_HIT1_SELECTION_POLICY):
+    _need(selection_policy in (None, FUTURE_HIT1_SELECTION_POLICY), 'FUTURE_SELECTION_POLICY')
     report, source = retained['report'], retained['source']
     if report['state'] != 'FUTURE_VALIDATION_REQUIRED':
         return None
@@ -369,6 +373,7 @@ def _future_registration(retained, registered_at):
         official_index_commit=report['official_index_commit'], qualification_code_sha=source['upstream_sha'],
         qualification_report_sha256=report['report_evidence_sha256'], profile_sha256=report['profile_sha256'],
         retained_evidence_sha256=retained['evidence_sha256'],
+        **({'selection_policy': selection_policy} if selection_policy is not None else {}),
     ))
 
 
@@ -420,7 +425,8 @@ def read_future_registration(repo, pin, day):
     _need(verdict_bytes is not None, 'FUTURE_VERDICT_MISSING')
     retained = json.loads(verdict_bytes)
     _, original_pin, stored_path = _archive_record(retained)
-    _need(stored_path == verdict_path and _future_registration(retained, registered_at) == registration,
+    _need(stored_path == verdict_path and _future_registration(
+        retained, registered_at, selection_policy=registration.get('selection_policy')) == registration,
           'FUTURE_QUALIFICATION_BINDING')
 
     _, introduced = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '--no-renames',
@@ -508,7 +514,12 @@ def public_future_review_report(report):
     fields = ('registration_sha256', 'first_day', 'last_day', 'observed_at', 'state', 'final_pace_scale',
               'paired_jst_days', 'paired_races', 'paired_rider_starts', 'missing_days', 'operational_model_changed')
     value = {field: report[field] for field in fields}
-    _need(type(report['reasons']) is list and all(reason in _REASON_CODES for reason in report['reasons']),
+    reasons = _REASON_CODES
+    if 'selection_policy' in report:
+        _need(report['selection_policy'] == FUTURE_HIT1_SELECTION_POLICY, 'FUTURE_SELECTION_POLICY')
+        value['selection_policy'] = report['selection_policy']
+        reasons = reasons | {_HIT1_REGRESSION_REASON}
+    _need(type(report['reasons']) is list and all(reason in reasons for reason in report['reasons']),
           'FUTURE_REVIEW_REASONS')
     value.update(schema='GORICAL_OFFICIAL_PACE_FUTURE_PUBLIC_V2', reasons=report['reasons'],
                  by_day=[{key: row[key] for key in ('day', 'paired_races', 'paired_rider_starts')}
@@ -568,6 +579,7 @@ def _checked_future_review(repo, head, registration, path, raw, private_pem):
         _need(public_future_review_report(report) == record['report'], 'FUTURE_REVIEW_PUBLIC_BINDING')
     _sealed(report, EVALUATION_SCHEMA)
     _need(report['registration_sha256'] == registration['evidence_sha256']
+          and report.get('selection_policy') == registration.get('selection_policy')
           and path == _future_review_path(registration, record['input_tree_sha256'])
           and type(record['official_index_commit']) is str and archive.COMMIT.fullmatch(record['official_index_commit']),
           'FUTURE_RESEARCH_HISTORY_BINDING')
@@ -590,6 +602,28 @@ def _prior_future_review(repo, head, registration, private_pem):
     return _checked_future_review(repo, head, registration, paths[0], raw, private_pem)
 
 
+def _hit1_future_verdict(report, state, reasons):
+    if 'selection_policy' not in report:
+        _need('candidate_minus_current_trifecta_hit1_ci95' not in report, 'FUTURE_SELECTION_POLICY')
+        return state, reasons
+    _need(report['selection_policy'] == FUTURE_HIT1_SELECTION_POLICY, 'FUTURE_SELECTION_POLICY')
+    interval = _interval(report['candidate_minus_current_trifecta_hit1_ci95'])
+    _need(interval is None or -1. <= interval[0] <= interval[1] <= 1., 'FUTURE_TRIFECTA_HIT1_INTERVAL')
+    races = report['paired_races']
+    if races:
+        current, candidate = (report['arms'][arm]['scores']['trifecta'] for arm in ('current', 'candidate'))
+        before, after = (_count(score['hit1'], races) for score in (current, candidate))
+        _need(current['races'] == candidate['races'] == races
+              and not (after < before and interval is not None and interval[0] >= 0)
+              and not (after >= before and interval is not None and interval[1] < 0),
+              'FUTURE_TRIFECTA_HIT1_COUNTS')
+    if state in ('FUTURE_REJECTED', 'FUTURE_VALIDATED_SHADOW_ONLY') and interval is not None and interval[1] < 0:
+        return 'FUTURE_REJECTED', [*reasons, _HIT1_REGRESSION_REASON]
+    if state == 'FUTURE_VALIDATED_SHADOW_ONLY' and (interval is None or interval[0] < 0):
+        return _HIT1_UNCERTAIN_STATE, reasons
+    return state, reasons
+
+
 def _research_pace_decision(report, previous):
     prior = 1.0 if previous is None else previous.get('research_decision', {}).get('selected_final_pace_scale', 1.0)
     scale = report['final_pace_scale']
@@ -599,9 +633,11 @@ def _research_pace_decision(report, previous):
           and type(races) is int and races >= days and report['missing_days'] == [], 'FUTURE_RESEARCH_COVERAGE')
     timing_interval = _interval(report['candidate_minus_current_mae_ci95_seconds'])
     expected, reasons = 'HELD_FUTURE_PAIRED_COVERAGE', []
-    if days >= FUTURE_MIN_DAYS and races >= pace.EVALUATION_MIN_RACES:
+    enough_pairs = days >= FUTURE_MIN_DAYS and races >= pace.EVALUATION_MIN_RACES
+    if enough_pairs:
         reasons = pace._study_reasons(report['arms'], timing_interval)
         expected = 'FUTURE_REJECTED' if reasons else 'FUTURE_VALIDATED_SHADOW_ONLY'
+    expected, reasons = _hit1_future_verdict(report, expected, reasons)
     _need(report['state'] == expected and report['reasons'] == reasons, 'FUTURE_RESEARCH_VERDICT')
     interval = _interval(report['candidate_minus_current_trifecta_log_loss_ci95'])
     good = report['state'] == 'FUTURE_VALIDATED_SHADOW_ONLY' and interval is not None and interval[1] < 0
@@ -707,9 +743,11 @@ def append_future_review(repo, pin, code, registration, scope, report, *, privat
     _sealed(report, EVALUATION_SCHEMA)
     _need(type(pin) is str and archive.COMMIT.fullmatch(pin) and type(code) is str and archive.COMMIT.fullmatch(code)
           and report['registration_sha256'] == registration['evidence_sha256']
+          and report.get('selection_policy') == registration.get('selection_policy')
           and all(report[key] == registration[key] for key in ('first_day', 'last_day', 'final_pace_scale'))
           and clock(report['observed_at']).astimezone(JST).date() > checked_day(registration['last_day'])
-          and report['state'] in ('HELD_FUTURE_PAIRED_COVERAGE', 'FUTURE_REJECTED', 'FUTURE_VALIDATED_SHADOW_ONLY')
+          and report['state'] in ('HELD_FUTURE_PAIRED_COVERAGE', _HIT1_UNCERTAIN_STATE, 'FUTURE_REJECTED',
+                                  'FUTURE_VALIDATED_SHADOW_ONLY')
           and report['missing_days'] == []
           and report['operational_model_changed'] is False, 'FUTURE_REVIEW_BINDING')
     path = _future_review_path(registration, scope)

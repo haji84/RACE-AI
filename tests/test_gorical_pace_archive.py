@@ -309,6 +309,7 @@ class PaceArchiveTests(TestCase):
             self.assertEqual(registration['last_day'], '2026-12-09')
             self.assertEqual(registration['minimum_paired_jst_days'], 4)
             self.assertEqual(registration['minimum_paired_races'], 100)
+            self.assertEqual(registration['selection_policy'], pace_archive.FUTURE_HIT1_SELECTION_POLICY)
             self.assertIs(registration['operational_model_changed'], False)
 
             later = datetime.fromisoformat('2026-12-03T12:00:00+09:00')
