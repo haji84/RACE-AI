@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import permutations
 import re
+from statistics import mean
 
 from race_ai import keirin_nationwide_auto_generator as baseline_model
 from race_ai.keirin_form_fall_blind_pdca import _tickets
@@ -399,6 +400,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
             raise ValueError('GORICAL_FIRST_HOME_REQUIRES_DAILY_SCORE')
     diagnostic_groups = {} if error_hypotheses is not None else None
     exceptional_scores = {}
+    selection_outcomes = {}
     lap_readbacks = {} if trajectory_coverage is not None else None
     first_home_trials = {}
     if first_home_observations is not None:
@@ -470,6 +472,16 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 payload, finish, at, official_baseline_lookup, trial_sha,
                 pace_registration_lookup, official_timing_lookup, baseline_times, ordered_trial,
                 ordered_mc_only=ordered_mc_only)
+            selection = payload.get('ticket_selection')
+            if ordinary_daily and not ordered_mc_only and reason == 'scored' and selection is not None:
+                winner = '-'.join(map(str, admitted[0]['finish'][:3]))
+                picks, confidence = selection['tickets'], selection['confidence']
+                selection_outcomes[slot] = (selection['policy'], dict(
+                    main_hit=int(winner == picks[0]), selected_hit=int(winner in picks),
+                    top4_hit=metrics[0]['trifecta']['hit4'], ticket_count=len(picks),
+                    main_probability=confidence['main_probability'],
+                    selected_probability=confidence['selected_probability'],
+                ))
             if first_home_observations is not None and (
                     'first_home_trial' in payload or 'first_home_trial_sha256' in proof):
                 first_home_trials[slot] = evaluate_trial(
@@ -490,6 +502,7 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         coverage['conflicting_verified_slot'] = len(conflicts)
     all_scores = defaultdict(list)
     model_scores = defaultdict(lambda: defaultdict(list))
+    selection_scores = defaultdict(lambda: defaultdict(list))
     ticket_pairs = defaultdict(lambda: defaultdict(Counter))
     ticket_holds = Counter()
     ticket_matched_races = 0
@@ -542,6 +555,9 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
                 matched_holds[reason] += 1
             continue
         counts['scored'] += 1
+        if slot in selection_outcomes:
+            policy, outcome = selection_outcomes[slot]
+            selection_scores[policy][version].append(outcome)
         scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
         if diagnostic_groups is not None:
             timing_diagnosis = (None, 'baseline_timing_evidence_held') if baseline_hold else half_lap
@@ -626,6 +642,21 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     )
     if timing_coverage:
         report['official_half_lap_verification'] = _half_lap_report(timing_coverage, time_pairs)
+    if selection_scores:
+        report['pre_cutoff_ticket_selection'] = {
+            policy: {
+                version: dict(
+                    races=len(rows), hit1=sum(row['main_hit'] for row in rows),
+                    hit_selected=sum(row['selected_hit'] for row in rows),
+                    hit4_reference=sum(row['top4_hit'] for row in rows),
+                    mean_tickets=mean(row['ticket_count'] for row in rows),
+                    minimum_tickets=min(row['ticket_count'] for row in rows),
+                    maximum_tickets=max(row['ticket_count'] for row in rows),
+                    brier_main=mean((row['main_probability'] - row['main_hit']) ** 2 for row in rows),
+                    brier_selected=mean((row['selected_probability'] - row['selected_hit']) ** 2 for row in rows),
+                ) for version, rows in versions.items()
+            } for policy, versions in selection_scores.items()
+        }
     accepted_trials = [first_home_trials[slot] for slot in sorted(decisions.keys() & first_home_trials.keys())]
     if accepted_trials:
         states = Counter(state for state, _ in accepted_trials)

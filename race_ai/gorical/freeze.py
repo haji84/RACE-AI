@@ -24,9 +24,11 @@ from .pace_trial import (check_early_half_lap_times, check_final_lap_times, chec
                          make_pace_trial_with_budget)
 from .pairing import checked_matched_models, make_matched_inputs
 from .replay import JST, seed_for
+from .ticket_selection import make_selection, validate_selection_metadata
 
 
-SCHEMA = 'GORICAL_P1_SHADOW_V1'
+LEGACY_SCHEMA = 'GORICAL_P1_SHADOW_V1'
+SCHEMA = 'GORICAL_P1_SHADOW_V2'
 SHADOW = 'P1_SHADOW_PENDING_INDEPENDENT_PRE_CUTOFF_PROOF'
 STAGE = 'P1'
 ADAPTIVE_P1_CONFIG = SimulationConfig(max_trials=16_000, tolerance=.01)
@@ -156,6 +158,15 @@ def _adaptive_monte_carlo(forecast):
           and (width <= config.tolerance if met else trials == config.max_trials),
           'ADAPTIVE_MONTE_CARLO_RESULT')
     return dict(trials=trials, precision_target_met=met, simulation_seconds=seconds)
+
+
+def _frozen_selection(forecast, *, adaptive):
+    if not adaptive:
+        settings = forecast['config']
+        trials = settings.get('trials')
+        _need(type(trials) is int and settings.get('tolerance') is None
+              and forecast['simulation']['trials'] == trials, 'TICKET_SELECTION_TRIAL_COUNT')
+    return make_selection(forecast)
 
 
 def _commit_cipher(path, raw, *, before_commit):
@@ -291,6 +302,11 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
         if config == ADAPTIVE_P1_CONFIG:
             forecast['model_version'] += _ADAPTIVE_MODEL_SUFFIX
             _adaptive_monte_carlo(forecast)
+        try:
+            selection = _frozen_selection(forecast, adaptive=config == ADAPTIVE_P1_CONFIG)
+        except (KeyError, OverflowError, TypeError, ValueError):
+            coverage['ticket_selection_held'] += 1
+            continue
         models, comparison_started_at = {}, seal_at
         if compare is not None and not automatic_attempted:
             if cutoff - T15 - seal_at < reserve:
@@ -382,7 +398,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             slot_sha256=_slot(day, race_id), archive_commit=archive_commit, code_commit=code_commit,
             source_record_sha256=digest(meta), cutoff_at=cutoff.isoformat(), input_at=at.isoformat(),
             source_read_at=source_read_at.isoformat(), seal_started_at=seal_at.isoformat(),
-            forecast_sha256=digest(forecast), forecast=forecast, safe_report=_safe_report(day),
+            forecast_sha256=digest(forecast), forecast=forecast, ticket_selection=selection, safe_report=_safe_report(day),
         )
         if half_lap is not None:
             payload['baseline_half_lap_times'] = half_lap
@@ -430,6 +446,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             coverage[reason] += 1
             continue
         coverage['new_ciphertexts'] += 1
+        coverage['ticket_selection_saved'] += 1
         if half_lap is not None:
             coverage['baseline_half_lap_saved'] += 1
         if final_lap is not None:
@@ -535,7 +552,7 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     code_commit = _git_pin(payload['code_commit'])
     checked_sha(payload['source_record_sha256'])
     slot = _slot(day, race_id)
-    _need(payload['schema'] == SCHEMA and payload['scope'] == SHADOW and payload['stage'] == STAGE
+    _need(payload['schema'] in (SCHEMA, LEGACY_SCHEMA) and payload['scope'] == SHADOW and payload['stage'] == STAGE
           and payload['safe_report'] == _safe_report(day) and payload['slot_sha256'] == slot
           and (expected_slot is None or expected_slot == slot)
           and (expected_archive_commit is None or expected_archive_commit == archive_commit), 'SLOT_BINDING')
@@ -549,6 +566,18 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     forecast = payload['forecast']
     _need(digest(forecast) == payload['forecast_sha256'], 'FORECAST_BINDING')
     _check_forecast(forecast, race_id=race_id, cutoff=cutoff, at=at)
+    adaptive = _adaptive_monte_carlo(forecast) if forecast['model_version'].endswith(_ADAPTIVE_MODEL_SUFFIX) else None
+    selection_present = payload['schema'] == SCHEMA
+    if selection_present:
+        try:
+            expected_selection = _frozen_selection(forecast, adaptive=adaptive is not None)
+        except (KeyError, OverflowError, TypeError):
+            raise ValueError('GORICAL_SHADOW_TICKET_SELECTION_DISTRIBUTION') from None
+        selection = payload.get('ticket_selection')
+        _need(selection == expected_selection, 'TICKET_SELECTION_BINDING')
+        validate_selection_metadata({key: selection[key] for key in ('policy', 'confidence')})
+    else:
+        _need('ticket_selection' not in payload, 'TICKET_SELECTION_SCHEMA')
     matched = checked_matched_models(payload)
     if independent_at is not None:
         _need(_timely(_utc(independent_at), seal_at, cutoff, day), 'INDEPENDENT_CLOCK')
@@ -559,8 +588,10 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
         model_version=forecast['model_version'], clock_check_supplied=independent_at is not None,
         matched_models=sorted(matched),
     )
-    if result['model_version'].endswith(_ADAPTIVE_MODEL_SUFFIX):
-        result['adaptive_monte_carlo'] = _adaptive_monte_carlo(forecast)
+    if selection_present and independent_at is not None:
+        result['ticket_selection_read'] = True
+    if adaptive is not None:
+        result['adaptive_monte_carlo'] = adaptive
     if independent_at is not None and 'baseline_half_lap_times' in payload:
         try:
             checked_baseline_half_lap_times(payload)

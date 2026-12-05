@@ -8,6 +8,8 @@ import re
 
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, clock, digest
 
+from .ticket_selection import MAX_TICKETS, validate_selection_metadata
+
 
 SCHEMA = 'RACE_AI_KEIRIN_PUBLIC_GORICAL_V1'
 DISPLAY_SCHEMA = 'RACE_AI_KEIRIN_GORICAL_DISPLAY_V1'
@@ -15,6 +17,7 @@ _MARGIN = timedelta(minutes=15)
 _PACKET_FIELDS = {'schema', 'day', 'observed_at', 'archive_commit', 'official_originals', 'holds', 'races'}
 _ROW_FIELDS = {'race_id', 'cutoff_at', 'verified_at', 'model_version', 'starter_cars',
                'trifecta', 'exacta', 'result_status', 'result_top3'}
+_SELECTION_FIELD = {'ticket_selection'}
 _HOLD_REASONS = {'archive_origin_held', 'origin_or_cipher_held', 'origin_after_observation',
                  'duplicate_original', 'conflicting_originals', 'official_original_held',
                  'forecast_market_held', 'official_result_held'}
@@ -61,7 +64,7 @@ def checked_packet(packet):
 
     seen, ordered = set(), []
     for row in races:
-        _need(type(row) is dict and row.keys() == _ROW_FIELDS, 'ROW_FIELDS')
+        _need(type(row) is dict and row.keys() in (_ROW_FIELDS, _ROW_FIELDS | _SELECTION_FIELD), 'ROW_FIELDS')
         race_id, version, cars = (row[key] for key in ('race_id', 'model_version', 'starter_cars'))
         _need(type(race_id) is str and _RACE_ID.fullmatch(race_id) and race_id.startswith(day.replace('-', ''))
               and race_id not in seen and type(version) is str and _MODEL.fullmatch(version), 'ROW_IDENTITY')
@@ -70,12 +73,22 @@ def checked_packet(packet):
             check_race_day(day, row[key])
         _need(verified <= min(observed, cutoff - _MARGIN), 'ROW_CLOCK')
         _need(_car_numbers(cars) and 3 <= len(cars) <= 9 and cars == sorted(cars), 'STARTERS')
+        variable = 'ticket_selection' in row
+        if variable:
+            validate_selection_metadata(row['ticket_selection'])
         for market, depth, size in _MARKETS:
             ranked = row[market]
             allowed = _tickets(cars, depth)
-            _need(type(ranked) is list and len(ranked) == size
+            minimum, maximum = (1, MAX_TICKETS) if variable and market == 'trifecta' else (size, size)
+            _need(type(ranked) is list and minimum <= len(ranked) <= maximum
                   and all(type(ticket) is str and ticket in allowed for ticket in ranked)
-                  and len(set(ranked)) == size, 'SHORTLIST')
+                  and len(set(ranked)) == len(ranked), 'SHORTLIST')
+        if variable:
+            confidence = row['ticket_selection']['confidence']
+            main, mass = confidence['main_probability'], confidence['selected_probability']
+            count = len(row['trifecta'])
+            _need((count > 1 or mass == main) and mass <= count * main + (count + 1) * .0000005,
+                  'SHORTLIST_PROBABILITY')
         status, finish = (row[key] for key in ('result_status', 'result_top3'))
         if status == 'VERIFIED':
             _need(cutoff < observed and _car_numbers(finish) and len(finish) == 3
@@ -100,11 +113,12 @@ def checked_display_snapshot(snapshot):
     _need(_utc_text(snapshot['observed_at']) <= published, 'DISPLAY_OBSERVATION_CLOCK')
     rows = []
     for row in snapshot['races']:
-        _need(type(row) is dict and row.keys() == _DISPLAY_ROW_FIELDS, 'DISPLAY_ROW_FIELDS')
+        _need(type(row) is dict and row.keys() in (_DISPLAY_ROW_FIELDS, _DISPLAY_ROW_FIELDS | _SELECTION_FIELD),
+              'DISPLAY_ROW_FIELDS')
         first = _utc_text(row['first_display_at'])
         _need(_utc_text(row['verified_at']) <= first <= published and first < _utc_text(row['cutoff_at']),
               'DISPLAY_FIRST_CLOCK')
-        rows.append({key: row[key] for key in _ROW_FIELDS})
+        rows.append({key: value for key, value in row.items() if key != 'first_display_at'})
     preview = {key: snapshot[key] for key in ('day', 'observed_at', 'archive_commit', 'official_originals')}
     checked_packet(dict(preview, schema=SCHEMA, holds={}, races=rows))
     return snapshot
@@ -136,7 +150,8 @@ def project_display_snapshot(packet, *, publication_at, previous=None, is_archiv
                 continue
             first = published.isoformat()
         else:
-            _need(all(row[key] == saved[key] for key in _IMMUTABLE_SELECTION_FIELDS), 'DISPLAY_SELECTION_CHANGED')
+            _need(all(row.get(key) == saved.get(key) for key in _IMMUTABLE_SELECTION_FIELDS | _SELECTION_FIELD),
+                  'DISPLAY_SELECTION_CHANGED')
             if (row['result_status'], row['result_top3']) != (saved['result_status'], saved['result_top3']):
                 _need(old_pin != new_pin, 'DISPLAY_RESULT_REQUIRES_NEW_ARCHIVE')
                 _need(row['result_status'] != 'PENDING', 'DISPLAY_RESULT_REGRESSION')
@@ -175,7 +190,7 @@ def _starter_cars(store, original, payload, private_pem, *, starter_witnesses=No
     return sorted(cars)
 
 
-def _shortlists(forecast, cars):
+def _shortlists(forecast, cars, selection):
     from .pairing import _complete_market
 
     _need(type(forecast['marginals']) is dict and forecast['marginals'].keys() == set(map(str, cars)),
@@ -184,7 +199,11 @@ def _shortlists(forecast, cars):
     for market, depth, size in _MARKETS:
         law = forecast[market]
         _need(_complete_market(law, _tickets(cars, depth)), 'FORECAST_MARKET')
-        ranked[market] = sorted(law, key=lambda ticket: (-law[ticket], ticket))[:size]
+        if market == 'trifecta' and selection is not None:
+            ranked[market] = selection['tickets']
+            ranked['ticket_selection'] = {key: selection[key] for key in ('policy', 'confidence')}
+        else:
+            ranked[market] = sorted(law, key=lambda ticket: (-law[ticket], ticket))[:size]
     exacta, trifecta = (forecast[name] for name in ('exacta', 'trifecta'))
     _need(all(isclose(value, fsum(trifecta[f'{key}-{car}'] for car in cars if str(car) not in key.split('-')),
                       rel_tol=0, abs_tol=1e-9) for key, value in exacta.items()), 'FORECAST_MARGINAL')
@@ -259,7 +278,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
             holds['official_original_held'] += 1
             continue
         try:
-            ranked = _shortlists(payload['forecast'], cars)
+            ranked = _shortlists(payload['forecast'], cars, payload.get('ticket_selection'))
         except errors:
             holds['forecast_market_held'] += 1
             continue

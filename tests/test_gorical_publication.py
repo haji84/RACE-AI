@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.gorical import publication, shadow_archive
+from race_ai.gorical import freeze, publication, shadow_archive
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import digest
 from tests import test_gorical_freeze as fixture
@@ -33,7 +33,11 @@ class GoricalPublicationTests(unittest.TestCase):
         self.original = witness.original
         self.original['observed_at'] = fixture.START.isoformat()
         # The fixture was sealed before the official metadata got this clock.
-        self.records = [self.reseal(lambda payload: payload.update(source_record_sha256=digest(self.original)))]
+        def previous_version(payload):
+            payload.update(source_record_sha256=digest(self.original), schema=freeze.LEGACY_SCHEMA)
+            payload.pop('ticket_selection')
+
+        self.records = [self.reseal(previous_version)]
         self.at = fixture.CUTOFF + timedelta(minutes=10)
 
     def reseal(self, mutate):
@@ -100,6 +104,40 @@ class GoricalPublicationTests(unittest.TestCase):
         row['forecast_sha256'] = 'f' * 64
         with self.assertRaises(ValueError):
             publication.checked_packet(packet)
+
+    def test_current_selection_projects_the_same_picks_and_keeps_confidence_immutable(self):
+        from scripts import keirin_gorical_pages_preview as pages
+
+        def current_version(payload):
+            payload.update(schema=freeze.SCHEMA, ticket_selection=freeze.make_selection(payload['forecast']))
+
+        self.records = [self.reseal(current_version)]
+        _, raw, _ = self.records[0]
+        selection = freeze.codec.decrypt_evidence(raw, self.witness.private)['ticket_selection']
+        self.at = fixture.CUTOFF - timedelta(minutes=10)
+        packet = self.build()
+        row, = packet['races']
+        self.assertEqual(row['trifecta'], selection['tickets'])
+        self.assertEqual(row['ticket_selection']['confidence'], selection['confidence'])
+        html, _ = pages._render_race(row, {}, self.at)
+        self.assertIn(f'三連単 {len(selection["tickets"])}点', html)
+        self.assertIn('class="gp-main-ticket">本命', html)
+        self.assertIn('未校正の推定確率', html)
+        legacy_picks = self.build()
+        legacy_picks['races'][0]['trifecta'] = []
+        with self.assertRaisesRegex(ValueError, 'SHORTLIST'):
+            publication.checked_packet(legacy_picks)
+        previous = publication.project_display_snapshot(packet, publication_at=self.at)
+        self.at = fixture.CUTOFF + timedelta(minutes=10)
+        result = self.build()
+        result['archive_commit'] = 'f' * 40
+        view = publication.project_display_snapshot(result, publication_at=self.at, previous=previous,
+                                                    is_archive_ancestor=lambda old, new: True)
+        self.assertEqual(view['races'][0]['ticket_selection'], previous['races'][0]['ticket_selection'])
+        result['races'][0]['ticket_selection']['confidence']['trials'] += 1
+        with self.assertRaisesRegex(ValueError, 'DISPLAY_SELECTION_CHANGED'):
+            publication.project_display_snapshot(result, publication_at=self.at, previous=previous,
+                                                 is_archive_ancestor=lambda old, new: True)
 
     def test_private_starter_witness_uses_the_same_verified_snapshot_and_never_enters_the_packet(self):
         witnesses = {}

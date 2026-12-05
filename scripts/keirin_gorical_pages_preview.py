@@ -66,24 +66,33 @@ def _odds_markets(row, quote_row, at, cutoff_witness=None):
     return usable
 
 
-def _tickets(title, selected, market, *, show_odds=True):
+def _tickets(title, selected, market, *, show_odds=True, confidence=None):
     items, shown = [], 0
     quotes, stamp, label = market if market is not None else ({}, None, None)
-    for ticket in selected:
+    for index, ticket in enumerate(selected):
         price = quotes.get(ticket)
         shown += price is not None
         details = ''
         if show_odds:
             details = (f'<span class="gp-price">{price:g}倍</span>' if price is not None
                        else '<span class="gp-odds-missing">オッズ未取得</span>')
-        items.append(f'<li><strong>{escape(ticket.replace("-", "–"))}</strong>{details}</li>')
+        main = '<span class="gp-main-ticket">本命</span> ' if confidence is not None and index == 0 else ''
+        items.append(f'<li><strong>{main}{escape(ticket.replace("-", "–"))}</strong>{details}</li>')
     quote_time = (f'<p class="gp-market-time">オッズ {_time_tag(stamp)} {label}</p>'
                   if shown else '')
-    return f'<section class="gp-market"><h4>{title}</h4>{quote_time}<ol>{"".join(items)}</ol></section>', shown
+    evidence = ''
+    if confidence is not None:
+        evidence = (
+            '<p class="gp-market-time" data-confidence="UNCALIBRATED">未校正の推定確率 '
+            f'本命 {confidence["main_probability"]:.1%} ／ 全{len(selected)}点 {confidence["selected_probability"]:.1%}'
+            f'（試行誤差の目安 {confidence["selected_mc_standard_error"] * 100:.1f}ポイント）</p>'
+        )
+    return f'<section class="gp-market"><h4>{title}</h4>{evidence}{quote_time}<ol>{"".join(items)}</ol></section>', shown
 
 
 def _render_race(row, quotes, at, market_cutoff=None):
     race_id = row['race_id']
+    selection = row.get('ticket_selection')
     open_race = at < clock(row['cutoff_at'])
     status = {'PENDING': '結果待ち', 'HELD': '公式結果の確認中', 'VERIFIED': '公式結果'}
     title = status[row['result_status']]
@@ -92,11 +101,16 @@ def _render_race(row, quotes, at, market_cutoff=None):
         outcome_text = f'<strong>{order}</strong>'
         trifecta = order.replace('–', '-') in row['trifecta']
         exacta = '-'.join(map(str, row['result_top3'][:2])) in row['exacta']
+        if selection is not None:
+            main_hit = order.replace('–', '-') == row['trifecta'][0]
+            outcome_text += f'<span>本命 {"的中" if main_hit else "不的中"}</span>'
         outcome_text += f'<span>三連単 {"的中" if trifecta else "不的中"} · 二車単 {"的中" if exacta else "不的中"}</span>'
     else:
         outcome_text = ''
     show_odds = 'first_display_at' not in row
-    t3, n3 = _tickets('三連単 上位4点', row['trifecta'], quotes.get('3t'), show_odds=show_odds)
+    title_trifecta = f'三連単 {len(row["trifecta"])}点' if selection is not None else '三連単 上位4点'
+    t3, n3 = _tickets(title_trifecta, row['trifecta'], quotes.get('3t'),
+                      show_odds=show_odds, confidence=selection['confidence'] if selection is not None else None)
     t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'), show_odds=show_odds)
     first_display = (f"\n    <div><dt>初回表示時刻</dt><dd>{_time_tag(row['first_display_at'])}</dd></div>"
                      if 'first_display_at' in row else '')

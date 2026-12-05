@@ -102,6 +102,16 @@ class GoricalSettlementTests(unittest.TestCase):
         benchmark = report['paired_official_ab_tickets']
         self.assertFalse(benchmark['same_information_clock_verified'])
         self.assertEqual(report['comparison']['eligible_matches'], 0)
+        payload = freeze.codec.decrypt_evidence(self.raw, self.private)
+        selection = payload['ticket_selection']
+        stats = report['pre_cutoff_ticket_selection'][selection['policy']][payload['forecast']['model_version']]
+        self.assertEqual(stats['hit1'], int(selection['tickets'][0] == '1-2-3'))
+        self.assertEqual(stats['hit_selected'], int('1-2-3' in selection['tickets']))
+        self.assertEqual(stats['mean_tickets'], len(selection['tickets']))
+        from race_ai.gorical.shadow_archive import public_score_report
+
+        public = public_score_report(fixture.DAY, report, {'input_binding_sha256': 'a' * 64})
+        self.assertNotIn('pre_cutoff_ticket_selection', public)
         self.assertEqual(benchmark['metrics']['A']['top1']['official_hits'], 1)
         self.assertEqual(benchmark['metrics']['A']['top4']['paired_races'], 1)
         self.assertEqual(benchmark['metrics']['B']['top1']['official_hits'], 0)
@@ -355,7 +365,7 @@ class GoricalSettlementTests(unittest.TestCase):
                        slot_sha256=freeze._slot(day, race), cutoff_at=cutoff.isoformat(), input_at=at.isoformat(),
                        source_read_at=at.isoformat(), seal_started_at=at.isoformat(),
                        source_record_sha256=digest(original), forecast=forecast, forecast_sha256=digest(forecast),
-                       safe_report=freeze._safe_report(day))
+                       ticket_selection=freeze.make_selection(forecast), safe_report=freeze._safe_report(day))
         trial = make_ordered_mc_calibration_trial(payload)
         payload['ordered_mc_calibration_trial'] = dict(trial, trial_sha256='0' * 64) if malformed else trial
         if matched:
@@ -737,6 +747,7 @@ class GoricalSettlementTests(unittest.TestCase):
         payload['forecast'] = predict(source.card, source.history,
                                       seed=freeze.seed_for(fixture.RACE), config=SimulationConfig())
         payload['forecast_sha256'] = digest(payload['forecast'])
+        payload['ticket_selection'] = freeze.make_selection(payload['forecast'])
         registration = dict(REGISTERED, minimum_paired_jst_days=4, minimum_paired_races=100)
         registration['evidence_sha256'] = digest(registration)
         payload['pace_trial'] = make_pace_trial(registration, source, payload['forecast'],
