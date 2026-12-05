@@ -349,11 +349,26 @@ class WatchdogAccessBoundaryTests(unittest.TestCase):
         pdca = pdca.split("\n        (github.event_name", 1)[0]
         hours = re.findall(r"contains\(github\.event\.workflow_run\.updated_at, '(T[0-9]{2}:)'\)", pdca)
         self.assertEqual(hours, [f'T{hour:02}:' for hour in range(15, 23)])
-        self.assertEqual(gate.count('github.event.workflow_run.updated_at'), len(hours))
+        self.assertEqual(pdca.count('github.event.workflow_run.updated_at'), len(hours))
         for clock, allowed in (('2026-12-04T16:02:32Z', True), ('2026-12-04T04:00:00Z', False),
                                ('2026-12-04T22:59:59Z', True), ('2026-12-04T23:00:00Z', False), ('', False)):
             with self.subTest(clock=clock):
                 self.assertEqual(any(hour in clock for hour in hours), allowed)
+
+    def test_midnight_observer_failure_only_wakes_the_existing_overnight_step(self):
+        gate, steps = self.privileged.split('\n    steps:', 1)
+        marker = "github.event.workflow_run.workflow_id == 425209992"
+        route = gate.split(marker, 1)[1].split('\n        (github.event_name', 1)[0]
+        for required in ("head_branch == 'main'", 'repository.id == 1416489937', 'run_attempt == 1',
+                         "conclusion == 'failure'", "created_at, 'T14:'", "updated_at, 'T15:'",
+                         "event == 'schedule'", "event == 'workflow_dispatch'", 'KEIRIN official result observation'):
+            self.assertIn(required, route)
+        wake = steps.split('Recover previous-day GORICAL official result gaps', 1)[1].split('      - name:', 1)[0]
+        self.assertIn(marker, wake)
+        self.assertEqual(steps.count(marker), 1)
+        registered = steps.split('Check registered prospective studies', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("conclusion == 'success'", registered)
+        self.assertIn("startsWith(github.event.workflow_run.display_title, 'KEIRIN registered result ')", registered)
 
     def test_no_secret_access_vendor_network_or_new_predictor(self):
         self.assertNotIn("secrets.", self.workflow)

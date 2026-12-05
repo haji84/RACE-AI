@@ -59,7 +59,105 @@ def source_free_receipt(**overrides):
                      published_originals=5), **overrides)
 
 
+MIDNIGHT_BLOCKED = datetime.fromisoformat('2026-12-03T15:05:40.415626Z')
+MIDNIGHT_STEP = (datetime.fromisoformat('2026-12-03T14:55:00Z'), datetime.fromisoformat('2026-12-03T15:05:43Z'))
+
+
+def midnight_observer(**overrides):
+    return official_observer(**(dict(actor=PDCA_OWNER, workflow_id=425209992, head_sha=PIN,
+                                    created_at='2026-12-03T14:54:12Z', updated_at='2026-12-03T15:05:49Z') | overrides))
+
+
+def midnight_receipt(**overrides):
+    from race_ai.keirin_result_diagnostics import make_diagnostic
+
+    accepted = make_diagnostic(purpose='OFFICIAL_FINAL_RESULT', stage='CONTENT_CHECK', reason='SOURCE_ACCEPTED',
+                               http_status=200, observed_at='2026-12-03T14:58:00Z')
+    refused = make_diagnostic(purpose='OFFICIAL_FINAL_RESULT', stage='REQUEST', reason='SOURCE_VALIDATION_FAILED',
+                              observed_at=MIDNIGHT_BLOCKED.isoformat())
+    return source_free_receipt(**(dict(day_jst=DAY, state='HOLD_OFFICIAL_SP_SOURCE_UNAVAILABLE',
+                                      no_provider_tick=False, provider_requests=16, requested_slot_count=10,
+                                      published_races=1, published_snapshots=1, publication_acks=1,
+                                      result_ready_notices_sent=1, safe_diagnostics=[accepted, refused],
+                                      safe_holds=[{'stage': 'OFFICIAL_FINAL_RESULT',
+                                                   'code': 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD'}]) | overrides))
+
+
 class OvernightRecoveryTests(TestCase):
+    def test_prior_jst_observer_uses_terminal_receipt_and_rejects_untrusted_triggers(self):
+        run = midnight_observer()
+        lineage = {'status': 'ahead', 'merge_base_commit': {'sha': PIN}}
+        receipt = midnight_receipt()
+        payload = dict(action='completed', workflow_run=run)
+        with (patch.object(recovery.github, 'metadata', side_effect=[run, lineage]),
+              patch.object(recovery, '_observer_receipt', return_value=(receipt, MIDNIGHT_STEP))):
+            trigger = recovery._trigger(Mock(), payload, 'workflow_run', CODE, NOW)
+        self.assertEqual((trigger.completed, trigger.blocked_at, trigger.provider_requests),
+                         (datetime.fromisoformat(run['updated_at']), MIDNIGHT_BLOCKED, 16))
+        pending = dict(stage='OFFICIAL_FINAL_RESULT', code='OFFICIAL_RESULT_NOT_YET_PUBLISHED', race_id=RACE)
+        with (patch.object(recovery.github, 'metadata', side_effect=[run, lineage]),
+              patch.object(recovery, '_observer_receipt', return_value=(midnight_receipt(safe_holds=[
+                  pending, dict(receipt['safe_holds'][0], race_id=RACE)]), MIDNIGHT_STEP))):
+            self.assertEqual(recovery._trigger(Mock(), payload, 'workflow_run', CODE, NOW), trigger)
+
+        for event, wire, summary in (
+                (dict(run, head_repository={'id': 19, 'full_name': 'outside/fork'}), run, receipt),
+                (dict(run, run_attempt=2), run, receipt),
+                (dict(run, display_title='KEIRIN registered result 2026-12-03'), run, receipt),
+                (dict(run, created_at='2026-12-03T15:04:00Z'), run, receipt),
+                (dict(run, conclusion='success'), run, receipt),
+                (run, dict(run, workflow_id=3), receipt),
+                (run, dict(run, actor=BOT), receipt),
+                (run, run, midnight_receipt(provider_denied=True)),
+                (run, run, midnight_receipt(source_lease_finish_failed=True)),
+                (run, run, midnight_receipt(safe_holds=[dict(pending, code='HOLD_UNKNOWN'), *receipt['safe_holds']])),
+                (run, run, midnight_receipt(safe_diagnostics=receipt['safe_diagnostics'][:-1]))):
+            with (self.subTest(event=event, wire=wire, summary=summary),
+                  patch.object(recovery.github, 'metadata', side_effect=[wire, lineage]),
+                  patch.object(recovery, '_observer_receipt', return_value=(summary, MIDNIGHT_STEP)),
+                  self.assertRaisesRegex(ValueError, 'HOLD_OVERNIGHT')):
+                recovery._trigger(Mock(), dict(action='completed', workflow_run=event), 'workflow_run', CODE, NOW)
+
+    def test_midnight_proof_revalidates_exact_closed_lease_on_new_archive(self):
+        run = midnight_observer()
+        with (patch.object(recovery.github, 'metadata', side_effect=[run, {'status': 'ahead',
+                                                                          'merge_base_commit': {'sha': PIN}}]),
+              patch.object(recovery, '_observer_receipt', return_value=(midnight_receipt(), MIDNIGHT_STEP))):
+            trigger = recovery._trigger(Mock(), dict(action='completed', workflow_run=run), 'workflow_run', CODE, NOW)
+        continuation = recovery.site.continuation
+        claim, finish = continuation._paths(DAY, str(run['id']), 'observe-results')
+        identity = dict(policy=continuation.POLICY, event_day=DAY, run_id=str(run['id']), job='observe-results',
+                        source_commit=PIN, attempt_id='9' * 32, general_source_release=False)
+        opened = dict(identity, schema=continuation.CLAIM_SCHEMA, started_at='2026-12-03T14:58:00Z',
+                      expires_at='2026-12-03T15:00:00Z', max_source_requests=300,
+                      gate_cipher_sha256=continuation.GATE_CIPHER_SHA256)
+        closed = dict(identity, schema=continuation.FINISH_SCHEMA, claim_commit='e' * 40,
+                      finished_at='2026-12-03T15:05:40.417563+00:00', state='PARTIAL',
+                      requests_consumed=16, purpose_counts={'OFFICIAL_FINAL_RESULT': 16})
+
+        def raw(name):
+            return continuation._canonical(opened if name == claim else closed)
+
+        with (patch.object(continuation, '_entry', return_value=('100644 blob', 'a' * 40)),
+              patch.object(recovery.site.archive, 'read_blob_bytes', side_effect=lambda _, _pin, path, **kw: raw(path)),
+              patch.object(continuation, '_readback') as readback):
+            proof = recovery._midnight_lease('.', PIN, trigger, recovery._night_start(NOW))
+            self.assertEqual(proof, recovery._midnight_lease('.', CODE, trigger, recovery._night_start(NOW)))
+            readback.assert_has_calls([call('.', PIN, closed['claim_commit'], {claim: raw(claim), finish: raw(finish)}),
+                                       call('.', CODE, closed['claim_commit'], {claim: raw(claim), finish: raw(finish)})])
+            for changed in ({'state': 'PROVIDER_STOPPED'}, {'requests_consumed': 15},
+                            {'finished_at': '2026-12-03T15:05:40.415625Z'}, {'source_commit': CODE}):
+                previous = closed.copy()
+                closed.update(changed)
+                with self.subTest(changed=changed), self.assertRaises(ValueError):
+                    recovery._midnight_lease('.', CODE, trigger, recovery._night_start(NOW))
+                closed.clear()
+                closed.update(previous)
+            for expiry in ('2026-12-03T14:59:59Z', '2026-12-03T15:00:01Z'):
+                opened['expires_at'] = expiry
+                with self.subTest(expiry=expiry), self.assertRaises(ValueError):
+                    recovery._midnight_lease('.', CODE, trigger, recovery._night_start(NOW))
+
     def test_exact_jst_window_and_previous_day_at_month_boundary(self):
         for text, expected in (
             ('2026-12-31T14:59:59Z', None),
