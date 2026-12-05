@@ -1,6 +1,9 @@
 """Learn relative final-half-lap speed from time-authenticated prior official results."""
 
+import re
+
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from hashlib import sha256
 from math import fsum, isfinite
 from statistics import median
@@ -8,7 +11,7 @@ from statistics import median
 from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS, _HistoryHold
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 
-from .model import RIDER_FINAL_SPEED_BOUND
+from .model import RIDER_FINAL_SPEED_BOUND, RIDER_PACE_VERSION
 from .official import T15, official_history_record
 from .replay import JST
 
@@ -19,8 +22,126 @@ _REFERENCE_LATE_SPEED_MPS = 16
 _BINDINGS = ('source_original_evidence_sha256', 'result_source_sha256', 'result_revision_evidence_sha256', 'result_at')
 
 
+@dataclass(frozen=True)
+class _Observation:
+    race_id: str
+    day: str
+    bindings: tuple[str, str, str, str]
+    samples: tuple[tuple[str, float], ...] | None
+    conflict: str | None = None
+
+
+@dataclass(frozen=True)
+class RiderPaceState:
+    """Bounded, private state derived from already authenticated timed revisions."""
+
+    as_of: str
+    observations: tuple[_Observation, ...]
+
+    @property
+    def state_sha256(self):
+        return digest(dict(rule=RIDER_PACE_RULE, model_version=RIDER_PACE_VERSION, rows=[
+            (row.race_id, row.day, row.bindings, row.samples, row.conflict)
+            for row in self.observations
+        ]))
+
+
+@dataclass(frozen=True)
+class RiderPaceFit:
+    state: RiderPaceState
+    rider_final_speed_mps: dict[int, float]
+    coverage: Counter
+    training_sha256: str
+    input_sha256: str
+
+
+def _same_clock_or_newer(at, previous):
+    if previous is not None and at < clock(previous.as_of):
+        raise ValueError('GORICAL_RIDER_PACE_STATE_CLOCK')
+
+
+def _timed_observation(row, projected):
+    race_id, day = row['race_id'], row['day']
+    bindings = tuple(row[key] for key in _BINDINGS)
+    if (not re.fullmatch(r'[0-9]{12}', race_id) or race_id[:8] != day.replace('-', '')
+            or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value)
+                   for value in bindings[:-1])):
+        raise ValueError('GORICAL_RIDER_PACE_RESULT_BINDING')
+    bindings = (*bindings[:-1], clock(bindings[-1]).isoformat())
+    if projected is None:
+        return _Observation(race_id, day, bindings, None)
+    seconds = {result['car']: result.get('half_lap_seconds') for result in row['result_rows']}
+    if not all(type(value) in (float, int) and isfinite(value) and 0 < value <= 120
+               for value in seconds.values()):
+        return _Observation(race_id, day, bindings, None)
+    center = median(seconds.values())
+    samples = tuple(sorted(
+        (rider['rider_id'], _REFERENCE_LATE_SPEED_MPS * (center / seconds[rider['number']] - 1))
+        for rider in projected['entrants']
+    ))
+    return _Observation(race_id, day, bindings, samples if all(isfinite(v) for _, v in samples) else None)
+
+
+def _merge_observation(existing, incoming):
+    if existing is None or existing == incoming:
+        return incoming
+    if existing.conflict == 'original' or existing.bindings[0] != incoming.bindings[0]:
+        chosen = min(existing.bindings, incoming.bindings)
+        return _Observation(existing.race_id, existing.day, chosen, None, 'original')
+    old_at, new_at = (clock(row.bindings[-1]) for row in (existing, incoming))
+    if new_at > old_at:
+        return incoming
+    if new_at < old_at:
+        return existing
+    # A later verified result may clear a conflict within the same original.
+    chosen = min(existing.bindings, incoming.bindings)
+    return _Observation(existing.race_id, existing.day, chosen, None, 'revision')
+
+
+def _advance(previous, observations, at):
+    _same_clock_or_newer(at, previous)
+    day = at.astimezone(JST).date()
+    rows = {row.race_id: row for row in (previous.observations if previous else ())
+            if 0 <= (day - checked_day(row.day)).days <= LOOKBACK_DAYS}
+    for row in observations:
+        rows[row.race_id] = _merge_observation(rows.get(row.race_id), row)
+    return RiderPaceState(at.isoformat(), tuple(rows[key] for key in sorted(rows)))
+
+
+def advance_rider_pace(previous, timed_rows, *, at):
+    """Apply already verified latest official result projections as of the given clock.
+
+    The caller must use the pinned OfficialHistory reader, including its revision
+    lineage checks. An authenticated but unusable correction retracts old timing.
+    """
+    at = clock(at)
+    day = at.astimezone(JST).date()
+    observations = []
+    for row in timed_rows:
+        if not 0 <= (day - checked_day(row['day'])).days <= LOOKBACK_DAYS:
+            continue
+        if (row.get('pre_cutoff_authenticated') is not True
+                or row.get('source_available_at_verified') is not True
+                or row.get('source_admission_status') != 'ADMITTED'
+                or row.get('result_admission_status') != 'ADMITTED'
+                or row.get('official_result_authenticated') is not True):
+            raise ValueError('GORICAL_RIDER_PACE_RESULT_UNVERIFIED')
+        if not clock(row['cutoff_at']) < clock(row['result_at']) < at:
+            continue
+        observations.append(_timed_observation(row, official_history_record(row, at.isoformat())))
+    # Preserve the greatest eligible verified clock irrespective of input order.
+    observations.sort(key=lambda row: (clock(row.bindings[-1]), row.race_id))
+    return _advance(previous, observations, at)
+
+
 def learn_rider_final_speed(inputs, timing_reader):
     """Return private per-car corrections and aggregate evidence counts for one T−15 card."""
+    fit = update_rider_pace(inputs, timing_reader)
+    return fit.rider_final_speed_mps, fit.coverage
+
+
+def update_rider_pace(inputs, timing_reader, *, previous=None):
+    """Join current T−15 history to a private state and return the existing pace fit."""
     card, source = inputs.card, inputs.comparison_args
     target = source['target']
     at, cutoff = (clock(card[key]) for key in ('inputs_as_of', 'cutoff_at'))
@@ -29,16 +150,20 @@ def learn_rider_final_speed(inputs, timing_reader):
             clock(target['cutoff_at']) != cutoff or checked_day(target['day']) != target_day):
         raise ValueError('GORICAL_RIDER_PACE_TARGET_LINKAGE')
 
+    _same_clock_or_newer(at, previous)
     history_rows = source['history_args']['history_records']
     history = {row['race_id']: row for row in history_rows}
-    if len(history) != len(history_rows):
+    if (len(history) != len(history_rows)
+            or len({row['race_id'] for row in inputs.history}) != len(inputs.history)):
         raise ValueError('GORICAL_RIDER_PACE_DUPLICATE_HISTORY')
     target_cars = {rider['rider_id']: rider['number'] for rider in card['entrants']}
-    samples = defaultdict(list)
+    accepted = {}
     coverage = Counter(prior_race_references=len(inputs.history))
     for projected in inputs.history:
         race_id = projected['race_id']
-        row = history[race_id]
+        row = history.get(race_id)
+        if row is None:
+            raise ValueError('GORICAL_RIDER_PACE_PRIOR_LINKAGE')
         days_ago = (target_day - checked_day(row['day'])).days
         if not 1 <= days_ago <= LOOKBACK_DAYS:
             continue
@@ -55,17 +180,28 @@ def learn_rider_final_speed(inputs, timing_reader):
                 or official_history_record(timed, at.isoformat()) != projected):
             coverage['prior_race_references_with_unverified_half_lap'] += 1
             continue
-        seconds = {result['car']: result.get('half_lap_seconds') for result in timed['result_rows']}
-        if not all(type(value) in (float, int) and isfinite(value) and 0 < value <= 120 for value in seconds.values()):
+        accepted[race_id] = _timed_observation(timed, projected)
+
+    state = _advance(previous, accepted.values(), at)
+    samples = defaultdict(list)
+    used_observations = []
+    for observation in state.observations:
+        if observation.race_id not in accepted:
+            continue
+        if observation != accepted[observation.race_id] or observation.conflict:
+            coverage['prior_race_references_with_conflicting_revision'] += 1
+            continue
+        if observation.samples is None:
             coverage['prior_race_references_with_missing_half_lap'] += 1
             continue
-        center = median(seconds.values())
+        days_ago = (target_day - checked_day(observation.day)).days
         coverage['prior_race_references_with_complete_half_lap'] += 1
-        for rider in projected['entrants']:
-            if (car := target_cars.get(rider['rider_id'])) is not None:
-                sample = _REFERENCE_LATE_SPEED_MPS * (center / seconds[rider['number']] - 1)
-                samples[car].append((days_ago, sample))
-                coverage['prior_timed_rider_references'] += 1
+        relevant = tuple((rider, sample) for rider, sample in observation.samples if rider in target_cars)
+        if relevant:
+            used_observations.append((observation.race_id, observation.bindings, relevant))
+        for rider, sample in relevant:
+            samples[target_cars[rider]].append((days_ago, sample))
+            coverage['prior_timed_rider_references'] += 1
 
     corrections = {}
     for car, references in sorted(samples.items()):
@@ -78,7 +214,11 @@ def learn_rider_final_speed(inputs, timing_reader):
         if adjustment:
             corrections[car] = adjustment
     coverage['adjusted_rider_starts'] = len(corrections)
-    return corrections, coverage
+    training_sha = digest(dict(rule=RIDER_PACE_RULE, observations=used_observations))
+    input_sha = digest(dict(model_version=RIDER_PACE_VERSION, training_sha256=training_sha,
+                            card=card, history=sorted(inputs.history, key=lambda row: row['race_id']),
+                            adjustments=sorted(corrections.items())))
+    return RiderPaceFit(state, corrections, coverage, training_sha, input_sha)
 
 
 def _direction(difference):

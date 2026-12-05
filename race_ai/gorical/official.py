@@ -723,7 +723,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         from .model import PHASES
     if compare_rider_pace:
         from .model import RIDER_PACE_VERSION
-        from .rider_pace import RIDER_PACE_RULE, learn_rider_final_speed
+        from .rider_pace import RIDER_PACE_RULE, update_rider_pace
+
+        pace_state, pace_bindings = None, []
     if compare_late_line_following:
         from .model import LATE_LINE_FOLLOWING_VERSION, SimulationConfig
 
@@ -757,7 +759,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     client, cache = GitHubEvidenceClient(), {}
     venues = VenueStore.load()
     ids = sorted(store.index['originals'])
-    records.prefetch_original_sources(store, ids[:count])
+    selected_ids = ids[:count]
+    if compare_rider_pace:
+        selected_ids.sort(key=lambda race_id: clock(store.index['originals'][race_id]['cutoff_at']))
+    records.prefetch_original_sources(store, selected_ids)
     cases, candidates = {}, {}
     coverage = Counter()
     pair_coverage = Counter(dict(candidate_inputs=0, candidate_forecasts=0, paired_official_results=0))
@@ -790,7 +795,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         'target_role_starts_with_1plus_prior_days', 'target_role_starts_with_2plus_prior_days',
     ), 0)) if verify_line_evidence else None
     model_version = None
-    for race_id in ids[:count]:
+    for race_id in selected_ids:
         meta = store.index['originals'][race_id]
         at = (clock(meta['cutoff_at']) - T15).isoformat()
         try:
@@ -942,11 +947,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                 pair_coverage['target_geometry_held'] += 1
                 continue
             try:
-                adjustments, support = learn_rider_final_speed(inputs, timing)
+                previous = pace_state.state_sha256 if pace_state is not None else None
+                fit = update_rider_pace(inputs, timing, previous=pace_state)
             except (KeyError, TypeError, ValueError):
                 pair_coverage['prior_half_lap_linkage_held'] += 1
                 continue
-            pair_coverage.update(support)
+            pace_state = fit.state
+            if pace_state.observations and pace_state.state_sha256 != previous:
+                pair_coverage['rider_state_revisions_applied'] += 1
+            adjustments = fit.rider_final_speed_mps
+            pair_coverage.update(fit.coverage)
             if not adjustments:
                 pair_coverage['no_adjusted_rider_starts_held'] += 1
                 continue
@@ -1026,6 +1036,18 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         pair_coverage['changed_post_back_races'] += any(
                             candidate['phases'][phase] != prediction['phases'][phase] for phase in PHASES[4:])
                     pair_coverage['through_final_back_invariance_verified'] += 1
+                if compare_rider_pace:
+                    offset_sha = digest({str(car): delta for car, delta in adjustments.items()})
+                    if (candidate['config'].get('rider_final_speed_mps_sha256') != offset_sha
+                            or candidate['input_sha256'] == prediction['input_sha256']):
+                        raise ValueError('GORICAL_RIDER_PACE_STATE_NOT_CONSUMED')
+                    pace_bindings.append(dict(
+                        race_id=race_id, input_at=at, previous_state_sha256=previous,
+                        state_sha256=pace_state.state_sha256, fit_training_sha256=fit.training_sha256,
+                        fit_input_sha256=fit.input_sha256, offsets_sha256=offset_sha,
+                        simulation_input_sha256=candidate['input_sha256'],
+                    ))
+                    pair_coverage['rider_state_predictions_verified'] += 1
                 if compare_recent_race_load:
                     same_input = candidate['input_sha256'] == prediction['input_sha256']
                     expected_same_input = not include_completed_activity
@@ -1235,7 +1257,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         if compare_rider_pace:
             report['rider_pace_comparison'] = dict(
                 timing_comparison, model_version=RIDER_PACE_VERSION, feature_rule=RIDER_PACE_RULE,
-                prior_coverage_unit='PER_TARGET_RACE_EXPOSURES',
+                prior_coverage_unit='PER_TARGET_RACE_EXPOSURES', state_use_bindings=pace_bindings,
             )
         if compare_late_line_following:
             report['late_line_following_comparison'] = dict(

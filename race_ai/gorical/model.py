@@ -26,6 +26,7 @@ ACCELERATION_CROSSINGS_VERSION = MODEL_VERSION + '-acceleration-crossings'
 _LATE_LINE_FOLLOWING_SCALE = 0.5
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
+START_VERSION = MODEL_VERSION + '-reviewed-start'
 RIDER_FINAL_SPEED_BOUND = .5
 MIN_FINAL_PACE_SCALE = 0.94
 MAX_FINAL_PACE_SCALE = 1.06
@@ -262,9 +263,10 @@ def _observations(raw, cars, as_of, race_at, activity_day):
     return front, motion
 
 
-def _admit_history(history, target, as_of):
+def _admit_history(history, target, as_of, *, reviewed_starts=None):
     accepted = {}
     superseded = set()
+    start_conflicts = set()
     excluded = Counter()
     for row in history:
         if not isinstance(row, dict) or not isinstance(row.get('race_id'), str) or not row['race_id']:
@@ -306,19 +308,32 @@ def _admit_history(history, target, as_of):
                 if source == 'official' or 'FINAL_BACK' not in observations:
                     observations['FINAL_BACK'] = (back, source_quality[source], source, available.isoformat())
             item = (available, race_id, race_at, cars, tuple(finish), observations, context, motion, day)
+        start = None
+        if reviewed_starts is not None and item is not None and 'INITIAL' in observations:
+            from .start_trial import reviewed_initial_order
+
+            start = reviewed_initial_order(row['phase_observations']['INITIAL'], cars, observations['INITIAL'])
         # A non-strict latest result withholds the race; it never revives an
         # older strict result. Same-clock conflicts cannot be resolved by order.
         previous = accepted.get(race_id)
         if previous:
             excluded['duplicate'] += 1
-            if available == previous[0] and item != previous[1]:
-                superseded.add(race_id)
+            if available == previous[0]:
+                if item != previous[1]:
+                    superseded.add(race_id)
+                if start != previous[2]:
+                    start_conflicts.add(race_id)
             if available <= previous[0]:
                 continue
             superseded.discard(race_id)
-        accepted[race_id] = (available, item)
+            start_conflicts.discard(race_id)
+        accepted[race_id] = (available, item, start)
     excluded['conflicting_result'] += len(superseded)
-    admitted = sorted(item for key, (_, item) in accepted.items() if item is not None and key not in superseded)
+    admitted = sorted(item for key, (_, item, _) in accepted.items() if item is not None and key not in superseded)
+    if reviewed_starts is not None:
+        reviewed_starts.update((key, start) for key, (_, item, start) in accepted.items()
+                               if item is not None and start is not None
+                               and key not in superseded and key not in start_conflicts)
     return admitted, dict(sorted((key, value) for key, value in excluded.items() if value))
 
 
@@ -491,7 +506,7 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
     return states
 
 
-def _line_state(card, riders, rng, count):
+def _line_state(card, riders, rng, count, initial_logit_offsets=None):
     hypotheses = card['line_hypotheses']
     weights = np.array([weight for _, weight in hypotheses])
     choice = rng.choice(len(hypotheses), size=count, p=weights / weights.sum())
@@ -505,8 +520,10 @@ def _line_state(card, riders, rng, count):
             continue
         line_indices = [np.array([indices[car] for car in line]) for line in lines]
         heads = np.array([line[0] for line in line_indices])
-        early = riders['early_tendency'][heads]
-        line_order = np.argsort(-(early * 2 + rng.gumbel(size=(candidates, len(lines)))), axis=1)
+        initial_logits = riders['early_tendency'][heads] * 2
+        if initial_logit_offsets is not None:
+            initial_logits += initial_logit_offsets[heads]
+        line_order = np.argsort(-(initial_logits + rng.gumbel(size=(candidates, len(lines)))), axis=1)
         line_order = np.argsort(line_order, axis=1)
         lengths = np.array([len(line) for line in line_indices])
         gaps = (line_order[:, :, None] > line_order[:, None, :]) @ lengths
@@ -590,14 +607,15 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                   early_half_lap_seconds=None,
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None,
-                  weaken_late_line_following=False, omit_recent_race_load=False, acceleration_diagnostics=None):
+                  weaken_late_line_following=False, omit_recent_race_load=False, acceleration_diagnostics=None,
+                  initial_logit_offsets=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
     rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
                    if rider_final_speed_offsets is not None else None)
     riders = {key: np.array([state[key] for state in states.values()])
               for key in ('baseline', 'form', 'context_affinity', 'uncertainty',
                           'early_tendency', 'attack_tendency', 'recent_load')}
-    distance, teammate, line_trials = _line_state(card, riders, rng, count)
+    distance, teammate, line_trials = _line_state(card, riders, rng, count, initial_logit_offsets)
     context = card['context']
     size = len(cars)
     rows = np.arange(count)[:, None]
@@ -992,7 +1010,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             rider_final_speed_mps: dict[int, float] | None = None, include_final_lap_times=False,
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
-            omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None):
+            omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
+            reviewed_start=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1006,6 +1025,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     The research load ablation removes only the initial energy cost of dated recent starts.
     Independently verified completions outside ranking history can contribute to that same cost.
     Research acceleration-aware crossings use the same curve for position, speed and the clock.
+    Research opening placement may use caller-authenticated, complete reviewed INITIAL orders.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1026,6 +1046,16 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         raise ValueError('GORICAL_RECENT_RACE_LOAD_FLAG')
     if type(acceleration_aware_crossings) is not bool:
         raise ValueError('GORICAL_ACCELERATION_CROSSINGS_FLAG')
+    if type(reviewed_start) is not bool:
+        raise ValueError('GORICAL_REVIEWED_START_FLAG')
+    if reviewed_start and (
+        config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+        or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.
+        or any((line_role_form is not None, profile_finish_evidence is not None, programmed_distance is not None,
+                rider_final_speed_mps is not None, completed_activity_days is not None, weaken_late_line_following,
+                omit_recent_race_load, acceleration_aware_crossings))
+    ):
+        raise ValueError('GORICAL_REVIEWED_START_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     if (omit_recent_race_load or completed_activity_days is not None) and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
@@ -1078,7 +1108,18 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     half_lap_batches = [] if include_half_lap_times else None
     final_lap_batches = [] if include_final_lap_times else None
     early_half_lap_batches = [] if include_early_half_lap_times else None
-    admitted, excluded = _admit_history(history, card['race_id'], as_of)
+    start_orders = {} if reviewed_start else None
+    admitted, excluded = _admit_history(history, card['race_id'], as_of, reviewed_starts=start_orders)
+    start_offsets, start_evidence, start_vector = {}, (), None
+    if start_orders:
+        from .start_trial import fit_reviewed_start
+
+        start_offsets, start_evidence = fit_reviewed_start(card, admitted, start_orders, as_of, config)
+        if any(
+            len({start_offsets.get(line[0], 0.) for line in lines}) > 1
+            for lines, _ in card['line_hypotheses']
+        ):
+            start_vector = np.array([start_offsets.get(car, 0.) for car in card['cars']])
     profile_samples = profile_metadata = None
     if profile_finish_evidence is not None:
         profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
@@ -1125,6 +1166,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets, weaken_late_line_following=weaken_late_line_following,
             omit_recent_race_load=omit_recent_race_load, acceleration_diagnostics=acceleration_diagnostics,
+            initial_logit_offsets=start_vector,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1182,6 +1224,12 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         input_evidence['line_role_form'] = serialized
         forecast_config['line_role_form'] = serialized
     model_version = MODEL_VERSION
+    if start_vector is not None:
+        start_hash = _sha(start_evidence)
+        forecast_config['reviewed_start_orders_sha256'] = start_hash
+        history_sha = _sha(dict(history_sha256=history_sha, reviewed_start_orders_sha256=start_hash))
+        input_evidence['history_sha256'] = history_sha
+        model_version = START_VERSION
     if programmed_evidence is not None:
         input_evidence['programmed_distance'] = programmed_evidence
         forecast_config['programmed_distance'] = programmed_evidence
@@ -1246,6 +1294,9 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             ability_trend_eligible_rider_starts=sum(value is not None for value in adjustments),
             ability_trend_adjusted_rider_starts=sum(bool(value) for value in adjustments),
         )
+    if start_vector is not None:
+        result['coverage'].update(start_reviewed_order_races=len(start_evidence),
+                                  start_adjusted_rider_starts=sum(bool(offset) for offset in start_offsets.values()))
     if omit_recent_race_load:
         result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
     if completed_activity_days is not None:
