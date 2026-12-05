@@ -411,6 +411,7 @@ class GoricalFreezeTests(unittest.TestCase):
         for version, field, reason in (
             (freeze.START_VERSION, 'reviewed_start_orders_sha256', 'RESEARCH_REVIEWED_START_NOT_ADMITTED_FOR_P1'),
             (freeze.TACTICAL_VERSION, 'tactical_review_packet_sha256', 'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1'),
+            (freeze.PROFILE_HOME_VERSION, 'profile_home_evidence_sha256', 'RESEARCH_PROFILE_HOME_NOT_ADMITTED_FOR_P1'),
             (freeze.LINE_FOLLOW_VERSION, 'reviewed_line_follow_sha256', 'RESEARCH_LINE_FOLLOW_NOT_ADMITTED_FOR_P1'),
             (freeze.MATCHUP_VERSION, 'matchup_evidence_sha256', 'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1'),
             (COMMON_OPPONENT_VERSION, 'matchup_evidence_sha256', 'RESEARCH_MATCHUP_NOT_ADMITTED_FOR_P1'),
