@@ -1,14 +1,15 @@
 from copy import deepcopy
 from datetime import datetime, timedelta
 import unittest
+from unittest.mock import patch
 
-from race_ai.gorical import matchup_trial as matchup, model
+from race_ai.gorical import freeze, matchup_trial as matchup, model
 from race_ai.gorical.freeze import _check_forecast
 from race_ai.gorical.official import OfficialInputs, official_history_record, official_race
 from race_ai.gorical.replay import seed_for
 from research.chatgpt_dt_r1 import official_inputs
 from research.chatgpt_dt_r1.data import input_digest
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import clock, digest
 
 
 TARGET_DAY = '2026-12-03'
@@ -39,10 +40,10 @@ def official_row(day, index, roster, finish=None):
     return row
 
 
-def source(rows):
+def source(rows, *, at=TARGET_AT):
     target = official_row(TARGET_DAY, 11, [f'{car:06}' for car in range(1, 8)])
     target['source_proof'] = {'origin_receipt_sha256': '8' * 64}
-    card = official_race(target, TARGET_AT)
+    card = official_race(target, at)
     snapshot = digest(sorted(rows, key=lambda row: (row['day'], row['race_id'])))
 
     def verifier(packet):
@@ -52,7 +53,7 @@ def source(rows):
                     receipt_sha256='e' * 64)
 
     rows = deepcopy(rows)
-    history = [row for raw in rows if (row := official_history_record(raw, TARGET_AT)) is not None]
+    history = [row for raw in rows if (row := official_history_record(raw, at)) is not None]
     args = dict(target=target, history_args=dict(history_records=rows, history_verifier=verifier))
     proof = dict(history_snapshot_sha256=snapshot, history_receipt_sha256='e' * 64 if rows else None,
                  normalized_card_sha256=target['input_sha256'], official_origin_sha256='8' * 64,
@@ -75,6 +76,77 @@ class MatchupTrialTests(unittest.TestCase):
         # Registered riders 1 and 2 drew different cars in both prior races.
         self.old = official_row('2026-11-30', 1, ['000002', '000101', '000001'], [3, 2, 1])
         self.recent = official_row('2026-12-02', 1, ['000102', '000001', '000002'], [2, 1, 3])
+
+    def prospective(self, *, schema=freeze.SCHEMA, rows=None):
+        at = '2026-12-03T11:35:00+09:00'
+        inputs = source([self.old, self.recent] if rows is None else rows, at=at)
+        race = inputs.card['race_id']
+        original_meta = dict(race_id=race, cutoff_at=TARGET_CUTOFF, evidence_sha256='d' * 64)
+        inputs.comparison_args['original_meta'] = original_meta
+        prediction = model.predict(inputs.card, inputs.history, seed=seed_for(race))
+        payload = dict(schema=schema, scope=freeze.SHADOW, stage=freeze.STAGE, day_jst=TARGET_DAY, race_id=race,
+                       slot_sha256=freeze._slot(TARGET_DAY, race), archive_commit='1' * 40, code_commit='2' * 40,
+                       source_record_sha256=digest(original_meta), cutoff_at=TARGET_CUTOFF, input_at=at,
+                       source_read_at='2026-12-03T11:36:00+09:00', seal_started_at='2026-12-03T11:37:00+09:00',
+                       forecast_sha256=digest(prediction), forecast=prediction, safe_report=freeze._safe_report(TARGET_DAY))
+        if schema == freeze.SCHEMA:
+            payload['ticket_selection'] = freeze.make_selection(prediction)
+        return payload, inputs
+
+    def build(self, payload, inputs, **changes):
+        flags = dict(source_archive_commit='1' * 40, prediction_at='2026-12-03T11:38:00+09:00')
+        return matchup.build_prospective_matchup_trial(payload, inputs, **(flags | changes))
+
+    def test_supported_prospective_trial_reproduces_one_private_arm_against_exact_saved_champion(self):
+        for schema in (freeze.LEGACY_SCHEMA, freeze.SCHEMA):
+            payload, inputs = self.prospective(schema=schema)
+            original = deepcopy(payload)
+            with patch.object(model, 'predict', wraps=model.predict) as simulate:
+                trial = self.build(payload, inputs)
+                simulate.assert_called_once()
+                self.assertIsNotNone(simulate.call_args.kwargs['_matchup_evidence'])
+            self.assertEqual(self.build(payload, inputs), trial)
+            self.assertEqual(payload, original)
+            self.assertEqual(trial['champion_forecast_sha256'], payload['forecast_sha256'])
+            self.assertEqual(trial['source_record_sha256'], digest(inputs.comparison_args['original_meta']))
+            self.assertEqual(trial['training_sha256'], payload['forecast']['training_sha256'])
+            self.assertEqual(trial['prediction_at'], clock('2026-12-03T11:38:00+09:00').isoformat())
+            self.assertEqual(trial['trial_sha256'],
+                             digest({key: value for key, value in trial.items() if key != 'trial_sha256'}))
+            self.assertNotEqual(trial['candidate']['trifecta'], payload['forecast']['trifecta'])
+            self.assertAlmostEqual(sum(trial['candidate']['trifecta'].values()), 1)
+            self.assertNotIn('elapsed_seconds', repr(trial))
+            with self.assertRaisesRegex(ValueError, 'TARGET_BINDING'):
+                matchup.predict_matchup_challenger(inputs, seed=payload['forecast']['seed'])
+
+    def test_prospective_insufficient_or_mixed_evidence_is_not_labelled_a_candidate(self):
+        payload, inputs = self.prospective(rows=[self.old])
+        with patch.object(model, 'predict') as simulate:
+            self.assertIsNone(self.build(payload, inputs))
+            simulate.assert_not_called()
+        for changes in (dict(prediction_at='2026-12-03T11:46:00+09:00'),
+                        dict(prediction_at='2026-12-03T11:36:59+09:00'), dict(source_archive_commit='3' * 40)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
+                self.build(payload, inputs, **changes)
+
+        payload, inputs = self.prospective()
+        for field, replacement in (('input_at', '2026-12-03T11:36:00+09:00'),
+                                   ('source_record_sha256', '3' * 64), ('forecast_sha256', '4' * 64)):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
+                self.build(dict(payload, **{field: replacement}), inputs)
+        for field, replacement in (('training_sha256', '4' * 64), ('input_sha256', '4' * 64),
+                                   ('config', dict(payload['forecast']['config'], trials=999)), ('seed', 7),
+                                   ('simulation', dict(payload['forecast']['simulation'], trials=1_001))):
+            changed = dict(payload['forecast'], **{field: replacement})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
+                self.build(dict(payload, forecast=changed, forecast_sha256=digest(changed)), inputs)
+        with self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
+            self.build(dict(payload, ticket_selection=None), inputs)
+
+        late_history = dict(self.recent, source_verified_at='2026-12-02T11:46:00+09:00')
+        payload, inputs = self.prospective(rows=[self.old, late_history])
+        with self.assertRaisesRegex(ValueError, 'PROSPECTIVE_MATCHUP_INVALID'):
+            self.build(payload, inputs)
 
     def test_one_day_or_different_opponents_keep_champion_forecast(self):
         copy = official_row('2026-11-30', 2, ['000001', '000002', '000108'], [1, 2, 3])

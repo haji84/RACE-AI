@@ -3,6 +3,11 @@ name: GORICAL prospective final-lap study
 on:
   workflow_dispatch:
     inputs:
+      study:
+        description: 'Existing final-lap study or one-slot prospective MATCHUP'
+        type: choice
+        default: final-lap
+        options: [final-lap, matchup]
       race_day:
         description: 'JST race date (YYYY-MM-DD)'
         type: string
@@ -21,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gorical-final-lap-study-${{ github.ref }}
+  group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup' && '-matchup' || '' }}
   cancel-in-progress: false
 
 env:
@@ -31,6 +36,7 @@ env:
   RACE_DAY: ${{ inputs.race_day }}
   ORIGIN_SHA: ${{ inputs.origin_sha }}
   SLOTS: ${{ inputs.slots }}
+  STUDY: ${{ inputs.study || 'final-lap' }}
 
 jobs:
   producer:
@@ -64,17 +70,17 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python -m scripts.keirin_gorical_final_lap_prospective produce --repo . \
+          python -m scripts.keirin_gorical_final_lap_prospective produce --study "$STUDY" --repo . \
             --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
             --output "$RUNNER_TEMP/gorical-final-lap-producer"
           test -s "$RUNNER_TEMP/gorical-final-lap-producer/producer.json"
-          test -s "$RUNNER_TEMP/gorical-final-lap-producer/final-lap.sealed.json"
+          test -s "$RUNNER_TEMP/gorical-final-lap-producer/$STUDY.sealed.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: gorical-final-lap-producer-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gorical-${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}-producer-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/gorical-final-lap-producer/producer.json
-            ${{ runner.temp }}/gorical-final-lap-producer/final-lap.sealed.json
+            ${{ runner.temp }}/gorical-final-lap-producer/${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}.sealed.json
           if-no-files-found: error
           retention-days: 21
 
@@ -104,7 +110,7 @@ jobs:
           PYBLOCK
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: gorical-final-lap-producer-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gorical-${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}-producer-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-final-lap-producer
       - name: Independently verify prospective final-lap clocks
         env:
@@ -114,14 +120,14 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python -m scripts.keirin_gorical_final_lap_prospective readback --repo . \
+          python -m scripts.keirin_gorical_final_lap_prospective readback --study "$STUDY" --repo . \
             --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
             --input "$RUNNER_TEMP/gorical-final-lap-producer" \
             --output "$RUNNER_TEMP/gorical-final-lap-readback"
           test -s "$RUNNER_TEMP/gorical-final-lap-readback/readback.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: gorical-final-lap-readback-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gorical-${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}-readback-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-final-lap-readback/readback.json
           if-no-files-found: error
           retention-days: 21
