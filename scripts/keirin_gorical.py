@@ -100,6 +100,12 @@ def _parser():
     joint_time.add_argument('--sealed-metrics', type=Path, required=True)
     joint_time.add_argument('--timing-intervals', action='store_true',
                             help='Score the observed exacta and signed time interval on the fixed cohort.')
+    line_period = commands.add_parser('official-line-joint-period',
+                                      help='Compare published-line affiliation probabilities on four closed official days.')
+    line_period.add_argument('--repo', type=Path, required=True)
+    line_period.add_argument('--day', required=True)
+    line_period.add_argument('--index-commit', required=True)
+    line_period.add_argument('--sealed-metrics', type=Path, required=True)
     ability_history = commands.add_parser('official-ability-history-replay',
                                           help='Compare 7 and 14 days of authenticated history in a fixed cohort.')
     ability_history.add_argument('--repo', type=Path, required=True)
@@ -338,6 +344,20 @@ def _joint_finish_time_report(args):
     return _seal_metrics_report(args, projection, metrics, JOINT_FINISH_TIME_METRICS_SCOPE)
 
 
+def _line_joint_period_report(args):
+    from race_ai.gorical.line_joint_period import run_line_joint_period
+    from race_ai.gorical.score_privacy import LINE_JOINT_METRICS_SCOPE
+
+    _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
+                              'GORICAL_LINE_JOINT_PERIOD')
+    key = 'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'
+    if os.getenv('GITHUB_RUN_ATTEMPT') != '1' or not os.getenv(key):
+        raise ValueError('GORICAL_LINE_JOINT_PERIOD_FIRST_PROTECTED_ATTEMPT_REQUIRED')
+    projection, metrics = run_line_joint_period(args.repo, args.day, index_commit=args.index_commit,
+                                                private_pem=os.environ.pop(key).encode())
+    return _seal_metrics_report(args, projection, metrics, LINE_JOINT_METRICS_SCOPE)
+
+
 def _ability_history_report(args):
     from race_ai.gorical.official import run_ability_history_replay
     from race_ai.gorical.score_privacy import ABILITY_HISTORY_METRICS_SCOPE
@@ -519,6 +539,10 @@ def main(argv=None):
             return 0
         if args.command == 'official-joint-finish-time':
             report = _joint_finish_time_report(args)
+            print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'official-line-joint-period':
+            report = _line_joint_period_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'official-ability-history-replay':

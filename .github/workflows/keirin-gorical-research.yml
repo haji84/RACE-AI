@@ -84,6 +84,7 @@ on:
           - matchup-common-opponents
           - matchup-common-opponents-14d
           - line-joint
+          - line-joint-period
           - profile-home-initiative
           - ability-history
           - joint-finish-time
@@ -157,7 +158,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'true' && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'late-following' && format('-late-line-following-{0}', inputs.day) || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'matchup') && format('-{0}-{1}', inputs.compare_line_formation_sensitivity, inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'line-joint' && format('-line-joint-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'profile-home-initiative' && format('-profile-home-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'ability-history' && '-ability-history' || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') && format('-{0}', inputs.compare_line_formation_sensitivity) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_takeo_video && '-takeo-video' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'true' && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'late-following' && format('-late-line-following-{0}', inputs.day) || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'matchup') && format('-{0}-{1}', inputs.compare_line_formation_sensitivity, inputs.day) || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') && format('-{0}-{1}', inputs.compare_line_formation_sensitivity, inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'profile-home-initiative' && format('-profile-home-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'ability-history' && '-ability-history' || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') && format('-{0}', inputs.compare_line_formation_sensitivity) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_takeo_video && '-takeo-video' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
@@ -295,7 +296,7 @@ jobs:
         inputs.compare_line_formation_sensitivity != 'matchup-common-opponents' &&
         inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d' &&
         inputs.compare_line_formation_sensitivity != 'late-following' &&
-        inputs.compare_line_formation_sensitivity != 'line-joint' &&
+        !startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') &&
         inputs.compare_line_formation_sensitivity != 'profile-home-initiative' &&
         inputs.compare_line_formation_sensitivity != 'ability-history' &&
         !startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
@@ -340,12 +341,13 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      (!startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') || github.run_attempt == '1') &&
+      ((!startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
+        inputs.compare_line_formation_sensitivity != 'line-joint-period') || github.run_attempt == '1') &&
       (inputs.compare_line_formation_sensitivity == 'late-following' ||
        inputs.compare_line_formation_sensitivity == 'matchup' ||
        inputs.compare_line_formation_sensitivity == 'matchup-common-opponents' ||
        inputs.compare_line_formation_sensitivity == 'matchup-common-opponents-14d' ||
-       inputs.compare_line_formation_sensitivity == 'line-joint' ||
+       startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') ||
        inputs.compare_line_formation_sensitivity == 'profile-home-initiative' ||
        inputs.compare_line_formation_sensitivity == 'ability-history' ||
        startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') ||
@@ -357,7 +359,7 @@ jobs:
       # Same existing encrypted Git archive as the protected official result job.
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.compare_line_formation_sensitivity == 'ability-history' || startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')) && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.compare_line_formation_sensitivity == 'ability-history' || inputs.compare_line_formation_sensitivity == 'line-joint-period' || startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')) && 35 || 20 }}
     steps:
       - name: Reject paired research outside official replay
         if: >-
@@ -365,7 +367,7 @@ jobs:
            inputs.compare_line_formation_sensitivity == 'matchup' ||
            inputs.compare_line_formation_sensitivity == 'matchup-common-opponents' ||
            inputs.compare_line_formation_sensitivity == 'matchup-common-opponents-14d' ||
-           inputs.compare_line_formation_sensitivity == 'line-joint' ||
+           startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') ||
            inputs.compare_line_formation_sensitivity == 'profile-home-initiative' ||
            inputs.compare_line_formation_sensitivity == 'ability-history' ||
            startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')) &&
@@ -436,7 +438,7 @@ jobs:
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = matchup ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = matchup-common-opponents ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = matchup-common-opponents-14d ] ||
-               [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = line-joint ] ||
+               [[ "$COMPARE_LINE_FORMATION_SENSITIVITY" == line-joint* ]] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = profile-home-initiative ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = ability-history ] ||
                [[ "$COMPARE_LINE_FORMATION_SENSITIVITY" == joint-finish-* ]] ||
@@ -488,6 +490,9 @@ jobs:
             elif [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = ability-history ]; then
               [[ "$OFFICIAL_REPLAY_COUNT" = 96 ]] || exit 2
               command=official-ability-history-replay
+            elif [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = line-joint-period ]; then
+              [[ "$OFFICIAL_REPLAY_COUNT" = 96 ]] || exit 2
+              command=official-line-joint-period
             elif [[ "$COMPARE_LINE_FORMATION_SENSITIVITY" == joint-finish-* ]]; then
               [[ "$OFFICIAL_REPLAY_COUNT" = 96 ]] || exit 2
               command=official-joint-finish-time
@@ -545,6 +550,9 @@ jobs:
                 args+=(--compare-line-joint --trials 1000
                         --sealed-line-joint-metrics "$RUNNER_TEMP/gorical-line-joint.metrics.sealed.json")
                 ;;
+              line-joint-period)
+                args+=(--sealed-metrics "$RUNNER_TEMP/gorical-line-joint-period.metrics.sealed.json")
+                ;;
               profile-home-initiative)
                 args+=(--sealed-metrics "$RUNNER_TEMP/gorical-profile-home.metrics.sealed.json")
                 ;;
@@ -588,6 +596,10 @@ jobs:
               if report.get('schema') != 'GORICAL_OFFICIAL_LINE_JOINT_REPLAY_PUBLIC_V1':
                   raise SystemExit('GORICAL_LINE_JOINT_PUBLIC_REPORT_REQUIRED')
               prefix, title = 'GORICAL_LINE_JOINT_REPLAY ', 'GORICAL official same-line B-to-winner research'
+          elif os.environ['COMPARE_LINE_FORMATION_SENSITIVITY'] == 'line-joint-period':
+              if report.get('schema') != 'GORICAL_OFFICIAL_LINE_JOINT_PERIOD_PUBLIC_V1':
+                  raise SystemExit('GORICAL_LINE_JOINT_PERIOD_PUBLIC_REPORT_REQUIRED')
+              prefix, title = 'GORICAL_LINE_JOINT_PERIOD ', 'GORICAL official same-line comparison across four days'
           elif os.environ['COMPARE_LINE_FORMATION_SENSITIVITY'] == 'joint-finish-time':
               if report.get('schema') != 'GORICAL_OFFICIAL_JOINT_FINISH_TIME_PUBLIC_V1':
                   raise SystemExit('GORICAL_JOINT_FINISH_TIME_PUBLIC_REPORT_REQUIRED')
@@ -660,10 +672,10 @@ jobs:
           retention-days: 21
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.compare_line_formation_sensitivity == 'line-joint'
+        if: startsWith(inputs.compare_line_formation_sensitivity, 'line-joint')
         with:
-          name: gorical-line-joint-metrics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gorical-line-joint.metrics.sealed.json
+          name: gorical-${{ inputs.compare_line_formation_sensitivity }}-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-${{ inputs.compare_line_formation_sensitivity }}.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 
@@ -733,7 +745,7 @@ jobs:
         inputs.compare_line_formation_sensitivity != 'matchup-common-opponents' &&
         inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d' &&
         inputs.compare_line_formation_sensitivity != 'late-following' &&
-        inputs.compare_line_formation_sensitivity != 'line-joint' &&
+        !startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') &&
         inputs.compare_line_formation_sensitivity != 'profile-home-initiative' &&
         inputs.compare_line_formation_sensitivity != 'ability-history' &&
         !startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
@@ -969,7 +981,7 @@ jobs:
       inputs.compare_line_formation_sensitivity != 'matchup-common-opponents' &&
       inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d' &&
       inputs.compare_line_formation_sensitivity != 'late-following' &&
-      inputs.compare_line_formation_sensitivity != 'line-joint' &&
+      !startsWith(inputs.compare_line_formation_sensitivity, 'line-joint') &&
       !inputs.audit_editorial_phase && !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints
     permissions:
       contents: read

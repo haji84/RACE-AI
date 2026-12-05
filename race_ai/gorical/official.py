@@ -19,6 +19,8 @@ LATE_LINE_FOLLOWING_RULE = 'OFFICIAL_T15_HALF_FOLLOW_PREFERENCE_AFTER_LEADER_FIN
 COMPLETED_ACTIVITY_RULE = 'INITIAL_RESERVE_WITH_VERIFIED_COMPLETIONS_OUTSIDE_STRICT_HISTORY_V1'
 LINE_JOINT_DAY = '2026-12-02'
 LINE_JOINT_ARCHIVE = '20a960e6acdfefadd8d48fc7046201db887cdc7e'
+LINE_JOINT_PERIOD_DAYS = ('2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01')
+LINE_JOINT_PERIOD_ARCHIVE = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
 LINE_JOINT_PUBLIC_SCHEMA = 'GORICAL_OFFICIAL_LINE_JOINT_REPLAY_PUBLIC_V1'
 _LINE_JOINT_ARMS = ('same_trial', 'independent_marginals')
 _LINE_JOINT_COUNTS = (
@@ -300,20 +302,24 @@ def _line_joint_scores(probabilities, lines, truth):
 
 
 def public_line_joint_replay(report):
+    return _line_joint_day_projection(report, day=LINE_JOINT_DAY, index_commit=LINE_JOINT_ARCHIVE)
+
+
+def _line_joint_day_projection(report, *, day, index_commit):
     from .model import MODEL_VERSION
 
     comparison = report['line_joint_comparison']
     counts = {key: comparison['coverage'].get(key, 0) for key in _LINE_JOINT_COUNTS}
     attempted, replayed = report['attempted'], report['replayed_inputs']
     paired = counts['paired_races']
-    if ((report['scope'], report['day'], report['archive_commit']) != (OFFICIAL_REPLAY, LINE_JOINT_DAY, LINE_JOINT_ARCHIVE)
+    if ((report['scope'], report['day'], report['archive_commit']) != (OFFICIAL_REPLAY, day, index_commit)
             or any(type(value) is not int or value < 0 for value in (*counts.values(), attempted, replayed))
             or not 0 <= paired <= replayed <= counts['authenticated_line_races'] <= attempted <= 96
             or report['model_version'] != (MODEL_VERSION if replayed else None)
             or counts['official_result_held'] + counts['official_back_or_field_held'] + paired != replayed):
         raise ValueError('GORICAL_LINE_JOINT_PUBLIC_BINDING')
-    return dict(schema=LINE_JOINT_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=LINE_JOINT_DAY,
-                archive_commit=LINE_JOINT_ARCHIVE, model_version=MODEL_VERSION,
+    return dict(schema=LINE_JOINT_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=day,
+                archive_commit=index_commit, model_version=MODEL_VERSION,
                 attempted=attempted, replayed_inputs=replayed, counts=counts, independent_future_races=0,
                 state='SCORED_RESEARCH_ONLY' if paired else 'HELD_NO_AUTHENTICATED_PAIRS')
 
@@ -830,14 +836,15 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_late_line_following=False, compare_recent_race_load=False,
                         compare_acceleration_crossings=False, compare_matchup=False,
                         round_history_lookback_days=None, include_completed_activity=False, compare_line_joint=False,
-                        matchup_common_opponents=False, matchup_history_lookback_days=None):
+                        matchup_common_opponents=False, matchup_history_lookback_days=None, _line_joint_period=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     from research.chatgpt_dt_r1.official_history import EXTENDED_RESEARCH_LOOKBACK_DAYS, LOOKBACK_DAYS, OfficialHistory, _HistoryHold
     from research.chatgpt_dt_r1.venues import VenueStore
 
-    if type(compare_line_joint) is not bool:
+    if (type(compare_line_joint) is not bool or type(_line_joint_period) is not bool
+            or (_line_joint_period and not compare_line_joint)):
         raise ValueError('GORICAL_LINE_JOINT_FLAG')
     if type(matchup_common_opponents) is not bool or (matchup_common_opponents and not compare_matchup):
         raise ValueError('GORICAL_COMMON_OPPONENTS_REQUIRES_MATCHUP_REPLAY')
@@ -870,7 +877,9 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     if compare_line_joint:
         from .model import MODEL_VERSION, SimulationConfig
 
-        if (day != LINE_JOINT_DAY or index_commit != LINE_JOINT_ARCHIVE or count != 96
+        days, registered_index = ((LINE_JOINT_PERIOD_DAYS, LINE_JOINT_PERIOD_ARCHIVE) if _line_joint_period
+                                  else ((LINE_JOINT_DAY,), LINE_JOINT_ARCHIVE))
+        if (day not in days or index_commit != registered_index or count != 96
                 or config != SimulationConfig() or verify_half_lap_time or verify_line_evidence
                 or datetime.now(timezone.utc).astimezone(JST).date() <= checked_day(day)):
             raise ValueError('GORICAL_LINE_JOINT_REQUIRES_REGISTERED_REPLAY')
