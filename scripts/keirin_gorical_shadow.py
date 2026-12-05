@@ -265,6 +265,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private, *, retry_s
     ordered_calibration = Counter()
     ordered_calibration_digests = {}
     baseline_half_lap = Counter()
+    ticket_selections_read = 0
     final_lap_slots = []
     final_lap_held = 0
     early_half_lap_slots = []
@@ -297,6 +298,7 @@ def _readback(repo, folder, pin, producer_path, run, commit, private, *, retry_s
             raise ValueError('GORICAL_READER_SOURCE_BINDING')
         checked.append(row)
         matched_models.update(check['matched_models'])
+        ticket_selections_read += check.get('ticket_selection_read') is True
         if 'adaptive_monte_carlo' in check:
             adaptive.append(dict(check['adaptive_monte_carlo'], cipher_bytes=len(raw)))
         if 'pace_trial_sha256' in check:
@@ -354,6 +356,8 @@ def _readback(repo, folder, pin, producer_path, run, commit, private, *, retry_s
         print(f"has_readback={'true' if checked else 'false'}", file=output)
     report = dict(scope='INDEPENDENT_CIPHER_READBACK', independently_read=len(checked),
                   held=held, archive_revision=pin, matched_models_read=dict(matched_models))
+    if ticket_selections_read:
+        report['ticket_selections_read'] = ticket_selections_read
     if baseline_half_lap:
         report['baseline_half_lap'] = dict(baseline_half_lap)
     if final_lap_slots or final_lap_held:
