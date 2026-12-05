@@ -198,3 +198,29 @@ class SiteFeedCommandTests(TestCase):
         bind.assert_called_once_with(Path.cwd(), PIN, current)
         authenticate.assert_called_once_with(Path.cwd(), PIN, '123', 'b' * 40, required_event='schedule')
         preview.assert_called_once_with(Path.cwd(), DAY, current, b'fixture', at=AT)
+
+    def test_manual_preview_without_release_approval_reports_counts_without_using_the_writer(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import keirin_gorical_site_feed as command
+
+        output = StringIO()
+        settings = dict(GITHUB_JOB='recover-origins', GITHUB_EVENT_NAME='workflow_dispatch',
+                        RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
+        source = row(tickets=['3-2-1'])
+        with (patch.dict('os.environ', settings, clear=True),
+              patch.object(command, '_trusted', return_value=('123', 'b' * 40)),
+              patch.object(command.official, 'fetch_partial_head', return_value=PIN),
+              patch.object(command, '_now', return_value=AT),
+              patch.object(command, 'build_preview_packet', return_value=packet(source)),
+              patch.object(command, 'publish') as writer,
+              patch.object(PublicForecastGit, '__init__', side_effect=AssertionError('public store opened')),
+              redirect_stdout(output)):
+            result = command.main(['--repo', '.', '--preview'])
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(output.getvalue()), {
+            'state': 'GORICAL_SITE_VALIDATED_PRIVATE', 'day_jst': DAY, 'eligible_races': 1,
+            'archive_commit': PIN, 'code_sha': 'b' * 40, 'published': False,
+        })
+        self.assertNotIn('3-2-1', output.getvalue())
+        writer.assert_not_called()

@@ -53,9 +53,32 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _proposed(packet):
+    checked_packet(packet)
+    return {row['race_id']: {key: row[key] for key in _FIELDS} for row in packet['races']
+            if 'ticket_selection' in row and row['result_status'] == 'PENDING'}
+
+
+def _eligible(packet, proposed, at):
+    _need(clock(packet['observed_at']) <= at, 'OBSERVATION_CLOCK')
+    if at.astimezone(RACE_TIMEZONE).date().isoformat() != packet['day']:
+        return {}
+    return {rid: row for rid, row in proposed.items() if at + _WRITE_RESERVE < clock(row['cutoff_at'])}
+
+
+def _document(day, rows):
+    return checked(dict(schema=SCHEMA, day=day, races=[rows[rid] for rid in sorted(rows)]))
+
+
+def preview(packet, *, now=_now):
+    """Project eligible rows in memory without accessing the public Git store."""
+    rows = _eligible(packet, _proposed(packet), clock(now().isoformat()))
+    return _document(packet['day'], rows)
+
+
 def publish(repo, packet, *, store=None, now=_now):
     """Use the existing canonical public branch and change only the daily GORICAL file."""
-    checked_packet(packet)
+    proposed = _proposed(packet)
     day = packet['day']
     path = f'gorical/{day}.json'
     store = store or public.PublicForecastGit(repo)
@@ -63,20 +86,15 @@ def publish(repo, packet, *, store=None, now=_now):
     _need(parent is not None, 'PUBLIC_BRANCH_REQUIRED')
     previous = public._previous_candidates(store, parent, path, day, checked)
     prior = {row['race_id']: row for row in previous['races']} if previous else {}
-    proposed = {row['race_id']: {key: row[key] for key in _FIELDS} for row in packet['races']
-                if 'ticket_selection' in row and row['result_status'] == 'PENDING'}
     for attempt in range(2):
         _need(all(prior[rid] == proposed[rid] for rid in prior.keys() & proposed.keys()), 'IMMUTABLE_ROW')
         at = clock(now().isoformat())
-        _need(clock(packet['observed_at']) <= at, 'OBSERVATION_CLOCK')
-        additions = {rid: row for rid, row in proposed.items() if rid not in prior
-                     and at.astimezone(RACE_TIMEZONE).date().isoformat() == day
-                     and at + _WRITE_RESERVE < clock(row['cutoff_at'])}
+        additions = {rid: row for rid, row in _eligible(packet, proposed, at).items() if rid not in prior}
         if not additions:
             return dict(state='GORICAL_SITE_CURRENT', day_jst=day, added_races=0,
                         published_races=len(prior), commit=parent)
         merged = prior | additions
-        body = checked(dict(schema=SCHEMA, day=day, races=[merged[rid] for rid in sorted(merged)]))
+        body = _document(day, merged)
         commit, raw = public._commit_projection(store, parent, path, body)
         cutoff = min(clock(row['cutoff_at']) for row in additions.values())
         before_push = clock(now().isoformat())

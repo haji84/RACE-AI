@@ -29,6 +29,10 @@ on:
         description: Reconcile today's approved public GORICAL trifectas from retained independent readbacks
         type: boolean
         default: false
+      preview_site_trifecta:
+        description: Validate today's real GORICAL Site projection in memory and report counts only
+        type: boolean
+        default: false
   repository_dispatch:
     types: [keirin-official-sp-source-ready, keirin-gorical-p1-supplement-ready]
   workflow_run:
@@ -53,7 +57,7 @@ jobs:
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_dispatch' && inputs.recover_origin_run == '' &&
         inputs.recover_origin_attempt == '' && !inputs.retry_origin_readback &&
-        !inputs.publish_site_trifecta) || github.event_name == 'schedule' ||
+        !inputs.publish_site_trifecta && !inputs.preview_site_trifecta) || github.event_name == 'schedule' ||
        (github.event_name == 'repository_dispatch' && github.actor_id == '41898282' &&
         github.actor == 'github-actions[bot]') ||
        (github.event_name == 'workflow_run' &&
@@ -498,7 +502,8 @@ jobs:
       github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
       github.event_name == 'workflow_dispatch' && !inputs.retry_origin_readback &&
       (inputs.recover_origin_run != '' || inputs.recover_origin_attempt != '' ||
-       (inputs.publish_site_trifecta && vars.GORICAL_SITE_PUBLIC_APPROVED == 'true'))
+       (inputs.publish_site_trifecta && !inputs.preview_site_trifecta && vars.GORICAL_SITE_PUBLIC_APPROVED == 'true') ||
+       (inputs.preview_site_trifecta && !inputs.publish_site_trifecta))
     permissions:
       contents: write
       actions: read
@@ -525,15 +530,21 @@ jobs:
           python -m scripts.keirin_gorical_shadow recover --repo "$GITHUB_WORKSPACE" \
             --source-run-id "$SOURCE_ORIGIN_RUN" --source-attempt "$SOURCE_ORIGIN_ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Reconcile today's approved public GORICAL trifectas without a new simulation
+      - name: Reconcile or validate today's GORICAL trifectas without a new simulation
         if: >-
-          inputs.publish_site_trifecta && inputs.recover_origin_run == '' && inputs.recover_origin_attempt == '' &&
-          vars.GORICAL_SITE_PUBLIC_APPROVED == 'true'
-        timeout-minutes: 3
+          inputs.recover_origin_run == '' && inputs.recover_origin_attempt == '' &&
+          ((inputs.publish_site_trifecta && !inputs.preview_site_trifecta && vars.GORICAL_SITE_PUBLIC_APPROVED == 'true') ||
+           (inputs.preview_site_trifecta && !inputs.publish_site_trifecta))
+        timeout-minutes: 2
         env:
           GORICAL_SITE_PUBLIC_APPROVED: ${{ vars.GORICAL_SITE_PUBLIC_APPROVED }}
+          GORICAL_SITE_PREVIEW_ONLY: ${{ inputs.preview_site_trifecta && 'true' || 'false' }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python -m scripts.keirin_gorical_site_feed --repo "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY"
+          args=(--repo "$GITHUB_WORKSPACE")
+          if [[ "$GORICAL_SITE_PREVIEW_ONLY" == true ]]; then
+            args+=(--preview)
+          fi
+          python -m scripts.keirin_gorical_site_feed "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

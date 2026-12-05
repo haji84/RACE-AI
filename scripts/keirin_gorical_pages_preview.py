@@ -14,7 +14,6 @@ from subprocess import SubprocessError
 import sys
 from tempfile import TemporaryDirectory
 
-from race_ai import keirin_public_live_odds as live
 from race_ai.gorical.origin import WORKFLOW as P1_WORKFLOW, require_source_ready_dispatch
 from race_ai.gorical.publication import checked_packet
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
@@ -140,6 +139,8 @@ def _render_page(packet, book, *, display=False, release_candidate=False, cutoff
     at = clock(packet['published_at' if display else 'observed_at'])
     odds_by_race = {}
     if book is not None:
+        from race_ai import keirin_public_live_odds as live
+
         book = live.checked(book)
         if book['day'] == packet['day'] and clock(book['published_at']) <= at:
             odds_by_race = {row['race_id']: row for row in book['races']}
@@ -439,6 +440,7 @@ def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, pub
 
 def _odds_snapshot(repo, day, *, at=None):
     """Read the latest odds, bounded by the preview time when supplied."""
+    from race_ai import keirin_public_live_odds as live
     from race_ai.keirin_public_forecasts import PublicForecastGit
 
     path = f'live-odds/{day}.json'
