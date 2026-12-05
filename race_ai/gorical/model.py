@@ -27,6 +27,7 @@ _LATE_LINE_FOLLOWING_SCALE = 0.5
 PROGRAMMED_MOTION_VERSION = 'gorical-programmed-motion-v1'
 RIDER_PACE_VERSION = 'gorical-rider-pace-v1'
 START_VERSION = MODEL_VERSION + '-reviewed-start'
+TACTICAL_VERSION = MODEL_VERSION + '-reviewed-surge-choice'
 RIDER_FINAL_SPEED_BOUND = .5
 MIN_FINAL_PACE_SCALE = 0.94
 MAX_FINAL_PACE_SCALE = 1.06
@@ -608,7 +609,7 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
                   final_pace_scale=1.0,
                   programmed_checkpoints=None, prefix_rng=None, rider_final_speed_offsets=None,
                   weaken_late_line_following=False, omit_recent_race_load=False, acceleration_diagnostics=None,
-                  initial_logit_offsets=None):
+                  initial_logit_offsets=None, tactical_surge_shifts=None):
     cars = np.array(list(card['cars']), dtype=np.int8)
     rider_speed = (np.array([rider_final_speed_offsets.get(car, 0.0) for car in card['cars']])
                    if rider_final_speed_offsets is not None else None)
@@ -715,6 +716,8 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
         elapsed = np.zeros((count, 1))
         finish_time = np.full(shape, np.inf)
         finish_motion = np.zeros((*shape, 3))
+        first_surge_opportunity = (np.ones(shape, dtype=bool)
+                                   if tactical_surge_shifts is not None and not rolling and stage == 1 else None)
         for step in range(_MAX_MOTION_STEPS):
             active = ~checkpoint_reached
             if not active.any():
@@ -740,6 +743,13 @@ def _motion_batch(card, states, config, rng, count, *, half_lap_seconds=None, fi
             action[close & (willingness > 0.22) & (energy > 0.18)] = 4
             if stage == 4:
                 action[(energy > 0.11) & (willingness > 0.22)] = 5
+            if first_surge_opportunity is not None:
+                # Only the first eligible surge choice can use the reviewed
+                # teacher. Motion, lane clearance and effort use the usual rules.
+                eligible = active & first_surge_opportunity & (front_gap > 2) & ~can_follow & ~close
+                choose_surge = willingness > 0.31 - tactical_surge_shifts
+                action[eligible] = 2 * choose_surge[eligible]
+                first_surge_opportunity[eligible] = False
             desired_lane = np.isin(action, (2, 4, 5)) & close & (wheel_gap < 7)
             if stage >= 3:
                 desired_lane |= (lane == 1) & (wheel_gap < 3.5)
@@ -1011,7 +1021,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_final_lap_times=False, include_early_half_lap_times=False,
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
-            reviewed_start=False):
+            reviewed_start=False, tactical_evidence=None, _matchup_evidence=None):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1026,6 +1036,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     Independently verified completions outside ranking history can contribute to that same cost.
     Research acceleration-aware crossings use the same curve for position, speed and the clock.
     Research opening placement may use caller-authenticated, complete reviewed INITIAL orders.
+    Research tactical evidence must be an independently reviewed surge-choice packet.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1056,6 +1067,14 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
                 omit_recent_race_load, acceleration_aware_crossings))
     ):
         raise ValueError('GORICAL_REVIEWED_START_REQUIRES_SINGLE_UNPERTURBED_BATCH')
+    if tactical_evidence is not None and (
+        config != SimulationConfig(trials=config.trials, max_trials=config.trials) or config.trials > 1000
+        or final_pace_scale != 1. or reviewed_start
+        or any((line_role_form is not None, profile_finish_evidence is not None, programmed_distance is not None,
+                rider_final_speed_mps is not None, completed_activity_days is not None, weaken_late_line_following,
+                omit_recent_race_load, acceleration_aware_crossings))
+    ):
+        raise ValueError('GORICAL_TACTICAL_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     if (omit_recent_race_load or completed_activity_days is not None) and (
         config != SimulationConfig(trials=config.trials, max_trials=config.trials)
         or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
@@ -1110,6 +1129,13 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     early_half_lap_batches = [] if include_early_half_lap_times else None
     start_orders = {} if reviewed_start else None
     admitted, excluded = _admit_history(history, card['race_id'], as_of, reviewed_starts=start_orders)
+    tactical_shifts, tactical_summary, surge_vector = {}, None, None
+    if tactical_evidence is not None:
+        from .tactical_trial import fit_open_space_surge
+
+        tactical_shifts, tactical_summary = fit_open_space_surge(card, admitted, tactical_evidence, as_of)
+        if tactical_shifts:
+            surge_vector = np.array([tactical_shifts.get(car, 0.) for car in card['cars']])
     start_offsets, start_evidence, start_vector = {}, (), None
     if start_orders:
         from .start_trial import fit_reviewed_start
@@ -1124,6 +1150,20 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if profile_finish_evidence is not None:
         profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
     states = _rider_state(card, admitted, as_of, config, profile_samples)
+    matchup_adjustments = {}
+    if _matchup_evidence is not None:
+        from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION, _matchup_adjustments
+
+        if (config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+                or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or programmed_distance is not None
+                or any(value is not None for value in (line_role_form, profile_finish_evidence, rider_final_speed_mps,
+                                                       completed_activity_days, tactical_evidence))
+                or weaken_late_line_following or omit_recent_race_load or acceleration_aware_crossings
+                or reviewed_start):
+            raise ValueError('GORICAL_MATCHUP_REQUIRES_FIXED_UNPERTURBED_BATCH')
+        matchup_adjustments = _matchup_adjustments(_matchup_evidence, race, history, states)
+        for car, adjustment in matchup_adjustments.items():
+            states[car]['baseline'] += adjustment
     if completed_activity_days is not None:
         if (type(completed_activity_days) is not dict or not completed_activity_days
                 or any(type(car) is not int or car not in states or type(days) is not tuple or not days
@@ -1166,7 +1206,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             final_pace_scale=final_pace_scale, programmed_checkpoints=programmed_checkpoints, prefix_rng=prefix_rng,
             rider_final_speed_offsets=rider_speed_offsets, weaken_late_line_following=weaken_late_line_following,
             omit_recent_race_load=omit_recent_race_load, acceleration_diagnostics=acceleration_diagnostics,
-            initial_logit_offsets=start_vector,
+            initial_logit_offsets=start_vector, tactical_surge_shifts=surge_vector,
         )
         if half_lap_batches is not None:
             half_lap_batches.append(half_lap_seconds)
@@ -1224,12 +1264,22 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         input_evidence['line_role_form'] = serialized
         forecast_config['line_role_form'] = serialized
     model_version = MODEL_VERSION
+    if matchup_adjustments:
+        input_evidence['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
+        forecast_config['matchup_evidence_sha256'] = _matchup_evidence.official_sha256
+        model_version = MATCHUP_VERSION
     if start_vector is not None:
         start_hash = _sha(start_evidence)
         forecast_config['reviewed_start_orders_sha256'] = start_hash
         history_sha = _sha(dict(history_sha256=history_sha, reviewed_start_orders_sha256=start_hash))
         input_evidence['history_sha256'] = history_sha
         model_version = START_VERSION
+    if surge_vector is not None:
+        review_sha = tactical_summary['review_packet_sha256']
+        forecast_config['tactical_review_packet_sha256'] = review_sha
+        history_sha = _sha(dict(history_sha256=history_sha, tactical_review_packet_sha256=review_sha))
+        input_evidence['history_sha256'] = history_sha
+        model_version = TACTICAL_VERSION
     if programmed_evidence is not None:
         input_evidence['programmed_distance'] = programmed_evidence
         forecast_config['programmed_distance'] = programmed_evidence
@@ -1256,7 +1306,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,
-        'schema': 'RACE_AI_GORICAL_DISTRIBUTION_V1',
+        'schema': MATCHUP_SCHEMA if matchup_adjustments else 'RACE_AI_GORICAL_DISTRIBUTION_V1',
         'race_id': card['race_id'], 'seed': seed, 'cutoff_at': card['cutoff_at'],
         'inputs_as_of': card['inputs_as_of'], 'config': forecast_config,
         'input_sha256': _sha(input_evidence),
@@ -1297,6 +1347,18 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if start_vector is not None:
         result['coverage'].update(start_reviewed_order_races=len(start_evidence),
                                   start_adjusted_rider_starts=sum(bool(offset) for offset in start_offsets.values()))
+    if surge_vector is not None:
+        result['coverage'].update(
+            tactical_reviewed_opportunities=tactical_summary['admitted_opportunities'],
+            tactical_reviewed_surge_starts=tactical_summary['admitted_starts'],
+            tactical_adjusted_rider_starts=len(tactical_shifts),
+        )
+    if matchup_adjustments:
+        result['coverage'].update(
+            matchup_supported_pairs=len(_matchup_evidence.pairs),
+            matchup_supported_pair_days=sum(pair[4] for pair in _matchup_evidence.pairs),
+            matchup_adjusted_rider_starts=len(matchup_adjustments),
+        )
     if omit_recent_race_load:
         result['coverage']['riders_with_recent_race_load'] = sum(state['recent_load'] > 0 for state in states.values())
     if completed_activity_days is not None:

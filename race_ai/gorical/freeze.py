@@ -17,7 +17,7 @@ from .evolution import checked_ordered_mc_calibration_trial, make_ordered_mc_cal
 from .first_home_trial import checked_first_home_trial, make_first_home_trial_with_budget, verify_first_home_source
 from .model import (ACCELERATION_CROSSINGS_VERSION, COMPLETED_ACTIVITY_VERSION, LATE_LINE_FOLLOWING_VERSION,
                     PROGRAMMED_MOTION_VERSION, RECENT_RACE_LOAD_ABLATION_VERSION,
-                    RIDER_PACE_VERSION, START_VERSION, SimulationConfig, _bounded)
+                    RIDER_PACE_VERSION, START_VERSION, TACTICAL_VERSION, SimulationConfig, _bounded)
 from .official import OfficialInputs, T15, _official_programmed_distance, _source_bundle
 from .pace_archive import read_future_registration_with_budget
 from .pace_trial import (check_early_half_lap_times, check_final_lap_times, check_half_lap_times, checked_pace_trial,
@@ -112,6 +112,8 @@ def _check_forecast(forecast, *, race_id, cutoff, at):
           'RESEARCH_ACCELERATION_CROSSINGS_NOT_ADMITTED_FOR_P1')
     _need('reviewed_start_orders_sha256' not in forecast['config'] and forecast['model_version'] != START_VERSION,
           'RESEARCH_REVIEWED_START_NOT_ADMITTED_FOR_P1')
+    _need('tactical_review_packet_sha256' not in forecast['config'] and forecast['model_version'] != TACTICAL_VERSION,
+          'RESEARCH_TACTICAL_NOT_ADMITTED_FOR_P1')
     checked_sha(forecast['input_sha256'])
     checked_sha(forecast['training_sha256'])
 
