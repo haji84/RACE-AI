@@ -705,12 +705,7 @@ jobs:
     needs: [signal, official-score]
     if: >-
       ${{ !cancelled() && github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      ((github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
-        github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1 &&
-        needs.signal.result == 'success' && needs.signal.outputs.ready == 'true' &&
-        needs.signal.outputs.matched_observer_review == 'true' &&
-        needs.official-score.outputs.matched_observer_review != 'false') ||
-       (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+      ((github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
         needs.official-score.result == 'success' &&
         needs.official-score.outputs.ordered_result_review == 'true') ||
        (((github.event_name == 'schedule' && github.event.schedule == '19 15 * * *') ||
@@ -721,7 +716,7 @@ jobs:
       contents: write
       actions: read
     concurrency:
-      group: ${{ needs.signal.outputs.matched_observer_review == 'true' && 'gorical-matched-period-review' || 'gorical-pace-evidence' }}
+      group: gorical-pace-evidence
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04
@@ -741,7 +736,6 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Review the closed GORICAL calibration study against verified results
-        if: needs.signal.outputs.matched_observer_review != 'true'
         env:
           GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -749,10 +743,42 @@ jobs:
         run: |
           set -euo pipefail
           python -m scripts.keirin_gorical_score | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Review the closed matched comparison after an official observer completion
-        if: needs.signal.outputs.matched_observer_review == 'true'
+
+  matched-result-review:
+    needs: [signal, official-score]
+    if: >-
+      ${{ !cancelled() && github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.signal.result == 'success' && needs.signal.outputs.ready == 'true' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/keirin-result-live.yml' &&
+        github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1 &&
+        needs.signal.outputs.matched_observer_review == 'true' &&
+        needs.official-score.outputs.matched_observer_review != 'false') ||
+       (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-official-sp-result-ready' &&
+        needs.official-score.result == 'success' && needs.official-score.outputs.matched_observer_review == 'true')) }}
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: gorical-matched-period-review
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Review the closed matched comparison against verified official results
         env:
-          GORICAL_MATCHED_OBSERVER_REVIEW: 'true'
           GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}
           GORICAL_RESULT_COMPLETION_RUN_ID: ${{ github.event.workflow_run.id }}
           GORICAL_RESULT_COMPLETION_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}

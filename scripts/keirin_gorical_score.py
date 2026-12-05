@@ -50,6 +50,7 @@ RESULT_OBSERVER_PATH = '.github/workflows/keirin-result-live.yml'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
+MATCHED_RESULT_JOB = 'matched-result-review'
 NIGHTLY_TICKET_REVIEW_DAYS = 6
 NIGHTLY_RIDER_AUDIT_LIMIT = 2
 NIGHTLY_FUTURE_PACE_JOB = 'nightly-future-pace-review'
@@ -392,14 +393,25 @@ def _review_matched_period(repo, index, code, private, at):
     return dict(state='MATCHED_COMPARISON_PERIOD_EVALUATED', saved=saved, **evidence)
 
 
-def _plan_matched_observer_review(repo, index, at):
-    if os.getenv('GORICAL_MATCHED_OBSERVER_SIGNAL') != 'true' or os.getenv('GITHUB_EVENT_NAME') != 'workflow_run':
-        return
+def _matched_result_review_due(result_notice, study, at):
+    if result_notice is None:
+        return False
+    first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
+    closes = last + timedelta(days=1)
+    return first <= checked_day(result_notice['day']) <= last and at >= clock(f'{closes}T00:19:00+09:00')
+
+
+def _plan_matched_observer_review(repo, index, at, *, result_notice=None):
+    event = os.getenv('GITHUB_EVENT_NAME')
     study = matched_comparison_study()
-    if at.astimezone(JST).date() <= checked_day(study['last_day']):
+    from_observer = (event == 'workflow_run' and os.getenv('GORICAL_MATCHED_OBSERVER_SIGNAL') == 'true'
+                     and at.astimezone(JST).date() > checked_day(study['last_day']))
+    from_result = event == 'repository_dispatch' and _matched_result_review_due(result_notice, study, at)
+    if not (from_observer or from_result):
         return
     try:
-        _verify_matched_observer(at)
+        if from_observer:
+            _verify_matched_observer(at)
         scope = period_review_scope(repo, index, study)
         ready = False
         if read_matched_period_review(repo, index, study, scope) is None:
@@ -707,8 +719,8 @@ def _trajectory_evidence(day, index, code_sha, public_report, counts):
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
-        if (job not in ('official-score', 'comparison-period', 'ordered-result-review', RIDER_AUDIT_JOB,
-                       NIGHTLY_FUTURE_PACE_JOB)
+        if (job not in ('official-score', 'comparison-period', 'ordered-result-review', MATCHED_RESULT_JOB,
+                       RIDER_AUDIT_JOB, NIGHTLY_FUTURE_PACE_JOB)
                 or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
@@ -717,8 +729,8 @@ def main():
         scheduled = event == 'schedule' or bool(os.getenv(NIGHTLY_SOURCE))
         observation_push = event == 'push'
         lap_push_days = ()
-        matched_observer_review = os.getenv('GORICAL_MATCHED_OBSERVER_REVIEW') == 'true'
-        review_ordered_result = job == 'ordered-result-review' and not matched_observer_review
+        review_matched_result = job == MATCHED_RESULT_JOB
+        review_ordered_result = job == 'ordered-result-review'
         comparison_days = _comparison_days(at)
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
@@ -792,20 +804,22 @@ def main():
         if job == NIGHTLY_FUTURE_PACE_JOB:
             if (not scheduled or result_notice is not None or review_future or comparison_days
                     or ticket_policy_replay or rider_state_audit or rider_revision_screen or champion_revision
-                    or matched_observer_review or comparison_metrics or os.getenv('GORICAL_SCORE_DAY')
+                    or comparison_metrics or os.getenv('GORICAL_SCORE_DAY')
                     or os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')):
                 raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_WRONG_SCOPE')
             future_pace_plan = _read_nightly_future_pace_plan(os.getenv(NIGHTLY_FUTURE_PACE_PLAN))
         elif NIGHTLY_FUTURE_PACE_PLAN in os.environ:
             raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_WRONG_JOB')
-        if matched_observer_review:
-            if (job != 'ordered-result-review' or event != 'workflow_run' or scheduled or review_future
-                    or os.getenv('GORICAL_SCORE_DAY') or result_notice is not None
-                    or os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')):
+        if review_matched_result:
+            if scheduled or review_future or os.getenv('GORICAL_SCORE_DAY') or os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW'):
                 raise ValueError('GORICAL_MATCHED_REVIEW_WRONG_OBSERVER_SCOPE')
-            if at.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day']):
-                return 0
-            _verify_matched_observer(at)
+            study = matched_comparison_study()
+            if event == 'workflow_run':
+                if at.astimezone(JST).date() <= checked_day(study['last_day']):
+                    return 0
+                _verify_matched_observer(at)
+            elif event != 'repository_dispatch' or not _matched_result_review_due(result_notice, study, at):
+                raise ValueError('GORICAL_MATCHED_REVIEW_WRONG_OBSERVER_SCOPE')
         nightly_comparison = nightly_ticket or nightly_rider_audit
         if scheduled and not nightly_comparison and (job not in ('official-score', 'ordered-result-review',
                                                                  NIGHTLY_FUTURE_PACE_JOB)
@@ -864,11 +878,14 @@ def main():
                        for row in versions):
                 print(json.dumps(dict(state='HELD_NO_NEW_COMPLETED_DAY_RESULTS', day_jst=days[-1])), flush=True)
                 return 0
-        if matched_observer_review:
+        if review_matched_result:
+            if result_notice is not None:
+                _verify_result_notice(repo, result_notice, at)
+                print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             return 0
-        if job == 'official-score':
+        if job == 'official-score' and event == 'workflow_run':
             _plan_matched_observer_review(repo, index, at)
         if lap_push_days:
             _publish_lap_segment_audit(repo, index, lap_push_days, private, at)
@@ -911,6 +928,8 @@ def main():
             if nightly_rider_result and result_observed.astimezone(JST).date() != at.astimezone(JST).date():
                 raise ValueError('GORICAL_NIGHTLY_RIDER_RESULT_BEFORE_DAY_BOUNDARY')
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
+            if job == 'official-score':
+                _plan_matched_observer_review(repo, index, at, result_notice=result_notice)
         if comparison_days:
             observed = datetime.now(timezone.utc)
             if ticket_policy_replay or rider_state_audit or rider_revision_screen:

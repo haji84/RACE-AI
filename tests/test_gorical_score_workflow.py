@@ -311,7 +311,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn(f"github.event_name == 'schedule' && github.event.schedule == '{MATCHED_REVIEW_CRON}'", job)
         self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', job)
         self.assertIn('permissions:\n      contents: write\n      actions: read', job)
-        self.assertIn("&& 'gorical-matched-period-review' || 'gorical-pace-evidence'", job)
+        self.assertIn('group: gorical-pace-evidence', job)
         self.assertIn('cancel-in-progress: false', job)
         self.assertEqual(set(re.findall(r'secrets\.([A-Z_]+)', job)), {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'})
         self.assertIn('python -m scripts.keirin_gorical_score', job)
@@ -328,7 +328,8 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                                      event_name=kind, event=SimpleNamespace(schedule=cron, action=action))
             needs = SimpleNamespace(signal=SimpleNamespace(result=signal,
                                                             outputs=SimpleNamespace(ready=ready, nightly_source=nightly)),
-                                    score=SimpleNamespace(result=parent, outputs=SimpleNamespace(ordered_result_review=plan)))
+                                    score=SimpleNamespace(result=parent, outputs=SimpleNamespace(
+                                        ordered_result_review=plan)))
             return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs, cancelled=cancelled))
 
         self.assertTrue(allowed())
@@ -346,6 +347,43 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(**native, plan='false'))
         self.assertFalse(allowed(**native, signal='failure'))
         self.assertFalse(allowed(**(native | {'nightly': ''})))
+
+    def test_authenticated_result_notice_routes_independent_calibration_and_matched_jobs(self):
+        jobs = WORKFLOW.read_text().split('  ordered-result-review:\n', 1)[1].split('  comparison-period:\n', 1)[0]
+        ordered, matched = jobs.split('  matched-result-review:\n', 1)
+
+        def gate(block):
+            raw = block.split('${{ !cancelled()', 1)[1].split(' }}', 1)[0]
+            return ('not cancelled' + ' '.join(raw.split())).replace('&&', ' and ').replace('||', ' or ').replace(
+                'needs.official-score', 'needs.score')
+
+        for block, group in ((ordered, 'gorical-pace-evidence'), (matched, 'gorical-matched-period-review')):
+            self.assertIn('needs: [signal, official-score]\n', block)
+            self.assertIn(f'group: {group}\n      cancel-in-progress: false\n      queue: max', block)
+            self.assertIn('timeout-minutes: 35', block)
+            self.assertIn('GORICAL_RESULT_WRITER_WINDOW: ${{ needs.signal.outputs.writer_window }}', block)
+            self.assertEqual(set(re.findall(r'secrets\.([A-Z_]+)', block)), {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM'})
+        ordered_gate, matched_gate = map(gate, (ordered, matched))
+        for action, ordered_plan, matched_plan, parent, ready, protected, cancelled, expected in (
+                (EARLY_ACTION, 'true', 'true', 'success', 'true', True, False, (True, True)),
+                (EARLY_ACTION, 'true', '', 'success', 'true', True, False, (True, False)),
+                (EARLY_ACTION, 'false', 'true', 'success', 'true', True, False, (False, True)),
+                (EARLY_ACTION, '', '', 'success', 'true', True, False, (False, False)),
+                (EARLY_ACTION, 'true', 'true', 'failure', 'true', True, False, (False, False)),
+                (EARLY_ACTION, '', 'true', 'success', 'false', True, False, (False, False)),
+                (EARLY_ACTION, 'true', 'true', 'success', 'true', False, False, (False, False)),
+                (EARLY_ACTION, 'true', 'true', 'success', 'true', True, True, (False, False)),
+                (ACTION, 'true', 'true', 'success', 'true', True, False, (False, False))):
+            with self.subTest(action=action, ordered=ordered_plan, matched=matched_plan, parent=parent, ready=ready,
+                              protected=protected, cancelled=cancelled):
+                github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                         event_name='repository_dispatch', event=SimpleNamespace(action=action))
+                signal = SimpleNamespace(result='success', outputs=SimpleNamespace(ready=ready, nightly_source=''))
+                score = SimpleNamespace(result=parent, outputs=SimpleNamespace(
+                    ordered_result_review=ordered_plan, matched_observer_review=matched_plan))
+                context = dict(github=github, needs=SimpleNamespace(signal=signal, score=score), cancelled=cancelled)
+                actual = tuple(eval(value, {'__builtins__': {}}, context) for value in (ordered_gate, matched_gate))
+                self.assertEqual(actual, expected)
 
     def test_source_ready_notice_runs_read_only_admission_and_has_no_pages_refresh(self):
         text = WORKFLOW.read_text()
@@ -1109,16 +1147,15 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertFalse(allowed(**invalid))
 
-    def test_observer_review_reuses_existing_ordered_child_without_coupling_normal_outputs(self):
+    def test_scheduled_observer_preserves_matched_review_without_coupling_normal_outputs(self):
         workflow = WORKFLOW.read_text()
         daily = workflow.split('  official-score:', 1)[1].split('\n  pages-refresh:', 1)[0]
-        child = workflow.split('  ordered-result-review:', 1)[1].split('\n  comparison-period:', 1)[0]
-        self.assertNotIn('GORICAL_MATCHED_OBSERVER_REVIEW', daily)
+        child = workflow.split('  matched-result-review:', 1)[1].split('\n  comparison-period:', 1)[0]
         self.assertIn('GORICAL_MATCHED_OBSERVER_SIGNAL: ${{ needs.signal.outputs.matched_observer_review }}', daily)
         for gate in ("github.event_name == 'workflow_run'", RESULT_PATH, 'run_attempt == 1',
                      "needs.signal.outputs.matched_observer_review", "needs.signal.result == 'success'",
                      "needs.official-score.outputs.matched_observer_review != 'false'",
-                     'GORICAL_MATCHED_OBSERVER_REVIEW', 'gorical-matched-period-review'):
+                     'gorical-matched-period-review'):
             self.assertIn(gate, child)
         guard = child.split('${{ !cancelled()', 1)[1].split(' }}', 1)[0]
         guard = ('not cancelled' + ' '.join(guard.split())).replace('&&', ' and ').replace('||', ' or ')
