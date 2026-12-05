@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -1205,6 +1206,62 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertNotIn('fixture_private_revision', run.output)
         run.append.assert_not_called()
         run.settle.assert_not_called()
+
+    def test_champion_monitor_audit_reads_one_exact_daily_cipher_without_rescoring(self):
+        revision = 'f' * 64
+        reported = {'schema': 'GORICAL_CHAMPION_DAILY_MONITOR_V1', 'counts': {'champion_scored': 2}}
+        reader = Mock(return_value=(reported, b'previously retained ciphertext'))
+        monitor = SimpleNamespace(read_champion_monitor=reader)
+        with (TemporaryDirectory() as directory,
+              patch.dict(sys.modules, {'race_ai.gorical.champion_monitor': monitor})):
+            output = Path(directory) / 'metrics.sealed.json'
+            native = dict(GITHUB_JOB='comparison-period', GITHUB_EVENT_NAME='workflow_dispatch',
+                          GORICAL_COMPARISON_FROM='2026-12-02', GORICAL_COMPARISON_TO='2026-12-02',
+                          GORICAL_CHAMPION_SCORE_REVISION=revision, GORICAL_COMPARISON_METRICS=str(output))
+            run = self.run_entrypoint({}, **native)
+            self.assertEqual(run.result, 0, run.error)
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.args[1:], ('a' * 40, '2026-12-02', revision, b'fixture-private'))
+            self.assertEqual(json.loads(run.output)['champion_monitor'], reported)
+            self.assertEqual(output.read_bytes(), b'previously retained ciphertext')
+            self.assertNotIn('previously retained ciphertext', run.output)
+            run.settle.assert_not_called()
+            run.append.assert_not_called()
+            run.seal.assert_not_called()
+            for changed in ({'GITHUB_JOB': 'official-score'}, {'GORICAL_COMPARISON_FROM': '2026-12-01'},
+                            {'GORICAL_TICKET_POLICY_REPLAY': 'true'}, {'GORICAL_RIDER_STATE_AUDIT': 'true'},
+                            {'GORICAL_CHAMPION_SCORE_REVISION': 'malformed'}, {'GORICAL_COMPARISON_METRICS': ''}):
+                with self.subTest(changed=changed):
+                    refused = self.run_entrypoint({}, **(native | changed))
+                    self.assertEqual(refused.result, 2)
+                    refused.fetch.assert_not_called()
+            self.assertEqual(reader.call_count, 1)
+
+    def test_champion_monitor_observes_only_a_new_daily_score(self):
+        reported = {'schema': 'GORICAL_CHAMPION_DAILY_MONITOR_V1', 'counts': {'champion_scored': 1}}
+        observe = Mock(return_value=reported)
+        monitor = SimpleNamespace(champion_daily_monitor=observe)
+        settings = dict(GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY='2026-12-02',
+                        score_counts=dict(scored=3, verified_originals=4, result_revisions_in_index=3))
+        with patch.dict(sys.modules, {'race_ai.gorical.champion_monitor': monitor}):
+            saved = self.run_entrypoint({}, saved={'written': True, 'revision': 'd' * 40}, **settings)
+            self.assertEqual(saved.result, 0, saved.error)
+            row = json.loads(saved.output.splitlines()[0])
+            self.assertEqual(row['champion_monitor'], reported)
+            self.assertEqual(observe.call_args.args[1], row['report'])
+            self.assertEqual(observe.call_args.kwargs,
+                             dict(official_index_commit='a' * 40, scoring_code_commit='b' * 40))
+
+            duplicate = self.run_entrypoint({}, saved={'written': False, 'revision': 'd' * 40}, **settings)
+            self.assertNotIn('champion_monitor', duplicate.output)
+            self.assertEqual(observe.call_count, 1)
+
+            observe.side_effect = ValueError('private diagnostic')
+            held = self.run_entrypoint({}, saved={'written': True, 'revision': 'd' * 40}, **settings)
+            self.assertEqual(held.result, 0, held.error)
+            self.assertEqual(json.loads(held.output.splitlines()[0])['champion_monitor']['state'],
+                             'HELD_CHAMPION_MONITOR_INPUT')
+            self.assertNotIn('private diagnostic', held.output)
 
     def test_revision_screen_reuses_the_protected_reader_and_owner_metrics(self):
         from race_ai.gorical import rider_state_revision_screen, score_privacy
