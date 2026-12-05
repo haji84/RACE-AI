@@ -567,7 +567,12 @@ def main(argv=None):
         elif args.operation == 'attest':
             report = _attest(args.repo, args.archive_revision, run, commit)
             revision = report['verified_origin_revision']
-            if os.environ['GITHUB_EVENT_NAME'] in _PREVIEW_EVENTS and revision:
+            event = os.environ['GITHUB_EVENT_NAME']
+            release_ready = event in _PREVIEW_EVENTS
+            if event == 'workflow_run' and revision:
+                day = _now().astimezone(JST).date().isoformat()
+                release_ready = _completed_source_binding(day, 'GORICAL_COMPLETED_SOURCE_SUPPLEMENT') is not None
+            if release_ready and revision:
                 if not re.fullmatch(r'[a-f0-9]{40}', revision) or not report['genuine_gorical_pre_cutoff_originals']:
                     raise ValueError('GORICAL_SHADOW_PREVIEW_ORIGIN_REQUIRED')
                 with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:

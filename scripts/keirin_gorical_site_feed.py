@@ -33,7 +33,7 @@ def main(argv=None):
         recovery_events = ('schedule', 'workflow_run') if args.recover_retained else ('workflow_dispatch',)
         if job != 'site-trifecta':
             raise ValueError('GORICAL_SITE_RUNTIME_REQUIRED')
-        if args.archive_revision and event in ('repository_dispatch', 'schedule'):
+        if args.archive_revision and event in ('repository_dispatch', 'schedule', 'workflow_run'):
             operation = 'attest'
         elif args.archive_revision is None and event in recovery_events:
             operation = 'recover'
@@ -44,7 +44,7 @@ def main(argv=None):
         if not key and not args.recover_retained:
             raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
         completed_source = None
-        if args.recover_retained and event == 'workflow_run':
+        if event == 'workflow_run':
             today = _now().astimezone(RACE_TIMEZONE).date().isoformat()
             completed_source = _completed_source_binding(today, 'GORICAL_SITE_COMPLETED_SOURCE')
             if completed_source is None:
@@ -54,8 +54,13 @@ def main(argv=None):
         day = at.astimezone(RACE_TIMEZONE).date().isoformat()
         if completed_source is not None and completed_source['day'] != day:
             raise ValueError('GORICAL_SITE_RECOVERY_DAY')
+        if operation == 'attest':
+            pin = _read_pin(repo, args.archive_revision, current)
+            origin_day = _notification_day(repo, pin, run, code, required_event=event)
+            if origin_day != day:
+                raise ValueError('GORICAL_SITE_ORIGIN_DAY')
         projection_options = {}
-        if args.recover_retained:
+        if args.recover_retained or event == 'workflow_run':
             slots, current_site = scheduled_recovery_scope(repo, day, current, at=at)
             if not slots:
                 print(json.dumps(current_site, sort_keys=True))
@@ -64,11 +69,6 @@ def main(argv=None):
                 raise ValueError('GORICAL_SITE_ARCHIVE_KEY_REQUIRED')
             prefetch_day_record_blobs(repo, current, day, slots=slots)
             projection_options['slots'] = slots
-        if operation == 'attest':
-            pin = _read_pin(repo, args.archive_revision, current)
-            origin_day = _notification_day(repo, pin, run, code, required_event=event)
-            if origin_day != day:
-                raise ValueError('GORICAL_SITE_ORIGIN_DAY')
         packet = build_preview_packet(repo, day, current, key, at=at, **projection_options)
         if args.preview:
             report = dict(state='GORICAL_SITE_VALIDATED_PRIVATE', day_jst=day, archive_commit=current,
