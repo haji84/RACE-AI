@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: 'Existing final-lap study or a bounded prospective MATCHUP search'
+        description: 'Final-lap, bounded prospective MATCHUP, or its paired post-race score'
         type: choice
         default: final-lap
-        options: [final-lap, matchup]
+        options: [final-lap, matchup, matchup-score]
       race_day:
         description: 'JST race date (YYYY-MM-DD)'
         type: string
@@ -20,13 +20,26 @@ on:
         description: 'Comma-separated GORICAL slot hashes (64 hex characters, up to four for MATCHUP)'
         type: string
         required: true
+      source_run_id:
+        description: 'Completed prospective MATCHUP run ID (matchup-score)'
+        type: string
+      source_attempt:
+        description: 'Prospective MATCHUP run attempt (matchup-score)'
+        type: string
+        default: '1'
+      source_code_sha:
+        description: 'Full protected code SHA of the source run (matchup-score)'
+        type: string
+      result_index_sha:
+        description: 'Full Git SHA of the official result archive (matchup-score)'
+        type: string
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup' && '-matchup' || '' }}
+  group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup-score' && '-matchup-score' || inputs.study == 'matchup' && '-matchup' || '' }}
   cancel-in-progress: false
 
 env:
@@ -55,6 +68,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
       - name: Fetch the existing encrypted archive index and ancestry
+        if: inputs.study != 'matchup-score'
         run: |
           python - <<'PYBLOCK'
           from pathlib import Path
@@ -63,6 +77,7 @@ jobs:
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
       - name: Seal prospective final-lap clocks
+        if: inputs.study != 'matchup-score'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -76,6 +91,7 @@ jobs:
           test -s "$RUNNER_TEMP/gorical-final-lap-producer/producer.json"
           test -s "$RUNNER_TEMP/gorical-final-lap-producer/$STUDY.sealed.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study != 'matchup-score'
         with:
           name: gorical-${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}-producer-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -83,12 +99,41 @@ jobs:
             ${{ runner.temp }}/gorical-final-lap-producer/${{ inputs.study == 'matchup' && 'matchup' || 'final-lap' }}.sealed.json
           if-no-files-found: error
           retention-days: 21
+      - name: Score an independently witnessed MATCHUP trial
+        if: inputs.study == 'matchup-score'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_ATTEMPT: ${{ inputs.source_attempt }}
+          SOURCE_CODE_SHA: ${{ inputs.source_code_sha }}
+          RESULT_INDEX_SHA: ${{ inputs.result_index_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical_matchup_score --repo . \
+            --race-day "$RACE_DAY" --origin-sha "$ORIGIN_SHA" --slots "$SLOTS" \
+            --source-run-id "$SOURCE_RUN_ID" --attempt "$SOURCE_ATTEMPT" \
+            --expected-code "$SOURCE_CODE_SHA" --result-index-sha "$RESULT_INDEX_SHA" \
+            --output "$RUNNER_TEMP/gorical-matchup-score"
+          test -s "$RUNNER_TEMP/gorical-matchup-score/score.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study == 'matchup-score'
+        with:
+          name: gorical-matchup-score-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-matchup-score/score.json
+            ${{ runner.temp }}/gorical-matchup-score/matchup-score.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   independent-readback:
     needs: producer
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
-      github.ref == 'refs/heads/main' && github.ref_protected && needs.producer.result == 'success'
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      inputs.study != 'matchup-score' && needs.producer.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

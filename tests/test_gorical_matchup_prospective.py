@@ -25,10 +25,21 @@ class MatchupProspectiveTests(TestCase):
 
     def test_workflow_keeps_a_separate_waiting_slot_for_matchup(self):
         workflow = (Path(__file__).resolve().parents[1] / host.WORKFLOW).read_text()
-        self.assertIn(
-            "group: gorical-final-lap-study-${{ github.ref }}${{ inputs.study == 'matchup' && '-matchup' || '' }}",
-            workflow,
-        )
+        group = next(line for line in workflow.splitlines() if line.strip().startswith('group:'))
+        self.assertIn("inputs.study == 'matchup-score' && '-matchup-score'", group)
+        self.assertIn("inputs.study == 'matchup' && '-matchup'", group)
+        self.assertTrue(group.endswith("|| '' }}"))
+
+    def test_workflow_scores_only_in_the_protected_producer(self):
+        workflow = (Path(__file__).resolve().parents[1] / host.WORKFLOW).read_text()
+        producer, reader = workflow.split('  independent-readback:')
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", producer)
+        self.assertIn("if: inputs.study == 'matchup-score'", producer)
+        self.assertIn('python -m scripts.keirin_gorical_matchup_score', producer)
+        self.assertIn('gorical-matchup-score/score.json', producer)
+        self.assertIn('gorical-matchup-score/matchup-score.sealed.json', producer)
+        self.assertIn("inputs.study != 'matchup-score'", reader)
+        self.assertNotIn('keirin_gorical_matchup_score', reader)
 
     def test_cli_rejects_an_oversized_batch_and_disallows_legacy_append_for_matchup(self):
         args = ['--study', 'matchup', '--repo', '.', '--race-day', DAY, '--origin-sha', 'e' * 40,
