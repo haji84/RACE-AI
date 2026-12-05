@@ -205,7 +205,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 ('workflow_dispatch', '2026-12-01', '2026-12-02', 'true', '', (False, True)),
                 ('workflow_dispatch', '', '', 'true', '', (True, False)),
                 ('repository_dispatch', '2026-12-01', '2026-12-02', 'true', '', (True, False)),
-                ('schedule', '', '', 'true', '', (True, False)),
+                ('schedule', '', '', 'true', '', (True, True)),
                 ('workflow_run', '', '', 'true', '', (True, False)),
                 ('workflow_run', '', '', '', str(RUN), (True, False)),
                 ('workflow_run', '', '', '', '', (False, False))):
