@@ -457,7 +457,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
                        score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
                        after_fetch_at=None, append_error=None, review_diff='', first_home_score=None,
-                       v2_settlement_proofs=None, **changes):
+                       v2_settlement_proofs=None, owner_result_proof=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -491,6 +491,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                     bindings['input_binding_sha256'] = 'b' * 64
                     if v2_settlement_proofs is not None and 'v2_settlement_proofs' in bindings:
                         bindings['v2_settlement_proofs'].update(v2_settlement_proofs)
+                    if owner_result_proof is not None and 'owner_display_result_revision' in bindings:
+                        bindings['owner_display_result_proof_sha256'] = owner_result_proof
                 if score_diagnostics is not None and 'error_hypotheses' in kwargs:
                     kwargs['error_hypotheses'].update(score_diagnostics)
                 if trajectory_counts is not None:
@@ -760,6 +762,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                        observed_at=RESULT_OBSERVED.isoformat())
         proof = 'e' * 64
         options = dict(archive_results={'slot': [receipt]}, v2_settlement_proofs={rev: proof, 'a' * 64: 'f' * 64},
+                       owner_result_proof=proof,
                        score_counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1))
         for saved in ({'written': True, 'revision': 'd' * 40}, {'written': False, 'revision': 'd' * 40}):
             run = self.run_entrypoint(payload, **options, saved=saved)
@@ -774,7 +777,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             run = self.run_entrypoint(payload, **options, saved=preview)
             self.assertIn('pages_refresh=', run.outputs)
             self.assertEqual('score_owner_display_day=2026-12-02' in run.outputs, written)
-        for changed in ({'v2_settlement_proofs': {'a' * 64: 'f' * 64}, 'saved': saved},
+        for changed in ({'v2_settlement_proofs': {'a' * 64: 'f' * 64}, 'owner_result_proof': None, 'saved': saved},
                         {'saved': {'written': False, 'revision': None}},
                         {'append_error': ValueError('fixture persist failed')}):
             run = self.run_entrypoint(payload, **(options | changed))
@@ -785,6 +788,29 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertNotIn('v2_settlement_proof_sha256', ordinary.output)
         self.assertNotIn('v2_settlement_proofs', ordinary.settle.call_args.kwargs['publication_binding'])
         self.assertNotIn('score_owner_display_day=', ordinary.outputs)
+
+    def test_legacy_live_result_gets_the_owner_bundle_on_a_fresh_preview_only(self):
+        payload = early_notice(day='2026-12-02')
+        revision = payload['client_payload']['result_sha256']
+        receipt = dict(evidence_sha256=revision, producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=RESULT_OBSERVED.isoformat())
+        preview = dict(written=True, revision='d' * 40, preview=True)
+        options = dict(archive_results={'slot': [receipt]}, owner_result_proof='e' * 64,
+                       score_counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1), saved=preview)
+        result = self.run_entrypoint(payload, **options)
+        self.assertEqual(result.result, 0, result.error)
+        self.assertIn('score_owner_display_day=2026-12-02', result.outputs)
+        self.assertEqual(result.settle.call_args.kwargs['publication_binding']['owner_display_result_revision'], revision)
+        logged = json.loads(result.output.splitlines()[1])
+        self.assertEqual(logged['owner_display_result_proof_sha256'], 'e' * 64)
+        self.assertNotIn('v2_settlement_proof_sha256', logged)
+        self.assertNotIn('owner_display_result_revision', logged)
+
+        for overrides in (dict(owner_result_proof=None), dict(owner_result_proof='stale'),
+                          dict(saved=dict(preview, written=False))):
+            held = self.run_entrypoint(payload, **(options | overrides))
+            self.assertEqual(held.result, 0, held.error)
+            self.assertNotIn('score_owner_display_day=', held.outputs)
 
     def test_early_result_with_wrong_binding_holds_before_decryption_or_scoring(self):
         payload = early_notice(day='2026-12-02')
