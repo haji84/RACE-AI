@@ -226,7 +226,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         read_only, score = text.split('  official-score:\n', 1)
         score, rest = score.split('  pages-refresh:\n', 1)
         pages, rest = rest.split('  ordered-result-review:\n', 1)
-        period = rest.split('  comparison-period:\n', 1)[1]
+        period = rest.split('  comparison-period:\n', 1)[1].split('  nightly-future-pace-review:\n', 1)[0]
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
@@ -494,7 +494,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_retained_pace_replay_is_optional_read_only_and_bound_to_the_nightly_plan(self):
         text = WORKFLOW.read_text()
         self.assertIn('retained_pace_replay: ${{ steps.score.outputs.retained_pace_replay }}', text)
-        job = text.split('  retained-pace-replay:\n', 1)[1]
+        job = text.split('  retained-pace-replay:\n', 1)[1].split('  nightly-future-pace-review:\n', 1)[0]
         self.assertIn('needs: official-score', job)
         self.assertIn('    permissions:\n      contents: read\n      actions: read', job)
         self.assertIn('persist-credentials: false', job)
@@ -1031,6 +1031,44 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
     opened = datetime(2026, 12, 9, 14, 59, tzinfo=timezone.utc)
     closed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
 
+    def test_nightly_closed_future_pace_runs_as_a_separate_guarded_sibling(self):
+        workflow = WORKFLOW.read_text()
+        parent = workflow.split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
+        child = workflow.split('  nightly-future-pace-review:\n', 1)[1]
+        self.assertIn('nightly_future_pace_plan: ${{ steps.score.outputs.nightly_future_pace_plan }}', parent)
+        self.assertIn('&& 35 || 20', parent)
+        self.assertIn('needs: [signal, official-score]', child)
+        self.assertIn('timeout-minutes: 35', child)
+        self.assertIn('continue-on-error: true', child)
+        self.assertIn('permissions:\n      contents: write\n      actions: read', child)
+        self.assertIn('group: gorical-nightly-future-pace-review', child)
+        self.assertIn('GORICAL_NIGHTLY_FUTURE_PACE_PLAN: ${{ needs.official-score.outputs.nightly_future_pace_plan }}', child)
+        self.assertNotIn('GORICAL_PACE_CLOSED_CHECK', child)
+        guard = child.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
+        guard = ' '.join(guard.strip().removeprefix('${{').removesuffix('}}').split())
+        guard = guard.replace('&&', ' and ').replace('||', ' or ').replace('!cancelled()', 'not cancelled')
+        guard = guard.replace('needs.official-score', 'needs.score')
+
+        def allowed(*, event='schedule', action='', cron=MATCHED_REVIEW_CRON, plan='signed-scope',
+                    parent='success', signal='success', ready='true', admitted='', protected=True, cancelled=False):
+            github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                     event_name=event, event=SimpleNamespace(action=action, schedule=cron))
+            needs = SimpleNamespace(signal=SimpleNamespace(result=signal,
+                                                            outputs=SimpleNamespace(ready=ready, nightly_source=admitted)),
+                                    score=SimpleNamespace(result=parent,
+                                                          outputs=SimpleNamespace(nightly_future_pace_plan=plan)))
+            return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs, cancelled=cancelled))
+
+        self.assertTrue(allowed())
+        native = dict(event='repository_dispatch', action=NIGHTLY_ACTION, admitted='2026-12-10T00:29:00+09:00')
+        self.assertTrue(allowed(**native))
+        for invalid in (dict(plan=''), dict(parent='failure'), dict(signal='failure'), dict(ready='false'),
+                        dict(cron='0 15 * * *'), dict(protected=False), dict(cancelled=True),
+                        dict(event='workflow_run'), native | {'admitted': ''},
+                        native | {'action': EARLY_ACTION}):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(allowed(**invalid))
+
     def test_observer_review_reuses_existing_ordered_child_without_coupling_normal_outputs(self):
         workflow = WORKFLOW.read_text()
         daily = workflow.split('  official-score:', 1)[1].split('\n  pages-refresh:', 1)[0]
@@ -1226,6 +1264,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
               patch.object(score, '_review_matched_period', return_value={'state': 'fixture-saved'}) as review,
               patch.object(score, 'verify_day_records') as daily,
               patch.object(score, '_verify_future_review_trigger') as nightly,
+              patch('race_ai.gorical.comparators._bounded_worker', return_value=None),
               patch.object(score, 'ordered_mc_review_scope', return_value=self.scope),
               patch.object(score, 'read_ordered_mc_review', return_value={'retained': True}),
               redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as error):

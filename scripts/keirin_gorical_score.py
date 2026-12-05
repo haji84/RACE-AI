@@ -52,6 +52,8 @@ ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
 NIGHTLY_TICKET_REVIEW_DAYS = 6
 NIGHTLY_RIDER_AUDIT_LIMIT = 2
+NIGHTLY_FUTURE_PACE_JOB = 'nightly-future-pace-review'
+NIGHTLY_FUTURE_PACE_PLAN = 'GORICAL_NIGHTLY_FUTURE_PACE_PLAN'
 _TRAJECTORY_COUNTS = frozenset((
     'verified_originals',
     'late_half_lap_forecast_races',
@@ -412,8 +414,67 @@ def _has_official_revision(counts):
     return counts['verified_originals'] > 0 and counts['result_revisions_in_index'] > 0
 
 
-def _review_future_pace(repo, index, code, private, at):
-    target = next_closed_future_review(repo, index, at)
+def _future_pace_plan(index, target):
+    registration, scope = target
+    return dict(official_index_commit=index, registration_sha256=registration['evidence_sha256'],
+                input_tree_sha256=scope)
+
+
+def _read_nightly_future_pace_plan(raw):
+    if type(raw) is not str or not 0 < len(raw) <= 512:
+        raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_PLAN')
+    plan = json.loads(raw)
+    lengths = {'official_index_commit': 40, 'registration_sha256': 64, 'input_tree_sha256': 64}
+    if (type(plan) is not dict or plan.keys() != lengths.keys()
+            or any(type(plan[key]) is not str or not re.fullmatch(f'[a-f0-9]{{{size}}}', plan[key])
+                   for key, size in lengths.items())):
+        raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_PLAN')
+    return plan
+
+
+def _future_pace_plan_worker(output, repo, index, at):
+    with output:
+        try:
+            target = next_closed_future_review(repo, index, at)
+            output.send(_future_pace_plan(index, target) if target is not None else None)
+        except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError):
+            return
+
+
+def _publish_nightly_future_pace_plan(repo, index, at):
+    from race_ai.gorical.comparators import _bounded_worker
+
+    try:
+        result = _bounded_worker(_future_pace_plan_worker, (repo, index, at), 8)
+        if result is None:
+            return
+        payload = json.dumps(result, separators=(',', ':'), allow_nan=False)
+        plan = _read_nightly_future_pace_plan(payload)
+        if plan['official_index_commit'] != index:
+            raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_PLAN_INDEX')
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+            print('nightly_future_pace_plan=' + payload, file=output)
+    except (GitCipherArchiveError, KeyError, OSError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_NIGHTLY_FUTURE_PACE_PLAN', error_type=type(error).__name__)),
+              file=sys.stderr, flush=True)
+
+
+def _run_nightly_future_pace_review(repo, current, code, private, at, plan):
+    planned = plan['official_index_commit']
+    if planned != current and _cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                                   planned, current, okay=True)[0] != 0:
+        raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_PLAN_LINEAGE')
+    target = next_closed_future_review(repo, planned, at)
+    if target is None or _future_pace_plan(planned, target) != plan:
+        raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_PLAN_BINDING')
+    if planned != current and next_closed_future_review(repo, current, at) != target:
+        return dict(state='NIGHTLY_FUTURE_PACE_PLAN_STALE')
+    return _review_future_pace(repo, planned, code, private, at, target=target)
+
+
+def _review_future_pace(repo, index, code, private, at, *, target=None):
+    if target is None:
+        target = next_closed_future_review(repo, index, at)
     if target is None:
         return dict(state='NO_NEW_CLOSED_PACE_WINDOW', official_index_commit=index)
     registration, scope = target
@@ -645,7 +706,8 @@ def _trajectory_evidence(day, index, code_sha, public_report, counts):
 def main():
     try:
         job = os.getenv('GITHUB_JOB')
-        if (job not in ('official-score', 'comparison-period', 'ordered-result-review', RIDER_AUDIT_JOB)
+        if (job not in ('official-score', 'comparison-period', 'ordered-result-review', RIDER_AUDIT_JOB,
+                       NIGHTLY_FUTURE_PACE_JOB)
                 or any(os.getenv(key) != value for key, value in GENUINE_RUNTIME.items() if key != 'GITHUB_JOB')):
             raise ValueError('GORICAL_SCORE_UNTRUSTED_RUNTIME')
         at = datetime.now(timezone.utc)
@@ -716,6 +778,16 @@ def main():
         code_sha = os.getenv('GITHUB_SHA', '')
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         review_future = os.getenv('GORICAL_PACE_CLOSED_CHECK') == 'true'
+        future_pace_plan = None
+        if job == NIGHTLY_FUTURE_PACE_JOB:
+            if (not scheduled or result_notice is not None or review_future or comparison_days
+                    or ticket_policy_replay or rider_state_audit or rider_revision_screen or champion_revision
+                    or matched_observer_review or comparison_metrics or os.getenv('GORICAL_SCORE_DAY')
+                    or os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')):
+                raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_WRONG_SCOPE')
+            future_pace_plan = _read_nightly_future_pace_plan(os.getenv(NIGHTLY_FUTURE_PACE_PLAN))
+        elif NIGHTLY_FUTURE_PACE_PLAN in os.environ:
+            raise ValueError('GORICAL_NIGHTLY_FUTURE_PACE_WRONG_JOB')
         if matched_observer_review:
             if (job != 'ordered-result-review' or event != 'workflow_run' or scheduled or review_future
                     or os.getenv('GORICAL_SCORE_DAY') or result_notice is not None
@@ -725,7 +797,8 @@ def main():
                 return 0
             _verify_matched_observer(at)
         nightly_comparison = nightly_ticket or nightly_rider_audit
-        if scheduled and not nightly_comparison and (job not in ('official-score', 'ordered-result-review')
+        if scheduled and not nightly_comparison and (job not in ('official-score', 'ordered-result-review',
+                                                                 NIGHTLY_FUTURE_PACE_JOB)
                                                      or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
         if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
@@ -760,6 +833,11 @@ def main():
             if not (days or lap_push_days):
                 return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if future_pace_plan is not None:
+            future = _run_nightly_future_pace_review(repo, index, code_sha, private, datetime.now(timezone.utc),
+                                                     future_pace_plan)
+            print(json.dumps(dict(future_pace_review=future), sort_keys=True, allow_nan=False), flush=True)
+            return 0
         if champion_revision:
             from race_ai.gorical.champion_monitor import read_champion_monitor
 
@@ -800,6 +878,7 @@ def main():
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
+            _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
