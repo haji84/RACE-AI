@@ -1,5 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import StringIO
 import json
 import os
@@ -131,6 +131,8 @@ class PaceAdmissionTests(TestCase):
               patch.object(admission.archive, '_cmd', side_effect=[
                   (0, 'same official history'), (0, 'same official history'),
                   (0, 'new historical revision'), (0, 'old historical revision'),
+                  (0, ''),
+                  (0, f'M\t{admission.archive.ROOT}/2026-12-02/history.json'),
               ]) as git):
             self.assertEqual(self.decide(), 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW')
             self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
@@ -140,6 +142,64 @@ class PaceAdmissionTests(TestCase):
             self.assertIn(f'{prefix}/2026-11-21', paths)
             self.assertIn(f'{prefix}/2026-12-02', paths)
             self.assertNotIn(f'{prefix}/2026-12-03', paths)
+
+    def test_closed_rolling_window_reuses_only_proven_post_cutoff_appends(self):
+        self.env['GITHUB_EVENT_NAME'] = 'schedule'
+        self.priors = [dict(id=21, run_attempt=1, event='schedule', head_sha=HEAD, head_branch='main',
+                            status='completed', conclusion='success', created_at='2026-12-02T16:00:00Z')]
+        day = '2026-12-02'
+        verdict = {'report': dict(kind='verdict', state='RETROSPECTIVE_REJECTED', missing_days=[],
+                                  fit_day='2026-11-28', evaluation_days=['2026-11-29', '2026-11-30', '2026-12-01', day],
+                                  official_index_commit=OLD_PIN)}
+        root = f'{admission.official.ROOT}/{day}'
+        previous = dict(observed_at='2026-12-02T14:42:00Z', evidence_sha256='e' * 64)
+        at_boundary = dict(observed_at='2026-12-02T15:00:00Z', evidence_sha256='f' * 64)
+        late = dict(observed_at='2026-12-02T15:29:00Z', evidence_sha256='1' * 64)
+        before = dict(at_boundary, observed_at=(datetime.fromisoformat(at_boundary['observed_at']) -
+                                               timedelta(microseconds=1)).isoformat())
+        existing = dict(originals={'race': {'source': 'current'}}, registry=None, results={'race': [previous]})
+        diff = f'M\t{root}/index.json\nA\t{root}/{"f" * 64}.sealed.json\nA\t{root}/{"1" * 64}.sealed.json'
+        for title, revised, changes, expected in (
+                ('strict midnight boundary and later result', dict(existing, results={'race': [previous, at_boundary, late]}),
+                 diff, 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'),
+                ('correction admissible at the closed boundary', dict(existing, results={'race': [previous, before, late]}),
+                 diff, 'READY_CLOSED_PACE_WINDOW'),
+                ('existing result replaced', dict(existing, results={'race': [at_boundary, late]}),
+                 diff, 'READY_CLOSED_PACE_WINDOW'),
+                ('original changed', dict(existing, originals={'race': {'source': 'changed'}},
+                                          results={'race': [previous, at_boundary, late]}),
+                 diff, 'READY_CLOSED_PACE_WINDOW'),
+                ('unaccounted change', dict(existing, results={'race': [previous, at_boundary, late]}),
+                 diff + f'\nM\t{root}/old-cipher.sealed.json', 'READY_CLOSED_PACE_WINDOW'),
+                ('legacy history changed', dict(existing, results={'race': [previous, at_boundary, late]}),
+                 diff + f'\nM\t{admission.archive.ROOT}/{day}/index.json', 'READY_CLOSED_PACE_WINDOW'),
+                ('one evidence path reused', dict(existing, results={'race': [previous, at_boundary, late, late]}),
+                 diff, 'READY_CLOSED_PACE_WINDOW'),
+        ):
+            latest_store = Mock(index=revised)
+            with (self.subTest(title=title), patch.object(admission, 'read_pace_evidence', return_value=verdict),
+                  patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN),
+                  patch.object(admission.official, 'RecordStore', side_effect=[
+                      Mock(index=existing), latest_store]) as store,
+                  patch.object(admission.archive, '_cmd', side_effect=[
+                      (0, 'latest tree'), (0, 'retained tree'), (0, ''), (0, changes)])):
+                self.assertEqual(self.decide(), expected)
+                if expected.startswith('SKIP'):
+                    self.assertEqual([call.kwargs['index_commit'] for call in store.call_args_list],
+                                     [OLD_PIN, CURRENT_PIN])
+                    self.assertEqual([call.args[0] for call in latest_store.read_cipher.call_args_list],
+                                     [at_boundary, late])
+                else:
+                    latest_store.read_cipher.assert_not_called()
+
+        unreadable = Mock(index=dict(existing, results={'race': [previous, at_boundary, late]}))
+        unreadable.read_cipher.side_effect = ValueError('fixture bad cipher')
+        with (patch.object(admission, 'read_pace_evidence', return_value=verdict),
+              patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN),
+              patch.object(admission.official, 'RecordStore', side_effect=[Mock(index=existing), unreadable]),
+              patch.object(admission.archive, '_cmd', side_effect=[
+                  (0, 'latest tree'), (0, 'retained tree'), (0, ''), (0, diff)])):
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED')
 
     def test_incomplete_prior_run_does_not_cause_automatic_skip(self):
         self.priors = [{
