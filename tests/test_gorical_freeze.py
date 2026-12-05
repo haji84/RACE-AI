@@ -128,6 +128,19 @@ class GoricalFreezeTests(unittest.TestCase):
         legacy = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
         self.assertNotIn('ticket_selection_read', read(legacy))
 
+    def test_fixed_selection_rejects_a_trial_count_above_the_frozen_config(self):
+        self.freeze_day()
+        path, = self.folder.iterdir()
+        payload = freeze.codec.decrypt_evidence(path.read_bytes(), self.private)
+        payload['forecast']['simulation']['trials'] = 100_000
+        payload['forecast_sha256'] = freeze.digest(payload['forecast'])
+        payload['ticket_selection'] = freeze.make_selection(payload['forecast'])
+        raw = freeze.codec.seal_evidence(payload, self.public, DAY, payload['seal_started_at'])
+        with self.assertRaisesRegex(ValueError, 'TICKET_SELECTION_TRIAL_COUNT'):
+            freeze.validate_shadow_cipher(
+                raw, private_pem=self.private, expected_cipher_sha256=sha256(raw).hexdigest(),
+                independent_at=START + timedelta(minutes=1))
+
     def test_near_deadline_keeps_baseline_forecast_and_half_lap_without_full_lap(self):
         report = self.freeze_day(now=lambda: CUTOFF - freeze.T15 - timedelta(seconds=15))
         self.assertEqual(report['new_ciphertexts'], 1)

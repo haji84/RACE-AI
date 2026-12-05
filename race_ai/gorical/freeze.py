@@ -160,6 +160,15 @@ def _adaptive_monte_carlo(forecast):
     return dict(trials=trials, precision_target_met=met, simulation_seconds=seconds)
 
 
+def _frozen_selection(forecast, *, adaptive):
+    if not adaptive:
+        settings = forecast['config']
+        trials = settings.get('trials')
+        _need(type(trials) is int and settings.get('tolerance') is None
+              and forecast['simulation']['trials'] == trials, 'TICKET_SELECTION_TRIAL_COUNT')
+    return make_selection(forecast)
+
+
 def _commit_cipher(path, raw, *, before_commit):
     """Write and sync ciphertext privately before an atomic create-only link."""
     with NamedTemporaryFile(mode='wb', dir=path.parent, prefix='.pending-', suffix='.cipher') as stream:
@@ -294,7 +303,7 @@ def _freeze_day(*, store, code_commit, output_dir, load_source, private_pem, own
             forecast['model_version'] += _ADAPTIVE_MODEL_SUFFIX
             _adaptive_monte_carlo(forecast)
         try:
-            selection = make_selection(forecast)
+            selection = _frozen_selection(forecast, adaptive=config == ADAPTIVE_P1_CONFIG)
         except (KeyError, OverflowError, TypeError, ValueError):
             coverage['ticket_selection_held'] += 1
             continue
@@ -561,8 +570,8 @@ def validate_shadow_cipher(raw, *, private_pem, expected_cipher_sha256, expected
     selection_present = payload['schema'] == SCHEMA
     if selection_present:
         try:
-            expected_selection = make_selection(forecast)
-        except (KeyError, OverflowError, TypeError, ValueError):
+            expected_selection = _frozen_selection(forecast, adaptive=adaptive is not None)
+        except (KeyError, OverflowError, TypeError):
             raise ValueError('GORICAL_SHADOW_TICKET_SELECTION_DISTRIBUTION') from None
         selection = payload.get('ticket_selection')
         _need(selection == expected_selection, 'TICKET_SELECTION_BINDING')
