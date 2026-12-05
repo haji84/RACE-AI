@@ -729,18 +729,24 @@ def main():
             comparison_days = _recent_days(at)[:1]
         audit_slots = None
         audit_scope = ''
+        audit_result_revision = ''
         if event == 'workflow_dispatch' and os.getenv('GITHUB_EVENT_PATH'):
             inputs = _github_event().get('inputs')
             if inputs is not None:
                 if type(inputs) is not dict or type(inputs.get('rider_state_audit_slots', '')) is not str:
                     raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS')
                 audit_scope = inputs.get('rider_state_audit_slots', '')
+                audit_result_revision = inputs.get('rider_state_audit_result_revision', '')
+                if type(audit_result_revision) is not str:
+                    raise ValueError('GORICAL_RIDER_STATE_AUDIT_RESULT_REVISION')
         if audit_scope:
             from race_ai.gorical.rider_state_audit import AUDIT_LIMIT
 
             if not rider_state_audit or event != 'workflow_dispatch' or len(audit_scope) > AUDIT_LIMIT * 65 - 1:
                 raise ValueError('GORICAL_RIDER_STATE_AUDIT_SLOTS_REQUIRE_MANUAL_SINGLE_DAY')
             audit_slots = tuple(audit_scope.split(','))
+        if audit_result_revision and (not audit_slots or not re.fullmatch(r'[a-f0-9]{64}', audit_result_revision)):
+            raise ValueError('GORICAL_RIDER_STATE_AUDIT_RESULT_REVISION_REQUIRES_MANUAL_SLOTS')
         comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
         champion_revision = os.getenv('GORICAL_CHAMPION_SCORE_REVISION')
         if champion_revision and (
@@ -913,6 +919,8 @@ def main():
                     options = dict(limit=NIGHTLY_RIDER_AUDIT_LIMIT) if nightly_rider_audit else {}
                     if audit_slots is not None:
                         options['slots'] = audit_slots
+                    if audit_result_revision:
+                        options['result_revision_sha256'] = audit_result_revision
                     receipt, details = audit_rider_states(repo, days[0], index, private, at=observed, **options)
                     scope = score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE
                 else:

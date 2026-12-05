@@ -97,6 +97,9 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('      rider_state_audit_slots:', workflow)
         self.assertNotIn('${{ inputs.rider_state_audit_slots }}', workflow)
         self.assertIn("jq -e '(.inputs.rider_state_audit_slots", workflow)
+        self.assertIn('      rider_state_audit_result_revision:', workflow)
+        self.assertNotIn('${{ inputs.rider_state_audit_result_revision }}', workflow)
+        self.assertIn('rider_state_audit_result_revision requires rider_state_audit_slots.', workflow)
 
     def test_champion_monitor_audit_input_is_read_only_and_has_a_single_dispatch_gate(self):
         workflow = WORKFLOW.read_text()

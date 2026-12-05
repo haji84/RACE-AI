@@ -26,6 +26,7 @@ def example():
                cutoff_at='2026-10-07T01:00:00+00:00', result_at='2026-10-07T01:20:00+00:00',
                source_admission_status='ADMITTED', result_admission_status='ADMITTED',
                official_result_authenticated=True, result_revision_evidence_sha256='a' * 64,
+               source_original_evidence_sha256='d' * 64,
                riders=[dict(car=n, official_registration_id=f'{100+n:06d}', competition_points=90)
                        for n in range(1, 8)],
                result_rows=[dict(car=n, rank=8-n, status='FINISHED') for n in range(1, 8)])
@@ -54,6 +55,17 @@ def revision_reader(source, *, finish_changed=False):
     ]
     store = SimpleNamespace(index={'originals': {PRIOR_RACE: original}, 'results': {PRIOR_RACE: revisions}})
     return Mock(_store=Mock(return_value=store), _latest=Mock(return_value=prior)), store, original, revisions
+
+
+def exact_reader(source):
+    rows = source.comparison_args['history_args']['history_records']
+    store = SimpleNamespace(index={
+        'originals': {row['race_id']: dict(race_id=row['race_id'],
+                      evidence_sha256=row['source_original_evidence_sha256']) for row in rows},
+        'results': {row['race_id']: [dict(race_id=row['race_id'], observed_at=row['result_at'],
+                    evidence_sha256=row['result_revision_evidence_sha256'])] for row in rows},
+    })
+    return Mock(_store=Mock(return_value=store)), store
 
 
 class GoricalRiderStateAuditTests(unittest.TestCase):
@@ -130,6 +142,91 @@ class GoricalRiderStateAuditTests(unittest.TestCase):
         self.assertEqual(proof['revision_checks_held'], 1)
         self.assertGreater(proof['changed_ability_riders'], 0)
         reader._latest.assert_not_called()
+
+    def test_exact_revision_removes_only_the_requested_input_even_with_a_newer_race(self):
+        payload, source = example()
+        current, = source.comparison_args['history_args']['history_records']
+        later = deepcopy(current)
+        later.update(race_id='202610070103', result_at='2026-10-07T01:50:00Z',
+                     result_revision_evidence_sha256='9' * 64, source_original_evidence_sha256='8' * 64)
+        source.comparison_args['history_args']['history_records'].append(later)
+        source.history.append(official.official_history_record(later, AT))
+        payload['forecast'] = predict(source.card, source.history, seed=411)
+
+        reader, store = exact_reader(source)
+        store.index['results'][PRIOR_RACE].append(dict(
+            race_id=PRIOR_RACE, observed_at='2026-10-08T00:41:00Z', evidence_sha256='7' * 64))
+        proof = audit._state_effect(payload, source, reader=reader, result_revision_sha256='a' * 64)
+        selected = proof['selected_revision']
+        self.assertEqual(selected['result_revision_sha256'], 'a' * 64)
+        self.assertEqual(selected['result_available_at'], current['result_at'])
+        self.assertEqual(proof['training_races'], 2)
+        without = predict(source.card, [source.history[1]], seed=411)['rider_state']
+        self.assertEqual(selected['without_result_state_sha256'], audit._sha(without))
+        self.assertGreater(proof['changed_ability_riders'], 0)
+
+    def test_exact_revision_rejects_wrong_clock_superseded_and_nonoverlapping_results(self):
+        for case in ('wrong', 'future', 'same-clock', 'superseded', 'no-overlap', 'not-adopted', 'index-clock'):
+            with self.subTest(case=case):
+                payload, source = example()
+                current, = source.comparison_args['history_args']['history_records']
+                if case in ('future', 'same-clock'):
+                    current['result_at'] = AT if case == 'same-clock' else '2026-10-08T00:40:01+00:00'
+                if case == 'no-overlap':
+                    for rider in current['riders']:
+                        rider['official_registration_id'] = '99' + rider['official_registration_id'][2:]
+                projected = official.official_history_record(current, AT)
+                source.history[:] = [projected] if projected is not None and case != 'not-adopted' else []
+                payload['forecast'] = predict(source.card, source.history, seed=411)
+                reader, store = exact_reader(source)
+                if case == 'superseded':
+                    store.index['results'][PRIOR_RACE].append(dict(
+                        race_id=PRIOR_RACE, observed_at='2026-10-07T01:50:00Z', evidence_sha256='9' * 64))
+                elif case == 'index-clock':
+                    store.index['results'][PRIOR_RACE][0]['observed_at'] = '2026-10-07T01:19:00Z'
+                proof = audit._state_effect(payload, source, reader=reader,
+                                            result_revision_sha256='9' * 64 if case == 'wrong' else 'a' * 64)
+                self.assertIsNone(proof['selected_revision'])
+                self.assertEqual(proof['changed_ability_riders'], 0)
+
+    def test_exact_revision_validates_scope_and_reports_only_its_effect(self):
+        payload, source = example()
+        slot = _slot(DAY, RACE)
+        for invalid, slots in (('a' * 64, None), ('A' * 64, [slot])):
+            with self.subTest(invalid=invalid), patch.object(audit, 'RecordStore') as store:
+                with self.assertRaisesRegex(ValueError, 'GORICAL_RIDER_STATE_AUDIT_SELECTED_REVISION'):
+                    audit.audit_rider_states('.', DAY, PIN, b'fixture', at=audit.clock(AT), slots=slots,
+                                             result_revision_sha256=invalid)
+                store.assert_not_called()
+        current = SimpleNamespace(head=PIN, index={'originals': {RACE: {'cutoff_at': payload['cutoff_at']}}})
+        origin = {'latest_server_evidence_at': '2026-10-08T00:43:00+00:00', 'evidence_sha256': '2' * 64}
+        row = {'slot_sha256': slot}
+        reader, _ = exact_reader(source)
+        for selected in ('a' * 64, '9' * 64):
+            admitted = selected.startswith('a')
+            with (
+                self.subTest(admitted=admitted),
+                patch.object(audit, 'RecordStore', return_value=current),
+                patch.object(audit, '_origin_paths', return_value=['retained/' + slot + '.origin.json']),
+                patch.object(audit, 'verify_day_records', return_value=iter(((row, b'cipher', origin),))),
+                patch.object(audit, '_verified_payload', return_value=(row, payload)),
+                patch.object(audit, '_cmd', return_value=(0, '')),
+                patch.object(audit, 'OfficialHistory', return_value=reader),
+                patch.object(audit, 'VenueStore'),
+                patch.object(audit, '_source_bundle', return_value=source),
+            ):
+                report, details = audit.audit_rider_states('.', DAY, PIN, b'fixture',
+                    at=audit.clock('2026-10-08T00:44:00+00:00'), slots=[slot], result_revision_sha256=selected)
+            self.assertEqual(report['counts']['selected_revision_admitted'], int(admitted))
+            self.assertEqual(report['counts']['selected_revision_effect_forecasts'], int(admitted))
+            self.assertEqual(report['counts']['selected_revision_ability_riders_changed'] > 0, admitted)
+            self.assertEqual(report['holds'].get('selected_revision_not_admitted', 0), int(not admitted))
+            self.assertEqual(report['state'], 'OFFICIAL_RESULT_STATE_EFFECT_VERIFIED' if admitted else 'HELD')
+            self.assertEqual(report['selected_scope_sha256'], digest(
+                dict(day=DAY, slots=[slot], result_revision_sha256=selected)))
+            self.assertNotIn(selected, str(report))
+            self.assertNotIn(slot, str(report))
+            self.assertEqual(report['details_sha256'], digest(details['records']))
 
     def test_held_clock_input_and_forecast_mismatches_are_not_admitted(self):
         original, source = example()

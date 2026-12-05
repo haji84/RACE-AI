@@ -48,6 +48,10 @@ on:
         description: 'Optional comma-separated list of up to six independently preserved forecast slot hashes'
         required: false
         type: string
+      rider_state_audit_result_revision:
+        description: 'Optional exact official result revision SHA, requires selected rider-state audit slots'
+        required: false
+        type: string
       rider_state_revision_screen:
         description: 'Screen official revision pairs from the seven race days preceding the forecast date'
         required: false
@@ -187,6 +191,12 @@ jobs:
              [ -r "${GITHUB_EVENT_PATH:-}" ] &&
              jq -e '(.inputs.rider_state_audit_slots // "") != ""' "$GITHUB_EVENT_PATH" >/dev/null; then
             printf '%s\n' 'rider_state_audit_slots requires rider_state_audit.' >&2
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -r "${GITHUB_EVENT_PATH:-}" ] &&
+             jq -e '(.inputs.rider_state_audit_result_revision // "") != "" and
+                    (.inputs.rider_state_audit_slots // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null; then
+            printf '%s\n' 'rider_state_audit_result_revision requires rider_state_audit_slots.' >&2
             exit 1
           fi
           if [ "${RIDER_STATE_AUDIT:-}" = true ] && [ "${RIDER_STATE_REVISION_SCREEN:-}" = true ]; then
