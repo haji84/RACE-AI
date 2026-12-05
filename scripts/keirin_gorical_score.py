@@ -646,6 +646,13 @@ def main():
         comparison_days = _comparison_days(at)
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
+        ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
+        comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
+        if ticket_policy_replay:
+            if not comparison_days or checked_day(comparison_days[-1]) >= at.astimezone(JST).date():
+                raise ValueError('GORICAL_TICKET_POLICY_REPLAY_REQUIRES_CLOSED_DAYS')
+            if not comparison_metrics:
+                raise ValueError('GORICAL_TICKET_POLICY_REPLAY_REQUIRES_ENCRYPTED_OUTPUT')
         days = comparison_days or _read_days(at)
         if result_notice is not None:
             days = (result_notice['day'],)
@@ -730,14 +737,26 @@ def main():
             _verify_result_notice(repo, result_notice, at)
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
-            evaluation = _evaluate_period(repo, index, code_sha, private, days, datetime.now(timezone.utc))
-            public = score_privacy.public_matched_evaluation(evaluation)
-            _check_matched_evaluation(public, dict(first_day=days[0], last_day=days[-1]), closed=False)
-            if target := os.getenv('GORICAL_COMPARISON_METRICS'):
+            observed = datetime.now(timezone.utc)
+            if ticket_policy_replay:
+                from race_ai.gorical.ticket_policy_review import run_ticket_policy_review
+
+                receipt, details = run_ticket_policy_review(repo, days, index, private, at=observed)
+                proof = dict(report=receipt, code_sha=code_sha, official_index_commit=index,
+                             observed_at=observed.isoformat())
+                public = dict(proof, evaluation_sha256=digest(proof))
+                evaluation = dict(public, metrics=details)
+                scope = score_privacy.TICKET_POLICY_METRICS_SCOPE
+            else:
+                evaluation = _evaluate_period(repo, index, code_sha, private, days, observed)
+                public = score_privacy.public_matched_evaluation(evaluation)
+                _check_matched_evaluation(public, dict(first_day=days[0], last_day=days[-1]), closed=False)
+                scope = score_privacy.PERIOD_METRICS_SCOPE
+            if comparison_metrics:
                 sealed = score_privacy.seal_score_metrics(repo, days[-1], report_ref=public['evaluation_sha256'],
-                                                          scope=score_privacy.PERIOD_METRICS_SCOPE,
+                                                          scope=scope,
                                                           observed_at=public['observed_at'], metrics=evaluation)
-                with Path(target).open('xb') as stream:
+                with Path(comparison_metrics).open('xb') as stream:
                     stream.write(sealed)
             print(json.dumps(public, sort_keys=True, allow_nan=False), flush=True)
             return 0
