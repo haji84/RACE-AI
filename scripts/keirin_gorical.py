@@ -98,6 +98,8 @@ def _parser():
     joint_time.add_argument('--day', required=True)
     joint_time.add_argument('--index-commit', required=True)
     joint_time.add_argument('--sealed-metrics', type=Path, required=True)
+    joint_time.add_argument('--timing-intervals', action='store_true',
+                            help='Score the observed exacta and signed time interval on the fixed cohort.')
     ability_history = commands.add_parser('official-ability-history-replay',
                                           help='Compare 7 and 14 days of authenticated history in a fixed cohort.')
     ability_history.add_argument('--repo', type=Path, required=True)
@@ -331,7 +333,8 @@ def _joint_finish_time_report(args):
     if os.getenv('GITHUB_RUN_ATTEMPT') != '1' or not os.getenv(key):
         raise ValueError('GORICAL_JOINT_FINISH_TIME_FIRST_PROTECTED_ATTEMPT_REQUIRED')
     projection, metrics = run_joint_finish_time(args.repo, args.day, index_commit=args.index_commit,
-                                                 private_pem=os.environ.pop(key).encode())
+                                                 private_pem=os.environ.pop(key).encode(),
+                                                 timing_intervals=args.timing_intervals)
     return _seal_metrics_report(args, projection, metrics, JOINT_FINISH_TIME_METRICS_SCOPE)
 
 

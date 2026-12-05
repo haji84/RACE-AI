@@ -1069,7 +1069,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             allow_missing_early_half_lap_times=False, weaken_late_line_following=False,
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
-            _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None, include_joint_finish_time=False):
+            _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None, include_joint_finish_time=False,
+            _include_joint_finish_samples=False):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1145,7 +1146,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     ):
         raise ValueError('GORICAL_RECENT_RACE_LOAD_REQUIRES_SINGLE_UNPERTURBED_BATCH')
     card, as_of = _card(race)
-    if type(include_joint_finish_time) is not bool or (include_joint_finish_time and not include_half_lap_times):
+    if (type(include_joint_finish_time) is not bool or type(_include_joint_finish_samples) is not bool
+            or ((include_joint_finish_time or _include_joint_finish_samples) and not include_half_lap_times)):
         raise ValueError('GORICAL_JOINT_FINISH_REQUIRES_HALF_LAP_TELEMETRY')
     if type(include_line_joint) is not bool:
         raise ValueError('GORICAL_LINE_JOINT_FLAG')
@@ -1526,8 +1528,11 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         if batches is None:
             continue
         seconds = np.concatenate(batches)
-        if field == 'half_lap_times' and include_joint_finish_time:
-            result['joint_finish_time'] = _joint_finish_time(cars, final_ranks, seconds)
+        if field == 'half_lap_times':
+            if include_joint_finish_time:
+                result['joint_finish_time'] = _joint_finish_time(cars, final_ranks, seconds)
+            if _include_joint_finish_samples:
+                result['_joint_finish_samples'] = (tuple(cars), final_ranks[:, :2], seconds)
         if field != 'half_lap_times' and (not np.isfinite(seconds).all() or not (seconds > 0).all()):
             if field == 'early_half_lap_times':
                 if allow_missing_early_half_lap_times:
