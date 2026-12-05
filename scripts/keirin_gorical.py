@@ -72,6 +72,8 @@ def _parser():
                           help='Replay the fixed official same-field rider matchup research cohort.')
     official.add_argument('--matchup-common-opponents', action='store_true',
                           help='Use the separate common-opponent arm with the registered matchup replay.')
+    official.add_argument('--matchup-history-days', type=int,
+                          help='Use the registered extended history horizon for both common-opponent replay arms.')
     official.add_argument('--compare-recent-race-load', action='store_true',
                           help='Compare the current model with the initial reserve penalty from recent starts omitted.')
     official.add_argument('--include-completed-activity', action='store_true',
@@ -478,6 +480,8 @@ def main(argv=None):
                 raise ValueError('GORICAL_COMPLETED_ACTIVITY_REQUIRES_LOAD_COMPARISON')
             if args.matchup_common_opponents and not args.compare_matchup:
                 raise ValueError('GORICAL_COMMON_OPPONENTS_REQUIRES_MATCHUP_REPLAY')
+            if args.matchup_history_days is not None and not args.matchup_common_opponents:
+                raise ValueError('GORICAL_MATCHUP_HISTORY_LOOKBACK')
             needs_sealed_output = (
                 args.compare_round_stage_form or args.compare_late_line_following or args.compare_recent_race_load
                 or args.compare_acceleration_crossings or args.compare_matchup or args.compare_line_joint
@@ -511,6 +515,8 @@ def main(argv=None):
                 **({} if args.round_history_days is None else dict(round_history_lookback_days=args.round_history_days)),
                 **({'include_completed_activity': True} if args.include_completed_activity else {}),
                 **({'matchup_common_opponents': True} if args.matchup_common_opponents else {}),
+                **({} if args.matchup_history_days is None else
+                   dict(matchup_history_lookback_days=args.matchup_history_days)),
                 **comparisons)
             if args.compare_round_stage_form:
                 from race_ai.gorical.score_privacy import ROUND_STAGE_METRICS_SCOPE, public_round_stage_comparison

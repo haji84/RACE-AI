@@ -739,6 +739,7 @@ MATCHUP_REPLAY_DAY = '2026-12-02'
 _MATCHUP_NOV28_DAY = '2026-11-28'
 _MATCHUP_NOV28_COHORT = 'NOV28_MATCHUP_SUPPORT_V1'
 _MATCHUP_COMMON_OPPONENT_COHORT = 'DEC02_COMMON_OPPONENT_MATCHUP_V1'
+_MATCHUP_COMMON_OPPONENT_14D_COHORT = 'DEC02_COMMON_OPPONENT_MATCHUP_14D_V1'
 _MATCHUP_TARGET_COUNTS = (
     'matchup_target_authenticated', 'matchup_target_after_t15_held', 'matchup_source_or_history_held',
 )
@@ -767,14 +768,22 @@ def _matchup_evidence_or_hold(inputs, coverage, *, common_opponents=False):
 
 def public_matchup_replay(report):
     """Project only scope, status, and bounded coverage for a private replay."""
+    from research.chatgpt_dt_r1.official_history import EXTENDED_RESEARCH_LOOKBACK_DAYS
+
     from .matchup_trial import COMMON_OPPONENT_VERSION, MATCHUP_VERSION
 
     comparison = report['matchup_comparison']
     day = report['day']
     version = comparison['model_version']
     common_opponents = version == COMMON_OPPONENT_VERSION
+    extended = 'history_lookback_days' in comparison
+    horizon = comparison.get('history_lookback_days')
+    if extended and (not common_opponents or type(horizon) is not int or horizon != EXTENDED_RESEARCH_LOOKBACK_DAYS):
+        raise ValueError('GORICAL_MATCHUP_PUBLIC_BINDING')
     screened = common_opponents or day == _MATCHUP_NOV28_DAY
-    cohort = _MATCHUP_COMMON_OPPONENT_COHORT if common_opponents else _MATCHUP_NOV28_COHORT
+    cohort = _MATCHUP_NOV28_COHORT
+    if common_opponents:
+        cohort = _MATCHUP_COMMON_OPPONENT_14D_COHORT if extended else _MATCHUP_COMMON_OPPONENT_COHORT
     keys = _MATCHUP_COUNTS + (_MATCHUP_TARGET_COUNTS if screened else ())
     if common_opponents:
         keys += ('matchup_common_opponent_links',)
@@ -802,7 +811,8 @@ def public_matchup_replay(report):
                 archive_commit=MATCHUP_REPLAY_ARCHIVE, attempted=attempted, replayed_inputs=replayed,
                 genuine_gorical_pre_cutoff_originals=0, model_version=version, state=state,
                 coverage=counts, independent_future_races=0, operational_model_changed=False,
-                **({'cohort': cohort} if screened else {}))
+                **({'cohort': cohort} if screened else {}),
+                **({'history_lookback_days': horizon} if extended else {}))
 
 
 def run_official_replay(*, repo, day, index_commit, private_pem, count, predict, config,
@@ -814,7 +824,7 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_late_line_following=False, compare_recent_race_load=False,
                         compare_acceleration_crossings=False, compare_matchup=False,
                         round_history_lookback_days=None, include_completed_activity=False, compare_line_joint=False,
-                        matchup_common_opponents=False):
+                        matchup_common_opponents=False, matchup_history_lookback_days=None):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
@@ -837,8 +847,14 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         round_history_lookback_days not in (LOOKBACK_DAYS, EXTENDED_RESEARCH_LOOKBACK_DAYS)
     ):
         raise ValueError('GORICAL_ROUND_HISTORY_LOOKBACK')
-    history_options = (dict(history_lookback_days=round_history_lookback_days)
-                       if round_history_lookback_days == EXTENDED_RESEARCH_LOOKBACK_DAYS else {})
+    if matchup_history_lookback_days is not None and (
+        not matchup_common_opponents or type(matchup_history_lookback_days) is not int
+        or matchup_history_lookback_days != EXTENDED_RESEARCH_LOOKBACK_DAYS
+    ):
+        raise ValueError('GORICAL_MATCHUP_HISTORY_LOOKBACK')
+    history_horizon = matchup_history_lookback_days or round_history_lookback_days
+    history_options = (dict(history_lookback_days=history_horizon)
+                       if history_horizon == EXTENDED_RESEARCH_LOOKBACK_DAYS else {})
     if sum((compare_cutoff_time_band, compare_line_role_form, compare_meeting_day_form, compare_round_stage_form,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
@@ -859,7 +875,10 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         from .model import SimulationConfig
 
         matchup_version = COMMON_OPPONENT_VERSION if matchup_common_opponents else MATCHUP_VERSION
-        matchup_cohort = _MATCHUP_COMMON_OPPONENT_COHORT if matchup_common_opponents else _MATCHUP_NOV28_COHORT
+        matchup_cohort = _MATCHUP_NOV28_COHORT
+        if matchup_common_opponents:
+            matchup_cohort = (_MATCHUP_COMMON_OPPONENT_14D_COHORT if matchup_history_lookback_days is not None
+                              else _MATCHUP_COMMON_OPPONENT_COHORT)
         matchup_days = (MATCHUP_REPLAY_DAY,) if matchup_common_opponents else (MATCHUP_REPLAY_DAY, _MATCHUP_NOV28_DAY)
         if (day not in matchup_days or index_commit != MATCHUP_REPLAY_ARCHIVE or count != 96
                 or config != SimulationConfig() or verify_half_lap_time or verify_line_evidence
@@ -1464,6 +1483,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             model_version=matchup_version, outcome_totals=_paired_outcome_totals(matched),
             operational_model_changed=False,
             **({'cohort': matchup_cohort} if screened_matchup else {}),
+            **({'history_lookback_days': matchup_history_lookback_days}
+               if matchup_history_lookback_days is not None else {}),
         )
     if compare_line_formation_sensitivity:
         report['line_formation_sensitivity_comparison'] = dict(
