@@ -748,8 +748,9 @@ jobs:
           test -s "$GORICAL_COMPARISON_METRICS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name == 'schedule' && !cancelled() && steps.rider_state_nightly.outcome == 'success'
+        continue-on-error: true
         with:
-          name: gorical-nightly-rider-state-${{ github.run_id }}
+          name: gorical-nightly-rider-state-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-nightly-rider-state.sealed.json
           if-no-files-found: error
           retention-days: 21
