@@ -456,7 +456,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
     def run_entrypoint(self, payload, *, saved=None, score_counts=None, score_coverage=None,
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None,
                        score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
-                       after_fetch_at=None, append_error=None, review_diff='', first_home_score=None, **changes):
+                       after_fetch_at=None, append_error=None, review_diff='', first_home_score=None,
+                       v2_settlement_proofs=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -486,7 +487,10 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 if 'common_matched_days' in kwargs:
                     kwargs['common_matched_days'][args[1]] = dict(prepared_races=0, pairs=[])
                 if 'publication_binding' in kwargs:
-                    kwargs['publication_binding']['input_binding_sha256'] = 'b' * 64
+                    bindings = kwargs['publication_binding']
+                    bindings['input_binding_sha256'] = 'b' * 64
+                    if v2_settlement_proofs is not None and 'v2_settlement_proofs' in bindings:
+                        bindings['v2_settlement_proofs'].update(v2_settlement_proofs)
                 if score_diagnostics is not None and 'error_hypotheses' in kwargs:
                     kwargs['error_hypotheses'].update(score_diagnostics)
                 if trajectory_counts is not None:
@@ -748,6 +752,31 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         run.settle.assert_called_once()
         self.assertEqual(run.settle.call_args.args[1:4], ('2026-12-02', 'a' * 40, b'fixture-private'))
         self.assertEqual(json.loads(run.output.splitlines()[0])['early_result_source'], payload['client_payload'])
+
+    def test_early_notice_exposes_one_v2_proof_only_after_retained_exact_result_score(self):
+        payload = early_notice(day='2026-12-02')
+        rev = payload['client_payload']['result_sha256']
+        receipt = dict(evidence_sha256=rev, producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=RESULT_OBSERVED.isoformat())
+        proof = 'e' * 64
+        options = dict(archive_results={'slot': [receipt]}, v2_settlement_proofs={rev: proof, 'a' * 64: 'f' * 64},
+                       score_counts=dict(scored=1, verified_originals=1, result_revisions_in_index=1))
+        for saved in ({'written': True, 'revision': 'd' * 40}, {'written': False, 'revision': 'd' * 40}):
+            run = self.run_entrypoint(payload, **options, saved=saved)
+            self.assertEqual(run.result, 0)
+            logged = json.loads(run.output.splitlines()[1])
+            self.assertEqual(logged.pop('v2_settlement_proof_sha256'), proof)
+            self.assertNotIn(proof, json.dumps(logged))
+            self.assertNotIn('v2_settlement_proofs', str(run.seal.call_args))
+        for changed in ({'v2_settlement_proofs': {'a' * 64: 'f' * 64}, 'saved': saved},
+                        {'saved': {'written': False, 'revision': None}},
+                        {'append_error': ValueError('fixture persist failed')}):
+            run = self.run_entrypoint(payload, **(options | changed))
+            self.assertNotIn('v2_settlement_proof_sha256', run.output)
+        ordinary = self.run_entrypoint({}, **options, GITHUB_EVENT_NAME='workflow_dispatch',
+                                       GORICAL_SCORE_DAY='2026-12-02', saved=saved)
+        self.assertNotIn('v2_settlement_proof_sha256', ordinary.output)
+        self.assertNotIn('v2_settlement_proofs', ordinary.settle.call_args.kwargs['publication_binding'])
 
     def test_early_result_with_wrong_binding_holds_before_decryption_or_scoring(self):
         payload = early_notice(day='2026-12-02')

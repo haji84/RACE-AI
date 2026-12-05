@@ -822,6 +822,8 @@ def main():
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
             error_hypotheses, preservation_coverage, publication_binding, trajectory_coverage = {}, {}, {}, {}
+            if result_notice is not None and result_notice['day'] == day:
+                publication_binding['v2_settlement_proofs'] = {}
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
                                     publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
@@ -859,6 +861,11 @@ def main():
                             if key in preservation_counts and type(count) is int and count >= 0})
             logged = dict(report=public_report, origin_holds=dict(holds), preservation_coverage=public_preservation,
                           saved=saved, code_sha=code_sha, official_index_commit=index)
+            if (result_notice is not None and result_notice['day'] == day and public_report['counts'].get('scored', 0)
+                    and re.fullmatch(r'[0-9a-f]{40}', saved.get('revision') or '')):
+                proof = publication_binding['v2_settlement_proofs'].get(result_notice['result_sha256'])
+                if type(proof) is str and re.fullmatch(r'[0-9a-f]{64}', proof):
+                    logged['v2_settlement_proof_sha256'] = proof
             trajectory = _trajectory_evidence(day, index, code_sha, public_report, trajectory_coverage)
             if trajectory is not None:
                 logged['trajectory_coverage'] = trajectory
