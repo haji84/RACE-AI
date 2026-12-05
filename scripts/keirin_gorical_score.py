@@ -37,7 +37,7 @@ from race_ai.gorical.shadow_archive import (
     read_ordered_mc_review,
     verify_day_records,
 )
-from research.chatgpt_dt_r1.policy import checked_day, digest
+from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 from scripts.keirin_gorical_nightly_admission import NIGHTLY_SOURCE, SCORE_RUNTIME, has_admitted_source
 
 OFFICIAL_NOTICE = 'keirin-official-sp-settled'
@@ -47,6 +47,7 @@ RESULT_OBSERVER_PATH = '.github/workflows/keirin-result-live.yml'
 ACTIONS_BOT = 'github-actions[bot]'
 ACTIONS_BOT_ID = 41898282
 MAX_PERIOD_DAYS = 14
+NIGHTLY_TICKET_REVIEW_DAYS = 6
 _TRAJECTORY_COUNTS = frozenset((
     'verified_originals',
     'late_half_lap_forecast_races',
@@ -299,6 +300,14 @@ def _comparison_days(at):
     if not 1 <= span <= MAX_PERIOD_DAYS or end > at.astimezone(JST).date():
         raise ValueError('GORICAL_COMPARISON_PERIOD_OUT_OF_RANGE')
     return tuple((start + timedelta(days=offset)).isoformat() for offset in range(span))
+
+
+def _nightly_ticket_review_days(at):
+    today = at.astimezone(JST).date()
+    if today <= checked_day(matched_comparison_study()['last_day']):
+        return ()
+    return tuple((today - timedelta(days=offset)).isoformat()
+                 for offset in range(NIGHTLY_TICKET_REVIEW_DAYS, 0, -1))
 
 
 def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_clock=False):
@@ -644,9 +653,17 @@ def main():
         matched_observer_review = os.getenv('GORICAL_MATCHED_OBSERVER_REVIEW') == 'true'
         review_ordered_result = job == 'ordered-result-review' and not matched_observer_review
         comparison_days = _comparison_days(at)
+        ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
+        nightly_ticket = event == 'schedule' and job == 'comparison-period' and ticket_policy_replay
+        if nightly_ticket:
+            if os.getenv('GORICAL_SCORE_DAY'):
+                raise ValueError('GORICAL_TICKET_POLICY_NIGHTLY_MANUAL_DAY')
+            comparison_days = _nightly_ticket_review_days(at)
+            if not comparison_days:
+                print(json.dumps(dict(state='HELD_REGISTERED_COMPARISON_OPEN')), flush=True)
+                return 0
         if bool(comparison_days) != (job == 'comparison-period'):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_SCOPE')
-        ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         comparison_metrics = os.getenv('GORICAL_COMPARISON_METRICS')
         if ticket_policy_replay:
             if not comparison_days or checked_day(comparison_days[-1]) >= at.astimezone(JST).date():
@@ -667,8 +684,8 @@ def main():
             if at.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day']):
                 return 0
             _verify_matched_observer(at)
-        if scheduled and (job not in ('official-score', 'ordered-result-review')
-                          or os.environ.get('GORICAL_SCORE_DAY') or review_future):
+        if scheduled and not nightly_ticket and (job not in ('official-score', 'ordered-result-review')
+                                                or os.environ.get('GORICAL_SCORE_DAY') or review_future):
             raise ValueError('GORICAL_SCORE_WRONG_JOB_FOR_MATCHED_REVIEW')
         if review_ordered_result and not _ordered_result_review_due(result_notice, at, scheduled=scheduled):
             if scheduled:
@@ -692,6 +709,14 @@ def main():
             if not (days or lap_push_days):
                 return 0
         index = official.fetch_partial_head(repo, with_ancestry=True)
+        if nightly_ticket:
+            latest = official.RecordStore(repo, days[-1], index_commit=index, reuse_owner_key=True)
+            if latest.head != index:
+                raise ValueError('GORICAL_TICKET_POLICY_NIGHTLY_ARCHIVE_PIN')
+            if not any(clock(row['observed_at']) < at for versions in latest.index['results'].values()
+                       for row in versions):
+                print(json.dumps(dict(state='HELD_NO_NEW_COMPLETED_DAY_RESULTS', day_jst=days[-1])), flush=True)
+                return 0
         if matched_observer_review:
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
@@ -711,7 +736,7 @@ def main():
                 _verify_result_notice(repo, result_notice, at)
             _log_ordered_mc_review(repo, index, code_sha, private, at)
             return 0
-        if scheduled:
+        if scheduled and not nightly_ticket:
             _publish_ordered_result_review(repo, index, private, None, at, scheduled=True)
             matched = _review_matched_period(repo, index, code_sha, private, datetime.now(timezone.utc))
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)

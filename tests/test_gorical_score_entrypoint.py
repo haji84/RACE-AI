@@ -472,7 +472,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                           records_read=0, verified_unmatched_skipped=0)
             counts.update(score_counts or {})
             path = f'{score.official.ROOT}/{archive_day}'
-            store = SimpleNamespace(index={'results': archive_results or {}}, path=f'{path}/index.json',
+            store = SimpleNamespace(index={'results': archive_results or {}}, path=f'{path}/index.json', head='a' * 40,
                                     read_cipher=Mock(return_value=b'fixture', side_effect=cipher_error))
             if archive_delta is None:
                 archive_delta = f'M\t{store.path}\nA\t{path}/{"c" * 64}.sealed.json'
@@ -1009,3 +1009,35 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 self.assertTrue(run.intact)
                 run.fetch.assert_not_called()
                 run.seal.assert_not_called()
+
+    def test_nightly_ticket_replay_waits_for_registered_close_and_new_official_results(self):
+        from race_ai.gorical import score_privacy, ticket_policy_review
+
+        at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
+        event = dict(schedule=score.MATCHED_REVIEW_CRON)
+        receipt = dict(schema=ticket_policy_review.PUBLIC_SCHEMA,
+                       state='HELD_INSUFFICIENT_CHRONOLOGICAL_SUPPORT', counts={'scored_races': 0})
+        with (TemporaryDirectory() as directory,
+              patch.object(ticket_policy_review, 'run_ticket_policy_review', return_value=(receipt, {})) as review):
+            target = Path(directory) / 'nightly.metrics.sealed.json'
+            configured = dict(GITHUB_JOB='comparison-period', GITHUB_EVENT_NAME='schedule',
+                              GORICAL_TICKET_POLICY_REPLAY='true', GORICAL_COMPARISON_METRICS=str(target))
+            early = self.run_entrypoint(event, **configured)
+            self.assertEqual((early.result, early.intact), (0, True))
+            self.assertEqual(json.loads(early.output)['state'], 'HELD_REGISTERED_COMPARISON_OPEN')
+            early.fetch.assert_not_called()
+            no_new_results = self.run_entrypoint(event, at=at, **configured)
+            self.assertEqual(no_new_results.result, 0)
+            self.assertEqual(json.loads(no_new_results.output)['state'], 'HELD_NO_NEW_COMPLETED_DAY_RESULTS')
+            review.assert_not_called()
+            self.assertFalse(target.exists())
+            results = {'202612092801': [dict(observed_at='2026-12-09T10:00:00+00:00')]}
+            ready = self.run_entrypoint(event, at=at, archive_results=results, **configured)
+            self.assertEqual(ready.result, 0, ready.error)
+            self.assertEqual(target.read_bytes(), b'fixture')
+        review.assert_called_once()
+        days = review.call_args.args[1]
+        self.assertEqual((days[0], days[-1], len(days)), ('2026-12-04', '2026-12-09', 6))
+        ready.append.assert_not_called()
+        ready.settle.assert_not_called()
+        self.assertEqual(ready.seal.call_args.kwargs['scope'], score_privacy.TICKET_POLICY_METRICS_SCOPE)
