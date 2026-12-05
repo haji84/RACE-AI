@@ -656,6 +656,7 @@ def main():
         comparison_days = _comparison_days(at)
         ticket_policy_replay = os.getenv('GORICAL_TICKET_POLICY_REPLAY') == 'true'
         rider_state_audit = os.getenv('GORICAL_RIDER_STATE_AUDIT') == 'true'
+        rider_revision_screen = os.getenv('GORICAL_RIDER_STATE_REVISION_SCREEN') == 'true'
         nightly_rider_audit = event == 'schedule' and rider_state_audit
         audit_slots = None
         audit_scope = ''
@@ -678,6 +679,10 @@ def main():
             if (event not in ('workflow_dispatch', 'schedule') or job != 'comparison-period'
                     or len(comparison_days) != 1 or ticket_policy_replay or not comparison_metrics):
                 raise ValueError('GORICAL_RIDER_STATE_AUDIT_REQUIRES_ONE_DAY_AND_ENCRYPTED_OUTPUT')
+        if rider_revision_screen and (event != 'workflow_dispatch' or job != 'comparison-period'
+                                      or len(comparison_days) != 1 or rider_state_audit or ticket_policy_replay
+                                      or not comparison_metrics):
+            raise ValueError('GORICAL_RIDER_REVISION_SCREEN_REQUIRES_MANUAL_ONE_DAY_AND_ENCRYPTED_OUTPUT')
         nightly_ticket = event == 'schedule' and job == 'comparison-period' and ticket_policy_replay
         if nightly_ticket:
             if os.getenv('GORICAL_SCORE_DAY'):
@@ -787,8 +792,13 @@ def main():
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
         if comparison_days:
             observed = datetime.now(timezone.utc)
-            if ticket_policy_replay or rider_state_audit:
-                if rider_state_audit:
+            if ticket_policy_replay or rider_state_audit or rider_revision_screen:
+                if rider_revision_screen:
+                    from race_ai.gorical.rider_state_revision_screen import screen_rider_state_revisions
+
+                    receipt, details = screen_rider_state_revisions(repo, days[0], index, private, at=observed)
+                    scope = score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE
+                elif rider_state_audit:
                     from race_ai.gorical.rider_state_audit import audit_rider_states
 
                     options = dict(limit=NIGHTLY_RIDER_AUDIT_LIMIT) if nightly_rider_audit else {}

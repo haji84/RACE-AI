@@ -70,6 +70,15 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('${{ inputs.rider_state_audit_slots }}', workflow)
         self.assertIn("jq -e '(.inputs.rider_state_audit_slots", workflow)
 
+    def test_revision_screen_uses_only_the_manual_comparison_reader(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn('      rider_state_revision_screen:', workflow)
+        score_job, period_job = workflow.split('  comparison-period:\n', 1)
+        period_job = period_job.split('  weather-result-score:\n', 1)[0]
+        self.assertNotIn('GORICAL_RIDER_STATE_REVISION_SCREEN:', score_job)
+        self.assertEqual(period_job.count('GORICAL_RIDER_STATE_REVISION_SCREEN:'), 1)
+        self.assertIn('${{ inputs.rider_state_revision_screen }}', period_job)
+
     def test_authenticated_result_updates_have_their_own_serial_queue(self):
         text = WORKFLOW.read_text().split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
         group = text.split('      group: >-\n', 1)[1].split('      cancel-in-progress:', 1)[0].strip()

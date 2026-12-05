@@ -1178,6 +1178,36 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         run.append.assert_not_called()
         run.settle.assert_not_called()
 
+    def test_revision_screen_reuses_the_protected_reader_and_owner_metrics(self):
+        from race_ai.gorical import rider_state_revision_screen, score_privacy
+
+        day = '2026-12-02'
+        receipt = dict(schema=rider_state_revision_screen.PUBLIC_SCHEMA, counts={'verified_pairs': 1})
+        details = {'records': [{'private_fixture_revision': 'f' * 64}]}
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / 'revision-screen.sealed.json'
+            native = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='comparison-period',
+                          GORICAL_COMPARISON_FROM=day, GORICAL_COMPARISON_TO=day,
+                          GORICAL_RIDER_STATE_REVISION_SCREEN='true', GORICAL_COMPARISON_METRICS=str(out))
+            with patch.object(rider_state_revision_screen, 'screen_rider_state_revisions',
+                              return_value=(receipt, details)) as screen:
+                accepted = self.run_entrypoint({}, **native)
+                for changed in (dict(GORICAL_RIDER_STATE_AUDIT='true'), dict(GORICAL_TICKET_POLICY_REPLAY='true'),
+                                dict(GORICAL_COMPARISON_TO='2026-12-03'), dict(GORICAL_COMPARISON_METRICS='')):
+                    held = self.run_entrypoint({}, **(native | changed))
+                    self.assertEqual(held.result, 2)
+                    held.fetch.assert_not_called()
+            self.assertEqual(out.read_bytes(), b'fixture')
+        self.assertEqual(accepted.result, 0, accepted.error)
+        screen.assert_called_once()
+        self.assertEqual(screen.call_args.args[1:4], (day, 'a' * 40, b'fixture-private'))
+        self.assertEqual(accepted.seal.call_args.kwargs['scope'], score_privacy.RIDER_STATE_AUDIT_METRICS_SCOPE)
+        self.assertEqual(accepted.seal.call_args.kwargs['metrics']['metrics'], details)
+        self.assertEqual(json.loads(accepted.output)['report'], receipt)
+        self.assertNotIn('private_fixture_revision', accepted.output)
+        accepted.append.assert_not_called()
+        accepted.settle.assert_not_called()
+
     def test_nightly_ticket_replay_waits_for_registered_close_and_new_official_results(self):
         from race_ai.gorical import score_privacy, ticket_policy_review
 
