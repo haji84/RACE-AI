@@ -17,6 +17,10 @@ on:
         description: 'Verify a private display snapshot for the explicit day and archive revision'
         type: boolean
         default: false
+      owner_display_bundle:
+        description: 'Seal the exact owner-only offline preview for the explicit day and archive revision'
+        type: boolean
+        default: false
       display_reference_run:
         description: 'Earlier initial private display dry-run to verify against the new official results'
         type: string
@@ -118,6 +122,7 @@ jobs:
             git fetch --no-tags --filter=blob:none --unshallow origin refs/heads/main
           fi
       - name: Render the independently verified forecasts in a private temporary Pages tree
+        id: preview_render
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -125,6 +130,7 @@ jobs:
           PAGES_INDEX: ${{ inputs.index_commit }}
           PAGES_DISPLAY_REFERENCE_RUN: ${{ inputs.display_reference_run }}
           GORICAL_PREVIEW_BROWSER_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_check && 'true' || 'false' }}
+          GORICAL_OWNER_DISPLAY_BUNDLE: ${{ github.event_name == 'workflow_dispatch' && inputs.owner_display_bundle && 'true' || 'false' }}
           GORICAL_DISPLAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.display_dry_run && 'true' || 'false' }}
           UPSTREAM_RUN: ${{ github.event.workflow_run.id }}
           UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -137,6 +143,9 @@ jobs:
           args=(--day "$PAGES_DAY" --index-commit "$PAGES_INDEX" --upstream-run "$UPSTREAM_RUN" --upstream-sha "$UPSTREAM_SHA")
           if [ "$GORICAL_PREVIEW_BROWSER_CHECK" = true ]; then
             args+=(--browser-check)
+          fi
+          if [ "${GORICAL_OWNER_DISPLAY_BUNDLE:-false}" = true ]; then
+            args+=(--owner-display-bundle)
           fi
           if [ "$GORICAL_DISPLAY_DRY_RUN" = true ]; then
             args+=(--display-dry-run)
@@ -196,3 +205,17 @@ jobs:
             jq '.' <<< "$proof"
             printf '~~~\n'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${GORICAL_OWNER_DISPLAY_BUNDLE:-false}" = true ] &&
+            [ -s "$RUNNER_TEMP/gorical-owner-display.sealed.json" ] &&
+            jq -e '.owner_display.schema == "GORICAL_OWNER_DISPLAY_V1" and .owner_display.files_verified == 3
+              and .owner_display.private_readback == true' <<< "$proof" >/dev/null; then
+            printf 'owner_display_ready=true\n' >> "$GITHUB_OUTPUT" || :
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.preview_render.outputs.owner_display_ready == 'true'
+        continue-on-error: true
+        with:
+          name: gorical-owner-display-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-owner-display.sealed.json
+          retention-days: 1
+          if-no-files-found: error

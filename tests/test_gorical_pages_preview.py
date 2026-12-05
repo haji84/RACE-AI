@@ -87,6 +87,63 @@ class GoricalPagesPreviewTests(unittest.TestCase):
                 fetch.assert_not_called()
                 self.assertEqual(os.environ['RACE_AI_KEIRIN_PRIVATE_RSA_PEM'], 'fixture-only')
 
+    def test_owner_bundle_requires_an_attested_p1_or_an_explicit_manual_pin(self):
+        pin, code = 'a' * 40, 'c' * 40
+        args = ['--owner-display-bundle', '--day', DAY, '--index-commit', pin]
+        env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),
+                   GITHUB_SHA=code, RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture-only')
+        with (patch.dict(os.environ, env, clear=True), redirect_stdout(StringIO()),
+              patch('race_ai.keirin_nationwide_cipher_history._cmd', return_value=(0, code)),
+              patch('race_ai.keirin_official_nationwide_records.fetch_partial_head', return_value=pin),
+              patch.object(pages, '_read_pin', return_value=pin),
+              patch.object(pages, '_render_report', return_value={'published': False}) as render):
+            self.assertEqual(pages.main(args), 0)
+            render.assert_called_once_with(ROOT, DAY, pin, b'fixture-only', None, code, owner_display_bundle=True)
+
+        for flags, runtime in ((['--owner-display-bundle'], env),
+                               (args, dict(env, GITHUB_EVENT_NAME='workflow_run')),
+                               (args + ['--score-refresh'], dict(pages.SCORE_RUNTIME, GITHUB_EVENT_NAME='workflow_run'))):
+            with (patch.dict(os.environ, runtime, clear=True), redirect_stdout(StringIO()),
+                  patch('race_ai.keirin_official_nationwide_records.fetch_partial_head') as fetch):
+                self.assertEqual(pages.main(flags), 2)
+                fetch.assert_not_called()
+
+    def test_owner_transport_seals_exact_normal_stage_only_and_is_optional(self):
+        from race_ai.gorical import owner_display
+
+        observed, pinned = clock(OBSERVED), packet()['archive_commit']
+
+        def seal(stage, report, public, private):
+            self.assertEqual(report['packet_sha256'], digest(packet()))
+            self.assertEqual(report['archive_commit'], pinned)
+            self.assertEqual(sha256((stage / 'gorical/index.html').read_bytes()).hexdigest(),
+                             report['html_sha256'])
+            self.assertEqual(private, b'fixture')
+            self.assertIn(b'BEGIN PUBLIC KEY', public)
+            return b'fixture-cipher', dict(schema=owner_display.SCHEMA, private_readback=True)
+
+        with (TemporaryDirectory() as tmp, patch.dict(os.environ, {'RUNNER_TEMP': tmp}),
+              patch.object(publication, 'build_preview_packet', side_effect=lambda *a, **kw: packet()),
+              patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+              patch.object(owner_display, 'seal_preview', side_effect=seal) as sealer):
+            baseline = pages._render_report(ROOT, DAY, pinned, b'fixture', observed, 'c' * 40)
+            sealer.assert_not_called()
+            actual = pages._render_report(ROOT, DAY, pinned, b'fixture', observed, 'c' * 40,
+                                          owner_display_bundle=True)
+            self.assertEqual(actual.pop('owner_display')['schema'], owner_display.SCHEMA)
+            self.assertEqual(actual, baseline)
+            self.assertEqual([path.name for path in Path(tmp).iterdir()], [owner_display.FILENAME])
+            self.assertEqual((Path(tmp) / owner_display.FILENAME).read_bytes(), b'fixture-cipher')
+            held = pages._render_report(ROOT, DAY, pinned, b'fixture', observed, 'c' * 40,
+                                        owner_display_bundle=True)
+            self.assertEqual(held.pop('owner_display_hold')['state'], 'GORICAL_OWNER_DISPLAY_TRANSPORT_HELD')
+            self.assertEqual(held, baseline)
+            sealer.side_effect = ValueError('sensitive details do not belong in output')
+            held = pages._render_report(ROOT, DAY, pinned, b'fixture', observed, 'c' * 40,
+                                        owner_display_bundle=True)
+            self.assertEqual(held.pop('owner_display_hold')['state'], 'GORICAL_OWNER_DISPLAY_SEAL_HELD')
+            self.assertEqual(held, baseline)
+
     def test_referenced_preview_failure_reports_fixed_codes_and_masks_source_details(self):
         pin, code = 'a' * 40, 'c' * 40
         env = dict(pages.RUNTIME, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKSPACE=str(ROOT),

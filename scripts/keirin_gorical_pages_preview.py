@@ -525,7 +525,7 @@ def _read_pin(repo, pin, current):
 
 
 def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=None, display_dry_run=False,
-                   allow_display_hold=False, display_reference=None):
+                   allow_display_hold=False, display_reference=None, owner_display_bundle=False):
     from race_ai.gorical.publication import build_preview_packet
 
     odds_pin, book = _odds_snapshot(repo, day)
@@ -538,12 +538,24 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
     runner_temp = Path(os.environ['RUNNER_TEMP']).resolve()
     if runner_temp.is_relative_to(repo):
         raise ValueError('GORICAL_PAGES_PRIVATE_TEMP_REQUIRED')
+    context = dict(schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
+                   archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
+                   official_originals=packet['official_originals'], holds=packet['holds'])
+    bundle = None
     with TemporaryDirectory(prefix='gorical-pages-preview-', dir=runner_temp) as folder:
         report = stage_preview(repo, Path(folder), packet, book, cutoff_witnesses=cutoff_witnesses)
         if browser_executable is not None:
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
+        if owner_display_bundle:
+            from race_ai.gorical.owner_display import seal_preview
+            from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+            try:
+                bundle = seal_preview(Path(folder), report | context, (repo / OWNER_PUBLIC_KEY).read_bytes(), secret)
+            except (OSError, TypeError, ValueError, KeyError):
+                report['owner_display_hold'] = {'state': 'GORICAL_OWNER_DISPLAY_SEAL_HELD'}
     if display_dry_run:
         try:
             options = {}
@@ -566,9 +578,17 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             if not allow_display_hold:
                 raise
             report['display_hold'] = dict(state='GORICAL_DISPLAY_VIEW_HELD', error_type=type(error).__name__)
-    return dict(report, schema='GORICAL_PAGES_PREVIEW_PROOF_V1', day=day, code_sha=code_sha,
-                archive_commit=pin, odds_commit=odds_pin, observed_at=packet['observed_at'],
-                official_originals=packet['official_originals'], holds=packet['holds'])
+    if bundle is not None:
+        from race_ai.gorical.owner_display import write_bundle
+
+        sealed, receipt = bundle
+        try:
+            write_bundle(runner_temp, sealed)
+        except (OSError, TypeError, ValueError):
+            report['owner_display_hold'] = {'state': 'GORICAL_OWNER_DISPLAY_TRANSPORT_HELD'}
+        else:
+            report['owner_display'] = receipt
+    return report | context
 
 
 def _score_refresh(repo, current, secret, code_sha):
@@ -619,6 +639,8 @@ def main(argv=None):
     mode.add_argument('--p1-refresh', action='store_true')
     parser.add_argument('--display-dry-run', action='store_true',
                         help='Read back a private display from a pinned manual preview or the attested P1 job.')
+    parser.add_argument('--owner-display-bundle', action='store_true',
+                        help='Seal the exact private preview for its owner on an attested or pinned run.')
     parser.add_argument('--display-reference-run',
                         help='Authenticate a prior pinned manual display receipt before applying official results.')
     args = parser.parse_args(argv)
@@ -638,6 +660,10 @@ def main(argv=None):
         render_options = {}
         pinned_manual = (event == 'workflow_dispatch' and args.day and args.index_commit
                          and not (args.upstream_run or args.upstream_sha))
+        if args.owner_display_bundle:
+            if not (args.p1_refresh or pinned_manual):
+                raise ValueError('GORICAL_PAGES_OWNER_DISPLAY_PINNED_MANUAL_REQUIRED')
+            render_options['owner_display_bundle'] = True
         if args.display_dry_run:
             if not (args.p1_refresh or pinned_manual):
                 raise ValueError('GORICAL_PAGES_DISPLAY_PINNED_MANUAL_REQUIRED')

@@ -171,7 +171,35 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertIn('permissions:\n      contents: read\n      actions: read\n', preview)
         self.assertIn('PREVIEW_REVISION: ${{ needs.attest.outputs.preview_revision }}', preview)
         self.assertIn('--p1-refresh --display-dry-run --index-commit "$PREVIEW_REVISION"', preview)
-        self.assertNotIn('uses: actions/upload', preview)
+        self.assertIn('--owner-display-bundle)', preview)
+        self.assertEqual(preview.count('uses: actions/upload-artifact@'), 1)
+        self.assertIn("if: steps.preview_render.outputs.owner_display_ready == 'true'", preview)
+        self.assertIn('continue-on-error: true', preview)
+        self.assertIn('path: ${{ runner.temp }}/gorical-owner-display.sealed.json', preview)
+        self.assertIn('retention-days: 1', preview)
+
+    def test_owner_artifact_requires_sealed_readback_without_disrupting_existing_preview(self):
+        script = step('keirin-gorical-shadow.yml', 'Render a private Pages preview from the early P1 origin')
+        success = dict(schema='GORICAL_PAGES_PREVIEW_PROOF_V1',
+                       owner_display=dict(schema='GORICAL_OWNER_DISPLAY_V1', files_verified=3, private_readback=True))
+        fail = dict(schema='GORICAL_PAGES_PREVIEW_PROOF_V1',
+                    owner_display_hold=dict(state='GORICAL_OWNER_DISPLAY_SEAL_HELD'))
+        fake_python = 'python() { printf "%s\n" "$PREVIEW_PROOF"; return "$STATUS"; }\n'
+        for proof, artifact, code, ready in ((success, True, 0, True), (success, False, 0, False),
+                                              (fail, True, 0, False), (success, True, 2, False)):
+            with self.subTest(artifact=artifact, code=code, ready=ready), TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                output, summary = folder / 'output', folder / 'summary'
+                output.touch()
+                summary.touch()
+                if artifact:
+                    (folder / 'gorical-owner-display.sealed.json').write_text('cipher fixture')
+                env = dict(os.environ, PREVIEW_REVISION=HEAD, PREVIEW_PROOF=json.dumps(proof), STATUS=str(code),
+                           RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+                result = subprocess.run(['bash', '-c', fake_python + script], env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual('owner_display_ready=true' in output.read_text(), ready)
+                self.assertEqual(json.loads(summary.read_text()), proof)
 
     def execute(self, script, *, notice=None, meta=None, inventory=None, index=None, **changes):
         with TemporaryDirectory() as tmp:

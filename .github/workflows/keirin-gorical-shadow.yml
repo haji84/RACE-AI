@@ -443,6 +443,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install numpy==2.3.5 cryptography==50.0.0 'beautifulsoup4>=4.12,<5'
       - name: Render a private Pages preview from the early P1 origin
+        id: preview_render
         env:
           PREVIEW_REVISION: ${{ needs.attest.outputs.preview_revision }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
@@ -450,8 +451,24 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python -m scripts.keirin_gorical_pages_preview --p1-refresh --display-dry-run --index-commit "$PREVIEW_REVISION" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          status=0
+          output="$(python -m scripts.keirin_gorical_pages_preview --p1-refresh --display-dry-run --index-commit "$PREVIEW_REVISION" \
+            --owner-display-bundle)" || status=$?
+          printf '%s\n' "$output" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$status" = 0 ] && [ -s "$RUNNER_TEMP/gorical-owner-display.sealed.json" ] &&
+            jq -e '.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .owner_display.schema == "GORICAL_OWNER_DISPLAY_V1"
+              and .owner_display.files_verified == 3 and .owner_display.private_readback == true' <<< "$output" >/dev/null; then
+            printf 'owner_display_ready=true\n' >> "$GITHUB_OUTPUT" || :
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.preview_render.outputs.owner_display_ready == 'true'
+        continue-on-error: true
+        with:
+          name: gorical-owner-display-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-owner-display.sealed.json
+          retention-days: 1
+          if-no-files-found: error
 
   recover-origins:
     if: >-
