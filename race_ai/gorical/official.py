@@ -11,11 +11,20 @@ from time import perf_counter
 
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
 
-from .replay import JST, _scores, _summarize, seed_for
+from .replay import JST, _scores, _summarize, race_metrics, seed_for
 
 OFFICIAL_REPLAY = 'REPLAY_OF_AUTHENTICATED_OFFICIAL_INPUTS'
 LATE_LINE_FOLLOWING_RULE = 'OFFICIAL_T15_HALF_FOLLOW_PREFERENCE_AFTER_LEADER_FINAL_BACK_V1'
 COMPLETED_ACTIVITY_RULE = 'INITIAL_RESERVE_WITH_VERIFIED_COMPLETIONS_OUTSIDE_STRICT_HISTORY_V1'
+LINE_JOINT_DAY = '2026-12-02'
+LINE_JOINT_ARCHIVE = '20a960e6acdfefadd8d48fc7046201db887cdc7e'
+LINE_JOINT_PUBLIC_SCHEMA = 'GORICAL_OFFICIAL_LINE_JOINT_REPLAY_PUBLIC_V1'
+_LINE_JOINT_ARMS = ('same_trial', 'independent_marginals')
+_LINE_JOINT_COUNTS = (
+    'official_source_or_history_held', 'line_provenance_or_unknown_held', 'line_card_binding_held',
+    'all_singleton_line_held', 'single_group_held', 'authenticated_line_races',
+    'authenticated_adjacent_pairs', 'official_result_held', 'official_back_or_field_held', 'paired_races',
+)
 T15 = timedelta(minutes=15)
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
 _ROLE_PRIOR_STARTS = 8
@@ -268,6 +277,39 @@ def _authenticated_line_card(inputs, meta, coverage):
         coverage['all_singleton_line_held'] += 1
         return None
     return card
+
+
+def _line_joint_scores(probabilities, lines, truth):
+    """Score whether two observed leaders share a group on the published card."""
+    groups = {car: group for group, line in enumerate(lines) for car in line}
+    back, winner = truth['back_leader'], truth['finish'][0]
+    if (type(back) is not int or back not in groups or type(winner) is not int or winner not in groups
+            or set(groups) != {rider['number'] for rider in truth['entrants']}
+            or type(probabilities) is not dict or probabilities.keys() != set(_LINE_JOINT_ARMS)
+            or any(type(value) not in (int, float) or not 0 <= value <= 1 for value in probabilities.values())):
+        raise ValueError('GORICAL_LINE_JOINT_OUTCOME_OR_LAW')
+    outcome = [1 if groups[back] == groups[winner] else 2]
+    return {arm: race_metrics({'1': mass, '2': 1 - mass}, outcome, top_k=1)
+            for arm, mass in probabilities.items()}
+
+
+def public_line_joint_replay(report):
+    from .model import MODEL_VERSION
+
+    comparison = report['line_joint_comparison']
+    counts = {key: comparison['coverage'].get(key, 0) for key in _LINE_JOINT_COUNTS}
+    attempted, replayed = report['attempted'], report['replayed_inputs']
+    paired = counts['paired_races']
+    if ((report['scope'], report['day'], report['archive_commit']) != (OFFICIAL_REPLAY, LINE_JOINT_DAY, LINE_JOINT_ARCHIVE)
+            or any(type(value) is not int or value < 0 for value in (*counts.values(), attempted, replayed))
+            or not 0 <= paired <= replayed <= counts['authenticated_line_races'] <= attempted <= 96
+            or report['model_version'] != (MODEL_VERSION if replayed else None)
+            or counts['official_result_held'] + counts['official_back_or_field_held'] + paired != replayed):
+        raise ValueError('GORICAL_LINE_JOINT_PUBLIC_BINDING')
+    return dict(schema=LINE_JOINT_PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, day=LINE_JOINT_DAY,
+                archive_commit=LINE_JOINT_ARCHIVE, model_version=MODEL_VERSION,
+                attempted=attempted, replayed_inputs=replayed, counts=counts, independent_future_races=0,
+                state='SCORED_RESEARCH_ONLY' if paired else 'HELD_NO_AUTHENTICATED_PAIRS')
 
 
 def _line_evidence_counts(inputs, *, learn_role_form=False):
@@ -763,13 +805,15 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                         compare_historical_back_tactics=False, compare_programmed_motion=False, compare_rider_pace=False,
                         compare_late_line_following=False, compare_recent_race_load=False,
                         compare_acceleration_crossings=False, compare_matchup=False,
-                        round_history_lookback_days=None, include_completed_activity=False):
+                        round_history_lookback_days=None, include_completed_activity=False, compare_line_joint=False):
     """Recompute at T−15; select official truth after all forecasts are formed."""
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     from research.chatgpt_dt_r1.official_history import EXTENDED_RESEARCH_LOOKBACK_DAYS, LOOKBACK_DAYS, OfficialHistory, _HistoryHold
     from research.chatgpt_dt_r1.venues import VenueStore
 
+    if type(compare_line_joint) is not bool:
+        raise ValueError('GORICAL_LINE_JOINT_FLAG')
     if not 1 <= count <= 96 or not private_pem:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_REQUIRES_EXISTING_OWNER_KEY_AND_BOUNDED_SAMPLE')
     if type(include_completed_activity) is not bool or (include_completed_activity and (
@@ -788,8 +832,16 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             compare_profile_finish_form, compare_historical_geometry, compare_ordered_mc_calibration,
             compare_line_formation_sensitivity, compare_historical_back_tactics, compare_programmed_motion,
             compare_rider_pace, compare_late_line_following, compare_recent_race_load,
-            compare_acceleration_crossings, compare_matchup)) > 1:
+            compare_acceleration_crossings, compare_matchup, compare_line_joint)) > 1:
         raise ValueError('GORICAL_OFFICIAL_REPLAY_COMPARE_ONE_CANDIDATE')
+    if compare_line_joint:
+        from .model import MODEL_VERSION, SimulationConfig
+
+        if (day != LINE_JOINT_DAY or index_commit != LINE_JOINT_ARCHIVE or count != 96
+                or config != SimulationConfig() or verify_half_lap_time or verify_line_evidence
+                or datetime.now(timezone.utc).astimezone(JST).date() <= checked_day(day)):
+            raise ValueError('GORICAL_LINE_JOINT_REQUIRES_REGISTERED_REPLAY')
+        joint_counts, joint_cards, joint_scores = Counter(), {}, defaultdict(list)
     screened_matchup = compare_matchup and day == _MATCHUP_NOV28_DAY
     if compare_matchup:
         from .matchup_trial import MATCHUP_SCHEMA, MATCHUP_VERSION
@@ -845,6 +897,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
     timing = reader.with_half_lap(store) if compare_rider_pace else None
     client, cache = GitHubEvidenceClient(), {}
     venues = VenueStore.load()
+    if compare_line_joint and store.head != index_commit:
+        raise ValueError('GORICAL_LINE_JOINT_OFFICIAL_ARCHIVE_BINDING')
     ids = sorted(store.index['originals'])
     selected_ids = ids[:count]
     if compare_rider_pace:
@@ -892,6 +946,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
                                     reader=reader, venues=venues, at=at, **history_options)
         except (KeyError, ValueError, OSError) as error:
             coverage['official_source_or_history_held'] += 1
+            if compare_line_joint:
+                joint_counts['official_source_or_history_held'] += 1
             if screened_matchup:
                 key = ('matchup_target_after_t15_held' if isinstance(error, _MatchupTargetAfterT15)
                        else 'matchup_source_or_history_held')
@@ -912,6 +968,19 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         if verify_half_lap_time and not include_times:
             timing_coverage['geometry_missing'] += 1
         options = {'include_half_lap_times': True} if include_times else {}
+        if compare_line_joint:
+            try:
+                card = _authenticated_line_card(inputs, meta, joint_counts)
+            except (KeyError, TypeError, ValueError):
+                joint_counts['line_card_binding_held'] += 1
+                continue
+            if card is None:
+                continue
+            if len(card['lines']) < 2:
+                joint_counts['single_group_held'] += 1
+                continue
+            joint_cards[race_id] = card
+            options['include_line_joint'] = True
         try:
             prediction = predict(inputs.card, inputs.history, seed=seed, config=config, **options)
         except ValueError as error:
@@ -927,6 +996,8 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
             timing_coverage['simulated_rider_starts'] += len(prediction['half_lap_times'])
         cases[race_id] = prediction
         model_version = prediction['model_version']
+        if compare_line_joint and model_version != MODEL_VERSION:
+            raise ValueError('GORICAL_LINE_JOINT_MODEL_VERSION')
         coverage['input_races_with_prior_history'] += bool(inputs.history)
         coverage['training_race_references'] += len(inputs.history)
         candidate_options = {}
@@ -1223,12 +1294,29 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         except (_HistoryHold, KeyError, ValueError):
             truth = None
         if truth is None:
+            if compare_line_joint:
+                joint_counts['official_result_held'] += 1
             coverage['normal_official_result_unavailable'] += 1
             if simulated_times:
                 timing_coverage['official_result_unavailable'] += 1
             if race_id in candidates:
                 pair_coverage['candidate_official_result_held'] += 1
             continue
+        if compare_line_joint:
+            card = joint_cards[race_id]
+            try:
+                if (row['race_id'] != race_id or clock(row['cutoff_at']) != clock(meta['cutoff_at'])
+                        or row['source_original_evidence_sha256'] != checked_sha(meta['evidence_sha256'])
+                        or truth['entrants'] != card['entrants']):
+                    raise ValueError('GORICAL_LINE_JOINT_RESULT_BINDING')
+                checked_sha(row['result_revision_evidence_sha256'])
+                paired = _line_joint_scores(prediction['same_line_back_to_winner'], card['lines'], truth)
+            except (KeyError, TypeError, ValueError):
+                joint_counts['official_back_or_field_held'] += 1
+                continue
+            joint_counts['paired_races'] += 1
+            for arm, score in paired.items():
+                joint_scores[arm].append(score)
         current = _scores(prediction, truth['finish'], truth['back_leader'])
         for outcome, score in current.items():
             measured[outcome].append(score)
@@ -1297,6 +1385,11 @@ def run_official_replay(*, repo, day, index_commit, private_pem, count, predict,
         scores={key: _summarize(values) for key, values in measured.items()},
         elapsed_seconds=round(perf_counter() - started, 3),
     )
+    if compare_line_joint:
+        report['line_joint_comparison'] = dict(
+            endpoint='SAME_PUBLISHED_LINE_AT_OFFICIAL_FINAL_BACK_AND_WINNER_V1',
+            coverage=dict(joint_counts), scores={arm: _summarize(rows) for arm, rows in joint_scores.items()},
+        )
     if compare_cutoff_time_band:
         report['cutoff_time_band_comparison'] = dict(
             _single_day_comparison(pair_coverage, matched), feature='time_band',
