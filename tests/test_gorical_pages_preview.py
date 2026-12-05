@@ -297,6 +297,54 @@ class GoricalPagesPreviewTests(unittest.TestCase):
         self.assertEqual(exit_code, 2)
         self.assertEqual(json.loads(output.getvalue())['reason'], 'GORICAL_PAGES_RELEASE_PINNED_DRY_RUN_REQUIRED')
 
+    def test_release_owner_bundle_contains_the_rehearsed_html_and_stylesheet(self):
+        from race_ai.gorical import owner_display
+
+        source = packet()
+        source['races'][0].update(
+            trifecta=['1-2-3'], ticket_selection=dict(policy='gorical-variable-v1',
+                confidence=dict(status='UNCALIBRATED', main_probability=.4, selected_probability=.4,
+                                selected_mc_standard_error=.015, trials=1000)))
+        release_paths = ('gorical/index.html', 'gorical/gorical.css')
+
+        def file_hashes(stage, paths):
+            return {path: sha256((stage / path).read_bytes()).hexdigest() for path in paths}
+
+        def rehearse(_repo, stage, base):
+            return dict(pages_base=base, file_sha256=file_hashes(stage, release_paths))
+
+        def seal(stage, report, _public, _private):
+            html = (stage / 'gorical/index.html').read_text()
+            self.assertIn('先行版', html)
+            self.assertIn('表示版の生成時刻', html)
+            self.assertNotIn('初回表示時刻', html)
+            self.assertEqual(sha256(html.encode()).hexdigest(), report['html_sha256'])
+            manifest = digest(file_hashes(stage, (*release_paths, 'style.css')))
+            return b'fixture-cipher', dict(private_readback=True, file_manifest_sha256=manifest)
+
+        cutoff = clock(OBSERVED)
+        with (TemporaryDirectory() as runner, patch.dict(os.environ, {'RUNNER_TEMP': runner}),
+              patch.object(pages, 'datetime') as runtime_clock,
+              patch.object(publication, 'build_preview_packet', return_value=source),
+              patch.object(pages, '_odds_snapshot', return_value=(None, None)),
+              patch('race_ai.gorical.pages_release.rehearse_first_release', side_effect=rehearse),
+              patch.object(owner_display, 'seal_preview', side_effect=seal) as sealer):
+            runtime_clock.now.return_value = cutoff
+            result = pages._render_report(ROOT, DAY, source['archive_commit'], b'fixture', cutoff, 'c' * 40,
+                                          publication_base='b' * 40, display_dry_run=True, owner_display_bundle=True)
+            sealer.assert_called_once()
+            self.assertTrue(result['owner_display']['private_readback'])
+            self.assertEqual(result['release_rehearsal']['owner_file_manifest_sha256'],
+                             result['owner_display']['file_manifest_sha256'])
+            self.assertEqual([path.name for path in Path(runner).iterdir()], [owner_display.FILENAME])
+            (Path(runner) / owner_display.FILENAME).unlink()
+            sealer.side_effect = None
+            sealer.return_value = b'wrong-cipher', dict(file_manifest_sha256='f' * 64)
+            with self.assertRaisesRegex(ValueError, 'GORICAL_PAGES_RELEASE_OWNER_MANIFEST'):
+                pages._render_report(ROOT, DAY, source['archive_commit'], b'fixture', cutoff, 'c' * 40,
+                                     publication_base='b' * 40, display_dry_run=True, owner_display_bundle=True)
+            self.assertEqual(list(Path(runner).iterdir()), [])
+
     def test_private_display_reads_original_receipt_then_retains_the_first_display_with_official_result(self):
         before = packet()
         first = clock(OBSERVED) + timedelta(seconds=5)

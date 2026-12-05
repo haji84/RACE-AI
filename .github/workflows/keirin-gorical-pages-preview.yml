@@ -167,7 +167,8 @@ jobs:
             exit "$status"
           fi
           proof="$(jq -ce --arg browser "$GORICAL_PREVIEW_BROWSER_CHECK" --arg display "$GORICAL_DISPLAY_DRY_RUN" \
-            --arg reference "$reference_run" --arg base "$publication_base" '
+            --arg reference "$reference_run" --arg base "$publication_base" \
+            --arg bundle "${GORICAL_OWNER_DISPLAY_BUNDLE:-false}" '
             select(.schema == "GORICAL_PAGES_PREVIEW_PROOF_V1" and .published == false and .display_hold == null
               and ($browser != "true" or .browser_verification.schema == "GORICAL_PAGES_BROWSER_VERIFICATION_V1")
               and (if $display == "true" then
@@ -211,7 +212,8 @@ jobs:
                 . as $preview | .release_rehearsal |
                 keys == (["schema", "pages_base", "base_tree", "staged_tree", "restored_tree",
                   "shared_stylesheet_blob", "release_paths", "file_sha256", "published", "snapshot_sha256",
-                  "rendered_races", "rendered_results", "rendered_quotes", "evidence_sha256"] | sort)
+                  "rendered_races", "rendered_results", "rendered_quotes", "evidence_sha256"]
+                  + (if $bundle == "true" then ["owner_file_manifest_sha256"] else [] end) | sort)
                   and .schema == "GORICAL_PAGES_RELEASE_REHEARSAL_V1" and .published == false
                   and .pages_base == $base and .base_tree == .restored_tree and .base_tree != .staged_tree
                   and .release_paths == ["gorical/gorical.css", "gorical/index.html"]
@@ -222,6 +224,9 @@ jobs:
                   and .rendered_races == $preview.display_view.rendered_races and .rendered_races > 0
                   and .rendered_results == $preview.display_view.rendered_results
                   and ($browser != "true" or $preview.browser_verification.html_sha256 == .file_sha256["gorical/index.html"])
+                  and (if $bundle == "true" then (.owner_file_manifest_sha256 | test("^[a-f0-9]{64}$"))
+                    and .owner_file_manifest_sha256 == $preview.owner_display.file_manifest_sha256
+                    and $preview.owner_display.private_readback == true else true end)
               end))' <<< "$output")"
           printf '%s\n' "$proof"
           {

@@ -113,7 +113,8 @@ def _render_race(row, quotes, at, market_cutoff=None, *, release_candidate=False
     t3, n3 = _tickets(title_trifecta, row['trifecta'], quotes.get('3t'),
                       show_odds=show_odds, confidence=selection['confidence'] if selection is not None else None)
     t2, n2 = _tickets('二車単 上位2点', row['exacta'], quotes.get('2t'), show_odds=show_odds)
-    first_display = (f"\n    <div><dt>初回表示時刻</dt><dd>{_time_tag(row['first_display_at'])}</dd></div>"
+    display_clock_label = '表示版の生成時刻' if release_candidate else '初回表示時刻'
+    first_display = (f"\n    <div><dt>{display_clock_label}</dt><dd>{_time_tag(row['first_display_at'])}</dd></div>"
                      if 'first_display_at' in row else '')
     odds_cutoff = (f'\n    <div><dt>オッズ表示の締切</dt><dd>{_time_tag(market_cutoff.isoformat())}</dd></div>'
                    if market_cutoff is not None and (n3 or n2) else '')
@@ -349,7 +350,8 @@ def _restore_display_reference(repo, day, pin, secret, reference):
 
 
 def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, publication_at, previous=None,
-                           publication_base=None, book=None, cutoff_witnesses=None, browser_executable=None):
+                           publication_base=None, book=None, cutoff_witnesses=None, browser_executable=None,
+                           owner_release=None):
     """Stage and verify display bytes in a private directory outside the HTML tree."""
     from race_ai.gorical.publication import checked_display_snapshot, display_snapshot_path, project_display_snapshot
     from race_ai.keirin_note_view import canonical
@@ -408,11 +410,24 @@ def _stage_display_dry_run(repo, runner_temp, packet, preview_packet_sha, *, pub
             proof = rehearse_first_release(repo, candidate, publication_base)
             proof.update(snapshot_sha256=receipt['snapshot_sha256'],
                          **{key: rendered[key] for key in ('rendered_races', 'rendered_results', 'rendered_quotes')})
-            view['release_rehearsal'] = dict(proof, evidence_sha256=digest(proof))
             if browser_executable is not None:
                 from race_ai.gorical.pages_browser import verify_preview_in_browser
 
                 view['browser_verification'] = verify_preview_in_browser(candidate, rendered, browser_executable)
+            if owner_release is not None:
+                from race_ai.gorical.owner_display import seal_preview, write_bundle
+                from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
+
+                context, secret = owner_release
+                sealed, owner = seal_preview(candidate, rendered | context, (repo / OWNER_PUBLIC_KEY).read_bytes(), secret)
+                shared_sha256 = sha256((candidate / 'style.css').read_bytes()).hexdigest()
+                manifest = digest(proof['file_sha256'] | {'style.css': shared_sha256})
+                if owner['file_manifest_sha256'] != manifest:
+                    raise ValueError('GORICAL_PAGES_RELEASE_OWNER_MANIFEST')
+                write_bundle(runner_temp, sealed)
+                view['owner_display'] = owner
+                proof['owner_file_manifest_sha256'] = manifest
+            view['release_rehearsal'] = dict(proof, evidence_sha256=digest(proof))
         return receipt, view
 
 
@@ -631,7 +646,7 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             from race_ai.gorical.pages_browser import verify_preview_in_browser
 
             report['browser_verification'] = verify_preview_in_browser(Path(folder), report, browser_executable)
-        if owner_display_bundle:
+        if owner_display_bundle and publication_base is None:
             from race_ai.gorical.owner_display import seal_preview
             from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
 
@@ -645,6 +660,8 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
             if publication_base is not None:
                 options.update(publication_base=publication_base, book=book, cutoff_witnesses=cutoff_witnesses,
                                browser_executable=browser_executable)
+                if owner_display_bundle:
+                    options['owner_release'] = context, secret
             if display_reference is not None:
                 previous = _restore_display_reference(repo, day, pin, secret, display_reference)
                 old = {row['race_id']: row['result_top3'] for row in previous['races']}
@@ -664,6 +681,8 @@ def _render_report(repo, day, pin, secret, at, code_sha, *, browser_executable=N
                 report['release_rehearsal'] = report['display_view'].pop('release_rehearsal')
                 if browser_executable is not None:
                     report['browser_verification'] = report['display_view'].pop('browser_verification')
+                if owner_display_bundle:
+                    report['owner_display'] = report['display_view'].pop('owner_display')
         except (OSError, TypeError, ValueError, KeyError) as error:
             if not allow_display_hold:
                 raise
