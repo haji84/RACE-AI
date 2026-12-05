@@ -363,6 +363,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     official timing observations using the same admitted slots.
     An optional empty publication_binding['v2_settlement_proofs'] collects
     private official revision to proof digest bindings after conflict removal.
+    An owner display may also request proof for one named official revision,
+    including a verified legacy original without variable ticket selection.
     The optional first-home input contains the pinned observation packet SHA
     and reviewed rows. A held packet is represented by a missing row sequence.
     """
@@ -403,7 +405,13 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     diagnostic_groups = {} if error_hypotheses is not None else None
     exceptional_scores = {}
     selection_outcomes = {}
-    selection_proofs = publication_binding.get('v2_settlement_proofs') if publication_binding is not None else None
+    selection_proofs, owner_result_revision = None, None
+    owner_result_matches = []
+    if publication_binding is not None:
+        selection_proofs = publication_binding.get('v2_settlement_proofs')
+        if 'owner_display_result_revision' in publication_binding:
+            owner_result_revision = checked_sha(publication_binding['owner_display_result_revision'])
+            publication_binding.pop('owner_display_result_proof_sha256', None)
     lap_readbacks = {} if trajectory_coverage is not None else None
     first_home_trials = {}
     if first_home_observations is not None:
@@ -561,12 +569,15 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         if slot in selection_outcomes:
             policy, outcome = selection_outcomes[slot]
             selection_scores[policy][version].append(outcome)
-            if selection_proofs is not None:
-                # The authenticated encrypted selection is V2-only. Bind the
-                # official revision actually scored, even if later than a notice.
-                selection_proofs[selected] = None if selected in selection_proofs else digest(dict(
-                    slot_sha256=slot, origin_evidence_sha256=seen[slot][1],
-                    official_result_revision_sha256=selected))
+        record_v2 = slot in selection_outcomes and selection_proofs is not None
+        record_owner_result = owner_result_revision is not None and selected == owner_result_revision
+        if record_v2 or record_owner_result:
+            result_proof = digest(dict(slot_sha256=slot, origin_evidence_sha256=seen[slot][1],
+                                       official_result_revision_sha256=selected))
+            if record_v2:
+                selection_proofs[selected] = None if selected in selection_proofs else result_proof
+            if record_owner_result:
+                owner_result_matches.append(result_proof)
         scores, (comparator_proof, paired, holds), (matched, matched_hold), pace, half_lap, ordered = metrics
         if diagnostic_groups is not None:
             timing_diagnosis = (None, 'baseline_timing_evidence_held') if baseline_hold else half_lap
@@ -703,6 +714,8 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
         # The optional comparator proof and score arithmetic are private.
         publication_binding['input_binding_sha256'] = digest(dict(
             day_jst=day, verified_inputs=[entry[:6] for entry in fingerprint]))
+        if len(owner_result_matches) == 1:
+            publication_binding['owner_display_result_proof_sha256'] = owner_result_matches[0]
     if trajectory_coverage is not None:
         accepted_readbacks = [lap_readbacks[slot] for slot in decisions.keys() & lap_readbacks.keys()]
         trajectory_coverage.update(

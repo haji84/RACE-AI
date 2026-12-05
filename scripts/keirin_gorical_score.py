@@ -824,7 +824,8 @@ def main():
             scored_at = datetime.now(timezone.utc)
             error_hypotheses, preservation_coverage, publication_binding, trajectory_coverage = {}, {}, {}, {}
             if result_notice is not None and result_notice['day'] == day:
-                publication_binding['v2_settlement_proofs'] = {}
+                publication_binding.update(v2_settlement_proofs={},
+                                           owner_display_result_revision=result_notice['result_sha256'])
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
                                     publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
@@ -865,9 +866,13 @@ def main():
                           saved=saved, code_sha=code_sha, official_index_commit=index)
             if (result_notice is not None and result_notice['day'] == day and public_report['counts'].get('scored', 0)
                     and re.fullmatch(r'[0-9a-f]{40}', saved.get('revision') or '')):
-                proof = publication_binding['v2_settlement_proofs'].get(result_notice['result_sha256'])
-                if type(proof) is str and re.fullmatch(r'[0-9a-f]{64}', proof):
-                    logged['v2_settlement_proof_sha256'] = proof
+                selection_proof = publication_binding['v2_settlement_proofs'].get(result_notice['result_sha256'])
+                if type(selection_proof) is str and re.fullmatch(r'[0-9a-f]{64}', selection_proof):
+                    logged['v2_settlement_proof_sha256'] = selection_proof
+                owner_proof = publication_binding.get('owner_display_result_proof_sha256')
+                if type(owner_proof) is str and re.fullmatch(r'[0-9a-f]{64}', owner_proof):
+                    if owner_proof != selection_proof:
+                        logged['owner_display_result_proof_sha256'] = owner_proof
                     if preview_ready and saved['written'] is True:
                         owner_display_day = day
             trajectory = _trajectory_evidence(day, index, code_sha, public_report, trajectory_coverage)

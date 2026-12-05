@@ -175,6 +175,14 @@ class GoricalSettlementTests(unittest.TestCase):
         self.assertEqual(set(updated['v2_settlement_proofs']), {'a' * 64})
         self.assertNotIn(expected, updated['v2_settlement_proofs'].values())
 
+        row, raw, proof = self.legacy_record()
+        for records, revisions in (([entry], []), ([(row, raw, proof)], [selected]),
+                                   ([entry, (row, raw, proof)], [selected])):
+            sink = {'v2_settlement_proofs': {}}
+            self.score(records=records, revisions=revisions, publication_binding=sink)
+            self.assertFalse(sink['v2_settlement_proofs'])
+
+    def legacy_record(self):
         legacy = freeze.codec.decrypt_evidence(self.raw, self.private)
         legacy['schema'] = freeze.LEGACY_SCHEMA
         legacy.pop('ticket_selection')
@@ -182,11 +190,26 @@ class GoricalSettlementTests(unittest.TestCase):
         row = dict(self.row, cipher_sha256=sha256(raw).hexdigest())
         proof = dict(self.proof, cipher_sha256=row['cipher_sha256'])
         proof['evidence_sha256'] = digest({k: v for k, v in proof.items() if k != 'evidence_sha256'})
-        for records, revisions in (([entry], []), ([(row, raw, proof)], [selected]),
-                                   ([entry, (row, raw, proof)], [selected])):
-            sink = {'v2_settlement_proofs': {}}
-            self.score(records=records, revisions=revisions, publication_binding=sink)
-            self.assertFalse(sink['v2_settlement_proofs'])
+        return row, raw, proof
+
+    def test_owner_result_proof_admits_a_legacy_original_only_for_its_verified_latest_result(self):
+        legacy = self.legacy_record()
+        row, _, proof = legacy
+        selected = self.result['result_revision_evidence_sha256']
+        expected = digest(dict(slot_sha256=row['slot_sha256'], origin_evidence_sha256=proof['evidence_sha256'],
+                               official_result_revision_sha256=selected))
+        binding = {'owner_display_result_revision': selected, 'v2_settlement_proofs': {}}
+        self.assertEqual(self.score(records=[legacy], publication_binding=binding), self.score(records=[legacy]))
+        self.assertEqual(binding['owner_display_result_proof_sha256'], expected)
+        self.assertEqual(binding['v2_settlement_proofs'], {})
+
+        corrected = dict(self.result, result_revision_evidence_sha256='a' * 64)
+        conflict = (self.row, self.raw, self.proof)
+        for arguments in (dict(revisions=[]), dict(result=corrected, revisions=[selected, 'a' * 64]),
+                          dict(records=[legacy, conflict])):
+            attempted = {'owner_display_result_revision': selected}
+            self.score(**({'records': [legacy]} | arguments), publication_binding=attempted)
+            self.assertNotIn('owner_display_result_proof_sha256', attempted)
 
     def test_error_hypotheses_are_bound_to_the_same_score_and_exclude_duplication_and_holds(self):
         record = (self.row, self.raw, self.proof)
