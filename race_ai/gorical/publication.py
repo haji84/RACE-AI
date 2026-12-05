@@ -244,8 +244,8 @@ def _result(payload, store, reader, at, cars, *, owner_result=None):
 
 
 def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=None,
-                         owner_result_sha256=None, owner_result_witness=None):
-    """Read a fixed archive, keeping the optional exact owner result witness outside the packet."""
+                         owner_result_sha256=None, owner_result_witness=None, forecast_coverage=None):
+    """Read a fixed archive and return optional diagnostic witnesses outside the packet."""
     from race_ai import keirin_official_nationwide_records as official
     from research.chatgpt_dt_r1.official_history import OfficialHistory
 
@@ -254,6 +254,8 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
 
     day = checked_day(day).isoformat()
     _need(type(at) is datetime and bool(private_pem) and type(pin) is str and _COMMIT.fullmatch(pin), 'INPUTS')
+    _need(forecast_coverage is None or (type(forecast_coverage) is dict and not forecast_coverage),
+          'COVERAGE_WITNESS_INPUT')
     at = clock(at.isoformat())
     store = official.RecordStore(repo, day, index_commit=pin, reuse_owner_key=True)
     _need(store.head == pin, 'ARCHIVE_BINDING')
@@ -270,11 +272,14 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
         _need(clock(owner_result['observed_at']) < at, 'OWNER_RESULT_CLOCK')
     reader = OfficialHistory(store, private_pem)
     holds, archive_holds, admitted = Counter(), Counter(), {}
+    verified_slots = set()
     errors = (KeyError, TypeError, ValueError, OSError, OverflowError)
     for expected, raw, proof in verify_day_records(repo, pin, day, holds=archive_holds):
         try:
-            row, payload = _verified_payload(expected, raw, proof, day, private_pem)
             verified = clock(proof['latest_server_evidence_at'])
+            if forecast_coverage is not None and verified <= at:
+                verified_slots.add(expected['slot_sha256'])
+            row, payload = _verified_payload(expected, raw, proof, day, private_pem)
         except errors:
             holds['origin_or_cipher_held'] += 1
             continue
@@ -316,6 +321,11 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
     races.sort(key=lambda row: (clock(row['cutoff_at']), row['race_id']))
     packet = checked_packet(dict(schema=SCHEMA, day=day, observed_at=at.isoformat(), archive_commit=pin,
                                  official_originals=len(originals), holds=dict(holds), races=races))
+    if forecast_coverage is not None:
+        from .preservation import summarize_preview_gaps
+
+        forecast_coverage.update(summarize_preview_gaps(
+            store, originals, verified_slots, {row['race_id'] for row in races}, at=at))
     if owner_result_witness is not None:
         row = next((row for row in packet['races'] if row['race_id'] == owner_race), None)
         _need(row is not None and row['result_status'] in ('HELD', 'VERIFIED'), 'OWNER_RESULT_ROW')

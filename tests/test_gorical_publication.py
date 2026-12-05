@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.gorical import freeze, publication, shadow_archive
 from research.chatgpt_dt_r1.official_history import OfficialHistory
-from research.chatgpt_dt_r1.policy import digest
+from research.chatgpt_dt_r1.policy import clock, digest
 from tests import test_gorical_freeze as fixture
 from tests import test_gorical_settlement as settlement_fixture
 
@@ -104,6 +104,75 @@ class GoricalPublicationTests(unittest.TestCase):
         row['forecast_sha256'] = 'f' * 64
         with self.assertRaises(ValueError):
             publication.checked_packet(packet)
+
+    def test_preview_coverage_exposes_stage_and_cutoff_without_changing_packet(self):
+        from race_ai.gorical import preservation
+
+        as_of = fixture.CUTOFF + timedelta(minutes=10)
+        extra_ids = [fixture.RACE[:8] + f'22{number:02d}' for number in (1, 2, 3)]
+        missing, awaiting, later = extra_ids
+        extra_originals = {
+            race: dict(cutoff_at=(as_of + timedelta(minutes=minutes)).isoformat(),
+                       observed_at=self.original['observed_at'])
+            for race, minutes in ((missing, 14), (awaiting, 15), (later, 45))
+        }
+        frozen = {freeze._slot(fixture.DAY, fixture.RACE), freeze._slot(fixture.DAY, awaiting)}
+        with (self._pinned_reader() as (_, reader),
+              patch.object(preservation, 'frozen_slots', return_value=frozen)):
+            reader.return_value.index['originals'].update(extra_originals)
+            plain = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                                                     self.witness.private, at=as_of)
+        report = {}
+        with (self._pinned_reader() as (_, reader),
+              patch.object(preservation, 'frozen_slots', return_value=frozen)):
+            reader.return_value.index['originals'].update(extra_originals)
+            packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                                                      self.witness.private, at=as_of, forecast_coverage=report)
+        self.assertEqual(packet, plain)
+        self.assertEqual(report['state'], 'MEASURED')
+        self.assertEqual(report['counts'], dict(official_inputs=4, ready_for_preview_projection=1,
+                                                without_frozen_forecast=2, frozen_without_verified_origin=1,
+                                                verified_origin_held_at_projection=0,
+                                                t15_due_without_frozen_forecast=1,
+                                                t15_due_frozen_without_verified_origin=1))
+        self.assertEqual(report['next_missing_origin_t15'], (as_of + timedelta(minutes=30)).isoformat())
+        for race in extra_ids:
+            self.assertNotIn(race, str(report))
+
+    def test_coverage_records_display_hold_and_inconsistent_inventory(self):
+        from race_ai.gorical import preservation
+
+        slot = freeze._slot(fixture.DAY, fixture.RACE)
+        store = Mock(repo='.', head=fixture.COMMIT, day=fixture.DAY)
+        _, _, origin = self.records[0]
+        at = clock(origin['latest_server_evidence_at'])
+        originals = {fixture.RACE: self.original}
+        with patch.object(preservation, 'frozen_slots', return_value={slot}):
+            report = preservation.summarize_preview_gaps(store, originals, {slot}, set(), at=at)
+        self.assertEqual(report['counts']['verified_origin_held_at_projection'], 1)
+        self.assertEqual(report['counts']['frozen_without_verified_origin'], 0)
+        self.assertIsNone(report['next_missing_origin_t15'])
+        with patch.object(preservation, 'frozen_slots', return_value=set()):
+            report = preservation.summarize_preview_gaps(store, originals, {slot}, set(), at=at)
+        self.assertEqual(report['state'], 'HELD_P1_ARCHIVE_CARDINALITY')
+        self.assertIsNone(report['counts'])
+
+    def test_preview_coverage_holds_an_archived_origin_observed_after_the_preview(self):
+        from race_ai.gorical import preservation
+
+        slot = freeze._slot(fixture.DAY, fixture.RACE)
+        _, _, origin = self.records[0]
+        as_of = clock(origin['latest_server_evidence_at']) - timedelta(seconds=1)
+        coverage = {}
+        with (self._pinned_reader(),
+              patch.object(preservation, 'frozen_slots', return_value={slot})):
+            packet = publication.build_preview_packet('.', fixture.DAY, fixture.COMMIT,
+                                                      self.witness.private, at=as_of, forecast_coverage=coverage)
+        self.assertEqual(packet['races'], [])
+        self.assertEqual(packet['holds'], {'origin_after_observation': 1})
+        self.assertEqual(coverage['counts']['without_frozen_forecast'], 0)
+        self.assertEqual(coverage['counts']['frozen_without_verified_origin'], 1)
+        self.assertEqual(coverage['counts']['ready_for_preview_projection'], 0)
 
     def test_current_selection_projects_the_same_picks_and_keeps_confidence_immutable(self):
         from scripts import keirin_gorical_pages_preview as pages
