@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta, timezone
 from itertools import islice
+import json
 import os
 from pathlib import Path
 import re
@@ -9,12 +10,13 @@ import sys
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
-from race_ai.gorical.origin import verify_official_source_ready
-from race_ai.gorical.pace_archive import EVENTS, WORKFLOW, is_repository, read_pace_evidence
+from race_ai.gorical.origin import DISPATCH_ACTOR, DISPATCH_ACTOR_ID, verify_official_source_ready
+from race_ai.gorical.pace_archive import EVENTS, WORKFLOW, _is_actions_bot, is_repository, read_pace_evidence
 from race_ai.gorical.replay import JST
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, PACE_WORKFLOW_RUNS
 from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS
 from research.chatgpt_dt_r1.policy import clock
+from scripts.keirin_gorical_nightly_admission import in_recovery_window
 
 
 RUNS = PACE_WORKFLOW_RUNS
@@ -28,11 +30,84 @@ READY = 'READY_CLOSED_PACE_WINDOW'
 READY_UNVERIFIED = 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED'
 MAX_PRIOR_PROOFS = 8
 MAX_LATE_APPEND_READBACKS = 16
+LATE_RESULT_NOTICE = 'keirin-gorical-pace-late-results-ready'
+RESULT_OBSERVER = '.github/workflows/keirin-result-live.yml'
+RESULT_WRITER_STEP = 'Observe admitted results and publish each encrypted update'
 
 
 def _need(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def _dispatch_event(env):
+    with Path(env['GITHUB_EVENT_PATH']).open('rb') as source:
+        raw = source.read(262_145)
+    _need(0 < len(raw) <= 262_144, 'GORICAL_PACE_DISPATCH_SIZE')
+    event = json.loads(raw)
+    _need(type(event) is dict, 'GORICAL_PACE_DISPATCH_OBJECT')
+    return event
+
+
+def _late_result_writer_window(client, run_id, head, now):
+    root = f'/actions/runs/{run_id}'
+    origin = client.json(root + '/attempts/1')
+    _need(origin.get('id') == run_id and type(origin.get('run_attempt')) is int and origin['run_attempt'] == 1
+          and origin.get('head_sha') == head and origin.get('head_branch') == 'main'
+          and origin.get('path') == RESULT_OBSERVER and origin.get('status') in ('in_progress', 'completed')
+          and (origin.get('event') == 'schedule' or
+               (origin.get('event') == 'workflow_dispatch'
+                and origin.get('display_title') == 'KEIRIN official result observation'))
+          and all(is_repository(origin.get(field)) for field in ('repository', 'head_repository')),
+          'GORICAL_PACE_LATE_RESULT_RUN')
+    inventory = client.json(root + '/jobs?per_page=100&filter=all')
+    jobs = inventory.get('jobs')
+    _need(type(jobs) is list and type(inventory.get('total_count')) is int
+          and inventory['total_count'] == len(jobs) <= 100 and all(type(job) is dict for job in jobs),
+          'GORICAL_PACE_LATE_RESULT_JOBS')
+    writers = [job for job in jobs if job.get('name') == 'observe-results'
+               and type(job.get('run_attempt')) is int and job['run_attempt'] == 1]
+    _need(len(writers) == 1, 'GORICAL_PACE_LATE_RESULT_JOB')
+    job, = writers
+    _need(job.get('run_id') == run_id and job.get('head_sha') == head
+          and job.get('status') in ('in_progress', 'completed') and type(job.get('steps')) is list,
+          'GORICAL_PACE_LATE_RESULT_JOB')
+    steps = [step for step in job['steps'] if type(step) is dict and step.get('name') == RESULT_WRITER_STEP]
+    _need(len(steps) == 1 and steps[0].get('status') == 'completed' and steps[0].get('conclusion') == 'success',
+          'GORICAL_PACE_LATE_RESULT_WRITER')
+    started, finished = (clock(steps[0][key]) for key in ('started_at', 'completed_at'))
+    _need(clock(origin['created_at']) <= clock(job['started_at']) <= started < finished <= now
+          and (job.get('completed_at') is None or finished <= clock(job['completed_at']) <= now),
+          'GORICAL_PACE_LATE_RESULT_WRITER_CLOCK')
+    return started, finished
+
+
+def _late_result_archive(repo, client, env, event, now):
+    _need(env.get('GITHUB_RUN_ATTEMPT') == '1' and env.get('GITHUB_ACTOR') == DISPATCH_ACTOR
+          and env.get('GITHUB_ACTOR_ID') == str(DISPATCH_ACTOR_ID)
+          and _is_actions_bot(event.get('sender')) and is_repository(event.get('repository')),
+          'GORICAL_PACE_LATE_RESULT_DISPATCH')
+    payload = event.get('client_payload')
+    day = (now.date() - timedelta(days=1)).isoformat()
+    _need(type(payload) is dict and payload.keys() == {'day', 'head_sha', 'run_id', 'run_attempt'}
+          and payload['day'] == day and type(payload['head_sha']) is str
+          and archive.COMMIT.fullmatch(payload['head_sha'])
+          and type(payload['run_id']) is int and 0 < payload['run_id'] < 10**15
+          and type(payload['run_attempt']) is int and payload['run_attempt'] == 1,
+          'GORICAL_PACE_LATE_RESULT_PAYLOAD')
+    run_id, head = payload['run_id'], payload['head_sha']
+    started, finished = _late_result_writer_window(client, run_id, head, now)
+    midnight = datetime.combine(now.date(), time(), JST)
+    index = official.fetch_partial_head(repo, with_ancestry=True)
+    store = official.RecordStore(repo, day, index_commit=index)
+    for revisions in store.index['results'].values():
+        for row in revisions:
+            if row['producer_run_id'] == str(run_id) and row['producer_commit'] == head:
+                observed = clock(row['observed_at'])
+                if max(started, midnight) <= observed <= now and observed < finished + timedelta(seconds=1):
+                    store.read_cipher(row)
+                    return index
+    return None
 
 
 def _official_scope_paths(fit_day, today):
@@ -123,10 +198,19 @@ def automatic_pace_decision(repo, client, env, *, now):
     now = now.astimezone(JST)
     event = env['GITHUB_EVENT_NAME']
     _need(event in ('schedule', 'repository_dispatch'), 'GORICAL_PACE_AUTOMATIC_EVENT')
+    current = None
     if event == 'repository_dispatch':
-        if not 1 <= now.hour < 8:
+        if not in_recovery_window(now):
             return 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT'
-        verify_official_source_ready(client, env, now=now)
+        notice = _dispatch_event(env)
+        if notice.get('action') == LATE_RESULT_NOTICE:
+            current = _late_result_archive(repo, client, env, notice, now)
+            if current is None:
+                return 'SKIP_NO_LATE_OFFICIAL_RESULT'
+        else:
+            if now.hour == 0:
+                return 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT'
+            verify_official_source_ready(client, env, now=now)
     head, run_id = env['GITHUB_SHA'], env['GITHUB_RUN_ID']
     _need(archive.COMMIT.fullmatch(head) and re.fullmatch(r'[1-9][0-9]{0,17}', run_id),
           'GORICAL_PACE_AUTOMATIC_IDENTITY')
@@ -137,7 +221,8 @@ def automatic_pace_decision(repo, client, env, *, now):
         current_scope = None
         for pin in _completed_rolling_pins(client, head, int(run_id), now, fit_day, dates):
             if current_scope is None:
-                current = official.fetch_partial_head(repo, with_ancestry=True)
+                if current is None:
+                    current = official.fetch_partial_head(repo, with_ancestry=True)
                 current_scope = _official_scope(repo, current, fit_day, today)
             # A closed fit and evaluation can reuse their previous decision after a late official append.
             if (current_scope == _official_scope(repo, pin, fit_day, today)

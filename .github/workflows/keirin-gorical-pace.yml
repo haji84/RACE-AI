@@ -24,7 +24,7 @@ on:
         required: false
         type: string
   repository_dispatch:
-    types: [keirin-official-sp-source-ready]
+    types: [keirin-official-sp-source-ready, keirin-gorical-pace-late-results-ready]
 
 permissions:
   contents: read
@@ -57,9 +57,17 @@ jobs:
       - name: Check the JST backup hours before loading dependencies
         id: notice_clock
         if: github.event_name == 'repository_dispatch'
+        env:
+          NOTICE_ACTION: ${{ github.event.action }}
         run: |
           set -euo pipefail
-          if [[ "$(TZ=Asia/Tokyo date +%H)" =~ ^0[1-7]$ ]]; then
+          case "$NOTICE_ACTION" in
+            keirin-official-sp-source-ready) earliest=100 ;;
+            keirin-gorical-pace-late-results-ready) earliest=19 ;;
+            *) exit 0 ;;
+          esac
+          jst_clock=$(TZ=Asia/Tokyo date +%H%M)
+          if [[ "$jst_clock" =~ ^[0-9]{4}$ ]] && (( 10#$jst_clock >= earliest && 10#$jst_clock < 800 )); then
             printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -77,6 +77,78 @@ class PaceAdmissionTests(TestCase):
         self.assertEqual(self.decide(AT.replace(hour=8)), 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT')
         self.client.json.assert_not_called()
 
+    def _closed_result_notice(self):
+        self.env['GITHUB_RUN_ATTEMPT'] = '1'
+        self.event['action'] = 'keirin-gorical-pace-late-results-ready'
+        self.event['client_payload']['day'] = '2026-12-02'
+        self.source.update(path='.github/workflows/keirin-result-live.yml', event='workflow_dispatch',
+                           display_title='KEIRIN official result observation', created_at='2026-12-02T14:59:00Z')
+        writer = dict(name='Observe admitted results and publish each encrypted update', status='completed',
+                      conclusion='success', started_at='2026-12-02T15:01:00Z', completed_at='2026-12-02T15:13:00Z')
+        self.jobs = [dict(id=12, name='observe-results', run_id=11, run_attempt=1, head_sha=SOURCE_HEAD,
+                          status='in_progress', started_at='2026-12-02T15:00:00Z', completed_at=None, steps=[writer])]
+        row = dict(producer_run_id='11', producer_commit=SOURCE_HEAD, observed_at='2026-12-02T15:09:00Z')
+        return datetime.fromisoformat('2026-12-03T00:19:00+09:00'), row
+
+    def test_authenticated_late_result_wakes_the_existing_closed_rolling_window(self):
+        at, row = self._closed_result_notice()
+        checked = Mock(index={'results': {'slot': [row]}})
+        with (patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN) as fetch,
+              patch.object(admission.official, 'RecordStore', return_value=checked) as store):
+            self.assertEqual(self.decide(at - timedelta(seconds=1)), 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT')
+            self.assertEqual(self.decide(at.replace(hour=8, minute=0)), 'SKIP_SOURCE_NOTICE_OUTSIDE_NIGHT')
+            self.client.json.assert_not_called()
+            fetch.assert_not_called()
+            self.assertEqual(self.decide(at), 'READY_CLOSED_PACE_WINDOW')
+        fetch.assert_called_once_with(self.repo, with_ancestry=True)
+        store.assert_called_once_with(self.repo, '2026-12-02', index_commit=CURRENT_PIN)
+        checked.read_cipher.assert_called_once_with(row)
+        self.assertEqual([call.args[0] for call in self.client.json.call_args_list],
+                         [SOURCE_RUN, SOURCE_JOBS, admission.RUNS])
+
+    def test_late_result_wake_requires_the_original_dispatch_and_writer(self):
+        at, row = self._closed_result_notice()
+        for case in ('receiver retry', 'wrong day', 'sender', 'workflow', 'failed writer', 'writer clock'):
+            with self.subTest(case=case), patch.object(admission.official, 'fetch_partial_head') as fetch:
+                self.setUp()
+                self._closed_result_notice()
+                if case == 'receiver retry':
+                    self.env['GITHUB_RUN_ATTEMPT'] = '2'
+                elif case == 'wrong day':
+                    self.event['client_payload']['day'] = '2026-12-03'
+                elif case == 'sender':
+                    self.event['sender']['id'] = 10
+                elif case == 'workflow':
+                    self.source['path'] = '.github/workflows/other.yml'
+                elif case == 'failed writer':
+                    self.jobs[0]['steps'][0]['conclusion'] = 'failure'
+                else:
+                    self.jobs[0]['steps'][0]['completed_at'] = '2026-12-02T15:20:00Z'
+                with self.assertRaises(ValueError):
+                    self.decide(at)
+                fetch.assert_not_called()
+
+        self.setUp()
+        self._closed_result_notice()
+        stale = dict(row, observed_at='2026-12-02T14:59:59.999999Z')
+        after_writer = dict(row, observed_at='2026-12-02T15:13:01Z')
+        wrong_producer = dict(row, producer_run_id='12')
+        empty = Mock(index={'results': {'slot': [stale, after_writer, wrong_producer]}})
+        with (patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN),
+              patch.object(admission.official, 'RecordStore', return_value=empty)):
+            self.assertEqual(self.decide(at), 'SKIP_NO_LATE_OFFICIAL_RESULT')
+        empty.read_cipher.assert_not_called()
+        self.assertNotIn(admission.RUNS, [call.args[0] for call in self.client.json.call_args_list])
+
+        corrupt = Mock(index={'results': {'slot': [row]}})
+        corrupt.read_cipher.side_effect = ValueError('fixture invalid ciphertext')
+        with (patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN),
+              patch.object(admission.official, 'RecordStore', return_value=corrupt)):
+            with self.assertRaises(ValueError):
+                self.decide(at)
+        corrupt.read_cipher.assert_called_once_with(row)
+        self.assertNotIn(admission.RUNS, [call.args[0] for call in self.client.json.call_args_list])
+
     def test_wrong_day_sender_or_readback_cannot_open_calibration(self):
         for bad_field in ('day', 'sender', 'readback', 'attempt', 'readback_day'):
             with self.subTest(bad_field=bad_field):
