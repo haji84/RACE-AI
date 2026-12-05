@@ -285,6 +285,14 @@ def _checked_decision(raw, now):
     return value
 
 
+def _read_decision(repo, head):
+    entry = _entry(repo, head, DECISION_PATH)
+    if entry is None:
+        return None
+    need(entry[0] == '100644 blob', 'DECISION_CHANGED_OR_UNVERIFIED')
+    return archive.read_blob_bytes(repo, head, DECISION_PATH, max_bytes=8192)
+
+
 def _paths(day, run_id, job):
     stem = ROOT+'/leases/'+day+'/'+run_id+'.'+job
     return stem+'.claim.json', stem+'.finish.json'
@@ -402,25 +410,43 @@ def begin(*, repo, now, source_commit, owner_private_pem, event_day,
         _check_run_namespace(repo, head, event_day, now, claim_path)
         pins.update(_replay_gate(repo, head, owner_private_pem))
         _unchanged(repo, head, pins)
-        raw_decision = archive.read_blob_bytes(repo, head, DECISION_PATH, max_bytes=8192)
+        raw_decision = _read_decision(repo, head)
+        if raw_decision is not None:
+            _checked_decision(raw_decision, now)
+
+        # Gate replay may overlap unrelated archive writes. Revalidate the new
+        # parent before the single claim push, while retaining the verified blobs.
+        current = archive._refresh(repo)
+        if current != head:
+            need(archive._cmd(repo, '--no-replace-objects', 'merge-base', '--is-ancestor',
+                             head, current, okay=True)[0] == 0, 'STATE_ANCESTRY_UNVERIFIED')
+            legacy._fixed_marker(repo, current, sole=True)
+            _unchanged(repo, current, pins)
+            _check_run_namespace(repo, current, event_day, now, claim_path)
+            current_decision = _read_decision(repo, current)
+            need(raw_decision is None or current_decision == raw_decision, 'DECISION_CHANGED_OR_UNVERIFIED')
+            if raw_decision is None and current_decision is not None:
+                _checked_decision(current_decision, now)
+            head, raw_decision = current, current_decision
+
         files = {}
         if raw_decision is None:
             decision = dict(_decision_facts(), created_at=now.isoformat(), created_by_run=run_id, source_commit=source_commit)
             raw_decision = _canonical(decision); files[DECISION_PATH] = raw_decision
-        else:
-            _checked_decision(raw_decision, now)
         claim = dict(schema=CLAIM_SCHEMA, policy=POLICY, event_day=event_day, run_id=run_id,
             job=job, attempt_id=uuid.uuid4().hex, source_commit=source_commit,
             started_at=now.isoformat(), expires_at=expires.isoformat(), max_source_requests=max_requests,
             gate_cipher_sha256=GATE_CIPHER_SHA256, general_source_release=False)
         claim_raw = _canonical(claim); files[claim_path] = claim_raw
+        before_push = time.monotonic()
+        need(math.isfinite(before_push) and tick <= before_push < deadline, 'LEASE_EXPIRED_OR_CLOCK_CHANGED')
         commit = _append_files(repo, head, files, 'safety(keirin): claim authenticated official SP continuation')
         observed = archive._refresh(repo)
         _readback(repo, observed, commit, {DECISION_PATH:raw_decision, claim_path:claim_raw})
         legacy._fixed_marker(repo, observed, sole=True); _unchanged(repo, observed, pins)
         need(_entry(repo, observed, finish_path) is None, 'RUN_ALREADY_FINISHED')
         after = time.monotonic()
-        need(math.isfinite(after) and tick <= after < deadline, 'LEASE_EXPIRED_OR_CLOCK_CHANGED')
+        need(math.isfinite(after) and before_push <= after < deadline, 'LEASE_EXPIRED_OR_CLOCK_CHANGED')
         return ContinuationLease(_issuer=_ISSUER, repo=repo, claim=claim, claim_raw=claim_raw,
             claim_commit=commit, decision_raw=raw_decision, pins=pins, tick=after, deadline=deadline)
     except ContinuationError:
