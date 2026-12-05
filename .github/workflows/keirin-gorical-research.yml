@@ -72,7 +72,7 @@ on:
         type: boolean
         default: false
       compare_line_formation_sensitivity:
-        description: 'Official research: published lines, late following, line joint, rider matchup, H-count initiative, ability history, or joint finish timing'
+        description: 'Official research: published lines, late following, line joint, rider matchup, H-count initiative, ability history, or joint finish timing and interval mass'
         required: false
         type: choice
         default: 'false'
@@ -87,6 +87,7 @@ on:
           - profile-home-initiative
           - ability-history
           - joint-finish-time
+          - joint-finish-interval
       compare_historical_back_tactics:
         description: 'Measure replay sensitivity to prior official final-back leader observations'
         required: false
@@ -156,7 +157,7 @@ permissions:
 
 concurrency:
   group: >-
-    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'true' && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'late-following' && format('-late-line-following-{0}', inputs.day) || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'matchup') && format('-{0}-{1}', inputs.compare_line_formation_sensitivity, inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'line-joint' && format('-line-joint-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'profile-home-initiative' && format('-profile-home-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'ability-history' && '-ability-history' || '' }}${{ inputs.compare_line_formation_sensitivity == 'joint-finish-time' && '-joint-finish-time' || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_takeo_video && '-takeo-video' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
+    gorical-research-${{ github.event_name }}-${{ github.head_ref || github.ref }}${{ inputs.screen_archive && '-secondary-screen' || '' }}${{ inputs.compare_meeting_day_form && '-meeting-day' || '' }}${{ inputs.compare_profile_finish_form && '-profile-finishes' || '' }}${{ inputs.compare_historical_geometry && format('-history-geometry-{0}', inputs.day) || '' }}${{ inputs.compare_ordered_mc_calibration && format('-ordered-mc-calibration-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'true' && format('-line-formation-sensitivity-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'late-following' && format('-late-line-following-{0}', inputs.day) || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'matchup') && format('-{0}-{1}', inputs.compare_line_formation_sensitivity, inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'line-joint' && format('-line-joint-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'profile-home-initiative' && format('-profile-home-{0}', inputs.day) || '' }}${{ inputs.compare_line_formation_sensitivity == 'ability-history' && '-ability-history' || '' }}${{ startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') && format('-{0}', inputs.compare_line_formation_sensitivity) || '' }}${{ inputs.compare_historical_back_tactics && format('-history-back-tactics-{0}', inputs.day) || '' }}${{ inputs.audit_race_distance && format('-distance-{0}', inputs.day) || '' }}${{ inputs.compare_programmed_motion && format('-programmed-motion-{0}', inputs.day) || '' }}${{ inputs.compare_rider_pace && format('-rider-pace-{0}', inputs.day) || '' }}${{ inputs.retained_pace_study_first && format('-retained-pace-{0}-{1}', inputs.retained_pace_study_first, inputs.day) || '' }}${{ inputs.audit_editorial_phase && '-editorial-phase' || '' }}${{ inputs.audit_retained_phase && '-retained-phase' || '' }}${{ inputs.audit_takeo_video && '-takeo-video' || '' }}${{ inputs.audit_prospective_checkpoints && '-prospective-checkpoints' || '' }}${{ inputs.weather_race_id && '-weather-observation' || '' }}${{ inputs.weather_trial_run_id && format('-weather-trial-score-{0}', inputs.weather_trial_run_id) || '' }}${{ github.event_name == 'workflow_run' && format('-weather-p1-signal-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ !inputs.weather_race_id && github.event_name != 'workflow_run' }}
 
 env:
@@ -297,7 +298,7 @@ jobs:
         inputs.compare_line_formation_sensitivity != 'line-joint' &&
         inputs.compare_line_formation_sensitivity != 'profile-home-initiative' &&
         inputs.compare_line_formation_sensitivity != 'ability-history' &&
-        inputs.compare_line_formation_sensitivity != 'joint-finish-time' &&
+        !startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
         inputs.weather_race_id == '' && inputs.weather_trial_run_id == '' &&
         !inputs.audit_editorial_phase && !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints))
     runs-on: ubuntu-24.04
@@ -339,7 +340,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      (inputs.compare_line_formation_sensitivity != 'joint-finish-time' || github.run_attempt == '1') &&
+      (!startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') || github.run_attempt == '1') &&
       (inputs.compare_line_formation_sensitivity == 'late-following' ||
        inputs.compare_line_formation_sensitivity == 'matchup' ||
        inputs.compare_line_formation_sensitivity == 'matchup-common-opponents' ||
@@ -347,7 +348,7 @@ jobs:
        inputs.compare_line_formation_sensitivity == 'line-joint' ||
        inputs.compare_line_formation_sensitivity == 'profile-home-initiative' ||
        inputs.compare_line_formation_sensitivity == 'ability-history' ||
-       inputs.compare_line_formation_sensitivity == 'joint-finish-time' ||
+       startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') ||
        (!inputs.screen_archive && inputs.weather_race_id == '' && inputs.weather_trial_run_id == ''))
     permissions:
       contents: read
@@ -356,7 +357,7 @@ jobs:
       # Same existing encrypted Git archive as the protected official result job.
       RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.compare_line_formation_sensitivity == 'ability-history' || inputs.compare_line_formation_sensitivity == 'joint-finish-time') && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.compare_line_formation_sensitivity == 'ability-history' || startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')) && 35 || 20 }}
     steps:
       - name: Reject paired research outside official replay
         if: >-
@@ -367,7 +368,7 @@ jobs:
            inputs.compare_line_formation_sensitivity == 'line-joint' ||
            inputs.compare_line_formation_sensitivity == 'profile-home-initiative' ||
            inputs.compare_line_formation_sensitivity == 'ability-history' ||
-           inputs.compare_line_formation_sensitivity == 'joint-finish-time') &&
+           startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')) &&
           (inputs.screen_archive || inputs.weather_race_id != '' || inputs.weather_trial_run_id != '')
         run: exit 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -438,7 +439,7 @@ jobs:
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = line-joint ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = profile-home-initiative ] ||
                [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = ability-history ] ||
-               [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = joint-finish-time ] ||
+               [[ "$COMPARE_LINE_FORMATION_SENSITIVITY" == joint-finish-* ]] ||
                [ "$COMPARE_HISTORICAL_BACK_TACTICS" = true ] ||
                [ "$COMPARE_PROGRAMMED_MOTION" = true ] || [ "$COMPARE_RIDER_PACE" = true ] ||
                [ -n "$RETAINED_PACE_STUDY_FIRST" ]; then
@@ -487,7 +488,7 @@ jobs:
             elif [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = ability-history ]; then
               [[ "$OFFICIAL_REPLAY_COUNT" = 96 ]] || exit 2
               command=official-ability-history-replay
-            elif [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = joint-finish-time ]; then
+            elif [[ "$COMPARE_LINE_FORMATION_SENSITIVITY" == joint-finish-* ]]; then
               [[ "$OFFICIAL_REPLAY_COUNT" = 96 ]] || exit 2
               command=official-joint-finish-time
             else
@@ -550,8 +551,11 @@ jobs:
               ability-history)
                 args+=(--sealed-metrics "$RUNNER_TEMP/gorical-ability-history.metrics.sealed.json")
                 ;;
-              joint-finish-time)
-                args+=(--sealed-metrics "$RUNNER_TEMP/gorical-joint-finish-time.metrics.sealed.json")
+              joint-finish-time|joint-finish-interval)
+                args+=(--sealed-metrics "$RUNNER_TEMP/gorical-${COMPARE_LINE_FORMATION_SENSITIVITY}.metrics.sealed.json")
+                if [ "$COMPARE_LINE_FORMATION_SENSITIVITY" = joint-finish-interval ]; then
+                  args+=(--timing-intervals)
+                fi
                 ;;
               false|'') ;;
               *) exit 2 ;;
@@ -588,6 +592,10 @@ jobs:
               if report.get('schema') != 'GORICAL_OFFICIAL_JOINT_FINISH_TIME_PUBLIC_V1':
                   raise SystemExit('GORICAL_JOINT_FINISH_TIME_PUBLIC_REPORT_REQUIRED')
               prefix, title = 'GORICAL_JOINT_FINISH_TIME_REPLAY ', 'GORICAL official same-trial finish and half-lap timing'
+          elif os.environ['COMPARE_LINE_FORMATION_SENSITIVITY'] == 'joint-finish-interval':
+              if report.get('schema') != 'GORICAL_OFFICIAL_JOINT_FINISH_INTERVAL_PUBLIC_V1':
+                  raise SystemExit('GORICAL_JOINT_FINISH_INTERVAL_PUBLIC_REPORT_REQUIRED')
+              prefix, title = 'GORICAL_JOINT_FINISH_INTERVAL_REPLAY ', 'GORICAL official exacta and half-lap interval'
           elif os.environ['COMPARE_LINE_FORMATION_SENSITIVITY'] == 'ability-history':
               if report.get('schema') != 'GORICAL_OFFICIAL_ABILITY_HISTORY_PUBLIC_V1':
                   raise SystemExit('GORICAL_ABILITY_HISTORY_PUBLIC_REPORT_REQUIRED')
@@ -660,10 +668,10 @@ jobs:
           retention-days: 21
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.compare_line_formation_sensitivity == 'joint-finish-time'
+        if: startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-')
         with:
-          name: gorical-joint-finish-time-metrics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gorical-joint-finish-time.metrics.sealed.json
+          name: gorical-${{ inputs.compare_line_formation_sensitivity }}-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-${{ inputs.compare_line_formation_sensitivity }}.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
 
@@ -728,7 +736,7 @@ jobs:
         inputs.compare_line_formation_sensitivity != 'line-joint' &&
         inputs.compare_line_formation_sensitivity != 'profile-home-initiative' &&
         inputs.compare_line_formation_sensitivity != 'ability-history' &&
-        inputs.compare_line_formation_sensitivity != 'joint-finish-time' &&
+        !startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
         inputs.weather_trial_run_id == '' && !inputs.audit_editorial_phase &&
         !inputs.audit_retained_phase && !inputs.audit_prospective_checkpoints) ||
        (github.event_name == 'workflow_run' &&
@@ -956,7 +964,7 @@ jobs:
       inputs.weather_trial_run_id != '' && inputs.weather_race_id == '' && !inputs.screen_archive &&
       inputs.compare_line_formation_sensitivity != 'profile-home-initiative' &&
       inputs.compare_line_formation_sensitivity != 'ability-history' &&
-      inputs.compare_line_formation_sensitivity != 'joint-finish-time' &&
+      !startsWith(inputs.compare_line_formation_sensitivity, 'joint-finish-') &&
       inputs.compare_line_formation_sensitivity != 'matchup' &&
       inputs.compare_line_formation_sensitivity != 'matchup-common-opponents' &&
       inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d' &&

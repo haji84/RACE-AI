@@ -1,3 +1,4 @@
+from decimal import Decimal
 import unittest
 
 import numpy as np
@@ -28,6 +29,34 @@ class JointMotionTests(unittest.TestCase):
         self.assertTrue(all(0 <= p <= 1 for p in paired.values()))
         with self.assertRaises(ValueError):
             model.predict(card, [], seed=611, include_joint_finish_time=True)
+        sampled = model.predict(card, [], _include_joint_finish_samples=True, **kwargs)
+        cars, top2, timing = sampled.pop('_joint_finish_samples')
+        del sampled['simulation']['elapsed_seconds']
+        self.assertEqual(sampled, baseline)
+        self.assertEqual(cars, tuple(range(1, 8)))
+        self.assertEqual(top2.shape, (64, 2))
+        self.assertEqual(timing.shape, (64, 7))
+        with self.assertRaises(ValueError):
+            model.predict(card, [], seed=611, _include_joint_finish_samples=True)
+
+    def test_interval_scores_both_arms_with_the_same_pair_and_timing_draws(self):
+        top2 = np.array([[1, 2], [2, 1], [1, 2], [2, 1]])
+        seconds = np.array([[11.6, 11.5, 11.9], [12., 11., 11.9],
+                            [11.5, 11.6, 11.9], [12., 11., 11.9]])
+        band = Decimal('-.1'), Decimal('.1')
+        samples = (1, 2, 3), top2, seconds
+        scored = joint_finish_time._interval_case_metrics(samples, (1, 2), band)
+        reordered = joint_finish_time._interval_case_metrics((samples[0], top2, seconds[::-1]), (1, 2), band)
+        self.assertEqual(scored['exacta_draws'], 2)
+        self.assertEqual(scored['same_trial']['raw_mass'], .5)
+        self.assertEqual(reordered['same_trial']['raw_mass'], 0.)
+        self.assertEqual(scored['factorized_exacta_timing'], reordered['factorized_exacta_timing'])
+        self.assertEqual(scored['factorized_exacta_timing']['raw_mass'], .25)
+        self.assertLess(scored['same_trial']['log_loss'], scored['factorized_exacta_timing']['log_loss'])
+        unsupported = joint_finish_time._interval_case_metrics(samples, (1, 3), band)
+        self.assertEqual(unsupported['exacta_draws'], 0)
+        self.assertEqual(unsupported['same_trial'], unsupported['factorized_exacta_timing'])
+        self.assertEqual(unsupported['same_trial']['raw_mass'], 0.)
 
 
 class JointOfficialLabelTests(unittest.TestCase):
@@ -38,6 +67,14 @@ class JointOfficialLabelTests(unittest.TestCase):
                       {1: (11.5, .1)}, {1: (11.5, .1), 2: (11.7, .2)}):
             with self.subTest(times=times):
                 self.assertIsNone(joint_finish_time._official_faster((1, 2), times))
+
+    def test_signed_interval_combines_native_display_units_and_keeps_touching_zero(self):
+        observed = {1: (11.5, .1), 2: (11.7, .1)}
+        self.assertEqual(joint_finish_time._official_interval((1, 2), observed),
+                         (Decimal('-.4'), Decimal('0')))
+        self.assertEqual(joint_finish_time._official_interval((2, 1), {1: (11.5, .1), 2: (11.7, .01)}),
+                         (Decimal('.09'), Decimal('.31')))
+        self.assertIsNone(joint_finish_time._official_interval((1, 3), observed))
 
     def test_exact_timing_revision_and_native_result_projection(self):
         from unittest.mock import patch
@@ -110,8 +147,17 @@ class JointFinishStudyTests(unittest.TestCase):
               patch.object(joint_finish_time, '_source_bundle', side_effect=source),
               patch.object(joint_finish_time, '_bound_official_timing', side_effect=timing),
               patch.object(joint_finish_time, 'predict', wraps=model.predict) as forecast):
-            counts, paired, evidence = joint_finish_time._pairs_for_day(
-                store, reader, b'fixture', None, {}, None, model.SimulationConfig(trials=64, max_trials=64))
+            def read_after_forecasts(*args):
+                self.assertEqual(forecast.call_count, 4)
+                return read(*args)
+
+            reader._latest.side_effect = read_after_forecasts
+            config = model.SimulationConfig(trials=64, max_trials=64)
+            counts, paired, evidence = joint_finish_time._pairs_for_day(store, reader, b'fixture', None, {}, None, config)
+            self.assertEqual(forecast.call_count, 4)
+            forecast.reset_mock()
+            counts_interval, interval_rows, _ = joint_finish_time._pairs_for_day(
+                store, reader, b'fixture', None, {}, None, config, timing_intervals=True)
         self.assertEqual(counts['strict_matches'], 5)
         self.assertEqual(counts['simulated'], 4)
         self.assertEqual(forecast.call_count, 4)
@@ -121,6 +167,11 @@ class JointFinishStudyTests(unittest.TestCase):
         self.assertEqual(counts['paired_outcomes'], 1)
         self.assertEqual(set(paired[0]), {'same_trial', 'factorized_exacta_timing'})
         self.assertEqual(len(evidence), 64)
+        self.assertEqual(counts_interval['strict_matches'], 5)
+        self.assertEqual(counts_interval['ambiguous_top2_timing'], 1)
+        self.assertEqual(counts_interval['paired_outcomes'], 2)
+        self.assertEqual(len(interval_rows), 2)
+        self.assertEqual(set(interval_rows[0]), {'same_trial', 'factorized_exacta_timing', 'exacta_draws'})
 
     def test_rejects_outside_fixed_december_cohort(self):
         with self.assertRaisesRegex(ValueError, 'FIXED_ARCHIVE'):
@@ -158,3 +209,37 @@ class JointFinishStudyTests(unittest.TestCase):
         self.assertNotIn('log_loss', repr(public))
         self.assertEqual(private['scores']['same_trial']['races'], 4)
         self.assertLess(private['same_trial_minus_factorized_log_loss_ci95'][1], 0)
+
+    def test_interval_mode_keeps_mass_and_support_scores_owner_only(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from race_ai import keirin_github_evidence_client, keirin_official_nationwide_records
+        from research.chatgpt_dt_r1 import official_history, venues
+
+        identical = dict(raw_mass=0., log_loss=4.)
+        rows = [
+            dict(exacta_draws=3, same_trial=dict(raw_mass=.4, log_loss=1.),
+                 factorized_exacta_timing=dict(raw_mass=.2, log_loss=2.)),
+            dict(exacta_draws=0, same_trial=identical, factorized_exacta_timing=identical),
+        ]
+        counts = Counter(strict_matches=2, paired_outcomes=2, ambiguous_top2_timing=1)
+        pin = joint_finish_time.ARCHIVE
+        with (patch.object(keirin_official_nationwide_records, 'RecordStore',
+                           return_value=SimpleNamespace(head=pin)),
+              patch.object(keirin_github_evidence_client, 'GitHubEvidenceClient'),
+              patch.object(official_history, 'OfficialHistory'),
+              patch.object(venues.VenueStore, 'load'),
+              patch.object(joint_finish_time, '_pairs_for_day', return_value=(counts, rows, 'a' * 64)) as evaluate):
+            public, private = joint_finish_time.run_joint_finish_time(
+                '.', joint_finish_time.DAYS[0], index_commit=pin, private_pem=b'fixture', timing_intervals=True)
+        self.assertTrue(all(call.kwargs['timing_intervals'] for call in evaluate.call_args_list))
+        self.assertEqual(public['schema'], joint_finish_time.INTERVAL_PUBLIC_SCHEMA)
+        self.assertEqual(public['counts']['paired_outcomes'], 8)
+        self.assertEqual(public['counts']['ambiguous_top2_timing'], 4)
+        self.assertEqual(public['timing_comparison'], 'SAME_TRIAL_FAVORED')
+        self.assertNotIn('log_loss', repr(public))
+        self.assertNotIn('support', repr(public))
+        self.assertEqual(private['zero_exacta_support_races'], 4)
+        self.assertEqual(private['scores']['same_trial'], dict(races=8, mean_log_loss=2.5, zero_raw_mass_races=4))

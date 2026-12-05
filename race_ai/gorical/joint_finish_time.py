@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
+from math import fsum, log
 from pathlib import Path
 
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
@@ -14,24 +15,52 @@ from .replay import JST, _summarize, paired_day_interval, race_metrics, seed_for
 DAYS = ('2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02')
 ARCHIVE = 'dc9dd255ff5d2f595977f4b242ce97768ab5538a'
 PUBLIC_SCHEMA = 'GORICAL_OFFICIAL_JOINT_FINISH_TIME_PUBLIC_V1'
+INTERVAL_PUBLIC_SCHEMA = 'GORICAL_OFFICIAL_JOINT_FINISH_INTERVAL_PUBLIC_V1'
+_INTERVAL_BOUND_ATOL = 1e-12
 _ARMS = ('same_trial', 'factorized_exacta_timing')
 _COUNTS = ('attempted', 'official_input_held', 'authenticated_inputs', 'geometry_or_forecast_held',
            'simulated', 'strict_result_held', 'strict_matches', 'exact_timing_revision_held',
            'missing_top2_timing', 'ambiguous_top2_timing', 'paired_outcomes')
 
 
-def _official_faster(top2, times):
-    """Treat touching display intervals as ambiguous as well as overlapping ones."""
+def _official_interval(top2, times):
+    """Use the native display units to bound winner minus runner-up elapsed time."""
     if any(car not in times for car in top2):
         return None
     (winner, winner_unit), (second, second_unit) = (
         tuple(Decimal(str(value)) for value in times[car]) for car in top2
     )
-    if winner + winner_unit < second - second_unit:
+    difference, radius = winner - second, winner_unit + second_unit
+    return difference - radius, difference + radius
+
+
+def _official_faster(top2, times):
+    """Treat touching display intervals as ambiguous as well as overlapping ones."""
+    interval = _official_interval(top2, times)
+    if interval is None:
+        return None
+    lower, upper = interval
+    if upper < 0:
         return True
-    if second + second_unit < winner - winner_unit:
+    if lower > 0:
         return False
     return None
+
+
+def _interval_case_metrics(samples, official_pair, interval):
+    """Score joint and factorized mass with identical exacta and timing marginals."""
+    cars, top2, seconds = samples
+    winner, second = official_pair
+    exacta = (top2[:, 0] == winner) & (top2[:, 1] == second)
+    differences = seconds[:, cars.index(winner)] - seconds[:, cars.index(second)]
+    lower, upper = map(float, interval)
+    compatible = (differences >= lower - _INTERVAL_BOUND_ATOL) & (differences <= upper + _INTERVAL_BOUND_ATOL)
+    trials = len(exacta)
+    exacta_draws = int(exacta.sum())
+    masses = (float((exacta & compatible).mean()), exacta_draws * int(compatible.sum()) / trials ** 2)
+    scores = {arm: dict(raw_mass=mass, log_loss=-log((trials * mass + .5) / (trials + 1)))
+              for arm, mass in zip(_ARMS, masses, strict=True)}
+    return dict(scores, exacta_draws=exacta_draws)
 
 
 def _bound_official_timing(store, meta, versions, finish, private_pem):
@@ -55,7 +84,7 @@ def _registrations(entrants):
     return {(rider['number'], rider['rider_id']) for rider in entrants}
 
 
-def _pairs_for_day(store, reader, private_pem, client, cache, venues, config):
+def _pairs_for_day(store, reader, private_pem, client, cache, venues, config, *, timing_intervals=False):
     from race_ai import keirin_official_nationwide_records as records
 
     counts = Counter(dict.fromkeys(_COUNTS, 0))
@@ -64,6 +93,7 @@ def _pairs_for_day(store, reader, private_pem, client, cache, venues, config):
     counts['attempted'] = len(selected)
     records.prefetch_original_sources(store, selected)
     forecasts = {}
+    sampling = {'_include_joint_finish_samples': True} if timing_intervals else {'include_joint_finish_time': True}
     for race_id in selected:
         meta = index['originals'][race_id]
         cutoff = clock(meta['cutoff_at'])
@@ -83,7 +113,7 @@ def _pairs_for_day(store, reader, private_pem, client, cache, venues, config):
         if 'lap_m' in card['context']:
             try:
                 prediction = predict(card, inputs.history, seed=seed_for(race_id), config=config,
-                                     include_half_lap_times=True, include_joint_finish_time=True)
+                                     include_half_lap_times=True, **sampling)
             except ValueError as error:
                 if str(error) != 'GORICAL_HALF_LAP_CROSSING_UNAVAILABLE':
                     raise
@@ -120,12 +150,16 @@ def _pairs_for_day(store, reader, private_pem, client, cache, venues, config):
         faster = _official_faster(top2, times)
         if faster is None:
             counts['ambiguous_top2_timing'] += 1
-            continue
+            if not timing_intervals:
+                continue
         counts['paired_outcomes'] += 1
-        metrics = {}
-        for arm in _ARMS:
-            chance = prediction['joint_finish_time'][arm]
-            metrics[arm] = race_metrics({'1': chance, '2': 1 - chance}, [1 if faster else 2], top_k=1)
+        if timing_intervals:
+            metrics = _interval_case_metrics(prediction['_joint_finish_samples'], top2, _official_interval(top2, times))
+        else:
+            metrics = {}
+            for arm in _ARMS:
+                chance = prediction['joint_finish_time'][arm]
+                metrics[arm] = race_metrics({'1': chance, '2': 1 - chance}, [1 if faster else 2], top_k=1)
         results.append(metrics)
         audit.append(dict(input_sha256=prediction['input_sha256'], training_sha256=prediction['training_sha256'],
                           source_sha256=meta['evidence_sha256'], result_sha256=row['result_revision_evidence_sha256'],
@@ -133,7 +167,7 @@ def _pairs_for_day(store, reader, private_pem, client, cache, venues, config):
     return counts, results, digest(audit)
 
 
-def run_joint_finish_time(repo, day, *, index_commit, private_pem):
+def run_joint_finish_time(repo, day, *, index_commit, private_pem, timing_intervals=False):
     from race_ai import keirin_official_nationwide_records as records
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     from research.chatgpt_dt_r1.official_history import OfficialHistory
@@ -156,7 +190,7 @@ def run_joint_finish_time(repo, day, *, index_commit, private_pem):
         else:
             reader = reader.for_day(store)
         per_day[date], observations[date], bindings[date] = _pairs_for_day(
-            store, reader, private_pem, client, cache, venues, config)
+            store, reader, private_pem, client, cache, venues, config, timing_intervals=timing_intervals)
     all_results = [row for rows in observations.values() for row in rows]
     total = sum(per_day.values(), Counter())
     interval = paired_day_interval({
@@ -169,14 +203,25 @@ def run_joint_finish_time(repo, day, *, index_commit, private_pem):
             comparison = 'SAME_TRIAL_FAVORED'
         elif interval[0] > 0:
             comparison = 'FACTORIZED_FAVORED'
-    public = dict(schema=PUBLIC_SCHEMA, scope=OFFICIAL_REPLAY, archive_commit=index_commit,
+    missing = 'HELD_NO_OFFICIAL_INTERVALS' if timing_intervals else 'HELD_NO_UNAMBIGUOUS_PAIRS'
+    public = dict(schema=INTERVAL_PUBLIC_SCHEMA if timing_intervals else PUBLIC_SCHEMA,
+                  scope=OFFICIAL_REPLAY, archive_commit=index_commit,
                   days=list(DAYS), model_version=MODEL_VERSION, trials_per_case=config.trials,
                   counts={key: total[key] for key in _COUNTS}, per_day=per_day,
                   paired_days=sum(bool(rows) for rows in observations.values()),
-                  state='SCORED_RESEARCH_ONLY' if all_results else 'HELD_NO_UNAMBIGUOUS_PAIRS',
+                  state='SCORED_RESEARCH_ONLY' if all_results else missing,
                   timing_comparison=comparison, independent_future_races=0, operational_model_changed=False)
-    metrics = dict(report=public, paired_input_result_sha256=bindings,
-                   endpoint='OFFICIAL_WINNER_OWN_LAST_HALF_LAP_FASTER_THAN_RUNNER_UP_V1',
-                   scores={arm: _summarize([row[arm] for row in all_results]) for arm in _ARMS} if all_results else {},
-                   same_trial_minus_factorized_log_loss_ci95=interval)
+    metrics = dict(report=public, paired_input_result_sha256=bindings, same_trial_minus_factorized_log_loss_ci95=interval)
+    if timing_intervals:
+        metrics['endpoint'] = 'OFFICIAL_EXACTA_AND_LAST_HALF_LAP_DIFFERENCE_INSIDE_DISPLAY_INTERVAL_V1'
+        metrics['zero_exacta_support_races'] = sum(row['exacta_draws'] == 0 for row in all_results)
+        metrics['scores'] = {
+            arm: dict(races=len(all_results),
+                      mean_log_loss=fsum(row[arm]['log_loss'] for row in all_results) / len(all_results),
+                      zero_raw_mass_races=sum(row[arm]['raw_mass'] == 0 for row in all_results))
+            for arm in _ARMS
+        } if all_results else {}
+    else:
+        metrics['endpoint'] = 'OFFICIAL_WINNER_OWN_LAST_HALF_LAP_FASTER_THAN_RUNNER_UP_V1'
+        metrics['scores'] = {arm: _summarize([row[arm] for row in all_results]) for arm in _ARMS} if all_results else {}
     return public, metrics
