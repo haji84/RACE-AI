@@ -145,22 +145,45 @@ class MatchupReplayEntrypointTests(TestCase):
         public = json.loads(output.getvalue())
         self.assertEqual(public['model_version'], COMMON_OPPONENT_VERSION)
         self.assertEqual(public['coverage']['matchup_common_opponent_links'], 1)
+        self.assertNotIn('history_lookback_days', public)
+        self.assertNotIn('hit1', output.getvalue())
+
+        report['matchup_comparison'].update(cohort='DEC02_COMMON_OPPONENT_MATCHUP_14D_V1', history_lookback_days=14)
+        window = ['--matchup-history-days', '14']
+        with (patch.object(official, 'run_official_replay', return_value=report) as run,
+              patch.object(keirin_gorical, '_seal_metrics_report', side_effect=lambda _, public, *rest: public) as seal,
+              patch.dict(os.environ, {'RACE_AI_KEIRIN_PRIVATE_RSA_PEM': 'fixture-only'}),
+              redirect_stdout(StringIO()) as output, redirect_stderr(StringIO())):
+            direct = [arg for arg in argv if arg != '--matchup-common-opponents']
+            self.assertEqual(keirin_gorical.main(direct + ['--compare-matchup', *window]), 2)
+            run.assert_not_called()
+            self.assertEqual(keirin_gorical.main(argv + ['--compare-matchup', *window]), 0)
+        self.assertEqual(run.call_args.kwargs['matchup_history_lookback_days'], 14)
+        self.assertEqual(seal.call_args.args[2:], (report, score_privacy.MATCHUP_METRICS_SCOPE))
+        public = json.loads(output.getvalue())
+        self.assertEqual(public['cohort'], 'DEC02_COMMON_OPPONENT_MATCHUP_14D_V1')
+        self.assertEqual(public['history_lookback_days'], 14)
         self.assertNotIn('hit1', output.getvalue())
 
     def test_workflow_keeps_existing_choices_and_separates_matchup_from_source_jobs(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/keirin-gorical-research.yml').read_text()
         choice = workflow.split('      compare_line_formation_sensitivity:', 1)[1].split('\n      compare_historical', 1)[0]
         self.assertIn("default: 'false'", choice)
-        for value in ("'false'", "'true'", 'late-following', 'matchup', 'matchup-common-opponents'):
+        for value in ("'false'", "'true'", 'late-following', 'matchup',
+                      'matchup-common-opponents', 'matchup-common-opponents-14d'):
             self.assertIn('          - ' + value, choice)
         self.assertRegex(workflow, r'matchup\)\s*args\+=\(--compare-matchup')
         self.assertRegex(workflow, r'matchup-common-opponents\)\s*args\+=\(--compare-matchup --matchup-common-opponents')
         self.assertIn("        if: inputs.compare_line_formation_sensitivity == 'matchup'", workflow)
+        self.assertRegex(workflow, r'matchup-common-opponents-14d\)\s*args\+=\(--compare-matchup '
+                                   r'--matchup-common-opponents --matchup-history-days 14 --trials 1000')
+        self.assertIn('DEC02_COMMON_OPPONENT_MATCHUP_14D_V1', workflow)
         self.assertIn('GORICAL_MATCHUP_PUBLIC_REPORT_REQUIRED', workflow)
         for name in ('parameter-screen', 'weather-observation', 'weather-trial-score'):
             job = workflow.split(f'  {name}:\n', 1)[1].split('    runs-on:', 1)[0]
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup'", job)
             self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup-common-opponents'", job)
+            self.assertIn("inputs.compare_line_formation_sensitivity != 'matchup-common-opponents-14d'", job)
 
 
 class LineHoldReplayEntrypointTests(TestCase):

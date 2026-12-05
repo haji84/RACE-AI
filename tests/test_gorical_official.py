@@ -262,7 +262,7 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
                 verify_half_lap_time=verify_half_lap, **options,
             )
         self.assertEqual(source.call_count, 1)
-        if options.get('round_history_lookback_days') == 14:
+        if 14 in (options.get('round_history_lookback_days'), options.get('matchup_history_lookback_days')):
             self.assertEqual(source.call_args.kwargs['history_lookback_days'], 14)
         else:
             self.assertNotIn('history_lookback_days', source.call_args.kwargs)
@@ -600,6 +600,26 @@ class GoricalOfficialTimeBandTests(unittest.TestCase):
         self.assertEqual(public['coverage']['matchup_common_opponent_links'], 1)
         with self.assertRaisesRegex(ValueError, 'MATCHUP_REQUIRES_REGISTERED'):
             self._run(**flags, matchup_day='2026-11-28')
+
+    def test_extended_common_opponents_reuse_one_history_for_both_arms(self):
+        flags = dict(compare=False, compare_matchup=True, matchup_common_opponents=True,
+                     matchup_history_lookback_days=14)
+        report, calls, truth, _ = self._run(**flags, matchup_evidence=SimpleNamespace(official_sha256='f' * 64))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(truth[0], truth[1])
+        public = official.public_matchup_replay(report)
+        self.assertEqual(public['cohort'], 'DEC02_COMMON_OPPONENT_MATCHUP_14D_V1')
+        self.assertEqual(public['history_lookback_days'], 14)
+        for horizon in (None, 7, True):
+            broken = deepcopy(report)
+            broken['matchup_comparison']['history_lookback_days'] = horizon
+            with self.subTest(horizon=horizon), self.assertRaisesRegex(ValueError, 'MATCHUP_PUBLIC_BINDING'):
+                official.public_matchup_replay(broken)
+        for changes in ({'matchup_common_opponents': False}, {'matchup_history_lookback_days': 13},
+                        {'matchup_day': '2026-11-28'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self._run(**(flags | changes))
 
     def test_nov28_matchup_hold_categories_are_separate_safe_counts(self):
         options = dict(compare=False, compare_matchup=True, matchup_day='2026-11-28')
