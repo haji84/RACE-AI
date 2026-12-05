@@ -248,7 +248,7 @@ def _origin_paths(repo, pin, day):
     return [path for path in paths.splitlines() if path.endswith('.origin.json')]
 
 
-def prefetch_day_record_blobs(repo, pin, day):
+def prefetch_day_record_blobs(repo, pin, day, *, slots=None):
     """Warm exact day objects before ordinary verification, without admitting any record."""
     try:
         if type(pin) is not str or archive.COMMIT.fullmatch(pin) is None:
@@ -265,6 +265,8 @@ def prefetch_day_record_blobs(repo, pin, day):
         for path in _origin_paths(repo, pin, day):
             if (match := origin_path.fullmatch(path)) is not None:
                 slot = match[1]
+                if slots is not None and slot not in slots:
+                    continue
                 origins[path] = slot
                 paths.update((path, *_paths(slot, day)))
         if not paths or archive.prefetch_pinned_blobs(repo, pin, paths, (prefix,)) != 'PINNED_BATCH_FETCHED':

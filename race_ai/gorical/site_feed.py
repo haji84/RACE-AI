@@ -76,6 +76,34 @@ def preview(packet, *, now=_now):
     return _document(packet['day'], rows)
 
 
+def scheduled_recovery_scope(repo, day, pin, *, at, store=None):
+    """Find still-open origins that may need publication without decrypting forecasts."""
+    from race_ai import keirin_official_nationwide_records as official
+
+    from .freeze import _slot
+    from .shadow_archive import PREFIX, _origin_paths
+
+    day = checked_day(day).isoformat()
+    _need(at.astimezone(RACE_TIMEZONE).date().isoformat() == day, 'RECOVERY_DAY')
+    store = store or public.PublicForecastGit(repo)
+    head = store.head()
+    _need(head is not None, 'PUBLIC_BRANCH_REQUIRED')
+    previous = public._previous_candidates(store, head, f'gorical/{day}.json', day, checked)
+    published = {row['race_id']: clock(row['cutoff_at']) for row in previous['races']} if previous else {}
+    sources = official.RecordStore(repo, day, index_commit=pin).index['originals']
+    slots = set()
+    for race_id, meta in sources.items():
+        cutoff = clock(meta['cutoff_at'])
+        if published.get(race_id) == cutoff or not (clock(meta['observed_at']) <= at < cutoff - _WRITE_RESERVE):
+            continue
+        slots.add(_slot(day, race_id))
+    if slots:
+        paths = set(_origin_paths(repo, pin, day))
+        slots = {slot for slot in slots if f'{PREFIX}/{day}/{slot}.origin.json' in paths}
+    return slots, dict(state='GORICAL_SITE_CURRENT', day_jst=day, added_races=0, published_races=len(published),
+                       commit=head, reason='NO_UNPUBLISHED_OPEN_ORIGINS')
+
+
 def publish(repo, packet, *, store=None, now=_now):
     """Use the existing canonical public branch and change only the daily GORICAL file."""
     proposed = _proposed(packet)
