@@ -1,7 +1,9 @@
 """Wake the existing official observer for verified GORICAL slots after a Site update."""
 
 from argparse import ArgumentParser
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from enum import Enum, auto
 import json
 import os
 from pathlib import Path
@@ -49,6 +51,41 @@ RUNTIME = {
     'GITHUB_JOB': 'trusted-fallback', 'GITHUB_EVENT_NAME': 'workflow_run', 'GITHUB_RUN_ATTEMPT': '1',
     'RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED': 'true',
 }
+
+
+
+_RECOVERY_ERRORS = (OSError, ValueError, KeyError, TypeError, SubprocessError)
+
+
+class _RecoveryStage(Enum):
+    PUBLICATION = auto()
+    SITE_READBACK = auto()
+    OFFICIAL_ARCHIVE_LEASE = auto()
+    ORIGIN = auto()
+    DISPATCH_GUARD = auto()
+
+
+class _GenericRecoveryHold(ValueError):
+    def __init__(self, stage):
+        super().__init__(INVALID)
+        self.stage = stage
+
+
+def _hold_state(error):
+    if type(error) is github.Hold and re.fullmatch(r'HOLD_[A-Z0-9_]+', str(error)):
+        return str(error)
+    return INVALID
+
+
+@contextmanager
+def _diagnose(stage):
+    try:
+        yield
+    except _RECOVERY_ERRORS as error:
+        # Preserve the first known stage and every existing named hold.
+        if not isinstance(error, _GenericRecoveryHold) and _hold_state(error) == INVALID:
+            raise _GenericRecoveryHold(stage) from None
+        raise
 
 
 def _need(ok, reason=INVALID):
@@ -324,46 +361,56 @@ def _official_check(repo, pin, store, race, meta, p1, client, producers):
 
 
 def _state_slots(repo, day, before, after, published_at, *, current_at=None, state_pins=None):
-    if current_at is None:
-        before_sha, after_sha = _site_revisions(repo, before, after)
-        current_sha = None
-    else:
-        before_sha, after_sha, current_sha = _site_revisions(repo, before, after, with_head=True)
-    result_path = f'results/{day}.json'
-    rows = _rows(repo, after_sha, result_path, day)
-    previous = _rows(repo, before_sha, result_path, day)
-    if not any(row.get('state') == 'matched' and row != previous.get(race) for race, row in rows.items()):
-        return ()
-    rosters = _rows(repo, after_sha, f'rosters/{day}.json', day, roster=True)
-    pin = records.fetch_partial_head(repo, with_ancestry=True)
-    store = records.RecordStore(repo, day, index_commit=pin)
-    if state_pins is not None:
-        _need(github.sha(current_sha), SCOPE_CHANGED)
-        state_pins.update({SITE_BRANCH: current_sha, archive.BRANCH: pin})
-    if current_at is not None and current_sha != after_sha:
-        current_rows = _rows(repo, current_sha, result_path, day)
-        current_rosters = _rows(repo, current_sha, f'rosters/{day}.json', day, roster=True)
-        rows = {race: row for race, row in rows.items() if row_is_new(row, previous.get(race))
-                and race in rosters and race in store.index['originals']
-                and _same_current_market(row, rosters[race], current_rows.get(race), current_rosters.get(race),
-                                         store.index['originals'][race], day, current_at)}
-    frozen = frozen_slots(repo, pin, day)
-    wanted = [_slot(day, race) for race in sorted(rows)
-              if row_is_new(rows[race], previous.get(race)) and race in store.index['originals']
-              and not store.index['results'].get(race) and _slot(day, race) in frozen][:MAX_WITNESSES]
-    if not wanted:
-        return ()
-    # The lower-level official observer still decrypts and checks the complete
-    # original before its own per-job lease and provider access.
-    continuation.legacy._fixed_marker(repo, pin, sole=True)
-    continuation._reconciliation_proof(repo, pin, datetime.now(timezone.utc))
-    claim = continuation._paths(day, os.environ['GITHUB_RUN_ID'], 'observe-results')[0]
-    continuation._check_run_namespace(repo, pin, day, datetime.now(timezone.utc), claim,
-                                      expected_job='observe-results')
-    p1 = {row['slot_sha256']: row for row, _, _ in verify_day_records(repo, pin, day, slots=wanted)}
-    client, producer_packets = GitHubEvidenceClient(token=os.environ.get('GH_TOKEN', '')), {}
-    return plan_slots(day, rows, previous, rosters, store, published_at=published_at,
-                      verify=lambda race, meta: _official_check(repo, pin, store, race, meta, p1, client, producer_packets))
+    with _diagnose(_RecoveryStage.SITE_READBACK):
+        if current_at is None:
+            before_sha, after_sha = _site_revisions(repo, before, after)
+            current_sha = None
+        else:
+            before_sha, after_sha, current_sha = _site_revisions(repo, before, after, with_head=True)
+        result_path = f'results/{day}.json'
+        rows = _rows(repo, after_sha, result_path, day)
+        previous = _rows(repo, before_sha, result_path, day)
+        if not any(row.get('state') == 'matched' and row != previous.get(race) for race, row in rows.items()):
+            return ()
+        rosters = _rows(repo, after_sha, f'rosters/{day}.json', day, roster=True)
+    with _diagnose(_RecoveryStage.OFFICIAL_ARCHIVE_LEASE):
+        pin = records.fetch_partial_head(repo, with_ancestry=True)
+        store = records.RecordStore(repo, day, index_commit=pin)
+        if state_pins is not None:
+            _need(github.sha(current_sha), SCOPE_CHANGED)
+            state_pins.update({SITE_BRANCH: current_sha, archive.BRANCH: pin})
+    with _diagnose(_RecoveryStage.SITE_READBACK):
+        if current_at is not None and current_sha != after_sha:
+            current_rows = _rows(repo, current_sha, result_path, day)
+            current_rosters = _rows(repo, current_sha, f'rosters/{day}.json', day, roster=True)
+            rows = {race: row for race, row in rows.items() if row_is_new(row, previous.get(race))
+                    and race in rosters and race in store.index['originals']
+                    and _same_current_market(row, rosters[race], current_rows.get(race), current_rosters.get(race),
+                                             store.index['originals'][race], day, current_at)}
+    with _diagnose(_RecoveryStage.OFFICIAL_ARCHIVE_LEASE):
+        frozen = frozen_slots(repo, pin, day)
+        wanted = [_slot(day, race) for race in sorted(rows)
+                  if row_is_new(rows[race], previous.get(race)) and race in store.index['originals']
+                  and not store.index['results'].get(race) and _slot(day, race) in frozen][:MAX_WITNESSES]
+        if not wanted:
+            return ()
+        # The lower-level official observer still decrypts and checks the complete
+        # original before its own per-job lease and provider access.
+        continuation.legacy._fixed_marker(repo, pin, sole=True)
+        continuation._reconciliation_proof(repo, pin, datetime.now(timezone.utc))
+        claim = continuation._paths(day, os.environ['GITHUB_RUN_ID'], 'observe-results')[0]
+        continuation._check_run_namespace(repo, pin, day, datetime.now(timezone.utc), claim,
+                                          expected_job='observe-results')
+    with _diagnose(_RecoveryStage.ORIGIN):
+        p1 = {row['slot_sha256']: row for row, _, _ in verify_day_records(repo, pin, day, slots=wanted)}
+        client, producer_packets = GitHubEvidenceClient(token=os.environ.get('GH_TOKEN', '')), {}
+
+    def verify(race, meta):
+        with _diagnose(_RecoveryStage.ORIGIN):
+            return _official_check(repo, pin, store, race, meta, p1, client, producer_packets)
+
+    with _diagnose(_RecoveryStage.SITE_READBACK):
+        return plan_slots(day, rows, previous, rosters, store, published_at=published_at, verify=verify)
 
 
 def row_is_new(row, previous):
@@ -443,18 +490,19 @@ def _queue_recheck(gh, checkout, day, published, site_run_id, clock):
 
 
 def run_recovery(repo, gh, payload, checkout, *, clock, dispatch=False, recheck=False):
-    bot_notice = payload.get('action') == SITE_RESULTS_NOTICE
-    if recheck:
-        payload, received = _recheck_publication(gh, payload, checkout, clock())
-    elif bot_notice:
-        payload = _dispatched_publication(gh, payload, wait=sleep,
-            need=lambda valid, reason: _need(valid, 'HOLD_SITE_RESULT_RECOVERY_' + reason))
-    publication = _verify_publication(gh, payload, checkout, clock(), allow_bot_dispatch=bot_notice or recheck)
-    if publication is None:
-        return {'state': 'SITE_RESULT_RECOVERY_NO_PUBLICATION'}
-    day, run_id, before, after, pushed_at = publication
-    if recheck:
-        _need(pushed_at <= received, INVALID_RECHECK)
+    with _diagnose(_RecoveryStage.PUBLICATION):
+        bot_notice = payload.get('action') == SITE_RESULTS_NOTICE
+        if recheck:
+            payload, received = _recheck_publication(gh, payload, checkout, clock())
+        elif bot_notice:
+            payload = _dispatched_publication(gh, payload, wait=sleep,
+                need=lambda valid, reason: _need(valid, 'HOLD_SITE_RESULT_RECOVERY_' + reason))
+        publication = _verify_publication(gh, payload, checkout, clock(), allow_bot_dispatch=bot_notice or recheck)
+        if publication is None:
+            return {'state': 'SITE_RESULT_RECOVERY_NO_PUBLICATION'}
+        day, run_id, before, after, pushed_at = publication
+        if recheck:
+            _need(pushed_at <= received, INVALID_RECHECK)
     state_args = (repo, day, before, after, pushed_at)
     slots = _state_slots(*state_args, **({'current_at': clock()} if recheck else {}))
     context = dict(day_jst=day, site_run_id=run_id, slots=len(slots))
@@ -464,15 +512,17 @@ def run_recovery(repo, gh, payload, checkout, *, clock, dispatch=False, recheck=
         pins = {} if recheck else None
         if _state_slots(*state_args, **({'current_at': clock(), 'state_pins': pins} if recheck else {})) != slots:
             return dict(context, state=SCOPE_CHANGED)
-        try:
-            _dispatch_guard(gh, checkout, day, pushed_at, clock(), clock=clock, state_pins=pins)
-        except github.Hold as error:
-            if recheck or str(error) != MAIN_DAY_OR_CLOCK_CHANGED:
-                raise
-            recheck_id, target = _queue_recheck(gh, checkout, day, pushed_at, run_id, clock)
-            return dict(context, state=RECHECK_QUEUED, recheck_run_id=recheck_id, recheck_target_sha=target)
-        return dict(context, state='SITE_RESULT_RECOVERY_DISPATCHED', observer_run_id=_dispatch(gh, day, slots))
-    _dispatch_guard(gh, checkout, day, pushed_at, clock())
+        with _diagnose(_RecoveryStage.DISPATCH_GUARD):
+            try:
+                _dispatch_guard(gh, checkout, day, pushed_at, clock(), clock=clock, state_pins=pins)
+            except github.Hold as error:
+                if recheck or str(error) != MAIN_DAY_OR_CLOCK_CHANGED:
+                    raise
+                recheck_id, target = _queue_recheck(gh, checkout, day, pushed_at, run_id, clock)
+                return dict(context, state=RECHECK_QUEUED, recheck_run_id=recheck_id, recheck_target_sha=target)
+            return dict(context, state='SITE_RESULT_RECOVERY_DISPATCHED', observer_run_id=_dispatch(gh, day, slots))
+    with _diagnose(_RecoveryStage.DISPATCH_GUARD):
+        _dispatch_guard(gh, checkout, day, pushed_at, clock())
     return dict(context, state='SITE_RESULT_RECOVERY_READY')
 
 
@@ -482,26 +532,28 @@ def main(argv=None):
     parser.add_argument('--dispatch', action='store_true')
     args = parser.parse_args(argv)
     try:
-        env = os.environ
-        checkout = env.get('GITHUB_SHA')
-        event = env.get('GITHUB_EVENT_NAME')
-        _need(event in ('workflow_run', 'repository_dispatch', 'workflow_dispatch')
-              and all(env.get(key) == value for key, value in (RUNTIME | {'GITHUB_EVENT_NAME': event}).items())
-              and env.get('GH_TOKEN') and github.sha(checkout)
-              and archive.RUN.fullmatch(env.get('GITHUB_RUN_ID', '')), 'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
-        repo = archive._remote(args.repo, synthetic_local=False)
-        _need(archive._cmd(repo, '--no-replace-objects', 'rev-parse', 'HEAD')[1] == checkout,
-              'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
-        with Path(env['GITHUB_EVENT_PATH']).open('rb') as stream:
-            payload = github.decode(stream.read(262145), 262144, INVALID)
-        if event != 'workflow_dispatch':
-            _need(payload.get('action') == (SITE_RESULTS_NOTICE if event == 'repository_dispatch' else 'completed'))
+        with _diagnose(_RecoveryStage.PUBLICATION):
+            env = os.environ
+            checkout = env.get('GITHUB_SHA')
+            event = env.get('GITHUB_EVENT_NAME')
+            _need(event in ('workflow_run', 'repository_dispatch', 'workflow_dispatch')
+                  and all(env.get(key) == value for key, value in (RUNTIME | {'GITHUB_EVENT_NAME': event}).items())
+                  and env.get('GH_TOKEN') and github.sha(checkout)
+                  and archive.RUN.fullmatch(env.get('GITHUB_RUN_ID', '')), 'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
+            repo = archive._remote(args.repo, synthetic_local=False)
+            _need(archive._cmd(repo, '--no-replace-objects', 'rev-parse', 'HEAD')[1] == checkout,
+                  'HOLD_SITE_RESULT_RECOVERY_RUNTIME')
+            with Path(env['GITHUB_EVENT_PATH']).open('rb') as stream:
+                payload = github.decode(stream.read(262145), 262144, INVALID)
+            if event != 'workflow_dispatch':
+                _need(payload.get('action') == (SITE_RESULTS_NOTICE if event == 'repository_dispatch' else 'completed'))
         report = run_recovery(repo, github.call_gh, payload, checkout,
                               clock=lambda: datetime.now(timezone.utc), dispatch=args.dispatch,
                               recheck=event == 'workflow_dispatch')
-    except (OSError, ValueError, KeyError, TypeError, SubprocessError) as error:
-        state = str(error) if type(error) is github.Hold and re.fullmatch(r'HOLD_[A-Z0-9_]+', str(error)) else INVALID
-        report = {'state': state}
+    except _GenericRecoveryHold as error:
+        report = {'state': INVALID, 'stage': error.stage.name}
+    except _RECOVERY_ERRORS as error:
+        report = {'state': _hold_state(error)}
     print(json.dumps(report, sort_keys=True, allow_nan=False))
     return 0
 
