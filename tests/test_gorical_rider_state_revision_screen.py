@@ -106,6 +106,17 @@ class RiderStateRevisionScreenTests(unittest.TestCase):
         public, _, _ = run_screen((chain,))
         self.assertEqual(public['counts']['meaning_changed'], 1)
 
+    def test_reports_the_screen_boundary_for_revisions_arriving_on_the_forecast_day(self):
+        chain = result_chain()
+        observed = (AT - timedelta(minutes=1)).isoformat()
+        latest = chain[1][-1]
+        latest['observed_at'] = observed
+        chain[2][latest['evidence_sha256']]['result_at'] = observed
+        public, _, _ = run_screen((chain,))
+        self.assertEqual(public['revision_cutoff_at'], AT.isoformat())
+        self.assertEqual(public['state'], 'NO_MATERIAL_REVISIONS')
+        self.assertEqual(public['counts']['verified_pairs'], 1)
+
     def test_excludes_revisions_at_screen_clock_or_after_the_target_day(self):
         equal = result_chain()
         equal[1][-1]['observed_at'] = AT.isoformat()
@@ -116,6 +127,7 @@ class RiderStateRevisionScreenTests(unittest.TestCase):
         late[1][-1]['observed_at'] = '2026-10-08T15:00:00+00:00'
         public, _, reader = run_screen((late,), at=datetime(2026, 10, 9, tzinfo=timezone.utc))
         self.assertEqual(public['counts']['candidate_pairs'], 0)
+        self.assertEqual(public['revision_cutoff_at'], '2026-10-09T00:00:00+09:00')
         reader._latest.assert_not_called()
 
     def test_revisions_outside_the_screen_clock_do_not_change_historical_coverage(self):

@@ -84,7 +84,10 @@ def _screen_chain(reader, store, original, versions, ordered, boundary):
 
 
 def screen_rider_state_revisions(repo, day, index, private_pem, *, at):
-    """Compare the strict model facts of all admitted adjacent result revisions in scope."""
+    """Compare adjacent official versions as of the reported screening boundary.
+
+    A separate frozen-forecast audit checks availability at each original input clock.
+    """
     repo, index, at = Path(repo), _git_pin(index), _utc(at)
     target_day = checked_day(day)
     if not private_pem or target_day > at.astimezone(JST).date():
@@ -124,5 +127,5 @@ def screen_rider_state_revisions(repo, day, index, private_pem, *, at):
     # A private nonce prevents the public digest from identifying individual pairs.
     details = dict(records=records, binding_nonce=token_hex(16))
     public = dict(schema=PUBLIC_SCHEMA, day_jst=day, archive_commit=index, state=state,
-                  counts=counts, details_sha256=digest(details))
+                  revision_cutoff_at=boundary.isoformat(), counts=counts, details_sha256=digest(details))
     return public, details

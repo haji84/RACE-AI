@@ -49,7 +49,7 @@ on:
         required: false
         type: string
       rider_state_revision_screen:
-        description: 'Screen up to twelve retained official revision pairs before the given forecast date'
+        description: 'Screen official revision pairs from the seven race days preceding the forecast date'
         required: false
         type: boolean
         default: false
