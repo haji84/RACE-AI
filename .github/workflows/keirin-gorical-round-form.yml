@@ -23,7 +23,7 @@ on:
       study:
         description: 'Official rider research comparison'
         type: choice
-        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form']
+        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity']
         default: 'round-form'
 
 permissions:
@@ -99,19 +99,22 @@ jobs:
           path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
-      - name: Compare the authenticated grade and round combination
-        if: inputs.study == 'grade-round-form'
+      - name: Compare registered grade-round or venue-affinity candidates
+        if: inputs.study == 'grade-round-form' || inputs.study == 'venue-affinity'
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
+          STUDY: ${{ inputs.study }}
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
           set -euo pipefail
           umask 077
-          python -m scripts.keirin_gorical official-grade-round-form --repo "$GITHUB_WORKSPACE" \
-            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-grade-round.sealed.json" \
-            | tee "$RUNNER_TEMP/gorical-grade-round.json" "$GITHUB_STEP_SUMMARY"
+          name="$STUDY"
+          if [[ "$name" == "grade-round-form" ]]; then name=grade-round; fi
+          python -m scripts.keirin_gorical "official-$STUDY" --repo "$GITHUB_WORKSPACE" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-$name.sealed.json" \
+            | tee "$RUNNER_TEMP/gorical-$name.json" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.study == 'grade-round-form'
         with:
@@ -119,6 +122,15 @@ jobs:
           path: |
             ${{ runner.temp }}/gorical-grade-round.json
             ${{ runner.temp }}/gorical-grade-round.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study == 'venue-affinity'
+        with:
+          name: gorical-venue-affinity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-venue-affinity.json
+            ${{ runner.temp }}/gorical-venue-affinity.sealed.json
           if-no-files-found: error
           retention-days: 21
       - name: Measure pre-cutoff recent race load on the same official races

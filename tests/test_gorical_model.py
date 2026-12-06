@@ -79,6 +79,51 @@ class GoricalModelTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 replace(self.config, ability_uncertainty_scale=value)
 
+    def test_venue_affinity_uses_rider_history_at_each_geographic_level(self):
+        race = card()
+        same_venue = dict(completed(race_id='same-venue'), context=race['context'],
+                          finish=[1, 2, 3, 4, 5, 6, 7])
+        other_venue = dict(completed(race_id='same-lap'), context={'venue': 'peer', 'lap_m': 400},
+                           finish=[7, 6, 5, 4, 3, 2, 1])
+        other_lap = dict(completed(race_id='other-lap'), context={'venue': 'elsewhere', 'lap_m': 333.3},
+                         finish=[2, 3, 4, 1, 5, 6, 7])
+        history = [same_venue, other_venue, other_lap]
+
+        def forecast(mode, history):
+            return predict(race, history, seed=441, config=self.config, _venue_affinity_mode=mode)
+
+        modes = ('nationwide', 'circumference', 'venue', 'hierarchical')
+        outputs = {mode: forecast(mode, history) for mode in modes}
+        affinity = {mode: output['rider_state']['1']['context_affinity']
+                    for mode, output in outputs.items()}
+        self.assertEqual(affinity['nationwide'], 0)
+        self.assertAlmostEqual(affinity['circumference'], 0)
+        self.assertGreater(affinity['hierarchical'], 0)
+        self.assertGreater(affinity['venue'], affinity['hierarchical'])
+        self.assertNotEqual(outputs['venue']['trifecta'], outputs['nationwide']['trifecta'])
+        self.assertEqual(len({row['input_sha256'] for row in outputs.values()}), 4)
+        self.assertEqual(len({row['training_sha256'] for row in outputs.values()}), 1)
+
+        unavailable = dict(same_venue, race_id='late', available_at='2026-10-08T01:00:00Z')
+        for mode, existing in outputs.items():
+            after_cutoff = forecast(mode, history + [unavailable])
+            self.assertEqual(after_cutoff['input_sha256'], existing['input_sha256'])
+            self.assertEqual(after_cutoff['trifecta'], existing['trifecta'])
+
+    def test_venue_affinity_fallback_and_default_retain_prediction_contracts(self):
+        race = card()
+        prior = dict(completed(), context={'venue': 'synthetic'})
+        nationwide = predict(race, [prior], seed=441,
+                             config=self.config, _venue_affinity_mode='nationwide')
+        hierarchical = predict(race, [prior], seed=441,
+                                config=self.config, _venue_affinity_mode='hierarchical')
+        self.assertEqual(hierarchical['rider_state'], nationwide['rider_state'])
+        self.assertEqual(hierarchical['trifecta'], nationwide['trifecta'])
+        self.assertNotIn('venue_affinity_mode', self.run_race(race, [prior])['config'])
+        for invalid in (True, None, 'unregistered'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                predict(race, [prior], seed=441, config=self.config, _venue_affinity_mode=invalid)
+
     def profile_card(self):
         return dict(card(), race_id='202610080101', inputs_as_of='2026-10-08T00:45:00Z')
 
