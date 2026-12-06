@@ -167,6 +167,12 @@ def _parser():
     certified_readback.add_argument('--index-commit', required=True)
     certified_readback.add_argument('--sealed-metrics', type=Path, required=True)
     certified_readback.add_argument('--report', type=Path, required=True)
+    certified_score = commands.add_parser('certified-history-score',
+                                          help='Grade only the witnessed older-history forecasts against official results.')
+    certified_score.add_argument('--repo', type=Path, required=True)
+    certified_score.add_argument('--index-commit', required=True)
+    certified_score.add_argument('--capture-run', required=True)
+    certified_score.add_argument('--capture-code-sha', required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -637,6 +643,20 @@ def main(argv=None):
             else:
                 result = readback_older_history(args.repo, args.index_commit, private,
                                                json.loads(args.report.read_bytes()), args.sealed_metrics.read_bytes())
+            print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'certified-history-score':
+            from race_ai.gorical.certified_history_attestation import verify_completed_capture
+            from race_ai.gorical.certified_history_outcomes import score_captured_history
+            from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+
+            _require_protected_replay(args.repo, 'certified-rider-learning',
+                                      '.github/workflows/keirin-gorical-rider-training-admission.yml',
+                                      'GORICAL_CERTIFIED_CAPTURE_SCORE')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            proof, capture_report, sealed = verify_completed_capture(
+                args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha)
+            result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'weather-audit':
