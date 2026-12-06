@@ -22,11 +22,12 @@ RIDER_ARCHIVE_PATH = 'rider-history/archive.json'
 RIDER_ARCHIVE_MAX = 4 * 1024 * 1024
 PATH = re.compile(r'(?:(?:forecasts|references|research|racecard-forecasts|updates|details|odds|live-odds|operations|starters|reference-starters|rider-history|rider-context|rider-context-secondary|rank-distributions|rider-conditions|rider-condition-results|rider-condition-archive|measurements|dt-r1|gorione|gorical)/'
                   r'20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|(?:rider-history|measurements)/latest\.json|rider-history/archive\.json|'
-                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|model-confidence|replay-confidence|dt-r1-note-score|contest-capture)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
+                  r'reference-starters/identity-directory\.json|measurements/(?:confidence|model-confidence|replay-confidence|race-confidence|race-confidence-frozen|race-confidence-accuracy|dt-r1-note-score|contest-capture)-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.json|'
                   r'market-odds/20[0-9]{2}-[0-9]{2}-[0-9]{2}/[0-9]{10}-[1-9][0-9]{0,17}\.sealed\.json|'
                   r'dt-r1-note-origins/20[0-9]{2}-[0-9]{2}-[0-9]{2}/20[0-9]{8}(?:0[1-9]|1[0-2])\.sealed\.json)')
 LIMIT = offers.STANDARD_CAP
 MAX_BYTES = 512 * 1024
+RACE_CONFIDENCE_BYTES = 2 * 1024 * 1024
 AB_ARMS = ('a', 'b')
 # A has no forecast probabilities. A score gap of .12 halves relative support.
 A_SUPPORT_HALF_GAP = .12
@@ -311,6 +312,8 @@ class PublicForecastGit(feed.NoteFeedGit):
         need(entry == b'100644\n', 'BLOB_MODE')
         size = int(self.run(['cat-file','-s',head+':'+path]))
         limit = 8 * 1024 * 1024 if path.startswith(('rider-conditions/', 'rider-condition-archive/', 'market-odds/')) else MAX_BYTES
+        if path.startswith('measurements/race-confidence-'):
+            limit = RACE_CONFIDENCE_BYTES
         if path == RIDER_ARCHIVE_PATH:
             limit = RIDER_ARCHIVE_MAX
         need(0 < size <= limit, 'BLOB_SIZE')
@@ -375,7 +378,8 @@ def publish(repo, body, *, store=None):
 
 def _commit_projection(store, parent, path, body):
     raw = canonical(body)+b'\n'
-    need(len(raw) <= MAX_BYTES, 'BLOB_SIZE')
+    limit = RACE_CONFIDENCE_BYTES if path.startswith('measurements/race-confidence-') else MAX_BYTES
+    need(len(raw) <= limit, 'BLOB_SIZE')
     commit = store.commit({path:raw},parent)
     comparison = [parent,commit] if parent else ['--root',commit]
     need(store.run(['diff-tree','--no-commit-id','--name-only','-r',*comparison]).decode().splitlines() == [path],

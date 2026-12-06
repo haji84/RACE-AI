@@ -9,9 +9,9 @@ from race_ai import keirin_official_nationwide_records as official
 from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_origin_evidence import MAX_ARCHIVE_BYTES, _bundle, _json_report
 from research.chatgpt_dt_r1.policy import checked_day, digest
-from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
 
 from . import weather_capture as weather
+from .official import OWNER_PUBLIC_KEY
 from .shadow_archive import PREFIX as GORICAL_PREFIX
 
 
