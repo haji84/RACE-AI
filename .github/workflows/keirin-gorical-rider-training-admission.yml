@@ -10,8 +10,16 @@ on:
       operation:
         description: 'Authenticate the cohort or run a registered replay or pre-race test'
         type: choice
-        options: [admission, learning-replay, calibration-replay, extension-capture]
+        options: [admission, learning-replay, calibration-replay, extension-capture, extension-score]
         default: admission
+      capture_run:
+        description: 'Successful older-history capture run ID (for extension-score)'
+        type: string
+        required: false
+      capture_code_sha:
+        description: 'Reviewed main revision of the capture run (for extension-score)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -64,7 +72,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.operation == 'learning-replay' || inputs.operation == 'calibration-replay' ||
-       inputs.operation == 'extension-capture') &&
+       inputs.operation == 'extension-capture' || inputs.operation == 'extension-score') &&
       github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
@@ -142,6 +150,29 @@ jobs:
           path: |
             ${{ runner.temp }}/certified-history.json
             ${{ runner.temp }}/certified-history.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+      - name: Compare the witnessed older-history forecasts with official results
+        if: inputs.operation == 'extension-score'
+        env:
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          CAPTURE_RUN: ${{ inputs.capture_run }}
+          CAPTURE_CODE_SHA: ${{ inputs.capture_code_sha }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical certified-history-score --repo "$GITHUB_WORKSPACE" \
+            --index-commit "$INDEX_COMMIT" --capture-run "$CAPTURE_RUN" --capture-code-sha "$CAPTURE_CODE_SHA" \
+            | tee "$RUNNER_TEMP/certified-history-outcomes.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.operation == 'extension-score'
+        with:
+          name: gorical-certified-history-outcomes-${{ github.run_id }}
+          path: ${{ runner.temp }}/certified-history-outcomes.json
           if-no-files-found: error
           retention-days: 21
 
