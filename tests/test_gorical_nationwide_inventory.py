@@ -83,6 +83,24 @@ class NationwideInventoryTests(unittest.TestCase):
                 self.assertEqual(held['strict_finish_with_full_confirmed_roster'], 0)
         held = _compare_starters(dict(row, published_podium=[1, 3, 2]), roster)
         self.assertEqual(held['races_held_undated_or_uncorroborated_result'], 1)
+        held_boolean = _compare_starters(dict(row, published_podium=[True, 2, 3]), roster)
+        self.assertEqual(held_boolean['races_held_undated_or_uncorroborated_result'], 1)
+        fourth = dict(car=4, status='crashed', name='合成選手4', registration='012344', finish_rank=4)
+        crashed = ranks | {'riders': ranks['riders'] + [fourth]}
+        four_roster = roster | {'riders': roster['riders'] + [dict(number=4, name='合成選手4', registration='012344')]}
+        checked = _compare_starters(dict(row, winticket_result_observation=crashed), four_roster)
+        self.assertEqual(checked['confirmed_recorded_registrations'], 4)
+        self.assertEqual(checked['strict_finish_with_full_confirmed_roster'], 0)
+
+    def test_a_conflicting_reference_holds_even_with_an_exact_recorded_registration(self):
+        row = dict(race_id='202611276101', result_state='resolved', riders=[
+            dict(car=1, name='合成選手', registration='012341', registration_reference='012342',
+                 started=True, finish_rank=1)])
+        roster = dict(source_at='2026-11-26T15:00:00+00:00', riders=[
+            dict(number=1, name='合成選手', registration='012341')])
+        counts = _compare_starters(row, roster)
+        self.assertEqual(counts['reference_registration_conflicts'], 1)
+        self.assertEqual(counts['confirmed_recorded_registrations'], 0)
 
     def test_retrospective_ledger_counts_starts_without_inventing_male_status_or_identity(self):
         first = dict(race_date='2023-12-06', race_id='202312066101', result_state='resolved',

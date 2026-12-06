@@ -82,7 +82,9 @@ def _embedded_result_riders(row):
     top = sorted((rider['finish_rank'], rider['car']) for rider in riders
                  if rider['status'] == 'finished' and type(rider.get('finish_rank')) is int
                  and 1 <= rider['finish_rank'] <= 3)
-    if [rank for rank, _ in top] != [1, 2, 3] or [car for _, car in top] != row.get('published_podium'):
+    podium = row.get('published_podium')
+    if (type(podium) is not list or any(type(car) is not int for car in podium)
+            or [rank for rank, _ in top] != [1, 2, 3] or [car for _, car in top] != podium):
         return None
     return [dict(rider, started=rider['status'] in _START_STATUSES) for rider in riders]
 
@@ -124,13 +126,15 @@ def _compare_starters(row, official_row):
             counts['nonmatching_names'] += 1
         elif recorded is not None and recorded != expected['registration']:
             counts['recorded_registration_conflicts'] += 1
-        elif recorded is None and _registration(reference) and reference != expected['registration']:
+        elif _registration(reference) and reference != expected['registration']:
             counts['reference_registration_conflicts'] += 1
         else:
             status = ('confirmed_recorded_registrations' if recorded is not None
                       else 'recovered_by_official_projection')
             counts[status] += 1
-            ranks.append(rider.get('finish_rank'))
+            regular_finish = rider['status'] == 'finished' if recovered else rider.get('result_incident') in (None, '')
+            if regular_finish:
+                ranks.append(rider.get('finish_rank'))
 
     if ((row.get('result_state') == 'resolved' or recovered) and len(ranks) == len(ledger) >= 3
             and all(type(rank) is int for rank in ranks)
