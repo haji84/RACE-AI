@@ -1867,7 +1867,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
-          OFFICIAL_CAPTURE_HEALTHY: ${{ needs.official-sp-capture.result == 'success' && needs.official-sp-capture.outputs.healthy == 'true' }}
+          OFFICIAL_CAPTURE_HEALTHY: ${{ needs.official-sp-capture.result == 'success' && needs.official-sp-capture.outputs.healthy == 'true' && needs.official-sp-publish.result == 'success' }}
           OFFICIAL_CAPTURE_DAY: ${{ needs.official-sp-capture.outputs.day }}
         run: |
           set -euo pipefail
