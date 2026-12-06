@@ -736,6 +736,20 @@ def _publish_registered_history_score(repo, index, days, at, private):
         print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _reconcile_registered_editorial_winners(repo, index, days, private, at):
+    if os.getenv('GITHUB_JOB') != 'official-score':
+        return
+    try:
+        from race_ai.gorical.editorial_winner_archive import reconcile_editorial_results
+
+        report = reconcile_editorial_results(repo, index, days, lambda: private, now=at)
+        if report['counts']['checked_registries']:
+            print(json.dumps(dict(editorial_winner_reconciliation=report), sort_keys=True, allow_nan=False), flush=True)
+    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_REGISTERED_EDITORIAL_RECONCILIATION', error_type=type(error).__name__)),
+              flush=True)
+
+
 def _trajectory_evidence(day, index, code_sha, public_report, counts):
     """Bind safe trajectory denominators to the daily public score revision."""
     if type(counts) is not dict or counts.keys() != _TRAJECTORY_COUNTS or any(
@@ -967,6 +981,7 @@ def main():
             _publish_joint_finish_score(repo, index, days, datetime.now(timezone.utc))
             _publish_registered_history_score(repo, index, days, datetime.now(timezone.utc), private)
             _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
+            _reconcile_registered_editorial_winners(repo, index, days, private, datetime.now(timezone.utc))
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
@@ -1147,6 +1162,8 @@ def main():
         _publish_registered_history_score(repo, index, days, followup_at, private)
         _publish_weather_result_plan(repo, index, days, followup_at)
         _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
+        if event != 'workflow_dispatch' or os.getenv('GORICAL_SCORE_DAY'):
+            _reconcile_registered_editorial_winners(repo, index, days, private, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2

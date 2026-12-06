@@ -137,7 +137,8 @@ def _verified_claim(repo, private_pem, *, registration=None, claim_packet=None):
     return number, len(claim['qualitative'])
 
 
-def audit_registered_winner(repo, index_commit, private_pem, *, day=DAY, race_id=None, now=None):
+def audit_registered_winner(repo, index_commit, private_pem, *, day=DAY, race_id=None, now=None,
+                            synthetic_local=False):
     """Read one frozen claim at a pinned archive head and publish aggregate coverage."""
     if not private_pem:
         raise ValueError('GORICAL_EDITORIAL_WINNER_OWNER_KEY')
@@ -150,7 +151,8 @@ def audit_registered_winner(repo, index_commit, private_pem, *, day=DAY, race_id
     if type(index_commit) is not str or not re.fullmatch(r'[0-9a-f]{40}', index_commit):
         raise ValueError('GORICAL_EDITORIAL_WINNER_ARCHIVE_PIN')
     number, qualitative = _verified_claim(repo, private_pem, registration=registration, claim_packet=claim_packet)
-    store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
+    store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True,
+                                **({'synthetic_local': True} if synthetic_local else {}))
     original = store.index['originals'].get(race_id, {})
     if (original.get('evidence_sha256') != registration['original_sha256']
             or clock(original['cutoff_at']) != clock(registration['official_cutoff'])):
