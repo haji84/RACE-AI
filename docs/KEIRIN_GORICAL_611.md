@@ -94,6 +94,7 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 | --- | --- |
 | 青森（12） | 2025年3月19日版の施設マーカー。[青森市](https://www.city.aomori.aomori.jp/shisetsu/1005652/1005672.html) |
 | 前橋（22） | グリーンドーム前橋の公表施設点。[前橋市](https://www.city.maebashi.gunma.jp/shisetsu/1/2/13308.html)・[現行の屋内競輪場の確認](https://www.bunka.go.jp/kindai/kenzoubutsu/research/gunma/015/) |
+| 取手（23） | 競輪場の地図注記点。タイル内の座標は4096単位で (1558, 651)。[取手市の所在地](https://www.city.toride.ibaraki.jp/anzen-anshin/kurashi/anzen/bosai/taio/hinanjo.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58264/25757.pbf) |
 | 大宮（25） | 2019年6–10月のオルソ画像の競走路内代表点。タイル内の位置は (37, 123)。[埼玉県の施設案内](https://www.pref.saitama.lg.jp/omiya-park/shisetsu.html)・[国土地理院の画像](https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/17/116375/51506.jpg) |
 | 西武園（26） | 2023年10月1日版の競輪場注記点を空中写真でも確認。[埼玉県の施設案内](https://www.pref.saitama.lg.jp/b0201/news/page/news2025082501.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58153/25786.pbf) |
 | 立川（28） | 2024年4月24日版の施設マーカー。[立川市](https://www.city.tachikawa.lg.jp/shisetsu/1008064/1021128.html) |
@@ -101,6 +102,7 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 | 小田原（36） | 2023年10月1日版の競輪場注記点を空中写真でも確認。[市議会資料](https://www.city.odawara.kanagawa.jp/global-image/units/683257/1-20250528215449_b68370799323fb.pdf#page=23)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58099/25902.pbf) |
 | 静岡（38） | 2026年1月28日の防災会議資料にある施設点。[静岡市](https://www.city.shizuoka.lg.jp/documents/8338/r7bousaikaigisiryou3.pdf#page=53) |
 | 四日市（48） | 2023年10月1日版の競輪場の注記点。[四日市市の施設案内](https://www.city.yokkaichi.lg.jp/www/contents/1709887842552/index.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/57643/25962.pbf) |
+| 和歌山（55） | 和歌山市が競輪場の地図リンクに指定した施設点。[和歌山市の会場案内](https://www.city.wakayama.wakayama.jp/kankou/commissionfilm/1003288/1003339.html#m4) |
 | 玉野（61） | 2024年4月1日版の市の施設座標。[玉野市](https://www.city.tamano.lg.jp/map/6021.html) |
 | 高知（74） | 市の施設点と現行所在地を照合。[高知市の施設点](https://www.city.kochi.kochi.jp/map/47921.html)・[2026年12月の市案内](https://www.city.kochi.kochi.jp/soshiki/80/akamati202612oshiraseiv.html) |
 | 松山（75） | 2023年10月1日版の競輪場注記点と現行の中央公園多目的競技場を照合。[松山市の施設情報](https://www.city.matsuyama.ehime.jp/kurashi/sangyo/kerin/tamokutekikyougizyou.html)・[国土地理院の地図点](https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/56932/26221.pbf) |
@@ -108,6 +110,8 @@ GORICALは保存済みの暗号化出走原本を固定版で認証し、登録�
 | 別府（86） | 2024年10月31日版の施設ID `PF4420212006`。[別府市の公開施設データ](https://data.bodik.jp/dataset/442020_public/resource/ded14bf6-bd5a-4925-8e52-8f088d581194) |
 
 追加3場の固定資料のSHA-256は、青森の施設ページ `b960140a2a7cdc721bb8143e480ed942529129e37dbfb6e356e60dc3ca65fe06`、大宮の画像 `bf0b2204f61dd3977e28e55a1f920a1c3f680fed484f5a63f08f33f2a59c45a8`、四日市の地図タイル `1ac2d5ced2130a8c6d902693d596396bc05d7cb8b7c9bcff55d49e937bd48e2c`。採点前の調査では既存の二次アーカイブ3,632レースを使い、7日以内の別会場の照合候補が立川・静岡・別府の11出走から、6場で256出走に増えることを確認した。公式登録番号と事前時刻を使う受入では、保護された公式集計の件数を使う。
+
+12月6日の前走会場監査では46レース・延べ340出走を認証した。14日以内の別会場履歴9出走のうち、当時の施設点で距離帯を集計できたのは4出走。対象46レース中、施設点が未収録だった取手5レースと和歌山11レースの施設点を追加した。取手の地図タイルのSHA-256は `7a9b6be4cca2b2ee0f4e10f605c4410ff33cecfd1539cff0d984d6a344df88ef`、和歌山市ページは `d7a0449f575b3717b770ef8efddae6d5a47f0b7d8c6f1496df4799a65920a993`。 [12月6日の保護監査](https://github.com/haji84/RACE-AI/actions/runs/47632542361/job/146028174311)
 
 12月4日の公式監査で原本の多かった会場の固定資料を確認した。前橋市の施設ページSHA-256は `b4bbd2161c06d109fbb3ed6d96770372e65e0b03a4dc8b266970f64bf1426c03`、西武園の地図タイルは `f8318153aa7643c32495824a7501c271d26db1278164ace07f9a89d61a00c106`、川崎市の施設CSVは `78a4bb634f63149b89c29d09946a56deac9e12b1590ea0b5089a4666ba385522`、高知市の施設ページは `2ba31c0b340047c974d9c465b650c8ba9225780202d5799808aee6e11943dff5`、松山の地図タイルは `f42121c362c2bdb88b2cc98f4e1dce28fac2fd8e5b2f3e01fb97382ee47de737`。
 

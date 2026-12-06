@@ -63,6 +63,19 @@ class PreviousVenueTests(TestCase):
         self.assertEqual(counts['geocoded_different_venue_within_7_days'], 1)
         self.assertEqual(counts['separation_under_150_km_within_7_days'], 1)
 
+    def test_toride_and_wakayama_use_published_facility_points(self):
+        cases = (
+            ('23', '26', 'under_150_km'),
+            ('55', '23', '400_km_or_more'),
+        )
+        for target, previous, distance in cases:
+            with self.subTest(target=target, previous=previous):
+                card = dict(self.card, race_id=f'20261204{target}11', context={'venue': target})
+                counts = previous_venue_counts(card, [prior('2026-12-02', previous, 1)])
+                self.assertEqual(counts['different_venue_within_7_days'], 1)
+                self.assertEqual(counts['geocoded_different_venue_within_7_days'], 1)
+                self.assertEqual(counts[f'separation_{distance}_within_7_days'], 1)
+
     def test_prior_reference_gaps_use_only_the_latest_eligible_other_venue(self):
         rows = [
             prior('2026-12-01', '57', 1),
