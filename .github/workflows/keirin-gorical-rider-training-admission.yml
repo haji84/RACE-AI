@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       index_commit:
-        description: 'Full SHA of the registered official archive revision'
+        description: 'Full SHA of the registered official archive revision for the selected operation'
         type: string
         required: true
       operation:
-        description: 'Authenticate the cohort or run a registered learning or calibration replay'
+        description: 'Authenticate the cohort or run a registered replay or pre-race test'
         type: choice
-        options: [admission, learning-replay, calibration-replay]
+        options: [admission, learning-replay, calibration-replay, extension-capture]
         default: admission
 
 permissions:
@@ -63,7 +63,8 @@ jobs:
   certified-rider-learning:
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      (inputs.operation == 'learning-replay' || inputs.operation == 'calibration-replay') &&
+      (inputs.operation == 'learning-replay' || inputs.operation == 'calibration-replay' ||
+       inputs.operation == 'extension-capture') &&
       github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
@@ -119,5 +120,70 @@ jobs:
         with:
           name: gorical-certified-rider-calibration-${{ github.run_id }}
           path: ${{ runner.temp }}/gorical-certified-rider-calibration.json
+          if-no-files-found: error
+          retention-days: 21
+      - name: Seal the fixed older rider history test before T-15
+        if: inputs.operation == 'extension-capture'
+        env:
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical certified-history-capture --repo "$GITHUB_WORKSPACE" \
+            --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/certified-history.sealed.json" \
+            | tee "$RUNNER_TEMP/certified-history.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.operation == 'extension-capture'
+        with:
+          name: gorical-certified-history-capture-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/certified-history.json
+            ${{ runner.temp }}/certified-history.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+  certified-history-independent-readback:
+    needs: certified-rider-learning
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.operation == 'extension-capture' &&
+      github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: gorical-certified-history-capture-${{ github.run_id }}
+          path: ${{ runner.temp }}/certified-history-capture
+      - name: Independently decrypt and verify the exact future forecasts
+        env:
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical certified-history-readback --repo "$GITHUB_WORKSPACE" \
+            --index-commit "$INDEX_COMMIT" --report "$RUNNER_TEMP/certified-history-capture/certified-history.json" \
+            --sealed-metrics "$RUNNER_TEMP/certified-history-capture/certified-history.sealed.json" \
+            | tee "$RUNNER_TEMP/certified-history-readback.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-certified-history-readback-${{ github.run_id }}
+          path: ${{ runner.temp }}/certified-history-readback.json
           if-no-files-found: error
           retention-days: 21

@@ -1,0 +1,20 @@
+{
+  "schema": "GORICAL_OLDER_CERTIFIED_HISTORY_CAPTURE_V1",
+  "day": "2026-12-06",
+  "selection": "FIXED_ORIGINALS_ONLY",
+  "target_archive_commit": "b930fef87722b4d3bad09e2770f89595939e8026",
+  "target_index_sha256": "8a453dee578457c2a053dbb888b497f6151cdae9e21debb806aff489ce36a924",
+  "target_scope_sha256": "8789858ae51efefcb75ffd616ebec93c0e45fbe8e0d4e33f739aca0ae1d9f74b",
+  "targets": 14,
+  "input_at": "2026-12-06T03:05:00+00:00",
+  "cutoff_from": "2026-12-06T14:00:00+09:00",
+  "cutoff_to": "2026-12-06T17:00:00+09:00",
+  "training_archive_commit": "f46162b5c22cfd063288aedf1d0c441bcddafce1",
+  "training_registration_sha256": "33c18ac4bfd13b1b3dfd2f0f9d987ad12f01d764ad24c3cdfedf2fe79df56dbc",
+  "lookback_days": 7,
+  "trials": 1000,
+  "calibration": "ORDERED_HALF_COUNT_WEIGHT_1",
+  "calibration_research_sha256": "5167941d8b021afadf4b556994e195fb5f806749306748436b539f78c23abf0b",
+  "outcome_policy": "FUTURE_PRIVATE_RESEARCH_SEPARATE_FROM_REGISTERED_DECEMBER_3_9_COMPARISON",
+  "registration_sha256": "a1104ae3b36b8c983d65f25aed1941a2de8eed051125360eebf4cda91f061431"
+}
