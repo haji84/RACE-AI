@@ -1,7 +1,9 @@
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from datetime import datetime
 from itertools import permutations
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -45,6 +47,7 @@ class KeirinShortlistPublicationTests(unittest.TestCase):
     def test_replay_reuses_the_verified_reader_for_the_pinned_official_day(self):
         archive_commit = 'b' * 40
         now = datetime.fromisoformat(END)
+        stages = []
         with (TemporaryDirectory() as folder,
               patch.object(publication.public, 'PublicForecastGit') as forecast_git,
               patch.object(publication, 'ResultGit'),
@@ -60,11 +63,34 @@ class KeirinShortlistPublicationTests(unittest.TestCase):
               patch.object(publication, '_publish')):
             forecast_git.return_value.head.return_value = 'a' * 40
             root = Path(folder)
-            publication.run(root, root, b'fixture-only', now.date().isoformat(), lambda: now, skip_current=False)
+            publication.run(root, root, b'fixture-only', now.date().isoformat(), lambda: now,
+                            skip_current=False, progress=stages.append)
+        self.assertEqual(stages, ['public_forecast_frame', 'official_archive_head', 'official_archive_indices',
+                                  'official_archive_prefetch', 'official_replay', 'public_reference',
+                                  'confidence_fit', 'publish'])
         open_store.assert_called_once()
         self.assertEqual(open_store.call_args.args[1], DAY)
         self.assertEqual(open_store.call_args.kwargs, {'index_commit': archive_commit, 'reuse_owner_key': True})
         replay.assert_called_once_with(open_store.return_value, b'fixture-only', now)
+
+    def test_progress_reports_only_the_safe_stage_and_error_type_on_hold(self):
+        def fail_replay(*args, progress, **kwargs):
+            progress('official_replay')
+            raise ValueError('SENSITIVE_DETAIL_SHOULD_STAY_PRIVATE')
+
+        command = ['shortlist-confidence', '--repo', '.', '--private-root', '.', '--owner-public-pem', 'fixture.pem',
+                   '--show-replay-progress']
+        with (patch('sys.argv', command), patch.dict('os.environ', {}, clear=True),
+              patch.object(publication.continuation, '_runtime', return_value=(Path('.'), Path('.'), DAY, None, None)),
+              patch.object(publication, 'run', side_effect=fail_replay),
+              redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as diagnostics):
+            self.assertEqual(publication.main(), 2)
+        self.assertEqual(json.loads(output.getvalue())['state'], 'HOLD_SHORTLIST_CONFIDENCE_RUNTIME')
+        rows = [json.loads(line) for line in diagnostics.getvalue().splitlines()]
+        self.assertEqual([(row['event'], row['stage']) for row in rows],
+                         [('start', 'validate_runtime'), ('start', 'official_replay'), ('hold', 'official_replay')])
+        self.assertEqual(rows[-1]['error_type'], 'ValueError')
+        self.assertNotIn('SENSITIVE_DETAIL_SHOULD_STAY_PRIVATE', diagnostics.getvalue())
 
     def test_official_annotations_score_exactly_the_public_displayed_points(self):
         # A hit at position nine must not count in the eight-point projection.
