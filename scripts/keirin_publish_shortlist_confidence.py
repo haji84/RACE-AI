@@ -486,7 +486,7 @@ def main():
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             repo, root, day, _, _ = continuation._runtime(repo=args.repo, private_root=args.private_root,
                 owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
-                clock=continuation.now_utc, mode='measure')
+                clock=continuation.now_utc, mode='confidence' if args.whole_shortlist else 'measure')
             if args.whole_shortlist:
                 from scripts import keirin_publish_whole_shortlist_confidence as whole
                 outcome = whole.run(repo, root, private, day, continuation.now_utc, progress=mark, skip_current=args.skip_current)

@@ -1763,6 +1763,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Publish authenticated saved originals and day coverage without provider requests
+        id: public-forecasts
         if: github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == ''
         shell: bash
         env:
@@ -1782,8 +1783,23 @@ jobs:
             --report "$root/safe/summary.json" > "$root/counts.json" || status=$?
           if [ -f "$root/safe/summary.json" ]; then
             cat "$root/safe/summary.json" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$status" -eq 0 ] && jq -e '.public_forecasts.state == "PUBLIC_FORECASTS_UPDATED"' "$root/safe/summary.json" >/dev/null; then
+              echo 'updated=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           exit "$status"
+      - name: Notify confidence measurement of newly published forecasts
+        if: >-
+          success() && github.ref_protected && github.run_attempt == '1' &&
+          steps.public-forecasts.outputs.updated == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches \
+            -f event_type=keirin-public-forecast-ready
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && (github.event_name != 'workflow_dispatch' || inputs.official_capture_recovery_claim == '')
         with:
