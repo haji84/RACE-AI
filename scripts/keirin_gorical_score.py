@@ -176,6 +176,11 @@ def _writer_window(wire=None):
     return started, completed
 
 
+def _matched_review_opens(study):
+    closes = checked_day(study['last_day']) + timedelta(days=1)
+    return clock(f'{closes}T00:19:00+09:00')
+
+
 def _verify_matched_observer(at):
     event = _github_event()
     run = event['workflow_run']
@@ -192,7 +197,7 @@ def _verify_matched_observer(at):
     started, completed = _writer_window()
     # This writer window can only come from the signal's successful named step.
     if (completed is None or not started <= completed <= at
-            or completed.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day'])):
+            or completed < _matched_review_opens(matched_comparison_study())):
         raise ValueError('GORICAL_MATCHED_REVIEW_OBSERVER_CLOCK')
 
 
@@ -360,7 +365,7 @@ def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_
 def _review_matched_period(repo, index, code, private, at):
     study = matched_comparison_study()
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
-    if at.astimezone(JST).date() <= last:
+    if at < _matched_review_opens(study):
         return dict(state='HELD_MATCHED_COMPARISON_WINDOW_OPEN', first_day=study['first_day'], last_day=study['last_day'])
     scope = period_review_scope(repo, index, study)
     source = dict(official_index_commit=index, input_tree_sha256=scope)
@@ -397,15 +402,14 @@ def _matched_result_review_due(result_notice, study, at):
     if result_notice is None:
         return False
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
-    closes = last + timedelta(days=1)
-    return first <= checked_day(result_notice['day']) <= last and at >= clock(f'{closes}T00:19:00+09:00')
+    return first <= checked_day(result_notice['day']) <= last and at >= _matched_review_opens(study)
 
 
 def _plan_matched_observer_review(repo, index, at, *, result_notice=None):
     event = os.getenv('GITHUB_EVENT_NAME')
     study = matched_comparison_study()
     from_observer = (event == 'workflow_run' and os.getenv('GORICAL_MATCHED_OBSERVER_SIGNAL') == 'true'
-                     and at.astimezone(JST).date() > checked_day(study['last_day']))
+                     and at >= _matched_review_opens(study))
     from_result = event == 'repository_dispatch' and _matched_result_review_due(result_notice, study, at)
     if not (from_observer or from_result):
         return
@@ -839,7 +843,7 @@ def main():
                 raise ValueError('GORICAL_MATCHED_REVIEW_WRONG_OBSERVER_SCOPE')
             study = matched_comparison_study()
             if event == 'workflow_run':
-                if at.astimezone(JST).date() <= checked_day(study['last_day']):
+                if at < _matched_review_opens(study):
                     return 0
                 _verify_matched_observer(at)
             elif event != 'repository_dispatch' or not _matched_result_review_due(result_notice, study, at):

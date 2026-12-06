@@ -397,7 +397,7 @@ jobs:
               fi
               if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$expected_job" = observe-results ] &&
                  [ "$UPSTREAM_EVENT" = schedule ] && [ "$UPSTREAM_RUN_ATTEMPT" = 1 ] &&
-                 jq -e '(.completed_at | fromdateiso8601) >= ("2026-12-09T15:00:00Z" | fromdateiso8601)' \
+                 jq -e '(.completed_at | fromdateiso8601) >= ("2026-12-09T15:19:00Z" | fromdateiso8601)' \
                    <<< "$evidence" >/dev/null 2>&1; then
                 printf 'matched_observer_review=true\n' >> "$GITHUB_OUTPUT"
               fi
