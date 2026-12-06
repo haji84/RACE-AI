@@ -40,6 +40,11 @@ def _past(age=1, *, race=1, statuses=None, ranks=None):
 
 
 class GoricalCompletedActivityTests(unittest.TestCase):
+    def test_ambiguous_chiba_history_cannot_enter_through_extra_completions(self):
+        prior = _past()
+        chiba = dict(prior, race_id=prior['race_id'][:8] + '3201', venue_code='32')
+        self.assertEqual(completed_activity_days(_source(0), [chiba], [], AT), {})
+
     def test_verified_dead_heat_and_partial_dnf_use_registered_rider_not_car_number(self):
         dead_heat = _past()
         with_dnf = _past(6, statuses=('FALL_FINISHED', 'DISQUALIFIED', 'FINISHED', 'FALL_DNF', 'OTHER_DNF'),

@@ -13,7 +13,7 @@ from research.chatgpt_dt_r1.venues import VenueStore
 
 from .freeze import _check_card, _utc
 from .model import MODEL_VERSION, SimulationConfig, predict
-from .official import T15, official_history_record, official_race
+from .official import T15, official_model_history_record, official_race
 from .replay import seed_for
 
 
@@ -47,7 +47,7 @@ def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, so
     support = reader._arguments_for_target(target, input_at)
     history, history_proof = official_inputs._history(
         support['history_records'], target, input_at, support['history_verifier'])
-    strict_history = [prior for row in history if (prior := official_history_record(row, input_at)) is not None]
+    strict_history = [prior for row in history if (prior := official_model_history_record(row, input_at)) is not None]
     _check_card(inputs, strict_history, race_id, target['day'], input_clock, cutoff)
     seed = seed_for(race_id)
     forecast = predict(inputs, strict_history, seed=seed, config=config)

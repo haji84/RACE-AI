@@ -144,6 +144,21 @@ class GoricalSettlementTests(unittest.TestCase):
             self.assertNotIn(private, str(report))
         self.assertEqual(report['settlement_sha256'], self.score()['settlement_sha256'])
 
+    def test_bound_chiba_borrowed_meeting_finish_still_settles(self):
+        day, race = '2020-12-13', '202012133212'
+        cutoff = fixture.CUTOFF.replace(year=2020, month=12, day=13)
+        original = dict(self.original, race_id=race, cutoff_at=cutoff.isoformat())
+        payload = dict(race_id=race, day_jst=day, cutoff_at=cutoff.isoformat(),
+                       source_record_sha256=digest(original))
+        result = dict(self.result, race_id=race, day=day, venue_code='32', cutoff_at=cutoff.isoformat(),
+                      result_at=(cutoff + timedelta(minutes=7)).isoformat())
+        revision = result['result_revision_evidence_sha256']
+        state, revisions, selected, values = settlement._official_finish(
+            payload, lambda _: (original, result, [revision]), cutoff + timedelta(minutes=10))
+        self.assertEqual(state, 'scored')
+        self.assertEqual((revisions, selected), ([revision], revision))
+        self.assertEqual(values[0]['finish'], list(range(1, 8)))
+
     def test_daily_publication_binding_tracks_exact_revision_without_using_numeric_scores(self):
         first, later, changed_calculation = {}, {}, {}
         current = self.score(publication_binding=first)

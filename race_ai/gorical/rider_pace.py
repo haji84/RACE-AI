@@ -12,7 +12,7 @@ from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS, _HistoryHold
 from research.chatgpt_dt_r1.policy import checked_day, clock, digest
 
 from .model import RIDER_FINAL_SPEED_BOUND, RIDER_PACE_VERSION
-from .official import T15, official_history_record
+from .official import T15, official_model_history_record
 from .replay import JST
 
 RIDER_PACE_RULE = 'OFFICIAL_PRIOR_HALF_LAP_RELATIVE_SPEED_V1'
@@ -128,7 +128,7 @@ def advance_rider_pace(previous, timed_rows, *, at):
             raise ValueError('GORICAL_RIDER_PACE_RESULT_UNVERIFIED')
         if not clock(row['cutoff_at']) < clock(row['result_at']) < at:
             continue
-        observations.append(_timed_observation(row, official_history_record(row, at.isoformat())))
+        observations.append(_timed_observation(row, official_model_history_record(row, at.isoformat())))
     # Preserve the greatest eligible verified clock irrespective of input order.
     observations.sort(key=lambda row: (clock(row.bindings[-1]), row.race_id))
     return _advance(previous, observations, at)
@@ -168,7 +168,7 @@ def update_rider_pace(inputs, timing_reader, *, previous=None):
         if not 1 <= days_ago <= LOOKBACK_DAYS:
             continue
         if (row.get('pre_cutoff_authenticated') is not True or row.get('source_available_at_verified') is not True
-                or official_history_record(row, at.isoformat()) != projected):
+                or official_model_history_record(row, at.isoformat()) != projected):
             raise ValueError('GORICAL_RIDER_PACE_PRIOR_LINKAGE')
         store = timing_reader._store(row['day'])
         try:
@@ -177,7 +177,7 @@ def update_rider_pace(inputs, timing_reader, *, previous=None):
         except _HistoryHold:
             timed = None
         if (timed is None or any(timed[key] != row[key] for key in _BINDINGS)
-                or official_history_record(timed, at.isoformat()) != projected):
+                or official_model_history_record(timed, at.isoformat()) != projected):
             coverage['prior_race_references_with_unverified_half_lap'] += 1
             continue
         accepted[race_id] = _timed_observation(timed, projected)

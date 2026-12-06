@@ -8,7 +8,7 @@ from math import fsum, tanh
 from research.chatgpt_dt_r1.official_inputs import _history
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
-from .official import T15, official_history_record, official_race
+from .official import T15, official_model_history_record, official_race
 from .replay import JST
 
 
@@ -127,7 +127,7 @@ def _evidence(inputs, *, exact_t15=True, common_opponents=False):
         if (row.get('pre_cutoff_authenticated') is not True
                 or clock(row['source_verified_at']) > clock(row['cutoff_at']) - T15):
             raise ValueError('GORICAL_MATCHUP_HISTORY_SOURCE')
-        past = official_history_record(row, at.isoformat())
+        past = official_model_history_record(row, at.isoformat())
         if past is not None:
             projected.append(past)
     history_sha = _projected_digest(projected)

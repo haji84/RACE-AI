@@ -12,7 +12,7 @@ from research.chatgpt_dt_r1.venues import VenueStore
 
 from .freeze import ADAPTIVE_P1_CONFIG, _ADAPTIVE_MODEL_SUFFIX, _check_card, _git_pin, _slot, _utc
 from .model import MODEL_VERSION, SimulationConfig, _admit_history, _card, _history_digest, _rider_state, _sha
-from .official import _source_bundle, official_history_record
+from .official import _source_bundle, official_model_history_record
 from .replay import JST
 from .settlement import _verified_payload
 from .shadow_archive import _origin_paths, verify_day_records
@@ -54,8 +54,8 @@ def _revision_checks(source, reader, card, model_at, config, states, state_sha):
             previous = _previous_revision(current, reader, model_at)
             if previous is None:
                 continue
-            old_input = official_history_record(previous, input_clock)
-            new_input = official_history_record(current, input_clock)
+            old_input = official_model_history_record(previous, input_clock)
+            new_input = official_model_history_record(current, input_clock)
             race_id = current['race_id']
             if new_input != current_inputs.get(race_id):
                 raise ValueError('GORICAL_RIDER_STATE_REVISION_INPUT')
@@ -93,7 +93,7 @@ def _selected_history_row(source, reader, card, admitted, at, revision_sha):
         return None
     row = selected[0]
     race_id, observed = row['race_id'], clock(row['result_at'])
-    projection = official_history_record(row, at.isoformat())
+    projection = official_model_history_record(row, at.isoformat())
     if observed >= at or projection is None:
         return None
     store = reader._store(row['day'])
