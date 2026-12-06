@@ -30,7 +30,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         result = dict(evidence_sha256='c' * 64, producer_run_id=str(RUN), producer_commit=HEAD,
                       observed_at=RESULT_OBSERVED.isoformat())
         with (patch.object(score.official, 'discover_days_at', return_value=[day]),
-              patch.object(score, '_reconcile_registered_editorial_winners', create=True) as reconcile):
+              patch.object(score, '_publish_editorial_results_plan', create=True) as reconcile):
             rejected = self.run_entrypoint(notice, archive_day=day, archive_results={'race': [result]},
                                            cipher_error=ValueError('fixture digest mismatch'))
             self.assertEqual(rejected.result, 2)
@@ -38,13 +38,14 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
 
             run = self.run_entrypoint(notice, archive_day=day, archive_results={'race': [result]})
             self.assertEqual(run.result, 0, run.error)
-            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, (day,), b'fixture-private', NOW))
+            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, (day,)))
+            self.assertEqual(reconcile.call_args.kwargs['result_race'], 'race')
 
     def test_editorial_reconciliation_runs_on_the_nightly_route_and_an_explicit_recovery_day(self):
-        with patch.object(score, '_reconcile_registered_editorial_winners', create=True) as reconcile:
+        with patch.object(score, '_publish_editorial_results_plan', create=True) as reconcile:
             nightly = self.run_entrypoint({'schedule': MATCHED_REVIEW_CRON}, GITHUB_EVENT_NAME='schedule')
             self.assertEqual(nightly.result, 0, nightly.error)
-            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, score._recent_days(NOW), b'fixture-private', NOW))
+            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, score._recent_days(NOW)))
             nightly.settle.assert_not_called()
             reconcile.reset_mock()
 
@@ -54,15 +55,35 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             day = '2026-12-01'
             recovered = self.run_entrypoint({}, GITHUB_EVENT_NAME='workflow_dispatch', GORICAL_SCORE_DAY=day)
             self.assertEqual(recovered.result, 0, recovered.error)
-            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, (day,), b'fixture-private', NOW))
+            self.assertEqual(reconcile.call_args.args[1:], ('a' * 40, (day,)))
 
-    def test_editorial_archive_failure_preserves_the_existing_daily_score(self):
-        run = self.run_entrypoint(notice(), score_counts={'verified_originals': 1, 'result_revisions_in_index': 1},
-                                  editorial_error=ValueError('fixture private context'))
-        self.assertEqual(run.result, 0, run.error)
-        self.assertGreater(run.append.call_count, 0)
-        self.assertIn('HELD_REGISTERED_EDITORIAL_RECONCILIATION', run.output)
-        self.assertNotIn('fixture private context', run.output + run.error)
+    def test_editorial_plan_only_admits_a_notice_for_a_registered_race(self):
+        from race_ai.gorical import editorial_winner as winner
+
+        with TemporaryDirectory() as temp:
+            output = Path(temp) / 'plan'
+            with patch.dict(os.environ, GITHUB_JOB='official-score', GITHUB_OUTPUT=str(output)):
+                params = (Path(temp), 'a' * 40, (winner.DAY,))
+                score._publish_editorial_results_plan(*params, result_race='202612068611')
+                self.assertFalse(output.exists())
+                score._publish_editorial_results_plan(*params, result_race=winner.RACE_ID)
+                marker, packet = output.read_text().strip().split('=', 1)
+        self.assertEqual(marker, 'editorial_result_plan')
+        self.assertEqual(json.loads(packet), {'official_index_commit': 'a' * 40, 'days': [winner.DAY]})
+
+    def test_editorial_job_accepts_only_a_pinned_plan_and_protected_runtime(self):
+        from scripts import keirin_gorical_reconcile_editorial as editorial
+
+        plan = {'official_index_commit': 'a' * 40, 'days': ['2026-12-01', '2026-12-02']}
+        self.assertEqual(editorial.checked_plan(json.dumps(plan), now=NOW), plan)
+        for untrusted in (dict(plan, private='bad'), dict(plan, days=['2099-01-01']),
+                          dict(plan, days=['2026-12-01'] * 2), dict(plan, official_index_commit='main')):
+            with self.subTest(untrusted=untrusted), self.assertRaises(ValueError):
+                editorial.checked_plan(json.dumps(untrusted), now=NOW)
+        with (TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True), redirect_stdout(StringIO()),
+              patch.object(editorial, 'reconcile_editorial_results') as reconcile):
+            self.assertEqual(editorial.main(['--repo', temp]), 1)
+            reconcile.assert_not_called()
 
     def test_completed_result_observer_can_review_exactly_when_preregistered_window_closes(self):
         at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
@@ -471,7 +492,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
     def test_ordinary_result_notice_does_not_trigger_future_pace_review(self):
         at = datetime(2026, 12, 9, 15, 24, tzinfo=timezone.utc)
         with (patch.object(score, 'next_closed_future_review') as future,
-              patch.object(score, '_verify_result_notice'),
+              patch.object(score, '_verify_result_notice', return_value=(at, '202612092401')),
               patch.object(score, '_publish_ordered_result_review')):
             for payload in (notice(), early_notice(day='2026-12-09')):
                 with self.subTest(event=payload['action']):
@@ -712,8 +733,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                        archive_results=None, archive_error=None, cipher_error=None, archive_delta=None, archive_ancestor=True,
                        score_diagnostics=None, trajectory_counts=None, archive_day='2026-12-02', at=NOW,
                        after_fetch_at=None, append_error=None, review_diff='', first_home_score=None,
-                       v2_settlement_proofs=None, owner_result_proof=None, owner_held_result_proof=None,
-                       editorial_error=None, **changes):
+                       v2_settlement_proofs=None, owner_result_proof=None, owner_held_result_proof=None, **changes):
         with TemporaryDirectory() as temp:
             event_path = Path(temp) / 'event.json'
             event_path.write_text(json.dumps(payload))
@@ -788,8 +808,6 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 patch.object(score, 'verify_day_records', archive_reads.verify),
                 patch.object(score, 'run_settlement', side_effect=score_day) as settle,
                 patch.object(score, 'append_score_revision', side_effect=append_daily) as append,
-                patch('race_ai.gorical.editorial_winner_archive.reconcile_editorial_results',
-                      return_value={'counts': {'checked_registries': 0}}, side_effect=editorial_error),
                 patch('race_ai.gorical.score_privacy.seal_score_metrics', return_value=b'fixture') as seal,
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,

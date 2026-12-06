@@ -2,12 +2,17 @@
 
 from collections import Counter
 from hashlib import sha256
+import hmac
 import json
 import os
 import re
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
+from race_ai import keirin_official_run_history as codec
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from . import editorial_winner as winner, score_privacy
@@ -23,6 +28,7 @@ MAX_ADJUDICATIONS = 4
 MAX_RECEIPT = 8192
 SCOPE = score_privacy.EDITORIAL_WINNER_METRICS_SCOPE
 WORKFLOW = '.github/workflows/keirin-gorical-score.yml'
+_RECEIPT_KDF_INFO = b'RACE-AI/GORICAL/editorial-winner/receipt-authentication/v1'
 _TERMINAL = ('SCORED', 'HOLD_STRICT_FINISH')
 
 
@@ -41,7 +47,7 @@ def _runtime_code(repo, synthetic_local):
             'GITHUB_REPOSITORY_ID': '1416489937',
             'GITHUB_REF': 'refs/heads/main',
             'GITHUB_REF_PROTECTED': 'true',
-            'GITHUB_JOB': 'official-score',
+            'GITHUB_JOB': 'editorial-winner-reconciliation',
             'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{WORKFLOW}@refs/heads/main',
             'GITHUB_SHA': code,
             'RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED': 'true',
@@ -122,7 +128,24 @@ def _objects(repo, head, paths):
     return receipt, ciphertext
 
 
-def _readback(repo, head, paths, bound, private, *, expected=None):
+def _result_authentication_key(result_ciphertext, private):
+    envelope = codec._checked_cipher(result_ciphertext)
+    owner_key = codec._checked_owner_private_key(private)
+    # Authenticate the original encrypted result with the pinned owner codec
+    # before unwrapping its secret for this separate receipt-only purpose.
+    codec._decrypt_checked_evidence(envelope, owner_key)
+    content_key = owner_key.decrypt(codec._b64(envelope['rsa_oaep_sha256_wrapped_key_b64']), codec._oaep())
+    return HKDF(algorithm=hashes.SHA256(), length=32,
+                salt=bytes.fromhex(envelope['evidence_plaintext_sha256']),
+                info=_RECEIPT_KDF_INFO).derive(content_key)
+
+
+def _receipt_authentication_tag(key, receipt):
+    encoded = json.dumps(receipt, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
+    return hmac.digest(key, encoded, 'sha256').hex()
+
+
+def _readback(repo, head, paths, bound, private, receipt_key, *, expected=None):
     raw, ciphertext = _objects(repo, head, paths)
     _need(raw is not None and (expected is None or (raw, ciphertext) == expected), 'READBACK_BYTES')
     _, changes = archive._cmd(repo, '--no-replace-objects', 'log', '--first-parent', '-2', '--format=%H',
@@ -134,7 +157,10 @@ def _readback(repo, head, paths, bound, private, *, expected=None):
     receipt = json.loads(raw)
     _need(type(receipt) is dict and receipt.keys() == bound.keys() | {
         'state', 'result_source_sha256', 'official_index_commit', 'code_sha', 'metrics_cipher_sha256',
-        'evidence_sha256'}, 'RECEIPT_FIELDS')
+        'evidence_sha256', 'receipt_authentication_tag'}, 'RECEIPT_FIELDS')
+    tag = receipt.pop('receipt_authentication_tag')
+    _need(type(tag) is str and re.fullmatch(r'[a-f0-9]{64}', tag)
+          and hmac.compare_digest(tag, _receipt_authentication_tag(receipt_key, receipt)), 'RECEIPT_AUTHENTICATION')
     evidence = {key: value for key, value in receipt.items() if key not in ('evidence_sha256', 'metrics_cipher_sha256')}
     _need(all(receipt[key] == value for key, value in bound.items()) and receipt['state'] in _TERMINAL
           and digest(evidence) == receipt['evidence_sha256']
@@ -149,7 +175,8 @@ def _readback(repo, head, paths, bound, private, *, expected=None):
     return receipt['state']
 
 
-def _append(repo, pin, head, registration, version, bound, report, metrics, private, code, now, synthetic_local):
+def _append(repo, pin, head, registration, version, bound, report, metrics, private, receipt_key, code, now,
+            synthetic_local):
     state = report['state']
     original, result_revision = version
     _need(state in _TERMINAL and report['archive_commit'] == pin
@@ -168,11 +195,12 @@ def _append(repo, pin, head, registration, version, bound, report, metrics, priv
           and score_privacy.open_score_metrics(ciphertext, private, day, report_ref=evidence, scope=SCOPE) == metrics,
           'METRICS_BEFORE_APPEND')
     receipt = dict(public, evidence_sha256=evidence, metrics_cipher_sha256=sha256(ciphertext).hexdigest())
+    receipt['receipt_authentication_tag'] = _receipt_authentication_tag(receipt_key, receipt)
     raw = (json.dumps(receipt, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
     for _ in range(3):
         _ancestor(repo, pin, head)
         if _objects(repo, head, paths)[0] is not None:
-            return 'reused', _readback(repo, head, paths, bound, private), head
+            return 'reused', _readback(repo, head, paths, bound, private, receipt_key), head
         if _revision(_store(repo, day, head, synthetic_local), registration, now) != version:
             return 'stale', None, head
         status, written = archive._push_archive_files(repo, head, dict(zip(paths, (raw, ciphertext), strict=True)),
@@ -181,7 +209,7 @@ def _append(repo, pin, head, registration, version, bound, report, metrics, priv
         _ancestor(repo, head, after)
         if status == 0:
             _ancestor(repo, written, after)
-            return 'retained', _readback(repo, after, paths, bound, private, expected=(raw, ciphertext)), after
+            return 'retained', _readback(repo, after, paths, bound, private, receipt_key, expected=(raw, ciphertext)), after
         _need(head != after, 'ARCHIVE_APPEND_REJECTED')
         head = after
     raise ValueError('GORICAL_EDITORIAL_ARCHIVE_CONCURRENT_WRITE_EXHAUSTED')
@@ -245,18 +273,19 @@ def reconcile_editorial_results(repo, pin, days, read_private, *, now, synthetic
                 counts['held'] += 1
                 continue
         pinned.read_cipher(version[0])
-        pinned.read_cipher(version[1])
+        result_ciphertext = pinned.read_cipher(version[1])
         if private is None:
             private = read_private()
             _need(type(private) is bytes and bool(private), 'OWNER_KEY')
+        receipt_key = _result_authentication_key(result_ciphertext, private)
         if is_reuse:
             counts['reused'] += 1
-            counts['held'] += _readback(repo, head, paths, bound, private) == 'HOLD_STRICT_FINISH'
+            counts['held'] += _readback(repo, head, paths, bound, private, receipt_key) == 'HOLD_STRICT_FINISH'
             continue
         report, metrics = audit_registered_winner(repo, pin, private, day=day, race_id=race, now=now,
                                                   synthetic_local=synthetic_local)
         action, state, head = _append(repo, pin, head, registration, version, bound, report, metrics, private,
-                                      code, now, synthetic_local)
+                                      receipt_key, code, now, synthetic_local)
         if action == 'stale':
             counts['held'] += 1
         else:

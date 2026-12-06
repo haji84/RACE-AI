@@ -1,5 +1,6 @@
 from datetime import datetime
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -46,6 +47,7 @@ class EditorialWinnerArchiveTests(TestCase):
             patch.object(module.score_privacy, 'seal_score_metrics', return_value=b'owner-ciphertext'),
             patch.object(module.score_privacy, 'open_score_metrics', return_value={'main_mark_hits': 1}),
             patch.object(module.archive, '_push_archive_files', side_effect=self.push),
+            patch.object(module, '_result_authentication_key', return_value=b'fixture-key'),
         ]
         self.mocks = [p.start() for p in patches]
         self.addCleanup(patch.stopall)
@@ -115,6 +117,19 @@ class EditorialWinnerArchiveTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_ARCHIVE_INCOMPLETE_RECEIPT'):
             self.run_reconcile()
         self.key.assert_not_called()
+
+    def test_correctly_encrypted_but_unauthenticated_receipt_cannot_suppress_audit(self):
+        self.run_reconcile()
+        receipt, = (path for path in self.objects if path.endswith('.receipt.json'))
+        apparent_receipt = json.loads(self.objects[receipt])
+        apparent_receipt['receipt_authentication_tag'] = '0' * 64
+        self.objects[receipt] = json.dumps(apparent_receipt).encode()
+        previous_decryptions = self.mocks[8].call_count
+        with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_ARCHIVE_RECEIPT_AUTHENTICATION'):
+            self.run_reconcile()
+        self.assertEqual(self.mocks[8].call_count, previous_decryptions)
+        self.mocks[6].assert_called_once()
+
 
     def test_unrelated_paths_in_retained_write_are_rejected(self):
         self.run_reconcile()
@@ -200,9 +215,14 @@ class EditorialWinnerDurabilityTests(TestCase):
             report = dict(state='SCORED', archive_commit=pin, editorial_claim_sha256=winner.CLAIM_SHA,
                           official_original_sha256=winner.ORIGINAL, result_revision_sha256='b' * 64,
                           result_source_sha256='e' * 64)
+            with patch.object(module.score_privacy.codec.storage, 'PINNED_OWNER_SPKI_SHA256', key_pin):
+                official_ciphertext = module.codec.seal_evidence(
+                    dict(day_jst=winner.DAY, safe_report={'day_jst': winner.DAY, 'fixture': True}),
+                    public_path.read_bytes(), winner.DAY, revision['observed_at'])
             with (patch.object(module.score_privacy.codec.storage, 'PINNED_OWNER_SPKI_SHA256', key_pin),
                   patch.object(module, '_registrations', return_value=((None, winner._legacy_registration(), 'f' * 64),)),
-                  patch.object(module.records, 'RecordStore', return_value=SimpleNamespace(index=index, read_cipher=Mock())),
+                  patch.object(module.records, 'RecordStore', return_value=SimpleNamespace(
+                      index=index, read_cipher=Mock(return_value=official_ciphertext))),
                   patch.object(module, 'audit_registered_winner', return_value=(report, {'main_mark_hits': 1})) as adjudicate):
                 sealed = module.reconcile_editorial_results(writer, pin, [winner.DAY], lambda: pem,
                                                             now=NOW, synthetic_local=True)
@@ -219,4 +239,35 @@ class EditorialWinnerDurabilityTests(TestCase):
                 saved = git(reader, 'show', f'{archived}:{receipt}')
                 self.assertNotIn('main_mark_hits', saved)
                 self.assertNotIn(winner.RACE_ID, saved)
+                adjudicate.assert_called_once()
+
+                revised = dict(evidence_sha256='c' * 64, observed_at='2026-12-06T07:30:00+00:00')
+                index['results'][winner.RACE_ID].append(revised)
+                revised_cipher = module.codec.seal_evidence(
+                    dict(day_jst=winner.DAY, safe_report={'day_jst': winner.DAY, 'fixture': 'revised'}),
+                    public_path.read_bytes(), winner.DAY, revised['observed_at'])
+                registration = winner._legacy_registration()
+                forged = dict(schema=module.SCHEMA, day_jst=winner.DAY, registration_sha256=module.digest(
+                    dict(registration=registration, claim_cipher_sha256='f' * 64)),
+                    original_sha256=winner.ORIGINAL, result_revision_sha256=revised['evidence_sha256'])
+                forged['scope_sha256'] = module.digest(forged)
+                forged.update(state='SCORED', result_source_sha256='e' * 64, official_index_commit=pin,
+                              code_sha=pin)
+                forged['evidence_sha256'] = module.digest(forged)
+                forged_cipher = module.score_privacy.seal_score_metrics(writer, winner.DAY,
+                    report_ref=forged['evidence_sha256'], scope=module.SCOPE, observed_at=NOW.isoformat(),
+                    metrics={'main_mark_hits': 0})
+                forged['metrics_cipher_sha256'] = sha256(forged_cipher).hexdigest()
+                old_key = module._result_authentication_key(official_ciphertext, pem)
+                self.assertNotEqual(old_key, module._result_authentication_key(revised_cipher, pem))
+                forged['receipt_authentication_tag'] = module._receipt_authentication_tag(old_key, forged)
+                paths = module._paths(winner.DAY, forged['scope_sha256'])
+                status, written = module.archive._push_archive_files(writer, archived, dict(zip(
+                    paths, (json.dumps(forged).encode(), forged_cipher), strict=True)), 'Synthetic forged receipt')
+                self.assertEqual(status, 0)
+                with patch.object(module.records, 'RecordStore', return_value=SimpleNamespace(
+                        index=index, read_cipher=Mock(return_value=revised_cipher))):
+                    with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_ARCHIVE_RECEIPT_AUTHENTICATION'):
+                        module.reconcile_editorial_results(reader, written, [winner.DAY], lambda: pem,
+                                                          now=NOW, synthetic_local=True)
                 adjudicate.assert_called_once()
