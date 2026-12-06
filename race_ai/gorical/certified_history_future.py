@@ -14,21 +14,28 @@ from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS, OfficialHistory, _HistoryHold
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
-from research.chatgpt_dt_r1.venues import VenueStore
+from research.chatgpt_dt_r1.venues import VenueGeometry, VenueStore
 
 from .certified_rider_learning import (_certified_history, _paired_forecasts, _registered_learning_study,
                                       _roster, _training_arms)
 from .evolution import ordered_half_count_score_inputs
 from .model import MODEL_VERSION, SimulationConfig
-from .official import T15, _source_bundle
+from .official import T15, _complete_geometry, _HISTORICAL_GEOMETRY, _source_bundle
+from .retained_mens_rider_venue import (ARCHIVE_PIN as FIT_HISTORY_PIN, FIT_HISTORY_MANIFEST_SHA256,
+                                       _qualified_fit_history)
 from .score_privacy import CERTIFIED_HISTORY_CAPTURE_SCOPE, open_score_metrics, seal_score_metrics
 
 
 SCHEMA = 'GORICAL_OLDER_CERTIFIED_HISTORY_CAPTURE_V1'
 _PRIVATE = 'GORICAL_OLDER_CERTIFIED_HISTORY_CAPTURE_PRIVATE_V1'
 _REGISTRATION = 'docs/evidence/gorical-611/certified-history-capture-registration-20261206.json'
+_DATED_REGISTRATION = 'docs/evidence/gorical-611/dated-venue-future-registration-20261207.json'
+_DATED_REGISTRATION_SHA256 = '33cdaaef9115480fc54c3f943c0176815881d141f80f48902959e105bf8f4f5e'
+_DATED_TARGET_ARCHIVE = '5be40564df865b594d3d0b7c9526fb785448b9f7'
+_DATED_VARIANT = 'RETAINED_DATED_KOKURA_VENUE_V1'
 _MODEL_ARMS = ('current_7d', 'with_certified')
 _CALIBRATED = 'certified_half_count'
+_DATED_ARM = 'with_dated_venue'
 
 
 def _now():
@@ -41,14 +48,16 @@ def _require_before(value, deadline):
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_DEADLINE')
 
 
-def _target_slice(originals, first, last):
+def _target_slice(originals, first, last, *, venue_code=None):
     start, finish = clock(first), clock(last)
-    return sorted((rid for rid, row in originals.items() if start <= clock(row['cutoff_at']) <= finish),
+    return sorted((rid for rid, row in originals.items() if start <= clock(row['cutoff_at']) <= finish
+                   and (venue_code is None or rid[8:10] == venue_code)),
                   key=lambda rid: (clock(originals[rid]['cutoff_at']), rid))
 
 
 def _read_scope(repo, target_commit, *, fetch_index=True):
-    plan = json.loads((repo / _REGISTRATION).read_bytes())
+    dated = target_commit == _DATED_TARGET_ARCHIVE
+    plan = json.loads((repo / (_DATED_REGISTRATION if dated else _REGISTRATION)).read_bytes())
     registration = checked_sha(plan.pop('registration_sha256'))
     day = checked_day(plan['day']).isoformat()
     check_race_day(day, plan['cutoff_from'])
@@ -57,20 +66,61 @@ def _read_scope(repo, target_commit, *, fetch_index=True):
             or not 1 <= plan['targets'] <= 14 or plan['trials'] != SimulationConfig().trials
             or plan['lookback_days'] != LOOKBACK_DAYS or plan['selection'] != 'FIXED_ORIGINALS_ONLY'
             or plan['calibration'] != 'ORDERED_HALF_COUNT_WEIGHT_1'
+            or plan.get('variant') != (_DATED_VARIANT if dated else None)
             or not clock(plan['input_at']) < clock(plan['cutoff_from']) - T15):
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_REGISTRATION')
+    venue_code = None
+    if dated:
+        record = VenueGeometry(**plan['geometry']['record'])
+        checked_sha(plan['admitted_training_sha256'])
+        checked_sha(plan['geometry']['evidence_sha256'])
+        if (registration != _DATED_REGISTRATION_SHA256 or plan['venue_code'] != record.venue_code
+                or record.venue_code != '81' or record.geometry_scope != 'dated'
+                or clock(record.retrieved_at) > clock(plan['input_at']) or plan['promotion_allowed'] is not False
+                or plan['training_archive_commit'] != FIT_HISTORY_PIN
+                or plan['training_registration_sha256'] != FIT_HISTORY_MANIFEST_SHA256
+                or plan['primary_metric'] != 'TRIFECTA_HIT_AT_1'
+                or plan['minimum_public_matches'] != 5
+                or plan['primary_arms'] != [_MODEL_ARMS[1], _DATED_ARM]):
+            raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_REGISTRATION')
+        venue_code = record.venue_code
     if fetch_index:
         records.fetch_partial_head(repo, with_ancestry=True)
     store = records.RecordStore(repo, day, index_commit=target_commit, reuse_owner_key=True)
     raw = archive.read_blob_bytes(store.repo, store.head, store.path, max_bytes=records.MAX_INDEX_BYTES)
     originals = store.index['originals']
-    selected = {rid: originals[rid] for rid in _target_slice(originals, plan['cutoff_from'], plan['cutoff_to'])}
+    selected = {rid: originals[rid] for rid in _target_slice(originals, plan['cutoff_from'], plan['cutoff_to'],
+                                                            venue_code=venue_code)}
     binding = [[rid, row['evidence_sha256'], row['cutoff_at']] for rid, row in selected.items()]
     if (raw is None or sha256(raw).hexdigest() != plan['target_index_sha256']
             or len(selected) != plan['targets'] or digest(binding) != plan['target_scope_sha256']):
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_FIXED_SCOPE')
     deadline = min(clock(row['cutoff_at']) for row in selected.values()) - T15
     return plan, registration, store, selected, deadline
+
+
+def _dated_venue_history(plan, card, history):
+    at = card['inputs_as_of']
+    if clock(at) != clock(plan['input_at']):
+        raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_CLOCK')
+    record = VenueGeometry(**plan['geometry']['record'])
+    if record.geometry_scope != 'dated' or card['context'].get('venue') != record.venue_code:
+        raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_GEOMETRY')
+    venues = VenueStore([record])
+    enriched, supported = [], 0
+    for row in history:
+        context = row['context']
+        facts = venues.features(context.get('venue'), row['activity_day'], at)
+        geometry = _complete_geometry({key: facts[field] for key, field in _HISTORICAL_GEOMETRY.items()})
+        if geometry is not None and geometry['lap_m'] == card['context'].get('lap_m'):
+            supported += 1
+            row = dict(row, context=dict(context, **geometry))
+        enriched.append(row)
+    return enriched, supported
+
+
+def _capture_arms(report):
+    return (*_MODEL_ARMS, _CALIBRATED, _DATED_ARM) if report.get('variant') == _DATED_VARIANT else (*_MODEL_ARMS, _CALIBRATED)
 
 
 def _case(rid, meta, card, forecasts, used, baseline):
@@ -94,9 +144,12 @@ def _valid_joint(values, expected):
 
 def _checked_capture_payload(report, payload, selected):
     if (payload.get('schema') != _PRIVATE or digest(payload) != report['frozen_cases_sha256']
+            or report.get('variant') not in (None, _DATED_VARIANT)
             or type(payload.get('cases')) is not list or len(payload['cases']) != report['counts']['captured']):
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_PRIVATE_BINDING')
+    dated = report.get('variant') == _DATED_VARIANT
     seen = set()
+    venue_counts = Counter(with_dated_venue_history=0, dated_venue_distribution_changed=0)
     for case in payload['cases']:
         rid, roster = case['race_id'], case['roster']
         if (rid in seen or rid not in selected or case['cutoff_at'] != selected[rid]['cutoff_at']
@@ -118,7 +171,7 @@ def _checked_capture_payload(report, payload, selected):
         seen.add(rid)
         laws = case['trifecta']
         expected = {'-'.join(order) for order in permutations(roster, 3)}
-        if (set(laws) != {*_MODEL_ARMS, _CALIBRATED}
+        if (set(laws) != set(_capture_arms(report))
                 or any(not _valid_joint(law, expected) for law in laws.values())):
             raise ValueError('GORICAL_CERTIFIED_CAPTURE_LAW')
         baseline, expanded, calibrated = (laws[arm] for arm in (*_MODEL_ARMS, _CALIBRATED))
@@ -128,6 +181,21 @@ def _checked_capture_payload(report, payload, selected):
         denominator = 2 * trials + len(expected)
         if calibrated != {ticket: (2 * round(trials * p) + 1) / denominator for ticket, p in expanded.items()}:
             raise ValueError('GORICAL_CERTIFIED_CAPTURE_CALIBRATED_LAW')
+        if dated:
+            reference = case['dated_venue']
+            support, training = reference['history_races'], reference['training']
+            if (type(support) is not int or not 0 <= support <= case['additional_races']
+                    or len(training) != 2 or checked_sha(training[1]) != case['training'][1][1]
+                    or (not support and (laws[_DATED_ARM] != expanded or training != case['training'][1]))):
+                raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_LAW')
+            checked_sha(training[0])
+            venue_counts['with_dated_venue_history'] += bool(support)
+            venue_counts['dated_venue_distribution_changed'] += laws[_DATED_ARM] != expanded
+        elif 'dated_venue' in case:
+            raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_LAW')
+    if dated and any(type(report['counts'].get(key)) is not int or report['counts'][key] != value
+                     for key, value in venue_counts.items()):
+        raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_COUNTS')
     return len(seen)
 
 
@@ -138,16 +206,26 @@ def capture_older_history(repo, target_commit, private_pem, sealed_path):
     at, training_archive = plan['input_at'], plan['training_archive_commit']
     if clock(at) > started:
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_INPUT_CLOCK')
-    prior_study, ref = _registered_learning_study(repo, training_archive)
     earliest_standard = checked_day(plan['day']) - timedelta(days=LOOKBACK_DAYS)
-    if (ref != plan['training_registration_sha256']
-            or any(checked_day(day) >= earliest_standard for day in prior_study['training'])):
-        raise ValueError('GORICAL_CERTIFIED_CAPTURE_HISTORY_SCOPE')
-    certified = _certified_history(repo, training_archive, private_pem, prior_study)
+    dated = plan.get('variant') == _DATED_VARIANT
+    if dated:
+        audit, certified = _qualified_fit_history(repo, training_archive, private_pem, now=started)
+        if (audit['candidate_manifest_sha256'] != plan['training_registration_sha256']
+                or audit['admitted_training_sha256'] != plan['admitted_training_sha256']
+                or any(checked_day(day) >= earliest_standard for day in audit['history_days'])):
+            raise ValueError('GORICAL_CERTIFIED_CAPTURE_DATED_TRAINING')
+    else:
+        prior_study, ref = _registered_learning_study(repo, training_archive)
+        if (ref != plan['training_registration_sha256']
+                or any(checked_day(day) >= earliest_standard for day in prior_study['training'])):
+            raise ValueError('GORICAL_CERTIFIED_CAPTURE_HISTORY_SCOPE')
+        certified = _certified_history(repo, training_archive, private_pem, prior_study)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     venues, client, cache, config = VenueStore.load(), GitHubEvidenceClient(), {}, SimulationConfig()
     counts = Counter(registered=len(selected), source_held=0, captured=0, with_added_history=0,
                      ability_changed=0, trifecta_distribution_changed=0)
+    if dated:
+        counts.update(with_dated_venue_history=0, dated_venue_distribution_changed=0)
     cases, all_used = [], set()
     records.prefetch_original_sources(store, selected)
     for rid, meta in selected.items():
@@ -165,9 +243,23 @@ def capture_older_history(repo, target_commit, private_pem, sealed_path):
             counts['source_held'] += 1
             continue
         histories, used = _training_arms(source.card, source.history, certified, plan['day'])
-        forecasts = _paired_forecasts(source.card, {arm: histories[arm] for arm in _MODEL_ARMS}, config)
-        case = _case(rid, meta, source.card, forecasts, used, {row['race_id'] for row in histories['current_7d']})
+        baseline = {row['race_id'] for row in histories[_MODEL_ARMS[0]]}
+        history_arms = {arm: histories[arm] for arm in _MODEL_ARMS}
+        modes, support = {}, 0
+        if dated:
+            enriched, support = _dated_venue_history(plan, source.card, histories[_MODEL_ARMS[1]])
+            history_arms.update({_MODEL_ARMS[1]: enriched, _DATED_ARM: enriched})
+            if used - baseline:
+                modes = {_MODEL_ARMS[1]: 'nationwide', _DATED_ARM: 'venue' if support else 'nationwide'}
+        forecasts = _paired_forecasts(source.card, history_arms, config, venue_modes=modes)
+        case = _case(rid, meta, source.card, forecasts, used, baseline)
         case['source_attestation_sha256'] = source.comparison_proof['source_attestation_sha256']
+        if dated:
+            venue = forecasts[_DATED_ARM]
+            case['trifecta'][_DATED_ARM] = venue['trifecta']
+            case['dated_venue'] = dict(history_races=support, training=[venue['input_sha256'], venue['training_sha256']])
+            counts['with_dated_venue_history'] += bool(support)
+            counts['dated_venue_distribution_changed'] += venue['trifecta'] != forecasts[_MODEL_ARMS[1]]['trifecta']
         cases.append(case)
         all_used.update(used)
         counts['captured'] += 1
@@ -186,6 +278,8 @@ def capture_older_history(repo, target_commit, private_pem, sealed_path):
                   sealed_at=sealed_at.isoformat(), readback_deadline=deadline.isoformat(),
                   counts=dict(counts), distinct_certified_races_used=len(all_used),
                   certified_races_authenticated=len(certified), frozen_cases_sha256=digest(payload))
+    if dated:
+        report['variant'] = _DATED_VARIANT
     _checked_capture_payload(report, payload, selected)
     evidence = digest(report)
     raw = seal_score_metrics(repo, plan['day'], report_ref=evidence, scope=CERTIFIED_HISTORY_CAPTURE_SCOPE,
@@ -204,6 +298,7 @@ def readback_older_history(repo, target_commit, private_pem, report, sealed):
     fields = {key: val for key, val in report.items() if key not in ('evidence_sha256', 'metrics_cipher_sha256')}
     if (digest(fields) != evidence or sha256(sealed).hexdigest() != report['metrics_cipher_sha256']
             or report['schema'] != SCHEMA or report['registration_sha256'] != registration
+            or report.get('variant') != plan.get('variant')
             or report['target_archive_commit'] != target_commit or report['day'] != plan['day']
             or report['input_at'] != plan['input_at'] or report['trials'] != plan['trials']
             or report['model_version'] != MODEL_VERSION or clock(report['readback_deadline']) != deadline
