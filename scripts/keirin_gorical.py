@@ -183,6 +183,14 @@ def _parser():
         registered.add_argument('--index-commit', required=True)
         registered.add_argument('--day', required=True)
         registered.add_argument('--sealed-metrics', type=Path, required=True)
+        if name == 'official-venue-transition':
+            registered.add_argument('--qualification', action='store_true',
+                                    help='Replay one day of the separately registered qualification cohort.')
+    venue_qualification = commands.add_parser('official-venue-transition-qualification',
+                                              help='Read back all four sealed qualification results.')
+    venue_qualification.add_argument('--repo', type=Path, required=True)
+    venue_qualification.add_argument('--packets', type=Path, required=True)
+    venue_qualification.add_argument('--sealed-metrics', type=Path, required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -698,6 +706,24 @@ def main(argv=None):
             result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
+        if args.command == 'official-venue-transition-qualification':
+            from race_ai.gorical.score_privacy import VENUE_TRANSITION_QUALIFICATION_SCOPE, open_score_metrics
+            from race_ai.gorical.venue_transition_qualification import qualify
+
+            _require_protected_replay(args.repo, 'qualification',
+                                      '.github/workflows/keirin-gorical-venue-transition-qualification.yml',
+                                      'GORICAL_VENUE_TRANSITION_QUALIFICATION')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = qualify(args.repo, args.packets, private, run_id=os.getenv('GITHUB_RUN_ID', ''),
+                                      attempt=os.getenv('GITHUB_RUN_ATTEMPT', ''), code_sha=os.environ['GITHUB_SHA'])
+            args.day = report['day']
+            scope = VENUE_TRANSITION_QUALIFICATION_SCOPE
+            evidence = _seal_metrics_report(args, report, metrics, scope)
+            if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
+                                  report_ref=evidence['evidence_sha256'], scope=scope) != metrics:
+                raise ValueError('GORICAL_VENUE_TRANSITION_QUALIFICATION_METRICS_READBACK')
+            print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command in ('official-grade-round-form', 'official-venue-affinity', 'official-venue-transition'):
             from race_ai.gorical.grade_round_form import run_grade_round_form
             from race_ai.gorical.score_privacy import (
@@ -713,11 +739,22 @@ def main(argv=None):
                 'official-venue-transition': (
                     run_venue_transition, VENUE_TRANSITION_METRICS_SCOPE, 'GORICAL_VENUE_TRANSITION'),
             }[args.command]
-            _require_protected_replay(args.repo, 'replay', '.github/workflows/keirin-gorical-round-form.yml', error_prefix)
+            qualification = args.command == 'official-venue-transition' and args.qualification
+            workflow = ('.github/workflows/keirin-gorical-venue-transition-qualification.yml' if qualification
+                        else '.github/workflows/keirin-gorical-round-form.yml')
+            _require_protected_replay(args.repo, 'replay', workflow, error_prefix)
             if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
                 raise ValueError(f'{error_prefix}_RUN_ATTEMPT')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report, metrics = runner(args.repo, args.index_commit, args.day, private)
+            options = {}
+            if qualification:
+                run_id = os.getenv('GITHUB_RUN_ID', '')
+                if not run_id.isascii() or not run_id.isdigit():
+                    raise ValueError('GORICAL_VENUE_TRANSITION_QUALIFICATION_RUN')
+                options['qualification'] = True
+            report, metrics = runner(args.repo, args.index_commit, args.day, private, **options)
+            if qualification:
+                report.update(qualification_run_id=run_id, qualification_code_sha=os.environ['GITHUB_SHA'])
             evidence = _seal_metrics_report(args, report, metrics, scope)
             if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
                                   report_ref=evidence['evidence_sha256'], scope=scope) != metrics:
