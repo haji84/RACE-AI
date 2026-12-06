@@ -34,8 +34,8 @@ def _line_registry(report, repo, archive_head):
         pin = report["line_hold_registry_archive_commit"]
         cipher_sha = report["line_hold_registry_cipher_sha256"]
         producer_run, producer_commit = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
-        day.require(type(new) is int and 1 <= new <= 8 and
-                    type(total) is int and new <= total <= official_archive.MAX_RACES and
+        day.require(type(new) is int and type(total) is int and
+                    1 <= new <= total <= official_archive.MAX_RACES and
                     archive_head is not None and archive.COMMIT.fullmatch(archive_head) and
                     type(pin) is str and archive.COMMIT.fullmatch(pin) and
                     type(cipher_sha) is str and archive.SHA.fullmatch(cipher_sha) and
@@ -137,7 +137,7 @@ def verify(*, report, repo, archive_head=None):
 def _verify_independently(report, checkout, temp_root):
     originals = _archived_rows(report)
     line_cards = report.get("new_unadmitted_line_cards_archived", 0)
-    if not originals and not (type(line_cards) is int and 1 <= line_cards <= 8):
+    if not originals and not (type(line_cards) is int and 1 <= line_cards <= official_archive.MAX_RACES):
         return verify(report=report, repo=checkout)
     try:
         archive._remote(checkout, synthetic_local=False)
