@@ -990,8 +990,9 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(session.capture_deadline,
                              datetime.fromisoformat(today + 'T03:07:00+09:00'))
             self.assertFalse(report['backlog_time_budget_exhausted'])
+            self.assertFalse(report['source_lease_finish_failed'])
             recover_originals.assert_called_once()
-            recover_results.assert_called_once()
+            self.assertEqual([call.args[3] for call in recover_results.call_args_list], [[today], [today, prior]])
             api.run_settle(repo='/synthetic', private_root='/private', owner_public_pem='/public',
                            owner_private_pem=self.private, day=today,
                            clock=lambda: datetime.fromisoformat(today + 'T03:00:00+09:00'))

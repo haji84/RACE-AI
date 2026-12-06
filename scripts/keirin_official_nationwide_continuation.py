@@ -992,9 +992,8 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                             and (observer_window is None or observer_window()))
 
                 within_window = backlog_window
-                # The preceding protected publication already restored the
-                # current display. Use this window for the selected result work.
-                recover = False
+                if backlog_day not in known:
+                    known.append(backlog_day)
                 if backlog_window():
                     pending,held = _pending_originals(repo,owner_private_pem,clock,context,max_races,[backlog_day],
                                                      within_window=within_window)
@@ -1130,8 +1129,11 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             # A failed index read does not prevent recovery for the other days.
             recover_days=[day for day in known if day not in context.store_failures]
             try:
-                _recover_saved_originals(repo,owner_private_pem,context,recover_days,commit,publish,report,
-                                         within_window=within_window)
+                # The preceding protected publisher already restored the original
+                # forecast display. Saved result revisions still need this recovery.
+                if backlog_deadline is None:
+                    _recover_saved_originals(repo,owner_private_pem,context,recover_days,commit,publish,report,
+                                             within_window=within_window)
                 if within_window is None or within_window():
                     _recover_saved_results(repo,owner_private_pem,context,recover_days,commit,publish,documents,report,
                                            live_attempts=live_attempts,within_window=within_window)
@@ -1155,7 +1157,12 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 safe_diagnostics=context.session.safe_diagnostics)
         report['updates']=_join_updates(documents) if documents else None
         report['safe_holds']=context.safe_holds
-        if owned:context.close(clock)
+        if owned:
+            context.close(clock)
+            if backlog_deadline is not None:
+                report['source_lease_finish_failed'] = context.finish_failed
+                if context.finish_failed and not report['provider_denied']:
+                    report['state'] = 'HOLD_OFFICIAL_SP_FINISH_RECEIPT_FAILED'
 
 
 def replay_results(*,repo,owner_private_pem,day,source_commit,publish=True):
