@@ -10,8 +10,8 @@ from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 
-from .certified_history_future import (SCHEMA as CAPTURE_SCHEMA, _CALIBRATED, _MODEL_ARMS, _checked_capture_payload,
-                                       _now, _read_scope)
+from .certified_history_future import (SCHEMA as CAPTURE_SCHEMA, _MODEL_ARMS, _capture_arms,
+                                       _checked_capture_payload, _now, _read_scope)
 from .certified_rider_learning import _CertifiedNonNormalFinish, _attach_truth
 from .freeze import _utc
 from .model import MODEL_VERSION
@@ -21,7 +21,6 @@ from .score_privacy import CERTIFIED_HISTORY_CAPTURE_SCOPE, open_score_metrics
 
 
 SCHEMA = 'GORICAL_OLDER_CERTIFIED_HISTORY_OUTCOMES_V1'
-_ARMS = (*_MODEL_ARMS, _CALIBRATED)
 _CAPTURE_BINDING = 'GORICAL_CERTIFIED_OUTCOMES_CAPTURE_BINDING'
 
 
@@ -49,6 +48,7 @@ def _bind_selection(report, proof, plan, registration, selected, deadline):
     required = ('registered', 'captured', 'source_held', 'with_added_history', 'ability_changed',
                 'trifecta_distribution_changed')
     if (registration != report['registration_sha256'] or plan['day'] != report['day']
+            or report.get('variant') != plan.get('variant')
             or plan['input_at'] != report['input_at'] or plan['trials'] != report['trials']
             or plan['training_archive_commit'] != report['training_archive_commit']
             or plan['target_scope_sha256'] != report['source_scope_sha256']
@@ -117,7 +117,7 @@ def score_captured_history(repo, result_commit, private_pem, capture_proof, capt
     counts = Counter(registered=len(selected), captured=len(cases), source_held=frozen_counts['source_held'],
                      scored=0, original_changed_held=0, original_unverified_held=0, result_missing_held=0,
                      result_not_yet_visible_held=0, result_nonnormal_held=0, result_unverified_held=0)
-    scores = {arm: [] for arm in _ARMS}
+    scores = {arm: [] for arm in _capture_arms(capture_report)}
     bindings = []
     for case in cases:
         rid = case['race_id']
@@ -154,11 +154,13 @@ def score_captured_history(repo, result_commit, private_pem, capture_proof, capt
         except (KeyError, TypeError, ValueError, OverflowError):
             counts['result_unverified_held'] += 1
             continue
-        for arm in _ARMS:
+        for arm in scores:
             scores[arm].append(_trifecta_scores(case['trifecta'][arm], finish))
         counts['scored'] += 1
         bindings.append([rid, case['source_sha256'], revision])
     scored = counts['scored']
+    dated = plan.get('variant') is not None
+    public_metrics = not dated or scored >= plan['minimum_public_matches']
     state = ('HOLD_NO_OFFICIAL_MATCHES' if not scored else 'PARTIAL_OFFICIAL_MATCHES'
              if scored < len(cases) else 'SCORED_FROZEN_CASES')
     report = dict(schema=SCHEMA, state=state, day=plan['day'], primary='TRIFECTA_HIT_AT_1',
@@ -167,6 +169,14 @@ def score_captured_history(repo, result_commit, private_pem, capture_proof, capt
                   capture_evidence_sha256=evidence, frozen_cases_sha256=capture_report['frozen_cases_sha256'],
                   result_as_of=ending.isoformat(), latest_selected_cutoff=latest_cutoff.isoformat(),
                   counts=dict(counts), scored_scope_sha256=digest(sorted(bindings)),
-                  metrics={arm: _summarize(rows) for arm, rows in scores.items() if rows},
+                  metrics={arm: _summarize(rows) for arm, rows in scores.items() if rows} if public_metrics else {},
                   production_promoted=False)
+    if dated:
+        report.update(variant=plan['variant'], primary_arms=plan['primary_arms'],
+                      minimum_public_matches=plan['minimum_public_matches'], paired_metrics_published=public_metrics,
+                      eligible_for_promotion=False)
+        if public_metrics:
+            baseline, venue = plan['primary_arms']
+            comparisons = [right['hit1'] - left['hit1'] for left, right in zip(scores[baseline], scores[venue], strict=True)]
+            report['paired_hit1'] = dict(gains=comparisons.count(1), losses=comparisons.count(-1))
     return dict(report, evidence_sha256=digest(report))

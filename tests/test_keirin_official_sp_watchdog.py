@@ -1032,6 +1032,18 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(self.supervise(gh, dispatch=True)["decision"], "HOLD_LOCAL_ATTEMPT_RECENT")
         self.assertEqual(gh.calls.count(WRITE), 1)
 
+    def test_publication_recovery_accepts_nine_matching_originals_within_the_source_lease(self):
+        gh = PublicationFailureGithub()
+        day = gh.receipt['day_jst'].replace('-', '')
+        rows = [dict(race_id=f'{day}61{number:02d}', cipher_sha256=f'{number:064x}')
+                for number in range(1, 10)]
+        gh.receipt.update(new_A_B_sealed=len(rows), new_A_B_git_archived=len(rows),
+                          new_encrypted_originals=rows, registered_races=60, source_requests=50)
+        gh.readback.update(new_archived=len(rows), independently_verified=len(rows),
+                           records=[dict(row, state='SECOND_RUNNER_GITHUB_SHA_CONFIRMED') for row in rows])
+        self.assertEqual(self.supervise(gh, dispatch=True)['decision'], 'DISPATCHED_OFFICIAL_CONTINUE')
+        self.assertEqual(gh.calls.count(WRITE), 1)
+
     def test_any_other_failure_or_wrong_attempt_keeps_the_existing_stop(self):
         for job, changes in (
                 ("official-sp-capture", {"conclusion": "failure"}),

@@ -180,6 +180,7 @@ def _parser():
     certified_score.add_argument('--index-commit', required=True)
     certified_score.add_argument('--capture-run', required=True)
     certified_score.add_argument('--capture-code-sha', required=True)
+    certified_score.add_argument('--capture-target-archive', help='Exact original archive SHA for a second registered cohort.')
     for name, description in (
         ('official-grade-round-form', 'Compare registered grade and round combinations on official cards.'),
         ('official-venue-affinity', 'Compare cutoff-verified geographic rider affinity on official cards.'),
@@ -196,6 +197,10 @@ def _parser():
         if name == 'official-venue-transition':
             registered.add_argument('--qualification', action='store_true',
                                     help='Replay one day of the separately registered qualification cohort.')
+    venue_pool = commands.add_parser('official-venue-affinity-pool',
+                                     help='Independently read and aggregate the ten fixed venue-affinity shards.')
+    venue_pool.add_argument('--repo', type=Path, required=True)
+    venue_pool.add_argument('--runs', required=True, help='Comma-separated first-attempt GitHub run IDs.')
     venue_qualification = commands.add_parser('official-venue-transition-qualification',
                                               help='Read back all four sealed qualification results.')
     venue_qualification.add_argument('--repo', type=Path, required=True)
@@ -736,7 +741,8 @@ def main(argv=None):
                                       'GORICAL_CERTIFIED_CAPTURE_SCORE')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             proof, capture_report, sealed = verify_completed_capture(
-                args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha)
+                args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha,
+                target_commit=args.capture_target_archive)
             result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
@@ -757,6 +763,18 @@ def main(argv=None):
                                   report_ref=evidence['evidence_sha256'], scope=scope) != metrics:
                 raise ValueError('GORICAL_VENUE_TRANSITION_QUALIFICATION_METRICS_READBACK')
             print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'official-venue-affinity-pool':
+            from race_ai.gorical.venue_affinity_receipts import WORKFLOW, score_venue_affinity_runs
+            from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+
+            _require_protected_replay(args.repo, 'venue-affinity-pool', WORKFLOW, 'GORICAL_VENUE_AFFINITY_POOL')
+            if (os.getenv('GITHUB_RUN_ATTEMPT') != '1'
+                    or not re.fullmatch(r'[1-9][0-9]{0,17}(?:,[1-9][0-9]{0,17}){9}', args.runs)):
+                raise ValueError('GORICAL_VENUE_AFFINITY_POOL_FIRST_ATTEMPT_AND_EXACT_RUN_COUNT')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            result = score_venue_affinity_runs(GitHubEvidenceClient(), tuple(map(int, args.runs.split(','))), private)
+            print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command in ('official-grade-round-form', 'official-venue-affinity', 'official-venue-transition'):
             from race_ai.gorical.grade_round_form import run_grade_round_form

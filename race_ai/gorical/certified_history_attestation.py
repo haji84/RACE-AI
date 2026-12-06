@@ -82,6 +82,7 @@ def verify_completed_capture(repo, client, run_id, code_sha, target_commit=None)
     counts = report['counts']
     gathered = counts['captured']
     _need(report['schema'] == SCHEMA and report['registration_sha256'] == registration
+          and report.get('variant') == plan.get('variant')
           and report['source_scope_sha256'] == plan['target_scope_sha256']
           and report['training_archive_commit'] == plan['training_archive_commit']
           and report['day'] == plan['day'] and report['model_version'] == MODEL_VERSION

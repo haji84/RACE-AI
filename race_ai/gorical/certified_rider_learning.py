@@ -62,17 +62,22 @@ def _training_arms(card, current, certified, first_holdout):
             zip(_ARMS, (current_by_race, without, merged))}, set(certified_by_race)
 
 
-def _paired_forecasts(card, histories, config):
+def _paired_forecasts(card, histories, config, *, venue_modes=None):
     seed, at = seed_for(card['race_id']), clock(card['inputs_as_of'])
     arms, cached = {}, {}
+    venue_modes = venue_modes or {}
     for arm, history in histories.items():
         normalized, _ = _admit_history(history, card['race_id'], at)
         training = _history_digest(normalized)
-        if training not in cached:
-            cached[training] = predict(card, history, seed=seed, config=config)
-        result = cached[training]
+        mode = venue_modes.get(arm, 'current')
+        key = (training, mode)
+        options = {} if mode == 'current' else {'_venue_affinity_mode': mode}
+        version = MODEL_VERSION if mode == 'current' else MODEL_VERSION + '-venue-affinity-' + mode
+        if key not in cached:
+            cached[key] = predict(card, history, seed=seed, config=config, **options)
+        result = cached[key]
         if (len(normalized) != len(history) or result['training_sha256'] != training
-                or result['coverage']['training_races'] != len(history) or result['model_version'] != MODEL_VERSION
+                or result['coverage']['training_races'] != len(history) or result['model_version'] != version
                 or result['seed'] != seed or result['simulation']['trials'] != config.trials
                 or clock(result['inputs_as_of']) != at or clock(result['cutoff_at']) != clock(card['cutoff_at'])):
             raise ValueError('GORICAL_CERTIFIED_FORECAST_BINDING')
