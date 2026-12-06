@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
 import unittest
+from unittest.mock import patch
 
 from race_ai import keirin_official_line_hold_evidence as evidence
 from race_ai import keirin_official_nationwide_extension as extension
@@ -14,9 +15,12 @@ MISMATCH = 'OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH'
 CONTESTED = 'OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED'
 
 
-def fixture(reason=MISMATCH, *, mutate_line=None, mutate_roster=None, mutate_list=None):
+def fixture(reason=MISMATCH, *, mutate_line=None, mutate_roster=None, mutate_list=None, field_size=7):
     detail, script = layouts.line_fixture()
     line = detail['SJ0314']['narabiyoso']
+    if field_size != 7:
+        detail['SJ0315'] = official.detail_data(field_size)['SJ0315']
+        line['shaban'] = [dict(shaban=str(car)) for car in range(1, field_size + 1)]
     if reason == MISMATCH:
         line['lineKeitai'] = '二分戦'
     elif reason == CONTESTED:
@@ -52,6 +56,12 @@ def fixture(reason=MISMATCH, *, mutate_line=None, mutate_roster=None, mutate_lis
     return args, detail_receipt, observed + timedelta(seconds=2)
 
 
+def contested_grid(line, positions=(1, 2, 3, 5, 6, 8, 16), **overrides):
+    line.update({'chushiFlg': '1', 'lineKeitai': '三分戦', **overrides})
+    for rider, position in zip(line['shaban'], positions, strict=True):
+        rider['ichi'] = str(position)
+
+
 class OfficialLineHoldEvidenceTests(unittest.TestCase):
     def test_replays_each_exact_line_hold_without_groups(self):
         for reason, status in ((MISMATCH, 'MISSING'), (CONTESTED, 'CONTESTED')):
@@ -69,6 +79,66 @@ class OfficialLineHoldEvidenceTests(unittest.TestCase):
                 self.assertEqual(len(card['riders']), 7)
                 with self.assertRaisesRegex(extension.OfficialExtensionError, reason):
                     extension.parse_extension_card(**args, now=now)
+
+    def test_opt_in_preserves_the_upper_grid_and_projects_only_one_contested_bante(self):
+        args, receipt, now = fixture(CONTESTED, mutate_line=contested_grid)
+        record = evidence.build(args, receipt, CONTESTED, now=now)
+        saved = deepcopy(record)
+        ordinary = evidence.verify(record, now=now)
+        with patch.object(evidence, '_CONTEST_LINE_VIEW_SHA256',
+                          args['line_view_source']['expected_sha256']):
+            research = evidence.verify(record, now=now, include_contest_layout=True)
+        self.assertEqual(research['contest_layout'], [[1, (2, 7), 3], [4, 5], [6]])
+        self.assertEqual({key: value for key, value in research.items() if key != 'contest_layout'}, ordinary)
+        self.assertEqual(record, saved)
+
+    def test_opt_in_supports_nine_car_fields_but_keeps_five_car_fields_held(self):
+        cases = (
+            (9, (1, 2, 5, 6, 7, 9, 10, 11, 20), [[1, 2], [3, (4, 9), 5], [6, 7, 8]]),
+            (5, (1, 2, 4, 5, 16), None),
+        )
+        for size, positions, expected in cases:
+            with self.subTest(size=size):
+                args, receipt, now = fixture(CONTESTED, field_size=size,
+                    mutate_line=lambda line: contested_grid(line, positions))
+                record = evidence.build(args, receipt, CONTESTED, now=now)
+                with patch.object(evidence, '_CONTEST_LINE_VIEW_SHA256',
+                                  args['line_view_source']['expected_sha256']):
+                    self.assertEqual(evidence.verify(record, now=now, include_contest_layout=True)
+                                     .get('contest_layout'), expected)
+
+    def test_opt_in_keeps_unsupported_geometry_and_inactive_lines_held(self):
+        cases = (
+            (dict(positions=(1, 2, 3, 5, 6, 8, 15)), 'SECOND_POSITION_UNVERIFIED'),
+            (dict(positions=(1, 2, 3, 5, 6, 8, 17)), 'SECOND_POSITION_UNVERIFIED'),
+            (dict(positions=(1, 2, 3, 5, 6, 8, 18)), 'SECOND_POSITION_UNVERIFIED'),
+            (dict(positions=(1, 2, 3, 5, 6, 16, 16)), 'CELL_MAPPING'),
+            (dict(positions=(1, 2, 3, 5, 6, 16, 19)), 'LOWER_ROW_COUNT'),
+            (dict(positions=(1, 2, 3, 5, 6, 8, 30)), 'CELL_MAPPING'),
+            (dict(positions=(1, 2, 3, 5, 6, 8, '016')), 'CELL_MAPPING'),
+            (dict(chushiFlg='0'), 'ACTIVE_DISPLAY_UNVERIFIED'),
+            (dict(kyoHyoji='false'), 'NO_EXPLICIT_TWO_ROW_CONTEST'),
+            (dict(maxAxixY=3), 'NO_EXPLICIT_TWO_ROW_CONTEST'),
+        )
+        for options, hold in cases:
+            with self.subTest(options=options):
+                args, receipt, now = fixture(CONTESTED, mutate_line=lambda line: contested_grid(line, **options))
+                record = evidence.build(args, receipt, CONTESTED, now=now)
+                with patch.object(evidence, '_CONTEST_LINE_VIEW_SHA256',
+                                  args['line_view_source']['expected_sha256']):
+                    self.assertEqual(evidence.verify(record, now=now, include_contest_layout=True),
+                                     dict(evidence.verify(record, now=now), contest_layout_hold=hold))
+
+    def test_research_requires_the_exact_authenticated_renderer(self):
+        args, receipt, now = fixture(CONTESTED, mutate_line=contested_grid)
+        record = evidence.build(args, receipt, CONTESTED, now=now)
+        projected = evidence.verify(record, now=now, include_contest_layout=True)
+        self.assertNotIn('contest_layout', projected)
+        self.assertEqual(projected['contest_layout_hold'], 'RENDERER_VERSION')
+
+        record['card_arguments']['line_view_source']['raw_bytes'] += b'changed'
+        with self.assertRaisesRegex(ValueError, 'SOURCE_SHA_MISMATCH'):
+            evidence.verify(record, now=now, include_contest_layout=True)
 
     def test_rejects_valid_unknown_and_misrepresented_line_states(self):
         for args, receipt, now in (fixture(None),

@@ -118,6 +118,8 @@ def _parser():
     line_hold.add_argument('--day', required=True)
     line_hold.add_argument('--index-commit', required=True)
     line_hold.add_argument('--source-run-id', required=True, help='Exact official capture with independent registry readback.')
+    line_hold.add_argument('--contest-result-commit',
+                           help='Pinned public result revision for an optional retrospective contest comparison.')
     line_hold.add_argument('--sealed-metrics', type=Path, required=True)
     line_outcomes = commands.add_parser('official-line-hold-outcomes',
                                         help='Score witnessed line-hold replays against saved two-provider outcomes.')
@@ -433,16 +435,22 @@ def _ability_history_report(args):
 
 def _line_hold_replay_report(args, config):
     from race_ai.gorical.line_hold_replay import run_line_hold_replay
-    from race_ai.gorical.score_privacy import OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE
+    from race_ai.gorical.score_privacy import OFFICIAL_LINE_CONTEST_METRICS_SCOPE, OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE
 
     _require_line_hold_runtime(args.repo, 'official-line-hold-replay')
+    contest_commit = args.contest_result_commit
+    if contest_commit is not None and (os.getenv('GITHUB_RUN_ATTEMPT') != '1'
+                                       or not re.fullmatch(r'[a-f0-9]{40}', contest_commit)):
+        raise ValueError('GORICAL_LINE_CONTEST_FIRST_PROTECTED_ATTEMPT_REQUIRED')
     private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
     if not private:
         raise ValueError('GORICAL_LINE_HOLD_OWNER_KEY_REQUIRED')
     report, details = run_line_hold_replay(args.repo, args.day, index_commit=args.index_commit,
-                                         source_run_id=args.source_run_id, private_pem=private, config=config)
-    if report['replayed_races']:
-        report = _seal_metrics_report(args, report, details, OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE)
+                                         source_run_id=args.source_run_id, private_pem=private, config=config,
+                                         contest_result_commit=contest_commit)
+    if report['replayed_races'] or (contest_commit is not None and report['source_cards_verified']):
+        scope = OFFICIAL_LINE_HOLD_REPLAY_METRICS_SCOPE if contest_commit is None else OFFICIAL_LINE_CONTEST_METRICS_SCOPE
+        report = _seal_metrics_report(args, report, details, scope)
     return report
 
 
@@ -615,7 +623,7 @@ def main(argv=None):
         if args.command == 'official-line-hold-replay':
             report = _line_hold_replay_report(args, SimulationConfig())
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
-            return 0 if report['replayed_races'] else 2
+            return 0 if report['replayed_races'] or (args.contest_result_commit and report['source_cards_verified']) else 2
         if args.command == 'official-line-hold-outcomes':
             report = _line_hold_outcomes_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))

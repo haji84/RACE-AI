@@ -15,6 +15,10 @@ on:
         description: Official capture run with matching independent registry readback
         type: string
         required: true
+      contest_result_commit:
+        description: Pinned public result revision for the optional retrospective contest comparison
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -52,26 +56,54 @@ jobs:
 
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
+      - name: Fetch canonical results for contest scoring
+        if: inputs.contest_result_commit != ''
+        run: >-
+          git -c protocol.version=2 fetch --no-tags --filter=blob:none origin
+          refs/heads/state/keirin-public-results:refs/remotes/origin/state/keirin-public-results
       - name: Replay authenticated starter cards with the GORICAL model
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          CONTEST_RESULT_COMMIT: ${{ inputs.contest_result_commit }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           folder="$RUNNER_TEMP/gorical-line-hold-replay"
           mkdir -m 700 "$folder"
+          contest_args=()
+          if [[ -n "$CONTEST_RESULT_COMMIT" ]]; then
+            contest_args+=(--contest-result-commit "$CONTEST_RESULT_COMMIT")
+          fi
           python -m scripts.keirin_gorical official-line-hold-replay --repo . --day "$JST_DAY" \
             --index-commit "$INDEX_COMMIT" --source-run-id "$SOURCE_RUN_ID" \
-            --sealed-metrics "$folder/metrics.sealed.json" | tee "$folder/summary.json"
+            --sealed-metrics "$folder/metrics.sealed.json" "${contest_args[@]}" | tee "$folder/summary.json"
           cipher_sha="$(sha256sum "$folder/metrics.sealed.json" | cut -d ' ' -f 1)"
-          jq -e --arg day "$JST_DAY" --arg sha "$cipher_sha" --arg index "$INDEX_COMMIT" --arg run "$SOURCE_RUN_ID" '
-            .schema == "GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1" and .scope == "RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS" and
+          jq -e --arg day "$JST_DAY" --arg sha "$cipher_sha" --arg index "$INDEX_COMMIT" --arg run "$SOURCE_RUN_ID" \
+            --arg result "$CONTEST_RESULT_COMMIT" '
+            .schema == "GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1" and
             .day_jst == $day and .index_commit == $index and .source_run_id == $run and
-            .metrics_cipher_sha256 == $sha and .replayed_races > 0 and
-            .prospective_forecasts == 0 and .target_result_reads == 0 and .provider_source_requests == 0
+            .metrics_cipher_sha256 == $sha and .source_cards_verified > 0 and
+            .prospective_forecasts == 0 and .provider_source_requests == 0 and
+            (if $result == "" then
+               .scope == "RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS" and .replayed_races > 0 and .target_result_reads == 0
+             else
+               .contest_comparison as $contest |
+               .scope == "RETROSPECTIVE_OFFICIAL_CONTEST_HYPOTHESES" and $contest.result_commit == $result and
+               .replayed_races == .replayed_by_line_status.CONTESTED and .replayed_races == $contest.paired_races and
+               0 <= $contest.scored_races and $contest.scored_races <= $contest.paired_races and
+               0 <= $contest.changed_rank_law_races and $contest.changed_rank_law_races <= $contest.paired_races and
+               $contest.paired_races + .forecast_holds == $contest.projected_layouts and
+               $contest.projected_layouts + $contest.layout_holds == .source_cards_by_line_status.CONTESTED and
+               $contest.layout_holds == ([$contest.layout_hold_reasons[]] | add // 0) and
+               (if $contest.paired_races == 0 then
+                  .target_result_reads == 0 and $contest.result_binding_sha256 == null
+                else
+                  .target_result_reads == 1 and ($contest.result_binding_sha256 | test("^[0-9a-f]{64}$"))
+                end)
+             end)
           ' "$folder/summary.json" >/dev/null
           cat "$folder/summary.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

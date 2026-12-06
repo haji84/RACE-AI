@@ -29,7 +29,8 @@ def _need(ok, code):
         raise ValueError('DT_R1_LINE_HOLD_' + code)
 
 
-def restore_cards(current, producer_run, private, *, client, now, fresh_source_commit=None):
+def restore_cards(current, producer_run, private, *, client, now, fresh_source_commit=None,
+                  include_contest_layout=False):
     """Use the protected producer and independent ciphertext readback to pin one registry."""
     pair = client.read_run_bundle(producer_run, policy=records.POLICY,
                                   **({'attempt': 1} if fresh_source_commit is not None else {}))
@@ -67,12 +68,13 @@ def restore_cards(current, producer_run, private, *, client, now, fresh_source_c
                  producer_zip_sha256=producer['archive_sha256'], readback_zip_sha256=reader['archive_sha256'],
                  registry_cipher_sha256=cipher)
     verified, held = {}, 0
+    projection = {'include_contest_layout': True} if include_contest_layout else {}
     for rid, source in sorted(source_cards.items()):
         # A normally admitted card continues through its existing first-original path.
         if rid in current.index['originals']:
             continue
         try:
-            card = line_hold.verify(source, now=clock(meta['observed_at']))
+            card = line_hold.verify(source, now=clock(meta['observed_at']), **projection)
             if fresh_source_commit is not None and clock(source['validated_at']) < producer['started_at']:
                 continue
             _need(card['race_id'] == rid and reader['completed_at'] <= clock(card['official_cutoff_at']) - MARGIN,

@@ -5,12 +5,17 @@ producer and independent readback before using the facts for model inference.
 """
 from copy import deepcopy
 from datetime import timedelta
+import re
 
 from . import keirin_official_nationwide_extension as extension
 from .keirin_official_form_history import _aware
 
 SCHEMA = 'RACE_AI_KEIRIN_OFFICIAL_LINE_HOLD_STARTER_EVIDENCE_V1'
 CONTESTED = 'OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED'
+# Captured official SJ0314 renderer: exactly fourteen slots on each displayed row.
+_CONTEST_LINE_VIEW_SHA256 = '5bfbed915fd4f563e59088d18f171fe972c9d2de94727ca3aa015d29de00ab6f'
+_CONTEST_COLUMNS = 14
+_CONTEST_CELL = re.compile(r'[1-9]|1[0-9]|2[0-8]')
 GROUP_COUNT_MISMATCH = 'OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH'
 LINE_STATUS = {
     GROUP_COUNT_MISMATCH: 'MISSING',
@@ -114,8 +119,52 @@ def build(card_arguments, detail_receipt, reason, *, now):
         card_arguments=deepcopy(card_arguments), detail_receipt=deepcopy(detail_receipt))
 
 
-def verify(record, *, now):
-    """Rebuild the starter card at its recorded time and verify the stored bindings."""
+def _contest_layout(args, starters):
+    """Project a single published second-position contest from authenticated bytes."""
+    if len(starters) not in (7, 9):
+        return None, 'FIELD_SIZE'
+    if args['line_view_source']['expected_sha256'] != _CONTEST_LINE_VIEW_SHA256:
+        return None, 'RENDERER_VERSION'
+    doc = extension.card_api.browser_source._document(args['detail_raw'])
+    line = extension.receipt._embedded(doc)['SJ0314']['narabiyoso']
+    if line.get('chushiFlg') != '1':
+        return None, 'ACTIVE_DISPLAY_UNVERIFIED'
+    if (line.get('kyoHyoji') != 'true' or type(line.get('maxAxixY')) is not int
+            or line['maxAxixY'] != 2):
+        return None, 'NO_EXPLICIT_TWO_ROW_CONTEST'
+
+    cells = {}
+    for row in line['shaban']:
+        cell = row.get('ichi')
+        if type(cell) is not str or _CONTEST_CELL.fullmatch(cell) is None:
+            return None, 'CELL_MAPPING'
+        position = int(cell)
+        if position in cells:
+            return None, 'CELL_MAPPING'
+        cells[position] = int(row['shaban'])
+    if sorted(cells.values()) != sorted(starters):
+        return None, 'CELL_MAPPING'
+    upper = {position: car for position, car in cells.items() if position <= _CONTEST_COLUMNS}
+    lower = [(position - _CONTEST_COLUMNS, car)
+             for position, car in cells.items() if position > _CONTEST_COLUMNS]
+    if len(lower) != 1:
+        return None, 'LOWER_ROW_COUNT'
+    column, competing_car = lower[0]
+    if column not in upper or column - 1 not in upper or column - 2 in upper:
+        return None, 'SECOND_POSITION_UNVERIFIED'
+
+    groups = []
+    previous = 0
+    for position, car in sorted(upper.items()):
+        if not groups or position != previous + 1:
+            groups.append([])
+        groups[-1].append((car, competing_car) if position == column else car)
+        previous = position
+    return groups, None
+
+
+def verify(record, *, now, include_contest_layout=False):
+    """Rebuild starter evidence and optionally project a verified research-only contest layout."""
     _need(type(record) is dict and set(record) == _RECORD_FIELDS and record['schema'] == SCHEMA,
           'RECORD_SCHEMA')
     at = _aware(record['validated_at'])
@@ -126,4 +175,10 @@ def verify(record, *, now):
         raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_MALFORMED_INPUT') from None
     _need(all(record[field] == card[field] for field in ('race_id', 'official_cutoff_at', 'line_status')),
           'RECORD_BINDING')
+    if include_contest_layout and record['reason'] == CONTESTED:
+        layout, hold = _contest_layout(record['card_arguments'], [rider['car'] for rider in card['riders']])
+        if layout is not None:
+            card['contest_layout'] = layout
+        else:
+            card['contest_layout_hold'] = hold
     return card
