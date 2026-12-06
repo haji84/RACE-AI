@@ -257,11 +257,15 @@ def _gorical_history(row, before, index):
                  if entry['available_at'] < before}.values())
 
 
+def _historical_review_at(cutoff):
+    return (ab.when(cutoff) - gofficial.T15).astimezone(greplay.JST).isoformat()
+
+
 def _gorical_card(row, packet=None, venues=None):
     card = greplay.archived_card(dict(row, finish=None, result_rows=[], result_status='MISSING'))[0]
     if card is not None and packet is not None:
         cutoff = packet['published_cutoff_at']
-        at = (ab.when(cutoff) - gofficial.T15).astimezone(greplay.JST).isoformat()
+        at = _historical_review_at(cutoff)
         card.update(cutoff_at=cutoff, inputs_as_of=at,
                     scope='RETROSPECTIVE_RECOVERED_ENTRY_FIELDS',
                     context=gofficial._context(row, venues, at))
@@ -345,7 +349,7 @@ def prepare_recovered_cards(path, base_db, sources):
                          checked_page_manifest_sha256=ab.digest(checked),
                          admitted_card_manifest_sha256=ab.digest(accepted),
                          source_scope='RETROSPECTIVE_ENTRY_FIELDS_WITH_CORROBORATED_HOME_COUNTS',
-                         gorical_inputs='published_entry_ratings_styles_class_and_lines_with_prior_days_only',
+                         gorical_inputs='published_entry_context_with_existing_two_day_history_lag',
                          pre_cutoff_original=False)
             db.execute('INSERT INTO meta VALUES (?,?)', ('recovered_cards', _json(audit)))
     return audit
@@ -434,13 +438,16 @@ def run(path, family, first, last, weights, official_originals, code_commit):
                     except (TypeError, ValueError):
                         holds.update(dict.fromkeys(('racecard-a', 'racecard-b'), 'STARTER_FACTS_INSUFFICIENT'))
                     features = builder.transform(card)
+                    feature_time = _historical_review_at(packet['published_cutoff_at']) if packet else current_time
                     featured = augment_abilities(augment_agari(augment_features(
-                        [features], venue_store=venues, as_of=current_time)))[0]
+                        [features], venue_store=venues, as_of=feature_time)))[0]
                     arms.update({name: _ranks(model, featured) for name, model in trained.items()})
                 else:
                     gorical_card = _gorical_card(card, packet, venues)
                     if gorical_card:
-                        before = gorical_card.get('inputs_as_of', gorical_card['cutoff_at'])
+                        # Keep the archive history's two-calendar-day lag
+                        # even when a target has a wall-clock cutoff.
+                        before = greplay._boundary(date.fromisoformat(day))
                         past = _gorical_history(gorical_card, before, history)
                         forecast = gmodel.predict(gorical_card, past, seed=greplay.seed_for(rid), config=gmodel.SimulationConfig())
                         ranked, shown = gselect.ranked_tickets(forecast)[:12], gselect.make_selection(forecast)['tickets']
