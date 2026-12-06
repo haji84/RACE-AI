@@ -549,7 +549,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
 
     def test_recent_race_load_replay_only_uploads_the_bound_encrypted_metrics(self):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
-        self.assertIn("options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings']", workflow)
+        self.assertIn(
+            "options: ['round-form', 'recent-race-load', 'completed-activity', "
+            "'acceleration-crossings', 'grade-round-form']",
+            workflow,
+        )
         self.assertIn("default: 'round-form'", workflow)
         self.assertIn("inputs.study != 'round-form' && format('-{0}', inputs.study) || ''", workflow)
         self.assertEqual(workflow.count("if: inputs.study == 'recent-race-load' || inputs.study == 'completed-activity'"), 2)
