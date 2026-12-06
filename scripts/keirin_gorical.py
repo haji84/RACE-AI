@@ -562,13 +562,21 @@ def main(argv=None):
         if args.command == 'editorial-winner-audit':
             from race_ai.gorical.editorial_winner import DAY as WINNER_STUDY_DAY, audit_registered_winner
             from race_ai.gorical.score_privacy import EDITORIAL_WINNER_METRICS_SCOPE, open_score_metrics
+            from race_ai.keirin_github_evidence_client import GitHubEvidenceError
 
             _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
                                       'GORICAL_EDITORIAL_WINNER')
             if args.day != WINNER_STUDY_DAY:
                 raise ValueError('GORICAL_EDITORIAL_WINNER_DAY')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
-            report, metrics = audit_registered_winner(args.repo, args.index_commit, private)
+            try:
+                report, metrics = audit_registered_winner(args.repo, args.index_commit, private)
+            except GitHubEvidenceError as error:
+                reason = str(error)
+                if not re.fullmatch(r'GITHUB_(?:EVIDENCE|API)_[A-Z0-9_]{1,80}', reason):
+                    reason = 'GITHUB_EVIDENCE_UNAVAILABLE'
+                print(json.dumps(dict(state='GORICAL_EDITORIAL_WINNER_GITHUB_HELD', reason=reason)), file=sys.stderr)
+                return 2
             scope = EDITORIAL_WINNER_METRICS_SCOPE
             evidence = _seal_metrics_report(args, report, metrics, scope)
             if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,

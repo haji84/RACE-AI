@@ -62,7 +62,7 @@ def _verify_registration(comment, body_sha):
 
 
 def _verified_claim(repo, private_pem):
-    client = GitHubEvidenceClient(token='')
+    client = GitHubEvidenceClient()
     _verify_registration(client.json(f'/issues/comments/{COMMENT_ID}'), COMMENT_BODY_SHA)
     payload = codec.decrypt_evidence((repo / CLAIM_PACKET).read_bytes(), private_pem)
     safe = dict(day_jst=DAY, race_id=RACE_ID, claim_sha256=CLAIM_SHA, source_sha256=SOURCE_SHA,
