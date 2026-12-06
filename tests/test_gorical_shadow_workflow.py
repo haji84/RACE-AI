@@ -14,6 +14,7 @@ SOURCE = '.github/workflows/keirin-nationwide-ab-auto.yml'
 RESULTS = '.github/workflows/keirin-result-live.yml'
 NOTICE = 'keirin-official-sp-source-ready'
 SUPPLEMENT = 'keirin-gorical-p1-supplement-ready'
+EARLY_NOTICE = 'keirin-gorical-early-source-ready'
 REPO = 'haji84/RACE-AI'
 REPO_ID = 1416489937
 BOT = 'github-actions[bot]'
@@ -304,6 +305,34 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual([call[0][-1] for call in calls],
                          [f'{BASE}/attempts/{ATTEMPT}', f'{BASE}/attempts/{ATTEMPT}/jobs?per_page=100'])
 
+    def test_early_notice_requires_a_live_first_manual_attempt_with_ordered_readback(self):
+        notice = event(action=EARLY_NOTICE, client_payload=dict(PAYLOAD, run_attempt=1))
+        meta = attempt(run_attempt=1)
+        capture, readback = (dict(row, run_attempt=1) for row in jobs())
+        completed, out, calls = self.receiver(notice=notice, meta=meta, inventory=[capture, readback])
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(out, 'ready=true\n')
+        self.assertIn('GORICAL early source notice verified', completed.stdout)
+        self.assertEqual([call[0][-1] for call in calls],
+                         [f'{BASE}/attempts/1', f'{BASE}/attempts/1/jobs?per_page=100'])
+        for changed, inventory, requests in (
+            (dict(meta, status='completed'), [capture, readback], 1),
+            (dict(meta, event='schedule'), [capture, readback], 1),
+            (meta, [capture], 2),
+            (meta, [capture, dict(readback, conclusion='failure')], 2),
+            (meta, [capture, dict(readback, completed_at='2026-12-01T22:20:22Z')], 2),
+        ):
+            with self.subTest(meta=changed, inventory=inventory):
+                completed, out, calls = self.receiver(notice=notice, meta=changed, inventory=inventory)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                self.assertEqual(len(calls), requests)
+        for changed in (event(action=EARLY_NOTICE), dict(notice, repository={'id': 1})):
+            completed, out, calls = self.receiver(notice=changed)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertFalse(out)
+            self.assertFalse(calls)
+
     def test_forged_signal_never_queries_github(self):
         for notice in (event(action='other'), event(sender={'id': BOT_ID, 'login': BOT, 'type': 'User'}),
                        event(repository={'id': REPO_ID, 'full_name': 'other/repo'}),
@@ -386,7 +415,7 @@ class GoricalSourceNoticeTests(unittest.TestCase):
 
     def test_workflow_gates_dispatch_and_send_is_bounded_nonblocking(self):
         downstream = (ROOT / 'keirin-gorical-shadow.yml').read_text()
-        self.assertIn(f'types: [{NOTICE}, {SUPPLEMENT}]', downstream)
+        self.assertIn(f'types: [{NOTICE}, {SUPPLEMENT}, {EARLY_NOTICE}]', downstream)
         for guard in ("github.ref_protected", "github.actor_id == '41898282'", "github.actor == 'github-actions[bot]'"):
             self.assertIn(guard, downstream.split('    permissions:', 1)[0])
         upstream = (ROOT / 'keirin-nationwide-ab-auto.yml').read_text()
@@ -407,6 +436,28 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertEqual(completed.stdout, f'GORICAL source notice sent run={RUN} attempt={ATTEMPT} day={DAY}\n')
         self.assertEqual(calls, [[['api', '--method', 'POST', '--silent', f'repos/{REPO}/dispatches',
                                   '--input', '-'], {'event_type': NOTICE, 'client_payload': PAYLOAD}]])
+
+    def test_only_a_large_first_manual_continuation_sends_one_extra_notice(self):
+        name = 'Notify GORICAL of independently verified sources'
+        code = step('keirin-nationwide-ab-auto.yml', name)
+        upstream = (ROOT / 'keirin-nationwide-ab-auto.yml').read_text()
+        sender = upstream.split('- name: ' + name, 1)[1].split('        run:', 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.mode == 'official-continue'", sender)
+        self.assertIn('needs.official-sp-capture.outputs.archived_count', sender)
+        for eligible, count, attempt_number, follow_up in (
+            ('true', '2', 1, False), ('true', '3', 1, True), ('true', '8', 1, True),
+            ('true', '9', 1, False), ('true', 'oversized', 1, False),
+            ('false', '8', 1, False), ('true', '8', 2, False),
+        ):
+            with self.subTest(eligible=eligible, count=count, attempt=attempt_number):
+                completed, out, calls = self.execute(code, EARLY_GORICAL_BATCH=eligible,
+                                                     CAPTURED_ORIGINALS=count, GITHUB_RUN_ATTEMPT=str(attempt_number))
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(out)
+                events = [NOTICE, EARLY_NOTICE] if follow_up else [NOTICE]
+                self.assertEqual([call[1] for call in calls], [
+                    {'event_type': action, 'client_payload': dict(PAYLOAD, run_attempt=attempt_number)}
+                    for action in events])
 
     def test_line_hold_sender_has_its_own_first_attempt_and_readback_gate(self):
         name = 'Notify GORICAL of independently verified unresolved official lines'

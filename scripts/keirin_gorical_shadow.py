@@ -58,7 +58,7 @@ def _trusted(repo, operation, *, job=None):
             and _cmd(repo, 'rev-parse', '--verify', 'HEAD')[1] == commit):
         raise ValueError('GORICAL_UNTRUSTED_RUNTIME')
     if env['GITHUB_EVENT_NAME'] == 'repository_dispatch':
-        notice = require_source_ready_dispatch(env, allow_supplement=True)
+        notice = require_source_ready_dispatch(env, allow_supplement=True, allow_early_source=True)
         if operation == 'freeze':
             ready = env.get('GORICAL_P1_SUPPLEMENT_NOTICE') or ''
             if notice['action'] == supplement.NOTICE:

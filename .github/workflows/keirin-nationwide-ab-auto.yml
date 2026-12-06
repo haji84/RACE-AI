@@ -1563,6 +1563,7 @@ jobs:
     outputs:
       archived: ${{ steps.capture.outputs.archived }}
       line_cards_archived: ${{ steps.capture.outputs.line_cards_archived }}
+      archived_count: ${{ steps.capture.outputs.archived_count }}
       day: ${{ steps.capture.outputs.day }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -1619,6 +1620,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('day=' + day + '\n')
               out.write('archived=' + str(bool(originals)).lower() + '\n')
+              out.write('archived_count=' + str(len(originals)) + '\n')
               out.write('line_cards_archived=' + str(new_line_cards).lower() + '\n')
           PY
           fi
@@ -1717,19 +1719,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CAPTURED_DAY: ${{ needs.official-sp-capture.outputs.day }}
+          CAPTURED_ORIGINALS: ${{ needs.official-sp-capture.outputs.archived_count }}
+          EARLY_GORICAL_BATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'official-continue' }}
         run: |
           set -euo pipefail
           [[ "$CAPTURED_DAY" == "$(TZ=Asia/Tokyo date +%F)" &&
              "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,14}$ &&
              "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ &&
              "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
-          jq -nc --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg head "$GITHUB_SHA" --arg day "$CAPTURED_DAY" \
-            '{event_type:"keirin-official-sp-source-ready",
-              client_payload:{run_id:$run, run_attempt:$attempt, head_sha:$head, day:$day}}' |
-            timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches --input -
+          send_source_notice() {
+            jq -nc --arg event "$1" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+              --arg head "$GITHUB_SHA" --arg day "$CAPTURED_DAY" \
+              '{event_type:$event, client_payload:{run_id:$run, run_attempt:$attempt, head_sha:$head, day:$day}}' |
+              timeout 15s gh api --method POST --silent repos/haji84/RACE-AI/dispatches --input -
+          }
+          send_source_notice keirin-official-sp-source-ready
           printf 'GORICAL source notice sent run=%s attempt=%s day=%s\n' \
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CAPTURED_DAY"
+          # One additional serialized P1 batch can use the same verified sources while settlement runs.
+          if [[ "${EARLY_GORICAL_BATCH:-false}" == true && "$GITHUB_RUN_ATTEMPT" == 1 &&
+                "${CAPTURED_ORIGINALS:-}" =~ ^[3-8]$ ]]; then
+            send_source_notice keirin-gorical-early-source-ready
+            printf 'GORICAL early source notice sent run=%s day=%s originals=%s\n' \
+              "$GITHUB_RUN_ID" "$CAPTURED_DAY" "$CAPTURED_ORIGINALS"
+          fi
       - name: Notify GORICAL of independently verified unresolved official lines
         if: >-
           github.ref_protected && github.run_attempt == '1' &&
