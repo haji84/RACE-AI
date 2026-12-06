@@ -190,6 +190,7 @@ def _parser():
     winner.add_argument('--repo', type=Path, required=True)
     winner.add_argument('--day', required=True)
     winner.add_argument('--index-commit', required=True)
+    winner.add_argument('--race-id', help='Race ID of a committed editorial winner registration.')
     winner.add_argument('--sealed-metrics', type=Path, required=True)
     retained_phase = commands.add_parser('retained-phase-audit',
                                          help='Audit the fixed archived Kokura phase-leader observations.')
@@ -560,17 +561,16 @@ def main(argv=None):
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'editorial-winner-audit':
-            from race_ai.gorical.editorial_winner import DAY as WINNER_STUDY_DAY, audit_registered_winner
+            from race_ai.gorical.editorial_winner import audit_registered_winner
             from race_ai.gorical.score_privacy import EDITORIAL_WINNER_METRICS_SCOPE, open_score_metrics
             from race_ai.keirin_github_evidence_client import GitHubEvidenceError
 
             _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
                                       'GORICAL_EDITORIAL_WINNER')
-            if args.day != WINNER_STUDY_DAY:
-                raise ValueError('GORICAL_EDITORIAL_WINNER_DAY')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             try:
-                report, metrics = audit_registered_winner(args.repo, args.index_commit, private)
+                report, metrics = audit_registered_winner(args.repo, args.index_commit, private,
+                                                          day=args.day, race_id=args.race_id)
             except GitHubEvidenceError as error:
                 reason = str(error)
                 if not re.fullmatch(r'GITHUB_(?:EVIDENCE|API)_[A-Z0-9_]{1,80}', reason):
