@@ -675,6 +675,7 @@ class SettlementContext:
         self.lease=None;self.session=None;self.tick=0;self.client=None;self.packet_cache={}
         self.source_day=None;self.closed=False;self.finish_failed=False
         self.attempted={};self.replay_attempted={};self.published_revisions=set();self.stores={}
+        self.scoped_display_retries = set()
         self.store_failures=set()
         self.original_day_signatures={};self.original_day_attempted={}
         self.safe_holds=[]
@@ -849,6 +850,34 @@ def _recover_saved_results(repo,private,context,days,commit,publish,documents,re
                 _hold(context,stage,'SAVED_RESULT_REPLAY_OR_PUBLICATION_HELD',rid)
 
 
+def _latest_result_monetary_complete(store, race_id):
+    revisions = store.index['results'].get(race_id, [])
+    return bool(revisions and revisions[-1]['monetary_complete'])
+
+
+def _confirm_scoped_results(repo, private, commit, context, requested, fresh_readbacks, report):
+    if not all(_latest_result_monetary_complete(store, rid) for store, rid in requested):
+        return False
+    for store, rid in requested:
+        result = store.index['results'][rid][-1]
+        revision = (store.day, rid, result['evidence_sha256'])
+        if revision in fresh_readbacks and revision in context.published_revisions:
+            continue  # This tick already authenticated and retained the revision.
+        try:
+            doc = records.replay_saved_result(store, store.index['originals'][rid], result, private)
+            if revision in context.scoped_display_retries:
+                ack = _publish_result(repo, doc, commit, private)
+                report['published_races'] += ack['published_races']
+                report['publication_acks'] += 1
+                context.scoped_display_retries.remove(revision)
+                context.published_revisions.add(revision)
+        except (ValueError, KeyError, TypeError, OSError):
+            report['origin_held'] += 1
+            _hold(context, 'SAVED_RESULT_REPLAY', 'SAVED_RESULT_REPLAY_OR_PUBLICATION_HELD', rid)
+            return False
+    return True
+
+
 def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashes=None,*,within_window=None):
     from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
     now=form._aware(clock());selected=_known_days(repo,clock,context,days)
@@ -866,8 +895,7 @@ def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashe
             if len(out)>=max_races or attempts>=32:return out,held
             if slot_hashes is not None and model.digest(dict(day_jst=day,race_id=rid)) not in slot_hashes:continue
             if form._aware(meta['cutoff_at'])>=now:continue
-            previous=store.index['results'].get(rid,[])
-            if previous and previous[-1]['monetary_complete']:continue
+            if _latest_result_monetary_complete(store, rid):continue
             if within_window is not None and not within_window():return out,held
             attempts+=1;context.attempted[(day,rid)]=context.tick
             try:
@@ -897,24 +925,33 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
         published_day_status=0,safe_diagnostics=[],safe_holds=[],updates=None)
     documents=[];before=context.session.count if context.session else 0
     recover=False;live_attempts=set()
+    requested = ()
+    scoped_readbacks = set()
     stage='RESULT_ARCHIVE_DISCOVERY'
     try:
         known=_known_days(repo,clock,context,days)
         recover=slot_hashes is None
         stage='RESULT_ORIGINAL_ADMISSION'
         if slot_hashes is not None:
-            retained = {
-                model.digest(dict(day_jst=day, race_id=rid))
-                for day in known for rid in _store_for_tick(repo, day, context).index['originals']
-            }
-            if not slot_hashes <= retained:
+            retained = {}
+            for day in known:
+                store = _store_for_tick(repo, day, context)
+                for rid in store.index['originals']:
+                    slot = model.digest(dict(day_jst=day, race_id=rid))
+                    if slot in slot_hashes:
+                        retained[slot] = (store, rid)
+            if not slot_hashes <= retained.keys():
                 report['state'] = OBSERVATION_SLOT_NOT_RETAINED
                 _hold(context, stage, 'REQUESTED_OBSERVATION_SLOT_NOT_RETAINED')
                 return report
+            requested = tuple(retained.values())
         pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,
                                        slot_hashes=slot_hashes,within_window=within_window)
         report['origin_held']+=held
         if not pending:
+            if requested and not held:
+                report['requested_slots_complete'] = _confirm_scoped_results(
+                    repo, owner_private_pem, commit, context, requested, scoped_readbacks, report)
             return report
         first_current=None
         if within_window is not None:
@@ -977,10 +1014,15 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 observed_at=clock()
                 meta=store.append(kind='result',payload=saved,public_pem=public,observed_at=observed_at,
                     race_id=rid,monetary_complete=scored['monetary_comparison_eligible'])
-                live_attempts.add((day,rid,meta['evidence_sha256']))
-                if publish and on_result_ready is not None:
-                    exact_commit=getattr(store,'last_append_commit',None)
-                    if type(exact_commit) is str and archive.COMMIT.fullmatch(exact_commit):
+                revision = (day, rid, meta['evidence_sha256'])
+                live_attempts.add(revision)
+                if publish and requested:
+                    context.scoped_display_retries.add(revision)
+                exact_commit = getattr(store, 'last_append_commit', None)
+                if type(exact_commit) is str and archive.COMMIT.fullmatch(exact_commit):
+                    if requested:
+                        scoped_readbacks.add(revision)
+                    if publish and on_result_ready is not None:
                         try:
                             on_result_ready(day=day,archive_commit=exact_commit,
                                             result_sha256=meta['evidence_sha256'])
@@ -995,7 +1037,8 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                     stage='RESULT_PUBLICATION'
                     ack=_publish_result(repo,doc,commit,owner_private_pem)
                     report['published_races']+=ack['published_races'];report['publication_acks']+=1
-                context.published_revisions.add((day,rid,meta['evidence_sha256']))
+                    context.scoped_display_retries.discard(revision)
+                context.published_revisions.add(revision)
             except (ValueError,KeyError,TypeError,OSError) as error:
                 code = 'RESULT_STAGE_VALIDATION_OR_OPERATION_HELD'
                 refund_detail = None
@@ -1011,6 +1054,9 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 report['origin_held']+=1
         report['state']='OFFICIAL_SP_RESULT_POLL_COMPLETE'
         if session.halted:report['state']='HOLD_OFFICIAL_SP_PROVIDER_STOP' if session.provider_denied else 'HOLD_OFFICIAL_SP_SOURCE_UNAVAILABLE'
+        elif requested and not report['origin_held']:
+            report['requested_slots_complete'] = _confirm_scoped_results(
+                repo, owner_private_pem, commit, context, requested, scoped_readbacks, report)
         return report
     except Exception as error:
         report['state']='HOLD_OFFICIAL_SP_RESULT_GATE_OR_SOURCE_FAILED'

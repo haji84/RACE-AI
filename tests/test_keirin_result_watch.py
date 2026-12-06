@@ -1,6 +1,6 @@
 """Offline runner integration: genuine parsers, synthetic bytes, no provider I/O."""
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
@@ -437,6 +437,52 @@ class ResultWatchTests(unittest.TestCase):
         self.assertEqual(out['published_races'],2)
         self.assertEqual(out['provider_requests'],0)
         self.http.assert_not_called()
+
+    def test_completed_scoped_observer_exits_after_one_readback_without_source_access(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        slot = continuation.model.digest(dict(day_jst=DAY, race_id=RACE))
+        original = {'cutoff_at': (NOW - timedelta(hours=1)).isoformat(), 'evidence_sha256': 'a' * 64}
+        result = {'monetary_complete': True, 'evidence_sha256': 'b' * 64}
+        store = SimpleNamespace(index={
+            'originals': {RACE: original},
+            'results': {RACE: [{'monetary_complete': False}, result]},
+        }, day=DAY)
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime),
+              patch.object(continuation.records, 'RecordStore', return_value=store) as readback,
+              patch.object(continuation.records, 'replay_saved_result', return_value={'races': []}) as replay,
+              patch.object(continuation, '_begin_lease') as lease):
+            report = self.run_case(max_ticks=4, observation_day=DAY, observation_slots=slot)
+        self.assertEqual((report['state'], report['done'], report['ticks']), ('RESULT_OBSERVER_COMPLETE', True, 1))
+        self.assertTrue(report['no_provider_tick'])
+        self.assertEqual(report['published_races'], 0)
+        readback.assert_called_once()
+        replay.assert_called_once_with(store, original, result, self.private)
+        lease.assert_not_called()
+        self.assertNotIn(slot, json.dumps(report))
+
+    def test_scoped_observer_does_not_report_completion_for_an_unverified_saved_result(self):
+        from scripts import keirin_official_nationwide_continuation as continuation
+
+        slot = continuation.model.digest(dict(day_jst=DAY, race_id=RACE))
+        store = SimpleNamespace(day=DAY, index={
+            'originals': {RACE: {'cutoff_at': (NOW - timedelta(hours=1)).isoformat()}},
+            'results': {RACE: [{'monetary_complete': True, 'evidence_sha256': 'b' * 64}]},
+        })
+        runtime = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY_ID': '1416489937',
+                   'GITHUB_WORKFLOW_REF': continuation.WATCH_WORKFLOW, 'GITHUB_JOB': 'observe-results'}
+        with (patch.dict('os.environ', runtime),
+              patch.object(continuation.records, 'RecordStore', return_value=store),
+              patch.object(continuation.records, 'replay_saved_result', side_effect=ValueError('FIXTURE_BINDING')),
+              patch.object(continuation, '_begin_lease') as lease):
+            report = self.run_case(max_ticks=2, observation_day=DAY, observation_slots=slot)
+        self.assertEqual((report['state'], report['done']), ('RESULT_OBSERVER_TICK_LIMIT', False))
+        self.assertEqual(report['safe_holds'], [
+            {'stage': 'SAVED_RESULT_REPLAY', 'code': 'SAVED_RESULT_REPLAY_OR_PUBLICATION_HELD'},
+        ])
+        lease.assert_not_called()
 
     def test_prior_transient_stop_is_not_reported_as_provider_denial(self):
         self.denied = True
