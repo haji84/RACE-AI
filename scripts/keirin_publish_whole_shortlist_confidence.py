@@ -21,6 +21,7 @@ from scripts import keirin_publish_shortlist_confidence as previous
 # Leave time for the protected Git write and verify the actual remote
 # readback before exposing any confidence receipt.
 _WRITE_WINDOW = timedelta(minutes=2)
+_HISTORY_RACES_PER_DAY = 24
 _BASELINE = {'a': model.MODEL_A, 'b': model.MODEL_B}
 _RETRY = {'KEIRIN_NOTE_FEED_CONCURRENT_UPDATE', 'KEIRIN_NOTE_FEED_REMOTE_READBACK'}
 
@@ -243,7 +244,19 @@ def _day_candidates(store, head, day, coverage, *, historical):
     return frozen, grouped
 
 
-def _read_archive(root, private, forecast_store, parent, day, now, progress, coverage, *, skip_current):
+def _history_scope(offers):
+    # Make the runner budget independent of finishing order, venue order
+    # and whether a forecast hit. A selected race contributes every model.
+    races = sorted(offers, key=lambda rid: model.digest({'race_id': rid, 'scope': confidence.SCHEMA}))
+    return {rid: offers[rid] for rid in races[:_HISTORY_RACES_PER_DAY]}
+
+
+def _deadline(selection, metadata):
+    cutoff = model.when(selection.cutoff_at)
+    return min(cutoff, model.when(metadata['cutoff_at'])) if metadata else cutoff
+
+
+def _read_archive(root, private, forecast_store, parent, day, now, clock, progress, coverage, *, skip_current):
     today_rows = _read_frozen(forecast_store, parent, day)
     saved = {confidence.from_frozen(row).identity for row in today_rows}
     locked = _read_frozen(forecast_store, parent, day, locked=True)
@@ -255,12 +268,26 @@ def _read_archive(root, private, forecast_store, parent, day, now, progress, cov
                 now + _WRITE_WINDOW < model.when(offer[0].cutoff_at)]
     target = date.fromisoformat(day)
     historical = [(target - timedelta(days=n)).isoformat() for n in range(10, -1, -1)]
-    issued, candidates = [], {}
+    audit_days = {day, (target - timedelta(days=1)).isoformat()}
+    issued, candidates, fit_races, audit_races = {}, {}, set(), {}
     for date_key in historical:
-        frozen, offers = _day_candidates(forecast_store, parent, date_key, coverage, historical=date_key != day)
-        issued.extend(frozen)
-        if offers:
-            candidates[date_key] = offers
+        if not upcoming and date_key not in audit_days:
+            continue
+        frozen, offers = _day_candidates(
+            forecast_store, parent, date_key, coverage, historical=bool(upcoming and date_key != day))
+        if date_key in audit_days:
+            issued[date_key] = frozen
+        sample = _history_scope(offers) if upcoming and date_key != day else {}
+        if date_key != day:
+            coverage['training_frame_races'] += len(offers)
+            coverage['training_selected_races'] += len(sample)
+        fit_races.update(sample)
+        audited = audit_races[date_key] = {row['race_id'] for row in issued.get(date_key, ())}
+        selected = {rid: choices for rid, choices in offers.items() if rid in sample or rid in audited}
+        if selected:
+            candidates[date_key] = selected
+    available_series = {choice.series for scope in candidates.values() for rid, entries in scope.items()
+                        if rid in fit_races for choice, _, _ in entries}
     progress('official_archive_head')
     with TemporaryDirectory(prefix='whole-shortlist-archive-', dir=root) as folder:
         reader = Path(folder)
@@ -270,16 +297,36 @@ def _read_archive(root, private, forecast_store, parent, day, now, progress, cov
         archive._cmd(reader, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         pin = records.fetch_partial_head(reader, with_ancestry=True)
         if skip_current and not upcoming and not awaiting_readback:
-            raw = forecast_store.read_previous(parent, _audit_path(day))
-            if raw and public._json(raw).get('official_archive_commit') == pin:
+            expected_audits = [forecast_store.read_previous(parent, _audit_path(date_key))
+                               for date_key, rows in issued.items() if rows]
+            if all(raw and public._json(raw).get('official_archive_commit') == pin for raw in expected_audits):
                 return None
         archive_days = set(records.discover_days_at(reader, pin))
+        target_store = (records.RecordStore(reader, day, index_commit=pin, reuse_owner_key=True)
+                        if day in archive_days else None)
+        eligible, early = [], {}
+        for selection, _, cars in upcoming:
+            metadata = target_store.index['originals'].get(selection.race_id) if target_store else None
+            deadline = _deadline(selection, metadata)
+            if now + _WRITE_WINDOW >= deadline:
+                continue
+            if not selection.revision or selection.series not in available_series:
+                reason = 'MODEL_PROVENANCE' if not selection.revision else 'INSUFFICIENT'
+                early.setdefault(selection.identity, (selection, deadline, confidence.hold(reason)))
+            else:
+                eligible.append((selection, cars, metadata, deadline))
+        progress('freeze_unsupported_shortlists')
+        initial = _publish_frozen(forecast_store, day, pin, parent, early, clock)
+        if not eligible:
+            candidates = {date_key: {rid: choices for rid, choices in scope.items()
+                                    if rid in audit_races[date_key]}
+                          for date_key, scope in candidates.items() if date_key in audit_days}
         stores = [(records.RecordStore(reader, date_key, index_commit=pin, reuse_owner_key=True), now)
-                  for date_key in reversed(candidates) if date_key in archive_days]
+                  for date_key in reversed(candidates) if date_key in archive_days and candidates[date_key]]
         progress('official_archive_prefetch')
         previous._prefetch(reader, pin, stores, candidates)
         weather_ids = {rid for scope in candidates.values() for rid in scope}
-        weather_ids.update(offer[0].race_id for offer in upcoming)
+        weather_ids.update(selection.race_id for selection, _, _, _ in eligible)
         weather = _weather_records(reader, pin, private, weather_ids, coverage)
         progress('official_replay')
 
@@ -295,20 +342,14 @@ def _read_archive(root, private, forecast_store, parent, day, now, progress, cov
                 observations.extend(observed)
                 coverage.update(counts)
         progress('whole_shortlist_fit')
-        fitted = confidence.fit(observations, day=day)
-        # Retain only the public estimates and archived official cutoff.
+        fitted = confidence.fit((obs for obs in observations if obs.selection.race_id in fit_races), day=day)
         targets = {}
-        target_store = (records.RecordStore(reader, day, index_commit=pin, reuse_owner_key=True)
-                        if day in archive_days else None)
         originals = {}
-        for selection, _, cars in upcoming:
-            deadline = model.when(selection.cutoff_at)
-            if model.when(selection.selected_at) > now or now + _WRITE_WINDOW >= deadline:
+        for selection, cars, metadata, deadline in eligible:
+            if clock() + _WRITE_WINDOW >= deadline:
                 continue
             original = None
-            metadata = target_store.index['originals'].get(selection.race_id) if target_store else None
             if metadata:
-                deadline = min(deadline, model.when(metadata['cutoff_at']))
                 if fitted.get((selection.series, False)) is not None:
                     rid = selection.race_id
                     if rid not in originals:
@@ -335,7 +376,7 @@ def _read_archive(root, private, forecast_store, parent, day, now, progress, cov
             rating = (confidence.assess(selection, _context(selection, original, cars, known_weather), fitted)
                       if authorized else confidence.hold('INSUFFICIENT' if selection.revision else 'MODEL_PROVENANCE'))
             targets.setdefault(selection.identity, (selection, deadline, rating))
-    return pin, issued, observations, targets
+    return pin, issued, observations, targets, initial
 
 
 def _append_document(store, day, pin, source, additions, *, locked):
@@ -423,18 +464,28 @@ def run(repo, root, private, day, clock, *, progress, skip_current=False):
     public.need(source is not None, 'CONFIDENCE_FORECAST_BRANCH')
     store.fetch(source)
     coverage = Counter()
-    result = _read_archive(root, private, store, source, day, now, progress, coverage, skip_current=skip_current)
+    result = _read_archive(root, private, store, source, day, now, clock, progress, coverage, skip_current=skip_current)
     if result is None:
         return dict(schema=confidence.SCHEMA, day=day, publication=dict(state='WHOLE_SHORTLIST_CURRENT', commit=source))
-    pin, issued, observations, targets = result
+    pin, issued, observations, targets, initial = result
     progress('freeze_whole_shortlist')
-    publication = _publish_frozen(store, day, pin, source, targets, clock)
-    measured = confidence.score_frozen(issued, observations)
-    audit_body = dict(schema=confidence.AUDIT_SCHEMA, day=day, checked_at=now.isoformat(),
-                      source_commit=source, official_archive_commit=pin, **measured)
+    later = _publish_frozen(store, day, pin, source, targets, clock)
+    added = initial['added'] + later['added']
+    publication = dict(later if later['added'] or not initial['added'] else initial,
+                       added=added, graded=(initial.get('graded') or 0) + (later.get('graded') or 0))
+    if added:
+        publication['state'] = 'WHOLE_SHORTLIST_FROZEN'
     progress('whole_shortlist_accuracy')
-    audit = _publish_audit(store, audit_body) if issued else 'WHOLE_SHORTLIST_AWAITING_FROZEN_REPLAY'
+    reports, audit = {}, {}
+    for date_key, rows in issued.items():
+        if not rows:
+            continue
+        measured = confidence.score_frozen(rows, observations)
+        body = dict(schema=confidence.AUDIT_SCHEMA, day=date_key, checked_at=now.isoformat(),
+                    source_commit=source, official_archive_commit=pin, **measured)
+        audit[date_key] = _publish_audit(store, body)
+        reports[date_key] = measured
     cohorts = Counter(observation.selection.model for observation in observations)
     return dict(schema=confidence.SCHEMA, day=day, source_commit=source, official_archive_commit=pin,
                 publication=publication, audit=audit, official_observations=dict(cohorts), coverage=dict(coverage),
-                groups=measured['groups'], paired=measured['paired'])
+                **reports.get(day, dict(groups=[], paired=[])))
