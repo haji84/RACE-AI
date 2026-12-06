@@ -215,6 +215,48 @@ class PaceAdmissionTests(TestCase):
             self.assertIn(f'{prefix}/2026-12-02', paths)
             self.assertNotIn(f'{prefix}/2026-12-03', paths)
 
+    def test_fully_evaluated_coverage_hold_is_reused_only_for_the_same_official_input(self):
+        self.priors = [dict(id=21, run_attempt=1, event='schedule', head_sha=HEAD, head_branch='main',
+                            status='completed', conclusion='success', created_at='2026-12-02T16:00:00Z')]
+        verdict = {'report': dict(
+            kind='verdict', state='HELD_PAIRED_EVALUATION_COVERAGE', missing_days=[], fit_day='2026-11-28',
+            evaluation_days=['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
+            official_index_commit=OLD_PIN, paired_races_upper_bound=98)}
+        with (patch.object(admission, 'read_pace_evidence', return_value=verdict) as authentic,
+              patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN) as fetch,
+              patch.object(admission, '_official_scope') as scope,
+              patch.object(admission, '_only_late_result_appends', return_value=True) as append_only):
+            scope.side_effect = ['equal closed history', 'equal closed history']
+            self.assertEqual(self.decide(), 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW')
+            authentic.assert_called_with(self.client, '21', '1', HEAD)
+
+            scope.side_effect = ['updated official history', 'old official history']
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+            append_only.assert_not_called()
+
+            scope.side_effect = None
+            scope.return_value = 'equal closed history'
+            for changed in ({'missing_days': ['2026-12-02']}, {'state': 'HELD_EVALUATION_DAYS'},
+                            {'paired_races_upper_bound': None}, {'paired_races_upper_bound': 100},
+                            {'paired_races_upper_bound': True}):
+                with self.subTest(changed=changed):
+                    authentic.return_value = {'report': dict(verdict['report'], **changed)}
+                    fetch.reset_mock()
+                    self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+                    fetch.assert_not_called()
+
+            old_report = {key: value for key, value in verdict['report'].items()
+                          if key != 'paired_races_upper_bound'}
+            authentic.return_value = {'report': old_report}
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+            fetch.assert_not_called()
+
+            authentic.return_value = verdict
+            self.priors[0]['head_sha'] = SOURCE_HEAD
+            fetch.reset_mock()
+            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
+            fetch.assert_not_called()
+
     def test_closed_rolling_window_reuses_only_proven_post_cutoff_appends(self):
         self.env['GITHUB_EVENT_NAME'] = 'schedule'
         self.priors = [dict(id=21, run_attempt=1, event='schedule', head_sha=HEAD, head_branch='main',

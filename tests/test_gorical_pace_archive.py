@@ -116,6 +116,17 @@ class PaceArchiveTests(TestCase):
     def read(self):
         return pace_archive.read_pace_evidence(self.client, RUN, ATTEMPT, HEAD)
 
+    def test_complete_verdict_carries_bounded_pair_count_without_changing_legacy_records(self):
+        report = pace._seal(dict(qualified_verdict(), paired_races_upper_bound=103))
+        self.add('verdict', report)
+        retained = self.read()
+        self.assertEqual(retained['report']['paired_races_upper_bound'], 103)
+        self.assertEqual(pace_archive._archive_record(retained)[0], retained['report'])
+        for invalid in (99, 145, True, None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                pace_archive._verdict(pace._seal(dict(report, paired_races_upper_bound=invalid)),
+                                      HEAD, datetime.fromisoformat(COMPLETE))
+
     def test_replay_plan_uses_only_previous_closed_day_and_latest_closed_registration(self):
         plan = dict(day='2026-12-14', study_first_day='2026-12-06', archive_commit=PIN, count=4,
                     review_evidence_sha256='9' * 64)

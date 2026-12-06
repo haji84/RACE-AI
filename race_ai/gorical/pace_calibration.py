@@ -240,6 +240,27 @@ def _study_reasons(arms, interval):
     return reasons
 
 
+def _pairing_upper_bound(row):
+    """Add uncertain reads back while keeping proven ineligible starts out."""
+    coverage = row.get('coverage')
+    if (type(coverage) is not dict or not {'attempted', 'simulated'} <= coverage.keys()
+            or any(type(count) is not int or count < 0 for count in coverage.values())):
+        return None
+    indexed_held = coverage.get('indexed_result_held', 0)
+    source_held = coverage.get('source_held', 0)
+    geometry_held = coverage.get('geometry_held', 0)
+    result_held = coverage.get('official_result_verification_held', 0)
+    strict_finish_held = coverage.get('strict_finish_held', 0)
+    timing_held = coverage.get('official_timing_held', 0)
+    paired = row['paired_races']
+    attempted, simulated = coverage['attempted'], coverage['simulated']
+    if (attempted > EVALUATION_LIMIT or attempted != simulated + indexed_held + source_held + geometry_held
+            or simulated != paired + result_held + strict_finish_held + timing_held
+            or coverage.get('strict_official_result_held', 0) != indexed_held + result_held + strict_finish_held):
+        return None
+    return paired + source_held + result_held + timing_held
+
+
 def combine_reports(profile, day_reports):
     plan = _validate_profile(profile)
     expected = set(plan['evaluation_days'])
@@ -279,6 +300,9 @@ def combine_reports(profile, day_reports):
     else:
         reasons = _study_reasons(arms, timing_ci)
         state = 'RETROSPECTIVE_REJECTED' if reasons else 'FUTURE_VALIDATION_REQUIRED'
+    bounds = [_pairing_upper_bound(row) for row in reports]
+    pairing_bound = (dict(paired_races_upper_bound=sum(bounds))
+                     if set(by_day) == expected and all(bound is not None for bound in bounds) else {})
     return _seal(dict(
         schema='GORICAL_OFFICIAL_PACE_EVALUATION_V1', state=state, reasons=reasons, profile=profile,
         missing_days=sorted(expected - set(by_day)), paired_jst_days=len(eligible), paired_races=pairs,
@@ -287,6 +311,7 @@ def combine_reports(profile, day_reports):
         candidate_minus_current_trifecta_log_loss_ci95=ordering_ci,
         by_day=[{key: row[key] for key in ('day', 'paired_races', 'evidence_sha256')} for row in reports],
         future_validation_races=0, operational_model_changed=False,
+        **pairing_bound,
     ))
 
 
