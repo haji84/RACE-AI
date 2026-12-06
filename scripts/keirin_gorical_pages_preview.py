@@ -843,7 +843,7 @@ def main(argv=None):
             if not args.index_commit or any((args.day, args.upstream_run, args.upstream_sha)):
                 raise ValueError('GORICAL_PAGES_P1_INPUT_MISMATCH')
             if event == 'repository_dispatch':
-                require_source_ready_dispatch(os.environ, allow_supplement=True)
+                require_source_ready_dispatch(os.environ, allow_supplement=True, allow_early_source=True)
         repo = Path(os.environ['GITHUB_WORKSPACE']).resolve()
         code_sha = os.environ['GITHUB_SHA']
         if not re.fullmatch('[a-f0-9]{40}', code_sha) or _cmd(repo, 'rev-parse', 'HEAD')[1] != code_sha:

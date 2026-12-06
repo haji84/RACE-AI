@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from race_ai.gorical.origin import (POLICY, READBACK_RETRY_SOURCES, evidence_report, retain_server_evidence,
-                                    restore_server_evidence, verify_shadow_origin)
+from race_ai.gorical.origin import (POLICY, READBACK_RETRY_SOURCES, evidence_report, require_source_ready_dispatch,
+                                    retain_server_evidence, restore_server_evidence, verify_shadow_origin)
 from scripts import keirin_gorical_shadow as cli
 from tests.test_keirin_github_origin_evidence import (
     API, CIPHER, HEAD, RUN_ID, archive_bytes, evidence_fixture, report_bytes,
@@ -300,3 +300,18 @@ class GoricalOriginTests(unittest.TestCase):
                         else:
                             with self.assertRaisesRegex(ValueError, 'GORICAL_UNTRUSTED_DISPATCH'):
                                 cli._trusted(Path('.'), 'freeze')
+
+            early = dict(notice, action='keirin-gorical-early-source-ready',
+                         repository={'id': POLICY.repository_id, 'full_name': POLICY.repository_full_name},
+                         client_payload={'day': '2026-12-02', 'run_id': RUN_ID, 'run_attempt': 1, 'head_sha': HEAD})
+            event.write_text(json.dumps(early))
+            with (patch.dict('os.environ', env, clear=True), patch.object(cli, '_cmd', return_value=(0, HEAD))):
+                self.assertEqual(cli._trusted(Path('.'), 'freeze'), (str(RUN_ID), HEAD))
+                with self.assertRaisesRegex(ValueError, 'GORICAL_UNTRUSTED_DISPATCH'):
+                    require_source_ready_dispatch(env, allow_supplement=True)
+                with patch.dict('os.environ', {'GORICAL_P1_SUPPLEMENT_NOTICE': '{}'}):
+                    with self.assertRaisesRegex(ValueError, 'GORICAL_SUPPLEMENT_WORKFLOW_BINDING'):
+                        cli._trusted(Path('.'), 'freeze')
+                event.write_text(json.dumps(dict(early, repository={'id': 1})))
+                with self.assertRaisesRegex(ValueError, 'GORICAL_OFFICIAL_SOURCE_EVENT'):
+                    cli._trusted(Path('.'), 'freeze')

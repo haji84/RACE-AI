@@ -12,6 +12,7 @@ from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, clock, digest
 
 WORKFLOW = '.github/workflows/keirin-gorical-shadow.yml'
 SOURCE_READY_NOTICE = 'keirin-official-sp-source-ready'
+EARLY_SOURCE_READY_NOTICE = 'keirin-gorical-early-source-ready'
 OFFICIAL_SOURCE_WORKFLOW = '.github/workflows/keirin-nationwide-ab-auto.yml'
 DISPATCH_ACTOR = 'github-actions[bot]'
 DISPATCH_ACTOR_ID = 41898282
@@ -41,7 +42,7 @@ def _need(valid, error):
         raise ValueError(error)
 
 
-def require_source_ready_dispatch(env, *, allow_supplement=False):
+def require_source_ready_dispatch(env, *, allow_supplement=False, allow_early_source=False):
     """Check the GitHub-supplied identity of a P1 wake-up."""
     _need(env.get('GITHUB_ACTOR') == DISPATCH_ACTOR and env.get('GITHUB_ACTOR_ID') == str(DISPATCH_ACTOR_ID),
           'GORICAL_UNTRUSTED_DISPATCH')
@@ -54,16 +55,17 @@ def require_source_ready_dispatch(env, *, allow_supplement=False):
           sender.get('login') == DISPATCH_ACTOR and sender.get('id') == DISPATCH_ACTOR_ID and
           sender.get('type') == 'Bot', 'GORICAL_UNTRUSTED_DISPATCH')
     action = notice.get('action')
-    if allow_supplement and action != SOURCE_READY_NOTICE:
+    if action == SOURCE_READY_NOTICE:
+        return notice
+    if allow_early_source and action == EARLY_SOURCE_READY_NOTICE:
+        _need(_official_source_payload(notice)['run_attempt'] == 1, 'GORICAL_UNTRUSTED_DISPATCH')
+    elif allow_supplement:
         from .supplement import NOTICE, checked_notice
 
-        repository = notice.get('repository')
-        _need(action == NOTICE and type(repository) is dict
-              and repository.get('id') == POLICY.repository_id
-              and repository.get('full_name') == POLICY.repository_full_name, 'GORICAL_UNTRUSTED_DISPATCH')
+        _need(action == NOTICE and _source_repository(notice.get('repository')), 'GORICAL_UNTRUSTED_DISPATCH')
         checked_notice(notice.get('client_payload'))
     else:
-        _need(action == SOURCE_READY_NOTICE, 'GORICAL_UNTRUSTED_DISPATCH')
+        raise ValueError('GORICAL_UNTRUSTED_DISPATCH')
     return notice
 
 
@@ -72,15 +74,21 @@ def _source_repository(value):
             and value.get('full_name') == POLICY.repository_full_name)
 
 
-def checked_official_source_notice(env, *, now):
-    notice = require_source_ready_dispatch(env)
+def _official_source_payload(notice):
     payload = notice.get('client_payload')
     _need(_source_repository(notice.get('repository')) and type(payload) is dict
           and payload.keys() == {'run_id', 'run_attempt', 'head_sha', 'day'}, 'GORICAL_OFFICIAL_SOURCE_EVENT')
     run_id, attempt, head, day = (payload[key] for key in ('run_id', 'run_attempt', 'head_sha', 'day'))
     _need(type(run_id) is int and 0 < run_id < 10**18 and type(attempt) is int and 0 < attempt < 10**9
           and type(head) is str and COMMIT.fullmatch(head)
-          and day == now.astimezone(RACE_TIMEZONE).date().isoformat(), 'GORICAL_OFFICIAL_SOURCE_IDENTITY')
+          and type(day) is str and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day),
+          'GORICAL_OFFICIAL_SOURCE_IDENTITY')
+    return payload
+
+
+def checked_official_source_notice(env, *, now):
+    payload = _official_source_payload(require_source_ready_dispatch(env))
+    _need(payload['day'] == now.astimezone(RACE_TIMEZONE).date().isoformat(), 'GORICAL_OFFICIAL_SOURCE_IDENTITY')
     return payload
 
 

@@ -34,7 +34,7 @@ on:
         type: boolean
         default: false
   repository_dispatch:
-    types: [keirin-official-sp-source-ready, keirin-gorical-p1-supplement-ready]
+    types: [keirin-official-sp-source-ready, keirin-gorical-p1-supplement-ready, keirin-gorical-early-source-ready]
   workflow_run:
     workflows: ['KEIRIN nationwide automated A and B research', 'KEIRIN result updates']
     types: [completed]
@@ -225,7 +225,9 @@ jobs:
               exit 0
             fi
             notice="$(jq -er --arg day "$(TZ=Asia/Tokyo date +%F)" '
-              select(.action == "keirin-official-sp-source-ready" and .repository.id == 1416489937
+              .action as $action
+              | select(($action | IN("keirin-official-sp-source-ready", "keirin-gorical-early-source-ready"))
+                and .repository.id == 1416489937
                 and .repository.full_name == "haji84/RACE-AI" and .sender.id == 41898282
                 and .sender.login == "github-actions[bot]" and .sender.type == "Bot")
               | .client_payload
@@ -233,21 +235,30 @@ jobs:
                 and .day == $day and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
                 and (.run_id | type == "number" and (tostring | test("^[1-9][0-9]{0,14}$")))
                 and (.run_attempt | type == "number" and (tostring | test("^[1-9][0-9]{0,8}$"))))
-              | [.run_id, .run_attempt, .head_sha, .day] | @tsv' "$GITHUB_EVENT_PATH")" || exit 0
-            read -r run attempt head day <<< "$notice"
+              | [$action, .run_id, .run_attempt, .head_sha, .day] | @tsv' "$GITHUB_EVENT_PATH")" || exit 0
+            read -r action run attempt head day <<< "$notice"
+            early=false
+            if [[ "$action" == keirin-gorical-early-source-ready ]]; then
+              [[ "$attempt" == 1 ]] || exit 0
+              early=true
+            fi
             url="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
-            if ! timeout 15s gh api "$url" | jq -e --argjson run "$run" --argjson attempt "$attempt" --arg head "$head" '
+            if ! timeout 15s gh api "$url" | jq -e --argjson run "$run" --argjson attempt "$attempt" \
+                --arg head "$head" --argjson early "$early" '
               .id == $run and .run_attempt == $attempt and .head_sha == $head and .head_branch == "main"
                 and .repository.id == 1416489937 and .repository.full_name == "haji84/RACE-AI"
                 and .head_repository.id == 1416489937 and .head_repository.full_name == "haji84/RACE-AI"
                 and .path == ".github/workflows/keirin-nationwide-ab-auto.yml"
-                and (.event == "schedule" or .event == "workflow_dispatch")' >/dev/null; then
+                and (.event == "schedule" or .event == "workflow_dispatch")
+                and ($early == false or (.event == "workflow_dispatch" and .status == "in_progress"))' >/dev/null; then
               exit 0
             fi
             if timeout 15s gh api --paginate "$url/jobs?per_page=100" |
-              verify_official_source_jobs "$run" "$attempt" "$head" "$day"; then
+              verify_official_source_jobs "$run" "$attempt" "$head" "$day" "$early"; then
               printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-              printf 'GORICAL source notice verified run=%s attempt=%s day=%s\n' "$run" "$attempt" "$day"
+              label='source notice'
+              [[ "$early" != true ]] || label='early source notice'
+              printf 'GORICAL %s verified run=%s attempt=%s day=%s\n' "$label" "$run" "$attempt" "$day"
             fi
             exit 0
           fi
