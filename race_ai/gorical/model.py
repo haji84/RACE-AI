@@ -1109,7 +1109,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
             _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None, include_joint_finish_time=False,
-            _include_joint_finish_samples=False, _venue_affinity_mode='current'):
+            _include_joint_finish_samples=False, _venue_affinity_mode='current', _venue_transition_mode=None):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1129,6 +1129,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     A bound observed line fit adjusts only the first open following choice after FINAL_BACK.
     Optional line diagnostics pair FINAL_BACK and GOAL leaders within each trial.
     Research venue modes require the caller to verify known geometry for each historical card.
+    The previous-venue transition hypotheses use a fixed, separate research batch.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1312,6 +1313,23 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if profile_finish_evidence is not None:
         profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
     states = _rider_state(card, admitted, as_of, config, profile_samples, venue_mode=_venue_affinity_mode)
+    transition_shifts = None
+    if _venue_transition_mode is not None:
+        from . import venue_transition
+
+        if (config != SimulationConfig(trials=config.trials, max_trials=config.trials)
+                or config.trials > _MAX_MOTION_BATCH or final_pace_scale != 1.0 or _venue_affinity_mode != 'current'
+                or any(value is not None for value in (
+                    line_role_form, profile_finish_evidence, programmed_distance, rider_final_speed_mps,
+                    completed_activity_days, tactical_evidence, _matchup_evidence, observed_line_follow,
+                    _dynamic_review, _profile_home_evidence))
+                or any((weaken_late_line_following, omit_recent_race_load, acceleration_aware_crossings,
+                        reviewed_start, include_half_lap_times, include_final_lap_times, include_early_half_lap_times,
+                        include_line_joint, include_joint_finish_time, _include_joint_finish_samples))):
+            raise ValueError('GORICAL_VENUE_TRANSITION_REQUIRES_FIXED_UNPERTURBED_BATCH')
+        transition_shifts = venue_transition.transition_form_shifts(card, admitted, as_of, _venue_transition_mode)
+        for car, shift in transition_shifts.items():
+            states[car]['form'] += shift
     matchup_adjustments = {}
     if _matchup_evidence is not None:
         from .matchup_trial import MATCHUP_SCHEMA, _matchup_adjustments
@@ -1489,6 +1507,15 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
         input_evidence['venue_affinity_mode'] = _venue_affinity_mode
         forecast_config['venue_affinity_mode'] = _venue_affinity_mode
         model_version += '-venue-affinity-' + _venue_affinity_mode
+    if transition_shifts is not None:
+        forecast_config['venue_transition_mode'] = _venue_transition_mode
+        forecast_config['venue_transition_rule_sha256'] = venue_transition.RULE_SHA256
+        input_evidence['venue_transition'] = {
+            'mode': _venue_transition_mode, 'rule_sha256': venue_transition.RULE_SHA256,
+            'form_shifts': {str(car): shift for car, shift in transition_shifts.items()},
+        }
+        model_version += '-venue-transition-' + _venue_transition_mode
+        schema = venue_transition.SCHEMA
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,
@@ -1527,6 +1554,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if include_line_joint:
         back_leaders = np.concatenate([batch[PHASES.index('FINAL_BACK')][:, 0] for batch in phase_order])
         result['same_line_back_to_winner'] = _same_line_back_to_winner(lines, back_leaders, final_ranks[:, 0])
+    if transition_shifts is not None:
+        result['coverage']['venue_transition_eligible_starts'] = len(transition_shifts)
     if config.ability_trend:
         adjustments = [state['ability_trend_adjustment'] for state in states.values()]
         result['coverage'].update(

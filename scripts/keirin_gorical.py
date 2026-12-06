@@ -176,6 +176,7 @@ def _parser():
     for name, description in (
         ('official-grade-round-form', 'Compare registered grade and round combinations on official cards.'),
         ('official-venue-affinity', 'Compare cutoff-verified geographic rider affinity on official cards.'),
+        ('official-venue-transition', 'Compare fixed previous-venue transition hypotheses on official cards.'),
     ):
         registered = commands.add_parser(name, help=description)
         registered.add_argument('--repo', type=Path, required=True)
@@ -697,16 +698,20 @@ def main(argv=None):
             result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
-        if args.command in ('official-grade-round-form', 'official-venue-affinity'):
+        if args.command in ('official-grade-round-form', 'official-venue-affinity', 'official-venue-transition'):
             from race_ai.gorical.grade_round_form import run_grade_round_form
             from race_ai.gorical.score_privacy import (
-                GRADE_ROUND_METRICS_SCOPE, VENUE_AFFINITY_METRICS_SCOPE, open_score_metrics,
+                GRADE_ROUND_METRICS_SCOPE, VENUE_AFFINITY_METRICS_SCOPE, VENUE_TRANSITION_METRICS_SCOPE,
+                open_score_metrics,
             )
             from race_ai.gorical.venue_affinity import run_venue_affinity
+            from race_ai.gorical.venue_transition_replay import run_venue_transition
 
             runner, scope, error_prefix = {
                 'official-grade-round-form': (run_grade_round_form, GRADE_ROUND_METRICS_SCOPE, 'GORICAL_GRADE_ROUND'),
                 'official-venue-affinity': (run_venue_affinity, VENUE_AFFINITY_METRICS_SCOPE, 'GORICAL_VENUE_AFFINITY'),
+                'official-venue-transition': (
+                    run_venue_transition, VENUE_TRANSITION_METRICS_SCOPE, 'GORICAL_VENUE_TRANSITION'),
             }[args.command]
             _require_protected_replay(args.repo, 'replay', '.github/workflows/keirin-gorical-round-form.yml', error_prefix)
             if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
