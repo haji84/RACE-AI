@@ -1,0 +1,56 @@
+name: GORICAL protected rider training admission
+
+on:
+  workflow_dispatch:
+    inputs:
+      index_commit:
+        description: 'Full SHA of the registered official archive revision'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gorical-rider-training-admission
+  cancel-in-progress: false
+
+jobs:
+  rider-training-admission:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        day: ['2026-11-26', '2026-11-27', '2026-11-28']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Reauthenticate the fixed cohort and publish aggregate evidence
+        env:
+          JST_DAY: ${{ matrix.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical rider-training-admission --repo "$GITHUB_WORKSPACE" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" | tee "$RUNNER_TEMP/gorical-rider-training-admission.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-rider-training-admission-${{ matrix.day }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/gorical-rider-training-admission.json
+          if-no-files-found: error
+          retention-days: 21

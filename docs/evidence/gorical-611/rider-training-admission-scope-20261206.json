@@ -1,0 +1,45 @@
+{
+  "schema": "GORICAL_RIDER_TRAINING_ADMISSION_SCOPE_V1",
+  "archive_commit": "f46162b5c22cfd063288aedf1d0c441bcddafce1",
+  "identity_alignment_sha256": "874cb49dd452cd683daf69446d0282dbc2a18c13a04455d5410ed7decbc80aff",
+  "days": {
+    "2026-11-26": {
+      "index_sha256": "bb7362bd7ef20ad9b260f7bd52b32aedb3f53a3e018aee94f66c635bb9a7e386",
+      "selection_sha256": "de024b8d70155192320660939954d4cc320f1910cdb21d015ae2e8ae1dc682de",
+      "excluded_race_id_sha256": [
+        "560fc16666b023886b5bef90d048f4434fa45b14b19683401f407e39e4ea40f2",
+        "e9ee926dcd7e004bf7d4fb317b39b49e87d233c318b345421faf6718d094562d"
+      ],
+      "selected_count": 54,
+      "reference_clock_candidates": 14,
+      "starter_sha256": "61c507b9f3976b3a3844308bfd9ec96d3b9189d33f432ea955e4a02924da9ec3"
+    },
+    "2026-11-27": {
+      "index_sha256": "5f88a58b6bb7b536126b2c2e5c9f98c69849ff63d5f5fde8666e887e1679777a",
+      "selection_sha256": "77040a1a4f58c9928c175c6273fdf35081a558aa7f81175de40696e6281af982",
+      "excluded_race_id_sha256": [
+        "19276beb17dc4582979c81ddb49dd23e205487e09c4b7d382b993ad5b3ca3227",
+        "433daaecbdf16fed99d1643c20ad0c9a2d68d7949fa4c310de6fbe57878517bc",
+        "5a5fe6e6b0f52b936b27180f1b5308fc411820a15b457147a0ef741ccabdebb5",
+        "6571e867d2b225519d6e91fffb010a9699bea9bb882b4eeb2046131517065457",
+        "a6c827916e85d22f4ba94e48151206cd98c27c034aebc94e23f1f9e093472517"
+      ],
+      "selected_count": 51,
+      "reference_clock_candidates": 51,
+      "starter_sha256": "0b65f2e29627ad021da39ceb3b28ae27bc30348def1092abf9aa54bbd6836697"
+    },
+    "2026-11-28": {
+      "index_sha256": "3b5911b02ae56f5cc5827ecd556ff848bde9a9b70675582afc91183367d1f938",
+      "selection_sha256": "a14c3505ba461983c466ea2495fa847484b3288b1ba31f42ef7896c5a3baa274",
+      "excluded_race_id_sha256": [
+        "88b44e4ba75773f085de6454895ae3014caede92e7020b01ce9655e86189be39",
+        "cdf7aab0a78462ccddfb9c8655c20df80ebf0223c44220aee087513d1127088f"
+      ],
+      "selected_count": 50,
+      "reference_clock_candidates": 50,
+      "starter_sha256": "c34e4d9e3b28b30df4df1f4a35e8bd82e7975cd10501338160be9ad59650fd6e"
+    }
+  },
+  "starter_projection_commit": "2d3eed17fcbac9dd6d222608b6628b59069298a5",
+  "scope_sha256": "b0745c1ec9401496fb21fb203e2177be1bac68f97acca9776b21d331cd3c543a"
+}
