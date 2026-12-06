@@ -129,11 +129,6 @@ def validate_snapshot(snap, *, computed_at):
          (snap["competition"] == "GIRLS" and
           {"RACECARD", "MARKS"}.issubset(roles)),
          "RACECARD_MARKS_AND_LINES_REQUIRED")
-    _validate_riders_and_lines(snap)
-    return snap
-
-
-def _validate_riders_and_lines(snap):
     riders = snap["riders"]
     need(type(riders) is list and 5 <= len(riders) <= 9,
          "FIVE_TO_NINE_STARTERS_REQUIRED")
@@ -183,6 +178,10 @@ def _validate_riders_and_lines(snap):
     need(snap["competition"] != "GIRLS" or
          all(len(g) == 1 for g in lines),
          "GIRLS_PERMANENT_LINE_NOT_VERIFIED")
+    # Never promote the input to an organizer- or model-verified forecast.
+    return snap
+
+
 def _strengths(riders):
     n = len(riders)
     lo = min(r["competition_points"] for r in riders)
@@ -279,8 +278,15 @@ def _scenario(snap, strengths, leader, challenger, variant):
     return phases
 
 
-def _rank_A_B(snapshot, max_tickets):
-    """Rank validated facts with the same algorithms for original and study runs."""
+def generate_A_B(snapshot, *, generated_at, max_tickets=12):
+    """Pure deterministic model. Input must originate in a prior source file.
+
+    Not a provider scraper, not a production win probability. Intended for a
+    trusted owner-private runner which independently checks raw source bytes.
+    """
+    validate_snapshot(snapshot, computed_at=generated_at)
+    need(type(max_tickets) is int and 1 <= max_tickets <= 12,
+         "TICKET_COUNT_OUT_OF_RANGE")
     strengths = _strengths(snapshot["riders"])
     a = _baseline_A(snapshot, strengths, max_tickets=max_tickets)
     leaders = [g[0] for g in snapshot["line_groups"]]
@@ -328,15 +334,6 @@ def _rank_A_B(snapshot, max_tickets):
     ranked = sorted(aggregate, key=lambda t: (-aggregate[t], t))
     b = [list(t) for t in ranked[:max_tickets]]
     need(a and b, "AUTO_PREDICTION_EMPTY")
-    return a, b, scenarios
-
-
-def generate_A_B(snapshot, *, generated_at, max_tickets=12):
-    """Rank a clock-validated snapshot and bind the predictions to its source."""
-    validate_snapshot(snapshot, computed_at=generated_at)
-    need(type(max_tickets) is int and 1 <= max_tickets <= 12,
-         "TICKET_COUNT_OUT_OF_RANGE")
-    a, b, scenarios = _rank_A_B(snapshot, max_tickets)
     result = {
         "schema": PREDICTION,
         "race_id": snapshot["race_id"],

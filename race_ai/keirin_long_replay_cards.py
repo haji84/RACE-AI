@@ -3,6 +3,7 @@
 from datetime import datetime
 from hashlib import sha256
 import json
+from math import isfinite
 import re
 
 from . import keirin_nationwide_auto_generator as ab
@@ -27,12 +28,56 @@ def check_home_counts(riders):
     pages.need(any(rider['h_count'] > 0 for rider in riders), 'HISTORICAL_H_NOT_WITNESSED')
 
 
-def rank(facts):
-    """Use the original model math without creating a pre-cutoff receipt."""
+def _validate_facts(facts):
     ab.need(facts['competition'] in ab.CLASSES and facts['round_rule'] is None,
             'HISTORICAL_RACE_CLASS_OR_RULE_UNSUPPORTED')
-    ab._validate_riders_and_lines(facts)
-    a, b, _ = ab._rank_A_B(facts, 12)
+    riders = facts['riders']
+    field = len(riders)
+    cars = {rider['car'] for rider in riders}
+    ab.need(5 <= field <= 9 and len(cars) == field and cars <= set(range(1, 10)),
+            'HISTORICAL_INVALID_STARTERS')
+    for rider in riders:
+        mark = rider['mark_rank']
+        ab.need((type(mark) is int and 1 <= mark <= field or mark == 'UNMARKED')
+                and rider['style'] in ab.STYLES
+                and all(type(rider[key]) is int and 0 <= rider[key] <= 99 for key in ('h_count', 'b_count'))
+                and all(isfinite(rider[key]) and 0 <= rider[key] <= maximum for key, maximum
+                        in (('competition_points', 150), ('recent_form_score', 1))),
+                'HISTORICAL_RIDER_FACTS_INVALID')
+    groups = facts['line_groups']
+    flat = [car for group in groups for car in group]
+    ab.need(groups and all(groups) and set(flat) == cars and len(flat) == field,
+            'LINE_GROUPS_NOT_AN_EXACT_STARTER_PARTITION')
+    ab.need(facts['competition'] != 'GIRLS' or all(len(group) == 1 for group in groups),
+            'GIRLS_PERMANENT_LINE_NOT_VERIFIED')
+
+
+def rank(facts):
+    """Replay the no-program-rule arm using the byte-pinned original core."""
+    _validate_facts(facts)
+    # The original's entry point authenticates prior capture times. Reuse its
+    # strength, A ranking and six-phase simulation on retrospective facts,
+    # with the same B branch weights and no unobserved advancement rule.
+    strengths = ab._strengths(facts['riders'])
+    a = ab._baseline_A(facts, strengths, max_tickets=12)
+    styles = {rider['car']: rider['style'] for rider in facts['riders']}
+    leaders = sorted((group[0] for group in facts['line_groups']), key=lambda car: (-strengths[car], car))
+    weighted = []
+    for pos, leader in enumerate(leaders[:5]):
+        challenger = next((car for car in leaders if car != leader), leader)
+        for variant, weight in enumerate((1.00, .77, .56, .37)):
+            if styles[leader] == 'NIGE' and variant in (0, 3):
+                weight *= 1.12
+            elif styles[leader] in ('MAKURI', 'ALLROUND') and variant in (1, 2):
+                weight *= 1.12
+            phases = ab._scenario(facts, strengths, leader, challenger, variant)
+            mass = max(.01, strengths[leader] + .15) * (1.0 / (1.0 + pos)) * weight
+            weighted.append((tuple(phases[-1]['projected_top3']), mass))
+    norm = sum(mass for _, mass in weighted)
+    totals = {}
+    for order, mass in weighted:
+        totals[order] = totals.get(order, 0.0) + mass / norm
+    b = [list(order) for order in sorted(totals, key=lambda order: (-totals[order], order))[:12]]
     return {'A': a, 'B': b}
 
 
@@ -253,7 +298,7 @@ def read_netkeirin(raw, archive, *, retrieved_at, home_witness=None, official_ca
     groups = _lines(document, set(active), competition)
     rank_input = dict(competition=competition, round_stage=label, round_rule=None,
                       line_groups=groups, riders=facts)
-    ab._validate_riders_and_lines(rank_input)
+    _validate_facts(rank_input)
     enriched = []
     for car in sorted(active):
         runner, observed, archive_keys = active[car]
