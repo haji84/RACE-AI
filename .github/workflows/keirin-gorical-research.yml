@@ -6,12 +6,13 @@ on:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
       - 'race_ai/gorical/**'
+      - 'docs/evidence/gorical-611/editorial-winner/**'
       - 'scripts/keirin_gorical.py'
       - 'tests/test_gorical*.py'
   workflow_dispatch:
     inputs:
       day:
-        description: 'JST date in the saved official archive'
+        description: 'JST date, or a registered race ID for the editorial audit'
         required: false
         type: string
       index_commit:
@@ -146,6 +147,7 @@ on:
     paths:
       - '.github/workflows/keirin-gorical-research.yml'
       - 'race_ai/gorical/**'
+      - 'docs/evidence/gorical-611/editorial-winner/**'
       - 'scripts/keirin_gorical.py'
       - 'tests/test_gorical*.py'
   workflow_run:
@@ -390,6 +392,7 @@ jobs:
           fetch_partial_head(Path.cwd(), with_ancestry=True)
           PYBLOCK
       - name: Inspect or score independently admitted official inputs
+        id: official_replay
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
@@ -418,6 +421,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          editorial_race_id=''
+          if [[ "$AUDIT_EDITORIAL_PHASE" = true && "$JST_DAY" =~ ^[0-9]{12}$ ]]; then
+            editorial_race_id="$JST_DAY"
+            JST_DAY="${JST_DAY:0:4}-${JST_DAY:4:2}-${JST_DAY:6:2}"
+          fi
           if [ "$AUDIT_RETAINED_PHASE" = true ]; then
             [[ -z "$JST_DAY" && -z "$INDEX_COMMIT" ]]
           else
@@ -479,9 +487,11 @@ jobs:
               args+=(--sealed-metrics "$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json")
             elif [ "$AUDIT_EDITORIAL_PHASE" = true ]; then
               [[ "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
-              if [ "$JST_DAY" = 2026-12-06 ]; then
+              if [[ -n "$editorial_race_id" || "$JST_DAY" = 2026-12-06 ]]; then
                 command=editorial-winner-audit
                 args+=(--sealed-metrics "$RUNNER_TEMP/gorical-editorial-winner.metrics.sealed.json")
+                if [ -n "$editorial_race_id" ]; then args+=(--race-id "$editorial_race_id"); fi
+                printf '%s\n' 'editorial_winner=true' >> "$GITHUB_OUTPUT"
               else
                 command=editorial-phase-audit
               fi
@@ -663,7 +673,7 @@ jobs:
           PYBLOCK
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.audit_editorial_phase && inputs.day == '2026-12-06'
+        if: steps.official_replay.outputs.editorial_winner == 'true'
         with:
           name: gorical-editorial-winner-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-editorial-winner.metrics.sealed.json

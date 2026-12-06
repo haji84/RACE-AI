@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 
@@ -9,9 +10,9 @@ from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1.official_history import OfficialHistory
-from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
+from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
 
-from .official import official_history_record
+from .official import T15, official_history_record
 
 
 SCHEMA = 'GORICAL_PROSPECTIVE_EDITORIAL_WINNER_AUDIT_V1'
@@ -31,6 +32,52 @@ RACE_START = '2026-12-06T15:15:00+09:00'
 CLAIM_PACKET = 'docs/evidence/gorical-611/beppu10-editorial-reference.sealed.json'
 
 
+
+_REGISTRATION_DIRECTORY = Path('docs/evidence/gorical-611/editorial-winner')
+_REGISTRATION_SCHEMA = 'GORICAL_PROSPECTIVE_EDITORIAL_WINNER_REGISTRATION_V1'
+_SOURCE_SCHEMA = 'GORICAL_EDITORIAL_PUBLIC_MARK_REFERENCE_V1'
+
+
+def _legacy_registration():
+    return dict(day=DAY, race_id=RACE_ID, comment_id=COMMENT_ID, comment_body_sha256=COMMENT_BODY_SHA,
+                comment_updated_at=COMMENT_UPDATED_AT, claim_sha256=CLAIM_SHA, source_sha256=SOURCE_SHA,
+                original_sha256=ORIGINAL, observed_at=OBSERVED_AT, registration_deadline=DEADLINE,
+                official_cutoff=OFFICIAL_CUTOFF, race_start=RACE_START)
+
+
+def _load_registration(repo, day, race_id):
+    checked_day(day)
+    if race_id is None:
+        if day != DAY:
+            raise ValueError('GORICAL_EDITORIAL_WINNER_DAY')
+        return _legacy_registration(), repo / CLAIM_PACKET
+    if (type(race_id) is not str or race_id[8:10] == '00' or
+            re.fullmatch(day.replace('-', '') + r'[0-9]{2}(?:0[1-9]|1[0-2])', race_id) is None):
+        raise ValueError('GORICAL_EDITORIAL_WINNER_RACE_ID')
+    directory = repo / _REGISTRATION_DIRECTORY
+    try:
+        registration = json.loads((directory / f'{race_id}.json').read_bytes())
+    except (OSError, ValueError):
+        raise ValueError('GORICAL_EDITORIAL_WINNER_REGISTRATION_FILE') from None
+    expected = _legacy_registration().keys() | {'schema', 'publisher_cutoff'}
+    if (type(registration) is not dict or registration.keys() != expected or
+            (registration['schema'], registration['day'], registration['race_id']) !=
+            (_REGISTRATION_SCHEMA, day, race_id) or
+            type(registration['comment_id']) is not int or registration['comment_id'] <= 0):
+        raise ValueError('GORICAL_EDITORIAL_WINNER_REGISTRATION_FIELDS')
+    for field in ('comment_body_sha256', 'claim_sha256', 'source_sha256', 'original_sha256'):
+        checked_sha(registration[field], 'GORICAL_EDITORIAL_WINNER_REGISTRATION_SHA')
+    for field in ('official_cutoff', 'publisher_cutoff', 'race_start'):
+        check_race_day(day, registration[field])
+    official = clock(registration['official_cutoff'])
+    publisher = clock(registration['publisher_cutoff'])
+    limit = clock(registration['registration_deadline'])
+    if (limit != min(official, publisher) - T15 or
+            not clock(registration['observed_at']) <= clock(registration['comment_updated_at']) < limit or
+            not max(official, publisher) <= clock(registration['race_start'])):
+        raise ValueError('GORICAL_EDITORIAL_WINNER_REGISTRATION_CLOCK')
+    return registration, directory / f'{race_id}.sealed.json'
+
 def _claim_number(claim, expected_digest):
     if digest(claim) != expected_digest:
         raise ValueError('GORICAL_EDITORIAL_WINNER_CLAIM_HASH')
@@ -48,58 +95,78 @@ def _claim_number(claim, expected_digest):
     return mark['rider_number']
 
 
-def _verify_registration(comment, body_sha):
+def _verify_registration(comment, body_sha, registration=None):
+    row = _legacy_registration() if registration is None else registration
     user = comment.get('user')
     body = comment.get('body')
-    if (comment.get('id') != COMMENT_ID or comment.get('issue_url') != ISSUE_URL
+    updated = row['comment_updated_at']
+    required_hashes = (row['claim_sha256'],)
+    if row.get('schema') == _REGISTRATION_SCHEMA:
+        required_hashes += (row['source_sha256'], row['original_sha256'])
+    if (comment.get('id') != row['comment_id'] or comment.get('issue_url') != ISSUE_URL
             or type(user) is not dict or user.get('login') != 'haji84'
             or type(body) is not str or sha256(body.encode()).hexdigest() != body_sha
-            or RACE_ID not in body or CLAIM_SHA not in body
-            or comment.get('updated_at') != COMMENT_UPDATED_AT
-            or not clock(comment['created_at']) <= clock(COMMENT_UPDATED_AT)
-            or not clock(OBSERVED_AT) <= clock(COMMENT_UPDATED_AT) < clock(DEADLINE)):
+            or row['race_id'] not in body or any(value not in body for value in required_hashes)
+            or comment.get('updated_at') != updated
+            or not clock(comment['created_at']) <= clock(updated)
+            or not clock(row['observed_at']) <= clock(updated) < clock(row['registration_deadline'])):
         raise ValueError('GORICAL_EDITORIAL_WINNER_LOCK')
 
 
-def _verified_claim(repo, private_pem):
+def _verified_claim(repo, private_pem, *, registration=None, claim_packet=None):
+    row = _legacy_registration() if registration is None else registration
+    claim_packet = (repo / CLAIM_PACKET) if claim_packet is None else claim_packet
     client = GitHubEvidenceClient()
-    _verify_registration(client.json(f'/issues/comments/{COMMENT_ID}'), COMMENT_BODY_SHA)
-    payload = codec.decrypt_evidence((repo / CLAIM_PACKET).read_bytes(), private_pem)
-    safe = dict(day_jst=DAY, race_id=RACE_ID, claim_sha256=CLAIM_SHA, source_sha256=SOURCE_SHA,
-                original_sha256=ORIGINAL, registration_comment_id=COMMENT_ID)
-    if payload.get('safe_report') != safe or payload.get('day_jst') != DAY:
+    _verify_registration(client.json(f"/issues/comments/{row['comment_id']}"), row['comment_body_sha256'], row)
+    payload = codec.decrypt_evidence(claim_packet.read_bytes(), private_pem)
+    safe = dict(day_jst=row['day'], race_id=row['race_id'], claim_sha256=row['claim_sha256'],
+                source_sha256=row['source_sha256'], original_sha256=row['original_sha256'],
+                registration_comment_id=row['comment_id'])
+    if payload.get('safe_report') != safe or payload.get('day_jst') != row['day']:
         raise ValueError('GORICAL_EDITORIAL_WINNER_CIPHER_BINDING')
     claim = payload['claim']
-    return _claim_number(claim, CLAIM_SHA), len(claim['qualitative'])
+    number = _claim_number(claim, row['claim_sha256'])
+    if row.get('schema') == _REGISTRATION_SCHEMA:
+        source = payload.get('source_reference')
+        expected = dict(schema=_SOURCE_SCHEMA, day=row['day'], race_id=row['race_id'],
+                        publisher_reported_cutoff=row['publisher_cutoff'], displayed_start=row['race_start'],
+                        observed_at=row['observed_at'], race_front_mark_car=number)
+        if (type(source) is not dict or digest(source) != row['source_sha256'] or
+                any(source.get(key) != value for key, value in expected.items())):
+            raise ValueError('GORICAL_EDITORIAL_WINNER_PUBLISHER_BINDING')
+    return number, len(claim['qualitative'])
 
 
-def audit_registered_winner(repo, index_commit, private_pem, *, now=None):
+def audit_registered_winner(repo, index_commit, private_pem, *, day=DAY, race_id=None, now=None):
     """Read one frozen claim at a pinned archive head and publish aggregate coverage."""
     if not private_pem:
         raise ValueError('GORICAL_EDITORIAL_WINNER_OWNER_KEY')
+    registration, claim_packet = _load_registration(repo, day, race_id)
+    race_id = registration['race_id']
+    scheduled_start = clock(registration['race_start'])
     now = clock((now if now is not None else datetime.now(timezone.utc)).isoformat())
-    if now < clock(RACE_START):
+    if now < scheduled_start:
         raise ValueError('GORICAL_EDITORIAL_WINNER_TOO_EARLY')
     if type(index_commit) is not str or not re.fullmatch(r'[0-9a-f]{40}', index_commit):
         raise ValueError('GORICAL_EDITORIAL_WINNER_ARCHIVE_PIN')
-    number, qualitative = _verified_claim(repo, private_pem)
-    store = records.RecordStore(repo, DAY, index_commit=index_commit, reuse_owner_key=True)
-    original = store.index['originals'].get(RACE_ID, {})
-    if (original.get('evidence_sha256') != ORIGINAL
-            or clock(original['cutoff_at']) != clock(OFFICIAL_CUTOFF)):
+    number, qualitative = _verified_claim(repo, private_pem, registration=registration, claim_packet=claim_packet)
+    store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
+    original = store.index['originals'].get(race_id, {})
+    if (original.get('evidence_sha256') != registration['original_sha256']
+            or clock(original['cutoff_at']) != clock(registration['official_cutoff'])):
         raise ValueError('GORICAL_EDITORIAL_WINNER_ORIGINAL_LINKAGE')
-    versions = [row for row in store.index['results'].get(RACE_ID, ()) if clock(row['observed_at']) < now]
+    versions = [row for row in store.index['results'].get(race_id, ()) if clock(row['observed_at']) < now]
     state, hit, revision, source = 'WAIT_OFFICIAL_RESULT', None, None, None
     if versions:
-        if any(clock(row['observed_at']) <= clock(RACE_START) for row in versions):
+        if any(clock(row['observed_at']) <= scheduled_start for row in versions):
             raise ValueError('GORICAL_EDITORIAL_WINNER_RESULT_CLOCK')
         reader = OfficialHistory(store, private_pem, preselect_by_verified_roster=True)
         result = reader._latest(store, original, versions, now)
-        if (not result or result['race_id'] != RACE_ID
-                or result['source_original_evidence_sha256'] != ORIGINAL
+        if (not result or result['race_id'] != race_id
+                or result['source_original_evidence_sha256'] != registration['original_sha256']
                 or result['result_revision_evidence_sha256'] != versions[-1]['evidence_sha256']):
             raise ValueError('GORICAL_EDITORIAL_WINNER_RESULT_LINKAGE')
-        if not clock(RACE_START) < clock(result['result_source_observed_at']) <= clock(versions[-1]['observed_at']):
+        if not scheduled_start < clock(result['result_source_observed_at']) <= clock(versions[-1]['observed_at']):
             raise ValueError('GORICAL_EDITORIAL_WINNER_SOURCE_CLOCK')
         revision = checked_sha(result['result_revision_evidence_sha256'])
         source = checked_sha(result['result_source_sha256'])
@@ -110,11 +177,12 @@ def audit_registered_winner(repo, index_commit, private_pem, *, now=None):
             state = 'SCORED'
             hit = int(history['finish'][0] == number)
     report = dict(
-        schema=SCHEMA, state=state, day=DAY, race_id=RACE_ID, archive_commit=store.head,
-        official_original_sha256=ORIGINAL, result_revision_sha256=revision, result_source_sha256=source,
-        editorial_claim_sha256=CLAIM_SHA, editorial_source_sha256=SOURCE_SHA,
-        registration_comment_id=COMMENT_ID, registration_body_sha256=COMMENT_BODY_SHA,
-        editorial_observed_at=OBSERVED_AT, registered_at=COMMENT_UPDATED_AT, registration_deadline=DEADLINE,
+        schema=SCHEMA, state=state, day=day, race_id=race_id, archive_commit=store.head,
+        official_original_sha256=registration['original_sha256'], result_revision_sha256=revision, result_source_sha256=source,
+        editorial_claim_sha256=registration['claim_sha256'], editorial_source_sha256=registration['source_sha256'],
+        registration_comment_id=registration['comment_id'], registration_body_sha256=registration['comment_body_sha256'],
+        editorial_observed_at=registration['observed_at'], registered_at=registration['comment_updated_at'],
+        registration_deadline=registration['registration_deadline'],
         research_only=True, model_updates=0,
         counts=dict(registered_marks=1, official_results=int(hit is not None),
                     unobserved_qualitative_claims=qualitative),
