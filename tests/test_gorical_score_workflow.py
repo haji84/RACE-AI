@@ -1268,6 +1268,42 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
     matched_opening = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
     closed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
 
+    def test_dated_venue_score_uses_an_optional_distinct_job_and_existing_serial_queue(self):
+        workflow = WORKFLOW.read_text()
+        parent = workflow.split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
+        legacy, dated = workflow.split('  certified-history-registered-score:\n', 1)[1].split(
+            '  certified-history-dated-venue-score:\n', 1)
+        dated = dated.split('  joint-finish-interval-score:\n', 1)[0]
+        self.assertIn('dated_venue_history_request: ${{ steps.score.outputs.dated_venue_history_request }}', parent)
+        self.assertIn('needs.official-score.outputs.registered_history_request', legacy)
+        self.assertNotIn('--dated-venue', legacy)
+        self.assertIn('--dated-venue --official-request', dated)
+        self.assertIn('permissions:\n      contents: read\n      actions: read', dated)
+        self.assertIn('group: gorical-rider-training-extension-score', legacy)
+        self.assertIn('group: gorical-rider-training-extension-score', dated)
+        self.assertIn('cancel-in-progress: false\n      queue: max', dated)
+        self.assertIn('gorical-dated-venue-history/score.sealed.json', dated)
+        for step in ('Score the registered older-history forecasts', 'Upload registered older-history evidence'):
+            self.assertIn(step, legacy)
+            self.assertIn(step, dated)
+
+        guard = dated.split('    if: >-\n', 1)[1].split('    permissions:', 1)[0]
+        guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+        guard = guard.replace('needs.official-score', 'needs.score')
+
+        def allowed(*, event='schedule', protected=True, attempt='1', parent='success', request='frozen'):
+            github = SimpleNamespace(repository_id=str(REPO_ID), ref='refs/heads/main', ref_protected=protected,
+                                     run_attempt=attempt, event_name=event)
+            needs = SimpleNamespace(score=SimpleNamespace(result=parent,
+                                                           outputs=SimpleNamespace(dated_venue_history_request=request)))
+            return eval(guard, {'__builtins__': {}}, dict(github=github, needs=needs))
+
+        for event in ('repository_dispatch', 'workflow_run', 'schedule'):
+            self.assertTrue(allowed(event=event))
+        for invalid in (dict(protected=False), dict(attempt='2'), dict(request=''), dict(parent='failure'),
+                        dict(event='workflow_dispatch')):
+            self.assertFalse(allowed(**invalid))
+
     def test_nightly_closed_future_pace_runs_as_a_separate_guarded_sibling(self):
         workflow = WORKFLOW.read_text()
         parent = workflow.split('  official-score:\n', 1)[1].split('  pages-refresh:\n', 1)[0]
