@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import closing
 import csv
 from datetime import date, datetime, timedelta, timezone
 import gzip
@@ -10,11 +11,13 @@ from itertools import groupby
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from subprocess import check_output
 from time import perf_counter
 
 from race_ai import keirin_nationwide_auto_generator as ab
+from race_ai import keirin_long_replay_cards as recovered
 from race_ai import keirin_offer_points as offers
 from race_ai.gorical import model as gmodel, replay as greplay, ticket_selection as gselect
 from research.chatgpt_dt_r1 import gorione
@@ -262,6 +265,59 @@ def _read_originals(path):
     return {row['snapshot']['race_id']: row for row in map(json.loads, path.read_text().splitlines())}
 
 
+def prepare_recovered_cards(path, base_db, sources):
+    """Start a separate prediction journal on the same prior-results ledger."""
+    if path.exists() or path.is_symlink() or path.parent.stat().st_mode & 0o077:
+        raise ValueError('NEW_PRIVATE_STUDY_DATABASE_REQUIRED')
+    if not sources.is_dir() or sources.is_symlink() or sources.stat().st_mode & 0o077:
+        raise ValueError('PRIVATE_RACECARD_SOURCE_DIRECTORY_REQUIRED')
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    coverage, accepted, checked = Counter(), [], []
+    with closing(_open_db(base_db, read=True)) as base, closing(_open_db(path)) as db:
+        base.backup(db)
+        with db:
+            db.execute('DELETE FROM forecasts')
+            db.execute('CREATE TABLE recovered_cards (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            for source in sorted(sources.glob('net-*.private.html')):
+                rid = source.name.removeprefix('net-').removesuffix('.private.html')
+                if not re.fullmatch(r'20[0-9]{10}', rid):
+                    continue
+                if source.is_symlink() or not source.is_file() or source.stat().st_mode & 0o077:
+                    raise ValueError('PRIVATE_RACECARD_FILE_REQUIRED')
+                retrieved = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc).isoformat()
+                raw = source.read_bytes()
+                checked.append([rid, sha256(raw).hexdigest()])
+                coverage['entry_pages_checked'] += 1
+                target = db.execute('SELECT record,starters,result_state,sex FROM races WHERE id=?', (rid,)).fetchone()
+                if target is None or target['sex'] not in ('male', 'female'):
+                    coverage['held:LEDGER_RACE_OR_SEX_UNVERIFIED'] += 1
+                    continue
+                row = json.loads(target['record'])
+                if not row['field_supported'] or target['result_state'] == 'CANCELLED' or len(row['riders']) != target['starters']:
+                    coverage['held:LEDGER_STARTER_MISMATCH'] += 1
+                    continue
+                source_card = {key: val for key, val in row.items() if key in _CARD_KEYS or key == 'archive_source'}
+                try:
+                    packet = recovered.read_netkeirin(raw, source_card, retrieved_at=retrieved)
+                except ValueError as exc:
+                    reason = str(exc)
+                    coverage['held:' + (reason if re.fullmatch(r'[A-Z0-9_]+', reason) else 'INVALID_PUBLISHED_FACT')] += 1
+                    continue
+                payload = _json(packet)
+                db.execute('INSERT INTO recovered_cards VALUES (?,?)', (rid, payload))
+                accepted.append([rid, sha256(payload.encode()).hexdigest()])
+                coverage['entry_pages_admitted'] += 1
+                coverage['admitted:' + row['day'][:7]] += 1
+            audit = dict(coverage=coverage, date_scope=[FIRST, LAST],
+                         checked_page_manifest_sha256=ab.digest(checked),
+                         admitted_card_manifest_sha256=ab.digest(accepted),
+                         source_scope='RETROSPECTIVE_NETKEIRIN_ENTRY_FIELDS',
+                         pre_cutoff_original=False)
+            db.execute('INSERT INTO meta VALUES (?,?)', ('recovered_cards', _json(audit)))
+    return audit
+
+
 def run(path, family, first, last, weights, official_originals, code_commit):
     if not FIRST <= first <= last <= LAST:
         raise ValueError('STUDY_DATE_SCOPE')
@@ -282,6 +338,9 @@ def run(path, family, first, last, weights, official_originals, code_commit):
     with _open_db(path) as reader, _open_db(path) as writer:
         if reader.execute('SELECT 1 FROM meta WHERE key=?', ('prepared',)).fetchone() is None:
             raise ValueError('STUDY_PREPARATION_UNFINISHED')
+        is_recovery = reader.execute("SELECT 1 FROM meta WHERE key='recovered_cards'").fetchone() is not None
+        if is_recovery and official_originals is not None:
+            raise ValueError('OFFICIAL_ORIGINALS_AND_RETROSPECTIVE_CARDS_REQUIRE_SEPARATE_JOURNALS')
         # Month/day checkpoints are additive, and code changes need a fresh journal.
         for row in reader.execute('SELECT DISTINCT model,code_commit FROM forecasts'):
             if row['model'] in requested and row['code_commit'] != code_commit:
@@ -293,16 +352,20 @@ def run(path, family, first, last, weights, official_originals, code_commit):
                 'SELECT record FROM races WHERE day=? ORDER BY id', (day,))]
             done = {(row['model'], row['id']) for row in writer.execute(
                 'SELECT f.model,f.id FROM forecasts f JOIN races r ON f.id=r.id WHERE r.day=?', (day,))}
+            cards = dict(reader.execute('SELECT c.id,c.payload FROM recovered_cards c JOIN races r ON c.id=r.id WHERE r.day=?',
+                                        (day,))) if is_recovery else {}
             pending = [row for row in rows if first <= day and 5 <= len(row['riders']) <= 9 and
                        row['result_status'] != 'CANCELLED' and
+                       (not is_recovery or row['race_id'] in cards) and
                        any((model, row['race_id']) not in done for model in requested)]
             # Targets enter each model only as result-free cards. Later-day history is
             # populated after every requested prediction for the current day is frozen.
             offers_for_day = []
             for row in pending:
                 rid = row['race_id']
-                card = {key: value for key, value in row.items() if key in _CARD_KEYS}
-                if input_digest(card) != row['input_sha256']:
+                packet = json.loads(cards[rid]) if is_recovery else None
+                card = packet['card'] if packet else {key: value for key, value in row.items() if key in _CARD_KEYS}
+                if input_digest(card) != card['input_sha256']:
                     raise ValueError('HISTORICAL_STARTER_INPUT_CHANGED')
                 arms, holds = {}, {}
                 if not card['field_supported']:
@@ -311,8 +374,11 @@ def run(path, family, first, last, weights, official_originals, code_commit):
                     holds.update(dict.fromkeys(requested, 'ACTUAL_ROSTER_CHANGED_NO_PRE_RACE_PROOF'))
                 elif family == 'fast':
                     try:
-                        original = originals.get(rid)
-                        if original is not None and {r['car'] for r in original['snapshot']['riders']} == {
+                        original = originals.get(rid) if not packet else None
+                        if packet:
+                            arms.update({arm.lower(): _offer(ranked, ranked[:offers.STANDARD_CAP])
+                                         for arm, ranked in recovered.rank(packet['rank_input']).items()})
+                        elif original is not None and {r['car'] for r in original['snapshot']['riders']} == {
                                 r['car'] for r in card['riders']}:
                             arms.update(_official_arms(original))
                     except (TypeError, ValueError):
@@ -392,6 +458,9 @@ def report(path, first, last, output):
         supplement = reader.execute('SELECT value FROM meta WHERE key=?', ('result_supplement',)).fetchone()
         if supplement:
             lineage['result_supplement'] = json.loads(supplement[0])
+        recovery = reader.execute("SELECT value FROM meta WHERE key='recovered_cards'").fetchone()
+        if recovery:
+            lineage['retrospective_racecard_recovery'] = json.loads(recovery[0])
         versions = dict(reader.execute('SELECT DISTINCT model,code_commit FROM forecasts'))
         results = reader.execute('''SELECT r.id,r.day,r.sex,r.venue,r.slug,r.starters,r.result_state,r.scorable,
                                            json_extract(r.record,'$.winners') AS winners,
@@ -469,6 +538,9 @@ def main():
     ingest.add_argument('--tree', type=Path, required=True)
     ingest.add_argument('--line-ledger', type=Path)
     ingest.add_argument('--line-sqlite', action='append', type=Path, default=[])
+    recovery = operations.add_parser('recover-racecards')
+    recovery.add_argument('--base-db', type=Path, required=True)
+    recovery.add_argument('--netkeirin-card-directory', type=Path, required=True)
     replay = operations.add_parser('run')
     replay.add_argument('--family', choices=('fast', 'gorical'), required=True)
     replay.add_argument('--gorione-weights', type=Path)
@@ -482,6 +554,8 @@ def main():
     args = parser.parse_args()
     if args.command == 'prepare':
         print(_json(prepare(args.db, args.archive, args.tree, args.line_ledger, args.line_sqlite)))
+    elif args.command == 'recover-racecards':
+        print(_json(prepare_recovered_cards(args.db, args.base_db, args.netkeirin_card_directory)))
     elif args.command == 'run':
         if args.family == 'fast' and args.gorione_weights is None:
             parser.error('--gorione-weights is required for the current fast models')

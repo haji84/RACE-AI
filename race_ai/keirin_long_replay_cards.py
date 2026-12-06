@@ -1,0 +1,162 @@
+"""Recover dated secondary racecard facts for the historical replay only."""
+
+from datetime import datetime
+from hashlib import sha256
+import re
+
+from . import keirin_nationwide_auto_generator as ab
+from . import keirin_public_two_source_normalizer as pages
+from . import keirin_result_unread_racecard as entry
+from research.chatgpt_dt_r1.data import _rider, input_digest
+
+
+NET_CARD = 'https://keirin.netkeiba.com/race/entry/?race_id='
+STATS_HEADER = ['競走得点', '脚質', 'S', 'H', 'B', '逃げ', 'まくり', '差し', 'マーク',
+                '1着', '2着', '3着', '着外', '勝率', '2連対率', '3連対率', 'ギヤ倍数']
+RACE_CLASSES = {'GIRLS': 'L1', 'S': 'S', 'CHALLENGE': 'A3', 'A1_A2': 'A12'}
+PREFECTURE_NAMES = {'神奈': '神奈川', '和歌': '和歌山', '鹿児': '鹿児島'}
+
+
+def check_home_counts(riders):
+    # Older pages expose the column but contain all-zero placeholders even
+    # when the independently retained race newspaper prints positive counts.
+    pages.need(any(rider['h_count'] > 0 for rider in riders), 'HISTORICAL_H_NOT_WITNESSED')
+
+
+def rank(facts):
+    """Use the original model math without creating a pre-cutoff receipt."""
+    ab.need(facts['competition'] in ab.CLASSES and facts['round_rule'] is None,
+            'HISTORICAL_RACE_CLASS_OR_RULE_UNSUPPORTED')
+    ab._validate_riders_and_lines(facts)
+    a, b, _ = ab._rank_A_B(facts, 12)
+    return {'A': a, 'B': b}
+
+
+def _race_header(selected, race_day):
+    label = entry._compact(entry._text(entry._one(selected.select('.Race_Name'), 'HISTORICAL_CARD_CLASS')))
+    if 'ガールズ' in label or 'L級' in label:
+        competition = 'GIRLS'
+    elif 'チャレンジ' in label or label.startswith('A級チ'):
+        competition = 'CHALLENGE'
+    elif label.startswith('S級'):
+        competition = 'S'
+    else:
+        pages.need(label.startswith('A級'), 'HISTORICAL_CARD_CLASS')
+        competition = 'A1_A2'
+    timing = entry._one(selected.select('.Race_Data'), 'HISTORICAL_CARD_TIMING')
+    clock = re.search(r'締切\s+([0-2][0-9]:[0-5][0-9])', entry._text(timing))
+    pages.need(clock is not None, 'HISTORICAL_CARD_CUTOFF')
+    try:
+        cutoff = datetime.fromisoformat(f'{race_day}T{clock[1]}:00+09:00').isoformat()
+    except ValueError:
+        raise pages.PublicPageNormalizeError('HISTORICAL_CARD_CUTOFF') from None
+    grade = entry._one(selected.select('.Race_Group .Icon_GradeType'), 'HISTORICAL_CARD_GRADE')
+    return competition, label, cutoff, entry._text(grade)
+
+
+def _lines(document, cars, competition):
+    if competition == 'GIRLS':
+        return [[car] for car in sorted(cars)]
+    panel = entry._one(document.select('.DeployYosoIn .DeployYosoWrap > .DeployBox'),
+                       'HISTORICAL_CARD_LINES_MISSING_OR_AMBIGUOUS')
+    groups = [[]]
+    for block in panel.select(':scope > .DeployInBox'):
+        numbers = block.select('.Shaban_Num')
+        separator = block.select_one('.WakuSeparat')
+        if separator is not None:
+            pages.need(not numbers, 'HISTORICAL_CARD_LINE_CONTEST')
+            if groups[-1]:
+                groups.append([])
+        elif numbers:
+            pages.need(len(numbers) == 1 and entry.CAR.fullmatch(entry._text(numbers[0])),
+                       'HISTORICAL_CARD_LINE_CONTEST')
+            groups[-1].append(int(entry._text(numbers[0])))
+    return [group for group in groups if group]
+
+
+def _published_entry(cells):
+    parts = [entry._text(cell) for cell in cells]
+    pages.need(len(parts) == 23 and entry.CAR.fullmatch(parts[1]), 'HISTORICAL_CARD_ENTRY_COLUMNS')
+    runner = pages._netkeirin_race_fields(parts)
+    identity_cell = cells[4]
+    name = entry._name(entry._one(identity_cell.select('dt.PlayerName'), 'HISTORICAL_CARD_IDENTITY'))
+    place = entry._one(identity_cell.select('dd.PlayerFrom > span'), 'HISTORICAL_CARD_IDENTITY')
+    rank_cell = entry._one(identity_cell.select('dd.PlayerClass'), 'HISTORICAL_CARD_IDENTITY')
+    identity = re.fullmatch(r'([0-9]{1,3})期\s*(SS|S[12]|A[123]|L1)', entry._text(rank_cell))
+    pages.need(bool(name) and identity is not None, 'HISTORICAL_CARD_IDENTITY')
+    rating = runner['competition_points']
+    prefecture = entry._text(place)
+    prefecture = PREFECTURE_NAMES.get(prefecture, prefecture)
+    profile = dict(kumiban=runner['car'], racer_name=name, prefecture=prefecture,
+                          kyu=identity[1], racer_class=identity[2], keisoku_tokuten=rating,
+                          recent_win_rate=parts[18].removesuffix('%'),
+                          recent_2rentai_rate=pages._float(parts[19], lo=0, hi=100),
+                          recent_3rentai_rate=pages._float(parts[20], lo=0, hi=100))
+    learned = _rider(profile)
+    # Some CSV rows split the prefecture, appending its prefix to the name.
+    split_identity = _rider(dict(profile, racer_name=name + prefecture[:-1],
+                                 prefecture=prefecture[-1:]))['identity_key']
+    pages.need(rating > 0, 'HISTORICAL_CARD_SCORE_MISSING')
+    return runner, learned, split_identity
+
+
+def read_netkeirin(raw, archive, *, retrieved_at):
+    """Bind the selected entry table to the existing ledger and hash the inputs."""
+    race_id, day = archive['race_id'], archive['day']
+    url = NET_CARD + race_id
+    pages._url_role(url, 'net', race_id)
+    pages.need(day.replace('-', '') == race_id[:8], 'HISTORICAL_CARD_DATE_MISMATCH')
+    document = entry._document(raw, url)
+    selected, table = entry._selected_netkeirin_card_and_table(document, url, race_id)
+    competition, label, cutoff, grade = _race_header(selected, day)
+    pages.need((competition == 'GIRLS') == (archive['sex'] == 'female'), 'HISTORICAL_CARD_SEX_MISMATCH')
+    pages.need(ab.when(retrieved_at) >= ab.when(cutoff), 'HISTORICAL_CARD_RETRIEVAL_CLOCK')
+    headers = [entry._compact(entry._text(cell)) for cell in table.select(':scope > thead > tr > th')]
+    pages.need(headers[5:22] == STATS_HEADER, 'HISTORICAL_CARD_STAT_HEADERS')
+    active = {}
+    for tr in table.select(':scope > tbody > tr.PlayerList'):
+        cells = tr.find_all('td', recursive=False)
+        pages.need(len(cells) == 23, 'HISTORICAL_CARD_ENTRY_COLUMNS')
+        if entry._withdrawn(tr, cells[4]):
+            continue
+        runner, learned, split_identity = _published_entry(cells)
+        car = runner['car']
+        pages.need(car not in active and tr.get('id') == f'player-{car}', 'HISTORICAL_CARD_CAR_BINDING')
+        active[car] = runner, learned, split_identity
+    baseline = {rider['car']: rider for rider in archive['riders']}
+    pages.need(set(active) == set(baseline), 'HISTORICAL_CARD_ROSTER_MISMATCH')
+    facts = [active[car][0] for car in sorted(active)]
+    check_home_counts(facts)
+    pages.need(any(type(rider['mark_rank']) is int for rider in facts), 'HISTORICAL_CARD_MARKS_MISSING')
+    groups = _lines(document, set(active), competition)
+    rank_input = dict(competition=competition, round_stage=label, round_rule=None,
+                      line_groups=groups, riders=facts)
+    ab._validate_riders_and_lines(rank_input)
+    enriched = []
+    for car in sorted(active):
+        runner, observed, split_identity = active[car]
+        original = baseline[car]
+        matches = {observed['identity_key']}
+        if archive.get('archive_source') == 'KENSEIMK_GIT_CSV_RETROSPECTIVE':
+            matches.add(split_identity)
+        pages.need(bool(original['identity_key']) and original['identity_key'] in matches
+                   and observed['rider_class'] == original['rider_class'], 'HISTORICAL_CARD_IDENTITY_MISMATCH')
+        points = original['competition_points']
+        pages.need(points is None or abs(points - runner['competition_points']) <= .011,
+                   'HISTORICAL_CARD_SCORE_DISAGREEMENT')
+        rates = {key: observed[key] for key in ('win_rate', 'top2_rate', 'top3_rate')}
+        missing = set(original['missing_fields']) - rates.keys() - {'competition_points'}
+        enriched.append(dict(original, **rates, competition_points=runner['competition_points'],
+                             b_count=runner['b_count'], missing_fields=sorted(missing)))
+    # The recorded women's order does not create a cooperating line for the
+    # learned models. The A/B rules represent each woman as a singleton.
+    line_applicable = competition != 'GIRLS'
+    card = dict(archive, riders=enriched, race_class=RACE_CLASSES[competition],
+                meeting_grade=grade, race_type=label, lines_applicable=line_applicable,
+                lines_known=line_applicable, line_groups=groups if line_applicable else [],
+                published_line_groups=groups if line_applicable else [],
+                line_status='KNOWN' if line_applicable else 'NOT_APPLICABLE',
+                marks={str(rider['car']): rider['mark_rank'] for rider in facts})
+    card['input_sha256'] = input_digest(card)
+    return dict(card=card, rank_input=rank_input, published_cutoff_at=cutoff,
+                evidence=dict(url=url, bytes_sha256=sha256(raw).hexdigest(), retrieved_at=retrieved_at))
