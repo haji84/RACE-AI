@@ -2,6 +2,8 @@ from collections import Counter
 from copy import deepcopy
 from datetime import datetime
 from itertools import permutations
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import json
 import unittest
@@ -40,6 +42,30 @@ def _public_fixture():
 
 
 class KeirinShortlistPublicationTests(unittest.TestCase):
+    def test_replay_reuses_the_verified_reader_for_the_pinned_official_day(self):
+        archive_commit = 'b' * 40
+        now = datetime.fromisoformat(END)
+        with (TemporaryDirectory() as folder,
+              patch.object(publication.public, 'PublicForecastGit') as forecast_git,
+              patch.object(publication, 'ResultGit'),
+              patch.object(publication, '_forecast_packets', return_value={}),
+              patch.object(publication.archive, '_cmd'),
+              patch.object(publication.records, 'fetch_partial_head', return_value=archive_commit),
+              patch.object(publication.records, 'discover_days_at', return_value=[DAY]),
+              patch.object(publication.records, 'RecordStore') as open_store,
+              patch.object(publication, '_prefetch'),
+              patch.object(publication, '_replay_day', return_value=(DAY, Counter(), [])) as replay,
+              patch.object(publication, '_published_observations', return_value=[]),
+              patch.object(publication.confidence, 'build', return_value={'rows': []}),
+              patch.object(publication, '_publish')):
+            forecast_git.return_value.head.return_value = 'a' * 40
+            root = Path(folder)
+            publication.run(root, root, b'fixture-only', now.date().isoformat(), lambda: now, skip_current=False)
+        open_store.assert_called_once()
+        self.assertEqual(open_store.call_args.args[1], DAY)
+        self.assertEqual(open_store.call_args.kwargs, {'index_commit': archive_commit, 'reuse_owner_key': True})
+        replay.assert_called_once_with(open_store.return_value, b'fixture-only', now)
+
     def test_official_annotations_score_exactly_the_public_displayed_points(self):
         # A hit at position nine must not count in the eight-point projection.
         a = list(permutations(CARDS, 3))[:12]
