@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from hashlib import sha256
+import json
 import re
 
 from . import keirin_nationwide_auto_generator as ab
@@ -14,7 +15,9 @@ NET_CARD = 'https://keirin.netkeiba.com/race/entry/?race_id='
 STATS_HEADER = ['競走得点', '脚質', 'S', 'H', 'B', '逃げ', 'まくり', '差し', 'マーク',
                 '1着', '2着', '3着', '着外', '勝率', '2連対率', '3連対率', 'ギヤ倍数']
 RACE_CLASSES = {'GIRLS': 'L1', 'S': 'S', 'CHALLENGE': 'A3', 'A1_A2': 'A12'}
-PREFECTURE_NAMES = {'神奈': '神奈川', '和歌': '和歌山', '鹿児': '鹿児島'}
+PREFECTURE_NAMES = {'北海': '北海道', '神奈': '神奈川', '和歌': '和歌山', '鹿児': '鹿児島'}
+WIN_CARD = re.compile(r'https://www\.winticket\.jp/keirin/[a-z0-9-]+/racecard/(20[0-9]{8})/([1-7])/([1-9]|1[0-2])')
+WIN_PAGE_STATE = 'window.__PRELOADED_STATE__ = '
 
 
 def check_home_counts(riders):
@@ -30,6 +33,62 @@ def rank(facts):
     ab._validate_riders_and_lines(facts)
     a, b, _ = ab._rank_A_B(facts, 12)
     return {'A': a, 'B': b}
+
+
+def _winticket_home_counts(raw, race_id, cutoff, names, riders):
+    """Read only published entry statistics from the matching public racecard."""
+    from bs4 import BeautifulSoup
+
+    pages.need(type(raw) is bytes and 0 < len(raw) <= 6_000_000, 'WINTICKET_CARD_BYTES')
+    doc = BeautifulSoup(raw, 'html.parser')
+    canonical = entry._one(doc.select('head > link[rel~=canonical]'), 'WINTICKET_CARD_CANONICAL')
+    url = canonical.get('href', '')
+    link = WIN_CARD.fullmatch(url)
+    pages.need(link and link[1][-2:] == race_id[8:10] and int(link[3]) == int(race_id[-2:]),
+               'WINTICKET_CARD_RACE_BINDING')
+    cup, index, number = link.groups()
+    sources = [tag.string.strip()[len(WIN_PAGE_STATE):] for tag in doc.select('script')
+               if tag.string and tag.string.strip().startswith(WIN_PAGE_STATE)]
+    text = entry._one(sources, 'WINTICKET_CARD_STATE')
+    try:
+        state, _ = json.JSONDecoder().raw_decode(text)
+        args = dict(cupId=cup, index=int(index), raceNumber=int(number))
+        query = entry._one([item['state']['data'] for item in state['tanStackQuery']['queries']
+                            if item['queryKey'] == ['keirin/race/common', 'FETCH_KEIRIN_RACE', args]],
+                           'WINTICKET_SELECTED_CARD')
+        schedule, race = query['schedule'], query['race']
+        pages.need(schedule['id'] == race['scheduleId'] == race_id[:10]
+                   and schedule['date'] == race_id[:8] and schedule['cupId'] == cup
+                   and schedule['index'] == int(index) and race['number'] == int(number)
+                   and race['id'] == race_id[-2:] + race_id[8:10] + race_id[:8]
+                   and race['closeAt'] == ab.when(cutoff).timestamp(), 'WINTICKET_CARD_RACE_BINDING')
+        rows = [row for row in query['entries'] if row['absent'] is False]
+        entrants = {row['number']: row['playerId'] for row in rows}
+        players = {row['id']: row['name'] for row in query['players']}
+        stats = {row['playerId']: row for row in query['records']}
+        pages.need(len(rows) == len(entrants) == len(set(entrants.values()))
+                   and len(stats) == len(query['records']) and set(names) == set(entrants)
+                   and all(row['raceId'] == race['id'] for row in rows), 'WINTICKET_CARD_ROSTER')
+        confirmed = {}
+        for rider in riders:
+            car = rider['car']
+            identity = entrants[car]
+            pages.need(entry._compact(names[car]) == entry._compact(pages.normalize('NFKC', players[identity])),
+                       'WINTICKET_CARD_IDENTITY')
+            row = stats[identity]
+            pages.need(row.get('hasHome') is True, 'WINTICKET_H_NOT_PUBLISHED')
+            pages.need(type(row['home']) is int and 0 <= row['home'] <= 99,
+                       'WINTICKET_CARD_HOME_COUNT')
+            # The public cards can display one tenth of a percentage point
+            # differently when rounding the same place record.
+            pages.need(row['back'] == rider['b_count']
+                       and abs(row['firstRate']/100 - rider['recent_form_score']) <= .001001
+                       and abs(row['racePoint'] - rider['competition_points']) <= .011,
+                       'WINTICKET_CARD_MEMBER_STATS_DISAGREE')
+            confirmed[car] = row['home']
+    except (KeyError, TypeError, json.JSONDecodeError):
+        raise pages.PublicPageNormalizeError('WINTICKET_CARD_STATE') from None
+    return confirmed, url
 
 
 def _race_header(selected, race_day):
@@ -94,13 +153,16 @@ def _published_entry(cells):
                           recent_3rentai_rate=pages._float(parts[20], lo=0, hi=100))
     learned = _rider(profile)
     # Some CSV rows split the prefecture, appending its prefix to the name.
-    split_identity = _rider(dict(profile, racer_name=name + prefecture[:-1],
-                                 prefecture=prefecture[-1:]))['identity_key']
+    split = dict(profile, racer_name=name + prefecture[:-1], prefecture=prefecture[-1:])
+    archive_keys = {
+        _rider(dict(source, kyu=term))['identity_key']
+        for source in (profile, split) for term in (identity[1], identity[1] + '.0')
+    }
     pages.need(rating > 0, 'HISTORICAL_CARD_SCORE_MISSING')
-    return runner, learned, split_identity
+    return runner, learned, archive_keys
 
 
-def read_netkeirin(raw, archive, *, retrieved_at):
+def read_netkeirin(raw, archive, *, retrieved_at, home_witness=None):
     """Bind the selected entry table to the existing ledger and hash the inputs."""
     race_id, day = archive['race_id'], archive['day']
     url = NET_CARD + race_id
@@ -119,14 +181,24 @@ def read_netkeirin(raw, archive, *, retrieved_at):
         pages.need(len(cells) == 23, 'HISTORICAL_CARD_ENTRY_COLUMNS')
         if entry._withdrawn(tr, cells[4]):
             continue
-        runner, learned, split_identity = _published_entry(cells)
+        runner, learned, archive_keys = _published_entry(cells)
         car = runner['car']
         pages.need(car not in active and tr.get('id') == f'player-{car}', 'HISTORICAL_CARD_CAR_BINDING')
-        active[car] = runner, learned, split_identity
+        active[car] = runner, learned, archive_keys
     baseline = {rider['car']: rider for rider in archive['riders']}
     pages.need(set(active) == set(baseline), 'HISTORICAL_CARD_ROSTER_MISMATCH')
     facts = [active[car][0] for car in sorted(active)]
-    check_home_counts(facts)
+    evidence = dict(url=url, bytes_sha256=sha256(raw).hexdigest(), retrieved_at=retrieved_at)
+    if home_witness is not None and all(rider['h_count'] == 0 for rider in facts):
+        win_raw, win_at = home_witness
+        pages.need(ab.when(win_at) >= ab.when(cutoff), 'WINTICKET_CARD_RETRIEVAL_CLOCK')
+        names, _ = entry._netkeirin_riders(document, url, race_id)
+        homes, win_url = _winticket_home_counts(win_raw, race_id, cutoff, names, facts)
+        for rider in facts:
+            rider['h_count'] = homes[rider['car']]
+        evidence['home_witness'] = dict(url=win_url, bytes_sha256=sha256(win_raw).hexdigest(), retrieved_at=win_at)
+    else:
+        check_home_counts(facts)
     pages.need(any(type(rider['mark_rank']) is int for rider in facts), 'HISTORICAL_CARD_MARKS_MISSING')
     groups = _lines(document, set(active), competition)
     rank_input = dict(competition=competition, round_stage=label, round_rule=None,
@@ -134,11 +206,11 @@ def read_netkeirin(raw, archive, *, retrieved_at):
     ab._validate_riders_and_lines(rank_input)
     enriched = []
     for car in sorted(active):
-        runner, observed, split_identity = active[car]
+        runner, observed, archive_keys = active[car]
         original = baseline[car]
         matches = {observed['identity_key']}
         if archive.get('archive_source') == 'KENSEIMK_GIT_CSV_RETROSPECTIVE':
-            matches.add(split_identity)
+            matches.update(archive_keys)
         pages.need(bool(original['identity_key']) and original['identity_key'] in matches
                    and observed['rider_class'] == original['rider_class'], 'HISTORICAL_CARD_IDENTITY_MISMATCH')
         points = original['competition_points']
@@ -158,5 +230,4 @@ def read_netkeirin(raw, archive, *, retrieved_at):
                 line_status='KNOWN' if line_applicable else 'NOT_APPLICABLE',
                 marks={str(rider['car']): rider['mark_rank'] for rider in facts})
     card['input_sha256'] = input_digest(card)
-    return dict(card=card, rank_input=rank_input, published_cutoff_at=cutoff,
-                evidence=dict(url=url, bytes_sha256=sha256(raw).hexdigest(), retrieved_at=retrieved_at))
+    return dict(card=card, rank_input=rank_input, published_cutoff_at=cutoff, evidence=evidence)

@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from race_ai import keirin_long_replay_cards as recovered
@@ -11,6 +12,31 @@ class RecoveredCardTests(unittest.TestCase):
             recovered.check_home_counts(riders)
         riders[1]['h_count'] = 10
         recovered.check_home_counts(riders)
+
+    def test_winticket_published_zero_is_distinct_from_missing_home(self):
+        rid = '202606011103'
+        cutoff = '2026-06-01T16:48:00+09:00'
+        names = {1: '架空太郎', 2: '架空花子'}
+        riders = [dict(car=car, competition_points=81, recent_form_score=.25, b_count=4) for car in names]
+        entries = [dict(number=car, raceId='031120260601', absent=False, playerId=str(car)) for car in names]
+        players = [dict(id=str(car), name=name) for car, name in names.items()]
+        records = [dict(playerId=str(car), racePoint=81, firstRate=25, back=4, home=0, hasHome=True)
+                   for car in names]
+        query = dict(queryKey=['keirin/race/common', 'FETCH_KEIRIN_RACE',
+                              dict(cupId='2026053011', index=3, raceNumber=3)],
+                     state=dict(data=dict(entries=entries, players=players, records=records,
+                         schedule=dict(id='2026060111', date='20260601', cupId='2026053011', index=3),
+                         race=dict(id='031120260601', scheduleId='2026060111', number=3, closeAt=1780300080))))
+        url = 'https://www.winticket.jp/keirin/hakodate/racecard/2026053011/3/3'
+
+        def raw():
+            state = json.dumps(dict(tanStackQuery=dict(queries=[query])))
+            return f'<head><link rel="canonical" href="{url}"></head><script>window.__PRELOADED_STATE__ = {state}</script>'.encode()
+
+        self.assertEqual(recovered._winticket_home_counts(raw(), rid, cutoff, names, riders)[0], {1: 0, 2: 0})
+        records[1]['hasHome'] = False
+        with self.assertRaisesRegex(ValueError, 'WINTICKET_H_NOT_PUBLISHED'):
+            recovered._winticket_home_counts(raw(), rid, cutoff, names, riders)
 
     def test_historical_ranking_shares_the_sealed_model_core(self):
         riders = [dict(car=car, athlete_id=None, mark_rank=car,

@@ -69,6 +69,10 @@ def exposure(model, day):
     return 'other_retrospective'
 
 
+def _four_distinct(offer):
+    return len({tuple(order) for order in offer['ranked'][:4]}) == 4
+
+
 def score(offer, winners, exacts):
     """An official dead heat may pay several orders. A race can hit once."""
     correct, correct_pairs = set(map(tuple, winners)), set(map(tuple, exacts))
@@ -78,7 +82,7 @@ def score(offer, winners, exacts):
         return bool(winning.intersection(map(tuple, choices))) if choices and winning else None
 
     return dict(shown=hit(offer['shown'], correct), top1=hit(ranked[:1], correct),
-                top4=hit(ranked[:4], correct) if len(ranked) >= 4 else None,
+                top4=hit(ranked[:4], correct) if _four_distinct(offer) else None,
                 top8=hit(ranked[:8], correct) if len(ranked) >= 8 else None,
                 exacta=hit(offer['exactas'], correct_pairs))
 
@@ -265,6 +269,13 @@ def _read_originals(path):
     return {row['snapshot']['race_id']: row for row in map(json.loads, path.read_text().splitlines())}
 
 
+def _read_retrieval(source):
+    if source.is_symlink() or not source.is_file() or source.stat().st_mode & 0o077:
+        raise ValueError('PRIVATE_RACECARD_FILE_REQUIRED')
+    retrieved = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc).isoformat()
+    return source.read_bytes(), retrieved
+
+
 def prepare_recovered_cards(path, base_db, sources):
     """Start a separate prediction journal on the same prior-results ledger."""
     if path.exists() or path.is_symlink() or path.parent.stat().st_mode & 0o077:
@@ -283,11 +294,8 @@ def prepare_recovered_cards(path, base_db, sources):
                 rid = source.name.removeprefix('net-').removesuffix('.private.html')
                 if not re.fullmatch(r'20[0-9]{10}', rid):
                     continue
-                if source.is_symlink() or not source.is_file() or source.stat().st_mode & 0o077:
-                    raise ValueError('PRIVATE_RACECARD_FILE_REQUIRED')
-                retrieved = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc).isoformat()
-                raw = source.read_bytes()
-                checked.append([rid, sha256(raw).hexdigest()])
+                raw, retrieved = _read_retrieval(source)
+                checked.append(['netkeirin', rid, sha256(raw).hexdigest()])
                 coverage['entry_pages_checked'] += 1
                 target = db.execute('SELECT record,starters,result_state,sex FROM races WHERE id=?', (rid,)).fetchone()
                 if target is None or target['sex'] not in ('male', 'female'):
@@ -298,8 +306,14 @@ def prepare_recovered_cards(path, base_db, sources):
                     coverage['held:LEDGER_STARTER_MISMATCH'] += 1
                     continue
                 source_card = {key: val for key, val in row.items() if key in _CARD_KEYS or key == 'archive_source'}
+                witness_path = sources / f'win-{rid}.private.html'
+                witness = _read_retrieval(witness_path) if witness_path.exists() else None
+                if witness is not None:
+                    checked.append(['winticket', rid, sha256(witness[0]).hexdigest()])
+                    coverage['home_witness_pages_checked'] += 1
                 try:
-                    packet = recovered.read_netkeirin(raw, source_card, retrieved_at=retrieved)
+                    packet = recovered.read_netkeirin(raw, source_card, retrieved_at=retrieved,
+                                                      home_witness=witness)
                 except ValueError as exc:
                     reason = str(exc)
                     coverage['held:' + (reason if re.fullmatch(r'[A-Z0-9_]+', reason) else 'INVALID_PUBLISHED_FACT')] += 1
@@ -309,13 +323,26 @@ def prepare_recovered_cards(path, base_db, sources):
                 accepted.append([rid, sha256(payload.encode()).hexdigest()])
                 coverage['entry_pages_admitted'] += 1
                 coverage['admitted:' + row['day'][:7]] += 1
+                coverage['winticket_h_races_admitted'] += 'home_witness' in packet['evidence']
             audit = dict(coverage=coverage, date_scope=[FIRST, LAST],
                          checked_page_manifest_sha256=ab.digest(checked),
                          admitted_card_manifest_sha256=ab.digest(accepted),
-                         source_scope='RETROSPECTIVE_NETKEIRIN_ENTRY_FIELDS',
+                         source_scope='RETROSPECTIVE_NETKEIRIN_ENTRY_FIELDS_WITH_WINTICKET_HOME_COUNTS',
                          pre_cutoff_original=False)
             db.execute('INSERT INTO meta VALUES (?,?)', ('recovered_cards', _json(audit)))
     return audit
+
+
+def _recovery_verified(reader):
+    value = reader.execute("SELECT value FROM meta WHERE key='recovered_cards'").fetchone()
+    if value is None:
+        return False
+    expected = json.loads(value[0])['admitted_card_manifest_sha256']
+    actual = [[row['id'], sha256(row['payload'].encode()).hexdigest()] for row in reader.execute(
+        'SELECT id,payload FROM recovered_cards ORDER BY id')]
+    if ab.digest(actual) != expected:
+        raise ValueError('RECOVERED_RACECARD_MANIFEST_CHANGED')
+    return True
 
 
 def run(path, family, first, last, weights, official_originals, code_commit):
@@ -338,7 +365,7 @@ def run(path, family, first, last, weights, official_originals, code_commit):
     with _open_db(path) as reader, _open_db(path) as writer:
         if reader.execute('SELECT 1 FROM meta WHERE key=?', ('prepared',)).fetchone() is None:
             raise ValueError('STUDY_PREPARATION_UNFINISHED')
-        is_recovery = reader.execute("SELECT 1 FROM meta WHERE key='recovered_cards'").fetchone() is not None
+        is_recovery = _recovery_verified(reader)
         if is_recovery and official_originals is not None:
             raise ValueError('OFFICIAL_ORIGINALS_AND_RETROSPECTIVE_CARDS_REQUIRE_SEPARATE_JOURNALS')
         # Month/day checkpoints are additive, and code changes need a fresh journal.
@@ -484,7 +511,7 @@ def report(path, first, last, output):
             truth, exacts = json.loads(base['winners']), json.loads(base['exacts'])
             offered = {rec['model']: rec for rec in records if rec['model']}
             comparison = {model for model, item in offered.items() if item['offer'] and
-                          len(json.loads(item['offer'])['ranked']) >= 4}
+                          _four_distinct(json.loads(item['offer']))}
             shared = {cohort: arms for cohort, arms in cohorts.items() if truth and set(arms) <= comparison}
             for model in MODELS:
                 key = exposure(model, base['day'])
@@ -496,7 +523,7 @@ def report(path, first, last, output):
                     groups[(model, *dim)].update(totals)
                 for cohort, arms in shared.items():
                     if model in arms:
-                        for dim in dimensions[:5]:
+                        for dim in dimensions[:-1]:
                             common[cohort, model, *dim].update(totals)
 
     def result_row(model, dimension, label, values):
