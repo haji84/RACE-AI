@@ -219,10 +219,10 @@ def _day_candidates(store, head, day, coverage, *, historical):
     if historical:
         # A Git commit timestamp alone cannot attest a public-only prediction.
         # These two lanes can replay independently witnessed originals.
-        for folder in ('forecasts', 'gorical'):
+        for folder, policy in (('forecasts', 'official'), ('gorical', 'gorical-verified-shortlist')):
             waiting = {selection.identity: selection
                        for selection, _, _ in _offers(store, head, day, coverage, only=folder)
-                       if selection.identity not in seen and
+                       if selection.policy == policy and selection.identity not in seen and
                        model.when(selection.selected_at) < model.when(selection.cutoff_at)}
             if waiting:
                 for selection, available, cars in _original_publication(store, head, day, folder, waiting, coverage):

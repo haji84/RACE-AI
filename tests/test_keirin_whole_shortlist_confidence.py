@@ -226,6 +226,23 @@ class ProtectedPublishTests(unittest.TestCase):
             verified = list(publisher._original_publication(store, 'tip', day, 'forecasts', waiting, Counter()))
         self.assertEqual(verified, [(selection, second, (1, 2, 3))])
 
+    def test_legacy_market_slates_cannot_enter_calibration_without_a_frozen_receipt(self):
+        day = '2026-12-06'
+        ordinary, _ = example(day)
+        market = replace(ordinary, policy='official-market')
+
+        def projected(_store, _head, _day, _coverage, *, only):
+            return [(row, row.selected_at, ()) for row in (ordinary, market)] if only == 'forecasts' else []
+
+        def originals(_store, _head, _day, _folder, waiting, _coverage):
+            return [(row, row.selected_at, ()) for row in waiting.values()]
+
+        with patch.object(publisher, '_read_frozen', return_value=[]), \
+                patch.object(publisher, '_offers', side_effect=projected), \
+                patch.object(publisher, '_original_publication', side_effect=originals):
+            _, history = publisher._day_candidates(None, 'tip', day, Counter(), historical=True)
+        self.assertEqual([row for row, _, _ in history[ordinary.race_id]], [ordinary])
+
     def test_replay_aggregates_previous_receipts_without_writing_grade_or_accuracy(self):
         day = '2026-12-06'
         selection, _ = example(day)
