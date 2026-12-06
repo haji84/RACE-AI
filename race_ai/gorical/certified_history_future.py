@@ -47,7 +47,7 @@ def _target_slice(originals, first, last):
                   key=lambda rid: (clock(originals[rid]['cutoff_at']), rid))
 
 
-def _read_scope(repo, target_commit):
+def _read_scope(repo, target_commit, *, fetch_index=True):
     plan = json.loads((repo / _REGISTRATION).read_bytes())
     registration = checked_sha(plan.pop('registration_sha256'))
     day = checked_day(plan['day']).isoformat()
@@ -59,7 +59,8 @@ def _read_scope(repo, target_commit):
             or plan['calibration'] != 'ORDERED_HALF_COUNT_WEIGHT_1'
             or not clock(plan['input_at']) < clock(plan['cutoff_from']) - T15):
         raise ValueError('GORICAL_CERTIFIED_CAPTURE_REGISTRATION')
-    records.fetch_partial_head(repo, with_ancestry=True)
+    if fetch_index:
+        records.fetch_partial_head(repo, with_ancestry=True)
     store = records.RecordStore(repo, day, index_commit=target_commit, reuse_owner_key=True)
     raw = archive.read_blob_bytes(store.repo, store.head, store.path, max_bytes=records.MAX_INDEX_BYTES)
     originals = store.index['originals']

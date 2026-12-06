@@ -325,18 +325,17 @@ def _seal_metrics_report(args, report, metrics, scope):
     return dict(report, evidence_sha256=evidence, metrics_cipher_sha256=sha256(sealed).hexdigest())
 
 
-def _require_protected_replay(repo, job, workflow, error_prefix):
+def _require_protected_replay(repo, job, workflow, error_prefix, *, events=('workflow_dispatch',)):
     runtime = {
         'GITHUB_ACTIONS': 'true',
         'GITHUB_REPOSITORY': 'haji84/RACE-AI',
         'GITHUB_REPOSITORY_ID': '1416489937',
         'GITHUB_REF': 'refs/heads/main',
         'GITHUB_REF_PROTECTED': 'true',
-        'GITHUB_EVENT_NAME': 'workflow_dispatch',
         'GITHUB_JOB': job,
         'GITHUB_WORKFLOW_REF': f'haji84/RACE-AI/{workflow}@refs/heads/main',
     }
-    if any(os.getenv(key) != value for key, value in runtime.items()):
+    if os.getenv('GITHUB_EVENT_NAME') not in events or any(os.getenv(key) != value for key, value in runtime.items()):
         raise ValueError(f'{error_prefix}_UNTRUSTED_RUNTIME')
     head = check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=repo, text=True).strip()
     if re.fullmatch(r'[a-f0-9]{40}', head) is None or os.getenv('GITHUB_SHA') != head:

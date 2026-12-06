@@ -715,6 +715,27 @@ def _publish_weather_result_plan(repo, index, days, at):
         print(json.dumps(dict(state='HELD_WEATHER_RESULT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_registered_history_score(repo, index, days, at, private):
+    if os.getenv('GITHUB_JOB') != 'official-score':
+        return
+    try:
+        from race_ai.gorical import certified_history_auto as auto
+        from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+
+        if auto.DAY not in days or os.getenv('GITHUB_EVENT_NAME') not in auto.EVENTS:
+            return
+        plan = auto.plan_registered_history_score(repo, index, at=at)
+        if plan is not None:
+            retained = auto.find_retained_history_score(GitHubEvidenceClient(), plan, private)
+            if retained is not None and auto.archive_ancestor(repo, retained['retained_result_archive_commit'], index):
+                print(json.dumps(dict(state='REGISTERED_OLDER_HISTORY_ALREADY_SCORED', **retained)), flush=True)
+                return
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('registered_history_request=' + json.dumps(plan, separators=(',', ':')), file=output)
+    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _trajectory_evidence(day, index, code_sha, public_report, counts):
     """Bind safe trajectory denominators to the daily public score revision."""
     if type(counts) is not dict or counts.keys() != _TRAJECTORY_COUNTS or any(
@@ -944,6 +965,7 @@ def main():
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
             _publish_joint_finish_score(repo, index, days, datetime.now(timezone.utc))
+            _publish_registered_history_score(repo, index, days, datetime.now(timezone.utc), private)
             _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
             return 0
         if review_future:
@@ -1122,6 +1144,7 @@ def main():
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
         _publish_lap_segment_audit(repo, index, days, private, followup_at)
         _publish_joint_finish_score(repo, index, days, followup_at, result_notice)
+        _publish_registered_history_score(repo, index, days, followup_at, private)
         _publish_weather_result_plan(repo, index, days, followup_at)
         _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:

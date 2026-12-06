@@ -462,6 +462,7 @@ jobs:
       checkpoint_audit: ${{ steps.score.outputs.checkpoint_audit }}
       lap_segment_audits: ${{ steps.score.outputs.lap_segment_audits }}
       joint_finish_request: ${{ steps.score.outputs.joint_finish_request }}
+      registered_history_request: ${{ steps.score.outputs.registered_history_request }}
       weather_result_plan: ${{ steps.score.outputs.weather_result_plan }}
       ordered_result_review: ${{ steps.score.outputs.ordered_result_review }}
       nightly_future_pace_plan: ${{ steps.score.outputs.nightly_future_pace_plan }}
@@ -1062,6 +1063,64 @@ jobs:
       official_request: ${{ toJSON(matrix) }}
     secrets:
       RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+
+  certified-history-registered-score:
+    needs: official-score
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1' &&
+      (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_run' || github.event_name == 'schedule') &&
+      needs.official-score.result == 'success' && needs.official-score.outputs.registered_history_request != ''
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: gorical-rider-training-extension-score
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Score the registered older-history forecasts
+        id: registered-history
+        env:
+          OFFICIAL_REQUEST: ${{ needs.official-score.outputs.registered_history_request }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          output="$RUNNER_TEMP/gorical-registered-history"
+          python -m scripts.keirin_gorical_certified_history_auto_score --repo "$GITHUB_WORKSPACE" \
+            --official-request "$OFFICIAL_REQUEST" --output "$output" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$output/score.json" ]]; then
+            result_set="$(jq -er '.result_set_sha256 | select(test("^[a-f0-9]{64}$"))' "$output/score.json")"
+            printf 'artifact_name=gorical-registered-history-%s\n' "$result_set" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        name: Upload registered older-history evidence
+        if: steps.registered-history.outputs.artifact_name != ''
+        with:
+          name: ${{ steps.registered-history.outputs.artifact_name }}
+          path: |
+            ${{ runner.temp }}/gorical-registered-history/score.json
+            ${{ runner.temp }}/gorical-registered-history/score.sealed.json
+          if-no-files-found: error
+          retention-days: 21
 
   joint-finish-interval-score:
     needs: official-score
