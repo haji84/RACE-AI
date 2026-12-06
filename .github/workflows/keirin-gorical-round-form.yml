@@ -23,10 +23,15 @@ on:
       study:
         description: 'Official rider research comparison'
         type: choice
-        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-transition']
+        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-affinity-pool', 'venue-transition']
         default: 'round-form'
       retained_shard:
         description: 'Zero-based fixed chronological shard for the venue-affinity study'
+        type: string
+        required: false
+        default: ''
+      retained_runs:
+        description: 'Ten comma-separated successful GitHub run IDs for the fixed venue-affinity pool'
         type: string
         required: false
         default: ''
@@ -48,7 +53,7 @@ jobs:
   replay:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
-      github.ref == 'refs/heads/main' && github.ref_protected
+      github.ref == 'refs/heads/main' && github.ref_protected && inputs.study != 'venue-affinity-pool'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -238,5 +243,44 @@ jobs:
         with:
           name: gorical-acceleration-crossings-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-acceleration-crossings.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+  venue-affinity-pool:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
+      inputs.study == 'venue-affinity-pool'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Authenticate and aggregate the fixed retained venue-affinity shards
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RETAINED_SHARD: ${{ inputs.retained_shard }}
+          RETAINED_RUNS: ${{ inputs.retained_runs }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$JST_DAY" == 2026-12-02 && "$INDEX_COMMIT" == feeab95d4117fff743c6ecce6dbd569dcec6e6b4 &&
+             -z "$RETAINED_SHARD" ]] || exit 2
+          python -m scripts.keirin_gorical official-venue-affinity-pool --repo "$GITHUB_WORKSPACE" \
+            --runs "$RETAINED_RUNS" | tee "$RUNNER_TEMP/gorical-venue-affinity-pool.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-venue-affinity-pool-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-venue-affinity-pool.json
           if-no-files-found: error
           retention-days: 21
