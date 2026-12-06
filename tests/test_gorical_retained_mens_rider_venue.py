@@ -17,7 +17,7 @@ class RetainedMensRiderVenueTests(unittest.TestCase):
         registrations = ('012345', '012346')
         originals = {prefix + number: dict(race_id=prefix + number, evidence_sha256=audit.digest(number),
                                            cutoff_at=f'{day}T14:00:00+09:00', observed_at=f'{day}T13:43:00+09:00')
-                     for number in ('01', '02', '03', '04', '05')}
+                     for number in ('01', '02', '03', '04', '05', '06')}
         originals[prefix + '05']['observed_at'] = f'{day}T13:46:00+09:00'
         results = {rid: [dict(evidence_sha256=audit.digest(rid), observed_at=f'{day}T14:10:00+09:00')]
                    for rid in originals}
@@ -33,12 +33,15 @@ class RetainedMensRiderVenueTests(unittest.TestCase):
             if rid.endswith('04'):
                 raise ValueError(registrations[0])
             minute = '46' if rid.endswith('02') else '45'
-            return dict(source_verified_at=f'{day}T13:{minute}:00+09:00',
+            second = dict(car=2, status='FINISHED', rank=2) if rid.endswith('06') else dict(car=2, status='FALL_DNF', rank=None)
+            return dict(race_id=rid, day=day, venue_code='11', cutoff_at=original['cutoff_at'],
+                        source_admission_status='ADMITTED', result_admission_status='ADMITTED',
+                        official_result_authenticated=True, source_verified_at=f'{day}T13:{minute}:00+09:00',
                         source_attestation_sha256=audit.digest('official origin'),
                         result_at=versions[0]['observed_at'], result_revision_evidence_sha256=versions[0]['evidence_sha256'],
-                        riders=[{'car': car, 'official_registration_id': registration}
+                        riders=[{'car': car, 'official_registration_id': registration, 'competition_points': 90.0}
                                 for car, registration in enumerate(registrations, 1)],
-                        result_rows=[dict(car=1, status='FINISHED', rank=1), dict(car=2, status='FALL_DNF', rank=None)])
+                        result_rows=[dict(car=1, status='FINISHED', rank=1), second])
 
         reader._latest.side_effect = latest
         now = datetime.fromisoformat('2026-12-07T05:30:00+09:00')
@@ -46,19 +49,22 @@ class RetainedMensRiderVenueTests(unittest.TestCase):
               patch.object(audit, 'FIT_HISTORY_MANIFEST_SHA256', audit.digest(pins)),
               patch.object(audit.records, 'RecordStore', return_value=store) as open_index,
               patch.object(audit, 'OfficialHistory', return_value=reader),
-              patch.object(audit, '_card_class', side_effect=['S', 'L1'])):
+              patch.object(audit, '_card_class', side_effect=['S', 'L1', 'A12'])):
             report = audit.run_fit_history_audit(Path('.'), audit.ARCHIVE_PIN, b'key', now=now)
             open_index.assert_called_once_with(Path('.'), day, index_commit=audit.ARCHIVE_PIN, reuse_owner_key=True)
             with self.assertRaisesRegex(ValueError, 'FIT_SCOPE'):
                 audit.run_fit_history_audit(Path('.'), 'a' * 40, b'key', now=now)
 
-        self.assertEqual(report['counts']['index_candidates'], 4)
+        self.assertEqual(report['counts']['index_candidates'], 5)
         self.assertEqual(report['counts']['t15_held_races'], 1)
         self.assertEqual(report['counts']['result_held_races'], 1)
         self.assertEqual(report['counts']['womens_excluded_races'], 1)
-        self.assertEqual(report['counts']['mens_races'], 1)
-        self.assertEqual(report['counts']['mens_numeric_finishes'], 1)
-        self.assertEqual(report['counts']['unique_mens_registration_venue_pairs'], 1)
+        self.assertEqual(report['counts']['mens_races'], 2)
+        self.assertEqual(report['counts']['mens_numeric_finishes'], 3)
+        self.assertEqual(report['counts']['unique_mens_registration_venue_pairs'], 2)
+        self.assertEqual(report['counts']['strict_history_held_races'], 1)
+        self.assertEqual(report['counts']['strict_fit_races'], 1)
+        self.assertEqual(report['counts']['strict_fit_numeric_finishes'], 2)
         self.assertNotIn(registrations[0], json.dumps(report))
         self.assertNotIn(prefix + '01', json.dumps(report))
 

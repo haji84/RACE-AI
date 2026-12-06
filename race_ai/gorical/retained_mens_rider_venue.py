@@ -17,7 +17,7 @@ from research.chatgpt_dt_r1.data import _class
 from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import clock, digest
 
-from .official import T15
+from .official import T15, official_model_history_record
 from .venue_affinity_split import FIT_FREEZE, _training_index
 
 
@@ -156,7 +156,8 @@ def _fit_case(reader, store, original, revisions, private_pem):
     if race_class not in MENS_CLASSES:
         return 'womens_excluded_races' if race_class == 'L1' else 'class_held_races', None
     numeric = {registration for registration, _, rank in finishes.values() if type(rank) is int}
-    return 'mens_races', (race_class, numeric, row['source_attestation_sha256'], latest['evidence_sha256'])
+    projected = official_model_history_record(dict(row, race_class=race_class), FIT_FREEZE.isoformat())
+    return 'mens_races', (race_class, numeric, row['source_attestation_sha256'], latest['evidence_sha256'], projected)
 
 
 def run_fit_history_audit(repo, pin, private_pem, *, now):
@@ -176,28 +177,37 @@ def run_fit_history_audit(repo, pin, private_pem, *, now):
               for store in stores for race_id, revisions in training[store.day]['results'].items()]
     reader._prefetch(priors, FIT_FREEZE)
     by_day = {day: Counter(index_candidates=len(manifest[day]), mens_races=0, mens_numeric_finishes=0,
-                           result_held_races=0, t15_held_races=0, class_held_races=0, womens_excluded_races=0)
+                           result_held_races=0, t15_held_races=0, class_held_races=0, womens_excluded_races=0,
+                           strict_fit_races=0, strict_fit_numeric_finishes=0, strict_history_held_races=0)
               for day in FIT_HISTORY_DAYS}
-    by_class, registration_venues, admitted = defaultdict(Counter), set(), []
+    by_class, registration_venues, strict_registration_venues, admitted = defaultdict(Counter), set(), set(), []
     for store, original, revisions in priors:
         status, fit = _fit_case(reader, store, original, revisions, private_pem)
         daily = by_day[store.day]
         daily[status] += 1
         if fit is None:
             continue
-        race_class, numeric, source_sha, result_sha = fit
+        race_class, numeric, source_sha, result_sha, projected = fit
         race_id = original['race_id']
         daily['mens_numeric_finishes'] += len(numeric)
         by_class[race_class].update(races=1, numeric_finishes=len(numeric))
         registration_venues.update((registration, race_id[8:10]) for registration in numeric)
-        admitted.append([race_id, original['evidence_sha256'], source_sha, result_sha, race_class])
+        if projected is None:
+            daily['strict_history_held_races'] += 1
+            continue
+        daily.update(strict_fit_races=1, strict_fit_numeric_finishes=len(numeric))
+        by_class[race_class]['strict_fit_races'] += 1
+        strict_registration_venues.update((registration, race_id[8:10]) for registration in numeric)
+        admitted.append([race_id, original['evidence_sha256'], source_sha, result_sha, race_class, digest(projected)])
 
     counts = Counter()
     for daily in by_day.values():
         counts.update(daily)
     counts.update(unique_mens_registrations=len({rider for rider, _ in registration_venues}),
                   unique_mens_venues=len({venue for _, venue in registration_venues}),
-                  unique_mens_registration_venue_pairs=len(registration_venues))
+                  unique_mens_registration_venue_pairs=len(registration_venues),
+                  unique_strict_registrations=len({rider for rider, _ in strict_registration_venues}),
+                  unique_strict_registration_venue_pairs=len(strict_registration_venues))
     report = dict(schema=FIT_HISTORY_SCHEMA, scope='FROZEN_OFFICIAL_T15_TRAINING_ONLY', archive_commit=pin,
                   history_days=list(FIT_HISTORY_DAYS), fit_freeze=FIT_FREEZE.isoformat(),
                   candidate_manifest_sha256=FIT_HISTORY_MANIFEST_SHA256,
