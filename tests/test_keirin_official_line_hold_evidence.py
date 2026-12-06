@@ -129,6 +129,36 @@ class OfficialLineHoldEvidenceTests(unittest.TestCase):
                     self.assertEqual(evidence.verify(record, now=now, include_contest_layout=True),
                                      dict(evidence.verify(record, now=now), contest_layout_hold=hold))
 
+    def test_opt_in_uses_the_official_display_rule_for_regular_scalars_and_absent_flag(self):
+        missing = object()
+        for flag in (missing, None, True, 1, 2.5, 'true', '00'):
+            with self.subTest(flag=flag):
+                def layout(line):
+                    contested_grid(line, chushiFlg=flag)
+                    if flag is missing:
+                        del line['chushiFlg']
+
+                args, receipt, now = fixture(CONTESTED, mutate_line=layout)
+                record = evidence.build(args, receipt, CONTESTED, now=now)
+                with patch.object(evidence, '_CONTEST_LINE_VIEW_SHA256',
+                                  args['line_view_source']['expected_sha256']):
+                    research = evidence.verify(record, now=now, include_contest_layout=True)
+                self.assertEqual(research.get('contest_layout'), [[1, (2, 7), 3], [4, 5], [6]])
+                self.assertNotIn('contest_layout_hold', research)
+                self.assertNotIn('contest_layout', evidence.verify(record, now=now))
+
+    def test_opt_in_keeps_cancelled_and_non_scalar_display_flags_held(self):
+        for flag in ('0', 0, 0.0, False, [], ['1'], {}, {'flag': '1'}):
+            with self.subTest(flag=flag, value_type=type(flag)):
+                args, receipt, now = fixture(CONTESTED,
+                    mutate_line=lambda line: contested_grid(line, chushiFlg=flag))
+                record = evidence.build(args, receipt, CONTESTED, now=now)
+                with patch.object(evidence, '_CONTEST_LINE_VIEW_SHA256',
+                                  args['line_view_source']['expected_sha256']):
+                    research = evidence.verify(record, now=now, include_contest_layout=True)
+                self.assertEqual(research.get('contest_layout_hold'), 'ACTIVE_DISPLAY_UNVERIFIED')
+                self.assertNotIn('contest_layout', research)
+
     def test_research_requires_the_exact_authenticated_renderer(self):
         args, receipt, now = fixture(CONTESTED, mutate_line=contested_grid)
         record = evidence.build(args, receipt, CONTESTED, now=now)
