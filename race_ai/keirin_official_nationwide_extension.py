@@ -168,7 +168,8 @@ def parse_published_lines(detail_raw, *, detail_sha256, starters, competition,
             # The observed one-row layouts have one multi-rider group and solo riders.
             consistent = multi_rider_groups == 1
         elif label == 'コマ切れ':
-            consistent = len(groups) == 4 and multi_rider_groups > 0
+            # The KEIRIN.JP glossary defines this label as four or more groups.
+            consistent = len(groups) >= 4 and multi_rider_groups > 0
         else:
             _need(label in _LINE_GROUP_LABELS.values(), 'LINE_LABEL_UNRECOGNIZED')
             consistent = label in (expected_label, _LINE_GROUP_LABELS.get(multi_rider_groups))

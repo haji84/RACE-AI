@@ -96,6 +96,7 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
     cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, at)
     source_counts = dict.fromkeys(_LINE_STATUSES, 0)
     replay_counts = dict.fromkeys(_LINE_STATUSES, 0)
+    historical_fragmented_holds = 0
     cases = []
     if cards:
         reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
@@ -105,6 +106,7 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
             if status not in _LINE_STATUSES or race_id in store.index['originals']:
                 continue
             source_counts[status] += 1
+            historical_fragmented_holds += card.get('historical_fragmented_label_hold') is True
             try:
                 input_clock = clock(card['official_cutoff_at']) - T15
                 if input_clock > at:
@@ -125,6 +127,7 @@ def run_line_hold_replay(repo, day, *, index_commit, source_run_id, private_pem,
         source_cards_verified=source_verified, source_cards_held=source_held + len(cards) - source_verified,
         source_registry_held=source_registry_held, replayed_races=len(cases), forecast_holds=source_verified - len(cases),
         source_cards_by_line_status=source_counts, replayed_by_line_status=replay_counts,
+        historical_fragmented_label_hold_cards=historical_fragmented_holds,
         prior_history_races=sum(history_counts), replayed_races_with_prior_history=sum(bool(count) for count in history_counts),
         target_result_reads=0, provider_source_requests=0, prospective_forecasts=0,
         input_binding_sha256=digest(input_binding),

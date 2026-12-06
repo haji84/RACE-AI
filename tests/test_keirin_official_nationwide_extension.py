@@ -47,6 +47,8 @@ class NationwideExtensionTests(unittest.TestCase):
             ('先行一車', (1, 3, 5, 7, 9, 10, 11), [[1], [2], [3], [4], [5, 6, 7]]),
             ('コマ切れ', (1, 2, 4, 6, 8, 9, 10), [[1, 2], [3], [4], [5, 6, 7]]),
             ('コマ切れ', (1, 2, 3, 5, 6, 8, 10), [[1, 2, 3], [4, 5], [6], [7]]),
+            ('コマ切れ', (1, 2, 4, 5, 7, 9, 11), [[1, 2], [3, 4], [5], [6], [7]]),
+            ('コマ切れ', (1, 2, 4, 6, 8, 10, 12), [[1, 2], [3], [4], [5], [6], [7]]),
         )
         for label, positions, groups in layouts:
             with self.subTest(label=label, groups=groups):
@@ -65,7 +67,6 @@ class NationwideExtensionTests(unittest.TestCase):
             ('先行一車', (1, 2, 4, 5, 7, 9, 10)),
             ('先行一車', (1, 3, 5, 7, 9, 11, 13)),
             ('コマ切れ', (1, 2, 3, 5, 6, 8, 9)),
-            ('コマ切れ', (1, 2, 4, 5, 7, 9, 11)),
             ('コマ切れ', (1, 3, 5, 7, 9, 11, 13)),
         ):
             with self.subTest(label=label, positions=positions):

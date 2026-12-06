@@ -87,9 +87,11 @@ def _replay_cases(report, private, day, frozen_at):
     coverage = Counter(case['line_status'] for case in cases)
     history = [case['prior_history']['strict_races'] for case in cases]
     by_source = report['source_cards_by_line_status']
+    historical_fragmented_holds = report.get('historical_fragmented_label_hold_cards', 0)
     _need(set(by_source) == set(replay._LINE_STATUSES)
           and report['replayed_by_line_status'] == {key: coverage[key] for key in replay._LINE_STATUSES}
           and all(type(by_source[key]) is int and by_source[key] >= coverage[key] for key in replay._LINE_STATUSES)
+          and type(historical_fragmented_holds) is int and 0 <= historical_fragmented_holds <= by_source['MISSING']
           and sum(by_source.values()) == report['source_cards_verified'] == len(cases) + report['forecast_holds']
           and all(type(n) is int and n >= 0 for n in history)
           and sum(history) == report['prior_history_races']
