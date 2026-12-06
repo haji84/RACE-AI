@@ -38,6 +38,11 @@ RESULT_STEP = 'Observe admitted results and publish each encrypted update'
 MATCHED_REVIEW_CRON = '19 15 * * *'
 
 
+def job_block(workflow, name):
+    block = rf'^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:[ \t]*$|\Z)'
+    return re.search(block, workflow, re.MULTILINE | re.DOTALL).group(1)
+
+
 def notice(**changes):
     baseline = dict(action=ACTION, branch='main', repository={'id': REPO_ID, 'full_name': REPO},
                     sender={'id': BOT_ID, 'login': BOT, 'type': 'Bot'}, client_payload={})
@@ -116,20 +121,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
     def test_champion_monitor_audit_input_is_read_only_and_has_a_single_dispatch_gate(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('      champion_score_revision:', workflow)
-        score_jobs, period = workflow.split('  comparison-period:\n', 1)
-        self.assertIn("${{ inputs.champion_score_revision }}", period)
+        score_jobs = workflow.split('  comparison-period:\n', 1)[0]
+        comparison_job = job_block(workflow, 'comparison-period')
+        self.assertIn("${{ inputs.champion_score_revision }}", comparison_job)
         self.assertEqual(score_jobs.count('GORICAL_CHAMPION_SCORE_REVISION'), 0)
         self.assertIn('CHAMPION_SCORE_REVISION: ${{ inputs.champion_score_revision }}', score_jobs)
         self.assertIn('Champion monitor requires one comparison date and one daily score revision.', score_jobs)
-        comparison_job = period.split('  weather-result-score:', 1)[0]
         self.assertIn('contents: read', comparison_job)
         self.assertNotIn('contents: write', comparison_job)
 
     def test_revision_screen_uses_only_the_manual_comparison_reader(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('      rider_state_revision_screen:', workflow)
-        score_job, period_job = workflow.split('  comparison-period:\n', 1)
-        period_job = period_job.split('  weather-result-score:\n', 1)[0]
+        score_job = workflow.split('  comparison-period:\n', 1)[0]
+        period_job = job_block(workflow, 'comparison-period')
         self.assertNotIn('GORICAL_RIDER_STATE_REVISION_SCREEN:', score_job)
         self.assertEqual(period_job.count('GORICAL_RIDER_STATE_REVISION_SCREEN:'), 1)
         self.assertIn('${{ inputs.rider_state_revision_screen }}', period_job)
@@ -241,7 +246,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         read_only, score = text.split('  official-score:\n', 1)
         score, rest = score.split('  pages-refresh:\n', 1)
         pages, rest = rest.split('  ordered-result-review:\n', 1)
-        period = rest.split('  comparison-period:\n', 1)[1].split('  nightly-future-pace-review:\n', 1)[0]
+        period = job_block(rest, 'comparison-period')
         self.assertNotIn('concurrency:', read_only)
         self.assertNotIn('contents: write', read_only)
         self.assertNotIn('secrets.', read_only)
@@ -304,7 +309,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertNotIn('client_payload', score + pages + period)
 
     def test_nightly_ticket_review_accepts_only_the_protected_cron_or_verified_source_and_retains_one_artifact(self):
-        job = WORKFLOW.read_text().split('  comparison-period:\n', 1)[1].split('  nightly-rider-state:\n', 1)[0]
+        job = job_block(WORKFLOW.read_text(), 'comparison-period')
 
         def expression(raw):
             return (' '.join(raw.strip().removeprefix('${{').removesuffix('}}').split())
@@ -410,6 +415,21 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertFalse(allowed(**native, plan='false'))
         self.assertFalse(allowed(**native, signal='failure'))
         self.assertFalse(allowed(**(native | {'nightly': ''})))
+
+    def test_editorial_archive_worker_has_an_independent_protected_job_and_budget(self):
+        workflow = WORKFLOW.read_text()
+        editorial = job_block(workflow, 'editorial-winner-reconciliation')
+        official = job_block(workflow, 'official-score')
+        pages = job_block(workflow, 'pages-refresh')
+        self.assertIn('    needs: official-score', editorial)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", editorial)
+        self.assertIn("needs.official-score.outputs.editorial_result_plan != ''", editorial)
+        permissions = '    permissions:\n      contents: write\n      actions: read'
+        self.assertIn(permissions, official)
+        self.assertIn(permissions, editorial)
+        self.assertIn('    timeout-minutes: 4', editorial)
+        self.assertNotIn('keirin_gorical_reconcile_editorial', official)
+        self.assertNotIn('editorial-winner-reconciliation', pages)
 
     def test_authenticated_result_notice_routes_independent_calibration_and_matched_jobs(self):
         jobs = WORKFLOW.read_text().split('  ordered-result-review:\n', 1)[1].split('  comparison-period:\n', 1)[0]

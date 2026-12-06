@@ -206,12 +206,13 @@ def _verify_result_notice(repo, notice, at):
     # ref. The event may arrive after a newer result revision.
     pin = notice['archive_commit']
     store = official.RecordStore(repo, notice['day'], index_commit=pin)
-    matches = [receipt for revisions in store.index['results'].values() for receipt in revisions
+    matches = [(race, receipt) for race, revisions in store.index['results'].items() for receipt in revisions
                if receipt['evidence_sha256'] == notice['result_sha256']]
-    if (len(matches) != 1 or matches[0]['producer_run_id'] != str(notice['run_id'])
-            or matches[0]['producer_commit'] != notice['head_sha']):
+    if len(matches) != 1:
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_ARCHIVE_MISMATCH')
-    receipt = matches[0]
+    race, receipt = matches[0]
+    if (receipt['producer_run_id'], receipt['producer_commit']) != (str(notice['run_id']), notice['head_sha']):
+        raise ValueError('GORICAL_SCORE_RESULT_NOTICE_ARCHIVE_MISMATCH')
     observed = _aware(receipt['observed_at'])
     started, completed = _writer_window()
     # The Actions job API reports whole seconds. An observation can precede
@@ -229,7 +230,7 @@ def _verify_result_notice(repo, notice, at):
     if set(delta) != {f'M\t{store.path}', f'A\t{cipher_path}'}:
         raise ValueError('GORICAL_SCORE_RESULT_NOTICE_NOT_WRITE_COMMIT')
     store.read_cipher(receipt)
-    return observed
+    return observed, race
 
 
 def _late_completed_observer_days(repo, index, at):
@@ -736,6 +737,27 @@ def _publish_registered_history_score(repo, index, days, at, private):
         print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_editorial_results_plan(repo, index, days, *, result_race=None):
+    if os.getenv('GITHUB_JOB') != 'official-score':
+        return
+    try:
+        from race_ai.gorical import editorial_winner as winner
+
+        ids = {path.stem for path in (repo / winner._REGISTRATION_DIRECTORY).glob('*.json')
+               if re.fullmatch(r'20[0-9]{10}', path.stem)} | {winner.RACE_ID}
+        if result_race is not None:
+            ids.intersection_update({result_race})
+        compiled_days = {f'{race[:4]}-{race[4:6]}-{race[6:8]}' for race in ids}
+        selected = [day for day in days if day in compiled_days]
+        if not selected:
+            return
+        plan = dict(official_index_commit=index, days=selected)
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+            print('editorial_result_plan=' + json.dumps(plan, separators=(',', ':')), file=output)
+    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_REGISTERED_EDITORIAL_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _trajectory_evidence(day, index, code_sha, public_report, counts):
     """Bind safe trajectory denominators to the daily public score revision."""
     if type(counts) is not dict or counts.keys() != _TRAJECTORY_COUNTS or any(
@@ -967,6 +989,7 @@ def main():
             _publish_joint_finish_score(repo, index, days, datetime.now(timezone.utc))
             _publish_registered_history_score(repo, index, days, datetime.now(timezone.utc), private)
             _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
+            _publish_editorial_results_plan(repo, index, days)
             return 0
         if review_future:
             review_at = datetime.now(timezone.utc)
@@ -984,8 +1007,9 @@ def main():
                       flush=True)
             _publish_retained_pace_replay(repo, index, code_sha, private, review_at)
             return 0
+        result_race = None
         if result_notice is not None:
-            result_observed = _verify_result_notice(repo, result_notice, at)
+            result_observed, result_race = _verify_result_notice(repo, result_notice, at)
             if nightly_rider_result and result_observed.astimezone(JST).date() != at.astimezone(JST).date():
                 raise ValueError('GORICAL_NIGHTLY_RIDER_RESULT_BEFORE_DAY_BOUNDARY')
             print(json.dumps(dict(early_result_source=result_notice), sort_keys=True), flush=True)
@@ -1147,6 +1171,8 @@ def main():
         _publish_registered_history_score(repo, index, days, followup_at, private)
         _publish_weather_result_plan(repo, index, days, followup_at)
         _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
+        if event != 'workflow_dispatch' or os.getenv('GORICAL_SCORE_DAY'):
+            _publish_editorial_results_plan(repo, index, days, result_race=result_race)
     except (OSError, TypeError, KeyError, ValueError) as error:
         print(json.dumps(dict(state='GORICAL_SCORE_HELD', error_type=type(error).__name__)), file=sys.stderr)
         return 2

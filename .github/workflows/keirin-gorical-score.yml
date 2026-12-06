@@ -485,6 +485,7 @@ jobs:
       lap_segment_audits: ${{ steps.score.outputs.lap_segment_audits }}
       joint_finish_request: ${{ steps.score.outputs.joint_finish_request }}
       registered_history_request: ${{ steps.score.outputs.registered_history_request }}
+      editorial_result_plan: ${{ steps.score.outputs.editorial_result_plan }}
       weather_result_plan: ${{ steps.score.outputs.weather_result_plan }}
       ordered_result_review: ${{ steps.score.outputs.ordered_result_review }}
       nightly_future_pace_plan: ${{ steps.score.outputs.nightly_future_pace_plan }}
@@ -871,6 +872,40 @@ jobs:
           path: ${{ runner.temp }}/gorical-comparison.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
+
+  editorial-winner-reconciliation:
+    needs: official-score
+    if: >-
+      github.repository_id == '1416489937' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.official-score.outputs.editorial_result_plan != ''
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: gorical-editorial-winner-reconciliation
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Reconcile registered editorial scores from the official result plan
+        env:
+          GORICAL_EDITORIAL_RESULT_PLAN: ${{ needs.official-score.outputs.editorial_result_plan }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          python -m scripts.keirin_gorical_reconcile_editorial --repo "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   contest-study-review:
     needs: [signal, official-score]
