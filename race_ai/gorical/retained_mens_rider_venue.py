@@ -160,7 +160,7 @@ def _fit_case(reader, store, original, revisions, private_pem):
     return 'mens_races', (race_class, numeric, row['source_attestation_sha256'], latest['evidence_sha256'], projected)
 
 
-def run_fit_history_audit(repo, pin, private_pem, *, now):
+def _qualified_fit_history(repo, pin, private_pem, *, now):
     """Qualify the two earlier official days using the frozen study's availability rules."""
     if pin != ARCHIVE_PIN or not private_pem or clock(now.isoformat()) < FIT_FREEZE:
         raise ValueError('GORICAL_RETAINED_MENS_VENUE_FIT_SCOPE')
@@ -181,6 +181,7 @@ def run_fit_history_audit(repo, pin, private_pem, *, now):
                            strict_fit_races=0, strict_fit_numeric_finishes=0, strict_history_held_races=0)
               for day in FIT_HISTORY_DAYS}
     by_class, registration_venues, strict_registration_venues, admitted = defaultdict(Counter), set(), set(), []
+    qualified = []
     for store, original, revisions in priors:
         status, fit = _fit_case(reader, store, original, revisions, private_pem)
         daily = by_day[store.day]
@@ -199,6 +200,7 @@ def run_fit_history_audit(repo, pin, private_pem, *, now):
         by_class[race_class]['strict_fit_races'] += 1
         strict_registration_venues.update((registration, race_id[8:10]) for registration in numeric)
         admitted.append([race_id, original['evidence_sha256'], source_sha, result_sha, race_class, digest(projected)])
+        qualified.append(projected)
 
     counts = Counter()
     for daily in by_day.values():
@@ -214,7 +216,12 @@ def run_fit_history_audit(repo, pin, private_pem, *, now):
                   admitted_training_sha256=digest(admitted), counts=dict(counts),
                   by_day=dict((day, dict(values)) for day, values in by_day.items()), by_class=dict(by_class),
                   provider_requests=0, evaluation_performed=False, model_changed=False)
-    return dict(report, evidence_sha256=digest(report))
+    return dict(report, evidence_sha256=digest(report)), qualified
+
+
+def run_fit_history_audit(repo, pin, private_pem, *, now):
+    report, _ = _qualified_fit_history(repo, pin, private_pem, now=now)
+    return report
 
 
 def main(argv=None):

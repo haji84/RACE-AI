@@ -114,6 +114,29 @@ class CertifiedHistoryOutcomesTests(TestCase):
             self.assertNotIn(text, repr(report))
         self.truth_mock.assert_called_once()
 
+    def test_dated_venue_study_scores_the_same_frozen_cohort_with_paired_top_one(self):
+        self.plan.update(variant='RETAINED_DATED_KOKURA_VENUE_V1',
+                         primary_arms=['with_certified', 'with_dated_venue'], minimum_public_matches=1)
+        self.case['dated_venue'] = {'history_races': 1, 'training': ['9' * 64, 'f' * 64]}
+        self.case['trifecta']['with_dated_venue'] = self.case['trifecta']['current_7d'].copy()
+        self.report['variant'] = self.plan['variant']
+        self.report['counts'].update(with_dated_venue_history=1, dated_venue_distribution_changed=1)
+        self.report['frozen_cases_sha256'] = digest(self.payload)
+        self.report['evidence_sha256'] = digest({key: value for key, value in self.report.items()
+                                                 if key not in ('evidence_sha256', 'metrics_cipher_sha256')})
+        self.proof.update(captured_evidence_sha256=self.report['evidence_sha256'],
+                          frozen_cases_sha256=self.report['frozen_cases_sha256'], counts=self.report['counts'].copy())
+        self.proof['evidence_sha256'] = digest({key: value for key, value in self.proof.items() if key != 'evidence_sha256'})
+        result = self.score()
+        self.assertEqual(result['paired_hit1'], {'gains': 1, 'losses': 0})
+        self.assertEqual(result['metrics']['with_dated_venue']['hit1'], 1)
+        self.assertFalse(result['eligible_for_promotion'])
+        self.plan['minimum_public_matches'] = 5
+        held = self.score()
+        self.assertEqual(held['metrics'], {})
+        self.assertNotIn('paired_hit1', held)
+        self.assertFalse(held['paired_metrics_published'])
+
     def test_changed_original_and_missing_revision_hold_without_reauthentication(self):
         self.result_store.index['originals'][self.early]['cutoff_at'] = self.late_cutoff
         self.assertEqual(self.score()['counts']['original_changed_held'], 1)

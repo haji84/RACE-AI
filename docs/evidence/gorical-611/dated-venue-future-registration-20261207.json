@@ -26,13 +26,14 @@
   },
   "input_at": "2026-12-07T05:45:00+09:00",
   "lookback_days": 7,
+  "minimum_public_matches": 5,
   "primary_arms": [
     "with_certified",
     "with_dated_venue"
   ],
   "primary_metric": "TRIFECTA_HIT_AT_1",
   "promotion_allowed": false,
-  "registration_sha256": "99405f81a79977aedcccbefe8f03fc808e384e95b9881365ba3515c93c753f13",
+  "registration_sha256": "33cdaaef9115480fc54c3f943c0176815881d141f80f48902959e105bf8f4f5e",
   "schema": "GORICAL_OLDER_CERTIFIED_HISTORY_CAPTURE_V1",
   "selection": "FIXED_ORIGINALS_ONLY",
   "target_archive_commit": "5be40564df865b594d3d0b7c9526fb785448b9f7",

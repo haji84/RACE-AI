@@ -180,6 +180,7 @@ def _parser():
     certified_score.add_argument('--index-commit', required=True)
     certified_score.add_argument('--capture-run', required=True)
     certified_score.add_argument('--capture-code-sha', required=True)
+    certified_score.add_argument('--capture-target-archive', help='Exact original archive SHA for a second registered cohort.')
     for name, description in (
         ('official-grade-round-form', 'Compare registered grade and round combinations on official cards.'),
         ('official-venue-affinity', 'Compare cutoff-verified geographic rider affinity on official cards.'),
@@ -740,7 +741,8 @@ def main(argv=None):
                                       'GORICAL_CERTIFIED_CAPTURE_SCORE')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             proof, capture_report, sealed = verify_completed_capture(
-                args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha)
+                args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha,
+                target_commit=args.capture_target_archive)
             result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0

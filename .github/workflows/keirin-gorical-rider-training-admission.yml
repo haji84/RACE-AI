@@ -20,6 +20,10 @@ on:
         description: 'Reviewed main revision of the capture run (for extension-score)'
         type: string
         required: false
+      capture_target_archive:
+        description: 'Exact original archive SHA for an alternate registered cohort (for extension-score)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -185,14 +189,20 @@ jobs:
           INDEX_COMMIT: ${{ inputs.index_commit }}
           CAPTURE_RUN: ${{ inputs.capture_run }}
           CAPTURE_CODE_SHA: ${{ inputs.capture_code_sha }}
+          CAPTURE_TARGET_ARCHIVE: ${{ inputs.capture_target_archive }}
           RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
+          scope=()
+          if [[ -n "$CAPTURE_TARGET_ARCHIVE" ]]; then
+            scope+=(--capture-target-archive "$CAPTURE_TARGET_ARCHIVE")
+          fi
           python -m scripts.keirin_gorical certified-history-score --repo "$GITHUB_WORKSPACE" \
             --index-commit "$INDEX_COMMIT" --capture-run "$CAPTURE_RUN" --capture-code-sha "$CAPTURE_CODE_SHA" \
+            "${scope[@]}" \
             | tee "$RUNNER_TEMP/certified-history-outcomes.json" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.operation == 'extension-score'
