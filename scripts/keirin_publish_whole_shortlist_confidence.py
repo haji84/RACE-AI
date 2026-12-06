@@ -89,12 +89,13 @@ def _read_frozen(store, head, day, *, locked=False):
     return rows
 
 
-def _baseline_matches(selection, original):
+def _baseline_matches(selection, original, *, legacy_official=False):
     arm = selection.model
     source = original['baseline'][arm.upper()]
     ordered = tuple(tuple(ticket) for ticket in source['ranked_tickets'])
+    limit = public.LIMIT if legacy_official else len(selection.tickets)
     return (source['model'] == _BASELINE[arm] and selection.revision == _official_revision(arm) and
-            selection.tickets == ordered[:len(selection.tickets)] and
+            selection.tickets == ordered[:limit] and
             (model.when(original['baseline_sealed_at']) <= model.when(selection.selected_at)
              if selection.policy == 'official-market'
              else model.when(original['baseline_sealed_at']) == model.when(selection.selected_at)))
@@ -149,7 +150,7 @@ def _context(selection, original, cars, weather=None):
     return confidence.race_context(selection, snapshot=snapshot, starters=cars, weather=weather)
 
 
-def _score_day(store, private, end, candidates, coverage, weather=None):
+def _score_day(store, private, end, candidates, coverage, weather=None, *, frozen_ids=None):
     for rid, offers in sorted(candidates.items()):
         result_meta = previous._prior_revision(store.index['results'].get(rid, ()), end)
         if result_meta is None:
@@ -174,7 +175,9 @@ def _score_day(store, private, end, candidates, coverage, weather=None):
                     coverage['settlement_binding_held'] += 1
                     continue
                 baseline = selection.policy in ('official', 'official-market')
-                if baseline and not _baseline_matches(selection, original):
+                legacy_official = (selection.policy == 'official' and frozen_ids is not None and
+                                   selection.identity not in frozen_ids)
+                if baseline and not _baseline_matches(selection, original, legacy_official=legacy_official):
                     coverage['original_mismatch'] += 1
                     continue
                 # The two archived baselines share an exact, timestamped fact
@@ -323,12 +326,13 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
     audit_days = {day, (target - timedelta(days=1)).isoformat()}
     historical = [(target - timedelta(days=n)).isoformat()
                   for n in range(confidence.HISTORY_DAYS, -1, -1)] if tracks else sorted(audit_days)
-    issued, calendar, candidates = {}, {}, {}
+    issued, witnessed, calendar, candidates = {}, {}, {}, {}
     progress('pre_cutoff_forecast_history')
     for date_key in historical:
         past = bool(tracks and date_key != day)
         frozen, offers = _day_candidates(
             forecast_store, parent, date_key, coverage, historical=past)
+        witnessed[date_key] = {confidence.from_frozen(row).identity for row in frozen}
         if date_key in audit_days:
             issued[date_key] = frozen
         if past:
@@ -338,7 +342,7 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
                 calendar[date_key] = relevant
                 coverage['training_frame_races'] += len(relevant)
         if frozen and date_key in audit_days:
-            frozen_ids = {confidence.from_frozen(row).identity for row in frozen}
+            frozen_ids = witnessed[date_key]
             candidates[date_key] = {rid: matched for rid, choices in offers.items()
                                     if (matched := [offer for offer in choices if offer[0].identity in frozen_ids])}
     sample = _history_scope(calendar, tracks)
@@ -434,7 +438,8 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
 
         def replay(store, end):
             counts = Counter()
-            return list(_score_day(store, private, end, candidates[store.day], counts, weather)), counts
+            return list(_score_day(store, private, end, candidates[store.day], counts, weather,
+                                   frozen_ids=witnessed[store.day])), counts
 
         observations = []
         with ThreadPoolExecutor(max_workers=2) as pool:

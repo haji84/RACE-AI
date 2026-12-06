@@ -243,6 +243,17 @@ class ProtectedPublishTests(unittest.TestCase):
             _, history = publisher._day_candidates(None, 'tip', day, Counter(), historical=True)
         self.assertEqual([row for row, _, _ in history[ordinary.race_id]], [ordinary])
 
+    def test_legacy_ordinary_slates_must_match_the_complete_published_prefix(self):
+        day = '2026-12-06'
+        ranked = tuple(permutations(range(1, 6), 3))
+        selection, _ = example(day, revision=publisher._official_revision('a'), picks=ranked[:publisher.public.LIMIT])
+        original = {'baseline_sealed_at': selection.selected_at,
+                    'baseline': {'A': {'model': publisher._BASELINE['a'], 'ranked_tickets': ranked}}}
+        self.assertTrue(publisher._baseline_matches(selection, original, legacy_official=True))
+        shorter = replace(selection, tickets=selection.tickets[:-1])
+        self.assertFalse(publisher._baseline_matches(shorter, original, legacy_official=True))
+        self.assertTrue(publisher._baseline_matches(shorter, original))
+
     def test_replay_aggregates_previous_receipts_without_writing_grade_or_accuracy(self):
         day = '2026-12-06'
         selection, _ = example(day)
