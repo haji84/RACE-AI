@@ -132,6 +132,32 @@ class LineHoldOutcomesTests(unittest.TestCase):
                     self.invoke(bundle, private, **overrides)
                 self.result_reader.assert_not_called()
 
+    def test_paired_forecasts_use_one_retained_result_and_require_the_same_cohort(self):
+        _, private = evidence()
+        case = private['cases'][0]
+        control = case['forecast']
+        trifecta = dict(control['trifecta'])
+        trifecta['1-2-3'] += trifecta['7-6-5']
+        trifecta['7-6-5'] = 0
+        challenger = dict(control, trifecta=trifecta)
+        cases = [outcomes._validated_case(case, DAY, SOURCE_RUN, AT)]
+        result = RESULT, {'results': ('8' * 64, {}), 'rosters': ('9' * 64, {})}
+        with (patch.object(outcomes.archive, '_cmd', return_value=(0, '')),
+              patch.object(outcomes, '_published_results_at', return_value=result) as read_results,
+              patch.object(outcomes.public_scores, '_index_results', return_value=({}, AT)),
+              patch.object(outcomes.public_scores, '_index_roster',
+                           return_value={RACE: {'published_cutoff_at': CUTOFF}}),
+              patch.object(outcomes.public_scores, '_result', return_value=('matched', (1, 2, 3))) as select_result):
+            with self.assertRaisesRegex(ValueError, 'PAIRED_FORECAST_SUPPORT'):
+                outcomes._score_cases('.', DAY, RESULT, cases, AT, outcomes.EXACT_MATCH, paired_forecasts={})
+            read_results.assert_not_called()
+            report, rows, _ = outcomes._score_cases('.', DAY, RESULT, cases, AT, outcomes.EXACT_MATCH,
+                                                      paired_forecasts={RACE: challenger})
+        read_results.assert_called_once_with('.', DAY, RESULT)
+        select_result.assert_called_once()
+        self.assertEqual(report['scored_races'], 1)
+        self.assertLess(rows[0]['challenger_scores']['trifecta']['log_loss'], rows[0]['scores']['trifecta']['log_loss'])
+
     def test_unverified_roster_is_a_hold_without_private_scores(self):
         public, detail = self.invoke(*evidence(), expected_match=False)
         self.assertEqual(public['scored_races'], 0)

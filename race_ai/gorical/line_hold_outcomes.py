@@ -136,7 +136,10 @@ def _read_replay(client, day, run_id, attempt, code_sha, private_pem, at):
     return verified, _replay_cases(report, private, day, observed_at)
 
 
-def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback_at=None):
+def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback_at=None, paired_forecasts=None):
+    if paired_forecasts is not None:
+        _need(len(cases) == len(paired_forecasts) and paired_forecasts.keys() == {race_id for race_id, _, _ in cases},
+              'PAIRED_FORECAST_SUPPORT')
     _known_ancestor(repo, result_commit, _RESULT_REF, 'RESULT_ANCESTRY')
     pin, snapshots = _published_results_at(repo, day, result_commit)
     _need(pin == result_commit, 'RESULT_PIN')
@@ -160,6 +163,8 @@ def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback
         if finish is not None:
             distinct_cutoff_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
             row['scores'] = _scores(forecast, finish, None)
+            if paired_forecasts is not None:
+                row['challenger_scores'] = _scores(paired_forecasts[race_id], finish, None)
             for market, values in row['scores'].items():
                 markets.setdefault(market, []).append(values)
         rows.append(row)

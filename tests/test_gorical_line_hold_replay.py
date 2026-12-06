@@ -4,8 +4,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from race_ai import keirin_official_line_hold_evidence as evidence
-from race_ai.gorical import line_hold_replay as replay
+from race_ai.gorical import line_hold_outcomes as outcomes, line_hold_replay as replay
 from race_ai.gorical.model import SimulationConfig, predict
+from race_ai.gorical.replay import _scores
 from research.chatgpt_dt_r1.data import input_digest
 from research.chatgpt_dt_r1.policy import clock, digest
 from tests.test_keirin_official_line_hold_evidence import CONTESTED, MISMATCH, fixture
@@ -78,6 +79,80 @@ class LineHoldReplayTests(unittest.TestCase):
                 self.assertEqual(reader._arguments_for_target.call_args.args[1], exact['inputs_as_of'])
                 for value in (card['race_id'], card['riders'][0]['registration_id'], 'trifecta', 'forecast"', 'receipt_sha256'):
                     self.assertNotIn(value, json.dumps(public))
+
+    def test_contest_uses_two_equal_weight_layouts_before_reading_same_result(self):
+        card, proof = self.source(CONTESTED)
+        card['contest_layout'] = [[1, (2, 5), 3], [4, 6, 7]]
+        official_clock = clock(card['official_cutoff_at']) - timedelta(minutes=15)
+        store = Mock(head=PIN, day='2030-01-15', index={'originals': {}})
+        reader = Mock()
+        reader._arguments_for_target.return_value = dict(history_records=[], history_verifier=Mock())
+        result = 'e' * 40
+        digest_source = dict(result_commit=result, result_sha256='d' * 64, roster_sha256='c' * 64,
+                             scored_races=1, result_states={'matched': 1})
+
+        def score(repo, day, pin, cases, at, policy, *, paired_forecasts):
+            self.assertEqual(simulate.call_count, 2)
+            self.assertEqual((day, pin, at, policy), (store.day, result, now, outcomes.AFTER_BOTH_CUTOFFS))
+            self.assertEqual(len(cases), 1)
+            race, selection, control = cases[0]
+            self.assertEqual(race, card['race_id'])
+            self.assertEqual(selection['starter_cars'], list(range(1, 8)))
+            self.assertEqual(control['seed'], paired_forecasts[race]['seed'])
+            scores = _scores(paired_forecasts[race], [1, 2, 3], None)
+            return digest_source, [{'state': 'matched', 'challenger_scores': scores}], {'baseline_metrics': 1}
+
+        now = clock(card['official_cutoff_at']) + timedelta(minutes=5)
+        with (patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=({card['race_id']: (card, proof)}, 0)),
+              patch.object(replay, 'OfficialHistory', return_value=reader),
+              patch.object(replay, 'predict', wraps=predict) as simulate,
+              patch.object(outcomes, '_score_cases', side_effect=score) as score_cases):
+            public, private = replay.run_line_hold_replay(
+                '.', store.day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                config=SimulationConfig(), now=now, contest_result_commit=result)
+        score_cases.assert_called_once()
+        first, second = (call.args for call in simulate.call_args_list)
+        self.assertNotIn('line_hypotheses', first[0])
+        self.assertEqual(second, (dict(first[0], line_hypotheses=[
+            {'lines': [[1, 2, 3], [4, 6, 7], [5]], 'weight': .5},
+            {'lines': [[1, 5, 3], [4, 6, 7], [2]], 'weight': .5},
+        ]), first[1]))
+        self.assertEqual(first[0]['inputs_as_of'], official_clock.isoformat())
+        challenger = private['cases'][0]['contest_forecast']
+        self.assertEqual(challenger['coverage']['line_source'], 'supplied_hypotheses')
+        self.assertEqual(sum(challenger['simulation']['line_hypothesis_trials']), 1000)
+        self.assertTrue(all(challenger['simulation']['line_hypothesis_trials']))
+        self.assertNotEqual(challenger['trifecta'], private['cases'][0]['forecast']['trifecta'])
+        self.assertEqual(public['target_result_reads'], 1)
+        self.assertEqual(public['contest_comparison']['paired_races'], 1)
+        self.assertEqual(public['contest_comparison']['scored_races'], 1)
+        self.assertEqual(public['prospective_forecasts'], 0)
+        self.assertIn('trifecta', private['contest_scores']['challenger'])
+        for value in ('contest_forecast', card['race_id'], 'trifecta', 'starter_cars'):
+            self.assertNotIn(value, json.dumps(public))
+
+    def test_contest_study_reports_held_layout_without_recomputing_other_forecasts(self):
+        contested, proof = self.source(CONTESTED)
+        missing = dict(contested, race_id='203001159802', line_status='MISSING')
+        cards = {card['race_id']: (card, proof) for card in (contested, missing)}
+        store = Mock(head=PIN, day='2030-01-15', index={'originals': {}})
+        with (patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=(cards, 0)),
+              patch.object(replay, 'OfficialHistory'), patch.object(replay, 'predict') as simulate,
+              patch.object(outcomes, '_score_cases') as score_cases):
+            public, private = replay.run_line_hold_replay(
+                '.', store.day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture',
+                config=SimulationConfig(), now=clock(contested['official_cutoff_at']), contest_result_commit='e' * 40)
+        simulate.assert_not_called()
+        score_cases.assert_not_called()
+        self.assertEqual(public['source_cards_by_line_status'], {'MISSING': 1, 'CONTESTED': 1})
+        self.assertEqual(public['state'], 'HELD_NO_CONTEST_PAIR')
+        self.assertEqual(public['contest_comparison']['layout_holds'], 1)
+        self.assertEqual(public['contest_comparison']['layout_hold_reasons'], {'NO_VERIFIED_LAYOUT': 1})
+        self.assertEqual(public['contest_comparison']['paired_races'], 0)
+        self.assertEqual(public['target_result_reads'], 0)
+        self.assertEqual(private['cases'], [])
 
     def test_reports_restored_fragmented_layout_without_assuming_lines(self):
         card, proof = self.source()
