@@ -1519,7 +1519,7 @@ jobs:
           root="$RUNNER_TEMP/keirin-measurement-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           python -m scripts.keirin_publish_shortlist_confidence --repo "$GITHUB_WORKSPACE" \
-            --private-root "$root/private" "${scope[@]}" \
+            --private-root "$root/private" --show-replay-progress "${scope[@]}" \
             --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
             > "$root/safe/confidence.json"
           jq -c '{day,publication,official_replay,secondary_state,rows}' "$root/safe/confidence.json" >> "$GITHUB_STEP_SUMMARY"

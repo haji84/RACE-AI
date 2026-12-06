@@ -2,13 +2,16 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import json
 import os
 from pathlib import Path
 from subprocess import TimeoutExpired
+import sys
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from race_ai import keirin_nationwide_auto_generator as model
 from race_ai import keirin_nationwide_cipher_history as archive
@@ -363,13 +366,15 @@ def run_models(repo, day, clock):
     return dict(report, publication=_publish(store, f'measurements/model-confidence-{day}.json', report))
 
 
-def run(repo, root, private, day, clock, *, skip_current):
+def run(repo, root, private, day, clock, *, skip_current, progress=None):
+    progress = progress or (lambda stage: None)
     at = clock()
     target = date.fromisoformat(day)
     public.need(target <= at.astimezone(JST).date(), 'CONFIDENCE_FUTURE_DAY')
     days = [(target - timedelta(days=offset)).isoformat() for offset in range(10, 0, -1)]
     end = min(datetime.combine(target, time.min, JST), at)
     fit_end = datetime.combine(target - timedelta(days=3), time.min, JST)
+    progress('public_forecast_frame')
     public_store = public.PublicForecastGit(repo)
     parent = public_store.head()
     public.need(parent is not None, 'CONFIDENCE_FORECAST_BRANCH')
@@ -389,6 +394,7 @@ def run(repo, root, private, day, clock, *, skip_current):
                 return dict(data, publication=dict(state='CONFIDENCE_CURRENT', commit=parent))
     coverage = {}
     observations = []
+    progress('official_archive_head')
     with TemporaryDirectory(prefix='shortlist-archive-', dir=root) as folder:
         reader = Path(folder)
         archive._cmd(reader, 'init', '--quiet', '--template=')
@@ -396,19 +402,23 @@ def run(repo, root, private, day, clock, *, skip_current):
         archive._cmd(reader, 'config', '--local', 'remote.origin.promisor', 'true')
         archive._cmd(reader, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         head = records.fetch_partial_head(reader, with_ancestry=True)
+        progress('official_archive_indices')
         archive_days = set(records.discover_days_at(reader, head))
         stores = [(records.RecordStore(reader, historical, index_commit=head, reuse_owner_key=True),
                    min(end, fit_end) if historical < fit_end.date().isoformat() else end)
                   for historical in reversed(days) if historical in archive_days]
+        progress('official_archive_prefetch')
         transport = _prefetch(reader, head, stores)
         # Prior dates are independent. Share the checked Git object cache and
         # keep the two most recent, larger days from serializing their reads.
+        progress('official_replay')
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(_replay_day, store, private, available) for store, available in stores]
             for job in jobs:
                 historical, day_coverage, rows = job.result()
                 coverage[historical] = day_coverage
                 observations.extend(rows)
+    progress('public_reference')
     secondary_state = 'COMPARED'
     result_store = ResultGit(repo)
     result_head = None
@@ -417,6 +427,7 @@ def run(repo, root, private, day, clock, *, skip_current):
         observations.extend(list(_published_observations(repo, public_store, parent, result_store, result_head, days)))
     except (ValueError, TypeError, KeyError, OSError, TimeoutExpired):
         secondary_state = 'PUBLIC_REFERENCE_RESULTS_HELD'
+    progress('confidence_fit')
     report = confidence.build(observations, day=day, assessed_at=at.isoformat(), archive_commit=head,
                               target_groups=target_groups)
     # Legacy public reference packets bind dates and tickets, but carry no
@@ -427,6 +438,7 @@ def run(repo, root, private, day, clock, *, skip_current):
             row.update(state='HOLD_CALIBRATION_MODEL_PROVENANCE', probability=None, grade=None)
     report.update(official_replay=coverage, archive_transport=transport, secondary_state=secondary_state,
                   public_forecast_commit=parent, public_result_commit=result_head)
+    progress('publish')
     publication = _publish(public_store, path, report)
     return dict(report, publication=publication)
 
@@ -438,10 +450,28 @@ def main():
     parser.add_argument('--owner-public-pem')
     parser.add_argument('--day')
     parser.add_argument('--skip-current', action='store_true')
+    parser.add_argument('--show-replay-progress', action='store_true', help='Report archive replay stages to stderr')
     parser.add_argument('--all-models', action='store_true', help='Assess four public model versions from public results')
     args = parser.parse_args()
     if not args.all_models and not (args.private_root and args.owner_public_pem):
         parser.error('--private-root and --owner-public-pem are required for the archive replay')
+    detailed = args.show_replay_progress and not args.all_models
+    stage, started = 'validate_runtime', perf_counter()
+
+    def emit(event, **fields):
+        row = dict(schema='KEIRIN_SHORTLIST_REPLAY_PROGRESS_V1', event=event, stage=stage,
+                   elapsed_seconds=round(perf_counter() - started, 3), **fields)
+        encoded = json.dumps(row, sort_keys=True)
+        with suppress(OSError, ValueError):
+            print(encoded, file=sys.stderr, flush=True)
+
+    def mark(next_stage):
+        nonlocal stage
+        stage = next_stage
+        emit('start')
+
+    if detailed:
+        emit('start')
     try:
         if args.all_models:
             day = args.day or continuation.now_utc().astimezone(JST).date().isoformat()
@@ -451,12 +481,17 @@ def main():
             repo, root, day, _, _ = continuation._runtime(repo=args.repo, private_root=args.private_root,
                 owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
                 clock=continuation.now_utc, mode='measure')
-            outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current)
-    except (ValueError, KeyError, TypeError, OSError, TimeoutExpired):
+            outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current,
+                          progress=mark if detailed else None)
+    except (ValueError, KeyError, TypeError, OSError, TimeoutExpired) as error:
+        if detailed:
+            emit('hold', error_type=type(error).__name__)
         schema = confidence.MODEL_SCHEMA if args.all_models else confidence.SCHEMA
         print(json.dumps(dict(schema=schema, state='HOLD_SHORTLIST_CONFIDENCE_RUNTIME')))
         return 2
     print(json.dumps(outcome, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    if detailed:
+        emit('complete')
     return 0
 
 
