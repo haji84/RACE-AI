@@ -446,8 +446,9 @@ class GoricalSourceNoticeTests(unittest.TestCase):
         self.assertIn('needs.official-sp-capture.outputs.archived_count', sender)
         for eligible, count, attempt_number, follow_up in (
             ('true', '2', 1, False), ('true', '3', 1, True), ('true', '8', 1, True),
-            ('true', '9', 1, False), ('true', 'oversized', 1, False),
-            ('false', '8', 1, False), ('true', '8', 2, False),
+            ('true', '9', 1, True), ('true', '60', 1, True),
+            ('true', '1000', 1, False), ('true', 'oversized', 1, False),
+            ('false', '9', 1, False), ('true', '9', 2, False),
         ):
             with self.subTest(eligible=eligible, count=count, attempt=attempt_number):
                 completed, out, calls = self.execute(code, EARLY_GORICAL_BATCH=eligible,
