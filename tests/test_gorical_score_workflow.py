@@ -588,6 +588,20 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('path: ${{ runner.temp }}/gorical-recent-race-load.metrics.sealed.json', trial)
         self.assertNotIn('contents: write', workflow)
 
+    def test_retained_venue_affinity_shard_reuses_the_protected_encrypted_replay(self):
+        from scripts.keirin_gorical import _parser
+
+        workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
+        self.assertIn("if: inputs.retained_shard != ''", workflow)
+        self.assertIn('[[ "$STUDY" == venue-affinity && "$RETAINED_SHARD" =~ ^[0-2]$ ]]', workflow)
+        self.assertIn('options+=(--retained-shard "$RETAINED_SHARD")', workflow)
+        self.assertIn('path: |\n            ${{ runner.temp }}/gorical-venue-affinity.json\n'
+                      '            ${{ runner.temp }}/gorical-venue-affinity.sealed.json', workflow)
+        args = ['official-venue-affinity', '--repo', '.', '--index-commit', 'a' * 40,
+                '--day', '2026-12-02', '--sealed-metrics', '/tmp/metrics.sealed.json']
+        self.assertIsNone(_parser().parse_args(args).retained_shard)
+        self.assertEqual(_parser().parse_args([*args, '--retained-shard', '0']).retained_shard, 0)
+
     def test_acceleration_crossings_replay_checks_the_fixed_cohort_and_only_uploads_sealed_metrics(self):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
         self.assertEqual(workflow.count("if: inputs.study == 'acceleration-crossings'"), 2)

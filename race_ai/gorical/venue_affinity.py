@@ -23,6 +23,7 @@ from .venue_affinity_split import load_retained_venue_affinity_sample
 SCHEMA = 'GORICAL_OFFICIAL_VENUE_AFFINITY_REPLAY_V1'
 _MODES = ('current', 'nationwide', 'circumference', 'venue', 'hierarchical')
 _RETAINED_SHARD_SIZE = 24
+_RETAINED_PAIRS_SCHEMA = 'GORICAL_RETAINED_VENUE_AFFINITY_PAIRED_SCORES_V1'
 
 
 def _geographic_support(card, history):
@@ -71,6 +72,18 @@ def _summary(rows):
     return dict(trifecta=_summarize(trifecta), finish_counts={key: sum(row[key] for row in rank_rows)
                                                             for key in rank_rows[0]},
                 top3_rider_starts=starts, top3_brier=brier, top3_ece_10_equal_width=ece)
+
+
+def _retained_case_score(score):
+    trifecta, ranks, top3 = score
+    residuals = defaultdict(list)
+    for probability, actual in top3:
+        residuals[min(int(10 * probability), 9)].append(probability - actual)
+    # Retain signed bin sums so pooling does not average per-race ECE values.
+    bins = {str(bin_id): dict(count=len(values), residual_sum=fsum(values),
+                              squared_error_sum=fsum(value ** 2 for value in values))
+            for bin_id, values in residuals.items()}
+    return dict(trifecta=trifecta, finish_counts=ranks, top3_calibration_bins=bins)
 
 
 def _forecast_modes(source, history, support):
@@ -166,6 +179,7 @@ def run_venue_affinity(repo, archive_commit, day, private_pem, *, retained_shard
     result_reader._prefetch([(store, store.index['originals'][rid], revisions)
                              for rid, revisions in result_versions.items() if revisions], ending)
     by_group, outcomes = defaultdict(lambda: defaultdict(list)), []
+    retained_cases = []
     changes = {mode: Counter(nationwide_fallback=0, distribution_changed=0, hit1_gain=0, hit1_loss=0)
                for mode in _MODES}
     for rid, card, length, support, arms, modes in cases:
@@ -185,6 +199,10 @@ def run_venue_affinity(repo, archive_commit, day, private_pem, *, retained_shard
                               no_geographic_history=int(not any(support.values())))
         outcomes.append([rid, revision])
         scores = {mode: _score(arms[mode], truth) for mode in set(modes.values())}
+        if retained_shard is not None:
+            retained_cases.append(dict(race_id=rid, result_revision_sha256=revision,
+                                       modes={mode: _retained_case_score(scores[actual])
+                                              for mode, actual in modes.items()}))
         nationwide = arms['nationwide']['trifecta']
         for mode, actual in modes.items():
             score = scores[actual]
@@ -208,5 +226,9 @@ def run_venue_affinity(repo, archive_commit, day, private_pem, *, retained_shard
     report.update(retained)
     if counts['scored'] >= 5:
         report['trifecta'] = {mode: stats['trifecta'] for mode, stats in metrics['all'].items()}
-    return report, dict(report=report, metrics=metrics, compared_to_nationwide={k: dict(v) for k, v in changes.items()},
-                        elapsed_seconds=perf_counter() - started)
+    private = dict(report=report, metrics=metrics, compared_to_nationwide={k: dict(v) for k, v in changes.items()},
+                   elapsed_seconds=perf_counter() - started)
+    if retained_shard is not None:
+        private['retained_paired_scores'] = dict(schema=_RETAINED_PAIRS_SCHEMA, day=day,
+                                                selected_originals=shard_binding, cases=retained_cases)
+    return report, private
