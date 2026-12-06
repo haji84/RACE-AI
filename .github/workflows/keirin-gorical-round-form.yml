@@ -23,7 +23,7 @@ on:
       study:
         description: 'Official rider research comparison'
         type: choice
-        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity']
+        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-transition']
         default: 'round-form'
 
 permissions:
@@ -99,8 +99,11 @@ jobs:
           path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
-      - name: ${{ inputs.study == 'grade-round-form' && 'Compare the authenticated grade and round combination' || 'Compare cutoff-verified venue affinity' }}
-        if: inputs.study == 'grade-round-form' || inputs.study == 'venue-affinity'
+      - name: >-
+          ${{ inputs.study == 'grade-round-form' && 'Compare the authenticated grade and round combination' ||
+              inputs.study == 'venue-affinity' && 'Compare cutoff-verified venue affinity' ||
+              'Compare cutoff-verified previous-venue transitions' }}
+        if: inputs.study == 'grade-round-form' || inputs.study == 'venue-affinity' || inputs.study == 'venue-transition'
         env:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
@@ -131,6 +134,15 @@ jobs:
           path: |
             ${{ runner.temp }}/gorical-venue-affinity.json
             ${{ runner.temp }}/gorical-venue-affinity.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study == 'venue-transition'
+        with:
+          name: gorical-venue-transition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-venue-transition.json
+            ${{ runner.temp }}/gorical-venue-transition.sealed.json
           if-no-files-found: error
           retention-days: 21
       - name: Measure pre-cutoff recent race load on the same official races

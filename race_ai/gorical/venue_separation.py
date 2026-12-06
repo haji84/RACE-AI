@@ -60,6 +60,23 @@ def _separation_band(start, end):
     return '400_km_or_more'
 
 
+def _latest_previous_venues(wanted, target_day, observations):
+    latest = {}
+    for prior_day, prior_venue, rider_ids in observations:
+        age = (target_day - prior_day).days
+        if not 1 <= age <= HORIZONS[-1]:
+            continue
+        if type(prior_venue) is not str or not re.fullmatch(r'[0-9]{2}', prior_venue):
+            prior_venue = None
+        for rider in wanted.intersection(rider_ids):
+            previous = latest.get(rider)
+            if previous is None or age < previous[0]:
+                latest[rider] = (age, {prior_venue})
+            elif age == previous[0]:
+                previous[1].add(prior_venue)
+    return latest
+
+
 def previous_venue_counts(card, history):
     cutoff, at = clock(card['cutoff_at']), clock(card['inputs_as_of'])
     race, venue = card['race_id'], card['context']['venue']
@@ -71,38 +88,26 @@ def previous_venue_counts(card, history):
             or any(not re.fullmatch(r'official:(?!000000)[0-9]{6}', rider) for rider in wanted)):
         raise ValueError('GORICAL_PREVIOUS_VENUE_OFFICIAL_RIDER')
 
-    latest = {}
-    venues = {}
-    for row in history:
-        if row['race_id'] == race or clock(row['available_at']) >= at:
-            continue
-        prior_day = checked_day(row['activity_day'])
-        age = (target_day - prior_day).days
-        if not 1 <= age <= HORIZONS[-1]:
-            continue
-        prior_venue = row['context'].get('venue')
-        if type(prior_venue) is not str or not re.fullmatch(r'[0-9]{2}', prior_venue):
-            prior_venue = None
-        for entry in row['entrants']:
-            rider = entry['rider_id']
-            if rider not in wanted:
+    def available_observations():
+        for row in history:
+            if row['race_id'] == race or clock(row['available_at']) >= at:
                 continue
-            if rider not in latest or prior_day > latest[rider]:
-                latest[rider], venues[rider] = prior_day, {prior_venue}
-            elif prior_day == latest[rider]:
-                venues[rider].add(prior_venue)
+            prior_day = checked_day(row['activity_day'])
+            if 1 <= (target_day - prior_day).days <= HORIZONS[-1]:
+                yield prior_day, row['context'].get('venue'), [entry['rider_id'] for entry in row['entrants']]
+
+    latest = _latest_previous_venues(wanted, target_day, available_observations())
 
     counted = Counter(target_starts=len(wanted), missing_previous_starts=len(wanted) - len(latest),
                       ambiguous_previous_starts=0)
     for days in HORIZONS:
         for kind in ('same_venue', 'different_venue', 'geocoded_different_venue'):
             counted[f'{kind}_within_{days}_days'] = 0
-    for rider, options in venues.items():
+    for age, options in latest.values():
         if len(options) != 1 or None in options:
             counted['ambiguous_previous_starts'] += 1
             continue
         prior_venue, = options
-        age = (target_day - latest[rider]).days
         same_venue = venue == prior_venue
         target_has_point = venue in VENUE_POINTS
         prior_has_point = prior_venue in VENUE_POINTS
