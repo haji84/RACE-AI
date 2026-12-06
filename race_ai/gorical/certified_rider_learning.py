@@ -8,13 +8,15 @@ import json
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+from race_ai.keirin_official_rider_history import NON_NUMERIC, NUMERIC
 from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS, OfficialHistory, _HistoryHold
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 from scripts.keirin_gorical_nationwide_inventory import official_starter_projections
 
 from .model import MODEL_VERSION, SimulationConfig, _admit_history, _history_digest, predict
-from .official import T15, _read_official_target, official_model_history_record, official_race
+from .official import (T15, _admitted_result_at, _entrants, _read_official_target,
+                       official_model_history_record, official_race)
 from .replay import _scores, _summarize, paired_day_interval, seed_for
 from .rider_training_admission import _registered_training_day, _registered_training_scope
 
@@ -23,6 +25,11 @@ SCHEMA = 'GORICAL_CERTIFIED_RIDER_LEARNING_REPLAY_V1'
 _REGISTRATION = 'docs/evidence/gorical-611/certified-rider-learning-registration-20261206.json'
 _ARMS = ('current_7d', 'without_certified', 'with_certified')
 _OUTCOMES = ('trifecta', 'exacta', 'winner')
+_TRUTH_HOLD = 'GORICAL_CERTIFIED_EVALUATION_TRUTH'
+
+
+class _CertifiedNonNormalFinish(ValueError):
+    """The exact official revision records a non-normal finish."""
 
 
 def _roster(row):
@@ -102,19 +109,51 @@ def _fixed_targets(store, expected):
     return joined
 
 
+def _certified_nonnormal(row, roster, ending):
+    if _admitted_result_at(row, ending.isoformat()) is None:
+        return False
+    entrants = _entrants(row)
+    results = row['result_rows']
+    cars = [result['car'] for result in results]
+    if (len(entrants) != len(roster) or _roster({'entrants': entrants}) != roster
+            or any(type(car) is not int for car in cars) or len(cars) != len(roster) or set(cars) != roster.keys()):
+        return False
+    places = Counter()
+    has_incident = False
+    for result in results:
+        status, rank = result['status'], result['rank']
+        if status in NUMERIC and type(rank) is int and 1 <= rank <= len(roster):
+            places[rank] += 1
+        elif status not in NON_NUMERIC or rank is not None:
+            return False
+        has_incident |= status != 'FINISHED'
+    next_place = 1
+    for place, count in sorted(places.items()):
+        if place != next_place:
+            return False
+        next_place += count
+    return bool(places) and (has_incident or any(count > 1 for count in places.values()))
+
+
 def _attach_truth(store, reader, rid, case, ending, *, revisions=None):
     meta = store.index['originals'][rid]
     versions = store.index['results'][rid] if revisions is None else revisions
     if not versions:
-        raise ValueError('GORICAL_CERTIFIED_EVALUATION_TRUTH')
+        raise ValueError(_TRUTH_HOLD)
     row = reader._latest(store, meta, versions, ending)
-    truth = official_model_history_record(row, ending.isoformat()) if row else None
-    if (row is None or row['race_class'] == 'L1' or truth is None or _roster(truth) != _roster(case)
-            or truth['race_id'] != rid or clock(row['cutoff_at']) != clock(meta['cutoff_at'])
+    if (row is None or row['race_class'] == 'L1' or row['race_id'] != rid
+            or clock(row['cutoff_at']) != clock(meta['cutoff_at'])
             or row['source_original_evidence_sha256'] != meta['evidence_sha256']
             or row['result_revision_evidence_sha256'] != versions[-1]['evidence_sha256']):
-        raise ValueError('GORICAL_CERTIFIED_EVALUATION_TRUTH')
-    return truth['finish'], checked_sha(row['result_revision_evidence_sha256'])
+        raise ValueError(_TRUTH_HOLD)
+    revision = checked_sha(row['result_revision_evidence_sha256'])
+    roster = _roster(case)
+    truth = official_model_history_record(row, ending.isoformat())
+    if truth is None and _certified_nonnormal(row, roster, ending):
+        raise _CertifiedNonNormalFinish(_TRUTH_HOLD)
+    if truth is None or _roster(truth) != roster:
+        raise ValueError(_TRUTH_HOLD)
+    return truth['finish'], revision
 
 
 def _metric_report(paired):

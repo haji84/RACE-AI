@@ -122,11 +122,15 @@ def _retained_history_receipt(client, artifact, request, private):
         return None
     exact = open_score_metrics(ciphertext, private, DAY, report_ref=proof, scope=CERTIFIED_HISTORY_OUTCOMES_SCOPE)
     outcome_digest = digest({key: value for key, value in exact.items() if key != 'evidence_sha256'})
+    counts = exact['counts']
+    scored, nonnormal = counts['scored'], counts.get('result_nonnormal_held', 0)
     if (exact['capture_evidence_sha256'] != CAPTURE_EVIDENCE
             or not outcome_digest == exact['evidence_sha256'] == receipt['outcomes_sha256']
             or exact['result_archive_commit'] != receipt['result_archive_commit']
-            or exact['counts'] != receipt['counts']
-            or exact['counts']['scored'] != request['ready_races']):
+            or counts != receipt['counts']
+            or type(scored) is not int or type(nonnormal) is not int
+            or scored < 0 or nonnormal < 0 or scored + nonnormal != request['ready_races']
+            or (nonnormal and (counts.get('result_unverified_held', 0) or counts.get('original_unverified_held', 0)))):
         return None
     return dict(retained_run_id=run_id, retained_artifact_id=artifact_id,
                 retained_result_archive_commit=exact['result_archive_commit'], retained_evidence_sha256=proof)
