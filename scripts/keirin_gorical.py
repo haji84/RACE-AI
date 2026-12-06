@@ -156,6 +156,11 @@ def _parser():
                                                help='Fit and check the registered ordered calibration replay.')
     certified_calibration.add_argument('--repo', type=Path, required=True)
     certified_calibration.add_argument('--index-commit', required=True)
+    rider_uncertainty = commands.add_parser('rider-uncertainty-replay',
+                                           help='Fit and score the registered rider-history uncertainty replay.')
+    rider_uncertainty.add_argument('--repo', type=Path, required=True)
+    rider_uncertainty.add_argument('--index-commit', required=True)
+    rider_uncertainty.add_argument('--sealed-metrics', type=Path, required=True)
     certified_capture = commands.add_parser('certified-history-capture',
                                             help='Seal the registered pre-cutoff older-history forecasts.')
     certified_capture.add_argument('--repo', type=Path, required=True)
@@ -676,6 +681,24 @@ def main(argv=None):
             report = run_certified_calibration(args.repo, args.index_commit, private)
             print(json.dumps(dict(report, evidence_sha256=digest(report)), sort_keys=True, ensure_ascii=True,
                              allow_nan=False))
+            return 0
+        if args.command == 'rider-uncertainty-replay':
+            from race_ai.gorical.rider_uncertainty_replay import run_rider_uncertainty_replay
+            from race_ai.gorical.score_privacy import RIDER_UNCERTAINTY_SCOPE, open_score_metrics
+
+            _require_protected_replay(args.repo, 'certified-rider-learning',
+                                      '.github/workflows/keirin-gorical-rider-training-admission.yml',
+                                      'GORICAL_RIDER_UNCERTAINTY')
+            if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
+                raise ValueError('GORICAL_RIDER_UNCERTAINTY_RUN_ATTEMPT')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = run_rider_uncertainty_replay(args.repo, args.index_commit, private)
+            args.day = report['day']
+            result = _seal_metrics_report(args, report, metrics, RIDER_UNCERTAINTY_SCOPE)
+            if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
+                                  report_ref=result['evidence_sha256'], scope=RIDER_UNCERTAINTY_SCOPE) != metrics:
+                raise ValueError('GORICAL_RIDER_UNCERTAINTY_METRICS_READBACK')
+            print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command in ('certified-history-capture', 'certified-history-readback'):
             from race_ai.gorical.certified_history_future import capture_older_history, readback_older_history

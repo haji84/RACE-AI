@@ -1,0 +1,105 @@
+{
+  "schema": "GORICAL_OFFICIAL_RIDER_UNCERTAINTY_REPLAY_V1",
+  "archive_commit": "20a960e6acdfefadd8d48fc7046201db887cdc7e",
+  "prior_admission_scope_sha256": "b0745c1ec9401496fb21fb203e2177be1bac68f97acca9776b21d331cd3c543a",
+  "fit_results_before": "2026-11-27T00:00:00+09:00",
+  "evaluation_results_before": "2026-11-28T00:00:00+09:00",
+  "holdout_day": "2026-11-27",
+  "days": {
+    "2026-11-21": {
+      "index_sha256": "13933c5191f2ae78f3ffb166e67eef80876586ab9d43956f0886e2819a4ad388",
+      "indexed_result_slots": 10,
+      "preserved_excluded": 0,
+      "registered": 10,
+      "input_set_sha256": "709e395f14496f5fd58e9cabff77f59bb08d7bbafefdb7fdb8fd9aa3b845db64"
+    },
+    "2026-11-22": {
+      "index_sha256": "f0413200035761a0a5b4ccbba93890d366a50f7f8f20c10181e3bd3b63d650f0",
+      "indexed_result_slots": 12,
+      "preserved_excluded": 0,
+      "registered": 12,
+      "input_set_sha256": "0afeeb27dfc6603fa4d9f82993098e7d39334902190728502077cfcf3fbfe44d"
+    },
+    "2026-11-23": {
+      "index_sha256": "e3d96711b1a8550d9c22d469ffdefd1a09d24e84e33ad3ce11adc48ca322e260",
+      "indexed_result_slots": 4,
+      "preserved_excluded": 0,
+      "registered": 4,
+      "input_set_sha256": "1fc917a58308d45b73ec853f539bd26007b9c60e1793169f38c5a3b3ec42861b"
+    },
+    "2026-11-24": {
+      "index_sha256": "06909ebf5df817bba685409d1c7be96ab0d5e6d1730392a1a6ae2c444be44ab1",
+      "indexed_result_slots": 3,
+      "preserved_excluded": 0,
+      "registered": 3,
+      "input_set_sha256": "2d6aa3625995c959f3d8d125ead8005b736fdbb10ffd976215fed9786b6a1850"
+    },
+    "2026-11-25": {
+      "index_sha256": "d363c29e9f3d8d5a93fa3847d79cbd6d42d83ece60cbb407c2fe0b3f5c90a8a1",
+      "indexed_result_slots": 4,
+      "preserved_excluded": 0,
+      "registered": 4,
+      "input_set_sha256": "8be6501e66cfc6b54bb5ee35f6e702a2ddb2fbe80d79b12ed116d14f32a7fb1b"
+    },
+    "2026-11-26": {
+      "index_sha256": "bb7362bd7ef20ad9b260f7bd52b32aedb3f53a3e018aee94f66c635bb9a7e386",
+      "indexed_result_slots": 56,
+      "preserved_excluded": 2,
+      "registered": 54,
+      "input_set_sha256": "de024b8d70155192320660939954d4cc320f1910cdb21d015ae2e8ae1dc682de"
+    },
+    "2026-11-27": {
+      "index_sha256": "5f88a58b6bb7b536126b2c2e5c9f98c69849ff63d5f5fde8666e887e1679777a",
+      "indexed_result_slots": 56,
+      "preserved_excluded": 5,
+      "registered": 51,
+      "input_set_sha256": "77040a1a4f58c9928c175c6273fdf35081a558aa7f81175de40696e6281af982"
+    }
+  },
+  "history_days": 7,
+  "trials": 1000,
+  "fit_objective": "ORDERED_TRIFECTA_LOG_LOSS",
+  "fit_minimum_pairs": 60,
+  "holdout_minimum_pairs": 20,
+  "fit_minimum_group_races": 10,
+  "fit_minimum_group_starts": 40,
+  "profiles": {
+    "global_fit": [
+      [
+        1.0,
+        1.0
+      ],
+      [
+        0.75,
+        0.75
+      ],
+      [
+        1.25,
+        1.25
+      ]
+    ],
+    "support_fit": [
+      [
+        1.0,
+        1.0
+      ],
+      [
+        0.75,
+        1.0
+      ],
+      [
+        1.25,
+        1.0
+      ],
+      [
+        1.0,
+        0.75
+      ],
+      [
+        1.0,
+        1.25
+      ]
+    ]
+  },
+  "registration_sha256": "4c2062a42dc8d6dd6df5ef86e04bbf2ba78eadbea21c2cb012ea9b2b80dd168a"
+}

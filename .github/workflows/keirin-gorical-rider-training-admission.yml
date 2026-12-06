@@ -10,7 +10,7 @@ on:
       operation:
         description: 'Authenticate the cohort or run a registered replay or pre-race test'
         type: choice
-        options: [admission, learning-replay, calibration-replay, extension-capture, extension-score]
+        options: [admission, learning-replay, calibration-replay, support-uncertainty-replay, extension-capture, extension-score]
         default: admission
       capture_run:
         description: 'Successful older-history capture run ID (for extension-score)'
@@ -72,7 +72,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.operation == 'learning-replay' || inputs.operation == 'calibration-replay' ||
-       inputs.operation == 'extension-capture' || inputs.operation == 'extension-score') &&
+       inputs.operation == 'support-uncertainty-replay' || inputs.operation == 'extension-capture' ||
+       inputs.operation == 'extension-score') &&
       github.repository == 'haji84/RACE-AI' && github.repository_id == '1416489937' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
@@ -128,6 +129,31 @@ jobs:
         with:
           name: gorical-certified-rider-calibration-${{ github.run_id }}
           path: ${{ runner.temp }}/gorical-certified-rider-calibration.json
+          if-no-files-found: error
+          retention-days: 21
+      - name: Compare rider-state uncertainty with authenticated historical coverage
+        if: inputs.operation == 'support-uncertainty-replay'
+        env:
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$INDEX_COMMIT" == 20a960e6acdfefadd8d48fc7046201db887cdc7e ]] || exit 2
+          python -m scripts.keirin_gorical rider-uncertainty-replay --repo "$GITHUB_WORKSPACE" \
+            --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-rider-uncertainty-replay.sealed.json" \
+            | tee "$RUNNER_TEMP/gorical-rider-uncertainty-replay.json" "$GITHUB_STEP_SUMMARY"
+          [[ -s "$RUNNER_TEMP/gorical-rider-uncertainty-replay.json" &&
+             -s "$RUNNER_TEMP/gorical-rider-uncertainty-replay.sealed.json" ]] || exit 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.operation == 'support-uncertainty-replay'
+        with:
+          name: gorical-rider-uncertainty-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-rider-uncertainty-replay.json
+            ${{ runner.temp }}/gorical-rider-uncertainty-replay.sealed.json
           if-no-files-found: error
           retention-days: 21
       - name: Seal the fixed older rider history test before T-15
