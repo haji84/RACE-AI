@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from itertools import permutations
 import json
@@ -89,7 +90,7 @@ class WholeShortlistTests(unittest.TestCase):
         grade = subject.assess(today, context, fitted)
         self.assertEqual((grade['state'], grade['grade']), ('GRADED', 'LOW'))
         self.assertAlmostEqual(grade['probability'], 5 / 12)
-        self.assertEqual((grade['validation']['hits'], grade['validation']['n']), (15, 36))
+        self.assertEqual((grade['validation']['hits'], grade['validation']['n']), (20, 48))
         one_pick, one_context = example(target.isoformat(), picks=((1, 2, 3),))
         one_point = subject.assess(one_pick, one_context, fitted)
         self.assertEqual((one_point['grade'], one_point['probability']), ('LOW', None))
@@ -100,6 +101,34 @@ class WholeShortlistTests(unittest.TestCase):
                     for obs in examples]
         self.assertEqual(subject.assess(today, context, subject.fit(cheating, day=target.isoformat()))['state'],
                          'EVIDENCE_LIMITED_INSUFFICIENT')
+
+    def test_sparse_independent_evidence_accumulates_across_verified_learning_updates(self):
+        target = date(2026, 12, 6)
+        observations = []
+        for offset in range(21, 0, -1):
+            day = (target - timedelta(days=offset)).isoformat()
+            for index in range(1, 5):
+                selection, context = example(day, index=index, model='gorical', revision=f'{offset:064x}')
+                selection = replace(selection, policy='gorical-verified-shortlist', calibration_revision='c' * 64)
+                winner = (2, 3, 1) if index <= 2 else (3, 2, 1)
+                observations.append(subject.Observation(selection, context, f'{day}T12:00:00+09:00', (winner,)))
+        upcoming, context = example(target.isoformat(), model='gorical', revision='e' * 64)
+        upcoming = replace(upcoming, policy='gorical-verified-shortlist', calibration_revision='c' * 64)
+        fit = subject.fit(observations, day=target.isoformat())
+        rating = subject.assess(upcoming, context, fit)
+        self.assertEqual(rating['state'], 'GRADED')
+        self.assertEqual(rating['validation']['n'], 44)
+        self.assertAlmostEqual(rating['probability'], .50)
+        for changed in (replace(upcoming, calibration_revision=''), replace(upcoming, calibration_revision='d' * 64),
+                        replace(upcoming, tickets=((1, 2, 3),))):
+            self.assertIsNone(subject.assess(changed, context, fit)['probability'])
+        without_past_days = [obs for obs in observations if obs.selection.race_day >= target-timedelta(days=10)]
+        self.assertIsNone(subject.assess(upcoming, context, subject.fit(without_past_days, day=target.isoformat()))['probability'])
+        later_outcomes = [replace(obs, result_at=target.isoformat()+'T15:00:00+09:00') for obs in observations]
+        self.assertIsNone(subject.assess(upcoming, context, subject.fit(later_outcomes, day=target.isoformat()))['probability'])
+        frozen = subject.freeze_row(upcoming, rating, target.isoformat()+'T10:00:00+09:00')
+        self.assertEqual(frozen['revision'], 'e' * 64)
+        self.assertEqual(subject.from_frozen(frozen).calibration_revision, 'c' * 64)
 
     def test_freeze_is_compare_and_append_only_before_cutoff(self):
         selection, _ = example('2026-12-06')
@@ -139,10 +168,82 @@ class ProtectedPublishTests(unittest.TestCase):
                 left, _ = example(day, index=race_number, venue=venue)
                 right, _ = example(day, index=race_number, venue=venue, model='b')
                 scope[left.race_id] = [(left, left.selected_at, ()), (right, right.selected_at, ())]
-        fixed = publisher._history_scope(scope)
+        fixed = publisher._history_scope({day: scope})[day]
         self.assertEqual(len(fixed), 24)
-        self.assertEqual(fixed, publisher._history_scope(dict(reversed(tuple(scope.items())))))
+        self.assertEqual(fixed, publisher._history_scope({day: dict(reversed(tuple(scope.items())))})[day])
         self.assertTrue(all(offers == scope[race_id] for race_id, offers in fixed.items()))
+
+    def test_history_work_reuses_older_days_under_the_same_total_race_budget(self):
+        calendar = {}
+        for offset in range(21, 0, -1):
+            day = (date(2026, 12, 6)-timedelta(days=offset)).isoformat()
+            offers = {}
+            for venue in (23, 26):
+                for index in range(1, 13):
+                    selection, _ = example(day, index=index, venue=venue)
+                    offers[selection.race_id] = [(selection, selection.selected_at, ())]
+            calendar[day] = offers
+        chosen = publisher._history_scope(calendar)
+        self.assertEqual(len(chosen), 21)
+        self.assertEqual(sum(map(len, chosen.values())), 240)
+        self.assertLessEqual(max(map(len, chosen.values()))-min(map(len, chosen.values())), 1)
+
+    def test_history_reserves_track_coverage_under_a_dense_common_model(self):
+        calendar = {}
+        for offset in range(1, 29):
+            day = (date(2026, 12, 6)-timedelta(days=offset)).isoformat()
+            offers = {}
+            for venue in range(21, 28):
+                for index in range(1, 13):
+                    common, _ = example(day, index=index, venue=venue)
+                    rows = [(common, common.selected_at, ())]
+                    if offset % 2 == 0 and venue == 21 and index <= 6:
+                        rare = replace(common, model='dt-r1')
+                        rows.append((rare, rare.selected_at, ()))
+                    offers[common.race_id] = rows
+            calendar[day] = offers
+        scope = publisher._history_scope(calendar, {publisher._comparison_track(common), publisher._comparison_track(rare)})
+        sampled = [(day, choice.model) for day, races in scope.items()
+                   for rows in races.values() for choice, _, _ in rows]
+        self.assertEqual(sum(map(len, scope.values())), 240)
+        self.assertGreaterEqual(sum(model == 'dt-r1' for _, model in sampled), subject.MIN_COHORT)
+        self.assertGreaterEqual(len({day for day, model in sampled if model == 'dt-r1'}), subject.MIN_COHORT_DAYS)
+
+    def test_legacy_public_slates_require_an_exact_git_receipt_before_cutoff(self):
+        day = '2026-12-06'
+        selection, _ = example(day)
+        backfilled, _ = example(day, index=2)
+        changed = replace(selection, tickets=((1, 3, 2),))
+        first = f'{day}T09:10:00+09:00'
+        second = f'{day}T09:20:00+09:00'
+        late = f'{day}T11:01:00+09:00'
+        store = SimpleNamespace(run=lambda _args: f'old {first}\nissued {second}\nlate {late}\n'.encode())
+        source = {'old': [(changed, first, (1, 2, 3))],
+                  'issued': [(selection, first, (1, 2, 3)), (backfilled, late, (1, 2, 3))],
+                  'late': [(backfilled, first, (1, 2, 3))]}
+        waiting = {row.identity: row for row in (selection, backfilled)}
+        with patch.object(publisher, '_offers', side_effect=lambda _store, rev, *_args, **_kw: source[rev]):
+            verified = list(publisher._original_publication(store, 'tip', day, 'forecasts', waiting, Counter()))
+        self.assertEqual(verified, [(selection, second, (1, 2, 3))])
+
+    def test_replay_aggregates_previous_receipts_without_writing_grade_or_accuracy(self):
+        day = '2026-12-06'
+        selection, _ = example(day)
+        raw = subject.freeze_row(selection, subject.conservative_low(), f'{day}T10:00:00+09:00')
+        deadline = datetime.fromisoformat(selection.cutoff_at)
+        source = 'a' * 40
+        store = SimpleNamespace(head=lambda: source, fetch=lambda _source: None)
+        result = ('b' * 40, {day: [raw]}, [],
+                  {selection.identity: (selection, deadline, dict(state='GRADED', grade='LOW'))}, None)
+        with patch.object(publisher.public, 'PublicForecastGit', return_value=store), \
+                patch.object(publisher, '_read_archive', return_value=result), \
+                patch.object(publisher, '_publish_frozen') as freeze, patch.object(publisher, '_publish_audit') as audit:
+            report = publisher.run(None, None, b'', day, lambda: deadline, progress=lambda _: None, evidence_only=True)
+        freeze.assert_not_called()
+        audit.assert_not_called()
+        self.assertEqual(report['state'], 'WHOLE_SHORTLIST_READ_ONLY_REPLAY')
+        self.assertEqual(report['retrospective_by_model']['a']['frozen_with_probability'], 0)
+        self.assertEqual(report['retrospective_by_model']['a']['replayed_with_probability'], 1)
 
     def test_weather_is_usable_only_from_matching_evidence_available_at_prediction(self):
         day = '2026-12-06'

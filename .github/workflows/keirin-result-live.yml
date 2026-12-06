@@ -267,7 +267,7 @@ on:
         type: choice
         required: true
         default: test
-        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-reviewed-numeric-replay, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-score-auto, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
+        options: [test, saved-only, observe, rider-dossiers, dossier-context, measure-results, measure-confidence, measure-confidence-evidence, combined-study, learned-replay, dt-r1-restore, dt-r1-shadow, dt-r1-readback, dt-r1-settle, dt-r1-exact-settle, dt-r1-probability-rollup, dt-r1-official-coverage-audit, dt-r1-retain, dt-r1-official-blind-day, dt-r1-official-prospective-base, dt-r1-official-blind-rescore, dt-r1-official-blind-supplement, dt-r1-official-blind-supplement-rescore, dt-r1-note-readback, dt-r1-reviewed-numeric-replay, dt-r1-note-score, dt-r1-note-publish, dt-r1-note-score-auto, dt-r1-note-contest-readback, dt-r1-note-contest-score, dt-r1-note-history-audit, dt-r1-note-history-freeze, dt-r1-note-history-rescore, dt-r1-official-blind-publish, dt-r1-official-tactics-audit, dt-r1-official-tactics-back-audit, dt-r1-official-prior-back-head-replay, dt-r1-official-holdout, dt-r1-official-residual-holdout, dt-r1-official-back-residual, dt-r1-official-opponent-residual, dt-r1-official-back-auxiliary-freeze, dt-r1-official-back-auxiliary-rescore, dt-r1-official-past-half-lap-freeze, dt-r1-official-past-half-lap-rescore, dt-r1-official-line-relationship-audit, dt-r1-official-line-relationship-freeze, dt-r1-official-line-relationship-rescore, dt-r1-official-back-third-audit, dt-r1-official-back-third-freeze, dt-r1-official-back-third-rescore, dt-r1-order-shadow, dt-r1-order-half-lap-shadow, dt-r1-order-readback, dt-r1-order-retain, dt-r1-order-settle, dt-r1-order-half-lap-settle, dt-r1-order-half-lap-prospective-settle, dt-r1-order-numerics, dt-r1-order-profile-diagnose, dt-r1-order-profile-settle, dt-r1-primary-numerics, dt-r1-primary-profile-confirm, codex-shadow, codex-readback, codex-retain, gorione-freeze, gorione-readback, gorione-publish, gorione-score, codex-settle, codex-primary-settle, codex-primary-profile-settle]
       dossier_day:
         type: string
         description: JST day for source-free dossier replay, measurement or DT-R1 day settlement
@@ -380,7 +380,7 @@ concurrency:
     "dt-r1-official-back-third-audit","dt-r1-official-back-third-freeze","dt-r1-official-back-third-rescore"]'), inputs.mode)) || github.event_name == 'workflow_run') && '-settlement' ||
     (github.event_name == 'repository_dispatch' && github.event.action == 'keirin-public-forecast-ready' && '-confidence') ||
     (github.event_name == 'repository_dispatch' && '-rider-dossiers') ||
-    (github.event.inputs.mode == 'measure-confidence' && '-confidence') || '' }}
+    ((github.event.inputs.mode == 'measure-confidence' || github.event.inputs.mode == 'measure-confidence-evidence') && '-confidence') || '' }}
   cancel-in-progress: false
   queue: max
 
@@ -1528,7 +1528,8 @@ jobs:
        (github.event_name == 'repository_dispatch' && github.actor == 'github-actions[bot]' &&
         github.actor_id == '41898282' && github.run_attempt == '1' && (github.event.action == 'keirin-public-forecast-ready' ||
          github.event.action == 'keirin-official-sp-settled')) ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'measure-confidence' && needs.tests.result == 'success'))
+       (github.event_name == 'workflow_dispatch' && needs.tests.result == 'success' &&
+        (inputs.mode == 'measure-confidence' || inputs.mode == 'measure-confidence-evidence')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -1550,6 +1551,7 @@ jobs:
           RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
           MEASUREMENT_DAY: ${{ inputs.dossier_day }}
+          CONFIDENCE_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           umask 077
@@ -1557,17 +1559,23 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             # Reuse unchanged official measurement and freeze receipts.
             scope=(--skip-current)
-          elif [ -n "$MEASUREMENT_DAY" ]; then
-            scope=(--day "$MEASUREMENT_DAY")
+          else
+            if [ -n "$MEASUREMENT_DAY" ]; then
+              scope+=(--day "$MEASUREMENT_DAY")
+            fi
+            if [ "$CONFIDENCE_MODE" = measure-confidence-evidence ]; then
+              scope+=(--evidence-only)
+            fi
           fi
-          python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5'
+          python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5' 'numpy==2.3.5'
           root="$RUNNER_TEMP/keirin-confidence-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/private" "$root/safe"
           python -m scripts.keirin_publish_shortlist_confidence --repo "$GITHUB_WORKSPACE" \
             --private-root "$root/private" --whole-shortlist --show-replay-progress "${scope[@]}" \
             --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
             > "$root/safe/confidence.json"
-          jq -c '{day,publication,audit,official_observations,coverage,groups,paired}' "$root/safe/confidence.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -c '{day,state,publication,audit,official_observations,coverage,groups,paired,retrospective_by_model}|with_entries(select(.value != null))' \
+            "$root/safe/confidence.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
