@@ -397,7 +397,7 @@ def run(repo, root, private, day, clock, *, skip_current):
         archive._cmd(reader, 'config', '--local', 'remote.origin.partialclonefilter', 'blob:none')
         head = records.fetch_partial_head(reader, with_ancestry=True)
         archive_days = set(records.discover_days_at(reader, head))
-        stores = [(records.RecordStore(reader, historical, index_commit=head),
+        stores = [(records.RecordStore(reader, historical, index_commit=head, reuse_owner_key=True),
                    min(end, fit_end) if historical < fit_end.date().isoformat() else end)
                   for historical in reversed(days) if historical in archive_days]
         transport = _prefetch(reader, head, stores)
