@@ -52,7 +52,7 @@ def _verified_revision_changes(reader, store, meta, versions):
     return changed
 
 
-def _audit_day(store, selected, starters, day_scope, reader, as_of):
+def _audit_day(store, selected, starters, day_scope, reader, as_of, *, retained_history=None):
     originals, results = store.index['originals'], store.index['results']
     counts = Counter(selected=len(selected), reference_clock_candidates=0, official_strict_finishes=0,
                      reference_clock_admitted=0, admitted_with_late_reference_clock=0, source_after_t15=0,
@@ -100,6 +100,8 @@ def _audit_day(store, selected, starters, day_scope, reader, as_of):
             card = official_race(row, t15.isoformat())
             bindings.append([rid, checked_sha(row['source_attestation_sha256']),
                              row['result_revision_evidence_sha256'], digest(card), digest(history)])
+            if retained_history is not None:
+                retained_history.append(history)
             counts['reference_clock_admitted' if reference_clock_ok else 'admitted_with_late_reference_clock'] += 1
             counts['admitted_rider_starts'] += len(history['entrants'])
         except archive.GitCipherArchiveError:
@@ -111,20 +113,21 @@ def _audit_day(store, selected, starters, day_scope, reader, as_of):
     return dict(counts=dict(counts, admitted=len(bindings)), admitted_scope_sha256=digest(bindings))
 
 
-def run_rider_training_admission(repo, day, archive_commit, private_pem):
-    """Report exact aggregate, with the source and result rows kept in runner memory."""
+def _registered_training_scope(repo, archive_commit):
     scope = json.loads((repo / _SCOPE_FILE).read_bytes())
     scope_sha = checked_sha(scope.pop('scope_sha256'))
     alignment = json.loads((repo / _IDENTITY_FILE).read_bytes())
-    if (not private_pem or scope['schema'] != _SCOPE_SCHEMA or digest(scope) != scope_sha
+    if (scope['schema'] != _SCOPE_SCHEMA or digest(scope) != scope_sha
             or scope['identity_alignment_sha256'] != alignment['evidence_sha256']
-            or day not in scope['days'] or archive_commit != scope['archive_commit']):
+            or archive_commit != scope['archive_commit']):
         raise ValueError('GORICAL_RIDER_ADMISSION_SCOPE_REQUIRED')
-    records.fetch_partial_head(repo, with_ancestry=True)
-    store = records.RecordStore(repo, day, index_commit=archive_commit, reuse_owner_key=True)
+    return scope, scope_sha
+
+
+def _registered_training_day(repo, scope, day, private_pem, starters, lineage, *, retained_history=None):
+    store = records.RecordStore(repo, day, index_commit=scope['archive_commit'], reuse_owner_key=True)
     day_scope = scope['days'][day]
     raw_index = archive.read_blob_bytes(store.repo, store.head, store.path, max_bytes=records.MAX_INDEX_BYTES)
-    starters, lineage = official_starter_projections(repo, scope['starter_projection_commit'], [day])
     if (raw_index is None or sha256(raw_index).hexdigest() != day_scope['index_sha256']
             or lineage['snapshots'][day]['bytes_sha256'] != day_scope['starter_sha256']):
         raise ValueError('GORICAL_RIDER_ADMISSION_SOURCE_PINS')
@@ -133,8 +136,19 @@ def run_rider_training_admission(repo, day, archive_commit, private_pem):
     if as_of > datetime.now(timezone.utc):
         raise ValueError('GORICAL_RIDER_ADMISSION_UNCLOSED_RESULTS')
     reader = OfficialHistory(store, private_pem)
-    coverage = _audit_day(store, selected, starters, day_scope, reader, as_of)
+    coverage = _audit_day(store, selected, starters, day_scope, reader, as_of, retained_history=retained_history)
+    return coverage, as_of
+
+
+def run_rider_training_admission(repo, day, archive_commit, private_pem):
+    """Report exact aggregate, with the source and result rows kept in runner memory."""
+    scope, scope_sha = _registered_training_scope(repo, archive_commit)
+    if not private_pem or day not in scope['days']:
+        raise ValueError('GORICAL_RIDER_ADMISSION_SCOPE_REQUIRED')
+    records.fetch_partial_head(repo, with_ancestry=True)
+    starters, lineage = official_starter_projections(repo, scope['starter_projection_commit'], [day])
+    coverage, as_of = _registered_training_day(repo, scope, day, private_pem, starters, lineage)
     report = dict(schema=SCHEMA, day=day, archive_commit=archive_commit, scope_sha256=scope_sha,
-                  selected_scope_sha256=day_scope['selection_sha256'], result_as_of=as_of.isoformat(),
+                  selected_scope_sha256=scope['days'][day]['selection_sha256'], result_as_of=as_of.isoformat(),
                   trained_model=False, **coverage)
     return dict(report, evidence_sha256=digest(report))
