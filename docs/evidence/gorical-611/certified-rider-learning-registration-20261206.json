@@ -1,0 +1,46 @@
+{
+  "schema": "GORICAL_CERTIFIED_RIDER_LEARNING_REGISTRATION_V1",
+  "archive_commit": "f46162b5c22cfd063288aedf1d0c441bcddafce1",
+  "admission_evidence_sha256": "663efff9730273df60c808d0cf0f8de6e992cedef7955273423cd54acd0a26ff",
+  "admission_scope_sha256": "b0745c1ec9401496fb21fb203e2177be1bac68f97acca9776b21d331cd3c543a",
+  "admission_run": 47594113855,
+  "training": {
+    "2026-11-26": {
+      "admitted": 46,
+      "scope_sha256": "b9930916882aa31242cc3bc0a99e433cc99eca379137581aa6135523566726fe",
+      "result_as_of": "2026-11-26T14:50:42.308163+00:00"
+    },
+    "2026-11-27": {
+      "admitted": 45,
+      "scope_sha256": "9083628a2b20f97aafb86be75ff054455fb8562d292fde495a981b88f0a17666",
+      "result_as_of": "2026-11-27T14:41:23.957143+00:00"
+    },
+    "2026-11-28": {
+      "admitted": 46,
+      "scope_sha256": "7014571e5d387897d586525bfacf59e9bb05386305b09ac2d1b5e92b2eced757",
+      "result_as_of": "2026-11-28T21:35:44.961865+00:00"
+    }
+  },
+  "evaluation": {
+    "2026-12-04": {
+      "potential_targets": 57,
+      "index_sha256": "a5114cd61f25625edb5650276db343cb508990ae25d325e15639cb206f119876",
+      "scope_sha256": "06b0bb76f3e3ce14c12518ae71d04d2b8927adf2cf5ff76e776ae36b602c76b7"
+    },
+    "2026-12-05": {
+      "potential_targets": 73,
+      "index_sha256": "edcb12ab906769c439881f69ab1b14bba5966f7e6dd8f9bac56130a4afe2123f",
+      "scope_sha256": "0ec9e5ba7a228396c74d48925b262e4cef0adb104162891af1be4abceb83cf5c"
+    }
+  },
+  "training_source": "EXACT_AUTHENTICATED_NOV26_28_PLUS_SHARED_EARLIER_OFFICIAL_HISTORY",
+  "study_arms": [
+    "current_7d",
+    "without_certified",
+    "with_certified"
+  ],
+  "trials": 1000,
+  "primary": "TRIFECTA_HIT_AT_1",
+  "policy": "RETROSPECTIVE_FROZEN_COHORT_NO_EVALUATION_RESULTS_IN_TRAINING",
+  "registration_sha256": "33c18ac4bfd13b1b3dfd2f0f9d987ad12f01d764ad24c3cdfedf2fe79df56dbc"
+}

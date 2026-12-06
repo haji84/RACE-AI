@@ -147,6 +147,11 @@ def _parser():
     rider_admission.add_argument('--repo', type=Path, required=True)
     rider_admission.add_argument('--day', required=True)
     rider_admission.add_argument('--index-commit', required=True)
+    certified_learning = commands.add_parser('certified-rider-learning',
+                                              help='Score the registered certified rider history replay.')
+    certified_learning.add_argument('--repo', type=Path, required=True)
+    certified_learning.add_argument('--index-commit', required=True)
+    certified_learning.add_argument('--sealed-metrics', type=Path, required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -575,6 +580,23 @@ def main(argv=None):
             report = run_rider_training_admission(args.repo, args.day, args.index_commit, private)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0 if report['counts']['admitted'] else 2
+        if args.command == 'certified-rider-learning':
+            from race_ai.gorical.certified_rider_learning import run_certified_rider_learning
+            from race_ai.gorical.score_privacy import CERTIFIED_RIDER_LEARNING_SCOPE, open_score_metrics
+
+            _require_protected_replay(args.repo, 'certified-rider-learning',
+                                      '.github/workflows/keirin-gorical-rider-training-admission.yml',
+                                      'GORICAL_CERTIFIED_LEARNING')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = run_certified_rider_learning(args.repo, args.index_commit, private)
+            args.day = min(report['count_by_day'])
+            result = _seal_metrics_report(args, report, metrics, CERTIFIED_RIDER_LEARNING_SCOPE)
+            saved = open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
+                                       report_ref=result['evidence_sha256'], scope=CERTIFIED_RIDER_LEARNING_SCOPE)
+            if saved != metrics:
+                raise ValueError('GORICAL_CERTIFIED_LEARNING_METRICS_READBACK')
+            print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
 
