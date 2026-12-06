@@ -681,7 +681,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                  event='workflow_run', attempt=str(ATTEMPT), pages=None, event_payload=None,
                  actor=BOT, actor_id=BOT_ID, ref='refs/heads/main', protected='true', run_metadata=None,
                  conclusion='success', backfill='', score_backfill='', line_hold_backfill='',
-                 day='', comparison_from='', comparison_to='',
+                 day='', comparison_from='', comparison_to='', line_contest_review='',
                  run_statuses='', job_statuses='', include_diagnostics=False, clock_at=None, receiver_attempt=''):
         text = WORKFLOW.read_text()
         block = text.split('        id: source\n', 1)[1]
@@ -727,7 +727,10 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 path_shim.chmod(0o700)
             if clock_at is not None:
                 date = folder / 'date'
-                date.write_text(f'#!/bin/sh\nprintf "%s\\n" "{int(clock_at.timestamp())}"\n')
+                jst_day = clock_at.astimezone(timezone(timedelta(hours=9))).date()
+                date.write_text(f'#!/bin/sh\nif [ "$1" = +%F ]; then\n'
+                                f'  printf "%s\\n" "{jst_day}"\nelse\n'
+                                f'  printf "%s\\n" "{int(clock_at.timestamp())}"\nfi\n')
                 date.chmod(0o700)
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ['PATH'],
                        GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_EVENT_PATH=str(event_file),
@@ -738,6 +741,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                        MOCK_RUN=str(run_file), MOCK_RUN_STATUSES=run_statuses, MOCK_JOB_STATUSES=job_statuses,
                        WEATHER_RETAIN_RUN=backfill, WEATHER_SCORE_RETAIN_RUN=score_backfill,
                        LINE_HOLD_RETAIN_RUN=line_hold_backfill, SCORE_DAY=day,
+                       LINE_CONTEST_REVIEW=line_contest_review,
                        COMPARISON_FROM=comparison_from, COMPARISON_TO=comparison_to,
                        UPSTREAM_WORKFLOW_PATH=path, UPSTREAM_EVENT=upstream, UPSTREAM_RUN_ID=str(RUN),
                        UPSTREAM_RUN_ATTEMPT=attempt, UPSTREAM_HEAD_SHA=HEAD, UPSTREAM_CONCLUSION=conclusion)
@@ -776,6 +780,25 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
             with self.subTest(conflict=conflict):
                 self.assertEqual(self.run_gate(event='workflow_dispatch', backfill='42', **conflict), (1, '', ''))
                 self.assertEqual(self.run_gate(event='workflow_dispatch', **conflict), (0, 'ready=true\n', ''))
+
+    def test_contest_review_manual_mode_does_not_admit_other_scoring(self):
+        def manual(**inputs):
+            payload = {'inputs': {'line_contest_review': 'true', **inputs}}
+            return self.run_gate(event='workflow_dispatch', line_contest_review='true', event_payload=payload)
+
+        self.assertEqual(manual(ticket_policy_replay='false', day=''), (0, 'line_contest_review=true\n', ''))
+        for conflict in (dict(day='false'), dict(line_hold_retain_run='101'), dict(ticket_policy_replay='true'),
+                         dict(rider_state_audit_slots='f' * 64)):
+            with self.subTest(conflict=conflict):
+                self.assertEqual(manual(**conflict), (1, '', ''))
+
+    def test_contest_review_piggybacks_on_the_first_closed_jst_night(self):
+        from scripts.keirin_gorical_line_contest_review import review_opens_at
+
+        opens = review_opens_at()
+        for delta, expected in ((-1, 'ready=true\n'), (0, 'line_contest_review=true\nready=true\n'), (1, 'ready=true\n')):
+            with self.subTest(delta=delta):
+                self.assertEqual(self.run_gate(event='schedule', clock_at=opens + timedelta(days=delta)), (0, expected, ''))
 
     def test_weather_writers_pass_exact_bound_run_arguments(self):
         workflow = WORKFLOW.read_text()
