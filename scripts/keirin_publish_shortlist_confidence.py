@@ -74,13 +74,15 @@ def _replay_day(store, private, end):
     return store.day, coverage, list(_official_observations(store, private, end, coverage))
 
 
-def _prefetch(reader, head, stores):
+def _prefetch(reader, head, stores, race_ids_by_day=None):
     """Fetch only the pinned ciphertexts and receipts needed for this cohort."""
     paths, folders = set(), []
     for store, end in stores:
         folder = f'{records.ROOT}/{store.day}'
         folders.extend((folder, f'{archive.ROOT}/{store.day}'))
         for rid, versions in store.index['results'].items():
+            if race_ids_by_day is not None and rid not in race_ids_by_day[store.day]:
+                continue
             selected = _prior_revision(versions, end)
             if selected is None:
                 continue
@@ -222,6 +224,7 @@ class PublicSelection:
     available: str
     starters: tuple
     tickets: list
+    selected_at: str | None = None
 
 
 def _selections(store, head, day, coverage):
@@ -245,7 +248,7 @@ def _selections(store, head, day, coverage):
         for market, choices in markets:
             if choices:
                 yield PublicSelection((lane, arm, market, len(choices), revision), row['race_id'],
-                                      row['cutoff_at'], available, tuple(row.get('starter_cars', ())), choices)
+                                      row['cutoff_at'], available, tuple(row.get('starter_cars', ())), choices, created)
 
     for folder, lane, check in (('forecasts', 'official', public.checked),
                                 ('references', 'reference', public.checked_reference),
@@ -255,7 +258,8 @@ def _selections(store, head, day, coverage):
             if row.get('status') == 'pending':
                 continue
             for arm in public.AB_ARMS:
-                source = 'official-market' if row.get('market', {}).get(arm) else lane
+                market = row.get('market') or {}
+                source = 'official-market' if market.get(arm) or arm in market.get('upset', ()) else lane
                 yield from selections(source, arm, row, packet, row.get('saved_at') or row['generated_at'],
                                       [('3t', row[arm])])
 
@@ -451,7 +455,9 @@ def main():
     parser.add_argument('--day')
     parser.add_argument('--skip-current', action='store_true')
     parser.add_argument('--show-replay-progress', action='store_true', help='Report archive replay stages to stderr')
-    parser.add_argument('--all-models', action='store_true', help='Assess four public model versions from public results')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--all-models', action='store_true', help='Retain the observational public-results report')
+    mode.add_argument('--whole-shortlist', action='store_true', help='Use exact issued trifectas and protected official settlement')
     args = parser.parse_args()
     if not args.all_models and not (args.private_root and args.owner_public_pem):
         parser.error('--private-root and --owner-public-pem are required for the archive replay')
@@ -481,12 +487,19 @@ def main():
             repo, root, day, _, _ = continuation._runtime(repo=args.repo, private_root=args.private_root,
                 owner_public_pem=args.owner_public_pem, owner_private_pem=private, day=args.day,
                 clock=continuation.now_utc, mode='measure')
-            outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current,
-                          progress=mark if detailed else None)
+            if args.whole_shortlist:
+                from scripts import keirin_publish_whole_shortlist_confidence as whole
+                outcome = whole.run(repo, root, private, day, continuation.now_utc, progress=mark, skip_current=args.skip_current)
+            else:
+                outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current,
+                              progress=mark if detailed else None)
     except (ValueError, KeyError, TypeError, OSError, TimeoutExpired) as error:
         if detailed:
             emit('hold', error_type=type(error).__name__)
         schema = confidence.MODEL_SCHEMA if args.all_models else confidence.SCHEMA
+        if args.whole_shortlist:
+            from race_ai.keirin_whole_shortlist_confidence import SCHEMA as whole_schema
+            schema = whole_schema
         print(json.dumps(dict(schema=schema, state='HOLD_SHORTLIST_CONFIDENCE_RUNTIME')))
         return 2
     print(json.dumps(outcome, ensure_ascii=False, sort_keys=True, allow_nan=False))

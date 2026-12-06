@@ -29,6 +29,7 @@ _LINE_JOINT_COUNTS = (
     'authenticated_adjacent_pairs', 'official_result_held', 'official_back_or_field_held', 'paired_races',
 )
 T15 = timedelta(minutes=15)
+OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
 _CHIBA = '32'
 # Chiba City dates the last race at the former track to December 2017.
 # Subsequent borrowed meetings and PIST6 do not attest that physical venue.
