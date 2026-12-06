@@ -5,6 +5,7 @@ producer and independent readback before using the facts for model inference.
 """
 from copy import deepcopy
 from datetime import timedelta
+from math import isfinite
 import re
 
 from . import keirin_official_nationwide_extension as extension
@@ -127,7 +128,12 @@ def _contest_layout(args, starters):
         return None, 'RENDERER_VERSION'
     doc = extension.card_api.browser_source._document(args['detail_raw'])
     line = extension.receipt._embedded(doc)['SJ0314']['narabiyoso']
-    if line.get('chushiFlg') != '1':
+    # The pinned renderer suppresses chushiFlg == "0". For JSON scalars,
+    # its loose comparison also matches numeric zero and false.
+    display_flag = line.get('chushiFlg')
+    if (type(display_flag) not in (str, int, float, bool, type(None))
+            or (type(display_flag) is float and not isfinite(display_flag))
+            or display_flag in ('0', 0)):
         return None, 'ACTIVE_DISPLAY_UNVERIFIED'
     if (line.get('kyoHyoji') != 'true' or type(line.get('maxAxixY')) is not int
             or line['maxAxixY'] != 2):
