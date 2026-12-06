@@ -136,10 +136,12 @@ def _read_replay(client, day, run_id, attempt, code_sha, private_pem, at):
     return verified, _replay_cases(report, private, day, observed_at)
 
 
-def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback_at=None, paired_forecasts=None):
+def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback_at=None, paired_forecasts=None,
+                 allow_paired_subset=False):
     if paired_forecasts is not None:
-        _need(len(cases) == len(paired_forecasts) and paired_forecasts.keys() == {race_id for race_id, _, _ in cases},
-              'PAIRED_FORECAST_SUPPORT')
+        race_ids = {race_id for race_id, _, _ in cases}
+        _need(len(race_ids) == len(cases) and paired_forecasts.keys() <= race_ids
+              and (allow_paired_subset or paired_forecasts.keys() == race_ids), 'PAIRED_FORECAST_SUPPORT')
     _known_ancestor(repo, result_commit, _RESULT_REF, 'RESULT_ANCESTRY')
     pin, snapshots = _published_results_at(repo, day, result_commit)
     _need(pin == result_commit, 'RESULT_PIN')
@@ -163,7 +165,7 @@ def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback
         if finish is not None:
             distinct_cutoff_scored += clock(roster_row['published_cutoff_at']) != clock(selection['cutoff_at'])
             row['scores'] = _scores(forecast, finish, None)
-            if paired_forecasts is not None:
+            if paired_forecasts is not None and race_id in paired_forecasts:
                 row['challenger_scores'] = _scores(paired_forecasts[race_id], finish, None)
             for market, values in row['scores'].items():
                 markets.setdefault(market, []).append(values)
@@ -247,20 +249,61 @@ def _read_prospective(repo, day, archive_commit, origin_run_id, private_pem, at)
     rows = native._slots(prepared['slots'])
     _need(native._rows(cases, day) == prepared['slots'] and len(rows) == len(cases)
           and all(rows.get(slot) == row for slot, row in verified.items()), 'PROSPECTIVE_CASE_SLOT_BINDING')
-    admitted = []
+    admitted, witnessed_cases = [], []
     for case in cases:
         if native._rows([case], day)[0]['slot_sha256'] in verified:
             validated = _validated_case(case, day, proof['source_run_id'], sealed_at, prospective=True)
             _need(validated[2]['model_version'] == prepared['model_version'], 'PROSPECTIVE_MODEL_VERSION')
             admitted.append(validated)
+            witnessed_cases.append(case)
     _need(len(admitted) == len(verified), 'PROSPECTIVE_COHORT')
+    study_sha = proof.get('contest_study_sha256')
+    contenders = _prospective_contenders(witnessed_cases, day, study_sha)
     public = dict(archive_commit=archive_commit, origin_run_id=origin_run_id, origin_code_sha=code,
                   origin_evidence_sha256=keeper_sha, origin_proof_sha256=digest(proof),
                   producer_evidence_sha256=report_sha, forecast_cipher_sha256=forecast_sha,
                   verified_slot_set_sha256=proof['verified_slot_set_sha256'],
                   readback_completed_at=readback_at.isoformat(), prepared_forecasts=len(cases),
                   unverified_forecasts_held=len(cases) - len(admitted))
-    return public, admitted
+    return public, admitted, contenders, study_sha
+
+
+def _prospective_contenders(cases, day, study_sha):
+    from . import line_contest_study
+
+    if study_sha != line_contest_study.STUDY_SHA256:
+        return {}
+    contenders = {}
+    try:
+        for case in cases:
+            forecast = line_contest_study.checked_prospective_contest(case, day)
+            if forecast is not None:
+                _need(case['contest_study_sha256'] == study_sha, 'PROSPECTIVE_CONTEST_COHORT')
+                contenders[case['race_id']] = forecast
+    except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+        # A malformed candidate with a valid control must not change the baseline cohort.
+        return {}
+    return contenders
+
+
+def _private_contest_comparison(rows, contenders, study_sha):
+    paired = []
+    matched = 0
+    baseline, challenger = {}, {}
+    for row in rows:
+        if row['race_id'] not in contenders:
+            continue
+        paired.append(dict(row))
+        if 'challenger_scores' not in row:
+            continue
+        matched += 1
+        for market, score in row['scores'].items():
+            baseline.setdefault(market, []).append(score)
+        for market, score in row.pop('challenger_scores').items():
+            challenger.setdefault(market, []).append(score)
+    return dict(contest_study_sha256=study_sha, cohort_forecasts=len(contenders), scored_races=matched,
+                cases=paired, baseline={market: _summarize(scores) for market, scores in baseline.items()},
+                challenger={market: _summarize(scores) for market, scores in challenger.items()})
 
 
 def evaluate_prospective(repo, day, *, archive_commit, origin_run_id, result_commit, private_pem,
@@ -274,11 +317,16 @@ def evaluate_prospective(repo, day, *, archive_commit, origin_run_id, result_com
           and cutoff_policy in (EXACT_MATCH, AFTER_BOTH_CUTOFFS)
           and type(private_pem) is bytes and bool(private_pem), 'PROSPECTIVE_SCOPE')
     try:
-        binding, cases = _read_prospective(repo, day, archive_commit, origin_run_id, private_pem, at)
+        binding, cases, contenders, study_sha = _read_prospective(repo, day, archive_commit, origin_run_id,
+                                                                  private_pem, at)
     except (KeyError, TypeError, ArithmeticError, AttributeError):
         raise ValueError('GORICAL_LINE_HOLD_OUTCOMES_MALFORMED_PROSPECTIVE') from None
     evidence, rows, scores = _score_cases(repo, day, result_commit, cases, at, cutoff_policy,
-                                          readback_at=clock(binding['readback_completed_at']))
+                                          readback_at=clock(binding['readback_completed_at']),
+                                          paired_forecasts=contenders or None, allow_paired_subset=True)
     report = dict(schema=PROSPECTIVE_SCORE_SCHEMA, scope=PROSPECTIVE_SCOPE, day_jst=day, **binding, **evidence,
                   prospective_forecasts=len(cases), official_originals=0, provider_source_requests=0, state_writes=0)
-    return report, dict(report, cases=rows, scores=scores)
+    details = dict(report, cases=rows, scores=scores)
+    if contenders:
+        details['contest_comparison'] = _private_contest_comparison(rows, contenders, study_sha)
+    return report, details

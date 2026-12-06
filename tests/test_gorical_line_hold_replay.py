@@ -1,4 +1,5 @@
 from datetime import timedelta
+from subprocess import TimeoutExpired
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -249,6 +250,71 @@ class LineHoldReplayTests(unittest.TestCase):
         self.assertEqual(private['cases'][0]['forecast']['coverage']['line_source'], 'unknown_no_assumed_team')
         simulate.assert_called_once()
         reader._latest.assert_not_called()
+
+    def test_prospective_contests_have_a_fixed_budget_and_keep_all_controls(self):
+        card, proof = self.source(CONTESTED)
+        cutoff = clock(card['official_cutoff_at'])
+        day = cutoff.astimezone(replay.RACE_TIMEZONE).date().isoformat()
+        started = cutoff - timedelta(minutes=25)
+        card['contest_layout'] = [[1, (2, 7), 3], [4, 5], [6]]
+        cards = {card['race_id'][:-2] + f'{race:02}': (dict(card, race_id=card['race_id'][:-2] + f'{race:02}'), proof)
+                 for race in (1, 2, 3)}
+        store = Mock(head=PIN, day=day, index={'originals': {}})
+        reader = Mock()
+        reader._arguments_for_target.return_value = dict(history_records=(), history_verifier=Mock())
+        order = []
+
+        def simulate_control(inputs, history, **options):
+            order.append('control')
+            return predict(inputs, history, **options)
+
+        def simulate_contest(inputs, history, seed):
+            order.append('candidate')
+            return predict(inputs, history, seed=seed, config=SimulationConfig())
+
+        with (patch('race_ai.gorical.line_contest_study.study_active', return_value=True),
+              patch('race_ai.gorical.line_contest_study.run_bounded_contest', side_effect=simulate_contest),
+              patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=(cards, 0)) as restore,
+              patch.object(replay, 'OfficialHistory', return_value=reader),
+              patch.object(replay, 'predict', side_effect=simulate_control)):
+            report, payload = replay.prepare_line_hold_forecasts(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture', now=lambda: started)
+        self.assertEqual(report['prepared_races'], 3)
+        self.assertEqual(report['target_result_reads'], 0)
+        self.assertTrue(restore.call_args.kwargs['include_contest_layout'])
+        self.assertEqual(order, ['control', 'control', 'control', 'candidate', 'candidate'])
+        self.assertEqual(sum('contest_forecast' in case for case in payload['cases']), 2)
+        self.assertEqual(sum('contest_study_sha256' in case for case in payload['cases']), 2)
+        self.assertTrue(all(case['forecast']['coverage']['line_source'] == 'unknown_no_assumed_team'
+                            for case in payload['cases']))
+
+    def test_optional_prospective_candidate_failure_preserves_the_control(self):
+        card, proof = self.source(CONTESTED)
+        cutoff = clock(card['official_cutoff_at'])
+        day = cutoff.astimezone(replay.RACE_TIMEZONE).date().isoformat()
+        started = cutoff - timedelta(minutes=25)
+        card['contest_layout'] = [[1, (2, 7), 3], [4, 5], [6]]
+        cards = {card['race_id'][:-2] + f'{race:02}': (dict(card, race_id=card['race_id'][:-2] + f'{race:02}'), proof)
+                 for race in (1, 2, 3)}
+        store = Mock(head=PIN, day=day, index={'originals': {}})
+        reader = Mock()
+        reader._arguments_for_target.return_value = dict(history_records=(), history_verifier=Mock())
+
+        with (patch('race_ai.gorical.line_contest_study.study_active', return_value=True),
+              patch.object(replay.records, 'RecordStore', return_value=store),
+              patch.object(replay.line_hold_inputs, 'restore_cards', return_value=(cards, 0)),
+              patch.object(replay, 'OfficialHistory', return_value=reader),
+              patch.object(replay, 'predict', wraps=predict) as controls,
+              patch('race_ai.gorical.line_contest_study.run_bounded_contest',
+                    side_effect=TimeoutExpired(['python'], 5)) as bounded):
+            report, payload = replay.prepare_line_hold_forecasts(
+                '.', day, index_commit=PIN, source_run_id=SOURCE_RUN, private_pem=b'fixture', now=lambda: started)
+        self.assertEqual(controls.call_count, 3)
+        self.assertEqual(bounded.call_count, 2)
+        self.assertEqual(report['prepared_races'], 3)
+        self.assertEqual(len(payload['cases']), 3)
+        self.assertTrue(all('contest_forecast' not in case for case in payload['cases']))
 
     def test_prospective_preparation_holds_a_forecast_that_missed_the_live_clock(self):
         card, proof = self.source()

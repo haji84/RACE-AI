@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from subprocess import SubprocessError
 
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
@@ -12,6 +13,7 @@ from research.chatgpt_dt_r1.official_history import OfficialHistory
 from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sha, clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 
+from . import line_contest_study as contest_study
 from .freeze import _check_card, _utc
 from .model import MODEL_VERSION, SimulationConfig, predict
 from .official import T15, official_model_history_record, official_race
@@ -24,6 +26,7 @@ CONTEST_SCOPE = 'RETROSPECTIVE_OFFICIAL_CONTEST_HYPOTHESES'
 PROSPECTIVE_SCOPE = 'LIVE_OFFICIAL_LINE_HOLD_FORECASTS'
 PREPARED_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_FORECASTS_V1'
 READBACK_RESERVE = timedelta(minutes=5)
+CONTEST_COMPUTE_RESERVE = timedelta(seconds=15)
 _LINE_STATUSES = ('MISSING', 'CONTESTED')
 _SOURCE_PROOF_FIELDS = ('capture_run_id', 'store_sha', 'readback_at', 'producer_zip_sha256', 'readback_zip_sha256',
                         'registry_cipher_sha256', 'receipt_sha256')
@@ -33,16 +36,25 @@ def forecast_slot(day, race_id):
     return digest(dict(scope=PROSPECTIVE_SCOPE, day=day, race_id=race_id))
 
 
-def _contest_hypotheses(layout):
-    # The source projector has validated one two-rider slot at the second position.
-    slot, = (position for group in layout for position in group if isinstance(position, tuple))
-    return [dict(lines=[[occupant if position == slot else position for position in group] for group in layout]
-                       + [[solo]], weight=.5)
-            for occupant, solo in (slot, slot[::-1])]
+def _attach_contest(case, contestant, *, prospective_layout=None):
+    forecast = case['forecast']
+    if (contestant['coverage']['line_source'] != 'supplied_hypotheses'
+            or contestant['marginals'].keys() != forecast['marginals'].keys()
+            or any(contestant[key] != forecast[key] for key in (
+                'race_id', 'cutoff_at', 'inputs_as_of', 'seed', 'training_sha256', 'model_version', 'config'))
+            or contestant['simulation']['trials'] != forecast['simulation']['trials']
+            or len(contestant['simulation']['line_hypothesis_trials']) != 2
+            or not all(contestant['simulation']['line_hypothesis_trials'])):
+        raise ValueError('GORICAL_LINE_CONTEST_FORECAST_BINDING')
+    contestant['simulation'].pop('elapsed_seconds', None)
+    fields = dict(contest_forecast=contestant, contest_forecast_sha256=digest(contestant))
+    if prospective_layout is not None:
+        fields.update(contest_study_sha256=contest_study.STUDY_SHA256, contest_layout_sha256=digest(prospective_layout))
+    case.update(fields)
 
 
 def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, source_run_id, *, cohort,
-                   compare_contest=False):
+                   compare_contest=False, contest_inputs=None):
     cutoff = clock(card['official_cutoff_at'])
     input_at = input_clock.isoformat()
     if proof['capture_run_id'] != source_run_id:
@@ -78,19 +90,12 @@ def _forecast_case(race_id, card, proof, reader, venues, config, input_clock, so
         prior_history=dict(history_proof, strict_races=len(strict_history)),
         forecast=forecast,
     )
+    if contest_inputs is not None:
+        contest_inputs.update(race_inputs=inputs, history=strict_history)
     if compare_contest:
-        hypotheses = _contest_hypotheses(card['contest_layout'])
+        hypotheses = contest_study.contest_hypotheses(card['contest_layout'])
         contestant = predict(dict(inputs, line_hypotheses=hypotheses), strict_history, seed=seed, config=config)
-        if (contestant['coverage']['line_source'] != 'supplied_hypotheses'
-                or contestant['marginals'].keys() != forecast['marginals'].keys()
-                or any(contestant[key] != forecast[key] for key in (
-                    'race_id', 'cutoff_at', 'inputs_as_of', 'seed', 'training_sha256', 'model_version', 'config'))
-                or contestant['simulation']['trials'] != forecast['simulation']['trials']
-                or len(contestant['simulation']['line_hypothesis_trials']) != len(hypotheses)
-                or not all(contestant['simulation']['line_hypothesis_trials'])):
-            raise ValueError('GORICAL_LINE_CONTEST_FORECAST_BINDING')
-        contestant['simulation'].pop('elapsed_seconds', None)
-        case.update(contest_forecast=contestant, contest_forecast_sha256=digest(contestant))
+        _attach_contest(case, contestant, prospective_layout=card['contest_layout'] if cohort == 'prospective' else None)
     return case
 
 
@@ -226,12 +231,15 @@ def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, priva
     store = records.RecordStore(repo, day, index_commit=index_commit, reuse_owner_key=True)
     if store.head != index_commit or store.day != day:
         raise ValueError('GORICAL_LINE_HOLD_PROSPECTIVE_ARCHIVE')
-    cards, source_held, source_registry_held = _restore_cards(store, source_run_id, private_pem, started,
-                                                             fresh_source_commit=fresh_source_commit)
+    enrollment_open = contest_study.study_active(day)
+    cards, source_held, source_registry_held = _restore_cards(
+        store, source_run_id, private_pem, started, fresh_source_commit=fresh_source_commit,
+        include_contest_layout=enrollment_open)
     candidates = {race_id: (card, proof) for race_id, (card, proof) in cards.items()
                   if (card['line_status'] in _LINE_STATUSES and race_id not in store.index['originals']
                       and forecast_slot(day, race_id) not in retained_slots)}
     cases = []
+    contest_work = []
     if candidates:
         reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
         venues = VenueStore.load()
@@ -241,13 +249,32 @@ def prepare_line_hold_forecasts(repo, day, *, index_commit, source_run_id, priva
             input_at = _utc(now())
             if not started <= input_at <= cutoff - T15 - READBACK_RESERVE:
                 continue
+            enroll = (enrollment_open and card['line_status'] == 'CONTESTED' and bool(card.get('contest_layout'))
+                      and len(contest_work) < contest_study.MAX_TRIAL_PAIRS_PER_RUN)
+            trial_inputs = {} if enroll else None
             try:
                 case = _forecast_case(race_id, card, proof, reader, venues, config, input_at,
-                                      source_run_id, cohort='prospective')
+                                      source_run_id, cohort='prospective', contest_inputs=trial_inputs)
             except (ArithmeticError, KeyError, OSError, TypeError, ValueError):
                 continue
             if input_at <= _utc(now()) <= cutoff - T15 - READBACK_RESERVE:
                 cases.append(case)
+                if trial_inputs is not None:
+                    contest_work.append((case, card['contest_layout'], trial_inputs))
+    if contest_work:
+        # Finish the usual controls first, then reserve sealing time for the earliest one.
+        seal_deadline = min(clock(case['cutoff_at']) for case in cases) - T15 - READBACK_RESERVE
+        for case, layout, trial_inputs in contest_work:
+            if _utc(now()) + CONTEST_COMPUTE_RESERVE > seal_deadline:
+                break
+            try:
+                contender = contest_study.run_bounded_contest(
+                    dict(trial_inputs['race_inputs'], line_hypotheses=contest_study.contest_hypotheses(layout)),
+                    trial_inputs['history'], case['forecast']['seed'])
+                if _utc(now()) <= seal_deadline:
+                    _attach_contest(case, contender, prospective_layout=layout)
+            except (ArithmeticError, AttributeError, KeyError, OSError, SubprocessError, TypeError, ValueError):
+                continue
     report = dict(schema=PREPARED_SCHEMA, scope=PROSPECTIVE_SCOPE, day_jst=day, index_commit=index_commit,
                   source_run_id=source_run_id, model_version=MODEL_VERSION, prepared_races=len(cases),
                   source_cards_verified=len(candidates), source_registry_held=source_registry_held,

@@ -12,15 +12,16 @@ from race_ai import keirin_github_origin_evidence as origin
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai import keirin_official_run_history as codec
-from race_ai.gorical import line_hold_replay as replay
+from race_ai.gorical import line_contest_study as contest_study, line_hold_replay as replay
 from race_ai.gorical.line_hold_outcomes import _validated_case
-from race_ai.gorical.official import T15
+from race_ai.gorical.official import T15, official_race
 from race_ai.gorical.origin import DISPATCH_ACTOR, DISPATCH_ACTOR_ID
 from race_ai.gorical.score_privacy import (
     OFFICIAL_LINE_HOLD_FORECAST_SCOPE as CIPHER_SCOPE, check_score_metrics, open_score_metrics, seal_score_metrics,
 )
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
+from research.chatgpt_dt_r1.venues import VenueStore
 
 
 WORKFLOW = '.github/workflows/keirin-gorical-line-hold-shadow.yml'
@@ -186,11 +187,15 @@ def _readback(args, first, head, run_id, private, notice):
     _need(metrics['report'] == prepared and type(cases) is list and _rows(cases, day) == prepared['slots'],
           'DECRYPTED_REPORT_BINDING')
     current = _current_store(args.repo, day, prepared['index_commit'])
+    has_contest = any(contest_study.CONTEST_FIELDS & case.keys() for case in cases)
     cards, _, registry_held = replay._restore_cards(
         current, prepared['source_run_id'], private, datetime.now(timezone.utc),
-        fresh_source_commit=notice['head_sha'] if notice is not None else None)
+        fresh_source_commit=notice['head_sha'] if notice is not None else None, include_contest_layout=has_contest)
     _need(not registry_held, 'OFFICIAL_SOURCE_READBACK')
+    venues = None
     witnessed = []
+    verified_contests = 0
+    contest_readback_complete = True
     for case in cases:
         race_id, starter, _ = _validated_case(case, day, prepared['source_run_id'], sealed_at, prospective=True)
         inputs = clock(case['inputs_as_of'])
@@ -205,10 +210,27 @@ def _readback(args, first, head, run_id, private, notice):
               and source['source_sha256'] == case['source_sha256']
               and starter['starter_cars'] == sorted(rider['car'] for rider in source['riders']),
               'DECRYPTED_OFFICIAL_SOURCE')
+        contest_verified = None
+        if contest_study.CONTEST_FIELDS & case.keys():
+            try:
+                contest_study.checked_prospective_contest(case, day)
+                if venues is None:
+                    venues = VenueStore.load()
+                race_inputs = official_race(target, case['inputs_as_of'], venues=venues)
+                contest_study.verify_official_contest_input(case, race_inputs, source.get('contest_layout'))
+                contest_verified = True
+            except (ArithmeticError, AttributeError, KeyError, OSError, TypeError, ValueError):
+                contest_verified = False
         if datetime.now(timezone.utc) <= cutoff - T15:
             witnessed.append(case)
-    return dict(schema=READBACK_SCHEMA, day_jst=day, producer_evidence_sha256=digest(prepared),
-                metrics_cipher_sha256=sha256(raw).hexdigest(), slots=_rows(witnessed, day))
+            if contest_verified is not None:
+                contest_readback_complete &= contest_verified
+                verified_contests += int(contest_verified)
+    report = dict(schema=READBACK_SCHEMA, day_jst=day, producer_evidence_sha256=digest(prepared),
+                  metrics_cipher_sha256=sha256(raw).hexdigest(), slots=_rows(witnessed, day))
+    if verified_contests and contest_readback_complete:
+        report['contest_study_sha256'] = contest_study.STUDY_SHA256
+    return report
 
 
 def _verified_slots(first, second):
@@ -231,7 +253,7 @@ def _attest(first, second, head, run_id):
     day, prepared, raw, _ = _checked_producer(first, head, run_id)
     _need(second['report']['schema'] == READBACK_SCHEMA and second['report']['day_jst'] == day, 'READBACK_REPORT')
     verified = _verified_slots(first, second)
-    return dict(schema=ORIGIN_SCHEMA, day_jst=day, source_run_id=prepared['source_run_id'], run_id=run_id,
+    report = dict(schema=ORIGIN_SCHEMA, day_jst=day, source_run_id=prepared['source_run_id'], run_id=run_id,
                 code_commit=head, index_commit=prepared['index_commit'], prepared_races=prepared['prepared_races'],
                 strict_history_races=prepared['strict_history_races'],
                 history_backed_forecasts=prepared['history_backed_forecasts'],
@@ -240,6 +262,10 @@ def _attest(first, second, head, run_id):
                 metrics_cipher_sha256=sha256(raw).hexdigest(), jobs=[first['job_id'], second['job_id']],
                 artifacts=[first['artifact_id'], second['artifact_id']],
                 artifact_zip_sha256=[first['archive_sha256'], second['archive_sha256']])
+    if 'contest_study_sha256' in second['report']:
+        _need(second['report']['contest_study_sha256'] == contest_study.STUDY_SHA256, 'CONTEST_STUDY_BINDING')
+        report['contest_study_sha256'] = contest_study.STUDY_SHA256
+    return report
 
 
 def main():
