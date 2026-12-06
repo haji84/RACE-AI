@@ -974,6 +974,76 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(context.ensure.call_count, 0)
         self.assertEqual(store.read.call_count, 0)
 
+    def test_scoped_finish_requires_verified_payouts_for_each_requested_slot(self):
+        api = self.api()
+        day = '2030-01-15'
+        prior, fresh, other = (f'2030011598{number:02d}' for number in range(1, 4))
+        clock = lambda: datetime.fromisoformat(day + 'T15:00:00+09:00')
+        requested = {api.model.digest(dict(day_jst=day, race_id=rid)) for rid in (prior, fresh)}
+        original = dict(race_id=fresh, day_jst=day)
+        doc = {'races': []}
+
+        cases = ((False, False, True), (True, False, True), (True, True, True), (True, False, False))
+        for payout_verified, delivery_failed, fresh_readback in cases:
+            with self.subTest(payout_verified=payout_verified, delivery_failed=delivery_failed,
+                              fresh_readback=fresh_readback):
+                store = FakeStore('/synthetic', day)
+                store.index['originals'] = {
+                    rid: dict(race_id=rid, cutoff_at=day + 'T12:00:00+09:00', evidence_sha256='a' * 64)
+                    for rid in (prior, fresh, other)
+                }
+                previous = dict(monetary_complete=True, evidence_sha256='b' * 64)
+                store.index['results'] = {prior: [previous]}
+                store.read = Mock(return_value=original)
+                store.last_append_commit = 'b' * 40 if fresh_readback else None
+
+                def append(**kwargs):
+                    self.assertEqual(kwargs['race_id'], fresh)
+                    row = dict(evidence_sha256='c' * 64, monetary_complete=kwargs['monetary_complete'])
+                    store.index['results'][fresh] = [row]
+                    return row
+
+                def replay_record(_, original_meta, result, private):
+                    if original_meta['race_id'] == fresh and not fresh_readback:
+                        raise ValueError('FIXTURE_ARCHIVED_CIPHERTEXT_MISSING')
+                    return doc
+
+                context = api.SettlementContext()
+                context.ensure = Mock(return_value=Mock(halted=False))
+                scored = dict(monetary_comparison_eligible=payout_verified, comparison=None)
+                ack = {'published_races': 1}
+                with (patch.dict('os.environ', {'GITHUB_RUN_ID': '123456789'}),
+                      patch.object(api.records, 'RecordStore', return_value=store),
+                      patch.object(store, 'append', side_effect=append),
+                      patch.object(api.records, 'admit_original', return_value=(original, {})),
+                      patch.object(api.extension, 'collect_day_inventory', return_value={'registry': {}}),
+                      patch.object(api.sources, 'collect_final', return_value={}) as collect,
+                      patch.object(api.records, 'archived_original', return_value=(b'base', None)),
+                      patch.object(api.records, 'compare_result', return_value=scored),
+                      patch.object(api.records, 'result_updates', return_value=doc),
+                      patch.object(api.records, 'replay_saved_result', side_effect=replay_record) as replay,
+                      patch.object(api, '_publish_result', return_value=ack,
+                                   side_effect=[ValueError('FIXTURE_PUBLICATION_FAILED'), ack]
+                                   if delivery_failed else None) as publish,
+                      patch.object(api, '_join_updates', return_value=doc)):
+                    report = api.settle_tick(repo='/synthetic', owner_private_pem=self.private,
+                        private_root='/private', clock=clock, context=context, days=[day],
+                        source_commit='a' * 40, slot_hashes=requested)
+                    if delivery_failed:
+                        retry = api.settle_tick(repo='/synthetic', owner_private_pem=self.private,
+                            private_root='/private', clock=clock, context=context, days=[day],
+                            source_commit='a' * 40, slot_hashes=requested)
+                        self.assertTrue(retry['requested_slots_complete'])
+                        self.assertEqual(retry['publication_acks'], 1)
+                        self.assertTrue(retry['no_provider_tick'])
+                collect.assert_called_once()
+                context.ensure.assert_called_once()
+                self.assertEqual(report.get('requested_slots_complete', False),
+                                 payout_verified and not delivery_failed and fresh_readback)
+                self.assertEqual(report['publication_acks'], int(not delivery_failed))
+                self.assertEqual(publish.call_count, 2 if delivery_failed else 1)
+                self.assertEqual(replay.call_count, 2 if delivery_failed or not fresh_readback else int(payout_verified))
+
     def test_scoped_final_result_hold_reports_only_known_parser_codes(self):
         api = self.api()
         day, race_id = '2030-01-15', '203001159801'
