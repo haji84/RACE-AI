@@ -80,6 +80,29 @@ class OfficialLineHoldEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evidence.build(args, receipt, CONTESTED, now=now)
 
+    def test_fragmented_layout_is_admitted_without_rewriting_old_hold(self):
+        def five_groups(line):
+            line['lineKeitai'] = 'コマ切れ'
+            for rider, pos in zip(line['shaban'], (1, 2, 4, 5, 7, 9, 11), strict=True):
+                rider['ichi'] = str(pos)
+
+        args, receipt, now = fixture(mutate_line=five_groups)
+        starter_args = {key: value for key, value in args.items() if key != 'line_view_source'}
+        starter = extension.parse_extension_starter(**starter_args, now=now)
+        previously_saved = dict(schema=evidence.SCHEMA, race_id=starter['race_id'],
+            official_cutoff_at=starter['official_cutoff_at'], validated_at=now.isoformat(), reason=MISMATCH,
+            line_status='MISSING', card_arguments=args, detail_receipt=receipt)
+
+        restored = evidence.verify(previously_saved, now=now + timedelta(days=1))
+        self.assertEqual(restored['line_groups'], [])
+        self.assertEqual(restored['published_line_groups'], [])
+        self.assertFalse(restored['lines_known'])
+        self.assertTrue(restored['historical_fragmented_label_hold'])
+        with self.assertRaisesRegex(ValueError, 'LINE_ALREADY_VALID'):
+            evidence.build(args, receipt, MISMATCH, now=now)
+        self.assertEqual(extension.parse_extension_card(**args, now=now)['line_prediction']['groups'],
+                         [[1, 2], [3, 4], [5], [6], [7]])
+
     def test_rejects_receipt_token_route_digest_or_clock_change(self):
         args, receipt, now = fixture()
         changes = (

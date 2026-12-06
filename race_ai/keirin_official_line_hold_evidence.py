@@ -11,8 +11,9 @@ from .keirin_official_form_history import _aware
 
 SCHEMA = 'RACE_AI_KEIRIN_OFFICIAL_LINE_HOLD_STARTER_EVIDENCE_V1'
 CONTESTED = 'OFFICIAL_EXTENSION_CONTESTED_OR_MULTILEVEL_LINE_UNSUPPORTED'
+GROUP_COUNT_MISMATCH = 'OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH'
 LINE_STATUS = {
-    'OFFICIAL_EXTENSION_LINE_LABEL_GROUP_COUNT_MISMATCH': 'MISSING',
+    GROUP_COUNT_MISMATCH: 'MISSING',
     CONTESTED: 'CONTESTED',
 }
 _CARD_FIELDS = frozenset(('list_raw', 'detail_raw', 'expected_day', 'venue_code', 'race_number',
@@ -33,7 +34,7 @@ def _need(ok, code):
         raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_' + code)
 
 
-def _replay(args, detail_receipt, reason, at):
+def _replay(args, detail_receipt, reason, at, *, from_archive=False):
     _need(type(args) is dict and set(args) == _CARD_FIELDS and
           type(detail_receipt) is dict and set(detail_receipt) == _RECEIPT_FIELDS and
           type(reason) is str and reason in LINE_STATUS, 'SCHEMA')
@@ -75,21 +76,30 @@ def _replay(args, detail_receipt, reason, at):
           captured_at=_aware(line_view['observed_at']).isoformat(), bytes_sha256=line_view['expected_sha256'],
           kind='PROGRAM'), 'LINE_VIEW_RECEIPT')
     extension._source(line_view['raw_bytes'], line_view['expected_sha256'])
+    historical_fragmented_hold = False
     try:
-        extension.parse_published_lines(args['detail_raw'], detail_sha256=args['detail_sha256'],
+        layout = extension.parse_published_lines(args['detail_raw'], detail_sha256=args['detail_sha256'],
             starters=[rider['car'] for rider in card['riders']], competition=card['competition'],
             line_view_source=line_view)
     except extension.OfficialExtensionError as error:
         _need(str(error) == reason, 'LINE_HOLD_CHANGED')
     else:
-        raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_LINE_ALREADY_VALID')
+        # Older receipts classified an otherwise valid layout above four groups as held.
+        historical_fragmented_hold = (
+            from_archive and reason == GROUP_COUNT_MISMATCH and len(layout['groups']) > 4
+            and extension.receipt._embedded(doc)['SJ0314']['narabiyoso']['lineKeitai'] == 'コマ切れ'
+        )
+        _need(historical_fragmented_hold, 'LINE_ALREADY_VALID')
     if reason == CONTESTED:
         line = extension.receipt._embedded(doc)['SJ0314']['narabiyoso']
         levels = line.get('maxAxixY')
         _need(line.get('kyoHyoji') == 'true' or (type(levels) is int and levels > 1),
               'CONTEST_NOT_PUBLISHED')
-    return dict(card, line_status=LINE_STATUS[reason], line_groups=[], published_line_groups=[],
-                lines_known=False, lines_applicable=True)
+    rebuilt = dict(card, line_status=LINE_STATUS[reason], line_groups=[], published_line_groups=[],
+                   lines_known=False, lines_applicable=True)
+    if historical_fragmented_hold:
+        rebuilt['historical_fragmented_label_hold'] = True
+    return rebuilt
 
 
 def build(card_arguments, detail_receipt, reason, *, now):
@@ -111,7 +121,7 @@ def verify(record, *, now):
     at = _aware(record['validated_at'])
     _need(record['validated_at'] == at.isoformat() and at <= _aware(now), 'VALIDATION_CLOCK')
     try:
-        card = _replay(record['card_arguments'], record['detail_receipt'], record['reason'], at)
+        card = _replay(record['card_arguments'], record['detail_receipt'], record['reason'], at, from_archive=True)
     except (KeyError, TypeError, StopIteration):
         raise OfficialLineHoldEvidenceError('OFFICIAL_LINE_HOLD_MALFORMED_INPUT') from None
     _need(all(record[field] == card[field] for field in ('race_id', 'official_cutoff_at', 'line_status')),

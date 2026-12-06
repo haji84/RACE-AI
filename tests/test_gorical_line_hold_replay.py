@@ -79,6 +79,14 @@ class LineHoldReplayTests(unittest.TestCase):
                 for value in (card['race_id'], card['riders'][0]['registration_id'], 'trifecta', 'forecast"', 'receipt_sha256'):
                     self.assertNotIn(value, json.dumps(public))
 
+    def test_reports_restored_fragmented_layout_without_assuming_lines(self):
+        card, proof = self.source()
+        card['historical_fragmented_label_hold'] = True
+        public, private, _, simulate = self.invoke(card, proof)
+        self.assertEqual(public['historical_fragmented_label_hold_cards'], 1)
+        self.assertEqual(private['cases'][0]['forecast']['coverage']['line_source'], 'unknown_no_assumed_team')
+        self.assertNotIn('lines', simulate.call_args.args[0])
+
     def test_holds_source_history_and_prediction_clock_gaps_without_forecasting(self):
         card, proof = self.source()
         cutoff = clock(card['official_cutoff_at'])
