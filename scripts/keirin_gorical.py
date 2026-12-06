@@ -152,6 +152,10 @@ def _parser():
     certified_learning.add_argument('--repo', type=Path, required=True)
     certified_learning.add_argument('--index-commit', required=True)
     certified_learning.add_argument('--sealed-metrics', type=Path, required=True)
+    certified_calibration = commands.add_parser('certified-rider-calibration',
+                                               help='Fit and check the registered ordered calibration replay.')
+    certified_calibration.add_argument('--repo', type=Path, required=True)
+    certified_calibration.add_argument('--index-commit', required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -596,6 +600,18 @@ def main(argv=None):
             if saved != metrics:
                 raise ValueError('GORICAL_CERTIFIED_LEARNING_METRICS_READBACK')
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'certified-rider-calibration':
+            from race_ai.gorical.certified_calibration import run_certified_calibration
+            from research.chatgpt_dt_r1.policy import digest
+
+            _require_protected_replay(args.repo, 'certified-rider-learning',
+                                      '.github/workflows/keirin-gorical-rider-training-admission.yml',
+                                      'GORICAL_CERTIFIED_CALIBRATION')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report = run_certified_calibration(args.repo, args.index_commit, private)
+            print(json.dumps(dict(report, evidence_sha256=digest(report)), sort_keys=True, ensure_ascii=True,
+                             allow_nan=False))
             return 0
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit

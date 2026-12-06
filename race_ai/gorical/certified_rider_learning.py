@@ -102,8 +102,11 @@ def _fixed_targets(store, expected):
     return joined
 
 
-def _attach_truth(store, reader, rid, case, ending):
-    meta, versions = store.index['originals'][rid], store.index['results'][rid]
+def _attach_truth(store, reader, rid, case, ending, *, revisions=None):
+    meta = store.index['originals'][rid]
+    versions = store.index['results'][rid] if revisions is None else revisions
+    if not versions:
+        raise ValueError('GORICAL_CERTIFIED_EVALUATION_TRUTH')
     row = reader._latest(store, meta, versions, ending)
     truth = official_model_history_record(row, ending.isoformat()) if row else None
     if (row is None or row['race_class'] == 'L1' or truth is None or _roster(truth) != _roster(case)
@@ -140,15 +143,22 @@ def _metric_report(paired):
     return dict(scores=summary, with_certified_against=difference)
 
 
-def run_certified_rider_learning(repo, archive_commit, private_pem):
+def _registered_learning_study(repo, archive_commit):
     study = json.loads((repo / _REGISTRATION).read_bytes())
     registration = checked_sha(study.pop('registration_sha256'))
     train, evaluation = study['training'], study['evaluation']
-    if (not private_pem or study['schema'] != 'GORICAL_CERTIFIED_RIDER_LEARNING_REGISTRATION_V1'
+    if (study['schema'] != 'GORICAL_CERTIFIED_RIDER_LEARNING_REGISTRATION_V1'
             or study['archive_commit'] != archive_commit or digest(study) != registration
             or tuple(study['study_arms']) != _ARMS or study['trials'] != SimulationConfig().trials
             or not train or not evaluation or max(train) >= min(evaluation)):
         raise ValueError('GORICAL_CERTIFIED_LEARNING_REGISTRATION')
+    return study, registration
+
+
+def _certified_history(repo, archive_commit, private_pem, study):
+    if not private_pem:
+        raise ValueError('GORICAL_CERTIFIED_LEARNING_REGISTRATION')
+    train = study['training']
     scope, admission = _registered_training_scope(repo, archive_commit)
     if admission != study['admission_scope_sha256'] or train.keys() != scope['days'].keys():
         raise ValueError('GORICAL_CERTIFIED_ADMISSION_SCOPE')
@@ -163,6 +173,10 @@ def run_certified_rider_learning(repo, archive_commit, private_pem):
             expected['scope_sha256'], expected['admitted'], expected['result_as_of']
         ):
             raise ValueError('GORICAL_CERTIFIED_ADMISSION_RECEIPT_CHANGED')
+    return certified
+
+
+def _freeze_forecasts(repo, archive_commit, private_pem, certified, evaluation, *, arm_names=_ARMS):
     stores = {day: records.RecordStore(repo, day, index_commit=archive_commit, reuse_owner_key=True)
               for day in evaluation}
     reader = OfficialHistory(next(iter(stores.values())), private_pem, include_back=True,
@@ -205,7 +219,7 @@ def run_certified_rider_learning(repo, archive_commit, private_pem):
             try:
                 normal = _prior_history(reader, priors, card, at)
                 histories, used = _training_arms(card, normal, certified, first_holdout)
-                output = _paired_forecasts(card, histories, config)
+                output = _paired_forecasts(card, {arm: histories[arm] for arm in arm_names}, config)
             except archive.GitCipherArchiveError:
                 raise
             except (_HistoryHold, KeyError, TypeError, ValueError):
@@ -213,6 +227,15 @@ def run_certified_rider_learning(repo, archive_commit, private_pem):
                 continue
             added = used - {row['race_id'] for row in histories['current_7d']}
             forecasts[day].append((rid, card, output, used, added))
+    return stores, reader, counts, forecasts
+
+
+def run_certified_rider_learning(repo, archive_commit, private_pem):
+    study, registration = _registered_learning_study(repo, archive_commit)
+    certified = _certified_history(repo, archive_commit, private_pem, study)
+    evaluation = study['evaluation']
+    stores, reader, counts, forecasts = _freeze_forecasts(repo, archive_commit, private_pem, certified, evaluation)
+    config, first_holdout = SimulationConfig(), min(evaluation)
     # All models and histories for both days are fixed before replaying evaluation results.
     frozen = digest([[day, rid, [[arms[arm]['input_sha256'], digest(arms[arm]['trifecta'])] for arm in _ARMS]]
                      for day, cases in forecasts.items() for rid, _, arms, _, _ in cases])
