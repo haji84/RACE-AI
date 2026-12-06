@@ -29,6 +29,11 @@ _LINE_JOINT_COUNTS = (
     'authenticated_adjacent_pairs', 'official_result_held', 'official_back_or_field_held', 'paired_races',
 )
 T15 = timedelta(minutes=15)
+_CHIBA = '32'
+# Chiba City dates the last race at the former track to December 2017.
+# Subsequent borrowed meetings and PIST6 do not attest that physical venue.
+# https://www.city.chiba.jp/keizainosei/keizai/koeijigyo/250keirin-jigyougaiyou.html
+_CHIBA_STANDARD_END_EXCLUSIVE = '2018-01-01'
 _CUTOFF_BANDS = (('morning', 6, 12), ('afternoon', 12, 18), ('evening', 18, 21), ('late', 21, 6))
 _ROLE_PRIOR_STARTS = 8
 _ROLE_FORM_BOUND = 0.25
@@ -80,6 +85,13 @@ def _context(row, venues=None, at=None):
     return {key: value for key, value in outcome.items() if value is not None}
 
 
+def _chiba_standard_era_unsupported(row):
+    if row['venue_code'] != _CHIBA:
+        return False
+    check_race_day(row['day'], row['cutoff_at'])
+    return row['day'] >= _CHIBA_STANDARD_END_EXCLUSIVE
+
+
 def official_race(row, prediction_at, *, venues=None):
     """Project an existing re-admitted official input for the model."""
     at, cutoff = clock(prediction_at), clock(row['cutoff_at'])
@@ -88,8 +100,13 @@ def official_race(row, prediction_at, *, venues=None):
             row.get('pre_cutoff_authenticated') is not True or
             not clock(row['source_verified_at']) <= at <= cutoff - T15):
         raise ValueError('GORICAL_OFFICIAL_SOURCE_NOT_AVAILABLE_BY_T15')
+    if _chiba_standard_era_unsupported(row):
+        raise ValueError('GORICAL_CHIBA_STANDARD_VENUE_ERA_UNSUPPORTED')
+    context = _context(row, venues, prediction_at)
+    if row['venue_code'] == _CHIBA and context.get('lap_m') != 500:
+        raise ValueError('GORICAL_CHIBA_LEGACY_GEOMETRY_REQUIRED')
     race = dict(race_id=row['race_id'], cutoff_at=row['cutoff_at'], inputs_as_of=at.isoformat(),
-                entrants=_entrants(row), context=_context(row, venues, prediction_at))
+                entrants=_entrants(row), context=context)
     if row.get('lines_known'):
         race['lines'] = row['line_groups']
     return race
@@ -106,7 +123,7 @@ def _admitted_result_at(row, prediction_at):
 def official_history_record(row, prediction_at):
     """Admit strict finishes available to the reader before the input clock."""
     available = _admitted_result_at(row, prediction_at)
-    if available is None:
+    if available is None or _chiba_standard_era_unsupported(row):
         return None
     entrants = _entrants(row)
     results = row['result_rows']

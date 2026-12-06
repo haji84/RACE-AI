@@ -53,6 +53,43 @@ class GoricalOfficialTests(unittest.TestCase):
         self.row['result_rows'][1]['rank'] = 1
         self.assertIsNone(official_history_record(self.row, after))
 
+    def test_chiba_venue_label_cannot_admit_post_legacy_forecast_or_history(self):
+        from research.chatgpt_dt_r1.venues import VenueStore
+
+        for day in ('2018-01-01', '2025-07-13'):
+            row = dict(self.row, day=day, venue_code='32', race_id=day.replace('-', '') + '3201',
+                       cutoff_at=f'{day}T00:48:00+00:00', source_verified_at=f'{day}T00:25:00+00:00',
+                       result_at=f'{day}T01:45:00+00:00')
+            with self.subTest(day=day):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_CHIBA_STANDARD_VENUE_ERA_UNSUPPORTED'):
+                    official_race(row, f'{day}T00:30:00+00:00', venues=VenueStore.load())
+                self.assertIsNone(official_history_record(row, f'{day}T02:00:00+00:00'))
+
+    def test_dated_legacy_chiba_shape_remains_eligible_without_a_default_lap(self):
+        from research.chatgpt_dt_r1.venues import VenueStore
+
+        day = '2017-12-17'
+        row = dict(self.row, day=day, venue_code='32', race_id='201712173201',
+                   cutoff_at=f'{day}T00:48:00+00:00', source_verified_at=f'{day}T00:25:00+00:00',
+                   result_at=f'{day}T01:45:00+00:00')
+        at = f'{day}T00:30:00+00:00'
+        dated = VenueStore.from_records([dict(
+            venue_code='32', name='historical fixture', source_url='https://example.com/chiba',
+            source_sha256='1' * 64, retrieved_at='2017-10-01T00:00:00+00:00',
+            effective_from='2017-10-01', effective_to='2018-01-01', geometry_scope='dated', circumference_m=500)])
+        self.assertEqual(official_race(row, at, venues=dated)['context']['lap_m'], 500)
+        self.assertIsNotNone(official_history_record(row, f'{day}T02:00:00+00:00'))
+        with self.assertRaisesRegex(ValueError, 'GORICAL_CHIBA_LEGACY_GEOMETRY_REQUIRED'):
+            official_race(row, at, venues=VenueStore.load())
+
+    def test_six_entries_do_not_identify_a_standard_race_as_pist6(self):
+        riders = [dict(self.row['riders'][0], car=car, official_registration_id=f'01200{car}')
+                  for car in range(1, 7)]
+        row = dict(self.row, riders=riders, lines_known=False,
+                   result_rows=[dict(car=car, rank=car, status='FINISHED') for car in range(1, 7)])
+        self.assertEqual(len(official_race(row, '2026-12-01T00:30:00+00:00')['entrants']), 6)
+        self.assertIsNotNone(official_history_record(row, '2026-12-01T02:00:00+00:00'))
+
 
 class GoricalOfficialTimeBandTests(unittest.TestCase):
     def setUp(self):
