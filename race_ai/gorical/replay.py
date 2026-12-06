@@ -82,7 +82,7 @@ def _ticket(cars):
     return '-'.join(map(str, cars))
 
 
-def race_metrics(distribution, finish, *, top_k=4):
+def race_metrics(distribution, finish, *, top_k=4, additional_cutoffs=()):
     truth = _ticket(finish)
     if (not distribution or truth not in distribution or
             any(not math.isfinite(value) or not 0 <= value <= 1 for value in distribution.values()) or
@@ -95,7 +95,7 @@ def race_metrics(distribution, finish, *, top_k=4):
     return {
         'log_loss': -math.log(correct),
         'brier': math.fsum(value * value for value in probabilities.values()) + 1 - 2 * correct,
-        'hit1': int(best[0] == truth), f'hit{top_k}': int(truth in best[:top_k]),
+        **{f'hit{k}': int(truth in best[:k]) for k in (1, top_k, *additional_cutoffs)},
         'confidence': probabilities[best[0]],
     }
 

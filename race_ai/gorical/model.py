@@ -61,6 +61,8 @@ _CONTEXT_NUMERIC = {
     'travel_km': (0, 5000), 'meeting_day': (1, 10),
 }
 _CONTEXT_LABELS = ('venue', 'time_band', 'round_type', 'season', 'grade', 'grade_round')
+_VENUE_AFFINITY_MODES = ('current', 'nationwide', 'circumference', 'venue', 'hierarchical')
+_VENUE_AFFINITY_FIELDS = frozenset(('venue', 'lap_m', 'bank_angle_deg', 'straight_m'))
 
 
 @dataclass(frozen=True)
@@ -399,11 +401,44 @@ def _damped_ability_adjustment(daily_scores, config):
     return max(-.15, min(.15, slope * min(1.0, -center_x)))
 
 
-def _rider_state(card, history, as_of, config, profile_samples=None):
+def _venue_affinity_relation(current, past):
+    """Group observations only where both known venue identities share a known circumference."""
+    venue, past_venue = current.get('venue'), past.get('venue')
+    if venue and past_venue and current.get('lap_m') is not None and current['lap_m'] == past.get('lap_m'):
+        return 'venue' if venue == past_venue else 'peer'
+    return None
+
+
+def _conditioned_venue_affinity(rows, baseline, nationwide, config, mode):
+    counts = {'venue': [0.0, 0.0], 'peer': [0.0, 0.0]}
+    for days, score, *_, relation in rows:
+        if relation is not None:
+            weight = exp(-days * log(2) / config.baseline_days)
+            counts[relation][0] += weight * (score - baseline)
+            counts[relation][1] += weight
+    venue_sum, venue_weight = counts['venue']
+    peer_sum, peer_weight = counts['peer']
+    strength = 2 * config.shrinkage
+    if mode == 'circumference':
+        venue_sum += peer_sum
+        venue_weight += peer_weight
+        return (venue_sum + strength * nationwide) / (venue_weight + strength) if venue_weight else nationwide
+
+    parent = nationwide
+    if mode == 'hierarchical' and peer_weight:
+        # The overall baseline uses all form. This update uses only other tracks of the same length.
+        parent = (peer_sum + strength * nationwide) / (peer_weight + strength)
+    return (venue_sum + strength * parent) / (venue_weight + strength) if venue_weight else parent
+
+
+def _rider_state(card, history, as_of, config, profile_samples=None, *, venue_mode='current'):
     samples = {rider['rider_id']: [] for rider in card['cars'].values()}
     trend_samples = {rider: {} for rider in samples} if config.ability_trend else None
     target_day = as_of.astimezone(JST).date() if trend_samples is not None else None
     context = card['context']
+    common_context = context if venue_mode == 'current' else {
+        key: value for key, value in context.items() if key not in _VENUE_AFFINITY_FIELDS
+    }
     for available, _, race_at, entrants, finish, observations, past_context, motion, activity_day in history:
         days = (as_of - (race_at or available)).total_seconds() / 86400
         if race_at is None and activity_day is not None:
@@ -415,7 +450,9 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
                 trend_age = (target_day - event_day).days
         ratings = [rider['pre_rating'] for rider in entrants.values() if rider['pre_rating'] is not None]
         average_rating = sum(ratings) / len(ratings) if len(ratings) >= 3 else None
-        match = _context_match(context, past_context)
+        match = _context_match(common_context, past_context)
+        relation = (_venue_affinity_relation(context, past_context)
+                    if venue_mode not in ('current', 'nationwide') else None)
         for position, car in enumerate(finish):
             rider = entrants[car]
             if rider['rider_id'] not in samples:
@@ -430,7 +467,7 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
                 for stage, (leader, quality, _, _) in observations.items()
             }
             samples[rider['rider_id']].append(
-                (days, relative_finish, bool(race_at or activity_day), fronts, match, motion.get(car, ()))
+                (days, relative_finish, bool(race_at or activity_day), fronts, match, motion.get(car, ()), relation)
             )
     ratings = [rider['pre_rating'] for rider in card['cars'].values() if rider['pre_rating'] is not None]
     center = sum(ratings) / len(ratings) if len(ratings) >= 3 else None
@@ -441,7 +478,7 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
         tactic_sum = tactic_weight = early_sum = early_weight = 0.0
         dated = []
         movement = {name: [] for name in _MOTION_SCHEMAS}
-        for days, score, has_date, fronts, match, measurements in rows:
+        for days, score, has_date, fronts, match, measurements, _ in rows:
             long_factor = exp(-days * log(2) / config.baseline_days)
             recent_factor = exp(-days * log(2) / config.recency_days)
             long_sum += long_factor * score
@@ -478,6 +515,8 @@ def _rider_state(card, history, as_of, config, profile_samples=None):
             anchor = min(0.85, max(-0.85, (rider['pre_rating'] - center) / 12))
         base = (long_sum + config.shrinkage * anchor) / (long_weight + config.shrinkage)
         affinity = (context_sum - context_weight * base) / (context_weight + config.shrinkage * 2)
+        if venue_mode not in ('current', 'nationwide'):
+            affinity = _conditioned_venue_affinity(rows, base, affinity, config, venue_mode)
         if profile_samples and car in profile_samples:
             for days, score in profile_samples[car]:
                 long_factor = _PROFILE_FINISH_WEIGHT * exp(-days * log(2) / config.baseline_days)
@@ -1070,7 +1109,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
             omit_recent_race_load=False, acceleration_aware_crossings=False, completed_activity_days=None,
             reviewed_start=False, tactical_evidence=None, _matchup_evidence=None, observed_line_follow=None,
             _dynamic_review=None, include_line_joint=False, _profile_home_evidence=None, include_joint_finish_time=False,
-            _include_joint_finish_samples=False):
+            _include_joint_finish_samples=False, _venue_affinity_mode='current'):
     """Simulate a card without market inputs.
 
     Private rider lap and half-lap telemetry require caller-verified geometry.
@@ -1089,6 +1128,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     The official profile H-count prior is a separate fixed research input for the same surge choice.
     A bound observed line fit adjusts only the first open following choice after FINAL_BACK.
     Optional line diagnostics pair FINAL_BACK and GOAL leaders within each trial.
+    Research venue modes require the caller to verify known geometry for each historical card.
     """
     started = perf_counter()
     if type(seed) is not int or seed < 0:
@@ -1096,6 +1136,8 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     config = SimulationConfig() if config is None else config
     if not isinstance(config, SimulationConfig):
         raise ValueError('GORICAL config must be a SimulationConfig')
+    if type(_venue_affinity_mode) is not str or _venue_affinity_mode not in _VENUE_AFFINITY_MODES:
+        raise ValueError('GORICAL venue affinity mode is unsupported')
     final_pace_scale = _bounded(final_pace_scale, MIN_FINAL_PACE_SCALE, MAX_FINAL_PACE_SCALE)
     if final_pace_scale is None:
         raise ValueError('GORICAL_FINAL_PACE_SCALE_INVALID')
@@ -1269,7 +1311,7 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     profile_samples = profile_metadata = None
     if profile_finish_evidence is not None:
         profile_samples, profile_metadata = _profile_finish_inputs(card, admitted, as_of, profile_finish_evidence)
-    states = _rider_state(card, admitted, as_of, config, profile_samples)
+    states = _rider_state(card, admitted, as_of, config, profile_samples, venue_mode=_venue_affinity_mode)
     matchup_adjustments = {}
     if _matchup_evidence is not None:
         from .matchup_trial import MATCHUP_SCHEMA, _matchup_adjustments
@@ -1443,6 +1485,10 @@ def predict(race, history, *, seed, config=None, include_half_lap_times=False, f
     if acceleration_aware_crossings:
         forecast_config['acceleration_aware_crossings'] = True
         model_version = ACCELERATION_CROSSINGS_VERSION
+    if _venue_affinity_mode != 'current':
+        input_evidence['venue_affinity_mode'] = _venue_affinity_mode
+        forecast_config['venue_affinity_mode'] = _venue_affinity_mode
+        model_version += '-venue-affinity-' + _venue_affinity_mode
     final_ranks = np.concatenate([batch[-1] for batch in phase_order])
     result = {
         'model_version': model_version,

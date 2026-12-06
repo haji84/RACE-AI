@@ -97,7 +97,7 @@ def _histories(source, target_pair, reader, private_pem, prior_cache):
     return (separate, joint), coverage
 
 
-def run_grade_round_form(repo, archive_commit, day, private_pem):
+def _registered_sample(repo, archive_commit, day, private_pem):
     plan, registration, parent_scope = _registration(repo, archive_commit, day)
     store = records.RecordStore(repo, day, index_commit=archive_commit, reuse_owner_key=True)
     frame = _fixed_targets(store, parent_scope)
@@ -106,6 +106,11 @@ def run_grade_round_form(repo, archive_commit, day, private_pem):
     if (not private_pem or len(selected) != plan['count_per_day']
             or digest(binding) != plan['evaluation'][day]['selected_scope_sha256']):
         raise ValueError('GORICAL_GRADE_ROUND_FIXED_SCOPE')
+    return store, frame, selected, registration, plan['lookback_days']
+
+
+def run_grade_round_form(repo, archive_commit, day, private_pem):
+    store, frame, selected, registration, lookback = _registered_sample(repo, archive_commit, day, private_pem)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     config, venues, client, source_cache, prior_cache = SimulationConfig(), VenueStore.load(), GitHubEvidenceClient(), {}, {}
     counts = Counter(frame=len(frame), selected=len(selected), original_source_held=0, original_conditions_held=0,
@@ -123,7 +128,7 @@ def run_grade_round_form(repo, archive_commit, day, private_pem):
                 raise ValueError('GORICAL_GRADE_ROUND_ORIGINAL_CLOCK')
             source = _source_bundle(store, rid, private_pem=private_pem, client=client, cache=source_cache,
                                     reader=reader, venues=venues, at=at.isoformat(),
-                                    history_lookback_days=plan['lookback_days'])
+                                    history_lookback_days=lookback)
             if source.comparison_args['target']['race_class'] == 'L1':
                 raise ValueError('GORICAL_GRADE_ROUND_DISCIPLINE')
         except (archive.GitCipherArchiveError, OSError):
@@ -178,7 +183,7 @@ def run_grade_round_form(repo, archive_commit, day, private_pem):
         outcome_bindings.append([rid, revision])
         counts['scored'] += 1
     report = dict(schema=SCHEMA, day=day, archive_commit=archive_commit, registration_sha256=registration,
-                  model_version=MODEL_VERSION, trials=config.trials, historical_lookback_days=plan['lookback_days'],
+                  model_version=MODEL_VERSION, trials=config.trials, historical_lookback_days=lookback,
                   confidence='ONE_JST_DAY_RETROSPECTIVE', counts=dict(counts), verified_pairs=dict(target_pairs),
                   frozen_forecasts_sha256=frozen, official_outcomes_sha256=digest(outcome_bindings),
                   production_model_changed=False)

@@ -551,7 +551,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
         self.assertIn(
             "options: ['round-form', 'recent-race-load', 'completed-activity', "
-            "'acceleration-crossings', 'grade-round-form']",
+            "'acceleration-crossings', 'grade-round-form', 'venue-affinity']",
             workflow,
         )
         self.assertIn("default: 'round-form'", workflow)
