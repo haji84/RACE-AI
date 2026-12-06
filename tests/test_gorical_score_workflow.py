@@ -571,7 +571,7 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.with_name('keirin-gorical-round-form.yml').read_text()
         self.assertIn(
             "options: ['round-form', 'recent-race-load', 'completed-activity', "
-            "'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-transition']",
+            "'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-affinity-pool', 'venue-transition']",
             workflow,
         )
         self.assertIn("default: 'round-form'", workflow)
@@ -597,6 +597,11 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
         self.assertIn('options+=(--retained-shard "$RETAINED_SHARD")', workflow)
         self.assertIn('path: |\n            ${{ runner.temp }}/gorical-venue-affinity.json\n'
                       '            ${{ runner.temp }}/gorical-venue-affinity.sealed.json', workflow)
+        replay, pool = workflow.split('  venue-affinity-pool:\n', 1)
+        self.assertIn("inputs.study != 'venue-affinity-pool'", replay)
+        self.assertIn("github.ref_protected && github.run_attempt == '1'", pool)
+        self.assertIn('official-venue-affinity-pool --repo', pool)
+        self.assertIn('path: ${{ runner.temp }}/gorical-venue-affinity-pool.json', pool)
         args = ['official-venue-affinity', '--repo', '.', '--index-commit', 'a' * 40,
                 '--day', '2026-12-02', '--sealed-metrics', '/tmp/metrics.sealed.json']
         self.assertIsNone(_parser().parse_args(args).retained_shard)
