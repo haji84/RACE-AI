@@ -385,8 +385,13 @@ def _summary(model, group, values):
 def report(path, first, last, output):
     groups, coverage, common = defaultdict(Counter), Counter(), defaultdict(Counter)
     venue_names = {record.venue_code: record.name for record in VenueStore.load().records}
+    cohorts = {'all_public': MODELS, 'historical_card_models': MODELS[2:]}
+    sex_labels = {'male': '男子', 'female': '女子', 'unknown': '区分未確認'}
     with _open_db(path, read=True) as reader:
         lineage = json.loads(reader.execute('SELECT value FROM meta WHERE key=?', ('prepared',)).fetchone()[0])
+        supplement = reader.execute('SELECT value FROM meta WHERE key=?', ('result_supplement',)).fetchone()
+        if supplement:
+            lineage['result_supplement'] = json.loads(supplement[0])
         versions = dict(reader.execute('SELECT DISTINCT model,code_commit FROM forecasts'))
         results = reader.execute('''SELECT r.id,r.day,r.sex,r.venue,r.slug,r.starters,r.result_state,r.scorable,
                                            json_extract(r.record,'$.winners') AS winners,
@@ -409,8 +414,9 @@ def report(path, first, last, output):
             coverage['winner_verified_in_archive'] += base['scorable']
             truth, exacts = json.loads(base['winners']), json.loads(base['exacts'])
             offered = {rec['model']: rec for rec in records if rec['model']}
-            comparison = [model for model, item in offered.items() if item['offer'] and
-                          len(json.loads(item['offer'])['ranked']) >= 4]
+            comparison = {model for model, item in offered.items() if item['offer'] and
+                          len(json.loads(item['offer'])['ranked']) >= 4}
+            shared = {cohort: arms for cohort, arms in cohorts.items() if truth and set(arms) <= comparison}
             for model in MODELS:
                 key = exposure(model, base['day'])
                 dimensions = (('all', 'all'), ('sex', sex), ('venue', venue), ('field', str(field)),
@@ -419,25 +425,36 @@ def report(path, first, last, output):
                 totals = _race_counts(offered.get(model), truth, exacts)
                 for dim in dimensions:
                     groups[(model, *dim)].update(totals)
-                for cohort, arms in (('all_public', MODELS), ('historical_card_models', MODELS[2:])):
-                    if truth and model in arms and set(arms) <= set(comparison):
-                        common[model, cohort].update(totals)
-    answers = [_summary(model, label, vals) | dict(dimension=dimension,
-               venue_name=venue_names.get(label.split(':')[0]) if dimension in ('venue','venue_sex') else None)
+                for cohort, arms in shared.items():
+                    if model in arms:
+                        for dim in dimensions[:5]:
+                            common[cohort, model, *dim].update(totals)
+
+    def result_row(model, dimension, label, values):
+        venue = venue_names.get(label.split(':')[0]) if dimension in ('venue', 'venue_sex') else None
+        sex = sex_labels.get(label.split(':')[-1]) if dimension in ('sex', 'venue_sex') else None
+        return _summary(model, label, values) | dict(dimension=dimension, venue_name=venue, sex_label=sex)
+
+    answers = [result_row(model, dimension, label, vals) | dict(cohort='all_eligible')
                for (model, dimension, label), vals in sorted(groups.items())]
+    common_rows = [result_row(model, dimension, label, vals) | dict(cohort=cohort)
+                   for (cohort, model, dimension, label), vals in sorted(common.items())]
     result = dict(policy=POLICY, first=first, last=last, data_lineage=lineage, prediction_code=versions,
                   coverage=dict(coverage), groups=answers,
-                  common_top4=[_summary(model, cohort, vals) for (model, cohort), vals in sorted(common.items())])
+                  common_top4=common_rows,
+                  common_top4_coverage={cohort: common[(cohort, arms[0], 'all', 'all')]['top4_scored']
+                                        for cohort, arms in cohorts.items()})
     output.mkdir(mode=0o700, exist_ok=True)
     write_private_json(output/'results.json', result)
-    columns = ['model', 'model_name', 'dimension', 'group', 'venue_name', 'eligible', 'attempted', 'predicted'] + [
+    columns = ['model', 'model_name', 'cohort', 'dimension', 'group', 'venue_name', 'sex_label',
+               'eligible', 'attempted', 'predicted'] + [
         f'{metric}_{field}' for metric in METRICS for field in ('scored', 'hits', 'rate')]
     target = output/'hit-rates.csv'
     staging = output/'.hit-rates.csv.tmp'
     with staging.open('w', encoding='utf-8-sig', newline='') as stream:
         table = csv.DictWriter(stream, columns, extrasaction='ignore')
         table.writeheader()
-        table.writerows(answers)
+        table.writerows(answers + common_rows)
     staging.replace(target)
     print(_json(dict(coverage=dict(coverage), summary=[item for item in answers if item['dimension']=='all'])))
 
