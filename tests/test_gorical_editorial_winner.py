@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from race_ai import keirin_official_run_history as codec
+from race_ai.keirin_github_evidence_client import GitHubEvidenceError
 from race_ai.gorical import editorial_winner
 from research.chatgpt_dt_r1.policy import digest
 
@@ -37,6 +38,14 @@ class EditorialWinnerTests(TestCase):
         self.claim['scoreable'][0]['finish_rank'] = 2
         with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_MARK'):
             editorial_winner._claim_number(self.claim, digest(self.claim))
+
+    def test_registration_read_uses_the_existing_runner_token_transport(self):
+        with patch.object(editorial_winner, 'GitHubEvidenceClient') as client:
+            client.return_value.json.side_effect = GitHubEvidenceError('GITHUB_EVIDENCE_HTTP_403')
+            with self.assertRaisesRegex(GitHubEvidenceError, 'GITHUB_EVIDENCE_HTTP_403'):
+                editorial_winner._verified_claim(Path('.'), b'fixture')
+        client.assert_called_once_with()
+        client.return_value.json.assert_called_once_with(f'/issues/comments/{editorial_winner.COMMENT_ID}')
 
     def test_registration_must_be_immutable_and_earlier_than_deadline(self):
         body = f'{editorial_winner.RACE_ID}\n{editorial_winner.CLAIM_SHA}'
