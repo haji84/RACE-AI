@@ -1,0 +1,220 @@
+from collections import Counter
+from datetime import date, datetime, timedelta
+from itertools import permutations
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from race_ai import keirin_whole_shortlist_confidence as subject
+from scripts import keirin_publish_whole_shortlist_confidence as publisher
+
+
+def example(day, *, index=1, venue=23, model='a', revision='a' * 64,
+            picks=((1, 2, 3), (2, 3, 1)), weather='UNKNOWN'):
+    cutoff = f'{day}T11:00:00+09:00'
+    selection = subject.Selection(
+        f"{day.replace('-', '')}{venue:02}{index:02}", model, 'official', revision,
+        f'{day}T09:00:00+09:00', cutoff, picks,
+    )
+    context = subject.race_context(selection, weather=weather)
+    return selection, context
+
+
+class WholeShortlistTests(unittest.TestCase):
+    def test_complete_joint_sum_counts_tied_atom_and_duplicate_ticket_once(self):
+        outcomes = {(order,): .15 for order in permutations((1, 2, 3))}
+        outcomes[((1, 2, 3), (1, 3, 2))] = .10
+        picks = [(1, 2, 3), (1, 2, 3), (1, 3, 2)]
+        self.assertAlmostEqual(subject.joint_hit_probability(picks, (1, 2, 3), outcomes), .4)
+        self.assertTrue(subject.official_hit(picks, [(1, 2, 3), (1, 3, 2)]))
+        self.assertFalse(subject.official_hit(picks, [(2, 1, 3)]))
+        incomplete = dict(outcomes)
+        del incomplete[((3, 2, 1),)]
+        incomplete[((1, 2, 3),)] += .15
+        with self.assertRaises(ValueError):
+            subject.joint_hit_probability(picks, (1, 2, 3), incomplete)
+
+    def test_eligible_joint_path_keeps_exact_union_mass_through_independent_validation(self):
+        def law(selection):
+            masses = {(order,): .15 for order in permutations((1, 2, 3))}
+            masses[((1, 2, 3), (2, 3, 1))] = .10
+            return subject.CalibratedJoint(selection.race_id, selection.model, selection.policy,
+                                           selection.revision, selection.selected_at, (1, 2, 3), tuple(masses.items()))
+
+        target = date(2026, 12, 6)
+        historical = []
+        for offset in range(10, 0, -1):
+            day = (target - timedelta(days=offset)).isoformat()
+            for index in range(1, 13):
+                selection, context = example(day, index=index)
+                winners = ((2, 3, 1),) if index <= 5 else ((3, 2, 1),)
+                historical.append(subject.Observation(selection, context, f'{day}T11:40:00+09:00',
+                                                       winners, joint=law(selection)))
+        today, context = example(target.isoformat())
+        band = subject.assess(today, context, subject.fit(historical, day=target.isoformat()), joint=law(today))
+        self.assertEqual(band['state'], 'GRADED')
+        self.assertAlmostEqual(band['probability'], .40)
+
+    def test_scenario_and_snapshot_context_features_can_be_used_without_rank_probabilities(self):
+        day = '2026-12-06'
+        selection, _ = example(day)
+        snap = {
+            'competition': 'A1_A2', 'round_stage': '準決勝',
+            'line_groups': [[1, 2], [3]],
+            'riders': [{'car': 1, 'style': 'NIGE', 'competition_points': 82},
+                       {'car': 2, 'style': 'MARK', 'competition_points': 81},
+                       {'car': 3, 'style': 'SASHI', 'competition_points': 90}],
+        }
+        features = dict(subject.race_context(selection, snapshot=snap, starters=[1, 2, 3], weather='RAIN'))
+        self.assertEqual(features['venue'], '23')
+        self.assertEqual(features['field'], '3')
+        self.assertEqual(features['competition'], 'A1_A2')
+        self.assertEqual(features['weather'], 'RAIN')
+        self.assertEqual(features['lines'], '2/2/1')
+        self.assertEqual(features['possible_leaders'], '2')
+
+    def test_fitting_and_held_out_validation_use_whole_list_and_keep_missing_series_on_hold(self):
+        target = date(2026, 12, 6)
+        examples = []
+        for offset in range(10, 0, -1):
+            day = (target - timedelta(days=offset)).isoformat()
+            for index in range(1, 13):
+                selection, context = example(day, index=index)
+                # Hits are on the second choice. The top choice is always wrong.
+                winner = (2, 3, 1) if index <= 5 else (3, 2, 1)
+                examples.append(subject.Observation(selection, context, f'{day}T12:00:00+09:00', (winner,)))
+        today, context = example(target.isoformat())
+        fitted = subject.fit(examples, day=target.isoformat())
+        grade = subject.assess(today, context, fitted)
+        self.assertEqual((grade['state'], grade['grade']), ('GRADED', 'LOW'))
+        self.assertAlmostEqual(grade['probability'], 5 / 12)
+        self.assertEqual((grade['validation']['hits'], grade['validation']['n']), (15, 36))
+        one_pick, one_context = example(target.isoformat(), picks=((1, 2, 3),))
+        self.assertIsNone(subject.assess(one_pick, one_context, fitted)['probability'])
+        new_version, new_context = example(target.isoformat(), revision='b' * 64)
+        self.assertIsNone(subject.assess(new_version, new_context, fitted)['grade'])
+        cheating = [subject.Observation(obs.selection, obs.context, target.isoformat() + 'T09:00:00+09:00', obs.winners)
+                    for obs in examples]
+        self.assertEqual(subject.assess(today, context, subject.fit(cheating, day=target.isoformat()))['state'],
+                         'HOLD_CALIBRATION_INSUFFICIENT')
+
+    def test_freeze_is_compare_and_append_only_before_cutoff(self):
+        selection, _ = example('2026-12-06')
+        candidate = subject.freeze_row(selection, subject.hold(), '2026-12-06T10:00:00+09:00')
+        self.assertEqual(subject.append_frozen([], [candidate]), [candidate])
+        replacement = dict(candidate, tickets=[[3, 2, 1]])
+        self.assertEqual(subject.append_frozen([candidate], [replacement]), [candidate])
+        self.assertEqual(subject.append_frozen([candidate], [dict(candidate, frozen_at='2026-12-06T10:59:00+09:00')]), [candidate])
+        with self.assertRaises(ValueError):
+            subject.freeze_row(selection, subject.hold(), selection.cutoff_at)
+
+    def test_ongoing_accuracy_and_same_information_comparison_count_each_race_once(self):
+        selection, context = example('2026-12-06')
+        alternative, alternative_context = example('2026-12-06', model='b', picks=((3, 1, 2), (3, 2, 1)))
+        winners = ((1, 2, 3), (2, 3, 1))
+        observed = '2026-12-06T11:20:00+09:00'
+        actual = [subject.Observation(selection, context, observed, winners, 'a' * 64),
+                  subject.Observation(alternative, alternative_context, observed, winners, 'a' * 64)]
+        frozen_at = '2026-12-06T10:00:00+09:00'
+        rows = [subject.freeze_row(case.selection, subject.hold(), frozen_at) for case in actual]
+        report = subject.score_frozen(rows, actual)
+        self.assertEqual([row['hits'] for row in report['groups']], [1, 0])
+        self.assertEqual(report['paired'][0]['n'], 1)
+        self.assertEqual(report['paired'][0]['hits'], [1, 0])
+
+
+class ProtectedPublishTests(unittest.TestCase):
+    def test_weather_is_usable_only_from_matching_evidence_available_at_prediction(self):
+        day = '2026-12-06'
+        selection, _ = example(day)
+        sha = 'c' * 64
+        fresh = dict(race=dict(original_sha256=sha), readback_completed_at=f'{day}T08:50:00+09:00',
+                     observation=dict(observed_at=f'{day}T08:40:00+09:00', rain_1h_mm=0.8))
+        late = dict(fresh, readback_completed_at=f'{day}T09:00:00.000001+09:00')
+        self.assertIsNone(publisher._weather_asof(selection, [late], sha))
+        self.assertIsNone(publisher._weather_asof(selection, [fresh], 'd' * 64))
+        self.assertEqual(publisher._weather_asof(selection, [late, fresh], sha), 'RAIN')
+
+    def test_protected_official_result_uses_exact_eleventh_pick_and_multiple_winners(self):
+        day = '2026-12-06'
+        choices = tuple(permutations(range(1, 6), 3))[:11]
+        selection, _ = example(day, revision=publisher._official_revision('a'), picks=choices)
+        seen = f'{day}T11:40:00+09:00'
+        metadata = {'observed_at': seen}
+        store = SimpleNamespace(index={'originals': {selection.race_id: {}},
+                                      'results': {selection.race_id: [metadata]}})
+        original = {'race_id': selection.race_id, 'baseline_sealed_at': selection.selected_at,
+                    'baseline': {'A': {'model': publisher._BASELINE['a'], 'ranked_tickets': choices},
+                                 'source_facts_sha256': 'a' * 64},
+                    'snapshot': {'as_of': selection.selected_at, 'competition': 'A1_A2',
+                                 'riders': [{'car': car, 'style': 'UNKNOWN', 'competition_points': 80}
+                                            for car in range(1, 6)]}}
+        scored = {'official_result': {'observed_at': seen}}
+        end = datetime.fromisoformat(f'{day}T12:00:00+09:00')
+        coverage = Counter()
+        candidates = {selection.race_id: [(selection, f'{day}T10:00:00+09:00', ())]}
+        winners = {choices[10]: 2400, tuple(reversed(choices[10])): 2600}
+        official = (datetime.fromisoformat(selection.cutoff_at), True, winners, None, None)
+        with patch.object(publisher.records, '_replay_saved_result', return_value=(original, scored, None)), \
+                patch.object(publisher.measured, '_result_measurements', return_value=official):
+            [observation] = publisher._score_day(store, b'', end, candidates, coverage)
+            self.assertEqual(len(observation.selection.tickets), 11)
+            self.assertTrue(subject.official_hit(observation.selection.tickets, observation.winners))
+            cutoff_candidates = {selection.race_id: [(selection, selection.cutoff_at, ())]}
+            self.assertEqual(list(publisher._score_day(store, b'', end, cutoff_candidates, coverage)), [])
+        self.assertEqual(coverage['settlement_binding_held'], 1)
+
+    def test_public_rating_requires_a_remote_readback_before_cutoff(self):
+        day = '2026-12-06'
+        selection, _ = example(day)
+        deadline = datetime.fromisoformat(selection.cutoff_at)
+        source, pin = 'a' * 40, 'b' * 40
+
+        class Store:
+            def __init__(self):
+                self.commits = {source: {}}
+                self.tip = source
+
+            def head(self):
+                return self.tip
+
+            def fetch(self, head):
+                assert head in self.commits
+
+            def read_previous(self, head, path):
+                return self.commits[head].get(path)
+
+        for expected, readback in ((1, '10:59:59.999999'), (0, '11:00:00')):
+            with self.subTest(readback=readback):
+                store = Store()
+                current = iter(datetime.fromisoformat(f'{day}T{value}+09:00')
+                               for value in ('10:20:00', readback))
+
+                def build(_store, parent, path, body):
+                    commit = f'{len(store.commits):040x}'
+                    raw = json.dumps(body).encode()
+                    store.commits[commit] = {**store.commits[parent], path: raw}
+                    return commit, raw
+
+                def push(_store, parent, path, commit, raw):
+                    self.assertEqual(store.tip, parent)
+                    self.assertEqual(store.read_previous(commit, path), raw)
+                    store.tip = commit
+
+                with patch.object(publisher.public, '_commit_projection', side_effect=build), \
+                        patch.object(publisher.public, '_push_projection', side_effect=push):
+                    state = publisher._publish_frozen(store, day, pin, source, {
+                        selection.identity: (selection, deadline, subject.hold())
+                    }, lambda: next(current))
+                self.assertEqual(state['added'], expected)
+                self.assertTrue(publisher._read_frozen(store, store.tip, day, locked=True))
+                official = publisher._read_frozen(store, store.tip, day)
+                self.assertEqual(len(official), expected)
+                if expected:
+                    self.assertEqual(official[0]['verified_at'], f'{day}T{readback}+09:00')
+                    self.assertTrue(store.read_previous(official[0]['lock_commit'], publisher._path(day, locked=True)))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -25,7 +25,7 @@ from race_ai.gorical import supplement
 from race_ai.gorical.first_home_trial import load_first_home_source_with_budget
 from race_ai.gorical.freeze import ADAPTIVE_P1_CONFIG, freeze_official_day, validate_shadow_cipher
 from race_ai.gorical.model import SimulationConfig, predict
-from race_ai.gorical.official import T15
+from race_ai.gorical.official import OWNER_PUBLIC_KEY, T15
 from race_ai.gorical.origin import (POLICY, READBACK_RETRY_SOURCES, WORKFLOW, evidence_report,
                                     require_registered_readback_retry, require_source_ready_dispatch,
                                     retain_server_evidence, verify_shadow_origin)
@@ -33,7 +33,6 @@ from race_ai.gorical.pace_archive import read_future_registration_with_budget
 from race_ai.gorical.replay import JST
 from race_ai.gorical.shadow_archive import append_first, append_verified_origins, frozen_slots, read_first, resume_same_run
 
-OWNER_PUBLIC_KEY = 'docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem'
 JOBS = {'freeze': 'freeze', 'readback': 'independent-readback', 'attest': 'attest', 'recover': 'recover-origins',
         'readback-retry': 'independent-readback', 'attest-retry': 'attest'}
 _PREVIEW_EVENTS = ('repository_dispatch', 'schedule')
