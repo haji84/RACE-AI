@@ -313,7 +313,7 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
     const entries = new Map();
     if (packet?.schema !== "RACE_AI_KEIRIN_PUBLIC_SHORTLIST_CONFIDENCE_V1" || packet.day !== day ||
         !validClock(packet.assessed_at) || !/^[a-f0-9]{40}$/.test(packet.archive_commit) ||
-        !Array.isArray(packet.rows) || packet.rows.length > 48) return entries;
+        !Array.isArray(packet.rows) || packet.rows.length > 56) return entries;
     const dayAt = Date.parse(day + "T00:00:00Z");
     const relative = offset => new Date(dayAt - offset * 86400000).toISOString().slice(0, 10);
     if (JSON.stringify(packet.training_window) !== JSON.stringify([relative(10), relative(4)]) ||
@@ -323,8 +323,11 @@ if (typeof window === 'object' && typeof location === 'object') window.RaceNoteI
       Number.isInteger(row.days) && row.days >= (row.n ? 1 : 0) && row.days <= Math.min(row.n, maxDays);
     for (const row of packet.rows) {
       if (!["official", "reference", "racecard"].includes(row?.lane) || !["A", "B"].includes(row.arm) ||
-          !Number.isInteger(row.points) || row.points < 1 || row.points > 8 || !counts(row.fit, 7) ||
+          !Number.isInteger(row.points) || row.points < 1 || row.points > 12 || !counts(row.fit, 7) ||
           !counts(row.validation, 3)) return new Map();
+      // Wider official offers have no historical confidence at that exact count.
+      if (row.points > 8 && (row.lane !== "official" || row.state !== "HOLD_CALIBRATION_FIT_INSUFFICIENT" ||
+          row.fit.n !== 0 || row.validation.n !== 0 || row.ci95 !== null)) return new Map();
       const key = confidenceKey(row.lane, row.arm, row.points);
       if (entries.has(key)) return new Map();
       if (row.ci95 !== null && (!Array.isArray(row.ci95) || row.ci95.length !== 2 ||
