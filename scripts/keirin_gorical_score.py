@@ -723,19 +723,32 @@ def _publish_registered_history_score(repo, index, days, at, private):
     try:
         from race_ai.gorical import certified_history_auto as auto
         from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+    except ImportError as error:
+        print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
+        return
 
-        if auto.DAY not in days or os.getenv('GITHUB_EVENT_NAME') not in auto.EVENTS:
-            return
-        plan = auto.plan_registered_history_score(repo, index, at=at)
-        if plan is not None:
-            retained = auto.find_retained_history_score(GitHubEvidenceClient(), plan, private)
+    if os.getenv('GITHUB_EVENT_NAME') not in auto.EVENTS:
+        return
+    for day, output_name, enrollment_for in (
+            (auto.DAY, 'registered_history_request', lambda _repo: auto.LEGACY_CAPTURE),
+            (auto.DATED_DAY, 'dated_venue_history_request', auto.read_dated_capture_pin)):
+        if day not in days:
+            continue
+        try:
+            enrollment = enrollment_for(repo)
+            if enrollment is None:
+                continue
+            plan = auto.plan_registered_history_score(repo, index, at=at, enrollment=enrollment)
+            if plan is None:
+                continue
+            retained = auto.find_retained_history_score(GitHubEvidenceClient(), plan, private, enrollment=enrollment)
             if retained is not None and auto.archive_ancestor(repo, retained['retained_result_archive_commit'], index):
                 print(json.dumps(dict(state='REGISTERED_OLDER_HISTORY_ALREADY_SCORED', **retained)), flush=True)
-                return
+                continue
             with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-                print('registered_history_request=' + json.dumps(plan, separators=(',', ':')), file=output)
-    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
-        print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
+                print(output_name + '=' + json.dumps(plan, separators=(',', ':')), file=output)
+        except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+            print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
 
 
 def _publish_editorial_results_plan(repo, index, days, *, result_race=None):
