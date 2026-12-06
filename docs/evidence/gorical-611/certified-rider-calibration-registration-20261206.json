@@ -1,0 +1,46 @@
+{
+  "schema": "GORICAL_CERTIFIED_RIDER_CALIBRATION_V1",
+  "archive_commit": "f46162b5c22cfd063288aedf1d0c441bcddafce1",
+  "certified_learning_registration_sha256": "33c18ac4bfd13b1b3dfd2f0f9d987ad12f01d764ad24c3cdfedf2fe79df56dbc",
+  "model_history_label_limit_before": "2026-11-29",
+  "fit": {
+    "2026-11-29": {
+      "potential_targets": 51,
+      "index_sha256": "5b38456473bfff75a718bade79c8430f19f333efb142a1af40db254fd21259c2",
+      "scope_sha256": "7aef6348ed908c5c6a7c749ae2b93a85d5b5048818a5a03d64097b07103b9d74"
+    },
+    "2026-11-30": {
+      "potential_targets": 30,
+      "index_sha256": "95562e02961c7316f0c2bc7313b56331123e9a9d96c03a44c52810809b38de07",
+      "scope_sha256": "e4fcecdb1c9a22818ce0776229397cbf5106cdce16fe5375a8f50862f816b641"
+    },
+    "2026-12-01": {
+      "potential_targets": 34,
+      "index_sha256": "6ed2b408f6652224728be4017af4f3bc0069a808cfe1fa07662f72f3a94caa85",
+      "scope_sha256": "b91e08b66a716f4b2addd697d08f7bf04991544f297552912e1a6c066a192c7f"
+    }
+  },
+  "holdout": {
+    "2026-12-02": {
+      "potential_targets": 41,
+      "index_sha256": "eff1a7900b75c4f53dee24dbec407c2b94c8214b26b75c55e4516e0b6d3f801e",
+      "scope_sha256": "9876083e157f287048d5221a621f38a1be9a55489252bf15819b9ccebe1f0ad9"
+    }
+  },
+  "fit_freeze_at": "2026-12-01T23:42:00+00:00",
+  "holdout_results_as_of": "2026-12-05T15:00:00+00:00",
+  "mixture_weights": [
+    0.0,
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "trials": 1000,
+  "minimum_fit_pairs": 60,
+  "minimum_holdout_pairs": 20,
+  "selection": "MINIMUM_AUTHENTICATED_FIT_TRIFECTA_LOG_LOSS_TIE_TO_IDENTITY",
+  "policy": "ONE_DAY_RETROSPECTIVE_HOLDOUT_ONLY_DEC03_09_NOT_ENROLLED_NO_PROMOTION",
+  "holdout_prior_use": "DEC02_PREVIOUSLY_USED_IN_SEPARATE_ABILITY_HISTORY_REPLAY",
+  "registration_sha256": "106b1119df488f6f58a2f4234aa432b42c604d6342d4306c18d2f1c8f18522ae"
+}
