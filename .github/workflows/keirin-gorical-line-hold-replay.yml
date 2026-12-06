@@ -86,12 +86,13 @@ jobs:
             .schema == "GORICAL_OFFICIAL_LINE_HOLD_REPLAY_V1" and
             .day_jst == $day and .index_commit == $index and .source_run_id == $run and
             .metrics_cipher_sha256 == $sha and .source_cards_verified > 0 and
-            .prospective_forecasts == 0 and .provider_source_requests == 0 and
             (if $result == "" then
-               .scope == "RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS" and .replayed_races > 0 and .target_result_reads == 0
+               .scope == "RETROSPECTIVE_OFFICIAL_LINE_HOLD_INPUTS" and .replayed_races > 0 and
+               .prospective_forecasts == 0 and .target_result_reads == 0 and .provider_source_requests == 0
              else
                .contest_comparison as $contest |
                .scope == "RETROSPECTIVE_OFFICIAL_CONTEST_HYPOTHESES" and $contest.result_commit == $result and
+               .prospective_forecasts == 0 and .provider_source_requests == 0 and
                .replayed_races == .replayed_by_line_status.CONTESTED and .replayed_races == $contest.paired_races and
                0 <= $contest.scored_races and $contest.scored_races <= $contest.paired_races and
                0 <= $contest.changed_rank_law_races and $contest.changed_rank_law_races <= $contest.paired_races and
