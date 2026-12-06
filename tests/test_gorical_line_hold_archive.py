@@ -1,6 +1,7 @@
 from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from race_ai import keirin_nationwide_cipher_history as archive
-from race_ai.gorical import line_hold_archive as store
+from race_ai.gorical import line_contest_study as contest_study, line_hold_archive as store
 from research.chatgpt_dt_r1.policy import digest
 from scripts import keirin_gorical_line_hold_shadow as shadow
 from scripts.keirin_gorical_shadow import OWNER_PUBLIC_KEY
@@ -47,7 +48,7 @@ class LineHoldArchiveTests(TestCase):
         key_pin.start()
         self.addCleanup(key_pin.stop)
 
-    def packets(self, run=RUN_ID, *, slots=None, timely=True, source_pin=None):
+    def packets(self, run=RUN_ID, *, slots=None, timely=True, source_pin=None, contest=False):
         producer, readback = evidence_fixture()
         attestation = deepcopy(readback)
         attestation['job'].update(id=1003, url=API + '/actions/jobs/1003', runner_id=10003, name='attest',
@@ -77,6 +78,8 @@ class LineHoldArchiveTests(TestCase):
             z.writestr(shadow.CIPHER, raw)
         reader_doc = dict(schema=shadow.READBACK_SCHEMA, day_jst=DAY, producer_evidence_sha256=proof,
                           metrics_cipher_sha256=cipher_sha, slots=rows)
+        if contest:
+            reader_doc['contest_study_sha256'] = contest_study.STUDY_SHA256
         for role, packet, body in (
             ('producer', producer, producer_archive.getvalue()),
             ('readback', readback, archive_bytes('readback.json', report_bytes(reader_doc))),
@@ -114,6 +117,7 @@ class LineHoldArchiveTests(TestCase):
         restored = store.read_prospective_origin(self.repo, saved['archive_commit'], str(RUN_ID), synthetic_local=True)
         self.assertEqual(restored['forecast_cipher'], raw)
         self.assertEqual(restored['proof']['verified_pre_cutoff_forecasts'], 1)
+        self.assertNotIn('contest_study_sha256', restored['proof'])
         self.assertEqual(restored['verified_slots'][0]['slot_sha256'], SLOT)
         self.assertEqual(restored['evidence_sha256'], saved['evidence_sha256'])
         expired_client = Mock()
@@ -122,6 +126,29 @@ class LineHoldArchiveTests(TestCase):
                                                 synthetic_local=True)
         self.assertEqual(retry, dict(saved, written=False))
         expired_client.read_run_bundle.assert_not_called()
+
+    def test_current_study_proof_round_trips_with_the_original_control_slot(self):
+        packets, raw = self.packets(contest=True)
+        saved = self.retain(packets)
+        restored = store.read_prospective_origin(self.repo, saved['archive_commit'], str(RUN_ID), synthetic_local=True)
+        self.assertEqual(restored['proof']['contest_study_sha256'], contest_study.STUDY_SHA256)
+        self.assertEqual(restored['verified_slots'][0]['slot_sha256'], SLOT)
+        self.assertEqual(restored['forecast_cipher'], raw)
+
+    def test_foreign_study_and_mismatched_attest_proof_cannot_enter_the_archive(self):
+        for role, member, mutation, reason in (
+            ('readback', 'readback.json', {'contest_study_sha256': 'f' * 64}, 'CONTEST_STUDY_PROOF'),
+            ('attest', 'origin.json', {'contest_study_sha256': 'f' * 64}, 'ATTEST_PROOF'),
+        ):
+            with self.subTest(role=role):
+                packets, _ = self.packets(contest=True)
+                packet = packets[role]
+                with ZipFile(BytesIO(packet['archive_bytes'])) as original:
+                    report = json.loads(original.read(member))
+                report.update(mutation)
+                self.set_zip(packet, archive_bytes(member, report_bytes(report)))
+                with self.assertRaisesRegex(ValueError, 'GORICAL_LINE_HOLD_ARCHIVE_' + reason):
+                    self.retain(packets)
 
     def test_detached_official_input_cannot_enter_the_canonical_archive(self):
         tree = git(self.repo, 'rev-parse', 'HEAD^{tree}')

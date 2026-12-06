@@ -11,6 +11,7 @@ from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, digest
 from scripts import keirin_gorical_line_hold_shadow as native
 
+from . import line_contest_study as contest_study
 from .shadow_archive import PREFIX as GORICAL_PREFIX
 
 
@@ -81,13 +82,16 @@ def _verified(packets, run_id, code_sha):
     _need(len({item['job_id'] for item in (first, second, third)}) == 3
           and len({item['artifact_id'] for item in (first, second, third)}) == 3
           and second['completed_at'] <= third['started_at'], 'ATTEST_LINEAGE')
-    prepared = first['report']
-    _need(prepared.keys() == _PRODUCER_FIELDS and second['report'].keys() == _READER_FIELDS
+    prepared, reader = first['report'], second['report']
+    _need(prepared.keys() == _PRODUCER_FIELDS
+          and _READER_FIELDS <= reader.keys() <= _READER_FIELDS | {'contest_study_sha256'}
           and all(type(prepared[key]) is int and prepared[key] >= 0 for key in _PRODUCER_COUNTS)
           and type(prepared['model_version']) is str
           and re.fullmatch(r'gorical-[a-z0-9.\-]{1,56}', prepared['model_version'])
           and prepared['source_cards_verified'] == prepared['prepared_races'] + prepared['forecast_holds']
           and prepared['history_backed_forecasts'] <= prepared['prepared_races'], 'REPORT_FIELDS')
+    if 'contest_study_sha256' in reader:
+        _need(reader['contest_study_sha256'] == contest_study.STUDY_SHA256, 'CONTEST_STUDY_PROOF')
     proof = native._attest(first, second, code_sha, run_id)
     _need(_json(proof) == _json(third['report']), 'ATTEST_PROOF')
     return proof, native._verified_slots(first, second), first['members'][native.CIPHER]

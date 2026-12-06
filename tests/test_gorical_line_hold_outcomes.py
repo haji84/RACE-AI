@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from race_ai.gorical import line_hold_outcomes as outcomes
+from race_ai.gorical import line_contest_study as contest_study, line_hold_outcomes as outcomes
 from race_ai.gorical import line_hold_replay as replay
 from race_ai.gorical.model import MODEL_VERSION
 from race_ai.gorical.replay import seed_for
@@ -14,6 +14,7 @@ from research.chatgpt_dt_r1.test_line_hold_public_score import DAY as PROSPECTIV
 from scripts import keirin_gorical_line_hold_prospective_outcomes as prospective_cli
 
 
+CONTEST_CHECKER = 'race_ai.gorical.line_contest_study.checked_prospective_contest'
 DAY = '2026-11-30'
 CUTOFF = '2026-11-30T12:00:00+09:00'
 T15 = '2026-11-30T11:45:00+09:00'
@@ -186,10 +187,10 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
     inputs = f'{PROSPECTIVE_DAY}T12:00:00+09:00'
     sealed = f'{PROSPECTIVE_DAY}T12:10:00+09:00'
 
-    def cohort(self):
+    def cohort(self, *, race_count=2, verified_count=1):
         from scripts import keirin_gorical_line_hold_shadow as native
 
-        _, selections, published = fixtures(2, cars=tuple(range(1, 8)))
+        _, selections, published = fixtures(race_count, cars=tuple(range(1, 8)))
         cases = []
         for race_id in selections:
             case = evidence()[1]['cases'][0]
@@ -199,14 +200,15 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
             case['source_proof']['readback_at'] = f'{PROSPECTIVE_DAY}T09:00:00+09:00'
             cases.append(case)
         rows = native._rows(cases, PROSPECTIVE_DAY)
-        verified = [next(row for row in rows if row in native._rows(cases[:1], PROSPECTIVE_DAY))]
+        verified = native._rows(cases[:verified_count], PROSPECTIVE_DAY)
         report = dict(schema=replay.PREPARED_SCHEMA, scope=replay.PROSPECTIVE_SCOPE, day_jst=PROSPECTIVE_DAY,
                       source_run_id=SOURCE_RUN, producer_run_id=RUN, index_commit='d' * 40, code_commit=HEAD,
-                      model_version=MODEL_VERSION, slots=rows, prepared_races=2, strict_history_races=6,
-                      history_backed_forecasts=2)
+                      model_version=MODEL_VERSION, slots=rows, prepared_races=race_count,
+                      strict_history_races=3 * race_count, history_backed_forecasts=race_count)
         proof = dict(schema=native.ORIGIN_SCHEMA, day_jst=PROSPECTIVE_DAY, run_id=RUN, code_commit=HEAD,
-                     index_commit=report['index_commit'], source_run_id=SOURCE_RUN, prepared_races=2,
-                     strict_history_races=6, history_backed_forecasts=2, verified_pre_cutoff_forecasts=1,
+                     index_commit=report['index_commit'], source_run_id=SOURCE_RUN, prepared_races=race_count,
+                     strict_history_races=3 * race_count, history_backed_forecasts=race_count,
+                     verified_pre_cutoff_forecasts=verified_count,
                      readback_completed_at=clock(f'{PROSPECTIVE_DAY}T12:20:00+09:00').isoformat(),
                      verified_slot_set_sha256=digest(verified), producer_evidence_sha256=digest(report),
                      metrics_cipher_sha256=sha256(SEALED).hexdigest())
@@ -251,6 +253,7 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
         self.assertEqual((public['result_sha256'], public['roster_sha256']), ('8' * 64, '9' * 64))
         self.assertEqual([row['race_id'] for row in details['cases']], [private['cases'][0]['race_id']])
         self.assertEqual(details['scores']['trifecta']['races'], 1)
+        self.assertNotIn('contest_comparison', details)
         self.assertNotIn(private['cases'][0]['race_id'], json.dumps(public))
         self.assertNotIn('log_loss', json.dumps(public))
         strict, _ = self.invoke(retained, private, published, roster, cutoff_policy=outcomes.EXACT_MATCH)
@@ -260,6 +263,97 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
         early, _ = self.invoke(retained, private, published, roster)
         self.assertEqual(early['result_states']['malformed'], 1)
         self.assertEqual(early['scored_races'], 0)
+
+    def contest_case(self, case, study=contest_study.STUDY_SHA256):
+        control = case['forecast']
+        trifecta = dict(control['trifecta'])
+        trifecta['3-2-1'] += trifecta['7-6-5']
+        trifecta['7-6-5'] = 0
+        forecast = dict(control, trifecta=trifecta)
+        case.update(line_status='CONTESTED', contest_study_sha256=study, contest_layout_sha256='b' * 64,
+                    contest_forecast=forecast, contest_forecast_sha256=digest(forecast))
+        return forecast
+
+    def test_verified_contest_subset_shares_a_result_read_without_changing_baseline(self):
+        retained, private, published, roster = self.cohort(race_count=3, verified_count=2)
+        candidate, baseline, unverified = private['cases']
+        self.contest_case(candidate)
+        self.contest_case(unverified)
+        retained['proof']['contest_study_sha256'] = contest_study.STUDY_SHA256
+        checker = Mock(side_effect=lambda case, day: case.get('contest_forecast'))
+        with patch(CONTEST_CHECKER, checker):
+            report, details = self.invoke(retained, private, published, roster)
+        self.result_reader.assert_called_once_with('.', PROSPECTIVE_DAY, RESULT)
+        self.assertEqual(report.keys(), prospective_cli._PUBLIC_FIELDS)
+        self.assertEqual((report['cohort_forecasts'], report['scored_races']), (2, 2))
+        self.assertEqual(details['scores']['trifecta']['races'], 2)
+        self.assertEqual([row['race_id'] for row in details['cases']], [candidate['race_id'], baseline['race_id']])
+        self.assertTrue(all('challenger_scores' not in row for row in details['cases']))
+        self.assertNotIn('contest_comparison', report)
+        self.assertTrue(all(call.args[0] is not unverified for call in checker.call_args_list))
+        contest = details['contest_comparison']
+        self.assertEqual((contest['cohort_forecasts'], contest['scored_races']), (1, 1))
+        self.assertEqual(contest['contest_study_sha256'], candidate['contest_study_sha256'])
+        self.assertEqual([row['race_id'] for row in contest['cases']], [candidate['race_id']])
+        scored = contest['cases'][0]
+        self.assertLess(scored['challenger_scores']['trifecta']['log_loss'], scored['scores']['trifecta']['log_loss'])
+        self.assertEqual(contest['baseline']['trifecta']['races'], 1)
+        self.assertEqual(contest['challenger']['trifecta']['races'], 1)
+
+    def test_verified_contest_remains_unscored_without_a_result_or_both_cutoff_margins(self):
+        for expected_state in ('missing', 'held'):
+            with self.subTest(state=expected_state):
+                retained, private, published, roster = self.cohort()
+                self.contest_case(private['cases'][0])
+                retained['proof']['contest_study_sha256'] = contest_study.STUDY_SHA256
+                if expected_state == 'missing':
+                    published['races'].pop(0)
+                else:
+                    roster['races'][0]['published_cutoff_at'] = f'{PROSPECTIVE_DAY}T12:34:00+09:00'
+                with patch(CONTEST_CHECKER, side_effect=lambda case, day: case.get('contest_forecast')):
+                    report, details = self.invoke(retained, private, published, roster)
+                self.assertEqual(report['result_states'][expected_state], 1)
+                self.assertEqual(report['scored_races'], 0)
+                comparison = details['contest_comparison']
+                self.assertEqual(comparison['scored_races'], 0)
+                self.assertFalse(comparison['baseline'])
+                self.assertFalse(comparison['challenger'])
+                self.assertEqual(comparison['cases'], [dict(race_id=private['cases'][0]['race_id'],
+                                                           state=expected_state)])
+
+    def test_missing_or_unrecognized_study_proof_never_checks_candidate_bytes(self):
+        for study in (None, 'c' * 64):
+            with self.subTest(study=study):
+                retained, private, published, roster = self.cohort()
+                self.contest_case(private['cases'][0])
+                private['cases'][0]['contest_forecast'] = None
+                if study is not None:
+                    retained['proof']['contest_study_sha256'] = study
+                with patch(CONTEST_CHECKER) as checker:
+                    report, details = self.invoke(retained, private, published, roster)
+                checker.assert_not_called()
+                self.result_reader.assert_called_once_with('.', PROSPECTIVE_DAY, RESULT)
+                self.assertEqual(report['scored_races'], 1)
+                self.assertEqual(details['scores']['trifecta']['races'], 1)
+                self.assertNotIn('contest_comparison', details)
+
+    def test_invalid_or_mixed_candidate_holds_the_whole_study_but_scores_baseline(self):
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed):
+                retained, private, published, roster = self.cohort(verified_count=2)
+                self.contest_case(private['cases'][0])
+                self.contest_case(private['cases'][1], study='c' * 64)
+                retained['proof']['contest_study_sha256'] = contest_study.STUDY_SHA256
+                check = (Mock(side_effect=lambda case, day: case.get('contest_forecast')) if mixed
+                         else Mock(side_effect=[private['cases'][0]['contest_forecast'],
+                                               ValueError('GORICAL_LINE_CONTEST_INVALID_TEST')]))
+                with patch(CONTEST_CHECKER, check):
+                    report, details = self.invoke(retained, private, published, roster)
+                self.assertEqual(check.call_count, 2)
+                self.result_reader.assert_called_once_with('.', PROSPECTIVE_DAY, RESULT)
+                self.assertEqual(report['scored_races'], 2)
+                self.assertEqual(details['scores']['trifecta']['races'], 2)
+                self.assertNotIn('contest_comparison', details)
 
     def test_pending_snapshot_can_be_reported_before_cutoffs(self):
         retained, private, published, roster = self.cohort()
