@@ -156,6 +156,17 @@ def _parser():
                                                help='Fit and check the registered ordered calibration replay.')
     certified_calibration.add_argument('--repo', type=Path, required=True)
     certified_calibration.add_argument('--index-commit', required=True)
+    certified_capture = commands.add_parser('certified-history-capture',
+                                            help='Seal the registered pre-cutoff older-history forecasts.')
+    certified_capture.add_argument('--repo', type=Path, required=True)
+    certified_capture.add_argument('--index-commit', required=True)
+    certified_capture.add_argument('--sealed-metrics', type=Path, required=True)
+    certified_readback = commands.add_parser('certified-history-readback',
+                                             help='Independently check the sealed older-history forecasts.')
+    certified_readback.add_argument('--repo', type=Path, required=True)
+    certified_readback.add_argument('--index-commit', required=True)
+    certified_readback.add_argument('--sealed-metrics', type=Path, required=True)
+    certified_readback.add_argument('--report', type=Path, required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -612,6 +623,21 @@ def main(argv=None):
             report = run_certified_calibration(args.repo, args.index_commit, private)
             print(json.dumps(dict(report, evidence_sha256=digest(report)), sort_keys=True, ensure_ascii=True,
                              allow_nan=False))
+            return 0
+        if args.command in ('certified-history-capture', 'certified-history-readback'):
+            from race_ai.gorical.certified_history_future import capture_older_history, readback_older_history
+
+            capture = args.command == 'certified-history-capture'
+            job = 'certified-rider-learning' if capture else 'certified-history-independent-readback'
+            _require_protected_replay(args.repo, job, '.github/workflows/keirin-gorical-rider-training-admission.yml',
+                                      'GORICAL_CERTIFIED_CAPTURE')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            if capture:
+                result = capture_older_history(args.repo, args.index_commit, private, args.sealed_metrics)
+            else:
+                result = readback_older_history(args.repo, args.index_commit, private,
+                                               json.loads(args.report.read_bytes()), args.sealed_metrics.read_bytes())
+            print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit
