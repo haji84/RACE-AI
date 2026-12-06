@@ -125,6 +125,19 @@ class WholeShortlistTests(unittest.TestCase):
 
 
 class ProtectedPublishTests(unittest.TestCase):
+    def test_history_work_is_bounded_without_dropping_models_from_a_selected_race(self):
+        day = '2026-12-05'
+        scope = {}
+        for venue in (23, 26, 61):
+            for race_number in range(1, 13):
+                left, _ = example(day, index=race_number, venue=venue)
+                right, _ = example(day, index=race_number, venue=venue, model='b')
+                scope[left.race_id] = [(left, left.selected_at, ()), (right, right.selected_at, ())]
+        fixed = publisher._history_scope(scope)
+        self.assertEqual(len(fixed), 24)
+        self.assertEqual(fixed, publisher._history_scope(dict(reversed(tuple(scope.items())))))
+        self.assertTrue(all(offers == scope[race_id] for race_id, offers in fixed.items()))
+
     def test_weather_is_usable_only_from_matching_evidence_available_at_prediction(self):
         day = '2026-12-06'
         selection, _ = example(day)
