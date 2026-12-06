@@ -967,27 +967,61 @@ class RunnerTests(unittest.TestCase):
         stores[completed].index['originals'][settled] = dict(
             race_id=settled, cutoff_at=completed + 'T12:00:00+09:00')
         stores[completed].index['results'][settled] = [dict(monetary_complete=True)]
+        session = Mock(halted=False, capture_deadline=None)
         with (patch.object(api, '_runtime', return_value=('/synthetic', '/private', today, self.public, 'a'*40)),
               patch.object(api.records, 'discover_days_at',
                            return_value=['2030-01-18', today, completed, prior]) as discover,
               patch.object(api.archive, 'prefetch_pinned_blobs') as prefetch,
               patch.object(api.records, 'RecordStore', side_effect=lambda _, day, **__: stores[day]),
               patch.object(api.records, 'admit_original', side_effect=lambda _, payload, __, **___: (payload, {})),
-              patch.object(api.SettlementContext, 'ensure', return_value=Mock(halted=False)),
-              patch.object(api.extension, 'collect_day_inventory', return_value={'registry': None}) as inventory):
+              patch.object(api.SettlementContext, 'ensure', return_value=session),
+              patch.object(api.extension, 'collect_day_inventory', return_value={'registry': None}) as inventory,
+              patch.object(api, '_recover_saved_originals') as recover_originals,
+              patch.object(api, '_recover_saved_results') as recover_results):
             options = dict(repo='/synthetic', private_root='/private', owner_public_pem='/public',
                            owner_private_pem=self.private, backlog_if_idle=True)
             api.run_settle(**options, clock=lambda: datetime.fromisoformat(today + 'T15:00:00+09:00'))
             discover.assert_not_called()
+            self.assertIsNone(session.capture_deadline)
             report = api.run_settle(**options, clock=lambda: datetime.fromisoformat(today + 'T03:00:00+09:00'))
             discover.assert_called_once_with('/synthetic', 'a'*40)
             prefetch.assert_called_once()
             self.assertEqual(report['backlog_day_jst'], prior)
+            self.assertEqual(session.capture_deadline,
+                             datetime.fromisoformat(today + 'T03:07:00+09:00'))
+            self.assertFalse(report['backlog_time_budget_exhausted'])
+            recover_originals.assert_called_once()
+            recover_results.assert_called_once()
             api.run_settle(repo='/synthetic', private_root='/private', owner_public_pem='/public',
                            owner_private_pem=self.private, day=today,
                            clock=lambda: datetime.fromisoformat(today + 'T03:00:00+09:00'))
             self.assertEqual([call.kwargs['event_day'] for call in inventory.call_args_list],
                              [today, prior])
+
+    def test_idle_backlog_reports_exhausted_budget_before_opening_a_source_lease(self):
+        api = self.api()
+        today, prior = '2030-01-17', '2030-01-15'
+        now = datetime.fromisoformat(today + 'T03:00:00+09:00')
+        store = FakeStore('/synthetic', today)
+        prior_store = FakeStore('/synthetic', prior)
+
+        def slow_selection(*_):
+            nonlocal now
+            now += timedelta(minutes=7)
+            return prior
+
+        with (patch.object(api, '_runtime', return_value=('/synthetic', '/private', today, self.public, 'a'*40)),
+              patch.object(api.records, 'RecordStore', side_effect=lambda _, day, **__: (
+                  store if day == today else prior_store)),
+              patch.object(api, '_idle_backlog_day', side_effect=slow_selection),
+              patch.object(api.SettlementContext, 'ensure') as open_provider):
+            report = api.run_settle(repo='/synthetic', private_root='/private', owner_public_pem='/public',
+                                    owner_private_pem=self.private, clock=lambda: now, backlog_if_idle=True)
+        open_provider.assert_not_called()
+        self.assertTrue(report['backlog_time_budget_exhausted'])
+        self.assertEqual(report['source_requests'], 0)
+        self.assertEqual(report['backlog_day_jst'], prior)
+        self.assertIn('OFFICIAL_SP_RESULT_BACKLOG_TIME_BUDGET', {item['code'] for item in report['safe_holds']})
 
     def test_scoped_observer_holds_when_a_requested_hash_has_no_official_original(self):
         api = self.api()

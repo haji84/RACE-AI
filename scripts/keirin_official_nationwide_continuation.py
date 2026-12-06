@@ -29,6 +29,8 @@ from race_ai.keirin_official_source_continuation import ContinuationError
 from race_ai import keirin_form_fall_shadow as shadow
 from race_ai import keirin_official_run_history as history
 from scripts import keirin_official_day_pipeline as pipeline
+
+SETTLEMENT_BACKLOG_WINDOW = timedelta(minutes=7)
 from scripts import keirin_capture_official_form_history as capture_files
 
 SCHEMA='RACE_AI_KEIRIN_GITHUB_ONLY_LIVE_AB_DAY_V1'
@@ -939,6 +941,8 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 on_result_ready=None,backlog_if_idle=False):
     """One bounded SP poll. No source lease is opened when nothing is due."""
     need(type(max_races) is int and 1<=max_races<=8,'RESULT_RACE_BOUND')
+    started = form._aware(clock()) if backlog_if_idle else None
+    backlog_deadline = None
     public=pipeline.check_owner_private_key(owner_private_pem)
     commit=source_commit or os.environ['GITHUB_SHA']
     need(archive.COMMIT.fullmatch(commit),'RESULT_CODE_IDENTITY')
@@ -980,10 +984,20 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             backlog_day = _idle_backlog_day(repo, store.head, now) if store else None
             if backlog_day is not None:
                 report['backlog_day_jst'] = backlog_day
-                pending,held = _pending_originals(repo,owner_private_pem,clock,context,max_races,[backlog_day],
-                                                 within_window=within_window)
-                if backlog_day not in known:
-                    known.append(backlog_day)
+                backlog_deadline = started + SETTLEMENT_BACKLOG_WINDOW
+                observer_window = within_window
+
+                def backlog_window():
+                    return (form._aware(clock()) < backlog_deadline
+                            and (observer_window is None or observer_window()))
+
+                within_window = backlog_window
+                # The preceding protected publication already restored the
+                # current display. Use this window for the selected result work.
+                recover = False
+                if backlog_window():
+                    pending,held = _pending_originals(repo,owner_private_pem,clock,context,max_races,[backlog_day],
+                                                     within_window=within_window)
         report['origin_held']+=held
         if not pending:
             if requested and not held:
@@ -998,6 +1012,8 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
         stage='RESULT_SOURCE_LEASE'
         session=context.ensure(repo=repo,private_root=private_root,owner_private_pem=owner_private_pem,
                                clock=clock,commit=commit)
+        if backlog_deadline is not None:
+            session.capture_deadline = backlog_deadline
         report['no_provider_tick']=False;inventories={}
         for item in pending:
             stage='DAY_RESULT_NAVIGATION'
@@ -1128,6 +1144,11 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             if (report['state']=='NO_DUE_ADMITTED_OFFICIAL_ORIGINALS' and
                     (report['publication_acks'] or report['original_publication_acks'])):
                 report['state']='OFFICIAL_SP_SAVED_RESULT_UPDATES_PUBLISHED'
+        if backlog_deadline is not None:
+            expired = form._aware(clock()) >= backlog_deadline
+            report['backlog_time_budget_exhausted'] = expired
+            if expired:
+                _hold(context, 'RESULT_BACKLOG', 'OFFICIAL_SP_RESULT_BACKLOG_TIME_BUDGET')
         if context.session is not None:
             report.update(source_requests=context.session.count-before,provider_denied=context.session.provider_denied,
                 source_unavailable=report['source_unavailable'] or context.session.halted and not context.session.provider_denied,
