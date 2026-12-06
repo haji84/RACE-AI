@@ -485,11 +485,11 @@ class GithubOnlyABDay(unittest.TestCase):
         fetch.assert_not_called()
         self.assertNotIn('line_hold_registry', receipt)
 
-    def test_line_only_capture_uses_isolated_archive_and_holds_if_fetch_fails(self):
+    def test_line_only_capture_above_eight_uses_isolated_archive_and_holds_if_fetch_fails(self):
         pin, cipher, run, commit = 'b'*40, 'c'*64, '123', 'd'*40
         report = dict(schema=live.SCHEMA, day_jst=DAY, new_A_B_git_archived=0,
-            new_encrypted_originals=[], new_unadmitted_line_cards_archived=1,
-            unadmitted_line_cards_archived=1, line_hold_registry_archive_commit=pin,
+            new_encrypted_originals=[], new_unadmitted_line_cards_archived=9,
+            unadmitted_line_cards_archived=9, line_hold_registry_archive_commit=pin,
             line_hold_registry_cipher_sha256=cipher)
         meta = dict(kind='registry', producer_run_id=run, producer_commit=commit, cipher_sha256=cipher)
         with patch.dict(os.environ, GITHUB_RUN_ID=run, GITHUB_SHA=commit), \

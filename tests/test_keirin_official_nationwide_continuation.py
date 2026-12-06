@@ -435,7 +435,7 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(any(r['kind']=='original' for r in store.saved))
 
     def capture_batch_fixture(self, *, history_http_error=None, first_cutoff_seconds=3600,
-                              first_collection_seconds=0, cutoff_probed=False):
+                              first_collection_seconds=0, cutoff_probed=False, max_races=8):
         api = self.api()
         inventory, _ = cutoff_fixture((97, 98, 99))
         store = FakeStore('/synthetic', DAY)
@@ -507,9 +507,19 @@ class RunnerTests(unittest.TestCase):
               patch.object(extension,'collect_day_inventory',return_value=inventory),
               patch('race_ai.keirin_official_class_evidence.collect_unknown_class_evidence',
                     side_effect=collect_classes) as classes):
+            capture_options = {} if max_races is None else {'max_races': max_races}
             result = api.run_capture(repo='/synthetic',private_root='/private',owner_public_pem='/public',
-                owner_private_pem=self.private,day=DAY,clock=lambda:now,max_races=8)
+                owner_private_pem=self.private,day=DAY,clock=lambda:now,**capture_options)
         return result, store, lease, calls, generated, history, classes
+
+    def test_default_capture_processes_the_ninth_eligible_race_within_the_lease(self):
+        report, store, lease, _, generated, _, _ = self.capture_batch_fixture(max_races=None)
+        self.assertEqual(report['registered_races'], 9)
+        self.assertEqual(report['new_A_B_git_archived'], 9)
+        self.assertNotIn('SOURCE_CAPTURE_BUDGET_PENDING', report['statuses'])
+        self.assertLessEqual(report['source_requests'], 300)
+        self.assertEqual(store.saved[-1]['payload']['source_attempt_counts'], dict.fromkeys(generated, 1))
+        self.assertEqual(lease.finished, ['PARTIAL'])
 
     def test_eight_baselines_and_class_samples_fit_with_two_full_history_attempts(self):
         result, store, lease, _, generated, history, classes = self.capture_batch_fixture()

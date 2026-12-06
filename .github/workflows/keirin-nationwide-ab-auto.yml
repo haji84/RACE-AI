@@ -1605,11 +1605,12 @@ jobs:
           python -m scripts.keirin_official_nationwide_continuation capture \
             --repo "$GITHUB_WORKSPACE" --private-root "$root" "${capture_day_args[@]}" \
             --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
-            --report "$root/safe/summary.json" --max-races 8 > "$root/counts.json" || status=$?
+            --report "$root/safe/summary.json" > "$root/counts.json" || status=$?
           if [ -f "$root/safe/summary.json" ]; then
             cat "$root/safe/summary.json" >> "$GITHUB_STEP_SUMMARY"
             python - "$root/safe/summary.json" <<'PY'
           from datetime import date
+          from race_ai.keirin_official_nationwide_records import MAX_RACES
           import json, os, sys
           report = json.load(open(sys.argv[1]))
           day = report['day_jst']
@@ -1617,7 +1618,7 @@ jobs:
           originals = report.get('new_encrypted_originals', [])
           assert type(originals) is list
           line_cards = report.get('new_unadmitted_line_cards_archived', 0)
-          new_line_cards = type(line_cards) is int and 1 <= line_cards <= 8
+          new_line_cards = type(line_cards) is int and 1 <= line_cards <= MAX_RACES
           healthy = report.get('provider_denied') is False and report['state'] in (
               'OFFICIAL_SP_BASELINES_ARCHIVED', 'OFFICIAL_SP_DAY_REGISTERED_WITH_EXPLICIT_HOLDS')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
@@ -1742,7 +1743,7 @@ jobs:
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CAPTURED_DAY"
           # One additional serialized P1 batch can use the same verified sources while settlement runs.
           if [[ "${EARLY_GORICAL_BATCH:-false}" == true && "$GITHUB_RUN_ATTEMPT" == 1 &&
-                "${CAPTURED_ORIGINALS:-}" =~ ^[3-8]$ ]]; then
+                "${CAPTURED_ORIGINALS:-}" =~ ^[1-9][0-9]{0,2}$ ]] && (( CAPTURED_ORIGINALS >= 3 )); then
             send_source_notice keirin-gorical-early-source-ready
             printf 'GORICAL early source notice sent run=%s day=%s originals=%s\n' \
               "$GITHUB_RUN_ID" "$CAPTURED_DAY" "$CAPTURED_ORIGINALS"

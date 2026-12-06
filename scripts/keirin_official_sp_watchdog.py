@@ -56,6 +56,7 @@ OUTCOME_HOLD = "HOLD_CAPTURE_OUTCOME_UNVERIFIED"
 JOB_HOLD = "HOLD_CAPTURE_JOB_FAILED"
 LOCAL_HOLD = "HOLD_UNSAFE_LOCAL_RECEIPT"
 ARTIFACT_LIMIT = 64 * 1024
+CAPTURE_PROOF_LIMIT = 2_000_000
 RUNS_LIMIT = 100
 JOB_LOOKUP_LIMIT = 12
 ARCHIVE_BRANCH = "state/keirin-encrypted-history"
@@ -333,6 +334,9 @@ def latest_capture(gh, workflow_id, now, recovery_run_id=None):
 
 def safe_job_report(gh, run, now, artifact, member, first_upload, last_upload=None,
                     *, artifact_prefix="keirin-official-sp"):
+    capture_proof = artifact_prefix == "keirin-official-sp" and (artifact, member) in (
+        ("receipt", "summary.json"), ("readback", "keirin-git-independent.json"))
+    limit = CAPTURE_PROOF_LIMIT if capture_proof else ARTIFACT_LIMIT
     receipt_name = f"{artifact_prefix}-{artifact}-{run['id']}"
     path = f"{REPO_API}/actions/runs/{run['id']}/artifacts?name={receipt_name}&per_page=1"
     receipts, total = listing(metadata(gh, path), "artifacts", 1, OUTCOME_HOLD)
@@ -341,7 +345,7 @@ def safe_job_report(gh, run, now, artifact, member, first_upload, last_upload=No
     source = receipt.get("workflow_run")
     size = receipt.get("size_in_bytes")
     require(receipt.get("name") == receipt_name and receipt.get("expired") is False
-            and positive_id(receipt.get("id")) and type(size) is int and 0 < size <= ARTIFACT_LIMIT
+            and positive_id(receipt.get("id")) and type(size) is int and 0 < size <= limit
             and isinstance(source, dict) and source.get("id") == run["id"]
             and source.get("head_branch") == "main" and source.get("head_sha") == run["head_sha"]
             and source.get("head_repository_id") == source.get("repository_id") == REPO_ID, OUTCOME_HOLD)
@@ -354,8 +358,8 @@ def safe_job_report(gh, run, now, artifact, member, first_upload, last_upload=No
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             require(len(entries) == 1 and entries[0].filename == member
-                    and entries[0].file_size <= ARTIFACT_LIMIT, OUTCOME_HOLD)
-            return decode(archive.read(entries[0]), ARTIFACT_LIMIT, OUTCOME_HOLD)
+                    and entries[0].file_size <= limit, OUTCOME_HOLD)
+            return decode(archive.read(entries[0]), limit, OUTCOME_HOLD)
     except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error):
         raise Hold(OUTCOME_HOLD) from None
 
@@ -388,7 +392,8 @@ def require_publication_failure_proof(gh, run, now, summary, evidence, capture_s
                 OUTCOME_HOLD)
     else:
         count = summary.get("new_A_B_git_archived")
-        require(type(count) is int and 0 < count <= 8
+        requests = summary.get("source_requests")
+        require(type(count) is int and type(requests) is int and 0 < count <= requests <= 300
                 and type(summary.get("new_A_B_sealed")) is int and summary["new_A_B_sealed"] == count
                 and summary.get("state") == "OFFICIAL_SP_BASELINES_ARCHIVED", OUTCOME_HOLD)
         originals = baseline_receipt_ids(summary.get("new_encrypted_originals"), count, day)

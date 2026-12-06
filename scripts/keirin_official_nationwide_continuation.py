@@ -438,10 +438,10 @@ def _archive_batch_deadline(cutoffs, reserve):
                for position, cutoff in enumerate(sorted(cutoffs), start=1))
 
 
-def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,clock=now_utc,max_races=4):
+def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,clock=now_utc,max_races=None):
     repo,root,day,public,commit=_runtime(repo=repo,private_root=private_root,owner_public_pem=owner_public_pem,
         owner_private_pem=owner_private_pem,day=day,clock=clock,mode='capture')
-    need(type(max_races) is int and 1<=max_races<=8,'CAPTURE_RACE_BOUND')
+    need(max_races is None or type(max_races) is int and 1<=max_races<=8,'CAPTURE_RACE_BOUND')
     report = _summary(day)
     try:
         # The fresh capture runner needs the lineage and selected records, not
@@ -524,7 +524,9 @@ def run_capture(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,
                 row['state'] = 'CUTOFF_MARGIN_INSUFFICIENT'
                 baseline_holds['OFFICIAL_CONTINUATION_CAPTURE_START_MARGIN_REQUIRED'] += 1
                 continue
-            if attempted>=max_races:row['state']='SOURCE_CAPTURE_BUDGET_PENDING';continue
+            if max_races is not None and attempted >= max_races:
+                row['state'] = 'SOURCE_CAPTURE_BUDGET_PENDING'
+                continue
             if ready:
                 deadline = _archive_batch_deadline([cutoff for cutoff, _, _ in ready], finalization_reserve)
                 # Leave a write slot for this candidate in addition to the queued originals.
@@ -1217,7 +1219,8 @@ def main(argv=None):
     parser.add_argument('mode',choices=('capture','publish','settle'))
     parser.add_argument('--repo',required=True);parser.add_argument('--private-root',required=True)
     parser.add_argument('--owner-public-pem',required=True);parser.add_argument('--report',required=True)
-    parser.add_argument('--day');parser.add_argument('--max-races',type=int,default=4)
+    parser.add_argument('--day');parser.add_argument('--max-races',type=int,
+        help='Optional smaller capture batch. Settlement defaults to four races.')
     parser.add_argument('--backlog-if-idle', action='store_true')
     args=parser.parse_args(argv);code=0
     try:
@@ -1231,7 +1234,9 @@ def main(argv=None):
             if report['state'] == CAPTURE_ARCHIVE_FETCH_HOLD:
                 code = 2
         elif args.mode=='publish':report=run_publish(**options)
-        else:report=run_settle(**options,max_races=args.max_races,backlog_if_idle=args.backlog_if_idle)
+        else:
+            settle_limit = 4 if args.max_races is None else args.max_races
+            report=run_settle(**options,max_races=settle_limit,backlog_if_idle=args.backlog_if_idle)
     except Exception:
         day=args.day or now_utc().astimezone(form.JST).date().isoformat()
         report=_summary(day,'HOLD_OFFICIAL_CONTINUATION_RUNTIME_OR_CONTRACT_FAILED');code=2
