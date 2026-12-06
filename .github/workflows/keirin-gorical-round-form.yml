@@ -25,13 +25,18 @@ on:
         type: choice
         options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form', 'venue-affinity', 'venue-transition']
         default: 'round-form'
+      retained_shard:
+        description: 'Zero-based fixed chronological shard for the venue-affinity study'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: gorical-official-round-form-${{ github.ref }}-${{ inputs.day }}${{ inputs.study != 'round-form' && format('-{0}', inputs.study) || '' }}
+  group: gorical-official-round-form-${{ github.ref }}-${{ inputs.day }}${{ inputs.study != 'round-form' && format('-{0}', inputs.study) || '' }}${{ inputs.retained_shard != '' && format('-shard-{0}', inputs.retained_shard) || '' }}
   cancel-in-progress: false
 
 env:
@@ -47,6 +52,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
+      - name: Validate retained venue shard scope
+        if: inputs.retained_shard != ''
+        env:
+          STUDY: ${{ inputs.study }}
+          RETAINED_SHARD: ${{ inputs.retained_shard }}
+        run: |
+          set -euo pipefail
+          [[ "$STUDY" == venue-affinity && "$RETAINED_SHARD" =~ ^[0-2]$ ]] || exit 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -108,6 +121,7 @@ jobs:
           JST_DAY: ${{ inputs.day }}
           INDEX_COMMIT: ${{ inputs.index_commit }}
           STUDY: ${{ inputs.study }}
+          RETAINED_SHARD: ${{ inputs.retained_shard }}
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
@@ -115,8 +129,12 @@ jobs:
           umask 077
           name="$STUDY"
           if [[ "$name" == "grade-round-form" ]]; then name=grade-round; fi
+          options=()
+          if [[ -n "$RETAINED_SHARD" ]]; then
+            options+=(--retained-shard "$RETAINED_SHARD")
+          fi
           python -m scripts.keirin_gorical "official-$STUDY" --repo "$GITHUB_WORKSPACE" \
-            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-$name.sealed.json" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-$name.sealed.json" "${options[@]}" \
             | tee "$RUNNER_TEMP/gorical-$name.json" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.study == 'grade-round-form'

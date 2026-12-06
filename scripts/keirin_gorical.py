@@ -190,6 +190,9 @@ def _parser():
         registered.add_argument('--index-commit', required=True)
         registered.add_argument('--day', required=True)
         registered.add_argument('--sealed-metrics', type=Path, required=True)
+        if name == 'official-venue-affinity':
+            registered.add_argument('--retained-shard', type=int,
+                                    help='Select a zero-based shard of the fixed chronological venue cohort.')
         if name == 'official-venue-transition':
             registered.add_argument('--qualification', action='store_true',
                                     help='Replay one day of the separately registered qualification cohort.')
@@ -778,6 +781,8 @@ def main(argv=None):
                 raise ValueError(f'{error_prefix}_RUN_ATTEMPT')
             private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
             options = {}
+            if args.command == 'official-venue-affinity' and args.retained_shard is not None:
+                options['retained_shard'] = args.retained_shard
             if qualification:
                 run_id = os.getenv('GITHUB_RUN_ID', '')
                 if not run_id.isascii() or not run_id.isdigit():
