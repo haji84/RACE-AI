@@ -8,7 +8,7 @@ from time import perf_counter
 from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as records
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
-from research.chatgpt_dt_r1.official_history import OfficialHistory, _HistoryHold
+from research.chatgpt_dt_r1.official_history import EXTENDED_RESEARCH_LOOKBACK_DAYS, OfficialHistory, _HistoryHold
 from research.chatgpt_dt_r1.policy import clock, digest
 from research.chatgpt_dt_r1.venues import VenueStore
 
@@ -17,10 +17,12 @@ from .grade_round_form import _registered_sample
 from .model import MODEL_VERSION, SimulationConfig, _venue_affinity_relation, predict
 from .official import T15, _complete_geometry, _source_bundle, _with_historical_geometry
 from .replay import _summarize, race_metrics, seed_for
+from .venue_affinity_split import load_retained_venue_affinity_sample
 
 
 SCHEMA = 'GORICAL_OFFICIAL_VENUE_AFFINITY_REPLAY_V1'
 _MODES = ('current', 'nationwide', 'circumference', 'venue', 'hierarchical')
+_RETAINED_SHARD_SIZE = 24
 
 
 def _geographic_support(card, history):
@@ -91,10 +93,32 @@ def _forecast_modes(source, history, support):
     return {mode: computed[actual] for mode, actual in modes.items()}, modes
 
 
-def run_venue_affinity(repo, archive_commit, day, private_pem):
+def run_venue_affinity(repo, archive_commit, day, private_pem, *, retained_shard=None):
     started = perf_counter()
-    store, frame, selected, registration, lookback = _registered_sample(repo, archive_commit, day, private_pem)
-    reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+    retained = {}
+    if retained_shard is None:
+        store, frame, selected, registration, lookback = _registered_sample(repo, archive_commit, day, private_pem)
+        reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
+    else:
+        if type(retained_shard) is not int or retained_shard < 0:
+            raise ValueError('GORICAL_VENUE_AFFINITY_RETAINED_SHARD')
+        sample = load_retained_venue_affinity_sample(repo, archive_commit, day, private_pem)
+        frame = sample.selected
+        start = retained_shard * _RETAINED_SHARD_SIZE
+        selected = frame[start:start + _RETAINED_SHARD_SIZE]
+        if not selected:
+            raise ValueError('GORICAL_VENUE_AFFINITY_RETAINED_SHARD')
+        store, reader = sample.store, sample.history
+        lookback = EXTENDED_RESEARCH_LOOKBACK_DAYS
+        registration = digest({key: sample.evidence[key] for key in (
+            'scope', 'archive_commit', 'training_manifest_sha256', 'evaluation_manifest_sha256',
+            'preliminary_study_sha256')})
+        shard_binding = [[rid, store.index['originals'][rid]['evidence_sha256']] for rid in selected]
+        retained = dict(scope=sample.evidence['scope'], history_policy='FIXED_PRE_EVALUATION_OFFICIAL_RESULTS_BY_ORIGINAL_T15',
+                        retained_sample=sample.evidence,
+                        retained_shard=dict(index=retained_shard, size=_RETAINED_SHARD_SIZE,
+                                            total_shards=(len(frame) + _RETAINED_SHARD_SIZE - 1) // _RETAINED_SHARD_SIZE,
+                                            selected_originals_sha256=digest(shard_binding)))
     client, venues, cache = GitHubEvidenceClient(), VenueStore.load(), {}
     counts = Counter(frame=len(frame), selected=len(selected), source_held=0, geographic_provenance_held=0,
                      result_held=0, scored=0, simulations=0)
@@ -108,7 +132,8 @@ def run_venue_affinity(repo, archive_commit, day, private_pem):
                 raise ValueError('GORICAL_VENUE_AFFINITY_ORIGINAL_CLOCK')
             source = _source_bundle(store, rid, private_pem=private_pem, client=client, cache=cache,
                                     reader=reader, venues=venues, at=at.isoformat(), history_lookback_days=lookback)
-            if source.comparison_args['target']['race_class'] == 'L1':
+            race_class = source.comparison_args['target']['race_class']
+            if race_class == 'L1' or (retained_shard is not None and race_class not in ('S', 'A12', 'A3')):
                 raise ValueError('GORICAL_VENUE_AFFINITY_DISCIPLINE')
         except (archive.GitCipherArchiveError, OSError):
             raise
@@ -134,14 +159,22 @@ def run_venue_affinity(repo, archive_commit, day, private_pem):
     frozen = digest([[rid, [[mode, modes[mode], arms[mode]['input_sha256'], digest(arms[mode]['trifecta'])]
                             for mode in _MODES]] for rid, _, _, _, arms, modes in cases])
     ending = datetime.now(timezone.utc)
-    reader._prefetch([(store, store.index['originals'][rid], store.index['results'][rid])
-                      for rid, *_ in cases], ending)
+    result_reader = reader if retained_shard is None else OfficialHistory(
+        store, private_pem, include_back=True, preselect_by_verified_roster=True)
+    indexed_results = store.index['results']
+    result_versions = {rid: indexed_results.get(rid, ()) for rid, *_ in cases}
+    result_reader._prefetch([(store, store.index['originals'][rid], revisions)
+                             for rid, revisions in result_versions.items() if revisions], ending)
     by_group, outcomes = defaultdict(lambda: defaultdict(list)), []
     changes = {mode: Counter(nationwide_fallback=0, distribution_changed=0, hit1_gain=0, hit1_loss=0)
                for mode in _MODES}
     for rid, card, length, support, arms, modes in cases:
+        revisions = result_versions[rid]
+        if not revisions:
+            counts['result_held'] += 1
+            continue
         try:
-            truth, revision = _attach_truth(store, reader, rid, card, ending)
+            truth, revision = _attach_truth(store, result_reader, rid, card, ending, revisions=revisions)
         except (archive.GitCipherArchiveError, OSError):
             raise
         except (_HistoryHold, KeyError, TypeError, ValueError):
@@ -172,6 +205,7 @@ def run_venue_affinity(repo, archive_commit, day, private_pem):
                   production_model_changed=False,
                   nationwide_fallback_races={mode: delta['nationwide_fallback'] for mode, delta in changes.items()
                                              if mode not in ('current', 'nationwide')})
+    report.update(retained)
     if counts['scored'] >= 5:
         report['trifecta'] = {mode: stats['trifecta'] for mode, stats in metrics['all'].items()}
     return report, dict(report=report, metrics=metrics, compared_to_nationwide={k: dict(v) for k, v in changes.items()},
