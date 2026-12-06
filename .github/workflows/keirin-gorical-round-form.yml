@@ -99,7 +99,7 @@ jobs:
           path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json
           if-no-files-found: error
           retention-days: 21
-      - name: Compare registered grade-round or venue-affinity candidates
+      - name: ${{ inputs.study == 'grade-round-form' && 'Compare the authenticated grade and round combination' || 'Compare cutoff-verified venue affinity' }}
         if: inputs.study == 'grade-round-form' || inputs.study == 'venue-affinity'
         env:
           JST_DAY: ${{ inputs.day }}
