@@ -12,6 +12,7 @@ from race_ai import keirin_nationwide_cipher_history as archive
 from race_ai import keirin_official_nationwide_records as official
 from race_ai.gorical.origin import DISPATCH_ACTOR, DISPATCH_ACTOR_ID, verify_official_source_ready
 from race_ai.gorical.pace_archive import EVENTS, WORKFLOW, _is_actions_bot, is_repository, read_pace_evidence
+from race_ai.gorical.pace_calibration import EVALUATION_MIN_RACES
 from race_ai.gorical.replay import JST
 from race_ai.keirin_github_evidence_client import GitHubEvidenceClient, PACE_WORKFLOW_RUNS
 from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS
@@ -30,6 +31,7 @@ READY = 'READY_CLOSED_PACE_WINDOW'
 READY_UNVERIFIED = 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED'
 MAX_PRIOR_PROOFS = 8
 MAX_LATE_APPEND_READBACKS = 16
+CLOSED_VERDICTS = {'RETROSPECTIVE_REJECTED', 'FUTURE_VALIDATION_REQUIRED'}
 LATE_RESULT_NOTICE = 'keirin-gorical-pace-late-results-ready'
 RESULT_OBSERVER = '.github/workflows/keirin-result-live.yml'
 RESULT_WRITER_STEP = 'Observe admitted results and publish each encrypted update'
@@ -188,10 +190,13 @@ def _completed_rolling_pins(client, head, current_id, now, fit_day, evaluation_d
         if proof is None:
             continue
         report = proof['report']
-        if (report['kind'] == 'verdict' and report['state'] in ('RETROSPECTIVE_REJECTED', 'FUTURE_VALIDATION_REQUIRED')
+        bound = report.get('paired_races_upper_bound')
+        closed_shortfall = (report['state'] == 'HELD_PAIRED_EVALUATION_COVERAGE'
+                            and type(bound) is int and 0 <= bound < EVALUATION_MIN_RACES)
+        if (report['kind'] == 'verdict' and (report['state'] in CLOSED_VERDICTS or closed_shortfall)
                 and report['missing_days'] == [] and report['fit_day'] == fit_day.isoformat()
                 and report['evaluation_days'] == evaluation_days):
-            yield report['official_index_commit']
+            yield report['official_index_commit'], report['state']
 
 
 def automatic_pace_decision(repo, client, env, *, now):
@@ -219,14 +224,15 @@ def automatic_pace_decision(repo, client, env, *, now):
     dates = [(fit_day + timedelta(days=offset)).isoformat() for offset in range(1, 5)]
     try:
         current_scope = None
-        for pin in _completed_rolling_pins(client, head, int(run_id), now, fit_day, dates):
+        for pin, state in _completed_rolling_pins(client, head, int(run_id), now, fit_day, dates):
             if current_scope is None:
                 if current is None:
                     current = official.fetch_partial_head(repo, with_ancestry=True)
                 current_scope = _official_scope(repo, current, fit_day, today)
-            # A closed fit and evaluation can reuse their previous decision after a late official append.
-            if (current_scope == _official_scope(repo, pin, fit_day, today)
-                    or _only_late_result_appends(repo, pin, current, fit_day, today)):
+            if current_scope == _official_scope(repo, pin, fit_day, today):
+                return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'
+            # A coverage hold is eligible for another evaluation whenever its official inputs change.
+            if state in CLOSED_VERDICTS and _only_late_result_appends(repo, pin, current, fit_day, today):
                 return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'
     except (KeyError, ValueError, TypeError, OSError, OverflowError):
         return READY_UNVERIFIED

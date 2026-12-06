@@ -146,6 +146,15 @@ class PaceStudyTests(unittest.TestCase):
         self.assertEqual(result['paired_rider_starts'], 700)
         self.assertEqual(result['candidate_minus_current_mae_ci95_seconds'], [-0.5, -0.5])
         self.assertAlmostEqual(result['arms']['current']['scores']['trifecta']['ece_10_equal_width'], 0.2)
+        valid_coverage = dict(attempted=30, simulated=28, indexed_result_held=1, source_held=1,
+                              strict_official_result_held=3, strict_finish_held=1,
+                              official_result_verification_held=1, official_timing_held=1)
+        complete = [pace._seal(dict(report, coverage=valid_coverage)) for report in reports]
+        self.assertEqual(pace.combine_reports(profile, complete)['paired_races_upper_bound'], 112)
+        self.assertNotIn('paired_races_upper_bound', pace.combine_reports(profile, complete[1:]))
+        bad_coverage = dict(valid_coverage, source_held=2)
+        unaccounted = [pace._seal(dict(complete[0], coverage=bad_coverage)), *complete[1:]]
+        self.assertNotIn('paired_races_upper_bound', pace.combine_reports(profile, unaccounted))
         self.assertEqual(pace.combine_reports(profile, reports[1:])['state'], 'HELD_EVALUATION_DAYS')
         with self.assertRaises(ValueError):
             pace.combine_reports(profile, reports + reports[:1])

@@ -174,6 +174,14 @@ def _metrics(arms, paired_races, starts):
     return result
 
 
+def _pairing_upper_bound(report, paired_races, days):
+    if 'paired_races_upper_bound' not in report:
+        return {}
+    bound = _count(report['paired_races_upper_bound'], len(days) * pace.EVALUATION_LIMIT)
+    _need(not report['missing_days'] and paired_races <= bound, 'VERDICT_PAIRING_UPPER_BOUND')
+    return dict(paired_races_upper_bound=bound)
+
+
 def _verdict(report, head, completed):
     profile = report['profile']
     plan = _plan(profile['plan'], head, completed)
@@ -215,7 +223,7 @@ def _verdict(report, head, completed):
                             training_rider_starts=profile['training']['measured_starts']),
                 candidate_minus_current_mae_ci95_seconds=timing,
                 candidate_minus_current_trifecta_log_loss_ci95=ordering,
-                by_day=[by_day[day] for day in sorted(by_day)])
+                by_day=[by_day[day] for day in sorted(by_day)], **_pairing_upper_bound(report, paired_races, dates))
 
 
 def _retained(kind, head, attempt, proof):
@@ -300,7 +308,9 @@ def _archive_record(retained):
         extra = {'reasons', 'arms', 'profile_sha256', 'final_pace_scale', 'missing_days',
                  'candidate_minus_current_mae_ci95_seconds', 'candidate_minus_current_trifecta_log_loss_ci95',
                  'future_validation_races', 'operational_model_changed'}
-        _need(report['kind'] == 'verdict' and report.keys() == basic | extra and report['schema'] == VERDICT,
+        fields = basic | extra
+        _need(report['kind'] == 'verdict' and fields <= report.keys() <= fields | {'paired_races_upper_bound'}
+              and report['schema'] == VERDICT,
               'ARCHIVE_VERDICT')
         for item in report['by_day']:
             _need(item.keys() == {'day', 'paired_races', 'evidence_sha256'}, 'ARCHIVE_VERDICT_DAY')
@@ -316,6 +326,7 @@ def _archive_record(retained):
                    and pace.MIN_FINAL_PACE_SCALE <= report['final_pace_scale'] <= pace.MAX_FINAL_PACE_SCALE)),
               'ARCHIVE_VERDICT_SCOPE')
         pairs = _count(report['counts']['paired_races'], 4 * pace.EVALUATION_LIMIT)
+        _pairing_upper_bound(report, pairs, report['evaluation_days'])
         starts = _count(report['counts']['paired_rider_starts'], pairs * 9)
         _need(_metrics(report['arms'], pairs, starts) == report['arms'], 'ARCHIVE_ARM_METRICS')
         for value in report['missing_days']:
