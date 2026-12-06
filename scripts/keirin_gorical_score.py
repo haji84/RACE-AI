@@ -176,6 +176,11 @@ def _writer_window(wire=None):
     return started, completed
 
 
+def _matched_review_opens(study):
+    closes = checked_day(study['last_day']) + timedelta(days=1)
+    return clock(f'{closes}T00:19:00+09:00')
+
+
 def _verify_matched_observer(at):
     event = _github_event()
     run = event['workflow_run']
@@ -192,7 +197,7 @@ def _verify_matched_observer(at):
     started, completed = _writer_window()
     # This writer window can only come from the signal's successful named step.
     if (completed is None or not started <= completed <= at
-            or completed.astimezone(JST).date() <= checked_day(matched_comparison_study()['last_day'])):
+            or completed < _matched_review_opens(matched_comparison_study())):
         raise ValueError('GORICAL_MATCHED_REVIEW_OBSERVER_CLOCK')
 
 
@@ -360,7 +365,7 @@ def _evaluate_period(repo, index, code_sha, private, days, at, *, strict_result_
 def _review_matched_period(repo, index, code, private, at):
     study = matched_comparison_study()
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
-    if at.astimezone(JST).date() <= last:
+    if at < _matched_review_opens(study):
         return dict(state='HELD_MATCHED_COMPARISON_WINDOW_OPEN', first_day=study['first_day'], last_day=study['last_day'])
     scope = period_review_scope(repo, index, study)
     source = dict(official_index_commit=index, input_tree_sha256=scope)
@@ -397,15 +402,14 @@ def _matched_result_review_due(result_notice, study, at):
     if result_notice is None:
         return False
     first, last = (checked_day(study[key]) for key in ('first_day', 'last_day'))
-    closes = last + timedelta(days=1)
-    return first <= checked_day(result_notice['day']) <= last and at >= clock(f'{closes}T00:19:00+09:00')
+    return first <= checked_day(result_notice['day']) <= last and at >= _matched_review_opens(study)
 
 
 def _plan_matched_observer_review(repo, index, at, *, result_notice=None):
     event = os.getenv('GITHUB_EVENT_NAME')
     study = matched_comparison_study()
     from_observer = (event == 'workflow_run' and os.getenv('GORICAL_MATCHED_OBSERVER_SIGNAL') == 'true'
-                     and at.astimezone(JST).date() > checked_day(study['last_day']))
+                     and at >= _matched_review_opens(study))
     from_result = event == 'repository_dispatch' and _matched_result_review_due(result_notice, study, at)
     if not (from_observer or from_result):
         return
@@ -711,6 +715,27 @@ def _publish_weather_result_plan(repo, index, days, at):
         print(json.dumps(dict(state='HELD_WEATHER_RESULT_PLAN', error_type=type(error).__name__)), flush=True)
 
 
+def _publish_registered_history_score(repo, index, days, at, private):
+    if os.getenv('GITHUB_JOB') != 'official-score':
+        return
+    try:
+        from race_ai.gorical import certified_history_auto as auto
+        from race_ai.keirin_github_evidence_client import GitHubEvidenceClient
+
+        if auto.DAY not in days or os.getenv('GITHUB_EVENT_NAME') not in auto.EVENTS:
+            return
+        plan = auto.plan_registered_history_score(repo, index, at=at)
+        if plan is not None:
+            retained = auto.find_retained_history_score(GitHubEvidenceClient(), plan, private)
+            if retained is not None and auto.archive_ancestor(repo, retained['retained_result_archive_commit'], index):
+                print(json.dumps(dict(state='REGISTERED_OLDER_HISTORY_ALREADY_SCORED', **retained)), flush=True)
+                return
+            with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                print('registered_history_request=' + json.dumps(plan, separators=(',', ':')), file=output)
+    except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
+        print(json.dumps(dict(state='HELD_REGISTERED_HISTORY_PLAN', error_type=type(error).__name__)), flush=True)
+
+
 def _trajectory_evidence(day, index, code_sha, public_report, counts):
     """Bind safe trajectory denominators to the daily public score revision."""
     if type(counts) is not dict or counts.keys() != _TRAJECTORY_COUNTS or any(
@@ -839,7 +864,7 @@ def main():
                 raise ValueError('GORICAL_MATCHED_REVIEW_WRONG_OBSERVER_SCOPE')
             study = matched_comparison_study()
             if event == 'workflow_run':
-                if at.astimezone(JST).date() <= checked_day(study['last_day']):
+                if at < _matched_review_opens(study):
                     return 0
                 _verify_matched_observer(at)
             elif event != 'repository_dispatch' or not _matched_result_review_due(result_notice, study, at):
@@ -940,6 +965,7 @@ def main():
             print(json.dumps(dict(matched_comparison_review=matched), sort_keys=True, allow_nan=False), flush=True)
             _publish_lap_segment_audit(repo, index, days, private, datetime.now(timezone.utc))
             _publish_joint_finish_score(repo, index, days, datetime.now(timezone.utc))
+            _publish_registered_history_score(repo, index, days, datetime.now(timezone.utc), private)
             _publish_nightly_future_pace_plan(repo, index, datetime.now(timezone.utc))
             return 0
         if review_future:
@@ -1118,6 +1144,7 @@ def main():
         _publish_checkpoint_audit(repo, index, days, followup_at, result_notice)
         _publish_lap_segment_audit(repo, index, days, private, followup_at)
         _publish_joint_finish_score(repo, index, days, followup_at, result_notice)
+        _publish_registered_history_score(repo, index, days, followup_at, private)
         _publish_weather_result_plan(repo, index, days, followup_at)
         _publish_ordered_result_review(repo, index, private, result_notice, followup_at)
     except (OSError, TypeError, KeyError, ValueError) as error:

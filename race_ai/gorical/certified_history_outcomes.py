@@ -13,6 +13,7 @@ from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 from .certified_history_future import (SCHEMA as CAPTURE_SCHEMA, _CALIBRATED, _MODEL_ARMS, _checked_capture_payload,
                                        _now, _read_scope)
 from .certified_rider_learning import _attach_truth
+from .freeze import _utc
 from .model import MODEL_VERSION
 from .official import _read_official_target
 from .replay import _summarize, race_metrics
@@ -79,9 +80,12 @@ def _trifecta_scores(law, finish):
     return scores
 
 
-def score_captured_history(repo, result_commit, private_pem, capture_proof, capture_report, sealed):
+def score_captured_history(repo, result_commit, private_pem, capture_proof, capture_report, sealed, *, as_of=None):
     """Return aggregate scores after the caller verifies the GitHub server attestation."""
-    ending = _now()
+    now = _now()
+    ending = _utc(as_of) if as_of is not None else now
+    if ending > now:
+        raise ValueError('GORICAL_CERTIFIED_OUTCOMES_FUTURE_CLOCK')
     evidence = _bind_capture(capture_proof, capture_report, sealed)
     target_commit = capture_report['target_archive_commit']
     plan, registration, original_store, selected, deadline = _read_scope(repo, target_commit)

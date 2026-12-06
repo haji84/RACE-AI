@@ -25,7 +25,7 @@ RESULT_OBSERVED = NOW - timedelta(minutes=7)
 
 class GoricalScoreEntrypointTests(unittest.TestCase):
     def test_completed_result_observer_can_review_exactly_when_preregistered_window_closes(self):
-        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
         repository = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
         observer = dict(id=RUN, path='.github/workflows/keirin-result-live.yml', head_sha=HEAD, head_branch='main',
                         event='schedule', run_attempt=1, status='completed', conclusion='failure',
@@ -37,7 +37,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                             started_at=(at - timedelta(minutes=8)).isoformat(),
                             completed_at=at.isoformat())))
         with patch.object(score, '_review_matched_period', return_value={'state': 'retained-fixture'}) as review:
-            open_run = self.run_entrypoint(payload, at=at - timedelta(microseconds=1), **settings)
+            open_run = self.run_entrypoint(payload, at=at - timedelta(seconds=1), **settings)
             self.assertEqual(open_run.result, 0)
             self.assertTrue(open_run.intact)
             open_run.fetch.assert_not_called()
@@ -59,6 +59,9 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 (observer, {'GORICAL_RESULT_WRITER_WINDOW': ''}),
                 (observer, {'GORICAL_RESULT_WRITER_WINDOW': json.dumps(dict(started_at=at.isoformat(),
                     completed_at=(at + timedelta(seconds=1)).isoformat()))}),
+                (observer, {'GORICAL_RESULT_WRITER_WINDOW': json.dumps(dict(
+                    started_at=(at - timedelta(minutes=8)).isoformat(),
+                    completed_at=(at - timedelta(seconds=1)).isoformat()))}),
                 (observer, {'GORICAL_RESULT_COMPLETION_RUN_ID': '1'}),
             ):
                 with self.subTest(run=run, flags=flags):
@@ -69,7 +72,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertEqual(review.call_count, 1)
 
     def test_observer_planner_only_suppresses_verified_covered_scope_or_absent_results(self):
-        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
         with (TemporaryDirectory() as temp, patch.object(score, '_verify_matched_observer') as verify,
               patch.object(score, 'period_review_scope', side_effect=('retained', 'absent', 'pending', 'new')) as scope,
               patch.object(score, 'read_matched_period_review',
@@ -100,7 +103,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
             self.assertTrue(all(call.args[1] == '2026-12-09' for call in store.call_args_list))
 
     def test_observer_plan_written_before_daily_score_cas_can_fail(self):
-        at = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        at = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
         with (patch.object(score, '_verify_matched_observer'), patch.object(score, 'period_review_scope'),
               patch.object(score, 'read_matched_period_review', return_value=None)):
             run = self.run_entrypoint({}, at=at, GITHUB_EVENT_NAME='workflow_run',

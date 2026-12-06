@@ -1181,7 +1181,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
     code = 'b' * 40
     scope = 'c' * 64
     repo = Path.cwd()
-    opened = datetime(2026, 12, 9, 14, 59, tzinfo=timezone.utc)
+    matched_opening = datetime(2026, 12, 9, 15, 19, tzinfo=timezone.utc)
     closed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
 
     def test_nightly_closed_future_pace_runs_as_a_separate_guarded_sibling(self):
@@ -1253,10 +1253,10 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
     def test_writer_completion_after_study_wakes_matched_review_once_per_native_run(self):
         gate = GoricalScoreWorkflowTests().run_gate
         step = dict(name=RESULT_STEP, status='completed', conclusion='success',
-                    started_at='2026-12-09T14:52:00Z', completed_at='2026-12-09T15:00:00Z')
+                    started_at='2026-12-09T15:10:00Z', completed_at='2026-12-09T15:19:00Z')
         for upstream, attempt, changed, expected in (
             ('schedule', '1', {}, True), ('workflow_dispatch', '1', {}, False), ('schedule', '2', {}, False),
-            ('schedule', '1', {'completed_at': '2026-12-09T14:59:59Z'}, False),
+            ('schedule', '1', {'completed_at': '2026-12-09T15:18:59Z'}, False),
             ('schedule', '1', {'conclusion': 'failure'}, False),
         ):
             with self.subTest(upstream=upstream, attempt=attempt, changed=changed):
@@ -1288,18 +1288,18 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
             return result, (scope, read, store, evaluate, append), evaluation
 
     def test_jst_boundary_precedes_storage_and_retains_only_registered_range(self):
-        open_result, mocks, _ = self._check(self.opened)
+        open_result, mocks, _ = self._check(self.matched_opening - timedelta(seconds=1))
         self.assertEqual(open_result['state'], 'HELD_MATCHED_COMPARISON_WINDOW_OPEN')
         for mock in mocks:
             mock.assert_not_called()
-        result, (scope, read, store, evaluate, append), evaluation = self._check(self.closed)
+        result, (scope, read, store, evaluate, append), evaluation = self._check(self.matched_opening)
         study = scope.call_args.args[2]
         self.assertEqual((study['first_day'], study['last_day'], study['registration_issue_comment']),
                          ('2026-12-03', '2026-12-09', 7340130917))
         read.assert_called_once_with(self.repo, self.index, study, self.scope)
         store.assert_called_once_with(self.repo, '2026-12-09', index_commit=self.index)
         evaluate.assert_called_once_with(self.repo, self.index, self.code, b'fixture',
-                                        tuple(f'2026-12-{day:02}' for day in range(3, 10)), self.closed,
+                                        tuple(f'2026-12-{day:02}' for day in range(3, 10)), self.matched_opening,
                                         strict_result_clock=True)
         from race_ai.gorical.score_privacy import public_matched_evaluation
 
@@ -1312,18 +1312,18 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
 
     def test_identical_scope_and_missing_final_day_return_before_scoring(self):
         retained = {'evidence_sha256': 'd' * 64}
-        result, (_, _, store, evaluate, append), _ = self._check(self.closed, existing=retained)
+        result, (_, _, store, evaluate, append), _ = self._check(self.matched_opening, existing=retained)
         self.assertEqual(result['state'], 'MATCHED_COMPARISON_PERIOD_ALREADY_REVIEWED')
         self.assertEqual(result['retained_evidence_sha256'], retained['evidence_sha256'])
         for mock in (store, evaluate, append):
             mock.assert_not_called()
-        result, (_, _, _, evaluate, append), _ = self._check(self.closed, last_results=False)
+        result, (_, _, _, evaluate, append), _ = self._check(self.matched_opening, last_results=False)
         self.assertEqual(result['state'], 'HELD_MATCHED_COMPARISON_FINAL_DAY_RESULTS')
         evaluate.assert_not_called()
         append.assert_not_called()
 
     def test_readback_failures_leave_same_scope_eligible_to_retry(self):
-        result, (_, _, _, evaluate, append), _ = self._check(self.closed, retry=True)
+        result, (_, _, _, evaluate, append), _ = self._check(self.matched_opening, retry=True)
         self.assertEqual(result['state'], 'HELD_MATCHED_COMPARISON_READBACK')
         self.assertEqual(result['readback_held_days'], ['2026-12-09'])
         evaluate.assert_called_once()
@@ -1341,7 +1341,7 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
               patch.object(score, '_evaluate_period', side_effect=OfficialResultClockPending(
                   'GORICAL_FUTURE_RESULT_CLOCK_PENDING'))):
             store.return_value.index = {'results': {'fixture': [{'source': 'synthetic'}]}}
-            report = score._review_matched_period(self.repo, self.index, self.code, b'fixture', self.closed)
+            report = score._review_matched_period(self.repo, self.index, self.code, b'fixture', self.matched_opening)
         self.assertEqual(report['state'], 'HELD_MATCHED_COMPARISON_RESULT_CLOCK')
         append.assert_not_called()
 
@@ -1431,10 +1431,10 @@ class GoricalAutomaticComparisonTests(unittest.TestCase):
         return exit_code, out.getvalue(), error.getvalue(), fetch, review
 
     def test_scheduled_closed_comparison_runs_independently_of_daily_scoring_and_pace(self):
-        exit_code, out, error, fetch, review = self._run_scheduled_review()
+        exit_code, out, error, fetch, review = self._run_scheduled_review(at=self.matched_opening)
         self.assertEqual(exit_code, 0, error)
         fetch.assert_called_once_with(self.repo, with_ancestry=True)
-        review.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.closed)
+        review.assert_called_once_with(self.repo, self.index, self.code, b'fixture', self.matched_opening)
         self.assertEqual(json.loads(out), {'matched_comparison_review': {'state': 'fixture-saved'}})
 
     def test_scheduled_closed_comparison_rejects_other_crons_and_scopes(self):

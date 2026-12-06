@@ -97,19 +97,22 @@ class GithubEvidenceTransport(unittest.TestCase):
             client.job_log('123/other')
         self.assertEqual(len(calls),1)
 
-    def test_weather_score_lookup_allows_only_an_exact_scope_name(self):
+    def test_score_lookups_allow_only_exact_scope_names(self):
         module = self.module()
         calls = []
         def response(request, **kwargs):
             calls.append((request.method, request.full_url))
             return Response(b'{"total_count":0,"artifacts":[]}', url=request.full_url)
         client = module.GitHubEvidenceClient(open_request=response)
-        endpoint = '/actions/artifacts?per_page=100&name=gorical-weather-auto-scores-' + 'a' * 64
-        self.assertEqual(client.json(endpoint), {'total_count': 0, 'artifacts': []})
-        for invalid in (endpoint[:-1], endpoint + '&page=2', endpoint + '-123', '/actions/artifacts?per_page=100'):
-            with self.assertRaisesRegex(ValueError, 'PATH_NOT_ALLOWED'):
-                client.json(invalid)
-        self.assertEqual(calls, [('GET', module.API + endpoint)])
+        sent = []
+        for prefix in ('gorical-weather-auto-scores-', 'gorical-registered-history-'):
+            endpoint = '/actions/artifacts?per_page=100&name=' + prefix + 'a' * 64
+            self.assertEqual(client.json(endpoint), {'total_count': 0, 'artifacts': []})
+            sent.append(('GET', module.API + endpoint))
+            for invalid in (endpoint[:-1], endpoint + '&page=2', endpoint + '-123', '/actions/artifacts?per_page=100'):
+                with self.assertRaisesRegex(ValueError, 'PATH_NOT_ALLOWED'):
+                    client.json(invalid)
+        self.assertEqual(calls, sent)
 
     def test_nightly_ticket_review_lookup_uses_one_exact_read_only_endpoint(self):
         from scripts.keirin_gorical_nightly_admission import has_verified_ticket_review
