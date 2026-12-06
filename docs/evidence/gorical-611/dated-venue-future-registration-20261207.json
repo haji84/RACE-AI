@@ -1,0 +1,47 @@
+{
+  "admitted_training_sha256": "ccfb99a98c0af8a20a2ea8479286c9c87e23160e0ba14ca07c64a3115a38650e",
+  "calibration": "ORDERED_HALF_COUNT_WEIGHT_1",
+  "cutoff_from": "2026-12-07T15:50:00+09:00",
+  "cutoff_to": "2026-12-07T19:31:00+09:00",
+  "day": "2026-12-07",
+  "geometry": {
+    "announcement_document_date_jst": "2026-11-14",
+    "announcement_sha256": "e8be3a1c3b21c304bf4e36ace0ca3d8bb13df9a27c000c09096d1e2c37aaa8da",
+    "announcement_url": "https://keirin.jp/pc/dfw/portal/guest/news/2026khn/11/news20261114_01.html",
+    "evidence_sha256": "d2ed6a27e76fa69a78cbfaddcd56929b4e46645f4b56244c0ef5919730ed780a",
+    "record": {
+      "cant_deg": 34.03,
+      "circumference_m": 400.0,
+      "effective_from": "2026-11-18",
+      "effective_to": "2026-11-24",
+      "geometry_scope": "dated",
+      "name": "小倉競輪場",
+      "retrieved_at": "2026-12-06T20:42:21+00:00",
+      "source_sha256": "4f430aa93f7134356262082abbfa822897200e8ed171a1896bf8e78d1a8eee58",
+      "source_url": "https://keirin.jp/pc/dfw/portal/guest/news/2026khn/11/pdf/20261114_01.pdf",
+      "straight_m": 56.9,
+      "venue_code": "81"
+    },
+    "source_pdf_page": 2
+  },
+  "input_at": "2026-12-07T05:45:00+09:00",
+  "lookback_days": 7,
+  "primary_arms": [
+    "with_certified",
+    "with_dated_venue"
+  ],
+  "primary_metric": "TRIFECTA_HIT_AT_1",
+  "promotion_allowed": false,
+  "registration_sha256": "99405f81a79977aedcccbefe8f03fc808e384e95b9881365ba3515c93c753f13",
+  "schema": "GORICAL_OLDER_CERTIFIED_HISTORY_CAPTURE_V1",
+  "selection": "FIXED_ORIGINALS_ONLY",
+  "target_archive_commit": "5be40564df865b594d3d0b7c9526fb785448b9f7",
+  "target_index_sha256": "17eea1ab08de8381f5ed737336faa917245b6d6ec488d95b816078c68024b8cc",
+  "target_scope_sha256": "e6ad72c557f301163210d3feb0de643138f91432cf0addb3421c42f934d1495c",
+  "targets": 10,
+  "training_archive_commit": "feeab95d4117fff743c6ecce6dbd569dcec6e6b4",
+  "training_registration_sha256": "6bff05ab717247c40eb4786c399217e6e3d73453270513e70ad11f3d0cb84edc",
+  "trials": 1000,
+  "variant": "RETAINED_DATED_KOKURA_VENUE_V1",
+  "venue_code": "81"
+}
