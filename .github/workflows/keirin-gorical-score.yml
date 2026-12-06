@@ -375,8 +375,10 @@ jobs:
                 and all($jobs[]; .id | type == "number" and . > 0 and floor == .)
                 and ([$jobs[].id] | unique | length) == ($jobs | length))
             | $jobs' <<< "$pages")" || exit 0
+          settlement_writer_step='Compare due authenticated originals through the admitted official form path'
           if evidence="$(jq -ec --arg job "$expected_job" --arg fallback "$fallback_job" --arg run "$UPSTREAM_RUN_ID" \
-              --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" '
+              --arg attempt "$UPSTREAM_RUN_ATTEMPT" --arg head "$UPSTREAM_HEAD_SHA" --argjson early "$early_result" \
+              --arg settlement_step "$settlement_writer_step" '
             def writer_steps: [.steps[] | select(.name == "Observe admitted results and publish each encrypted update")];
             def fit_succeeded:
               if (.steps | type) == "array" then
@@ -389,6 +391,16 @@ jobs:
                   | (.status == "in_progress" or (.status == "completed" and .conclusion != "skipped"
                       and (.completed_at | type == "string" and length > 0)))
                   and (.started_at | type == "string" and length > 0)));
+            def completed_settlement_window:
+              (.started_at | fromdateiso8601) as $job_start
+              | (.completed_at | fromdateiso8601) as $job_end
+              | [.steps[] | objects | select(.name == $settlement_step)]
+              | select(length == 1) | .[0]
+              | select(.status == "completed" and .conclusion == "success")
+              | (.started_at | fromdateiso8601) as $step_start
+              | (.completed_at | fromdateiso8601) as $step_end
+              | select($job_start <= $step_start and $step_start < $step_end and $step_end <= $job_end)
+              | {started_at, completed_at};
             . as $jobs
             | select(any([$job, $fallback][]; . as $name
                 | $name != "" and ([$jobs[] | select(.name == $name)] | length == 1
@@ -403,6 +415,8 @@ jobs:
                 and ($selected | writer_steps[0] | .status == "completed" and .conclusion == "success")) then
                 $selected | writer_steps[0]
                 | {started_at, completed_at: (if .status == "completed" then .completed_at else null end)}
+              elif $job == "official-sp-settle" then
+                (try ($selected | completed_settlement_window) catch empty) // true
               else true end' <<< "$inventory")"; then
             if [ "$evidence" != true ]; then
               printf 'writer_window=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
@@ -430,7 +444,7 @@ jobs:
           # Official writers can persist results before their 15-minute jobs end.
           # The scorer checks the archived ciphertext against the exact writer window.
           case "$expected_job" in
-            official-sp-settle) partial_step='Compare due authenticated originals through the admitted official form path' ;;
+            official-sp-settle) partial_step="$settlement_writer_step" ;;
             observe-results) partial_step='Observe admitted results and publish each encrypted update' ;;
             *) exit 0 ;;
           esac
