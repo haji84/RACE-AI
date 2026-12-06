@@ -368,11 +368,17 @@ class SiteFeedCommandTests(TestCase):
         settings = dict(GITHUB_JOB='site-trifecta', GITHUB_EVENT_NAME='workflow_dispatch',
                         RACE_AI_KEIRIN_PRIVATE_RSA_PEM='fixture')
         source = row(tickets=['3-2-1'])
+        audit = dict(checked=1, consistent=1, held=0)
+
+        def preview_packet(*args, forecast_coverage, **kwargs):
+            forecast_coverage['finish_probability_consistency'] = audit
+            return packet(source)
+
         with (patch.dict('os.environ', settings, clear=True),
               patch.object(command, '_trusted', return_value=('123', 'b' * 40)),
               patch.object(command.official, 'fetch_partial_head', return_value=PIN),
               patch.object(command, '_now', return_value=AT),
-              patch.object(command, 'build_preview_packet', return_value=packet(source)),
+              patch.object(command, 'build_preview_packet', side_effect=preview_packet),
               patch.object(command, 'publish') as writer,
               patch.object(PublicForecastGit, '__init__', side_effect=AssertionError('public store opened')),
               redirect_stdout(output)):
@@ -381,6 +387,7 @@ class SiteFeedCommandTests(TestCase):
         self.assertEqual(json.loads(output.getvalue()), {
             'state': 'GORICAL_SITE_VALIDATED_PRIVATE', 'day_jst': DAY, 'eligible_races': 1,
             'archive_commit': PIN, 'code_sha': 'b' * 40, 'published': False,
+            'finish_probability_consistency': audit,
         })
         self.assertNotIn('3-2-1', output.getvalue())
         writer.assert_not_called()

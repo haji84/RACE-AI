@@ -210,6 +210,35 @@ def _shortlists(forecast, cars, selection):
     return ranked
 
 
+def _finish_probabilities_agree(forecast, cars):
+    """Compare retained rider probabilities with the already validated ordered trifecta law."""
+    if forecast.get('distribution_condition') != 'active_field_strict_finish_no_tie_or_nonfinish':
+        return False
+    masses = {str(car): [[], [], []] for car in cars}
+    for ticket, probability in forecast['trifecta'].items():
+        for position, car in enumerate(ticket.split('-')):
+            masses[car][position].append(probability)
+
+    ranks_by_car = []
+    for car, weights in masses.items():
+        row = forecast['marginals'][car]
+        ranks = row.get('ranks') if type(row) is dict else None
+        if (type(ranks) is not list or len(ranks) != len(cars)
+                or not all(type(value) in (int, float) and 0 <= value <= 1 for value in ranks)
+                or not isclose(fsum(ranks), 1, rel_tol=0, abs_tol=1e-9)):
+            return False
+        placing = [fsum(weight) for weight in weights]
+        if not all(isclose(ranks[i], value, rel_tol=0, abs_tol=1e-9) for i, value in enumerate(placing)):
+            return False
+        for i, name in enumerate(('win', 'top2', 'top3'), start=1):
+            value = row.get(name)
+            if (type(value) not in (int, float) or not 0 <= value <= 1 + 1e-9
+                    or not isclose(value, fsum(placing[:i]), rel_tol=0, abs_tol=1e-9)):
+                return False
+        ranks_by_car.append(ranks)
+    return all(isclose(fsum(column), 1, rel_tol=0, abs_tol=1e-9) for column in zip(*ranks_by_car, strict=True))
+
+
 def _result(payload, store, reader, at, cars, *, owner_result=None):
     from .official import _admitted_result_at
     from .settlement import _official_finish
@@ -296,6 +325,7 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
         identities.add(identity)
 
     races = []
+    consistent_finishes = 0
     for race_id, (identities, payload, verified) in admitted.items():
         if len(identities) != 1:
             holds['conflicting_originals'] += 1
@@ -317,6 +347,8 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
         races.append(dict(race_id=race_id, cutoff_at=clock(payload['cutoff_at']).isoformat(),
                           verified_at=verified.isoformat(), model_version=payload['forecast']['model_version'],
                           starter_cars=cars, **ranked, result_status=status, result_top3=top3))
+        if forecast_coverage is not None:
+            consistent_finishes += _finish_probabilities_agree(payload['forecast'], cars)
     if archive_holds:
         holds['archive_origin_held'] = sum(archive_holds.values())
     races.sort(key=lambda row: (clock(row['cutoff_at']), row['race_id']))
@@ -327,6 +359,8 @@ def build_preview_packet(repo, day, pin, private_pem, *, at, starter_witnesses=N
 
         forecast_coverage.update(summarize_preview_gaps(
             store, originals, verified_slots, {row['race_id'] for row in races}, at=at))
+        forecast_coverage['finish_probability_consistency'] = dict(
+            checked=len(races), consistent=consistent_finishes, held=len(races) - consistent_finishes)
     if owner_result_witness is not None:
         row = next((row for row in packet['races'] if row['race_id'] == owner_race), None)
         _need(row is not None and row['result_status'] in ('HELD', 'VERIFIED'), 'OWNER_RESULT_ROW')
