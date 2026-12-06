@@ -173,6 +173,12 @@ def _parser():
     certified_score.add_argument('--index-commit', required=True)
     certified_score.add_argument('--capture-run', required=True)
     certified_score.add_argument('--capture-code-sha', required=True)
+    grade_round = commands.add_parser('official-grade-round-form',
+                                      help='Compare the registered grade and round combination on official cards.')
+    grade_round.add_argument('--repo', type=Path, required=True)
+    grade_round.add_argument('--index-commit', required=True)
+    grade_round.add_argument('--day', required=True)
+    grade_round.add_argument('--sealed-metrics', type=Path, required=True)
     editorial = commands.add_parser('editorial-phase-audit', help='Score the registered final-home editorial pair.')
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
@@ -658,6 +664,22 @@ def main(argv=None):
                 args.repo, GitHubEvidenceClient(), args.capture_run, args.capture_code_sha)
             result = score_captured_history(args.repo, args.index_commit, private, proof, capture_report, sealed)
             print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'official-grade-round-form':
+            from race_ai.gorical.grade_round_form import run_grade_round_form
+            from race_ai.gorical.score_privacy import GRADE_ROUND_METRICS_SCOPE, open_score_metrics
+
+            _require_protected_replay(args.repo, 'replay', '.github/workflows/keirin-gorical-round-form.yml',
+                                      'GORICAL_GRADE_ROUND')
+            if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
+                raise ValueError('GORICAL_GRADE_ROUND_RUN_ATTEMPT')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = run_grade_round_form(args.repo, args.index_commit, args.day, private)
+            evidence = _seal_metrics_report(args, report, metrics, GRADE_ROUND_METRICS_SCOPE)
+            if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
+                                  report_ref=evidence['evidence_sha256'], scope=GRADE_ROUND_METRICS_SCOPE) != metrics:
+                raise ValueError('GORICAL_GRADE_ROUND_METRICS_READBACK')
+            print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'weather-audit':
             from race_ai.gorical.weather_audit import run_weather_audit

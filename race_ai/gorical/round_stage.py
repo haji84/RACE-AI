@@ -22,8 +22,8 @@ class RoundStageEvidenceHold(ValueError):
         self.stage = stage
 
 
-def verified_scheduled_round_stage(payload, meta, producer_packet) -> str | None:
-    """Read a round category without inferring advancement or using results."""
+def verified_scheduled_race_conditions(payload, meta, producer_packet) -> tuple[str | None, str | None]:
+    """Read the scheduled grade and round from the same pre-cutoff official sources."""
     try:
         args, day, rid, cutoff = _verified_card_arguments(payload, meta, producer_packet)
     except MeetingDayEvidenceHold as exc:
@@ -48,6 +48,11 @@ def verified_scheduled_round_stage(payload, meta, producer_packet) -> str | None
         if (not raw_label or len(raw_label) > 80 or type(saved) is not str or receipt._norm(saved) != raw_label
                 or condition['round_stage'] != conditions.round_stage(raw_label)):
             raise ValueError(_ERROR)
-        return condition['round_stage']
+        return condition['meeting_grade'], condition['round_stage']
     except _SOURCE_ERRORS:
         raise RoundStageEvidenceHold(stage) from None
+
+
+def verified_scheduled_round_stage(payload, meta, producer_packet) -> str | None:
+    """Keep the existing scheduled-round-only entry point."""
+    return verified_scheduled_race_conditions(payload, meta, producer_packet)[1]

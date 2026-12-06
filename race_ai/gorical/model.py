@@ -60,7 +60,7 @@ _CONTEXT_NUMERIC = {
     'wind_mps': (0, 45), 'wind_direction_deg': (0, 360), 'home_direction_deg': (0, 360),
     'travel_km': (0, 5000), 'meeting_day': (1, 10),
 }
-_CONTEXT_LABELS = ('venue', 'time_band', 'round_type', 'season', 'grade')
+_CONTEXT_LABELS = ('venue', 'time_band', 'round_type', 'season', 'grade', 'grade_round')
 
 
 @dataclass(frozen=True)

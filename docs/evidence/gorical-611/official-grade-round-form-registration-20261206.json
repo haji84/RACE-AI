@@ -1,0 +1,24 @@
+{
+  "schema": "GORICAL_OFFICIAL_GRADE_ROUND_FORM_V1",
+  "archive_commit": "f46162b5c22cfd063288aedf1d0c441bcddafce1",
+  "parent_registration_sha256": "33c18ac4bfd13b1b3dfd2f0f9d987ad12f01d764ad24c3cdfedf2fe79df56dbc",
+  "selection": "VENUE_ROUND_ROBIN_HASH_ORDER_WITHIN_VENUE",
+  "count_per_day": 24,
+  "lookback_days": 14,
+  "trials": 1000,
+  "control": "OFFICIAL_SEPARATE_VERIFIED_GRADE_AND_ROUND",
+  "alternate": "SAME_INPUTS_WITH_ADDED_GRADE_ROUND_PAIR",
+  "evaluation": {
+    "2026-12-04": {
+      "selected_scope_sha256": "89e41759c819ba8717852f8c8bd3bb240a287e14bce6f09366e0c3c1912c6366",
+      "candidate_frame_size": 57,
+      "selected_venues": 7
+    },
+    "2026-12-05": {
+      "selected_scope_sha256": "a3928a217ff87aa190ad49cfaeb435f2eb99dc58f05634194d18f7b2681faec2",
+      "candidate_frame_size": 73,
+      "selected_venues": 9
+    }
+  },
+  "registration_sha256": "28588943d9af23d7d388196f2225ba91d896dd62e9044c550c233314be507c8d"
+}

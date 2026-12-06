@@ -23,7 +23,7 @@ on:
       study:
         description: 'Official rider research comparison'
         type: choice
-        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings']
+        options: ['round-form', 'recent-race-load', 'completed-activity', 'acceleration-crossings', 'grade-round-form']
         default: 'round-form'
 
 permissions:
@@ -97,6 +97,28 @@ jobs:
         with:
           name: gorical-round-form-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gorical-round-form.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+      - name: Compare the authenticated grade and round combination
+        if: inputs.study == 'grade-round-form'
+        env:
+          JST_DAY: ${{ inputs.day }}
+          INDEX_COMMIT: ${{ inputs.index_commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m scripts.keirin_gorical official-grade-round-form --repo "$GITHUB_WORKSPACE" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$RUNNER_TEMP/gorical-grade-round.sealed.json" \
+            | tee "$RUNNER_TEMP/gorical-grade-round.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.study == 'grade-round-form'
+        with:
+          name: gorical-grade-round-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gorical-grade-round.json
+            ${{ runner.temp }}/gorical-grade-round.sealed.json
           if-no-files-found: error
           retention-days: 21
       - name: Measure pre-cutoff recent race load on the same official races
