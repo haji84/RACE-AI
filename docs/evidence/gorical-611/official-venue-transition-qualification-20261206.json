@@ -1,0 +1,51 @@
+{
+  "schema": "GORICAL_VENUE_TRANSITION_RETROSPECTIVE_QUALIFICATION_V1",
+  "archive_commit": "20a960e6acdfefadd8d48fc7046201db887cdc7e",
+  "excluded_pilot_day": "2026-12-02",
+  "rule_sha256": "55d33c3cd83dd64b2c896df684d78514c8b190a6ce908c215d7f2c9d7b96d237",
+  "trials": 1000,
+  "history_days": 14,
+  "arms": [
+    "current",
+    "elapsed",
+    "distance_elapsed"
+  ],
+  "days": {
+    "2026-11-28": {
+      "original_count": 52,
+      "original_scope_sha256": "baf2b0c91b651a9ea94c6d3f373fcca5c8e5db10dcb0705ea4305827e54229d4",
+      "index_sha256": "3b5911b02ae56f5cc5827ecd556ff848bde9a9b70675582afc91183367d1f938"
+    },
+    "2026-11-29": {
+      "original_count": 51,
+      "original_scope_sha256": "36bddd4f452fd3fa2a4caf9dc23f9d93aee5821f968691cf0efa6598c3f770de",
+      "index_sha256": "5b38456473bfff75a718bade79c8430f19f333efb142a1af40db254fd21259c2"
+    },
+    "2026-11-30": {
+      "original_count": 30,
+      "original_scope_sha256": "9802127f2162c8dd3280ae01c0aa68ab1c6496416ffc7418b9223ab5fab76f70",
+      "index_sha256": "95562e02961c7316f0c2bc7313b56331123e9a9d96c03a44c52810809b38de07"
+    },
+    "2026-12-01": {
+      "original_count": 41,
+      "original_scope_sha256": "1b0ddef5de2d2f8104f2ce8cc2a7c44b2f1cef4625874a1128e6f5c15f68ccc3",
+      "index_sha256": "bcea0da2d40cf7ad29dccfb8077d50ea11f14caaea3dc6521ca0c564adf42220"
+    }
+  },
+  "decision": {
+    "primary": "TRIFECTA_HIT1_PAIRED_JST_DAY_CI95",
+    "strictly_positive_lower_bound": true,
+    "minimum_paired_days": 4,
+    "minimum_paired_races": 100,
+    "no_regression": [
+      "trifecta_hit2",
+      "trifecta_hit4",
+      "trifecta_log_loss",
+      "trifecta_brier",
+      "trifecta_ece",
+      "top3_brier",
+      "top3_ece"
+    ]
+  },
+  "registration_sha256": "a4fa2d03bf7be9df6ddecacc56f143a1f1c2c823383a17d05e8989b7cc791c9f"
+}

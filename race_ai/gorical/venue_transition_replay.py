@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from time import perf_counter
 
@@ -28,26 +29,38 @@ _REGISTRATION = 'docs/evidence/gorical-611/official-venue-transition-registratio
 _MENS_CLASSES = ('S', 'A12', 'A3')
 
 
-def _registered_sample(repo, archive_commit, day, private_pem):
-    if day != _DAY or archive_commit != _ARCHIVE or not private_pem:
+def _registered_sample(repo, archive_commit, day, private_pem, *, qualification=False):
+    if archive_commit != _ARCHIVE or not private_pem:
         raise ValueError('GORICAL_VENUE_TRANSITION_REGISTRATION')
-    from .venue_transition import RULE_SHA256
+    if qualification:
+        from .venue_transition_qualification import read_registration
 
-    plan = json.loads((repo / _REGISTRATION).read_bytes())
-    registration = checked_sha(plan.pop('registration_sha256'))
-    if (digest(plan) != registration or plan['schema'] != SCHEMA
-            or plan['day'] != day or plan['archive_commit'] != archive_commit
-            or plan['original_count'] != _ORIGINALS or plan['trials'] != SimulationConfig().trials
-            or plan['history_days'] != EXTENDED_RESEARCH_LOOKBACK_DAYS or tuple(plan['arms']) != ARMS
-            or plan['rule_sha256'] != RULE_SHA256):
-        raise ValueError('GORICAL_VENUE_TRANSITION_REGISTRATION')
+        registered = read_registration(repo)
+        if day not in registered['days']:
+            raise ValueError('GORICAL_VENUE_TRANSITION_REGISTRATION')
+        registration, plan = registered['registration_sha256'], registered['days'][day]
+    else:
+        from .venue_transition import RULE_SHA256
+
+        plan = json.loads((repo / _REGISTRATION).read_bytes())
+        registration = checked_sha(plan.pop('registration_sha256'))
+        if (day != _DAY or digest(plan) != registration or plan['schema'] != SCHEMA
+                or plan['day'] != day or plan['archive_commit'] != archive_commit
+                or plan['original_count'] != _ORIGINALS or plan['trials'] != SimulationConfig().trials
+                or plan['history_days'] != EXTENDED_RESEARCH_LOOKBACK_DAYS or tuple(plan['arms']) != ARMS
+                or plan['rule_sha256'] != RULE_SHA256):
+            raise ValueError('GORICAL_VENUE_TRANSITION_REGISTRATION')
     store = records.RecordStore(repo, day, index_commit=archive_commit, reuse_owner_key=True)
     originals = store.index['originals']
     selected = sorted(originals)
     binding = [[race_id, originals[race_id]['evidence_sha256']] for race_id in selected]
-    if (store.head != archive_commit or len(binding) != _ORIGINALS
+    if (store.head != archive_commit or len(binding) != plan['original_count']
             or digest(binding) != plan['original_scope_sha256']):
         raise ValueError('GORICAL_VENUE_TRANSITION_FIXED_SCOPE')
+    if qualification:
+        raw = archive.read_blob_bytes(store.repo, store.head, store.path, max_bytes=records.MAX_INDEX_BYTES)
+        if raw is None or sha256(raw).hexdigest() != plan['index_sha256']:
+            raise ValueError('GORICAL_VENUE_TRANSITION_FIXED_SCOPE')
     return store, selected, registration
 
 
@@ -87,11 +100,12 @@ def _forecast_arms(source):
     return arms, eligible
 
 
-def run_venue_transition(repo, archive_commit, day, private_pem):
+def run_venue_transition(repo, archive_commit, day, private_pem, *, qualification=False):
     from .venue_transition import RULE_SHA256
 
     started = perf_counter()
-    store, selected, registration = _registered_sample(repo, archive_commit, day, private_pem)
+    store, selected, registration = _registered_sample(repo, archive_commit, day, private_pem,
+                                                       qualification=qualification)
     reader = OfficialHistory(store, private_pem, include_back=True, preselect_by_verified_roster=True)
     client, venues, cache = GitHubEvidenceClient(), VenueStore.load(), {}
     counts = Counter(registered=len(selected), original_clock_held=0, source_held=0,
@@ -156,13 +170,24 @@ def run_venue_transition(repo, archive_commit, day, private_pem):
             delta = results[candidate][0]['hit1'] - results[baseline][0]['hit1']
             changes['gain' if delta > 0 else 'loss' if delta < 0 else 'unchanged'] += 1
 
+    scope = 'FIXED_RETROSPECTIVE_SAME_OFFICIAL_RACES'
+    if qualification:
+        from .venue_transition_qualification import DAY_SCOPE
+        scope = DAY_SCOPE
     report = dict(schema=SCHEMA, day=day, archive_commit=archive_commit,
                   sample_registration_sha256=registration, venue_transition_rule_sha256=RULE_SHA256,
                   baseline_model_version=MODEL_VERSION, trials=SimulationConfig().trials,
                   history_days=EXTENDED_RESEARCH_LOOKBACK_DAYS, arms=list(ARMS), counts=dict(counts),
                   frozen_forecasts_sha256=frozen, official_outcomes_sha256=digest(outcomes),
-                  scope='FIXED_RETROSPECTIVE_SAME_OFFICIAL_RACES', independent_future_races=0,
+                  scope=scope, independent_future_races=0,
                   production_model_changed=False)
-    return report, dict(report=report, metrics={arm: _summary(values) for arm, values in scores.items()},
-                        paired_hit1={arm: dict(changes) for arm, changes in paired.items()},
-                        elapsed_seconds=perf_counter() - started)
+    metrics = dict(report=report, metrics={arm: _summary(values) for arm, values in scores.items()},
+                   paired_hit1={arm: dict(changes) for arm, changes in paired.items()},
+                   elapsed_seconds=perf_counter() - started)
+    if qualification:
+        # Preserve paired row order and JSON types in the owner-only packet.
+        metrics['private_paired_scores'] = {
+            arm: [[tickets, ranks, [list(row) for row in top3]] for tickets, ranks, top3 in scores[arm]]
+            for arm in ARMS
+        }
+    return report, metrics

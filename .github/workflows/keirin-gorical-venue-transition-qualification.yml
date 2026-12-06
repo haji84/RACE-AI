@@ -1,0 +1,123 @@
+name: GORICAL official venue transition qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gorical-venue-transition-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  RACE_AI_KEIRIN_AB_GIT_STORE_ENABLED: 'true'
+  INDEX_COMMIT: 20a960e6acdfefadd8d48fc7046201db887cdc7e
+
+jobs:
+  replay:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 2
+      matrix:
+        day: ['2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - name: Fetch the existing encrypted archive index and ancestry
+        run: |
+          python - <<'PYBLOCK'
+          from pathlib import Path
+          from race_ai.keirin_official_nationwide_records import fetch_partial_head
+
+          fetch_partial_head(Path.cwd(), with_ancestry=True)
+          PYBLOCK
+      - name: Score the frozen venue-transition comparison
+        env:
+          JST_DAY: ${{ matrix.day }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]] || exit 2
+          work="$RUNNER_TEMP/venue-transition-replay"
+          mkdir -m 700 "$work"
+          python -m scripts.keirin_gorical official-venue-transition --qualification --repo "$GITHUB_WORKSPACE" \
+            --day "$JST_DAY" --index-commit "$INDEX_COMMIT" --sealed-metrics "$work/metrics.sealed.json" \
+            | tee "$work/summary.json" "$GITHUB_STEP_SUMMARY"
+          [[ -s "$work/summary.json" && -s "$work/metrics.sealed.json" ]] || exit 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-venue-transition-qualification-${{ matrix.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/venue-transition-replay/summary.json
+            ${{ runner.temp }}/venue-transition-replay/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
+  qualification:
+    needs: replay
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416489937' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r research/chatgpt_dt_r1/requirements.txt 'beautifulsoup4>=4.12,<5'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: gorical-venue-transition-qualification-????-??-??-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/venue-transition-packets
+          merge-multiple: false
+      - name: Independently qualify the four frozen comparisons
+        env:
+          RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]] || exit 2
+          packets="$RUNNER_TEMP/venue-transition-packets"
+          out="$RUNNER_TEMP/venue-transition-qualification"
+          shopt -s nullglob
+          packet_dirs=("$packets"/*)
+          [[ ${#packet_dirs[@]} -eq 4 ]] || exit 2
+          for day in 2026-11-28 2026-11-29 2026-11-30 2026-12-01; do
+            packet="$packets/gorical-venue-transition-qualification-$day-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            [[ -s "$packet/summary.json" && -s "$packet/metrics.sealed.json" ]] || exit 2
+          done
+          mkdir -m 700 "$out"
+          python -m scripts.keirin_gorical official-venue-transition-qualification --repo "$GITHUB_WORKSPACE" \
+            --packets "$packets" --sealed-metrics "$out/metrics.sealed.json" \
+            | tee "$out/summary.json" "$GITHUB_STEP_SUMMARY"
+          [[ -s "$out/summary.json" && -s "$out/metrics.sealed.json" ]] || exit 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gorical-venue-transition-qualification-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/venue-transition-qualification/summary.json
+            ${{ runner.temp }}/venue-transition-qualification/metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
