@@ -249,7 +249,7 @@ def _origin_paths(repo, pin, day):
 
 
 def prefetch_day_record_blobs(repo, pin, day, *, slots=None):
-    """Warm exact day objects before ordinary verification, without admitting any record."""
+    """Warm exact day objects and return plausible slots, without admitting any record."""
     try:
         if type(pin) is not str or archive.COMMIT.fullmatch(pin) is None:
             return
@@ -272,7 +272,7 @@ def prefetch_day_record_blobs(repo, pin, day, *, slots=None):
         if not paths or archive.prefetch_pinned_blobs(repo, pin, paths, (prefix,)) != 'PINNED_BATCH_FETCHED':
             return
 
-        manifests = set()
+        manifests, warmed_slots = set(), set()
         for path, slot in origins.items():
             try:
                 proof = json.loads(archive.read_blob_bytes(repo, pin, path, max_bytes=16_384))
@@ -283,10 +283,12 @@ def prefetch_day_record_blobs(repo, pin, day, *, slots=None):
                         and digest({key: value for key, value in proof.items() if key != 'evidence_sha256'})
                         == proof['evidence_sha256']):
                     manifests.add(_origin_evidence_path(proof))
+                    warmed_slots.add(slot)
             except (KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
                 continue
         if manifests:
             archive.prefetch_pinned_blobs(repo, pin, manifests, tuple(sorted(manifests)))
+        return frozenset(warmed_slots)
     except (OSError, TypeError, ValueError):
         # The ordinary verifier owns reads and decisions even after a bulk read fails.
         return

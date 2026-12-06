@@ -49,8 +49,9 @@ class GoricalArchivePrefetchTests(unittest.TestCase):
               patch.object(shadow_archive, '_origin_paths', return_value=paths) as listing,
               patch.object(archive, 'read_blob_bytes', side_effect=lambda _repo, _pin, path, **_: origins[path]) as read,
               patch.object(archive, 'prefetch_pinned_blobs', return_value='PINNED_BATCH_FETCHED') as prefetch):
-            shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day)
+            warmed = shadow_archive.prefetch_day_record_blobs(self.repo, self.pin, self.day)
         listing.assert_called_once_with(self.repo, self.pin, self.day)
+        self.assertEqual(warmed, frozenset(slots[:2]))
         day_prefix = f'{shadow_archive.PREFIX}/{self.day}/'
         day_paths = {f'{day_prefix}{slot}.{kind}.json' for slot in slots for kind in ('origin', 'receipt', 'sealed')}
         manifest = f'{shadow_archive.PREFIX}/runs/123.github-origin.json'

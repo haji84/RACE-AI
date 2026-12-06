@@ -568,6 +568,29 @@ class GoricalSettlementTests(unittest.TestCase):
             check.assert_not_called()
         lookup.assert_called_once_with(result['race_id'])
 
+    def test_daily_prefetch_warms_only_the_pinned_slots_and_earlier_revisions(self):
+        race = fixture.RACE
+        other_race = race[:-2] + ('02' if race.endswith('01') else '01')
+        at = fixture.CUTOFF + timedelta(minutes=10)
+        earlier = dict(observed_at=(at - timedelta(seconds=1)).isoformat(), evidence_sha256='2' * 64)
+        equality = dict(observed_at=at.isoformat(), evidence_sha256='3' * 64)
+        store = SimpleNamespace(day=fixture.DAY, head=fixture.COMMIT, index={
+            'originals': {race: self.original, other_race: dict(self.original, race_id=other_race)},
+            'results': {race: [earlier, equality], other_race: [earlier]},
+        })
+        slot = freeze._slot(fixture.DAY, race)
+        with patch('research.chatgpt_dt_r1.official_history.OfficialHistory') as reader_type:
+            reader = reader_type.return_value
+            reader._latest.return_value = self.result
+            cold = settlement._official_lookups(store, self.private, at)[0]
+            reader._prefetch.assert_not_called()
+            warm = settlement._official_lookups(store, self.private, at, prefetch_slots={slot})[0]
+            reader._prefetch.assert_called_once_with([(store, self.original, [earlier])], at)
+            for lookup in (cold, warm):
+                original, load, revisions = lookup(race)
+                self.assertEqual((original, load(), revisions), (self.original, self.result, ['2' * 64]))
+            self.assertEqual(reader._latest.call_count, 2)
+
     def test_closed_review_waits_for_all_versions_at_its_immutable_clock(self):
         day, at, original, result, record = self.ordered_calibration_record()
         race = result['race_id']
