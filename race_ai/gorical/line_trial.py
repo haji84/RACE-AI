@@ -8,7 +8,7 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, diges
 
 from . import checkpoint_annotations
 from .model import JST, _admit_history, _bounded, _card, _history_digest, _sha
-from .official import T15, _entrants, _timely_line_membership, official_history_record
+from .official import T15, _entrants, _timely_line_membership, official_model_history_record
 
 
 SCHEMA = 'GORICAL_REVIEWED_LATE_LINE_FOLLOW_V1'
@@ -60,7 +60,7 @@ def _observation(row, prior, projected, reviewed, at):
             or _bounded(row['nearest_ahead_m'], 7, row['gap_m']) is None):
         return None
     lineup = _timely_line_membership(prior)
-    if lineup is None or not projected or official_history_record(prior, at.isoformat()) != projected:
+    if lineup is None or not projected or official_model_history_record(prior, at.isoformat()) != projected:
         return None
     pairs, _ = lineup
     ids = {rider['car']: rider['official_registration_id'] for rider in prior['riders']}

@@ -63,7 +63,7 @@ class GoricalOfficialTests(unittest.TestCase):
             with self.subTest(day=day):
                 with self.assertRaisesRegex(ValueError, 'GORICAL_CHIBA_STANDARD_VENUE_ERA_UNSUPPORTED'):
                     official_race(row, f'{day}T00:30:00+00:00', venues=VenueStore.load())
-                self.assertIsNone(official_history_record(row, f'{day}T02:00:00+00:00'))
+                self.assertIsNone(official.official_model_history_record(row, f'{day}T02:00:00+00:00'))
 
     def test_dated_legacy_chiba_shape_remains_eligible_without_a_default_lap(self):
         from research.chatgpt_dt_r1.venues import VenueStore
@@ -78,7 +78,7 @@ class GoricalOfficialTests(unittest.TestCase):
             source_sha256='1' * 64, retrieved_at='2017-10-01T00:00:00+00:00',
             effective_from='2017-10-01', effective_to='2018-01-01', geometry_scope='dated', circumference_m=500)])
         self.assertEqual(official_race(row, at, venues=dated)['context']['lap_m'], 500)
-        self.assertIsNotNone(official_history_record(row, f'{day}T02:00:00+00:00'))
+        self.assertIsNotNone(official.official_model_history_record(row, f'{day}T02:00:00+00:00'))
         with self.assertRaisesRegex(ValueError, 'GORICAL_CHIBA_LEGACY_GEOMETRY_REQUIRED'):
             official_race(row, at, venues=VenueStore.load())
 
@@ -88,7 +88,7 @@ class GoricalOfficialTests(unittest.TestCase):
         row = dict(self.row, riders=riders, lines_known=False,
                    result_rows=[dict(car=car, rank=car, status='FINISHED') for car in range(1, 7)])
         self.assertEqual(len(official_race(row, '2026-12-01T00:30:00+00:00')['entrants']), 6)
-        self.assertIsNotNone(official_history_record(row, '2026-12-01T02:00:00+00:00'))
+        self.assertIsNotNone(official.official_model_history_record(row, '2026-12-01T02:00:00+00:00'))
 
 
 class GoricalOfficialTimeBandTests(unittest.TestCase):

@@ -10,7 +10,7 @@ from research.chatgpt_dt_r1.official_history import LOOKBACK_DAYS, OfficialHisto
 from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, digest
 
 from .freeze import _git_pin, _utc
-from .official import official_history_record
+from .official import official_model_history_record
 from .replay import JST
 
 
@@ -43,7 +43,7 @@ def _projection(reader, store, original, prefix, boundary):
             or checked_sha(row['result_revision_evidence_sha256']) != version['evidence_sha256']
             or clock(row['result_at']) != at):
         raise ValueError('GORICAL_RIDER_STATE_REVISION_SCREEN_BINDING')
-    model_input = official_history_record(row, boundary.isoformat())
+    model_input = official_model_history_record(row, boundary.isoformat())
     return None if model_input is None else {key: value for key, value in model_input.items() if key != 'available_at'}
 
 

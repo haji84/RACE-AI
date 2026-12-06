@@ -86,7 +86,7 @@ def _context(row, venues=None, at=None):
 
 
 def _chiba_standard_era_unsupported(row):
-    if row['venue_code'] != _CHIBA:
+    if row['race_id'][8:10] != _CHIBA:
         return False
     check_race_day(row['day'], row['cutoff_at'])
     return row['day'] >= _CHIBA_STANDARD_END_EXCLUSIVE
@@ -121,9 +121,9 @@ def _admitted_result_at(row, prediction_at):
 
 
 def official_history_record(row, prediction_at):
-    """Admit strict finishes available to the reader before the input clock."""
+    """Project an authenticated strict finish available before the supplied clock."""
     available = _admitted_result_at(row, prediction_at)
-    if available is None or _chiba_standard_era_unsupported(row):
+    if available is None:
         return None
     entrants = _entrants(row)
     results = row['result_rows']
@@ -139,6 +139,12 @@ def official_history_record(row, prediction_at):
     return dict(race_id=row['race_id'], activity_day=row['day'], available_at=available.isoformat(), entrants=entrants,
                 context=_context(row), finish=finish, back_leader=row.get('official_back_leader_car'),
                 back_leader_source='official')
+
+
+def official_model_history_record(row, prediction_at):
+    """Apply the model's discipline and venue requirements to a strict finish."""
+    finish = official_history_record(row, prediction_at)
+    return None if finish is not None and _chiba_standard_era_unsupported(row) else finish
 
 
 class _MatchupTargetAfterT15(ValueError):
@@ -180,7 +186,7 @@ def _verified_history_for_target(reader, target, at, history_lookback_days):
         return receipt
 
     history, verified_history = official_inputs._history(support['history_records'], target, at, verify_history)
-    projected = [result for row in history if (result := official_history_record(row, at)) is not None]
+    projected = [result for row in history if (result := official_model_history_record(row, at)) is not None]
     return history, projected, history_receipt, verified_history
 
 
@@ -266,7 +272,7 @@ def _historical_back_ablation(inputs):
         raise ValueError('GORICAL_OFFICIAL_HISTORICAL_BACK_LINKAGE')
     for race_id in affected:
         row = source[race_id]
-        reference = official_history_record(row, at.isoformat())
+        reference = official_model_history_record(row, at.isoformat())
         if (reference is None or row['pre_cutoff_authenticated'] is not True
                 or row['source_available_at_verified'] is not True
                 or any(projected[race_id].get(key) != value for key, value in reference.items())):
@@ -380,7 +386,7 @@ def _line_evidence_counts(inputs, *, learn_role_form=False):
         if lineup is None:
             continue
         try:
-            matches = row['day'] < target['day'] and official_history_record(row, input_at) == projected
+            matches = row['day'] < target['day'] and official_model_history_record(row, input_at) == projected
         except (KeyError, TypeError, ValueError):
             continue
         if matches:
@@ -497,7 +503,7 @@ def _with_historical_geometry(inputs, venues, target_geometry):
                 or row['venue_code'] != row['race_id'][8:10]
                 or row['pre_cutoff_authenticated'] is not True or row['source_available_at_verified'] is not True
                 or clock(row['source_verified_at']) > prior_cutoff
-                or official_history_record(row, at.isoformat()) != projected):
+                or official_model_history_record(row, at.isoformat()) != projected):
             raise ValueError('GORICAL_OFFICIAL_GEOMETRY_HISTORY_LINKAGE')
         for key in ('source_original_evidence_sha256', 'result_revision_evidence_sha256', 'result_source_sha256'):
             checked_sha(row[key])
@@ -578,7 +584,7 @@ def _with_meeting_day_form(inputs, original_meta, *, reader, private_pem, produc
     for projected in inputs.history:
         row = by_race[projected['race_id']]
         if (row['day'] >= source['target']['day']
-                or official_history_record(row, card['inputs_as_of']) != projected):
+                or official_model_history_record(row, card['inputs_as_of']) != projected):
             raise ValueError('GORICAL_MEETING_DAY_HISTORY_NOT_FROM_STRICT_PRIOR')
         day = _prior_meeting_day(row, reader, private_pem, cache)
         if day is not None:
@@ -625,7 +631,7 @@ def _with_round_stage_form(inputs, original_meta, *, reader, private_pem, produc
     for projected in inputs.history:
         row = by_race[projected['race_id']]
         age = (target_day - checked_day(row['day'])).days
-        if age <= 0 or official_history_record(row, at) != projected:
+        if age <= 0 or official_model_history_record(row, at) != projected:
             raise ValueError('GORICAL_ROUND_STAGE_HISTORY_NOT_FROM_STRICT_PRIOR')
         riders = target_riders.intersection(entrant['rider_id'] for entrant in projected['entrants'])
         support['history_race_references_with_matching_riders'] += bool(riders)

@@ -8,6 +8,9 @@ from race_ai.keirin_official_rider_history import NON_NUMERIC, NUMERIC
 from research.chatgpt_dt_r1.official_inputs import IDENTITY_NAMESPACE
 from research.chatgpt_dt_r1.policy import check_race_day, checked_day, checked_sha, clock, digest
 
+from .official import _chiba_standard_era_unsupported
+
+
 
 def _source(row):
     day = checked_day(row['day'])
@@ -100,7 +103,8 @@ def completed_activity_days(target, verified_history, strict_history, at) -> dic
         try:
             day, _, cutoff = _source(row)
             age = (target_day - day).days
-            if (not 1 <= age < 7 or row['result_admission_status'] != 'ADMITTED'
+            if (not 1 <= age < 7 or _chiba_standard_era_unsupported(row)
+                    or row['result_admission_status'] != 'ADMITTED'
                     or row['official_result_authenticated'] is not True
                     or not cutoff < clock(row['result_source_observed_at']) <= clock(row['result_at']) < at):
                 continue
