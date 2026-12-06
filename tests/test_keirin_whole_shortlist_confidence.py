@@ -74,7 +74,7 @@ class WholeShortlistTests(unittest.TestCase):
         self.assertEqual(features['lines'], '2/2/1')
         self.assertEqual(features['possible_leaders'], '2')
 
-    def test_fitting_and_held_out_validation_use_whole_list_and_keep_missing_series_on_hold(self):
+    def test_fitting_uses_the_whole_list_and_weak_evidence_has_low_confidence_without_a_probability(self):
         target = date(2026, 12, 6)
         examples = []
         for offset in range(10, 0, -1):
@@ -91,23 +91,27 @@ class WholeShortlistTests(unittest.TestCase):
         self.assertAlmostEqual(grade['probability'], 5 / 12)
         self.assertEqual((grade['validation']['hits'], grade['validation']['n']), (15, 36))
         one_pick, one_context = example(target.isoformat(), picks=((1, 2, 3),))
-        self.assertIsNone(subject.assess(one_pick, one_context, fitted)['probability'])
+        one_point = subject.assess(one_pick, one_context, fitted)
+        self.assertEqual((one_point['grade'], one_point['probability']), ('LOW', None))
         new_version, new_context = example(target.isoformat(), revision='b' * 64)
-        self.assertIsNone(subject.assess(new_version, new_context, fitted)['grade'])
+        new_grade = subject.assess(new_version, new_context, fitted)
+        self.assertEqual((new_grade['grade'], new_grade['probability']), ('LOW', None))
         cheating = [subject.Observation(obs.selection, obs.context, target.isoformat() + 'T09:00:00+09:00', obs.winners)
                     for obs in examples]
         self.assertEqual(subject.assess(today, context, subject.fit(cheating, day=target.isoformat()))['state'],
-                         'HOLD_CALIBRATION_INSUFFICIENT')
+                         'EVIDENCE_LIMITED_INSUFFICIENT')
 
     def test_freeze_is_compare_and_append_only_before_cutoff(self):
         selection, _ = example('2026-12-06')
-        candidate = subject.freeze_row(selection, subject.hold(), '2026-12-06T10:00:00+09:00')
+        candidate = subject.freeze_row(selection, subject.conservative_low(), '2026-12-06T10:00:00+09:00')
         self.assertEqual(subject.append_frozen([], [candidate]), [candidate])
         replacement = dict(candidate, tickets=[[3, 2, 1]])
         self.assertEqual(subject.append_frozen([candidate], [replacement]), [candidate])
         self.assertEqual(subject.append_frozen([candidate], [dict(candidate, frozen_at='2026-12-06T10:59:00+09:00')]), [candidate])
+        legacy = dict(candidate, state='HOLD_CALIBRATION_INSUFFICIENT', grade=None)
+        self.assertEqual(subject.append_frozen([legacy], [candidate]), [legacy])
         with self.assertRaises(ValueError):
-            subject.freeze_row(selection, subject.hold(), selection.cutoff_at)
+            subject.freeze_row(selection, subject.conservative_low(), selection.cutoff_at)
 
     def test_ongoing_accuracy_and_same_information_comparison_count_each_race_once(self):
         selection, context = example('2026-12-06')
@@ -117,9 +121,11 @@ class WholeShortlistTests(unittest.TestCase):
         actual = [subject.Observation(selection, context, observed, winners, 'a' * 64),
                   subject.Observation(alternative, alternative_context, observed, winners, 'a' * 64)]
         frozen_at = '2026-12-06T10:00:00+09:00'
-        rows = [subject.freeze_row(case.selection, subject.hold(), frozen_at) for case in actual]
+        rows = [subject.freeze_row(case.selection, subject.conservative_low(), frozen_at) for case in actual]
         report = subject.score_frozen(rows, actual)
         self.assertEqual([row['hits'] for row in report['groups']], [1, 0])
+        self.assertEqual([row['grade'] for row in report['groups']], ['LOW', 'LOW'])
+        self.assertEqual([row['evidence_limited'] for row in report['groups']], [1, 1])
         self.assertEqual(report['paired'][0]['n'], 1)
         self.assertEqual(report['paired'][0]['hits'], [1, 0])
 
@@ -218,13 +224,14 @@ class ProtectedPublishTests(unittest.TestCase):
                 with patch.object(publisher.public, '_commit_projection', side_effect=build), \
                         patch.object(publisher.public, '_push_projection', side_effect=push):
                     state = publisher._publish_frozen(store, day, pin, source, {
-                        selection.identity: (selection, deadline, subject.hold())
+                        selection.identity: (selection, deadline, subject.conservative_low())
                     }, lambda: next(current))
                 self.assertEqual(state['added'], expected)
                 self.assertTrue(publisher._read_frozen(store, store.tip, day, locked=True))
                 official = publisher._read_frozen(store, store.tip, day)
                 self.assertEqual(len(official), expected)
                 if expected:
+                    self.assertEqual(state['graded'], 0)
                     self.assertEqual(official[0]['verified_at'], f'{day}T{readback}+09:00')
                     self.assertTrue(store.read_previous(official[0]['lock_commit'], publisher._path(day, locked=True)))
 
