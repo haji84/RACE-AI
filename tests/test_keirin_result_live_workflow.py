@@ -201,7 +201,8 @@ class LiveWorkflowTests(unittest.TestCase):
         cases += [('workflow_dispatch', mode, '-gorione') for mode in versions]
         cases += [('schedule', '', ''), ('schedule', 'dt-r1-exact-settle', ''), ('push', '', ''),
                   ('workflow_run', '', '-settlement'), ('workflow_dispatch', 'dt-r1-note-score-auto', '-settlement'),
-                  ('workflow_dispatch', 'measure-confidence', '-confidence')]
+                  ('workflow_dispatch', 'measure-confidence', '-confidence'),
+                  ('workflow_dispatch', 'measure-confidence-evidence', '-confidence')]
         for event, mode, suffix in cases:
             with self.subTest(event=event, mode=mode):
                 context = dict(github=NS(ref='refs/heads/main', event_name=event, event=NS(inputs=NS(mode=mode))),
@@ -617,6 +618,9 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertIn('needs: [tests]', job)
         self.assertIn('scripts.keirin_publish_shortlist_confidence', job)
         self.assertIn('scope=(--skip-current)', job)
+        self.assertIn('scope+=(--evidence-only)', job)
+        self.assertIn('"$CONFIDENCE_MODE" = measure-confidence-evidence', job)
+        self.assertIn("'numpy==2.3.5'", job)
         self.assertNotIn('scripts.keirin_official_measured_outcomes', job)
         defaults = dict(event='repository_dispatch', notice='keirin-official-sp-settled',
                         actor='github-actions[bot]', actor_id='41898282', protected=True, attempt='1',
@@ -628,6 +632,8 @@ class LiveWorkflowTests(unittest.TestCase):
             ({'event': 'schedule'}, True),
             ({'event': 'workflow_dispatch', 'mode': 'measure-confidence', 'tests': 'success'}, True),
             ({'event': 'workflow_dispatch', 'mode': 'measure-confidence', 'tests': 'failure'}, False),
+            ({'event': 'workflow_dispatch', 'mode': 'measure-confidence-evidence', 'tests': 'success'}, True),
+            ({'event': 'workflow_dispatch', 'mode': 'measure-confidence-evidence', 'tests': 'failure'}, False),
             ({'notice': 'unrelated'}, False), ({'actor': 'contributor'}, False), ({'actor_id': '1'}, False),
             ({'attempt': '2'}, False), ({'protected': False}, False),
             ({'repo': 'fork/RACE-AI'}, False), ({'repo_id': '1'}, False),

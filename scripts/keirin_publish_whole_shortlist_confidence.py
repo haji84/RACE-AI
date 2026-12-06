@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 import re
@@ -22,6 +23,7 @@ from scripts import keirin_publish_shortlist_confidence as previous
 # readback before exposing any confidence receipt.
 _WRITE_WINDOW = timedelta(minutes=2)
 _HISTORY_RACES_PER_DAY = 24
+_HISTORY_RACE_BUDGET = 240
 _BASELINE = {'a': model.MODEL_A, 'b': model.MODEL_B}
 _RETRY = {'KEIRIN_NOTE_FEED_CONCURRENT_UPDATE', 'KEIRIN_NOTE_FEED_REMOTE_READBACK'}
 
@@ -39,8 +41,8 @@ def _official_revision(arm):
     return model.digest({'baseline_model': _BASELINE[arm]})
 
 
-def _offers(store, head, day, coverage):
-    for row in previous._selections(store, head, day, coverage):
+def _offers(store, head, day, coverage, *, only=None):
+    for row in previous._selections(store, head, day, coverage, only=only):
         policy, arm, market, _, revision = row.series
         if market != '3t':
             continue
@@ -50,6 +52,8 @@ def _offers(store, head, day, coverage):
         selection = confidence.Selection(row.race_id, variant, policy, revision,
                                          row.selected_at, row.cutoff, row.tickets)
         yield selection, row.available, row.starters
+    if only not in (None, 'gorical'):
+        return
     raw = store.read_previous(head, f'gorical/{day}.json')
     if not raw:
         return
@@ -85,12 +89,13 @@ def _read_frozen(store, head, day, *, locked=False):
     return rows
 
 
-def _baseline_matches(selection, original):
+def _baseline_matches(selection, original, *, legacy_official=False):
     arm = selection.model
     source = original['baseline'][arm.upper()]
     ordered = tuple(tuple(ticket) for ticket in source['ranked_tickets'])
+    limit = public.LIMIT if legacy_official else len(selection.tickets)
     return (source['model'] == _BASELINE[arm] and selection.revision == _official_revision(arm) and
-            selection.tickets == ordered[:len(selection.tickets)] and
+            selection.tickets == ordered[:limit] and
             (model.when(original['baseline_sealed_at']) <= model.when(selection.selected_at)
              if selection.policy == 'official-market'
              else model.when(original['baseline_sealed_at']) == model.when(selection.selected_at)))
@@ -145,7 +150,7 @@ def _context(selection, original, cars, weather=None):
     return confidence.race_context(selection, snapshot=snapshot, starters=cars, weather=weather)
 
 
-def _score_day(store, private, end, candidates, coverage, weather=None):
+def _score_day(store, private, end, candidates, coverage, weather=None, *, frozen_ids=None):
     for rid, offers in sorted(candidates.items()):
         result_meta = previous._prior_revision(store.index['results'].get(rid, ()), end)
         if result_meta is None:
@@ -170,7 +175,9 @@ def _score_day(store, private, end, candidates, coverage, weather=None):
                     coverage['settlement_binding_held'] += 1
                     continue
                 baseline = selection.policy in ('official', 'official-market')
-                if baseline and not _baseline_matches(selection, original):
+                legacy_official = (selection.policy == 'official' and frozen_ids is not None and
+                                   selection.identity not in frozen_ids)
+                if baseline and not _baseline_matches(selection, original, legacy_official=legacy_official):
                     coverage['original_mismatch'] += 1
                     continue
                 # The two archived baselines share an exact, timestamped fact
@@ -185,35 +192,21 @@ def _score_day(store, private, end, candidates, coverage, weather=None):
             coverage['official_replay_held'] += len(offers)
 
 
-def _original_publication(store, head, day, selected):
-    """Find the first preserved publication of this exact baseline slate."""
-    waiting = {(selection.race_id, selection.model): selection for selection in selected}
-    if not waiting:
-        return
-    path = f'forecasts/{day}.json'
+def _original_publication(store, head, day, folder, waiting, coverage):
+    """Locate the public snapshot for a separately authenticated original."""
+    path = f'{folder}/{day}.json'
     history = store.run(['--no-replace-objects', 'log', '--reverse', '--format=%H %cI', head, '--', path])
     for line in history.decode().splitlines():
         commit, committed = line.split()
-        raw = store.read_previous(commit, path)
-        if raw is None:
+        if all(model.when(committed) >= model.when(target.cutoff_at) for target in waiting.values()):
             continue
-        packet = public.checked(public._json(raw))
-        for row in packet['races']:
-            if row['status'] != 'saved':
+        for selection, available, cars in _offers(store, commit, day, coverage, only=folder):
+            if selection != waiting.get(selection.identity):
                 continue
-            for arm in _BASELINE:
-                key = row['race_id'], arm
-                selection = waiting.get(key)
-                if not selection:
-                    continue
-                if (model.when(row['saved_at']) != model.when(selection.selected_at) or
-                        model.when(row['cutoff_at']) != model.when(selection.cutoff_at) or
-                        tuple(map(tuple, row[arm])) != selection.tickets):
-                    continue
-                arrived = max(committed, packet['published_at'], row['saved_at'], key=model.when)
-                if model.when(arrived) < model.when(selection.cutoff_at):
-                    yield selection, arrived
-                del waiting[key]
+            arrived = max(committed, available, key=model.when)
+            if model.when(arrived) < model.when(selection.cutoff_at):
+                yield selection, arrived, cars
+                del waiting[selection.identity]
         if not waiting:
             break
 
@@ -227,28 +220,67 @@ def _day_candidates(store, head, day, coverage, *, historical):
         grouped[selection.race_id].append((selection, row['verified_at'], ()))
         seen.add(selection.identity)
     if historical:
-        unconfirmed = []
-        for selection, available, cars in _offers(store, head, day, coverage):
-            # Bootstrap the reproducible ordinary publications against
-            # the protected original. Adaptive market selections and other
-            # policies enter calibration through their witnessed V2 rows.
-            if selection.policy != 'official' or selection.identity in seen:
-                continue
-            seen.add(selection.identity)
-            if model.when(available) < model.when(selection.cutoff_at):
-                grouped[selection.race_id].append((selection, available, cars))
-            else:
-                unconfirmed.append(selection)
-        for selection, available in _original_publication(store, head, day, unconfirmed):
-            grouped[selection.race_id].append((selection, available, ()))
+        # A Git commit timestamp alone cannot attest a public-only prediction.
+        # These two lanes can replay independently witnessed originals.
+        for folder, policy in (('forecasts', 'official'), ('gorical', 'gorical-verified-shortlist')):
+            waiting = {selection.identity: selection
+                       for selection, _, _ in _offers(store, head, day, coverage, only=folder)
+                       if selection.policy == policy and selection.identity not in seen and
+                       model.when(selection.selected_at) < model.when(selection.cutoff_at)}
+            if waiting:
+                for selection, available, cars in _original_publication(store, head, day, folder, waiting, coverage):
+                    grouped[selection.race_id].append((selection, available, cars))
     return frozen, grouped
 
 
-def _history_scope(offers):
-    # Make the runner budget independent of finishing order, venue order
-    # and whether a forecast hit. A selected race contributes every model.
-    races = sorted(offers, key=lambda rid: model.digest({'race_id': rid, 'scope': confidence.SCHEMA}))
-    return {rid: offers[rid] for rid in races[:_HISTORY_RACES_PER_DAY]}
+def _history_scope(calendar, tracks=()):
+    # Share the existing replay budget across days. Rank races by ID only,
+    # and keep every qualifying model in a sampled race.
+    ranked = []
+    for day, offers in sorted(calendar.items(), reverse=True):
+        races = sorted(offers, key=lambda rid: model.digest({'race_id': rid, 'scope': confidence.SCHEMA}))
+        ranked.extend((position, day, rid) for position, rid in enumerate(races))
+    ranked.sort(key=lambda entry: entry[0])
+    track_races, race_tracks = defaultdict(list), {}
+    for _, day, rid in ranked:
+        compatible = {_comparison_track(selection) for selection, _, _ in calendar[day][rid]}
+        race_tracks[rid] = compatible.intersection(tracks)
+        for track in race_tracks[rid]:
+            track_races[track].append((day, rid))
+    selected = defaultdict(dict)
+    chosen = Counter()
+    total = 0
+
+    def add(day, rid):
+        nonlocal total
+        if rid not in selected[day] and len(selected[day]) < _HISTORY_RACES_PER_DAY:
+            selected[day][rid] = calendar[day][rid]
+            chosen.update(race_tracks[rid])
+            total += 1
+
+    # A common arm can cover almost every race in the calendar. Reserve room
+    # for less common model/point-count tracks that can meet the sample floor.
+    for track, races in sorted(track_races.items(), key=lambda entry: (len(entry[1]), entry[0])):
+        if len(races) < confidence.MIN_COHORT or len({day for day, _ in races}) < confidence.MIN_COHORT_DAYS:
+            continue
+        for _, day, rid in _balanced_track_order(races):
+            if total >= _HISTORY_RACE_BUDGET or chosen[track] >= confidence.MIN_COHORT:
+                break
+            add(day, rid)
+    for _, day, rid in ranked:
+        if total >= _HISTORY_RACE_BUDGET:
+            break
+        add(day, rid)
+    return selected
+
+
+def _balanced_track_order(races):
+    positions = Counter()
+    ordered = []
+    for day, rid in races:
+        ordered.append((positions[day], day, rid))
+        positions[day] += 1
+    return sorted(ordered, key=lambda entry: entry[0])
 
 
 def _deadline(selection, metadata):
@@ -256,38 +288,66 @@ def _deadline(selection, metadata):
     return min(cutoff, model.when(metadata['cutoff_at'])) if metadata else cutoff
 
 
-def _read_archive(root, private, forecast_store, parent, day, now, clock, progress, coverage, *, skip_current):
+def _gorical_revisions(reader, pin, day, private, at, rows):
+    offered = {selection.race_id: dict(cutoff_at=selection.cutoff_at, verified_at=selection.selected_at,
+                 trifecta=['-'.join(map(str, ticket)) for ticket in selection.tickets])
+               for selection, _, _ in rows if selection.model == 'gorical' and not selection.calibration_revision}
+    if not offered:
+        return rows
+    revisions = site_feed.calibration_revisions(reader, pin, day, private, at=at, offered=offered)
+    return [(replace(selection, calibration_revision=revisions[selection.race_id])
+             if selection.model == 'gorical' and not selection.calibration_revision and selection.race_id in revisions
+             else selection, bound, cars) for selection, bound, cars in rows]
+
+
+def _comparison_track(selection):
+    # The protected GORICAL revision is resolved after the race cohort is chosen.
+    return (*selection.series[:2], '' if selection.model == 'gorical' else selection.revision,
+            len(selection.tickets))
+
+
+def _read_archive(root, private, forecast_store, parent, day, now, clock, progress, coverage, *, skip_current,
+                  evidence_only):
     today_rows = _read_frozen(forecast_store, parent, day)
     saved = {confidence.from_frozen(row).identity for row in today_rows}
     locked = _read_frozen(forecast_store, parent, day, locked=True)
     locked_keys = {confidence.from_frozen(row).identity for row in locked}
     awaiting_readback = any(confidence.from_frozen(row).identity not in saved and
                             now < model.when(row['deadline_at']) for row in locked)
-    upcoming = [offer for offer in _offers(forecast_store, parent, day, coverage)
-                if offer[0].identity not in locked_keys and model.when(offer[1]) <= now and
-                now + _WRITE_WINDOW < model.when(offer[0].cutoff_at)]
+    if evidence_only:
+        upcoming = [(confidence.from_frozen(row), row['verified_at'], ()) for row in today_rows]
+    else:
+        upcoming = [offer for offer in _offers(forecast_store, parent, day, coverage)
+                    if offer[0].identity not in locked_keys and model.when(offer[1]) <= now and
+                    now + _WRITE_WINDOW < model.when(offer[0].cutoff_at)]
+    tracks = {_comparison_track(selection) for selection, _, _ in upcoming
+              if selection.revision or selection.model == 'gorical'}
     target = date.fromisoformat(day)
-    historical = [(target - timedelta(days=n)).isoformat() for n in range(10, -1, -1)]
     audit_days = {day, (target - timedelta(days=1)).isoformat()}
-    issued, candidates, fit_races, audit_races = {}, {}, set(), {}
+    historical = [(target - timedelta(days=n)).isoformat()
+                  for n in range(confidence.HISTORY_DAYS, -1, -1)] if tracks else sorted(audit_days)
+    issued, witnessed, calendar, candidates = {}, {}, {}, {}
+    progress('pre_cutoff_forecast_history')
     for date_key in historical:
-        if not upcoming and date_key not in audit_days:
-            continue
+        past = bool(tracks and date_key != day)
         frozen, offers = _day_candidates(
-            forecast_store, parent, date_key, coverage, historical=bool(upcoming and date_key != day))
+            forecast_store, parent, date_key, coverage, historical=past)
+        witnessed[date_key] = {confidence.from_frozen(row).identity for row in frozen}
         if date_key in audit_days:
             issued[date_key] = frozen
-        sample = _history_scope(offers) if upcoming and date_key != day else {}
-        if date_key != day:
-            coverage['training_frame_races'] += len(offers)
-            coverage['training_selected_races'] += len(sample)
-        fit_races.update(sample)
-        audited = audit_races[date_key] = {row['race_id'] for row in issued.get(date_key, ())}
-        selected = {rid: choices for rid, choices in offers.items() if rid in sample or rid in audited}
-        if selected:
-            candidates[date_key] = selected
-    available_series = {choice.series for scope in candidates.values() for rid, entries in scope.items()
-                        if rid in fit_races for choice, _, _ in entries}
+        if past:
+            relevant = {rid: choices for rid, choices in offers.items()
+                        if any(_comparison_track(selection) in tracks for selection, _, _ in choices)}
+            if relevant:
+                calendar[date_key] = relevant
+                coverage['training_frame_races'] += len(relevant)
+        if frozen and date_key in audit_days:
+            frozen_ids = witnessed[date_key]
+            candidates[date_key] = {rid: matched for rid, choices in offers.items()
+                                    if (matched := [offer for offer in choices if offer[0].identity in frozen_ids])}
+    sample = _history_scope(calendar, tracks)
+    coverage['training_selected_races'] = sum(map(len, sample.values()))
+    coverage['training_selected_days'] = len(sample)
     progress('official_archive_head')
     with TemporaryDirectory(prefix='whole-shortlist-archive-', dir=root) as folder:
         reader = Path(folder)
@@ -304,25 +364,71 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
         archive_days = set(records.discover_days_at(reader, pin))
         target_store = (records.RecordStore(reader, day, index_commit=pin, reuse_owner_key=True)
                         if day in archive_days else None)
+        past_gorical = defaultdict(set)
+        for date_key, scope in sample.items():
+            for choices in scope.values():
+                for selection, _, _ in choices:
+                    if selection.model == 'gorical' and date_key in archive_days:
+                        past_gorical[len(selection.tickets)].add((date_key, selection.race_id))
+        possible_points = {points for points, rows in past_gorical.items()
+                           if len(rows) >= confidence.MIN_COHORT and
+                           len({date_key for date_key, _ in rows}) >= confidence.MIN_COHORT_DAYS}
+        progress('verified_model_revisions')
+        if evidence_only or possible_points:
+            ready = [offer for offer in upcoming if evidence_only or len(offer[0].tickets) in possible_points]
+            revised = {selection.identity: selection for selection, _, _ in
+                       _gorical_revisions(reader, pin, day, private, now, ready)}
+            upcoming = [(revised.get(selection.identity, selection), bound, cars) for selection, bound, cars in upcoming]
+        proved_gorical = {len(selection.tickets) for selection, _, _ in upcoming
+                          if selection.model == 'gorical' and selection.calibration_revision}
+        coverage['target_gorical_recipe_verified'] = sum(selection.model == 'gorical' and bool(selection.calibration_revision)
+                                                        for selection, _, _ in upcoming)
+        for date_key, scope in sample.items():
+            if date_key not in archive_days:
+                continue
+            rows = [offer for choices in scope.values() for offer in choices if offer[0].model == 'gorical'
+                    and len(offer[0].tickets) in proved_gorical]
+            revisions = {selection.identity: selection for selection, _, _ in
+                         _gorical_revisions(reader, pin, date_key, private, now, rows)}
+            if revisions:
+                sample[date_key] = {rid: [(revisions.get(selection.identity, selection), bound, cars)
+                                          for selection, bound, cars in choices] for rid, choices in scope.items()}
+        series_days = defaultdict(set)
+        series_totals = Counter()
+        for date_key, scope in sample.items():
+            if date_key not in archive_days:
+                continue
+            for choices in scope.values():
+                for selection, _, _ in choices:
+                    series = selection.calibration_series()
+                    series_days[series].add(date_key)
+                    series_totals[series] += 1
         eligible, early = [], {}
         for selection, _, cars in upcoming:
             metadata = target_store.index['originals'].get(selection.race_id) if target_store else None
             deadline = _deadline(selection, metadata)
-            if now + _WRITE_WINDOW >= deadline:
+            if not evidence_only and now + _WRITE_WINDOW >= deadline:
                 continue
-            if not selection.revision or selection.series not in available_series:
-                reason = 'MODEL_PROVENANCE' if not selection.revision else 'INSUFFICIENT'
+            series = selection.calibration_series()
+            viable = series_totals[series] >= confidence.MIN_COHORT and len(series_days[series]) >= confidence.MIN_COHORT_DAYS
+            if not series[2] or not viable:
+                missing_proof = not series[2] and (selection.model != 'gorical' or len(selection.tickets) in possible_points)
+                reason = 'MODEL_PROVENANCE' if missing_proof else 'INSUFFICIENT'
                 early.setdefault(selection.identity, (selection, deadline, confidence.conservative_low(reason)))
             else:
                 eligible.append((selection, cars, metadata, deadline))
-        progress('freeze_unsupported_shortlists')
-        initial = _publish_frozen(forecast_store, day, pin, parent, early, clock)
-        if not eligible:
-            candidates = {date_key: {rid: choices for rid, choices in scope.items()
-                                    if rid in audit_races[date_key]}
-                          for date_key, scope in candidates.items() if date_key in audit_days}
-        stores = [(records.RecordStore(reader, date_key, index_commit=pin, reuse_owner_key=True), now)
-                  for date_key in reversed(candidates) if date_key in archive_days and candidates[date_key]]
+        initial = None
+        if not evidence_only:
+            progress('freeze_unsupported_shortlists')
+            initial = _publish_frozen(forecast_store, day, pin, parent, early, clock)
+        fit_races = set()
+        if eligible or evidence_only:
+            for date_key, scope in sample.items():
+                candidates.setdefault(date_key, {}).update(scope)
+                fit_races.update(scope)
+        stores = [(target_store if date_key == day else
+                   records.RecordStore(reader, date_key, index_commit=pin, reuse_owner_key=True), now)
+                  for date_key in sorted(candidates, reverse=True) if date_key in archive_days and candidates[date_key]]
         progress('official_archive_prefetch')
         previous._prefetch(reader, pin, stores, candidates)
         weather_ids = {rid for scope in candidates.values() for rid in scope}
@@ -332,7 +438,8 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
 
         def replay(store, end):
             counts = Counter()
-            return list(_score_day(store, private, end, candidates[store.day], counts, weather)), counts
+            return list(_score_day(store, private, end, candidates[store.day], counts, weather,
+                                   frozen_ids=witnessed[store.day])), counts
 
         observations = []
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -342,31 +449,36 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
                 observations.extend(observed)
                 coverage.update(counts)
         progress('whole_shortlist_fit')
-        fitted = confidence.fit((obs for obs in observations if obs.selection.race_id in fit_races), day=day)
-        targets = {}
+        fit_end = datetime.combine(target, time.min, JST)
+        history = [obs for obs in observations if obs.selection.race_id in fit_races and
+                   obs.selection.calibration_series()[2] and _comparison_track(obs.selection) in tracks and
+                   model.when(obs.result_at) < fit_end]
+        coverage['training_verified_offers'] = len(history)
+        coverage['training_verified_races'] = len({obs.selection.race_id for obs in history})
+        fitted = confidence.fit(history, day=day)
+        targets = dict(early) if evidence_only else {}
         originals = {}
         for selection, cars, metadata, deadline in eligible:
-            if clock() + _WRITE_WINDOW >= deadline:
+            if not evidence_only and clock() + _WRITE_WINDOW >= deadline:
                 continue
             original = None
-            if metadata:
-                if fitted.get((selection.series, False)) is not None:
-                    rid = selection.race_id
-                    if rid not in originals:
-                        try:
-                            payload = target_store.read(metadata, private)
-                            raw, adjusted = records.archived_original(target_store, payload)
-                            originals[rid] = records.replay_original(
-                                payload=payload, raw_baseline=raw, raw_conditioned=adjusted, owner_private_pem=private)
-                        except (ValueError, TypeError, KeyError, OSError, TimeoutExpired):
-                            originals[rid] = None
-                    original = originals[rid]
-                    if original:
-                        bound_cars = tuple(rider['car'] for rider in original['snapshot']['riders'])
-                        if cars and set(cars) != set(bound_cars):
-                            original = None
-                        else:
-                            cars = bound_cars
+            if metadata and fitted.get((selection.calibration_series(), False)) is not None:
+                rid = selection.race_id
+                if rid not in originals:
+                    try:
+                        payload = target_store.read(metadata, private)
+                        raw, adjusted = records.archived_original(target_store, payload)
+                        originals[rid] = records.replay_original(
+                            payload=payload, raw_baseline=raw, raw_conditioned=adjusted, owner_private_pem=private)
+                    except (ValueError, TypeError, KeyError, OSError, TimeoutExpired):
+                        originals[rid] = None
+                original = originals[rid]
+                if original:
+                    bound_cars = tuple(rider['car'] for rider in original['snapshot']['riders'])
+                    if cars and set(cars) != set(bound_cars):
+                        original = None
+                    else:
+                        cars = bound_cars
             # The official public projection is emitted from an independently
             # admitted original. Require exact readback of its archived slate.
             authorized = original and (selection.policy not in ('official', 'official-market') or
@@ -456,7 +568,7 @@ def _publish_audit(store, body):
     raise AssertionError('unreachable')
 
 
-def run(repo, root, private, day, clock, *, progress, skip_current=False):
+def run(repo, root, private, day, clock, *, progress, skip_current=False, evidence_only=False):
     now = clock()
     public.need(day <= now.astimezone(JST).date().isoformat(), 'CONFIDENCE_FUTURE_DAY')
     store = public.PublicForecastGit(repo)
@@ -464,10 +576,24 @@ def run(repo, root, private, day, clock, *, progress, skip_current=False):
     public.need(source is not None, 'CONFIDENCE_FORECAST_BRANCH')
     store.fetch(source)
     coverage = Counter()
-    result = _read_archive(root, private, store, source, day, now, clock, progress, coverage, skip_current=skip_current)
+    result = _read_archive(root, private, store, source, day, now, clock, progress, coverage,
+                           skip_current=skip_current, evidence_only=evidence_only)
     if result is None:
         return dict(schema=confidence.SCHEMA, day=day, publication=dict(state='WHOLE_SHORTLIST_CURRENT', commit=source))
     pin, issued, observations, targets, initial = result
+    if evidence_only:
+        report = defaultdict(Counter)
+        for row in issued[day]:
+            selection = confidence.from_frozen(row)
+            cohort = report[selection.model]
+            cohort['frozen_shortlists'] += 1
+            cohort['frozen_with_probability'] += row['state'] == 'GRADED'
+            _, _, rating = targets[selection.identity]
+            cohort['replayed_with_probability'] += rating['state'] == 'GRADED'
+            cohort[rating['state']] += 1
+        return dict(schema=confidence.SCHEMA, state='WHOLE_SHORTLIST_READ_ONLY_REPLAY', day=day,
+                    source_commit=source, official_archive_commit=pin, coverage=dict(coverage),
+                    retrospective_by_model={key: dict(stats) for key, stats in report.items()})
     progress('freeze_whole_shortlist')
     later = _publish_frozen(store, day, pin, source, targets, clock)
     added = initial['added'] + later['added']

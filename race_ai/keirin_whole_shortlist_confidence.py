@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from itertools import combinations, permutations
 from math import fsum, isfinite
@@ -15,6 +15,12 @@ from .keirin_paired_measurement import _wilson
 
 SCHEMA = 'RACE_AI_KEIRIN_WHOLE_SHORTLIST_CONFIDENCE_V2'
 AUDIT_SCHEMA = 'RACE_AI_KEIRIN_WHOLE_SHORTLIST_ACCURACY_V1'
+HISTORY_DAYS = 28
+_FIT_MIN_RACES = 20
+_VALIDATION_MIN_RACES = 30
+_MIN_DAYS_PER_FOLD = 3
+MIN_COHORT = 2 * _FIT_MIN_RACES + _VALIDATION_MIN_RACES
+MIN_COHORT_DAYS = 3 * _MIN_DAYS_PER_FOLD
 _FLOORS = dict(LOW=0., MEDIUM=.60, HIGH=.80, VERY_HIGH=.90)
 _Z95 = NormalDist().inv_cdf(.975)
 
@@ -71,6 +77,7 @@ class Selection:
     selected_at: str
     cutoff_at: str
     tickets: tuple
+    calibration_revision: str = field(default='', compare=False)
 
     def __post_init__(self):
         code = r'[a-z0-9]+(?:[-_][a-z0-9]+)*'
@@ -80,6 +87,8 @@ class Selection:
               re.fullmatch(code, self.model) and len(self.model) <= 40 and
               re.fullmatch(code, self.policy) and len(self.policy) <= 80 and
               (self.revision == '' or re.fullmatch(r'[0-9a-f]{64}', self.revision)), 'IDENTITY')
+        _need(self.calibration_revision == '' or re.fullmatch(r'[0-9a-f]{64}', self.calibration_revision),
+              'CALIBRATION_REVISION')
         normalized = _orders(self.tickets)
         _need(len(normalized) <= 504, 'WIDTH')
         object.__setattr__(self, 'tickets', normalized)
@@ -87,6 +96,12 @@ class Selection:
     @property
     def series(self):
         return self.model, self.policy, self.revision, len(self.tickets)
+
+    def calibration_series(self, *, joint=False):
+        # A verified learning procedure may retain evidence across refreshed
+        # inputs. An unconditional joint law still binds to the exact model.
+        revision = self.revision if joint else self.calibration_revision or self.revision
+        return self.model, self.policy, revision, len(self.tickets)
 
     @property
     def identity(self):
@@ -213,9 +228,6 @@ def _sample(summary):
 
 
 def _fit_series(training, calibration, validation, joint):
-    if (len(training) < 20 or len(calibration) < 20 or
-            any(len({obs.selection.race_day for obs, _, _ in rows}) < 3 for rows in (training, calibration))):
-        return None
     if joint:
         predict = lambda _context, mass: mass
     else:
@@ -230,11 +242,35 @@ def _fit_series(training, calibration, validation, joint):
     return predict, limits, groups
 
 
+def _early_fold(observations):
+    days = sorted({obs.selection.race_day for obs in observations})
+    for day in days[_MIN_DAYS_PER_FOLD:]:
+        deadline = datetime.combine(day, time.min, JST)
+        before = [obs for obs in observations if obs.selection.race_day < day and when(obs.result_at) < deadline]
+        if len(before) >= _FIT_MIN_RACES and len({obs.selection.race_day for obs in before}) >= _MIN_DAYS_PER_FOLD:
+            return before, [obs for obs in observations if obs.selection.race_day >= day]
+    return [], []
+
+
+def _fit_observations(observations, joint):
+    training, remaining = _early_fold(observations)
+    calibration, validation = _early_fold(remaining)
+    if not training or not calibration:
+        return None
+
+    def outcomes(rows):
+        return [(obs, official_hit(obs.selection.tickets, obs.winners),
+                 obs.joint.for_selection(obs.selection) if joint else None) for obs in rows]
+
+    return _fit_series(outcomes(training), outcomes(calibration), outcomes(validation), joint)
+
+
 def fit(observations, *, day):
-    """Split by race day, with outcomes available before the next split."""
+    """Accumulate unseen race days after chronological training and calibration."""
     target = date.fromisoformat(day)
-    boundaries = [target - timedelta(days=days) for days in (10, 6, 3, 0)]
-    bins = defaultdict(lambda: ([], [], []))
+    earliest = target - timedelta(days=HISTORY_DAYS)
+    end = datetime.combine(target, time.min, JST)
+    bins = defaultdict(list)
     seen = set()
     for obs in observations:
         selection = obs.selection
@@ -242,16 +278,13 @@ def fit(observations, *, day):
         identity = selection.identity
         _need(identity not in seen, 'OBSERVATION_DUPLICATE')
         seen.add(identity)
-        if not selection.revision:
+        series = selection.calibration_series(joint=joint)
+        if not series[2] or not earliest <= selection.race_day < target:
             continue
-        for i, (start, end) in enumerate(zip(boundaries, boundaries[1:])):
-            if start <= selection.race_day < end:
-                cutoff, selected, result = map(when, (selection.cutoff_at, selection.selected_at, obs.result_at))
-                if selected < cutoff < result < datetime.combine(end, time.min, JST):
-                    mass = obs.joint.for_selection(selection) if joint else None
-                    bins[(selection.series, joint)][i].append((obs, official_hit(selection.tickets, obs.winners), mass))
-                break
-    return {key: _fit_series(*windows, joint=key[1]) for key, windows in bins.items()}
+        cutoff, selected, result = map(when, (selection.cutoff_at, selection.selected_at, obs.result_at))
+        if selected < cutoff < result < end:
+            bins[(series, joint)].append(obs)
+    return {key: _fit_observations(rows, joint=key[1]) for key, rows in bins.items()}
 
 
 def conservative_low(reason='INSUFFICIENT', validation=None):
@@ -260,9 +293,10 @@ def conservative_low(reason='INSUFFICIENT', validation=None):
 
 
 def assess(selection, context, fitted, *, joint=None):
-    if not selection.revision:
+    series = selection.calibration_series(joint=joint is not None)
+    if not series[2]:
         return conservative_low('MODEL_PROVENANCE')
-    model = fitted.get((selection.series, joint is not None))
+    model = fitted.get((series, joint is not None))
     if model is None:
         return conservative_low()
     predict, limits, groups = model
@@ -270,7 +304,7 @@ def assess(selection, context, fitted, *, joint=None):
     grade = _grade(probability, limits)
     sample = groups[grade]
     evidence = _sample(sample)
-    if grade is None or evidence['n'] < 30 or evidence['days'] < 3:
+    if grade is None or evidence['n'] < _VALIDATION_MIN_RACES or evidence['days'] < _MIN_DAYS_PER_FOLD:
         return conservative_low(validation=evidence)
     actual = evidence['hits'] / evidence['n']
     lo, hi = evidence['ci95']
@@ -284,14 +318,17 @@ def assess(selection, context, fitted, *, joint=None):
 
 def freeze_row(selection, assessment, frozen_at):
     _need(when(selection.selected_at) <= when(frozen_at) < when(selection.cutoff_at), 'PRE_CUTOFF_FREEZE')
-    return dict(race_id=selection.race_id, model=selection.model, policy=selection.policy, revision=selection.revision,
-                cutoff_at=selection.cutoff_at, selected_at=selection.selected_at, frozen_at=frozen_at,
-                tickets=[list(ticket) for ticket in selection.tickets], **assessment)
+    row = dict(race_id=selection.race_id, model=selection.model, policy=selection.policy, revision=selection.revision,
+               cutoff_at=selection.cutoff_at, selected_at=selection.selected_at, frozen_at=frozen_at,
+               tickets=[list(ticket) for ticket in selection.tickets], **assessment)
+    if selection.calibration_revision:
+        row['calibration_revision'] = selection.calibration_revision
+    return row
 
 
 def from_frozen(row):
     return Selection(row['race_id'], row['model'], row['policy'], row['revision'], row['selected_at'],
-                     row['cutoff_at'], row['tickets'])
+                     row['cutoff_at'], row['tickets'], row.get('calibration_revision', ''))
 
 
 def append_frozen(previous, additions):
@@ -316,7 +353,7 @@ def score_frozen(rows, observations):
         if row is None or when(obs.result_at) <= when(selection.cutoff_at):
             continue
         model, policy, revision, points = selection.series
-        name = model, policy, revision, points, row['grade'] or 'HOLD'
+        name = model, policy, revision, row.get('calibration_revision', ''), points, row['grade'] or 'HOLD'
         hit = official_hit(selection.tickets, obs.winners)
         totals[name]['n'] += 1
         totals[name]['hits'] += hit
@@ -334,7 +371,8 @@ def score_frozen(rows, observations):
     return dict(
         groups=[dict(model=model, policy=policy, revision=rev, points=points, grade=grade,
                      rate=count['hits'] / count['n'], **count)
-                for (model, policy, rev, points, grade), count in sorted(totals.items())],
+                | ({'calibration_revision': family} if family else {})
+                for (model, policy, rev, family, points, grade), count in sorted(totals.items())],
         paired=[dict(models=[list(left), list(right)], points=points, n=count['n'],
                      hits=[count['left_hits'], count['right_hits']],
                      rates=[count['left_hits'] / count['n'], count['right_hits'] / count['n']])
