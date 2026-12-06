@@ -1,0 +1,183 @@
+{
+  "alignment_counts": {
+    "confirmed_recorded_registrations": 1475,
+    "matched_field_starts": 1476,
+    "matched_fields": 213,
+    "nonmatching_names": 1,
+    "projected_races": 219,
+    "projected_races_missing_in_ledger": 0,
+    "races_held_undated_or_uncorroborated_result": 6,
+    "races_linked_by_id": 219,
+    "races_with_embedded_result": 213,
+    "strict_finish_with_full_confirmed_roster": 203
+  },
+  "alignment_match_by_day": {
+    "2026-11-26": {
+      "confirmed_recorded_registrations": 574,
+      "matched_field_starts": 574,
+      "matched_fields": 83,
+      "races_held_undated_or_uncorroborated_result": 1,
+      "races_linked_by_id": 84,
+      "races_with_embedded_result": 83,
+      "strict_finish_with_full_confirmed_roster": 80
+    },
+    "2026-11-27": {
+      "confirmed_recorded_registrations": 382,
+      "matched_field_starts": 382,
+      "matched_fields": 55,
+      "races_held_undated_or_uncorroborated_result": 2,
+      "races_linked_by_id": 57,
+      "races_with_embedded_result": 55,
+      "strict_finish_with_full_confirmed_roster": 51
+    },
+    "2026-11-28": {
+      "confirmed_recorded_registrations": 519,
+      "matched_field_starts": 520,
+      "matched_fields": 75,
+      "nonmatching_names": 1,
+      "races_held_undated_or_uncorroborated_result": 3,
+      "races_linked_by_id": 78,
+      "races_with_embedded_result": 75,
+      "strict_finish_with_full_confirmed_roster": 72
+    }
+  },
+  "alignment_match_by_venue": {
+    "31": {
+      "confirmed_recorded_registrations": 188,
+      "matched_field_starts": 188,
+      "matched_fields": 27,
+      "races_linked_by_id": 27,
+      "races_with_embedded_result": 27,
+      "strict_finish_with_full_confirmed_roster": 25
+    },
+    "35": {
+      "confirmed_recorded_registrations": 117,
+      "matched_field_starts": 118,
+      "matched_fields": 17,
+      "nonmatching_names": 1,
+      "races_linked_by_id": 17,
+      "races_with_embedded_result": 17,
+      "strict_finish_with_full_confirmed_roster": 15
+    },
+    "38": {
+      "confirmed_recorded_registrations": 84,
+      "matched_field_starts": 84,
+      "matched_fields": 12,
+      "races_linked_by_id": 12,
+      "races_with_embedded_result": 12,
+      "strict_finish_with_full_confirmed_roster": 11
+    },
+    "46": {
+      "confirmed_recorded_registrations": 186,
+      "matched_field_starts": 186,
+      "matched_fields": 27,
+      "races_linked_by_id": 27,
+      "races_with_embedded_result": 27,
+      "strict_finish_with_full_confirmed_roster": 26
+    },
+    "47": {
+      "confirmed_recorded_registrations": 236,
+      "matched_field_starts": 236,
+      "matched_fields": 34,
+      "races_held_undated_or_uncorroborated_result": 1,
+      "races_linked_by_id": 35,
+      "races_with_embedded_result": 34,
+      "strict_finish_with_full_confirmed_roster": 33
+    },
+    "51": {
+      "confirmed_recorded_registrations": 152,
+      "matched_field_starts": 152,
+      "matched_fields": 22,
+      "races_held_undated_or_uncorroborated_result": 1,
+      "races_linked_by_id": 23,
+      "races_with_embedded_result": 22,
+      "strict_finish_with_full_confirmed_roster": 21
+    },
+    "73": {
+      "confirmed_recorded_registrations": 112,
+      "matched_field_starts": 112,
+      "matched_fields": 16,
+      "races_held_undated_or_uncorroborated_result": 2,
+      "races_linked_by_id": 18,
+      "races_with_embedded_result": 16,
+      "strict_finish_with_full_confirmed_roster": 15
+    },
+    "75": {
+      "confirmed_recorded_registrations": 79,
+      "matched_field_starts": 79,
+      "matched_fields": 12,
+      "races_linked_by_id": 12,
+      "races_with_embedded_result": 12,
+      "strict_finish_with_full_confirmed_roster": 12
+    },
+    "81": {
+      "confirmed_recorded_registrations": 70,
+      "matched_field_starts": 70,
+      "matched_fields": 10,
+      "races_held_undated_or_uncorroborated_result": 1,
+      "races_linked_by_id": 11,
+      "races_with_embedded_result": 10,
+      "strict_finish_with_full_confirmed_roster": 10
+    },
+    "83": {
+      "confirmed_recorded_registrations": 160,
+      "matched_field_starts": 160,
+      "matched_fields": 23,
+      "races_held_undated_or_uncorroborated_result": 1,
+      "races_linked_by_id": 24,
+      "races_with_embedded_result": 23,
+      "strict_finish_with_full_confirmed_roster": 22
+    },
+    "85": {
+      "confirmed_recorded_registrations": 91,
+      "matched_field_starts": 91,
+      "matched_fields": 13,
+      "races_linked_by_id": 13,
+      "races_with_embedded_result": 13,
+      "strict_finish_with_full_confirmed_roster": 13
+    }
+  },
+  "evidence_sha256": "a17b21e737a5916a83e6f24a1371feb2345975d1bd40f86649d5450e0aef4f69",
+  "independent_official_result_verified": false,
+  "independent_pre_cutoff_origin_verified": false,
+  "model_training_eligibility_verified": false,
+  "nationwide_historical_counts": {
+    "races": 80337,
+    "result_source_receipts": 44247,
+    "starts": 561578,
+    "starts_with_six_digit_registration": 313943
+  },
+  "nationwide_historical_ledger_sha256": "a8027f49de32b84ca7ea9037a8123405e164ad5055c2a56033c63fbb6db8aa3b",
+  "nationwide_historical_span": {
+    "first": "2024-01-01",
+    "last": "2026-11-28",
+    "observed_days": 1063,
+    "window_days_without_rows": 33
+  },
+  "nationwide_identity_fields": {
+    "reference_only_registrations": 203280,
+    "valid_recorded_registrations": 313943
+  },
+  "original_outer_only_fields_matching": 0,
+  "original_outer_only_probe_sha256": "f39685d675506c89a30923d07fbb2b50e4a6cba7234dabfd53a97ce341b004e5",
+  "public_official_projection": {
+    "commit": "2d3eed17fcbac9dd6d222608b6628b59069298a5",
+    "snapshots": {
+      "2026-11-26": {
+        "bytes_sha256": "61c507b9f3976b3a3844308bfd9ec96d3b9189d33f432ea955e4a02924da9ec3",
+        "projected_races": 84
+      },
+      "2026-11-27": {
+        "bytes_sha256": "0b65f2e29627ad021da39ceb3b28ae27bc30348def1092abf9aa54bbd6836697",
+        "projected_races": 57
+      },
+      "2026-11-28": {
+        "bytes_sha256": "c34e4d9e3b28b30df4df1f4a35e8bd82e7975cd10501338160be9ad59650fd6e",
+        "projected_races": 78
+      }
+    }
+  },
+  "schema": "GORICAL_OFFICIAL_RIDER_ALIGNMENT_RESEARCH_EVIDENCE_V1",
+  "scope": "ROSTER_IDENTITY_AND_SECONDARY_RETROSPECTIVE_FULL_FINISH_ALIGNMENT",
+  "script_sha256": "922f4e55671b11ff3ad05fabdbdfb07cbc03d4ec12cdd7e3d3ff3d8ab779e9da"
+}
