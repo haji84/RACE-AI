@@ -147,7 +147,8 @@ class GitHubEvidenceClient:
             CHECKPOINT_ARTIFACTS.fullmatch(path) or
             LAP_SEGMENT_ARTIFACTS.fullmatch(path) or JOINT_FINISH_SCORE_ARTIFACTS.fullmatch(path) or
             REGISTERED_HISTORY_ARTIFACTS.fullmatch(path) or
-            NIGHTLY_REVIEW_ARTIFACTS.fullmatch(path) or re.fullmatch(
+            NIGHTLY_REVIEW_ARTIFACTS.fullmatch(path) or
+            re.fullmatch(r'/issues/comments/[1-9][0-9]{0,17}', path) or re.fullmatch(
             r'/actions/(?:runs/[1-9][0-9]{0,17}(?:/(?:jobs\?per_page=100&filter=all|artifacts\?per_page=100|'
             r'attempts/[1-9][0-9]{0,8}(?:/jobs\?per_page=100)?))?|'
             r'artifacts/[1-9][0-9]{0,17}/zip|jobs/[1-9][0-9]{0,17}/logs)', path)),

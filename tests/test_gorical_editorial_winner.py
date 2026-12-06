@@ -1,0 +1,111 @@
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from race_ai import keirin_official_run_history as codec
+from race_ai.gorical import editorial_winner
+from research.chatgpt_dt_r1.policy import digest
+
+
+class EditorialWinnerTests(TestCase):
+    def setUp(self):
+        self.claim = {
+            'scoreable': [{'type': 'top_mark_wins', 'finish_rank': 1, 'rider_number': 3,
+                           'reference_kind': 'editorial_top_mark'}],
+            'qualitative': [{'type': 'unobserved_tactics'}],
+        }
+        self.now = datetime.fromisoformat('2026-12-06T06:20:00+00:00')
+        self.original = {'evidence_sha256': editorial_winner.ORIGINAL, 'cutoff_at': editorial_winner.OFFICIAL_CUTOFF}
+        self.revision = {'evidence_sha256': 'b' * 64, 'observed_at': '2026-12-06T06:18:00Z'}
+        self.store = SimpleNamespace(head='a' * 40, index={'originals': {editorial_winner.RACE_ID: self.original},
+                                                          'results': {editorial_winner.RACE_ID: [self.revision]}})
+
+    def test_retained_cipher_uses_canonical_owner_envelope(self):
+        repo = Path(__file__).resolve().parents[1]
+        raw = (repo / editorial_winner.CLAIM_PACKET).read_bytes()
+        envelope = codec._checked_cipher(raw)
+        self.assertEqual(envelope['day_jst'], editorial_winner.DAY)
+        self.assertNotIn(b'rider_number', raw)
+
+    def test_claim_change_and_invalid_rank_are_rejected(self):
+        self.assertEqual(editorial_winner._claim_number(self.claim, digest(self.claim)), 3)
+        with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_CLAIM_HASH'):
+            editorial_winner._claim_number(self.claim, '0' * 64)
+        self.claim['scoreable'][0]['finish_rank'] = 2
+        with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_MARK'):
+            editorial_winner._claim_number(self.claim, digest(self.claim))
+
+    def test_registration_must_be_immutable_and_earlier_than_deadline(self):
+        body = f'{editorial_winner.RACE_ID}\n{editorial_winner.CLAIM_SHA}'
+        body_sha = sha256(body.encode()).hexdigest()
+        comment = {
+            'id': editorial_winner.COMMENT_ID, 'issue_url': editorial_winner.ISSUE_URL,
+            'user': {'login': 'haji84'}, 'body': body,
+            'created_at': '2026-12-06T04:00:00Z', 'updated_at': editorial_winner.COMMENT_UPDATED_AT,
+        }
+        editorial_winner._verify_registration(comment, body_sha)
+        for changes in ({'body': body + 'edited'}, {'updated_at': '2026-12-06T05:55:00Z'},
+                        {'user': {'login': 'another-author'}}):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_LOCK'):
+                    editorial_winner._verify_registration(dict(comment, **changes), body_sha)
+
+    def test_result_only_scores_the_verified_revision_and_does_not_publish_a_pick(self):
+        row = {
+            'race_id': editorial_winner.RACE_ID, 'source_original_evidence_sha256': editorial_winner.ORIGINAL,
+            'result_revision_evidence_sha256': self.revision['evidence_sha256'], 'result_source_sha256': 'c' * 64,
+            'result_source_observed_at': '2026-12-06T06:17:50Z',
+        }
+        reader = Mock()
+        reader._latest.return_value = row
+        with (patch.object(editorial_winner, '_verified_claim', return_value=(3, 1)),
+              patch.object(editorial_winner.records, 'RecordStore', return_value=self.store),
+              patch.object(editorial_winner, 'OfficialHistory', return_value=reader),
+              patch.object(editorial_winner, 'official_history_record',
+                           return_value={'finish': [3, 7, 2, 1, 5, 4, 6]})):
+            report, private = editorial_winner.audit_registered_winner(Path('.'), 'a' * 40, b'fixture', now=self.now)
+        self.assertEqual(report['state'], 'SCORED')
+        self.assertEqual(report['counts'], {'registered_marks': 1, 'official_results': 1,
+                                            'unobserved_qualitative_claims': 1})
+        self.assertEqual(private, {'main_mark_hits': 1})
+        self.assertNotIn('main_mark_hits', str(report))
+        self.assertNotIn('rider_number', str(report))
+        self.assertNotIn('finish', report)
+
+    def test_source_observation_must_also_follow_the_scheduled_start(self):
+        row = {
+            'race_id': editorial_winner.RACE_ID, 'source_original_evidence_sha256': editorial_winner.ORIGINAL,
+            'result_revision_evidence_sha256': self.revision['evidence_sha256'],
+            'result_source_observed_at': '2026-12-06T06:13:00Z',
+        }
+        reader = Mock()
+        reader._latest.return_value = row
+        with (patch.object(editorial_winner, '_verified_claim', return_value=(3, 1)),
+              patch.object(editorial_winner.records, 'RecordStore', return_value=self.store),
+              patch.object(editorial_winner, 'OfficialHistory', return_value=reader)):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_SOURCE_CLOCK'):
+                editorial_winner.audit_registered_winner(Path('.'), 'a' * 40, b'fixture', now=self.now)
+
+    def test_absent_or_nonmatching_results_do_not_get_scored(self):
+        pending_store = SimpleNamespace(head='a' * 40, index={'originals': {editorial_winner.RACE_ID: self.original},
+                                                              'results': {}})
+        with (patch.object(editorial_winner, '_verified_claim', return_value=(3, 1)),
+              patch.object(editorial_winner.records, 'RecordStore', return_value=pending_store),
+              patch.object(editorial_winner, 'OfficialHistory') as history):
+            report, private = editorial_winner.audit_registered_winner(Path('.'), 'a' * 40, b'fixture', now=self.now)
+        history.assert_not_called()
+        self.assertEqual(report['state'], 'WAIT_OFFICIAL_RESULT')
+        self.assertEqual(report['counts']['official_results'], 0)
+        self.assertEqual(private, {'main_mark_hits': None})
+
+        reader = Mock()
+        reader._latest.return_value = {'race_id': editorial_winner.RACE_ID,
+                                       'source_original_evidence_sha256': '0' * 64}
+        with (patch.object(editorial_winner, '_verified_claim', return_value=(3, 1)),
+              patch.object(editorial_winner.records, 'RecordStore', return_value=self.store),
+              patch.object(editorial_winner, 'OfficialHistory', return_value=reader)):
+            with self.assertRaisesRegex(ValueError, 'GORICAL_EDITORIAL_WINNER_RESULT_LINKAGE'):
+                editorial_winner.audit_registered_winner(Path('.'), 'a' * 40, b'fixture', now=self.now)

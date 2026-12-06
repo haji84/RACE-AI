@@ -120,7 +120,7 @@ on:
         type: boolean
         default: false
       audit_editorial_phase:
-        description: 'Score the fixed November 21 final-home editorial pair with verified official inputs'
+        description: 'Score a registered editorial study with verified official results'
         required: false
         type: boolean
         default: false
@@ -479,7 +479,12 @@ jobs:
               args+=(--sealed-metrics "$RUNNER_TEMP/gorical-checkpoint.metrics.sealed.json")
             elif [ "$AUDIT_EDITORIAL_PHASE" = true ]; then
               [[ "$AUDIT_WEATHER" != true && "$AUDIT_RACE_DISTANCE" != true ]] || exit 2
-              command=editorial-phase-audit
+              if [ "$JST_DAY" = 2026-12-06 ]; then
+                command=editorial-winner-audit
+                args+=(--sealed-metrics "$RUNNER_TEMP/gorical-editorial-winner.metrics.sealed.json")
+              else
+                command=editorial-phase-audit
+              fi
             elif [ "$AUDIT_RACE_DISTANCE" = true ]; then
               args+=(--include-race-distance)
             fi
@@ -637,6 +642,8 @@ jobs:
               prefix, title = 'GORICAL_OFFICIAL_WEATHER_AUDIT ', 'GORICAL official weather source audit'
           elif report['schema'] == 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT_V1':
               prefix, title = 'GORICAL_OFFICIAL_EDITORIAL_PHASE_AUDIT ', 'GORICAL official editorial phase audit'
+          elif report['schema'] == 'GORICAL_PROSPECTIVE_EDITORIAL_WINNER_AUDIT_V1':
+              prefix, title = 'GORICAL_PROSPECTIVE_EDITORIAL_WINNER_AUDIT ', 'GORICAL registered editorial winner audit'
           elif report['schema'] == 'GORICAL_APPROVED_TAKEO_VIDEO_REPLAY_V1':
               prefix, title = 'GORICAL_APPROVED_TAKEO_VIDEO ', 'GORICAL approved Takeo video replay'
           elif report['schema'] == 'GORICAL_APPROVED_KOMATSUSHIMA_VIDEO_REPLAY_V1':
@@ -655,6 +662,14 @@ jobs:
                     json.dumps(report, indent=2), '~~~', sep='\n', file=summary)
           PYBLOCK
           exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.audit_editorial_phase && inputs.day == '2026-12-06'
+        with:
+          name: gorical-editorial-winner-metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gorical-editorial-winner.metrics.sealed.json
+          if-no-files-found: error
+          retention-days: 21
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.audit_prospective_checkpoints
         with:

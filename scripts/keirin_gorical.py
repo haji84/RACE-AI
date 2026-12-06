@@ -186,6 +186,11 @@ def _parser():
     editorial.add_argument('--repo', type=Path, required=True)
     editorial.add_argument('--day', required=True)
     editorial.add_argument('--index-commit', required=True)
+    winner = commands.add_parser('editorial-winner-audit', help='Score a pre-registered editorial winner claim.')
+    winner.add_argument('--repo', type=Path, required=True)
+    winner.add_argument('--day', required=True)
+    winner.add_argument('--index-commit', required=True)
+    winner.add_argument('--sealed-metrics', type=Path, required=True)
     retained_phase = commands.add_parser('retained-phase-audit',
                                          help='Audit the fixed archived Kokura phase-leader observations.')
     retained_phase.add_argument('--repo', type=Path, required=True)
@@ -553,6 +558,23 @@ def main(argv=None):
         if args.command == 'prospective-checkpoint-audit':
             report = _checkpoint_report(args)
             print(json.dumps(report, sort_keys=True, ensure_ascii=True, allow_nan=False))
+            return 0
+        if args.command == 'editorial-winner-audit':
+            from race_ai.gorical.editorial_winner import DAY as WINNER_STUDY_DAY, audit_registered_winner
+            from race_ai.gorical.score_privacy import EDITORIAL_WINNER_METRICS_SCOPE, open_score_metrics
+
+            _require_protected_replay(args.repo, 'official-replay', '.github/workflows/keirin-gorical-research.yml',
+                                      'GORICAL_EDITORIAL_WINNER')
+            if args.day != WINNER_STUDY_DAY:
+                raise ValueError('GORICAL_EDITORIAL_WINNER_DAY')
+            private = os.environ.pop('RACE_AI_KEIRIN_PRIVATE_RSA_PEM', '').encode()
+            report, metrics = audit_registered_winner(args.repo, args.index_commit, private)
+            scope = EDITORIAL_WINNER_METRICS_SCOPE
+            evidence = _seal_metrics_report(args, report, metrics, scope)
+            if open_score_metrics(args.sealed_metrics.read_bytes(), private, args.day,
+                                  report_ref=evidence['evidence_sha256'], scope=scope) != metrics:
+                raise ValueError('GORICAL_EDITORIAL_WINNER_METRICS_READBACK')
+            print(json.dumps(evidence, sort_keys=True, ensure_ascii=True, allow_nan=False))
             return 0
         if args.command == 'editorial-phase-audit':
             from race_ai.gorical.editorial_phase import run_editorial_phase_audit
