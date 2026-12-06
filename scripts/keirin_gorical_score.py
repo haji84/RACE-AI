@@ -1027,7 +1027,7 @@ def main():
         previews = []
         owner_display_day = None
         for day in days:
-            prefetch_day_record_blobs(repo, index, day)
+            prefetch_slots = prefetch_day_record_blobs(repo, index, day)
             holds = Counter()
             eligible = verify_day_records(repo, index, day, holds=holds)
             scored_at = datetime.now(timezone.utc)
@@ -1037,7 +1037,8 @@ def main():
                                            owner_display_result_revision=result_notice['result_sha256'])
             report = run_settlement(repo, day, index, private, eligible, now=lambda: scored_at,
                                     error_hypotheses=error_hypotheses, preservation_coverage=preservation_coverage,
-                                    publication_binding=publication_binding, trajectory_coverage=trajectory_coverage)
+                                    publication_binding=publication_binding, trajectory_coverage=trajectory_coverage,
+                                    prefetch_slots=prefetch_slots)
             projection = dict(report)
             if observation_push:
                 if report.get('first_home_crossing', {}).get('observation_packet_sha256') is None:

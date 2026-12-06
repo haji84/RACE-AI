@@ -15,7 +15,7 @@ from research.chatgpt_dt_r1.policy import checked_day, checked_sha, clock, diges
 from .error_hypotheses import forecast_groups, summarize_error_hypotheses
 from .first_home_evaluation import evaluate_trial, load_observations
 from .freeze import (
-    _git_pin, _utc, checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
+    _git_pin, _slot, _utc, checked_baseline_early_half_lap_times, checked_baseline_final_lap_times,
     checked_baseline_half_lap_times, codec, validate_shadow_cipher,
 )
 from .official import T15, _admitted_result_at, _half_lap_report, _match_half_lap_times, official_history_record
@@ -751,17 +751,25 @@ def score_verified(day, verified_records, official_lookup, *, private_pem, at, o
     return dict(report, evaluation_sha256=evidence_sha, settlement_sha256=evidence_sha)
 
 
-def _official_lookups(store, private_pem, at):
+def _official_lookups(store, private_pem, at, *, prefetch_slots=()):
     from research.chatgpt_dt_r1.official_history import OfficialHistory
 
     reader = OfficialHistory(store, private_pem, include_back=True)
+
+    def result_revisions(race_id):
+        return [item for item in store.index['results'].get(race_id, ()) if clock(item['observed_at']) < at]
+
+    if prefetch_slots:
+        priors = [(store, original, result_revisions(race_id))
+                  for race_id, original in store.index['originals'].items()
+                  if race_id in store.index['results'] and _slot(store.day, race_id) in prefetch_slots]
+        reader._prefetch(priors, at)
 
     def lookup(race_id, *, projection=None):
         original = store.index['originals'].get(race_id)
         if original is None:
             return None, None, []
-        eligible = [item for item in store.index['results'].get(race_id, ())
-                    if clock(item['observed_at']) < at]
+        eligible = result_revisions(race_id)
         revisions = [item['evidence_sha256'] for item in eligible]
         def verified_result():
             selected_reader = reader if projection is None else paired_readers()[projection]
@@ -789,7 +797,7 @@ def _official_lookups(store, private_pem, at):
 def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, matched_days=None,
                    common_matched_days=None, pace_only=False, ordered_mc_only=False, error_hypotheses=None,
                    strict_result_clock=False, preservation_coverage=None, publication_binding=None,
-                   trajectory_coverage=None):
+                   trajectory_coverage=None, prefetch_slots=()):
     """Settle against the fixed official index after authenticating result history."""
     from race_ai import keirin_official_nationwide_records as official
 
@@ -805,7 +813,7 @@ def run_settlement(repo, day, pin, private_pem, verified_records, *, now=_now, m
     if (pace_only or ordered_mc_only or strict_result_clock) and any(
             clock(item['observed_at']) >= at for versions in store.index['results'].values() for item in versions):
         raise OfficialResultClockPending('GORICAL_FUTURE_RESULT_CLOCK_PENDING')
-    lookup, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at)
+    lookup, timing_lookup, paired_lookup = _official_lookups(store, private_pem, at, prefetch_slots=prefetch_slots)
 
     # The result reader already replayed the same metadata-bound A/B
     # original and its saved GitHub witnesses. Read only the exact indexed

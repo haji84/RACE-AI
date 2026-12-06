@@ -721,6 +721,7 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                 return report
 
             archive_reads = Mock()
+            archive_reads.prefetch.return_value = frozenset({'b' * 64})
             archive_reads.verify.return_value = iter(())
             now = Mock(return_value=at)
 
@@ -858,6 +859,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         for prefetched, verified in zip(steps[::2], steps[1::2]):
             self.assertEqual(prefetched.args, verified.args)
             self.assertEqual(prefetched.args[1], 'a' * 40)
+        self.assertEqual([call.kwargs['prefetch_slots'] for call in run.settle.call_args_list],
+                         [run.archive_reads.prefetch.return_value] * 2)
 
     def test_full_daily_metrics_and_error_hypotheses_are_only_given_to_owner_seal(self):
         diagnostics = dict(schema='GORICAL_OFFICIAL_ERROR_HYPOTHESES_V1', scoring_evaluation_sha256='c' * 64)
