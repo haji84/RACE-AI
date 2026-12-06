@@ -15,6 +15,7 @@ from research.chatgpt_dt_r1.policy import RACE_TIMEZONE, checked_day, checked_sh
 from scripts.keirin_dt_r1_line_hold_settle import RESULT_REF, _published_results_at
 
 from . import line_hold_replay as replay
+from .line_contest_study import STUDY_SHA256
 from .official import T15
 from .replay import _scores, _summarize, race_metrics, seed_for
 from .score_privacy import (
@@ -211,10 +212,15 @@ def evaluate(repo, day, *, replay_run_id, replay_attempt, replay_code_sha, resul
 
 
 def _read_prospective(repo, day, archive_commit, origin_run_id, private_pem, at):
-    from scripts import keirin_gorical_line_hold_shadow as native
     from .line_hold_archive import read_prospective_origin
 
     retained = read_prospective_origin(repo, archive_commit, origin_run_id)
+    return _checked_prospective(repo, retained, day, archive_commit, origin_run_id, private_pem, at)
+
+
+def _checked_prospective(repo, retained, day, archive_commit, origin_run_id, private_pem, at):
+    from scripts import keirin_gorical_line_hold_shadow as native
+
     _need(type(retained) is dict and retained['run_id'] == origin_run_id and retained['day_jst'] == day
           and retained['archive_commit'] == archive_commit, 'PROSPECTIVE_RETAINED_ORIGIN')
     proof, raw, slots = (retained[key] for key in ('proof', 'forecast_cipher', 'verified_slots'))
@@ -280,6 +286,8 @@ def _prospective_contenders(cases, day, study_sha):
             if forecast is not None:
                 _need(case['contest_study_sha256'] == study_sha, 'PROSPECTIVE_CONTEST_COHORT')
                 contenders[case['race_id']] = forecast
+        versions = {(forecast['model_version'], digest(forecast['config'])) for forecast in contenders.values()}
+        _need(len(versions) <= 1, 'PROSPECTIVE_CONTEST_MODEL_COHORT')
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         # A malformed candidate with a valid control must not change the baseline cohort.
         return {}
@@ -301,7 +309,9 @@ def _private_contest_comparison(rows, contenders, study_sha):
             baseline.setdefault(market, []).append(score)
         for market, score in row.pop('challenger_scores').items():
             challenger.setdefault(market, []).append(score)
-    return dict(contest_study_sha256=study_sha, cohort_forecasts=len(contenders), scored_races=matched,
+    forecast = next(iter(contenders.values()))
+    return dict(contest_study_sha256=study_sha, model_version=forecast['model_version'],
+                configuration_sha256=digest(forecast['config']), cohort_forecasts=len(contenders), scored_races=matched,
                 cases=paired, baseline={market: _summarize(scores) for market, scores in baseline.items()},
                 challenger={market: _summarize(scores) for market, scores in challenger.items()})
 
@@ -329,4 +339,6 @@ def evaluate_prospective(repo, day, *, archive_commit, origin_run_id, result_com
     details = dict(report, cases=rows, scores=scores)
     if contenders:
         details['contest_comparison'] = _private_contest_comparison(rows, contenders, study_sha)
+    elif study_sha == STUDY_SHA256:
+        details['contest_proof_held'] = study_sha
     return report, details

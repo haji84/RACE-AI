@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from race_ai.gorical import line_contest_study as contest_study, line_hold_outcomes as outcomes
 from race_ai.gorical import line_hold_replay as replay
-from race_ai.gorical.model import MODEL_VERSION
+from race_ai.gorical.model import MODEL_VERSION, SimulationConfig
 from race_ai.gorical.replay import seed_for
 from research.chatgpt_dt_r1.policy import clock, digest
 from research.chatgpt_dt_r1.test_line_hold_public_score import DAY as PROSPECTIVE_DAY, fixtures, roster_for
@@ -29,6 +29,7 @@ def evidence():
     cars = '1234567'
     forecast = dict(
         race_id=RACE, cutoff_at=CUTOFF, inputs_as_of=T15, model_version=MODEL_VERSION,
+        config=SimulationConfig().forecast_config(),
         seed=seed_for(RACE), input_sha256='1' * 64, training_sha256='2' * 64,
         marginals=dict.fromkeys(cars, {}),
         coverage={'line_source': 'unknown_no_assumed_team'},
@@ -294,6 +295,8 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
         contest = details['contest_comparison']
         self.assertEqual((contest['cohort_forecasts'], contest['scored_races']), (1, 1))
         self.assertEqual(contest['contest_study_sha256'], candidate['contest_study_sha256'])
+        self.assertEqual(contest['model_version'], candidate['forecast']['model_version'])
+        self.assertEqual(contest['configuration_sha256'], digest(candidate['forecast']['config']))
         self.assertEqual([row['race_id'] for row in contest['cases']], [candidate['race_id']])
         scored = contest['cases'][0]
         self.assertLess(scored['challenger_scores']['trifecta']['log_loss'], scored['scores']['trifecta']['log_loss'])
