@@ -86,9 +86,12 @@ def need(ok,code):
 def _runtime(*,repo,private_root,owner_public_pem,owner_private_pem,day,clock,mode):
     at=form._aware(clock());today=at.astimezone(form.JST).date().isoformat()
     day=day or today;history._day(day)
-    need(mode in ('capture','publish','settle','measure','study','note-auto-score'),'MODE_INVALID')
+    need(mode in ('capture','publish','settle','measure','confidence','study','note-auto-score'),'MODE_INVALID')
     event = os.getenv('GITHUB_EVENT_NAME')
-    allowed_events = ('workflow_run','workflow_dispatch') if mode=='note-auto-score' else ('schedule','workflow_dispatch')
+    allowed_events = {
+        'confidence': ('schedule', 'repository_dispatch', 'workflow_dispatch'),
+        'note-auto-score': ('workflow_run', 'workflow_dispatch'),
+    }.get(mode, ('schedule', 'workflow_dispatch'))
     need(os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('GITHUB_REPOSITORY')==archive.REPO and
          os.getenv('GITHUB_REPOSITORY_ID')==archive.REPO_ID and os.getenv('GITHUB_REF')=='refs/heads/main' and
          event in allowed_events and
@@ -97,10 +100,15 @@ def _runtime(*,repo,private_root,owner_public_pem,owner_private_pem,day,clock,mo
     allowed = {'capture': {(WORKFLOW,'official-sp-capture')}, 'publish': {(WORKFLOW,'official-sp-publish')},
                'settle': {(WORKFLOW,'official-sp-settle'), (WATCH_WORKFLOW,'observe-results')},
                'measure': {(WATCH_WORKFLOW,'measured-results')},
+               'confidence': {(WATCH_WORKFLOW,'shortlist-confidence')},
                'study': {(WATCH_WORKFLOW,'observe-results')}, 'note-auto-score': {(WATCH_WORKFLOW,'observe-results')}}
     need(pair in allowed[mode], 'EXACT_SOURCE_JOB_REQUIRED')
     need(mode!='study' or event=='workflow_dispatch','STUDY_MANUAL_ONLY')
-    need(mode!='note-auto-score' or os.getenv('GITHUB_REF_PROTECTED')=='true','PROTECTED_MAIN_REQUIRED')
+    need(mode not in ('confidence','note-auto-score') or os.getenv('GITHUB_REF_PROTECTED')=='true',
+         'PROTECTED_MAIN_REQUIRED')
+    if mode == 'confidence' and event == 'repository_dispatch':
+        need(os.getenv('GITHUB_ACTOR') == 'github-actions[bot]' and os.getenv('GITHUB_ACTOR_ID') == '41898282' and
+             os.getenv('GITHUB_RUN_ATTEMPT') == '1' and day == today, 'CONFIDENCE_NOTICE_REQUIRED')
     need(mode!='capture' or day==today,'CAPTURE_ACTUAL_DAY_REQUIRED')
     private_public=pipeline.check_owner_private_key(owner_private_pem)
     public=Path(owner_public_pem).read_bytes();parsed=storage.checked_public_key(public)

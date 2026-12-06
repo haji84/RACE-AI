@@ -85,6 +85,19 @@ class ContinuationWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertFalse(self.allowed(name,mode=mode,window='skipped'))
 
+    def test_confidence_wake_is_emitted_after_verified_public_forecast_update(self):
+        _, blocks = jobs()
+        job = blocks['official-sp-publish']
+        name = 'Notify confidence measurement of newly published forecasts'
+        publish = job.split('id: public-forecasts', 1)[1].split(name, 1)[0]
+        self.assertIn('keirin_official_nationwide_continuation publish', publish)
+        self.assertIn('.public_forecasts.state == "PUBLIC_FORECASTS_UPDATED"', publish)
+        notify = job.split(name, 1)[1].split('      - uses:', 1)[0]
+        self.assertIn("steps.public-forecasts.outputs.updated == 'true'", notify)
+        self.assertIn("github.ref_protected && github.run_attempt == '1'", notify)
+        self.assertIn('-f event_type=keirin-public-forecast-ready', notify)
+        self.assertNotIn('keirin-official-sp-source-ready', notify)
+
     def test_hosted_fallback_revalidates_its_claim_before_opening_any_provider_lease(self):
         workflow, blocks = jobs()
         self.assertIn('official_capture_recovery_claim:', workflow)

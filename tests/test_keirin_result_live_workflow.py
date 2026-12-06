@@ -567,7 +567,7 @@ class LiveWorkflowTests(unittest.TestCase):
             '      queue: max\n',
             job,
         )
-        self.assertIn("repository_dispatch:\n    types: [keirin-official-sp-settled]", text)
+        self.assertIn("repository_dispatch:\n    types: [keirin-official-sp-settled, keirin-public-forecast-ready]", text)
         self.assertIn("github.event.action == 'keirin-official-sp-settled'", job)
         self.assertIn("github.actor == 'github-actions[bot]'", job)
         self.assertIn("github.event_name != 'repository_dispatch'", text.split('  tests:', 1)[1].split('  observe-results:', 1)[0])
@@ -599,7 +599,7 @@ class LiveWorkflowTests(unittest.TestCase):
                 self.assertEqual(bool(eval(expression, {'__builtins__': {}}, context)), expected)
 
     def test_measurement_is_a_separate_readback_on_existing_schedule(self):
-        job = self.text().split('  measured-results:\n', 1)[1]
+        job = self.text().split('  measured-results:\n', 1)[1].split('  shortlist-confidence:\n', 1)[0]
         self.assertIn('needs: [tests, observe-results]', job)
         self.assertIn('github.ref == \'refs/heads/main\'', job)
         self.assertIn('inputs.mode == \'measure-results\'', job)
@@ -607,6 +607,43 @@ class LiveWorkflowTests(unittest.TestCase):
         self.assertNotIn('scripts.keirin_result_watch', job)
         self.assertNotIn('RACE_AI_KEIRIN_OFFICIAL_SOURCE_ENABLED', job)
         self.assertNotIn('RACE_AI_STATE_KEY', job)
+        self.assertNotIn('inputs.mode == \'measure-confidence\'', job)
+
+    def test_shortlist_confidence_runs_independently_on_trusted_archive_updates(self):
+        job = self.text().split('  shortlist-confidence:\n', 1)[1]
+        guard = job.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
+        guard = ' '.join(guard.split()).replace('&&', ' and ').replace('||', ' or ')
+        guard = guard.replace('!cancelled()', 'not cancelled()')
+        self.assertIn('needs: [tests]', job)
+        self.assertIn('scripts.keirin_publish_shortlist_confidence', job)
+        self.assertIn('scope=(--skip-current)', job)
+        self.assertNotIn('scripts.keirin_official_measured_outcomes', job)
+        defaults = dict(event='repository_dispatch', notice='keirin-official-sp-settled',
+                        actor='github-actions[bot]', actor_id='41898282', protected=True, attempt='1',
+                        repo='haji84/RACE-AI', repo_id='1416489937', ref='refs/heads/main',
+                        mode='', tests='skipped', cancelled=False)
+        for change, expected in (
+            ({}, True), ({'notice': 'keirin-public-forecast-ready'}, True),
+            ({'notice': 'keirin-official-sp-source-ready'}, False),
+            ({'event': 'schedule'}, True),
+            ({'event': 'workflow_dispatch', 'mode': 'measure-confidence', 'tests': 'success'}, True),
+            ({'event': 'workflow_dispatch', 'mode': 'measure-confidence', 'tests': 'failure'}, False),
+            ({'notice': 'unrelated'}, False), ({'actor': 'contributor'}, False), ({'actor_id': '1'}, False),
+            ({'attempt': '2'}, False), ({'protected': False}, False),
+            ({'repo': 'fork/RACE-AI'}, False), ({'repo_id': '1'}, False),
+            ({'ref': 'refs/heads/unreviewed'}, False), ({'event': 'pull_request'}, False),
+            ({'cancelled': True}, False),
+        ):
+            with self.subTest(change=change):
+                v = defaults | change
+                github = NS(repository=v['repo'], repository_id=v['repo_id'], ref=v['ref'],
+                            ref_protected=v['protected'], run_attempt=v['attempt'], actor=v['actor'],
+                            actor_id=v['actor_id'],
+                            event_name=v['event'], event=NS(action=v['notice']))
+                context = dict(github=github, inputs=NS(mode=v['mode']),
+                               needs=NS(tests=NS(result=v['tests'])),
+                               always=lambda: True, cancelled=lambda: v['cancelled'])
+                self.assertEqual(bool(eval(guard, {'__builtins__': {}}, context)), expected)
 
     def test_combined_study_exits_before_the_live_poll(self):
         job = self.job()
