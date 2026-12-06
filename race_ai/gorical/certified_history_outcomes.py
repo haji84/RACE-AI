@@ -12,7 +12,7 @@ from research.chatgpt_dt_r1.policy import checked_sha, clock, digest
 
 from .certified_history_future import (SCHEMA as CAPTURE_SCHEMA, _CALIBRATED, _MODEL_ARMS, _checked_capture_payload,
                                        _now, _read_scope)
-from .certified_rider_learning import _attach_truth
+from .certified_rider_learning import _CertifiedNonNormalFinish, _attach_truth
 from .freeze import _utc
 from .model import MODEL_VERSION
 from .official import _read_official_target
@@ -116,7 +116,7 @@ def score_captured_history(repo, result_commit, private_pem, capture_proof, capt
     client, source_cache = GitHubEvidenceClient(), {}
     counts = Counter(registered=len(selected), captured=len(cases), source_held=frozen_counts['source_held'],
                      scored=0, original_changed_held=0, original_unverified_held=0, result_missing_held=0,
-                     result_not_yet_visible_held=0, result_unverified_held=0)
+                     result_not_yet_visible_held=0, result_nonnormal_held=0, result_unverified_held=0)
     scores = {arm: [] for arm in _ARMS}
     bindings = []
     for case in cases:
@@ -146,6 +146,9 @@ def score_captured_history(repo, result_commit, private_pem, capture_proof, capt
         card = dict(entrants=[dict(number=int(car), rider_id=rider) for car, rider in case['roster'].items()])
         try:
             finish, revision = _attach_truth(result_store, reader, rid, card, ending, revisions=versions)
+        except _CertifiedNonNormalFinish:
+            counts['result_nonnormal_held'] += 1
+            continue
         except archive.GitCipherArchiveError:
             raise
         except (KeyError, TypeError, ValueError, OverflowError):

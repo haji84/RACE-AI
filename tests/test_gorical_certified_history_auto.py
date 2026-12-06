@@ -159,26 +159,31 @@ class CertifiedHistoryAutoTests(TestCase):
                    head_branch='main', run_attempt=1, steps=[dict(common, name=auto._SCORE_STEP,
                    completed_at='2026-12-06T08:10:02Z'), dict(common, name=auto._UPLOAD_STEP,
                    started_at='2026-12-06T08:10:03Z')])
-        exact = dict(capture_evidence_sha256=auto.CAPTURE_EVIDENCE, counts=dict(scored=1),
-                     result_archive_commit=PIN)
-        exact['evidence_sha256'] = digest(exact)
-        public = dict(schema=auto.SCHEMA, day=auto.DAY, result_set_sha256=request['result_set_sha256'],
-                      code_sha=head, run_id=str(run['id']), counts=exact['counts'],
-                      capture_evidence_sha256=auto.CAPTURE_EVIDENCE, result_archive_commit=PIN,
-                      outcomes_sha256=exact['evidence_sha256'])
-        sealed = b'fixture-cipher'
-        receipt = dict(public, evidence_sha256=digest(public), metrics_cipher_sha256=sha256(sealed).hexdigest())
-        buffer = BytesIO()
-        with ZipFile(buffer, 'w') as bundle:
-            bundle.writestr(auto.RECEIPT, json.dumps(receipt))
-            bundle.writestr(auto.METRICS, sealed)
-        wire = buffer.getvalue()
-        artifact = dict(id=5432, expired=False, name=auto.ARTIFACT_PREFIX + request['result_set_sha256'],
-                        size_in_bytes=len(wire), created_at='2026-12-06T08:10:06Z',
-                        digest='sha256:' + sha256(wire).hexdigest(), workflow_run={
-                            'id': run['id'], 'head_sha': head, 'head_branch': 'main',
-                            'repository_id': repo['id'], 'head_repository_id': repo['id'],
-                        })
+
+        def artifact_for(counts, scope):
+            exact = dict(capture_evidence_sha256=auto.CAPTURE_EVIDENCE, counts=counts,
+                         result_archive_commit=PIN)
+            exact['evidence_sha256'] = digest(exact)
+            public = dict(schema=auto.SCHEMA, day=auto.DAY, result_set_sha256=scope,
+                          code_sha=head, run_id=str(run['id']), counts=exact['counts'],
+                          capture_evidence_sha256=auto.CAPTURE_EVIDENCE, result_archive_commit=PIN,
+                          outcomes_sha256=exact['evidence_sha256'])
+            sealed = b'fixture-cipher'
+            receipt = dict(public, evidence_sha256=digest(public), metrics_cipher_sha256=sha256(sealed).hexdigest())
+            buffer = BytesIO()
+            with ZipFile(buffer, 'w') as bundle:
+                bundle.writestr(auto.RECEIPT, json.dumps(receipt))
+                bundle.writestr(auto.METRICS, sealed)
+            wire = buffer.getvalue()
+            artifact = dict(id=5432, expired=False, name=auto.ARTIFACT_PREFIX + scope,
+                            size_in_bytes=len(wire), created_at='2026-12-06T08:10:06Z',
+                            digest='sha256:' + sha256(wire).hexdigest(), workflow_run={
+                                'id': run['id'], 'head_sha': head, 'head_branch': 'main',
+                                'repository_id': repo['id'], 'head_repository_id': repo['id'],
+                            })
+            return artifact, wire, exact
+
+        artifact, wire, exact = artifact_for(dict(scored=1), request['result_set_sha256'])
         client = Mock()
         client._read.return_value = wire
         for parent, candidate, should_reuse in (
@@ -193,3 +198,22 @@ class CertifiedHistoryAutoTests(TestCase):
         client.json.side_effect = [dict(artifacts=[artifact | {'digest': 'sha256:' + '0' * 64}], total_count=1),
                                    run, dict(jobs=[job], total_count=1)]
         self.assertIsNone(auto.find_retained_history_score(client, request, b'key'))
+
+
+        self.offer(LAST, revision='4')
+        request = self.plan()
+        for counts, should_reuse in (
+                (dict(scored=1, result_nonnormal_held=1), True),
+                (dict(scored=1, result_unverified_held=1), False),
+                (dict(scored=1, result_nonnormal_held=0, result_unverified_held=1), False),
+                (dict(scored=1, result_nonnormal_held=1, result_unverified_held=1), False),
+                (dict(scored=1, result_nonnormal_held=True), False),
+                (dict(scored=2, result_nonnormal_held=-1), False)):
+            with self.subTest(counts=counts):
+                artifact, wire, exact = artifact_for(counts, request['result_set_sha256'])
+                client._read.return_value = wire
+                client.json.side_effect = [dict(artifacts=[artifact], total_count=1), run,
+                                           dict(jobs=[job], total_count=1)]
+                with patch.object(auto, 'open_score_metrics', return_value=exact):
+                    reused = auto.find_retained_history_score(client, request, b'key')
+                self.assertEqual(reused is not None, should_reuse)

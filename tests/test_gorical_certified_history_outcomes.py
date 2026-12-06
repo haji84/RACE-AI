@@ -5,7 +5,7 @@ from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from research.chatgpt_dt_r1.policy import digest
 
@@ -80,6 +80,7 @@ class CertifiedHistoryOutcomesTests(TestCase):
                            source_attestation_sha256='c' * 64, race_class='S1', riders=riders)
         self.start_patch('source_mock', patch.object(outcomes, '_read_official_target',
                                                      return_value=(self.selected[self.early], None, None, self.target)))
+        self.attach_truth = outcomes._attach_truth
         self.start_patch('truth_mock', patch.object(outcomes, '_attach_truth', return_value=([1, 2, 3, 4], '7' * 64)))
 
     def start_patch(self, name, context):
@@ -162,3 +163,44 @@ class CertifiedHistoryOutcomesTests(TestCase):
         report = self.score()
         self.assertEqual(report['counts']['result_unverified_held'], 1)
         self.assertEqual(report['metrics'], {})
+
+
+    def test_only_bound_admitted_nonnormal_results_are_terminal_holds(self):
+        self.truth_mock.side_effect = self.attach_truth
+        row = dict(race_id=self.early, day=self.plan['day'], race_class='S1',
+                   cutoff_at=self.early_cutoff,
+                   riders=self.target['riders'],
+                   source_admission_status='ADMITTED', result_admission_status='ADMITTED',
+                   official_result_authenticated=True, result_at='2026-12-06T14:10:00+09:00',
+                   source_original_evidence_sha256='a' * 64,
+                   result_revision_evidence_sha256='7' * 64,
+                   result_rows=[dict(car=car, rank=rank, status='FINISHED')
+                                for car, rank in enumerate((1, 1, 3, 4), 1)])
+        reader = self.history_mock.return_value
+        for name in ('tie', 'disqualification', 'bad_revision', 'late', 'bad_roster', 'missing_finish',
+                     'bad_status', 'bad_places', 'duplicate_car'):
+            with self.subTest(name=name):
+                result = deepcopy(row)
+                if name == 'disqualification':
+                    result['result_rows'] = [dict(car=car, rank=car, status='FINISHED') for car in range(1, 4)]
+                    result['result_rows'].append(dict(car=4, rank=None, status='DISQUALIFIED'))
+                if name == 'bad_revision':
+                    result['result_revision_evidence_sha256'] = '8' * 64
+                if name == 'late':
+                    result['result_at'] = self.ending.isoformat()
+                if name == 'bad_roster':
+                    result['riders'][0]['official_registration_id'] = '000099'
+                if name == 'missing_finish':
+                    result['result_rows'].pop()
+                if name == 'bad_status':
+                    result['result_rows'][-1]['status'] = 'UNKNOWN'
+                if name == 'bad_places':
+                    result['result_rows'][-1]['rank'] = 2
+                if name == 'duplicate_car':
+                    result['result_rows'][-1]['car'] = 1
+                reader._latest = Mock(return_value=result)
+                report = self.score()
+                terminal = int(name in ('tie', 'disqualification'))
+                self.assertEqual(report['counts'].get('result_nonnormal_held', 0), terminal)
+                self.assertEqual(report['counts']['result_unverified_held'], 1 - terminal)
+                self.assertEqual(report['metrics'], {})
