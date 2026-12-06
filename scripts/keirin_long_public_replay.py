@@ -19,7 +19,7 @@ from time import perf_counter
 from race_ai import keirin_nationwide_auto_generator as ab
 from race_ai import keirin_long_replay_cards as recovered
 from race_ai import keirin_offer_points as offers
-from race_ai.gorical import model as gmodel, replay as greplay, ticket_selection as gselect
+from race_ai.gorical import model as gmodel, official as gofficial, replay as greplay, ticket_selection as gselect
 from research.chatgpt_dt_r1 import gorione
 from research.chatgpt_dt_r1.abilities import augment_abilities
 from research.chatgpt_dt_r1.agari import augment_agari
@@ -257,10 +257,21 @@ def _gorical_history(row, before, index):
                  if entry['available_at'] < before}.values())
 
 
-def _gorical_card(row):
-    # The established secondary-archive replay uses date boundaries and starter identities.
-    # It withholds late odds, ratings, weather and lines from the simulation input.
-    return greplay.archived_card(dict(row, finish=None, result_rows=[], result_status='MISSING'))[0]
+def _gorical_card(row, packet=None, venues=None):
+    card = greplay.archived_card(dict(row, finish=None, result_rows=[], result_status='MISSING'))[0]
+    if card is not None and packet is not None:
+        cutoff = packet['published_cutoff_at']
+        at = (ab.when(cutoff) - gofficial.T15).astimezone(greplay.JST).isoformat()
+        card.update(cutoff_at=cutoff, inputs_as_of=at,
+                    scope='RETROSPECTIVE_RECOVERED_ENTRY_FIELDS',
+                    context=gofficial._context(row, venues, at))
+        published = {rider['car']: rider for rider in row['riders']}
+        for entrant in card['entrants']:
+            rider = published[entrant['number']]
+            entrant.update(pre_rating=rider['competition_points'], age=rider.get('age'), style=rider.get('style'))
+        if row['lines_known']:
+            card['lines'] = row['line_groups']
+    return card
 
 
 def _read_originals(path):
@@ -311,9 +322,14 @@ def prepare_recovered_cards(path, base_db, sources):
                 if witness is not None:
                     checked.append(['winticket', rid, sha256(witness[0]).hexdigest()])
                     coverage['home_witness_pages_checked'] += 1
+                official_path = sources / f'official-visible-{rid}.private.json'
+                official_card = _read_retrieval(official_path)[0] if official_path.exists() else None
+                if official_card is not None:
+                    checked.append(['keirin.jp-visible', rid, sha256(official_card).hexdigest()])
+                    coverage['official_card_transcriptions_checked'] += 1
                 try:
                     packet = recovered.read_netkeirin(raw, source_card, retrieved_at=retrieved,
-                                                      home_witness=witness)
+                                                      home_witness=witness, official_card=official_card)
                 except ValueError as exc:
                     reason = str(exc)
                     coverage['held:' + (reason if re.fullmatch(r'[A-Z0-9_]+', reason) else 'INVALID_PUBLISHED_FACT')] += 1
@@ -324,10 +340,12 @@ def prepare_recovered_cards(path, base_db, sources):
                 coverage['entry_pages_admitted'] += 1
                 coverage['admitted:' + row['day'][:7]] += 1
                 coverage['winticket_h_races_admitted'] += 'home_witness' in packet['evidence']
+                coverage['keirin_jp_h_races_admitted'] += 'official_card' in packet['evidence']
             audit = dict(coverage=coverage, date_scope=[FIRST, LAST],
                          checked_page_manifest_sha256=ab.digest(checked),
                          admitted_card_manifest_sha256=ab.digest(accepted),
-                         source_scope='RETROSPECTIVE_NETKEIRIN_ENTRY_FIELDS_WITH_WINTICKET_HOME_COUNTS',
+                         source_scope='RETROSPECTIVE_ENTRY_FIELDS_WITH_CORROBORATED_HOME_COUNTS',
+                         gorical_inputs='published_entry_ratings_styles_class_and_lines_with_prior_days_only',
                          pre_cutoff_original=False)
             db.execute('INSERT INTO meta VALUES (?,?)', ('recovered_cards', _json(audit)))
     return audit
@@ -361,6 +379,7 @@ def run(path, family, first, last, weights, official_originals, code_commit):
         requested = FAST
     else:
         history = defaultdict(list)
+        venues = VenueStore.load()
         requested = ('gorical',)
     with _open_db(path) as reader, _open_db(path) as writer:
         if reader.execute('SELECT 1 FROM meta WHERE key=?', ('prepared',)).fetchone() is None:
@@ -419,9 +438,10 @@ def run(path, family, first, last, weights, official_originals, code_commit):
                         [features], venue_store=venues, as_of=current_time)))[0]
                     arms.update({name: _ranks(model, featured) for name, model in trained.items()})
                 else:
-                    gorical_card = _gorical_card(card)
+                    gorical_card = _gorical_card(card, packet, venues)
                     if gorical_card:
-                        past = _gorical_history(gorical_card, gorical_card['cutoff_at'], history)
+                        before = gorical_card.get('inputs_as_of', gorical_card['cutoff_at'])
+                        past = _gorical_history(gorical_card, before, history)
                         forecast = gmodel.predict(gorical_card, past, seed=greplay.seed_for(rid), config=gmodel.SimulationConfig())
                         ranked, shown = gselect.ranked_tickets(forecast)[:12], gselect.make_selection(forecast)['tickets']
                         arms['gorical'] = _offer((map(int, order.split('-')) for order in ranked),

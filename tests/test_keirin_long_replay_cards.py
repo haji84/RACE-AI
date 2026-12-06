@@ -55,6 +55,24 @@ class RecoveredCardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'LINE_GROUPS_NOT_AN_EXACT_STARTER_PARTITION'):
             recovered.rank(dict(facts, line_groups=[[1, 2], [2, 3], [4, 5]]))
 
+    def test_official_home_witness_must_describe_the_target_race_at_its_historical_clock(self):
+        source = dict(mode='VISIBLE_PUBLIC_BROWSER_MANUAL_TRANSCRIPTION', publisher='KEIRIN.JP',
+            schedule_url='https://keirin.jp/pc/raceschedule?scym=01&scyy=2023',
+            display_url='https://keirin.jp/pc/racelive', displayed_updated_at='2023-01-15T07:03:00+09:00',
+            published_cutoff_at='2023-01-15T19:27:00+09:00', published_start_at='2023-01-15T19:30:00+09:00',
+            observed_at='2026-12-06T22:52:00+09:00')
+        rid = '202301151310'
+        card = dict(schema=recovered.OFFICIAL_MANUAL_CARD, race_id=rid, race_day='2023-01-15',
+                    venue_code='13', race_number=10, source=source, riders=[
+                        dict(car=1, name='架空 太郎', competition_points=81.43, h_count=11,
+                             win_rate_percent=16, b_count=5)])
+        comparison = (rid, '2023-01-15T19:25:00+09:00', {1: '架空太郎'}, [
+            dict(car=1, competition_points=81.44, recent_form_score=.166, b_count=5)])
+        self.assertEqual(recovered._official_home_counts(json.dumps(card).encode(), *comparison)[0], {1: 11})
+        source['displayed_updated_at'] = '2026-12-06T07:03:00+09:00'
+        with self.assertRaisesRegex(ValueError, 'OFFICIAL_ARCHIVED_CARD_RACE_OR_CLOCK'):
+            recovered._official_home_counts(json.dumps(card).encode(), *comparison)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -18,6 +18,7 @@ RACE_CLASSES = {'GIRLS': 'L1', 'S': 'S', 'CHALLENGE': 'A3', 'A1_A2': 'A12'}
 PREFECTURE_NAMES = {'北海': '北海道', '神奈': '神奈川', '和歌': '和歌山', '鹿児': '鹿児島'}
 WIN_CARD = re.compile(r'https://www\.winticket\.jp/keirin/[a-z0-9-]+/racecard/(20[0-9]{8})/([1-7])/([1-9]|1[0-2])')
 WIN_PAGE_STATE = 'window.__PRELOADED_STATE__ = '
+OFFICIAL_MANUAL_CARD = 'race_ai.keirin.official_visible_card_manual_transcription.v1'
 
 
 def check_home_counts(riders):
@@ -91,6 +92,50 @@ def _winticket_home_counts(raw, race_id, cutoff, names, riders):
     return confirmed, url
 
 
+def _official_home_counts(raw, race_id, cutoff, names, riders):
+    """Admit an independently transcribed historical public card."""
+    try:
+        card = json.loads(raw)
+        source = card['source']
+        updated = ab.when(source['displayed_updated_at'])
+        official_cutoff = ab.when(source['published_cutoff_at'])
+        observed = ab.when(source['observed_at'])
+        start = ab.when(source['published_start_at'])
+        net_cutoff = ab.when(cutoff)
+        day = race_id[:8]
+        calendar = f'https://keirin.jp/pc/raceschedule?scym={day[4:6]}&scyy={day[:4]}'
+        pages.need(card['schema'] == OFFICIAL_MANUAL_CARD and card['race_id'] == race_id
+                   and card['race_day'].replace('-', '') == day and card['venue_code'] == race_id[8:10]
+                   and card['race_number'] == int(race_id[-2:])
+                   and source['mode'] == 'VISIBLE_PUBLIC_BROWSER_MANUAL_TRANSCRIPTION'
+                   and source['publisher'] == 'KEIRIN.JP' and source['schedule_url'] == calendar
+                   and source['display_url'] == 'https://keirin.jp/pc/racelive'
+                   and all(value.astimezone(pages.JST).strftime('%Y%m%d') == day
+                           for value in (updated, official_cutoff, net_cutoff, start))
+                   and updated < min(official_cutoff, net_cutoff)
+                   and max(official_cutoff, net_cutoff) <= start < observed,
+                   'OFFICIAL_ARCHIVED_CARD_RACE_OR_CLOCK')
+        by_car = {row['car']: row for row in card['riders']}
+        pages.need(len(by_car) == len(card['riders']) and set(by_car) == set(names),
+                   'OFFICIAL_ARCHIVED_CARD_ROSTER')
+        homes = {}
+        for rider in riders:
+            car = rider['car']
+            row = by_car[car]
+            pages.need(entry._compact(pages.normalize('NFKC', row['name'])) == entry._compact(names[car])
+                       and abs(row['competition_points'] - rider['competition_points']) <= .011
+                       and row['b_count'] == rider['b_count']
+                       and row['win_rate_percent'] == int(rider['recent_form_score'] * 100 + 1e-8)
+                       and type(row['h_count']) is int and 0 <= row['h_count'] <= 99,
+                       'OFFICIAL_ARCHIVED_CARD_MEMBER_STATS_DISAGREE')
+            homes[car] = row['h_count']
+    except (KeyError, TypeError, json.JSONDecodeError):
+        raise pages.PublicPageNormalizeError('OFFICIAL_ARCHIVED_CARD_FIELDS') from None
+    return homes, dict(url=calendar, displayed_updated_at=source['displayed_updated_at'],
+                       official_cutoff_at=source['published_cutoff_at'], observed_at=source['observed_at'],
+                       bytes_sha256=sha256(raw).hexdigest(), mode=source['mode'])
+
+
 def _race_header(selected, race_day):
     label = entry._compact(entry._text(entry._one(selected.select('.Race_Name'), 'HISTORICAL_CARD_CLASS')))
     if 'ガールズ' in label or 'L級' in label:
@@ -162,7 +207,7 @@ def _published_entry(cells):
     return runner, learned, archive_keys
 
 
-def read_netkeirin(raw, archive, *, retrieved_at, home_witness=None):
+def read_netkeirin(raw, archive, *, retrieved_at, home_witness=None, official_card=None):
     """Bind the selected entry table to the existing ledger and hash the inputs."""
     race_id, day = archive['race_id'], archive['day']
     url = NET_CARD + race_id
@@ -189,7 +234,12 @@ def read_netkeirin(raw, archive, *, retrieved_at, home_witness=None):
     pages.need(set(active) == set(baseline), 'HISTORICAL_CARD_ROSTER_MISMATCH')
     facts = [active[car][0] for car in sorted(active)]
     evidence = dict(url=url, bytes_sha256=sha256(raw).hexdigest(), retrieved_at=retrieved_at)
-    if home_witness is not None and all(rider['h_count'] == 0 for rider in facts):
+    if official_card is not None and all(rider['h_count'] == 0 for rider in facts):
+        names, _ = entry._netkeirin_riders(document, url, race_id)
+        homes, evidence['official_card'] = _official_home_counts(official_card, race_id, cutoff, names, facts)
+        for rider in facts:
+            rider['h_count'] = homes[rider['car']]
+    elif home_witness is not None and all(rider['h_count'] == 0 for rider in facts):
         win_raw, win_at = home_witness
         pages.need(ab.when(win_at) >= ab.when(cutoff), 'WINTICKET_CARD_RETRIEVAL_CLOCK')
         names, _ = entry._netkeirin_riders(document, url, race_id)
