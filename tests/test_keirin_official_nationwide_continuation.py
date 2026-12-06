@@ -952,6 +952,43 @@ class RunnerTests(unittest.TestCase):
                                                 8, days=[day], slot_hashes=slots)
         self.assertEqual((held, [row['original']['race_id'] for row in rows]), (0, [due]))
 
+    def test_capture_settlement_uses_one_retained_day_only_when_today_is_idle(self):
+        api = self.api()
+        today, prior = '2030-01-17', '2030-01-15'
+        completed = '2030-01-16'
+        current = '203001179801'
+        saved = '203001159801'
+        settled = '203001169801'
+        stores = {day: FakeStore('/synthetic', day) for day in (today, prior, completed)}
+        for day, race_id in ((today, current), (prior, saved)):
+            store = stores[day]
+            store.index['originals'][race_id] = dict(race_id=race_id, cutoff_at=day + 'T12:00:00+09:00')
+            store.read = lambda meta, _key: meta
+        stores[completed].index['originals'][settled] = dict(
+            race_id=settled, cutoff_at=completed + 'T12:00:00+09:00')
+        stores[completed].index['results'][settled] = [dict(monetary_complete=True)]
+        with (patch.object(api, '_runtime', return_value=('/synthetic', '/private', today, self.public, 'a'*40)),
+              patch.object(api.records, 'discover_days_at',
+                           return_value=['2030-01-18', today, completed, prior]) as discover,
+              patch.object(api.archive, 'prefetch_pinned_blobs') as prefetch,
+              patch.object(api.records, 'RecordStore', side_effect=lambda _, day, **__: stores[day]),
+              patch.object(api.records, 'admit_original', side_effect=lambda _, payload, __, **___: (payload, {})),
+              patch.object(api.SettlementContext, 'ensure', return_value=Mock(halted=False)),
+              patch.object(api.extension, 'collect_day_inventory', return_value={'registry': None}) as inventory):
+            options = dict(repo='/synthetic', private_root='/private', owner_public_pem='/public',
+                           owner_private_pem=self.private, backlog_if_idle=True)
+            api.run_settle(**options, clock=lambda: datetime.fromisoformat(today + 'T15:00:00+09:00'))
+            discover.assert_not_called()
+            report = api.run_settle(**options, clock=lambda: datetime.fromisoformat(today + 'T03:00:00+09:00'))
+            discover.assert_called_once_with('/synthetic', 'a'*40)
+            prefetch.assert_called_once()
+            self.assertEqual(report['backlog_day_jst'], prior)
+            api.run_settle(repo='/synthetic', private_root='/private', owner_public_pem='/public',
+                           owner_private_pem=self.private, day=today,
+                           clock=lambda: datetime.fromisoformat(today + 'T03:00:00+09:00'))
+            self.assertEqual([call.kwargs['event_day'] for call in inventory.call_args_list],
+                             [today, prior])
+
     def test_scoped_observer_holds_when_a_requested_hash_has_no_official_original(self):
         api = self.api()
         day, race_id = '2030-01-15', '203001159801'

@@ -863,6 +863,24 @@ def _latest_result_monetary_complete(store, race_id):
     return bool(revisions and revisions[-1]['monetary_complete'])
 
 
+def _idle_backlog_day(repo, head, now):
+    """Choose one due day from a pinned archive before asking the result source."""
+    today = now.astimezone(form.JST).date().isoformat()
+    days = [day for day in records.discover_days_at(repo, head) if day < today]
+    days = days[:records.OFFICIAL_RESULT_WATCH_DAY_LIMIT]
+    if not days:
+        return None
+    indexes = {f'{records.ROOT}/{day}/index.json' for day in days}
+    archive.prefetch_pinned_blobs(repo, head, indexes, sorted(indexes))
+    cursor = int(now.timestamp() // 600) % len(days)
+    for day in days[cursor:] + days[:cursor]:
+        store = records.RecordStore(repo, day, index_commit=head)
+        if any(form._aware(meta['cutoff_at']) < now and not _latest_result_monetary_complete(store, race_id)
+               for race_id, meta in store.index['originals'].items()):
+            return day
+    return None
+
+
 def _confirm_scoped_results(repo, private, commit, context, requested, fresh_readbacks, report):
     if not all(_latest_result_monetary_complete(store, rid) for store, rid in requested):
         return False
@@ -918,7 +936,7 @@ def _pending_originals(repo,private,clock,context,max_races,days=None,slot_hashe
 
 def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
                 context=None,days=None,publish=True,source_commit=None,slot_hashes=None,within_window=None,
-                on_result_ready=None):
+                on_result_ready=None,backlog_if_idle=False):
     """One bounded SP poll. No source lease is opened when nothing is due."""
     need(type(max_races) is int and 1<=max_races<=8,'RESULT_RACE_BOUND')
     public=pipeline.check_owner_private_key(owner_private_pem)
@@ -955,6 +973,17 @@ def settle_tick(*,repo,owner_private_pem,private_root,clock=now_utc,max_races=8,
             requested = tuple(retained.values())
         pending,held=_pending_originals(repo,owner_private_pem,clock,context,max_races,known,
                                        slot_hashes=slot_hashes,within_window=within_window)
+        if backlog_if_idle and not pending and not held and recover:
+            now = form._aware(clock())
+            today = now.astimezone(form.JST).date().isoformat()
+            store = context.stores.get(today)
+            backlog_day = _idle_backlog_day(repo, store.head, now) if store else None
+            if backlog_day is not None:
+                report['backlog_day_jst'] = backlog_day
+                pending,held = _pending_originals(repo,owner_private_pem,clock,context,max_races,[backlog_day],
+                                                 within_window=within_window)
+                if backlog_day not in known:
+                    known.append(backlog_day)
         report['origin_held']+=held
         if not pending:
             if requested and not held:
@@ -1144,11 +1173,13 @@ def replay_results(*,repo,owner_private_pem,day,source_commit,publish=True):
     return report
 
 
-def run_settle(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,clock=now_utc,max_races=8):
+def run_settle(*,repo,private_root,owner_public_pem,owner_private_pem,day=None,clock=now_utc,max_races=8,
+               backlog_if_idle=False):
+    need(not backlog_if_idle or day is None, 'BACKLOG_REQUIRES_UNSCOPED_SETTLEMENT')
     repo,root,day,public,commit=_runtime(repo=repo,private_root=private_root,owner_public_pem=owner_public_pem,
         owner_private_pem=owner_private_pem,day=day,clock=clock,mode='settle')
     out=settle_tick(repo=repo,owner_private_pem=owner_private_pem,private_root=root,clock=clock,
-                    max_races=max_races,days=[day],source_commit=commit)
+                    max_races=max_races,days=[day],source_commit=commit,backlog_if_idle=backlog_if_idle)
     out.pop('updates',None)
     return dict(out,day_jst=day)
 
@@ -1159,6 +1190,7 @@ def main(argv=None):
     parser.add_argument('--repo',required=True);parser.add_argument('--private-root',required=True)
     parser.add_argument('--owner-public-pem',required=True);parser.add_argument('--report',required=True)
     parser.add_argument('--day');parser.add_argument('--max-races',type=int,default=4)
+    parser.add_argument('--backlog-if-idle', action='store_true')
     args=parser.parse_args(argv);code=0
     try:
         root=capture_files._private_directory(args.private_root)
@@ -1171,7 +1203,7 @@ def main(argv=None):
             if report['state'] == CAPTURE_ARCHIVE_FETCH_HOLD:
                 code = 2
         elif args.mode=='publish':report=run_publish(**options)
-        else:report=run_settle(**options,max_races=args.max_races)
+        else:report=run_settle(**options,max_races=args.max_races,backlog_if_idle=args.backlog_if_idle)
     except Exception:
         day=args.day or now_utc().astimezone(form.JST).date().isoformat()
         report=_summary(day,'HOLD_OFFICIAL_CONTINUATION_RUNTIME_OR_CONTRACT_FAILED');code=2

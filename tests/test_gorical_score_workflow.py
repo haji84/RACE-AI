@@ -929,6 +929,28 @@ class GoricalScoreWorkflowTests(unittest.TestCase):
                 self.assertEqual(self.run_gate(jobs=jobs)[1], '')
         self.assertEqual(self.run_gate(jobs=[_unit()], attempt='')[1:], ('', ''))
 
+    def test_successful_nationwide_settlement_exports_only_the_exact_writer_window(self):
+        step = dict(name='Compare due authenticated originals through the admitted official form path',
+                    status='completed', conclusion='success', started_at='2026-12-09T15:20:00Z',
+                    completed_at='2026-12-09T15:21:00Z')
+        job = _unit(started_at='2026-12-09T15:19:57Z', completed_at='2026-12-09T15:21:10Z', steps=[step])
+        code, output, _ = self.run_gate(jobs=[job])
+        self.assertEqual(code, 0)
+        outputs = dict(line.split('=', 1) for line in output.splitlines())
+        self.assertEqual(set(outputs), {'ready', 'writer_window'})
+        self.assertEqual(outputs['ready'], 'true')
+        self.assertEqual(json.loads(outputs['writer_window']), {
+            'started_at': step['started_at'], 'completed_at': step['completed_at'],
+        })
+
+        for steps in ([], [step, step], [dict(step, name=RESULT_STEP)], [dict(step, conclusion='skipped')],
+                      [dict(step, started_at='2026-12-09T15:19:00Z')],
+                      [dict(step, completed_at='2026-12-09T15:21:11Z')],
+                      [dict(step, completed_at='2026-12-09T15:19:59Z')],
+                      [dict(step, completed_at='malformed')]):
+            with self.subTest(steps=steps):
+                self.assertEqual(self.run_gate(jobs=[dict(job, steps=steps)])[:2], (0, 'ready=true\n'))
+
     def test_interrupted_nationwide_settlement_exports_only_the_exact_writer_window(self):
         writer = dict(name='Compare due authenticated originals through the admitted official form path',
                       status='completed', started_at='2026-12-04T02:27:35Z',

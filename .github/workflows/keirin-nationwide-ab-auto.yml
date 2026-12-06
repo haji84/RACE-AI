@@ -1564,6 +1564,7 @@ jobs:
       archived: ${{ steps.capture.outputs.archived }}
       line_cards_archived: ${{ steps.capture.outputs.line_cards_archived }}
       archived_count: ${{ steps.capture.outputs.archived_count }}
+      healthy: ${{ steps.capture.outputs.healthy }}
       day: ${{ steps.capture.outputs.day }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -1617,11 +1618,14 @@ jobs:
           assert type(originals) is list
           line_cards = report.get('new_unadmitted_line_cards_archived', 0)
           new_line_cards = type(line_cards) is int and 1 <= line_cards <= 8
+          healthy = report.get('provider_denied') is False and report['state'] in (
+              'OFFICIAL_SP_BASELINES_ARCHIVED', 'OFFICIAL_SP_DAY_REGISTERED_WITH_EXPLICIT_HOLDS')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('day=' + day + '\n')
               out.write('archived=' + str(bool(originals)).lower() + '\n')
               out.write('archived_count=' + str(len(originals)) + '\n')
               out.write('line_cards_archived=' + str(new_line_cards).lower() + '\n')
+              out.write('healthy=' + str(healthy).lower() + '\n')
           PY
           fi
           exit "$status"
@@ -1863,15 +1867,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
+          OFFICIAL_CAPTURE_HEALTHY: ${{ needs.official-sp-capture.result == 'success' && needs.official-sp-capture.outputs.healthy == 'true' }}
+          OFFICIAL_CAPTURE_DAY: ${{ needs.official-sp-capture.outputs.day }}
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48' 'beautifulsoup4>=4.12,<5'
           root="$RUNNER_TEMP/keirin-official-sp-settle-$GITHUB_RUN_ID"
           mkdir -m 700 -p "$root/safe"
           chmod 700 "$root"
+          backlog_args=()
+          if [[ "$OFFICIAL_CAPTURE_HEALTHY" == true && "$OFFICIAL_CAPTURE_DAY" == "$(TZ=Asia/Tokyo date +%F)" ]]; then
+            backlog_args+=(--backlog-if-idle)
+          fi
           status=0
           python -m scripts.keirin_official_nationwide_continuation settle \
-            --repo "$GITHUB_WORKSPACE" --private-root "$root" \
+            --repo "$GITHUB_WORKSPACE" --private-root "$root" "${backlog_args[@]}" \
             --owner-public-pem "$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem" \
             --report "$root/safe/summary.json" --max-races 8 > "$root/counts.json" || status=$?
           if [ -f "$root/safe/summary.json" ]; then

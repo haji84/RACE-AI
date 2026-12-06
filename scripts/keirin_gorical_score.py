@@ -233,14 +233,15 @@ def _verify_result_notice(repo, notice, at):
     return observed, race
 
 
-def _late_completed_observer_days(repo, index, at):
-    """Recover late dates from the completed authenticated observer's writes."""
+def _late_completed_observer_days(repo, index, at, *, window=None):
+    """Recover late dates from an authenticated result writer's completed window."""
     run_id = os.getenv('GORICAL_RESULT_COMPLETION_RUN_ID', '')
     head = os.getenv('GORICAL_RESULT_COMPLETION_HEAD_SHA', '')
-    if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or not os.getenv('GORICAL_RESULT_WRITER_WINDOW')
+    window = window or os.getenv('GORICAL_RESULT_WRITER_WINDOW')
+    if (os.getenv('GITHUB_EVENT_NAME') != 'workflow_run' or not window
             or not re.fullmatch(r'[1-9][0-9]{0,16}', run_id) or not re.fullmatch(r'[a-f0-9]{40}', head)):
         return ()
-    started, completed = _writer_window()
+    started, completed = _writer_window(window)
     if completed is None or completed > at:
         raise ValueError('GORICAL_SCORE_OBSERVER_COMPLETION_WINDOW')
     recent = (at.astimezone(JST).date() - timedelta(days=1)).isoformat()
@@ -974,8 +975,11 @@ def main():
             return 0
         partial_window = os.getenv('GORICAL_PARTIAL_SETTLEMENT_WINDOW')
         if partial_window and not _has_partial_settlement_result(repo, index, days, at, partial_window):
-            print(json.dumps(dict(state='HELD_PARTIAL_SETTLEMENT_NO_RESULT')), flush=True)
-            return 0
+            late_partial_days = _late_completed_observer_days(repo, index, at, window=partial_window)
+            if not late_partial_days:
+                print(json.dumps(dict(state='HELD_PARTIAL_SETTLEMENT_NO_RESULT')), flush=True)
+                return 0
+            days += late_partial_days
         if review_ordered_result:
             if result_notice is not None:
                 _verify_result_notice(repo, result_notice, at)

@@ -1233,7 +1233,8 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
                       [dict(receipt, observed_at=(started - timedelta(microseconds=1)).isoformat())],
                       [dict(receipt, observed_at=(completed + timedelta(seconds=1)).isoformat())]):
             with self.subTest(wrong=wrong):
-                held = self.run_entrypoint({}, archive_results={'slot': wrong}, **env)
+                with patch.object(score.official, 'discover_days_at', return_value=[]):
+                    held = self.run_entrypoint({}, archive_results={'slot': wrong}, **env)
                 self.assertEqual(held.result, 0, held.error)
                 held.read_cipher.assert_not_called()
                 held.settle.assert_not_called()
@@ -1248,6 +1249,24 @@ class GoricalScoreEntrypointTests(unittest.TestCase):
         self.assertEqual(forged.result, 2)
         forged.read_cipher.assert_not_called()
         forged.settle.assert_not_called()
+
+    def test_partial_settlement_can_recover_a_result_from_the_idle_backlog_day(self):
+        late_day = '2026-11-29'
+        started = NOW - timedelta(minutes=18)
+        completed = NOW - timedelta(minutes=3)
+        receipt = dict(kind='result', producer_run_id=str(RUN), producer_commit=HEAD,
+                       observed_at=(completed - timedelta(seconds=1)).isoformat())
+        window = json.dumps(dict(started_at=started.isoformat(), completed_at=completed.isoformat()))
+        with (patch.object(score.official, 'discover_days_at', return_value=[late_day]),
+              patch.object(score, '_has_partial_settlement_result', return_value=False)):
+            recovered = self.run_entrypoint({}, archive_day=late_day, archive_results={'slot': [receipt]},
+                GITHUB_EVENT_NAME='workflow_run', GORICAL_RESULT_WRITER_WINDOW='',
+                GORICAL_PARTIAL_SETTLEMENT_WINDOW=window, GORICAL_RESULT_COMPLETION_RUN_ID=str(RUN),
+                GORICAL_RESULT_COMPLETION_HEAD_SHA=HEAD)
+        self.assertEqual(recovered.result, 0, recovered.error)
+        recovered.read_cipher.assert_called_once_with(receipt)
+        self.assertEqual([call.args[1] for call in recovered.settle.call_args_list],
+                         ['2026-12-01', '2026-12-02', late_day])
 
     def test_recovered_late_day_is_scored_without_expanding_the_two_day_preview(self):
         late_day = '2026-11-29'
