@@ -321,8 +321,10 @@ class ProspectiveLineHoldOutcomesTests(unittest.TestCase):
                 self.assertEqual(comparison['scored_races'], 0)
                 self.assertFalse(comparison['baseline'])
                 self.assertFalse(comparison['challenger'])
-                self.assertEqual(comparison['cases'], [dict(race_id=private['cases'][0]['race_id'],
-                                                           state=expected_state)])
+                expected = dict(race_id=private['cases'][0]['race_id'], state=expected_state)
+                if expected_state == 'held':
+                    expected['exclusion'] = outcomes.PUBLIC_T15_HOLD
+                self.assertEqual(comparison['cases'], [expected])
 
     def test_missing_or_unrecognized_study_proof_never_checks_candidate_bytes(self):
         for study in (None, 'c' * 64):

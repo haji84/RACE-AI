@@ -80,7 +80,7 @@ class LineContestReviewTests(TestCase):
         return retained['binding'], [], retained['contenders'], study.STUDY_SHA256
 
     def _store(self, origin='101', *, race=RACE, state='matched', comparison=True, model=MODEL,
-               current_revision=REVISION, wrong_metadata=False):
+               current_revision=REVISION, wrong_metadata=False, exclusion=None):
         args = SimpleNamespace(repo=self.repo, day=DAY, sealed_metrics=self.repo / f'{origin}.sealed.json')
         report = dict(dict.fromkeys(producer._PUBLIC_FIELDS),
                       schema=line_hold_outcomes.PROSPECTIVE_SCORE_SCHEMA, scope=line_hold_outcomes.PROSPECTIVE_SCOPE,
@@ -88,6 +88,8 @@ class LineContestReviewTests(TestCase):
                       cohort_forecasts=1, scored_races=int(state == 'matched'), provider_source_requests=0,
                       state_writes=0)
         row = dict(race_id=race, state=state)
+        if exclusion:
+            row['exclusion'] = exclusion
         outer_row = dict(row)
         if state == 'matched':
             row['scores'] = dict(trifecta=dict(hit1=0, hit4=1, brier=.7, log_loss=1.5, confidence=.3))
@@ -106,6 +108,7 @@ class LineContestReviewTests(TestCase):
                                          contenders={race: forecast})
         safe = _seal_metrics_report(args, report, details, score_privacy.OFFICIAL_LINE_HOLD_OUTCOMES_METRICS_SCOPE)
         summary, sealed = recovery._json(safe), args.sealed_metrics.read_bytes()
+        args.sealed_metrics.unlink()
         summary_path, sealed_path = recovery._paths(DAY, origin, RESULTS)
         self.blobs.update({summary_path: summary, sealed_path: sealed})
         self.index[origin] = dict(result_commit=RESULTS, state_sha256=REVISION,
@@ -173,6 +176,17 @@ class LineContestReviewTests(TestCase):
         public, private = self._review()
         self.assertEqual((public['state'], public['paired_races']), ('HOLD_MULTIPLE_MODEL_COHORTS', 2))
         self.assertEqual([row['paired_races'] for row in private['cohorts']], [1, 1])
+
+    def test_only_the_explicit_t15_exclusion_can_skip_a_held_outcome_in_the_eligibility_gate(self):
+        self._store()
+        for exclusion, expected in ((None, 'HOLD_UNRESOLVED_RESULTS'),
+                                    (line_hold_outcomes.PUBLIC_T15_HOLD, 'ELIGIBLE_FOR_REVIEW')):
+            with self.subTest(exclusion=exclusion):
+                self._store('102', race=RACE[:-1] + '2', state='held', exclusion=exclusion)
+                grade = dict(paired_races=1, state='ELIGIBLE_FOR_REVIEW')
+                with patch.object(review, 'evaluate_contest_pairs', return_value=grade):
+                    public, _ = self._review()
+                self.assertEqual(public['state'], expected)
 
     def test_entrypoint_never_opens_owner_key_on_an_unprotected_runtime(self):
         with (patch.dict('os.environ', {}, clear=True), redirect_stdout(StringIO()),

@@ -83,6 +83,7 @@ def _paired_rows(packet, comparison, day, seen):
         if state != 'matched':
             _need('scores' not in case and 'challenger_scores' not in case, 'HELD_SCORE')
             continue
+        _need('exclusion' not in case, 'MATCHED_EXCLUSION')
         pairs.append((case['scores']['trifecta'], case['challenger_scores']['trifecta']))
     _need(type(comparison['scored_races']) is int and len(pairs) == comparison['scored_races'] <= packet['scored_races'],
           'PAIR_COUNT')
@@ -173,7 +174,9 @@ def review_closed_study(repo, pin, result_pin, private, *, now):
             coverage['study_forecast_races'] += comparison['cohort_forecasts']
             coverage['held_result_races'] += comparison['cohort_forecasts'] - len(pairs)
             coverage['unresolved_result_races'] += sum(
-                row['state'] not in ('matched', 'held') for row in comparison['cases'])
+                row['state'] != 'matched'
+                and (row['state'], row.get('exclusion')) != ('held', outcomes.PUBLIC_T15_HOLD)
+                for row in comparison['cases'])
             cohort = _identity(comparison, report['origin_code_sha'])
             models = {(forecast['model_version'], digest(forecast['config'])) for forecast in contenders.values()}
             _need(models == {cohort} or cohort[0] == 'registered_origin_code', 'WITNESSED_MODEL')

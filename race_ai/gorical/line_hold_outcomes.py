@@ -28,6 +28,7 @@ SCOPE = 'RETROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES'
 PROSPECTIVE_SCORE_SCHEMA = 'GORICAL_OFFICIAL_LINE_HOLD_PROSPECTIVE_OUTCOMES_V1'
 PROSPECTIVE_SCOPE = 'PROSPECTIVE_PUBLIC_TWO_PROVIDER_LINE_HOLD_OUTCOMES'
 EXACT_MATCH, AFTER_BOTH_CUTOFFS = 'EXACT_MATCH', 'AFTER_BOTH_CUTOFFS'
+PUBLIC_T15_HOLD = 'PUBLIC_CUTOFF_T15_MARGIN'
 _REPLAY_WORKFLOW = '.github/workflows/keirin-gorical-line-hold-replay.yml'
 _RESULT_REF = 'refs/remotes/origin/' + RESULT_REF.removeprefix('refs/heads/')
 _METRICS_MEMBER = 'metrics.sealed.json'
@@ -158,7 +159,7 @@ def _score_cases(repo, day, result_commit, cases, at, cutoff_policy, *, readback
         if (readback_at is not None and public_cutoff is not None
                 and readback_at > min(clock(public_cutoff), clock(selection['cutoff_at'])) - T15):
             public_cutoff_margin_held += 1
-            rows.append(dict(race_id=race_id, state='held'))
+            rows.append(dict(race_id=race_id, state='held', exclusion=PUBLIC_T15_HOLD))
             continue
         status, finish = public_scores._result(outcomes.get(race_id), selection, checked_at, roster_row,
                                                allow_distinct_cutoffs=cutoff_policy == AFTER_BOTH_CUTOFFS)
