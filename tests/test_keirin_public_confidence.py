@@ -100,6 +100,29 @@ class PublicConfidenceTests(unittest.TestCase):
         self.assertIsNone(row['probability'])
         self.assertIsNone(row['grade'])
 
+    def test_wide_official_displayed_groups_get_only_exact_count_holds(self):
+        groups = publisher._displayed_groups({'official': {'races': [
+            {'a': [None] * 11, 'b': [None] * 8},
+        ]}})
+        report = confidence.build([_row('2026-11-20', 0, True)], day=DAY, assessed_at=ASSESSMENT,
+                                  archive_commit=ARCHIVE,
+                                  target_groups=groups | {('official', 'B', 9), ('official', 'B', 12)})
+        rows = {(row['lane'], row['arm'], row['points']): row for row in report['rows']}
+        self.assertEqual(rows['official', 'A', 8]['fit'], {'n': 1, 'hits': 1, 'days': 1})
+        for arm, points in (('A', 11), ('B', 9), ('B', 12)):
+            self.assertEqual(rows['official', arm, points], dict(
+                lane='official', arm=arm, points=points, state='HOLD_CALIBRATION_FIT_INSUFFICIENT',
+                probability=None, grade=None, ci95=None, fit={'n': 0, 'hits': 0, 'days': 0},
+                validation={'n': 0, 'hits': 0, 'days': 0}))
+
+    def test_other_wide_targets_and_wide_history_remain_unsupported(self):
+        for group in (('reference', 'A', 9), ('racecard', 'B', 12), ('official', 'A', 13)):
+            with self.subTest(group=group), self.assertRaisesRegex(ValueError, 'TARGET_GROUP'):
+                confidence.build([], day=DAY, assessed_at=ASSESSMENT, archive_commit=ARCHIVE,
+                                 target_groups={group})
+        with self.assertRaisesRegex(ValueError, 'PUBLIC_CONFIDENCE_OBSERVATION'):
+            _build([_row('2026-11-20', 0, True, points=11)])
+
     def test_four_model_grade_is_specific_to_version_market_and_points(self):
         key = ('racecard-forecasts', 'gorione', '2t', 2, 'a' * 64)
         other_version = (*key[:4], 'b' * 64)

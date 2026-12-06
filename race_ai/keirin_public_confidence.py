@@ -9,6 +9,7 @@ import re
 from . import keirin_calibrated_selection as calibration
 from .keirin_nationwide_auto_generator import VENUE, when
 from .keirin_nationwide_forecast_view import JST
+from .keirin_offer_points import STANDARD_CAP, UPSET_CAP
 from .keirin_paired_measurement import _wilson
 
 
@@ -105,7 +106,7 @@ def _collect(pairs, groups, *, window):
 
 def _legacy_key(item):
     if (not isinstance(item, ShortlistObservation) or item.lane not in LANES or item.arm not in ARMS or
-            type(item.points) is not int or not 1 <= item.points <= 8):
+            type(item.points) is not int or not 1 <= item.points <= STANDARD_CAP):
         raise ValueError('PUBLIC_CONFIDENCE_OBSERVATION')
     return item.lane, item.arm, item.points
 
@@ -148,14 +149,17 @@ def build(observations, *, day, assessed_at, archive_commit, target_groups=()):
     that boundary and outcomes available strictly before the target day and
     assessment. Race grouping follows the official or reference cutoff date,
     including a shortlist captured the previous evening. A target group with
-    no eligible observations still receives an explicit hold.
+    no eligible observations still receives an explicit hold. The official
+    display can offer more points than the historical replay admits. Those
+    groups remain visible as holds without borrowing narrower observations.
     """
     if not re.fullmatch(r'[0-9a-f]{40}', archive_commit):
         raise ValueError('PUBLIC_CONFIDENCE_TARGET_OR_ARCHIVE_PIN')
     window = _window(day, assessed_at)
     fit_start, fit_last, validation_start, validation_last, fit_end, _ = window
     groups = set(target_groups)
-    if any(lane not in LANES or arm not in ARMS or type(points) is not int or not 1 <= points <= 8
+    if any(lane not in LANES or arm not in ARMS or type(points) is not int
+           or not 1 <= points <= (UPSET_CAP if lane == 'official' else STANDARD_CAP)
            for lane, arm, points in groups):
         raise ValueError('PUBLIC_CONFIDENCE_TARGET_GROUP')
     fitting, verifying = _collect(((_legacy_key(item), item) for item in observations), groups, window=window)

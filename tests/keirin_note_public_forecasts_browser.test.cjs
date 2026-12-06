@@ -294,7 +294,13 @@ describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
   });
 
   test('shows calibrated confidence and exact supporting counts for the matching model and points', async t => {
-    const serve = snapshot;
+    const serve = day => {
+      const packet = snapshot(day);
+      packet.races[1] = { race_id: raceId(day, '1102'), cutoff_at: stamp(day, '12:40'),
+        status: 'saved', saved_at: stamp(day, '12:24'), a: DT_TICKETS.slice(0, 11), b: A,
+        market: { a: null, b: null, upset: ['a'] } };
+      return packet;
+    };
     serve.supplement = (lane) => lane !== 'measurements' ? null : {
       schema: 'RACE_AI_KEIRIN_PUBLIC_SHORTLIST_CONFIDENCE_V1',
       day: TODAY,
@@ -306,7 +312,10 @@ describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
         { lane: 'official', arm: 'A', points: 8, state: 'GRADED', probability: .35, grade: 'LOW',
           fit: { hits: 14, n: 40, days: 4 }, validation: { hits: 30, n: 80, days: 3 }, ci95: [.2769, .4845] },
         { lane: 'official', arm: 'B', points: 8, state: 'HOLD_CALIBRATION_ERROR', probability: null, grade: null,
-          fit: { hits: 2, n: 27, days: 4 }, validation: { hits: 30, n: 103, days: 3 }, ci95: [.2123, .3852] }
+          fit: { hits: 2, n: 27, days: 4 }, validation: { hits: 30, n: 103, days: 3 }, ci95: [.2123, .3852] },
+        { lane: 'official', arm: 'A', points: 11, state: 'HOLD_CALIBRATION_FIT_INSUFFICIENT',
+          probability: null, grade: null, ci95: null,
+          fit: { hits: 0, n: 0, days: 0 }, validation: { hits: 0, n: 0, days: 0 } },
       ],
     };
     try {
@@ -317,6 +326,9 @@ describe('KEIRIN anonymous forecast page', { skip: !chromium }, () => {
       assert.match(await official.innerText(), /B[\s\S]*8点[\s\S]*検証実績 30 \/ 103件（29\.1%）/);
       assert.match(await official.innerText(), /校正用 2 \/ 27件[\s\S]*検証期間での差が大きい/);
       assert.doesNotMatch(await official.innerText(), /未校正|不明/);
+      const wide = page.locator('article').filter({ hasText: '函館 2R' });
+      assert.match(await wide.innerText(), /11点 · 検証実績 0件。校正用の件数が不足/);
+      assert.doesNotMatch(await wide.innerText(), /的中確率/);
     } finally {
       delete serve.supplement;
     }
