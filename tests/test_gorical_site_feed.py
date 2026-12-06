@@ -169,6 +169,151 @@ class SiteFeedTests(TestCase):
         self.assertEqual(self.store.head(), initial)
 
 
+class CalibrationLineageTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from tests.test_gorical_settlement import GoricalSettlementTests
+
+        GoricalSettlementTests.setUpClass()
+
+    def setUp(self):
+        from tests import test_gorical_freeze as fixture
+        from tests.test_gorical_settlement import GoricalSettlementTests
+
+        self.fixture = fixture
+        self.witness = GoricalSettlementTests()
+        self.witness.setUp()
+        self.addCleanup(self.witness.doCleanups)
+        self.repo = Path(self.enterContext(TemporaryDirectory()))
+        self.git('init')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.git('config', 'user.name', 'Fixture')
+        sources = ('race_ai/gorical/model.py', 'race_ai/gorical/freeze.py', 'race_ai/gorical/official.py',
+                   'race_ai/gorical/replay.py', 'race_ai/gorical/ticket_selection.py', 'race_ai/gorical/pairing.py',
+                   'research/chatgpt_dt_r1/official_history.py', 'research/chatgpt_dt_r1/venues.py',
+                   'research/chatgpt_dt_r1/fixtures/venue_geometry.json', 'scripts/keirin_gorical_shadow.py')
+        for path in sources:
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f'{path}\n')
+        self.code = self.commit()
+        self.at = self.fixture.CUTOFF + timedelta(minutes=10)
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self):
+        self.git('add', '.')
+        self.git('commit', '-m', 'fixture')
+        return self.git('rev-parse', 'HEAD')
+
+    def receipt(self, *, code=None, training='a', version=None, adaptive=False):
+        from hashlib import sha256
+
+        from race_ai.gorical import freeze
+        from race_ai.gorical.model import SimulationConfig
+        from race_ai.gorical.ticket_selection import make_selection
+        from research.chatgpt_dt_r1.policy import digest
+
+        f, w = self.fixture, self.witness
+        payload = freeze.codec.decrypt_evidence(w.raw, w.private)
+        forecast = payload['forecast']
+        forecast.update(training_sha256=training * 64, input_sha256=training * 64)
+        config = freeze.ADAPTIVE_P1_CONFIG if adaptive else SimulationConfig()
+        forecast['config'] = config.forecast_config()
+        forecast['simulation']['trials'] = config.trials
+        if adaptive:
+            forecast['model_version'] += '-adaptive-p1-v1'
+            forecast['simulation'].update(precision_target_met=True, observed_max_95pct_monte_carlo_half_width=.005,
+                                          convergence=[{'trials': config.trials, 'observed_half_width': .005}])
+        if version:
+            forecast['model_version'] = version
+        payload['forecast_sha256'] = digest(forecast)
+        payload['ticket_selection'] = make_selection(forecast)
+        payload['code_commit'] = code or self.code
+        raw = freeze.codec.seal_evidence(payload, w.public, f.DAY, payload['seal_started_at'])
+        initial = dict(w.row, cipher_sha256=sha256(raw).hexdigest())
+        proof = {key: value for key, value in w.proof.items() if key != 'evidence_sha256'}
+        proof.update(initial, code_sha=payload['code_commit'])
+        proof['evidence_sha256'] = digest(proof)
+        offered = dict(cutoff_at=payload['cutoff_at'], verified_at=proof['latest_server_evidence_at'],
+                       trifecta=payload['ticket_selection']['tickets'])
+        return (initial, raw, proof), offered
+
+    def revisions(self, *records, offered, at=None, repo=None):
+        from race_ai.gorical import shadow_archive
+
+        f = self.fixture
+        with (patch.object(shadow_archive, 'verify_day_records', return_value=iter(records)) as verify,
+              patch.object(shadow_archive, 'prefetch_day_record_blobs') as prefetch):
+            result = site_feed.calibration_revisions(repo or self.repo, f.COMMIT, f.DAY, self.witness.private,
+                                                    at=at or self.at, offered={f.RACE: offered})
+        expected_slots = {records[0][0]['slot_sha256']} if records else {self.witness.row['slot_sha256']}
+        verify.assert_called_once()
+        self.assertEqual(verify.call_args.kwargs['slots'], expected_slots)
+        if prefetch.called:
+            self.assertEqual(prefetch.call_args.kwargs['slots'], expected_slots)
+        return result
+
+    def test_input_updates_and_unrelated_code_keep_the_same_recipe(self):
+        first, offer = self.receipt()
+        race_id = self.fixture.RACE
+        original = self.revisions(first, offered=offer)[race_id]
+        self.assertRegex(original, r'^[0-9a-f]{64}$')
+
+        (self.repo / 'unrelated.txt').write_text('unrelated')
+        second, offer = self.receipt(code=self.commit(), training='b')
+        self.assertEqual(self.revisions(second, offered=offer), {race_id: original})
+
+        (self.repo / 'race_ai/gorical/model.py').write_text('changed forecasting code')
+        new, offer = self.receipt(code=self.commit())
+        self.assertNotEqual(self.revisions(new, offered=offer)[race_id], original)
+
+    def test_current_fixed_and_adaptive_policies_have_separate_revisions(self):
+        fixed, offer = self.receipt()
+        expected = self.revisions(fixed, offered=offer)[self.fixture.RACE]
+        adaptive, offer = self.receipt(adaptive=True)
+        actual = self.revisions(adaptive, offered=offer)[self.fixture.RACE]
+        self.assertNotEqual(expected, actual)
+        unknown, offer = self.receipt(version='gorical-motion-v4')
+        self.assertEqual(self.revisions(unknown, offered=offer), {})
+
+    def test_shallow_reader_fetches_attested_code_without_advancing_refs(self):
+        from race_ai import keirin_nationwide_cipher_history as archive
+
+        original, offer = self.receipt()
+        expected = self.revisions(original, offered=offer)
+        (self.repo / 'README').write_text('unrelated')
+        self.commit()
+        self.git('config', 'uploadpack.allowFilter', 'true')
+        self.git('config', 'uploadpack.allowReachableSHA1InWant', 'true')
+        reader = Path(self.enterContext(TemporaryDirectory())) / 'reader'
+        self.git('clone', '--filter=blob:none', '--depth=1', self.repo.as_uri(), str(reader))
+        status, _ = archive._cmd(reader, '--no-lazy-fetch', 'ls-tree', self.code, okay=True)
+        self.assertNotEqual(status, 0)
+        before = archive._cmd(reader, 'show-ref')
+        with patch.object(archive, '_remote', return_value=reader):
+            self.assertEqual(self.revisions(original, offered=offer, repo=reader), expected)
+        self.assertEqual(archive._cmd(reader, 'show-ref'), before)
+        self.assertFalse((reader / '.git' / 'FETCH_HEAD').exists())
+
+    def test_exact_public_tickets_clocks_and_unique_protected_original_required(self):
+        first, offer = self.receipt()
+        for mismatch in (
+            dict(offer, trifecta=list(reversed(offer['trifecta']))),
+            dict(offer, verified_at=(clock(offer['verified_at']) + timedelta(seconds=1)).isoformat()),
+            dict(offer, cutoff_at=(clock(offer['cutoff_at']) + timedelta(seconds=1)).isoformat()),
+        ):
+            self.assertEqual(self.revisions(first, offered=mismatch), {})
+        self.assertEqual(self.revisions(first, offered=offer, at=clock(offer['verified_at']) - timedelta(seconds=1)), {})
+        self.assertEqual(self.revisions(offered=offer), {})
+        self.assertEqual(self.revisions((first[0], b'invalid', first[2]), offered=offer), {})
+
+        second, _ = self.receipt(training='b')
+        self.assertEqual(self.revisions(first, second, offered=offer), {})
+        self.assertEqual(len(self.revisions(first, first, offered=offer)), 1)
+
+
 class SiteFeedCommandTests(TestCase):
     def test_unapproved_cli_never_reads_archives_or_calls_git(self):
         from contextlib import redirect_stdout

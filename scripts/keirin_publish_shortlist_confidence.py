@@ -227,11 +227,13 @@ class PublicSelection:
     selected_at: str | None = None
 
 
-def _selections(store, head, day, coverage):
+def _selections(store, head, day, coverage, *, only=None):
     from research.chatgpt_dt_r1 import gorione, public_shortlists
     from scripts import keirin_publish_racecard_forecasts as racecards
 
     def read(folder, check):
+        if only is not None and folder != only:
+            return None
         raw = store.read_previous(head, f'{folder}/{day}.json')
         if not raw:
             return None
@@ -248,7 +250,8 @@ def _selections(store, head, day, coverage):
         for market, choices in markets:
             if choices:
                 yield PublicSelection((lane, arm, market, len(choices), revision), row['race_id'],
-                                      row['cutoff_at'], available, tuple(row.get('starter_cars', ())), choices, created)
+                                      row['cutoff_at'], available, tuple(row.get('starter_cars', ())),
+                                      choices, created)
 
     for folder, lane, check in (('forecasts', 'official', public.checked),
                                 ('references', 'reference', public.checked_reference),
@@ -454,11 +457,14 @@ def main():
     parser.add_argument('--owner-public-pem')
     parser.add_argument('--day')
     parser.add_argument('--skip-current', action='store_true')
+    parser.add_argument('--evidence-only', action='store_true', help='Replay saved whole-shortlist receipts without publishing')
     parser.add_argument('--show-replay-progress', action='store_true', help='Report archive replay stages to stderr')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--all-models', action='store_true', help='Retain the observational public-results report')
     mode.add_argument('--whole-shortlist', action='store_true', help='Use exact issued trifectas and protected official settlement')
     args = parser.parse_args()
+    if args.evidence_only and (not args.whole_shortlist or args.skip_current):
+        parser.error('--evidence-only requires --whole-shortlist and runs the replay regardless of --skip-current')
     if not args.all_models and not (args.private_root and args.owner_public_pem):
         parser.error('--private-root and --owner-public-pem are required for the archive replay')
     detailed = args.show_replay_progress and not args.all_models
@@ -489,7 +495,8 @@ def main():
                 clock=continuation.now_utc, mode='confidence' if args.whole_shortlist else 'measure')
             if args.whole_shortlist:
                 from scripts import keirin_publish_whole_shortlist_confidence as whole
-                outcome = whole.run(repo, root, private, day, continuation.now_utc, progress=mark, skip_current=args.skip_current)
+                outcome = whole.run(repo, root, private, day, continuation.now_utc, progress=mark,
+                                    skip_current=args.skip_current, evidence_only=args.evidence_only)
             else:
                 outcome = run(repo, root, private, day, continuation.now_utc, skip_current=args.skip_current,
                               progress=mark if detailed else None)
