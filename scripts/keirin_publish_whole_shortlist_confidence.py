@@ -312,7 +312,7 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
                 continue
             if not selection.revision or selection.series not in available_series:
                 reason = 'MODEL_PROVENANCE' if not selection.revision else 'INSUFFICIENT'
-                early.setdefault(selection.identity, (selection, deadline, confidence.hold(reason)))
+                early.setdefault(selection.identity, (selection, deadline, confidence.conservative_low(reason)))
             else:
                 eligible.append((selection, cars, metadata, deadline))
         progress('freeze_unsupported_shortlists')
@@ -374,7 +374,7 @@ def _read_archive(root, private, forecast_store, parent, day, now, clock, progre
             known_weather = _weather_asof(selection, weather.get(selection.race_id, ()),
                                           metadata.get('evidence_sha256') if metadata else None)
             rating = (confidence.assess(selection, _context(selection, original, cars, known_weather), fitted)
-                      if authorized else confidence.hold('INSUFFICIENT' if selection.revision else 'MODEL_PROVENANCE'))
+                      if authorized else confidence.conservative_low())
             targets.setdefault(selection.identity, (selection, deadline, rating))
     return pin, issued, observations, targets, initial
 
@@ -428,7 +428,7 @@ def _publish_frozen(store, day, pin, source, targets, clock):
     commit, count = _append_document(store, day, pin, source, witnessed, locked=False)
     return dict(state='WHOLE_SHORTLIST_FROZEN' if count else 'WHOLE_SHORTLIST_CURRENT',
                 commit=commit, lock_commit=remote, added=count,
-                graded=sum(row['grade'] is not None for row in witnessed) if count == len(witnessed) else None)
+                graded=sum(row['state'] == 'GRADED' for row in witnessed) if count == len(witnessed) else None)
 
 
 def _publish_audit(store, body):

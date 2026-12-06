@@ -254,31 +254,31 @@ def fit(observations, *, day):
     return {key: _fit_series(*windows, joint=key[1]) for key, windows in bins.items()}
 
 
-def hold(reason='INSUFFICIENT', validation=None):
-    return dict(state='HOLD_CALIBRATION_' + reason, grade=None, probability=None,
+def conservative_low(reason='INSUFFICIENT', validation=None):
+    return dict(state='EVIDENCE_LIMITED_' + reason, grade='LOW', probability=None,
                 validation=validation or dict(n=0, hits=0, days=0, ci95=None))
 
 
 def assess(selection, context, fitted, *, joint=None):
     if not selection.revision:
-        return hold('MODEL_PROVENANCE')
+        return conservative_low('MODEL_PROVENANCE')
     model = fitted.get((selection.series, joint is not None))
     if model is None:
-        return hold()
+        return conservative_low()
     predict, limits, groups = model
     probability = predict(context, joint.for_selection(selection) if joint is not None else None)
     grade = _grade(probability, limits)
     sample = groups[grade]
     evidence = _sample(sample)
     if grade is None or evidence['n'] < 30 or evidence['days'] < 3:
-        return hold(validation=evidence)
+        return conservative_low(validation=evidence)
     actual = evidence['hits'] / evidence['n']
     lo, hi = evidence['ci95']
     floor = _FLOORS[grade]
     expected = fsum(prob for _, _, prob in sample) / evidence['n']
     if (probability < floor or actual < floor or abs(actual - expected) > .10 or
             abs(actual - probability) > .10 or not lo <= probability <= hi or (floor >= .80 and lo < floor)):
-        return hold('ERROR', evidence)
+        return conservative_low('ERROR', evidence)
     return dict(state='GRADED', grade=grade, probability=probability, validation=evidence)
 
 
@@ -320,6 +320,8 @@ def score_frozen(rows, observations):
         hit = official_hit(selection.tickets, obs.winners)
         totals[name]['n'] += 1
         totals[name]['hits'] += hit
+        if row['state'].startswith('EVIDENCE_LIMITED_'):
+            totals[name]['evidence_limited'] += 1
         if obs.information_sha256:
             comparable[(selection.race_id, points, obs.information_sha256)][(model, policy, revision)] = hit
     for (_, points, _), matched in comparable.items():
