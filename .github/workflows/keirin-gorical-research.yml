@@ -681,15 +681,21 @@ jobs:
         if: inputs.compare_line_formation_sensitivity == 'retained-mens-rider-venue'
         env:
           INDEX_COMMIT: ${{ inputs.index_commit }}
+          AUDIT_DAY: ${{ inputs.day }}
           RACE_AI_KEIRIN_PRIVATE_RSA_PEM: ${{ secrets.RACE_AI_KEIRIN_PRIVATE_RSA_PEM }}
         run: |
           set -euo pipefail
           jq -e 'all(.inputs | to_entries[];
             .key == "index_commit" or .key == "compare_line_formation_sensitivity" or
+            (.key == "day" and .value == "2026-11-22") or
             (.key == "official_replay_count" and (.value == "12" or .value == 12)) or
             (.value == "" or .value == "false" or .value == false))' "$GITHUB_EVENT_PATH" >/dev/null
+          scope=()
+          if [[ "$AUDIT_DAY" == 2026-11-22 ]]; then
+            scope+=(--fit-history)
+          fi
           python -m race_ai.gorical.retained_mens_rider_venue --repo "$GITHUB_WORKSPACE" \
-            --index-commit "$INDEX_COMMIT" | tee "$RUNNER_TEMP/gorical-retained-mens-rider-venue.json"
+            --index-commit "$INDEX_COMMIT" "${scope[@]}" | tee "$RUNNER_TEMP/gorical-retained-mens-rider-venue.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.compare_line_formation_sensitivity == 'retained-mens-rider-venue'
         with:

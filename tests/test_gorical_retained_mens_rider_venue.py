@@ -11,6 +11,57 @@ from race_ai.gorical import retained_mens_rider_venue as audit
 
 
 class RetainedMensRiderVenueTests(unittest.TestCase):
+    def test_fit_history_audit_checks_authenticated_t15_class_and_result_before_admission(self):
+        day = '2026-11-21'
+        prefix = '2026112111'
+        registrations = ('012345', '012346')
+        originals = {prefix + number: dict(race_id=prefix + number, evidence_sha256=audit.digest(number),
+                                           cutoff_at=f'{day}T14:00:00+09:00', observed_at=f'{day}T13:43:00+09:00')
+                     for number in ('01', '02', '03', '04', '05')}
+        originals[prefix + '05']['observed_at'] = f'{day}T13:46:00+09:00'
+        results = {rid: [dict(evidence_sha256=audit.digest(rid), observed_at=f'{day}T14:10:00+09:00')]
+                   for rid in originals}
+        pins = {day: [[rid, original['evidence_sha256'], [results[rid][0]['evidence_sha256']]]
+                      for rid, original in originals.items() if not rid.endswith('05')]}
+        store = Mock(day=day, head=audit.ARCHIVE_PIN, index=dict(originals=originals, results=results))
+        reader = Mock()
+
+        def latest(_, original, versions, at):
+            self.assertEqual(at, audit.FIT_FREEZE)
+            rid = original['race_id']
+            self.assertFalse(rid.endswith('05'))
+            if rid.endswith('04'):
+                raise ValueError(registrations[0])
+            minute = '46' if rid.endswith('02') else '45'
+            return dict(source_verified_at=f'{day}T13:{minute}:00+09:00',
+                        source_attestation_sha256=audit.digest('official origin'),
+                        result_at=versions[0]['observed_at'], result_revision_evidence_sha256=versions[0]['evidence_sha256'],
+                        riders=[{'car': car, 'official_registration_id': registration}
+                                for car, registration in enumerate(registrations, 1)],
+                        result_rows=[dict(car=1, status='FINISHED', rank=1), dict(car=2, status='FALL_DNF', rank=None)])
+
+        reader._latest.side_effect = latest
+        now = datetime.fromisoformat('2026-12-07T05:30:00+09:00')
+        with (patch.object(audit, 'FIT_HISTORY_DAYS', (day,)),
+              patch.object(audit, 'FIT_HISTORY_MANIFEST_SHA256', audit.digest(pins)),
+              patch.object(audit.records, 'RecordStore', return_value=store) as open_index,
+              patch.object(audit, 'OfficialHistory', return_value=reader),
+              patch.object(audit, '_card_class', side_effect=['S', 'L1'])):
+            report = audit.run_fit_history_audit(Path('.'), audit.ARCHIVE_PIN, b'key', now=now)
+            open_index.assert_called_once_with(Path('.'), day, index_commit=audit.ARCHIVE_PIN, reuse_owner_key=True)
+            with self.assertRaisesRegex(ValueError, 'FIT_SCOPE'):
+                audit.run_fit_history_audit(Path('.'), 'a' * 40, b'key', now=now)
+
+        self.assertEqual(report['counts']['index_candidates'], 4)
+        self.assertEqual(report['counts']['t15_held_races'], 1)
+        self.assertEqual(report['counts']['result_held_races'], 1)
+        self.assertEqual(report['counts']['womens_excluded_races'], 1)
+        self.assertEqual(report['counts']['mens_races'], 1)
+        self.assertEqual(report['counts']['mens_numeric_finishes'], 1)
+        self.assertEqual(report['counts']['unique_mens_registration_venue_pairs'], 1)
+        self.assertNotIn(registrations[0], json.dumps(report))
+        self.assertNotIn(prefix + '01', json.dumps(report))
+
     def test_only_verified_known_mens_starts_contribute_to_venue_support(self):
         def store_for_day(_, day, **kwargs):
             self.assertEqual(kwargs, {'index_commit': audit.ARCHIVE_PIN, 'reuse_owner_key': True})
@@ -100,7 +151,8 @@ class RetainedMensRiderVenueTests(unittest.TestCase):
         filter_expression = audit_step.split("jq -e '", 1)[1].split("' \"$GITHUB_EVENT_PATH\"", 1)[0]
         base = {'compare_line_formation_sensitivity': 'retained-mens-rider-venue',
                 'index_commit': audit.ARCHIVE_PIN, 'official_replay_count': '12', 'screen_archive': 'false'}
-        for changes, expected in (({}, 0), ({'day': audit.DAYS[0]}, 1), ({'audit_editorial_phase': 'true'}, 1),
+        for changes, expected in (({}, 0), ({'day': '2026-11-22'}, 0), ({'day': audit.DAYS[0]}, 1),
+                                  ({'audit_editorial_phase': 'true'}, 1),
                                   ({'official_replay_count': '96'}, 1)):
             with self.subTest(changes=changes):
                 result = run(['jq', '-e', filter_expression], input=json.dumps({'inputs': base | changes}),
