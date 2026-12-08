@@ -105,6 +105,52 @@ class EvAllocatorTests(unittest.TestCase):
         self.assertEqual(res['total_stake_yen'], 0)
         self.assertEqual(res['picks'], [])
 
+    def test_simulate_stacking_roi_strategies_grid_dutch_and_bands(self):
+        # Synthetic S-rank races where top-1 favorite hits with low payout (420 yen):
+        # 6-ticket flat loses money (420/600=0.70), while 2-ticket flat or model-dutch makes profit!
+        ranked = [
+            ((1, 2, 3), 0.30),
+            ((1, 2, 4), 0.16),
+            ((2, 1, 3), 0.11),
+            ((1, 3, 2), 0.08),
+            ((2, 1, 4), 0.06),
+            ((1, 2, 5), 0.05),
+            ((3, 1, 2), 0.03),
+            ((4, 1, 2), 0.02),
+        ]
+        rows = [
+            {
+                'race_id': f'20261101_01_{i:02d}',
+                'rank': 'S',
+                'play_style': 'SOLID_SUJI',
+                'ranked_trifectas': ranked,
+                'actual_payouts': {(1, 2, 3): 420},
+            }
+            for i in range(1, 5)
+        ] + [
+            {
+                'race_id': f'20261102_01_{i:02d}',
+                'rank': 'A',
+                'play_style': 'TACTICAL_UPSET',
+                'ranked_trifectas': ranked,
+                'actual_payouts': {(2, 1, 3): 1800},
+            }
+            for i in range(1, 5)
+        ]
+        sim = alloc.simulate_stacking_roi_strategies(rows, dutch_race_budget_yen=1000)
+        s_top2_flat = sim['rank_budget_grid']['S']['top2']['flat']
+        s_top6_flat = sim['rank_budget_grid']['S']['top6']['flat']
+        s_top6_dutch = sim['rank_budget_grid']['S']['top6']['model_dutch']
+        self.assertEqual(s_top2_flat['races'], 4)
+        self.assertGreater(s_top2_flat['roi'], s_top6_flat['roi'])
+        self.assertGreater(s_top6_dutch['roi'], s_top6_flat['roi'])
+        # Mid-prob band (0.08<=p<0.15) contains (2,1,3) with 1800 payout on 4 of 8 races -> strong ROI
+        mid_band = sim['probability_band_ticket_roi']['all_races_top12']['0.08<=p<0.15_solid']
+        self.assertGreater(mid_band['tickets'], 0)
+        self.assertGreater(mid_band['roi'], 1.0)
+        self.assertIn('hybrid_S2_A6_dutch', sim['portfolio_strategies'])
+
 
 if __name__ == '__main__':
     unittest.main()
+

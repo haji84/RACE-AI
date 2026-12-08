@@ -70,6 +70,7 @@ STYLE = {'逃': 'NIGE', '両': 'ALLROUND', '追': 'MARK', '捲': 'MAKURI', '差'
 TRIFECTA_BUDGETS = (1, 2, 4, 6, 8, 9, 12)
 EXACTA_BUDGETS = (1, 2)
 FILTER_SERIES = (
+    ('trifecta', 2),
     ('trifecta', 4),
     ('trifecta', 6),
     ('trifecta', 8),

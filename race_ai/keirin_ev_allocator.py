@@ -459,3 +459,303 @@ def allocate_race(
             f"（合成オッズ{synth_final:.2f}倍／期待値{portfolio_ev:.2f}{note_suffix}）"
         ),
     }
+
+
+def _model_dutch_stakes(picks: list[tuple[tuple[int, ...], float]], total_budget_yen: int) -> list[tuple[tuple[int, ...], int]]:
+    """Allocate ``total_budget_yen`` in 100-yen units proportionally to predicted probability.
+
+    Under theoretical fair-payout odds ``est_odds_i = 0.75 / p_i``, equalizing payout across
+    tickets sets ``stake_i ∝ 1 / est_odds_i ∝ p_i`` (anti-torigami model dutching).
+    """
+    n = len(picks)
+    if n == 0 or total_budget_yen < n * UNIT_YEN:
+        return []
+    budget_units = total_budget_yen // UNIT_YEN
+    # Guarantee at least 1 unit (100 yen) per selected ticket
+    units = [1] * n
+    remaining = budget_units - n
+    if remaining > 0:
+        probs = [max(1e-9, float(p)) for _, p in picks]
+        p_sum = fsum(probs)
+        raw_extra = [remaining * (p / p_sum) for p in probs]
+        floors = [int(x) for x in raw_extra]
+        for i, f_val in enumerate(floors):
+            units[i] += f_val
+        leftover = remaining - sum(floors)
+        if leftover > 0:
+            order = sorted(range(n), key=lambda i: (-(raw_extra[i] - floors[i]), -probs[i], i))
+            for idx in order[:leftover]:
+                units[idx] += 1
+    return [(ticket, u * UNIT_YEN) for (ticket, _), u in zip(picks, units, strict=True)]
+
+
+def _summarize_bet_stream(events: list[tuple[int, int, bool]]) -> dict[str, Any]:
+    """Summarize chronological ``(stake_yen, payout_yen, hit)`` events with drawdown and streak."""
+    races = len(events)
+    if races == 0:
+        return {
+            'races': 0,
+            'hits': 0,
+            'hit_rate': None,
+            'stake_yen': 0,
+            'payout_yen': 0,
+            'roi': None,
+            'max_drawdown_yen': 0,
+            'max_losing_streak': 0,
+        }
+    total_stake = 0
+    total_payout = 0
+    hits = 0
+    cum_profit = 0
+    peak_profit = 0
+    max_dd = 0
+    cur_streak = 0
+    max_streak = 0
+    for stake, payout, hit in events:
+        total_stake += stake
+        total_payout += payout
+        if hit:
+            hits += 1
+            cur_streak = 0
+        else:
+            cur_streak += 1
+            if cur_streak > max_streak:
+                max_streak = cur_streak
+        cum_profit += payout - stake
+        if cum_profit > peak_profit:
+            peak_profit = cum_profit
+        dd = peak_profit - cum_profit
+        if dd > max_dd:
+            max_dd = dd
+    return {
+        'races': races,
+        'hits': hits,
+        'hit_rate': round(hits / races, 4),
+        'stake_yen': total_stake,
+        'payout_yen': total_payout,
+        'roi': round(total_payout / total_stake, 4) if total_stake > 0 else None,
+        'max_drawdown_yen': max_dd,
+        'max_losing_streak': max_streak,
+    }
+
+
+def _score_ticket_plan(
+    picks: list[tuple[tuple[int, ...], float]],
+    actual_payouts: dict[tuple[int, ...], int],
+    *,
+    dutch: bool = False,
+    budget_yen: int | None = None,
+) -> tuple[int, int, bool] | None:
+    if not picks:
+        return None
+    if dutch:
+        target_budget = budget_yen if budget_yen is not None else max(len(picks) * UNIT_YEN, 1000)
+        if target_budget < len(picks) * UNIT_YEN:
+            target_budget = len(picks) * UNIT_YEN
+        plan = _model_dutch_stakes(picks, target_budget)
+    else:
+        plan = [(t, UNIT_YEN) for t, _ in picks]
+    stake = sum(s for _, s in plan)
+    payout = 0
+    hit = False
+    for ticket, s in plan:
+        pay_per_100 = actual_payouts.get(ticket, 0)
+        if pay_per_100 > 0:
+            hit = True
+            payout += int(round(pay_per_100 * (s / UNIT_YEN)))
+    return stake, payout, hit
+
+
+def simulate_stacking_roi_strategies(
+    race_rows: Sequence[Mapping[str, Any]],
+    *,
+    dutch_race_budget_yen: int = 1000,
+) -> dict[str, Any]:
+    """Run leak-free S/A/B/C/D point-optimization and anti-torigami allocation backtests.
+
+    Each element of ``race_rows`` must contain:
+      - ``race_id``: str (chronological sort key)
+      - ``rank``: str in {'S', 'A', 'B', 'C', 'D'}
+      - ``play_style``: str in {'SOLID_SUJI', 'TACTICAL_UPSET', 'STANDARD_BALANCE', 'SKIP'}
+      - ``ranked_trifectas``: list of ``(tuple_of_3_cars, prob)`` sorted descending by prob
+      - ``actual_payouts``: dict ``{tuple_of_3_cars: payout_yen_per_100}``
+    """
+    ordered = sorted(race_rows, key=lambda r: str(r.get('race_id', '')))
+    budgets = (1, 2, 3, 4, 6, 8)
+    rank_groups = {
+        'S': {'S'},
+        'A': {'A'},
+        'B': {'B'},
+        'C': {'C'},
+        'D': {'D'},
+        'S_PLUS_A': {'S', 'A'},
+        'PLAYABLE_SAB': {'S', 'A', 'B'},
+        'ALL': {'S', 'A', 'B', 'C', 'D'},
+    }
+
+    # 1. Rank x Budget x Staking-Mode Grid
+    rank_budget_grid: dict[str, dict[str, dict[str, Any]]] = {}
+    for gname, allowed in rank_groups.items():
+        rank_budget_grid[gname] = {}
+        for k in budgets:
+            flat_ev: list[tuple[int, int, bool]] = []
+            dutch_ev: list[tuple[int, int, bool]] = []
+            for row in ordered:
+                if row['rank'] not in allowed:
+                    continue
+                picks = list(row['ranked_trifectas'][:k])
+                if len(picks) < k:
+                    continue
+                actual = row['actual_payouts']
+                f_res = _score_ticket_plan(picks, actual, dutch=False)
+                d_res = _score_ticket_plan(picks, actual, dutch=True, budget_yen=dutch_race_budget_yen)
+                if f_res is not None:
+                    flat_ev.append(f_res)
+                if d_res is not None:
+                    dutch_ev.append(d_res)
+            rank_budget_grid[gname][f'top{k}'] = {
+                'flat': _summarize_bet_stream(flat_ev),
+                'model_dutch': _summarize_bet_stream(dutch_ev),
+            }
+
+    # 2. Portfolio & Anti-Torigami Strategies (100% leak-free)
+    strat_events: dict[str, list[tuple[int, int, bool]]] = {
+        'hybrid_S2_A6_flat': [],
+        'hybrid_S2_A6_dutch': [],
+        'hybrid_S3_A6_dutch': [],
+        'hybrid_S4_A6_dutch': [],
+        'a_rank_only_top4_flat': [],
+        'a_rank_only_top6_flat': [],
+        'a_rank_only_top6_dutch': [],
+        'tactical_upset_top6_flat': [],
+        'tactical_upset_top8_flat': [],
+        'anti_torigami_mid_prob_SA_flat': [],
+        'anti_torigami_mid_prob_SA_dutch': [],
+        'anti_torigami_mid_prob_SAB_flat': [],
+        'anti_torigami_mid_prob_SAB_dutch': [],
+        'mid_prob_all_races_top6_flat': [],
+    }
+    for row in ordered:
+        rk = row['rank']
+        style = row['play_style']
+        ranked = list(row['ranked_trifectas'])
+        actual = row['actual_payouts']
+
+        if rk == 'S':
+            for name, k, d in (
+                ('hybrid_S2_A6_flat', 2, False),
+                ('hybrid_S2_A6_dutch', 2, True),
+                ('hybrid_S3_A6_dutch', 3, True),
+                ('hybrid_S4_A6_dutch', 4, True),
+            ):
+                if len(ranked) >= k:
+                    res = _score_ticket_plan(ranked[:k], actual, dutch=d, budget_yen=dutch_race_budget_yen)
+                    if res:
+                        strat_events[name].append(res)
+        elif rk == 'A':
+            for name, k, d in (
+                ('hybrid_S2_A6_flat', 6, False),
+                ('hybrid_S2_A6_dutch', 6, True),
+                ('hybrid_S3_A6_dutch', 6, True),
+                ('hybrid_S4_A6_dutch', 6, True),
+                ('a_rank_only_top4_flat', 4, False),
+                ('a_rank_only_top6_flat', 6, False),
+                ('a_rank_only_top6_dutch', 6, True),
+            ):
+                if len(ranked) >= k:
+                    res = _score_ticket_plan(ranked[:k], actual, dutch=d, budget_yen=dutch_race_budget_yen)
+                    if res:
+                        strat_events[name].append(res)
+
+        if style == 'TACTICAL_UPSET':
+            for name, k in (('tactical_upset_top6_flat', 6), ('tactical_upset_top8_flat', 8)):
+                if len(ranked) >= k:
+                    res = _score_ticket_plan(ranked[:k], actual, dutch=False)
+                    if res:
+                        strat_events[name].append(res)
+
+        # Anti-torigami mid-probability filter (exclude ultra-heavy favorites p > 0.18, keep 0.025..0.18)
+        mid_picks = [(t, p) for t, p in ranked[:12] if 0.025 <= p <= 0.18][:6]
+        if mid_picks:
+            if rk in ('S', 'A'):
+                r_f = _score_ticket_plan(mid_picks, actual, dutch=False)
+                r_d = _score_ticket_plan(mid_picks, actual, dutch=True, budget_yen=dutch_race_budget_yen)
+                if r_f:
+                    strat_events['anti_torigami_mid_prob_SA_flat'].append(r_f)
+                if r_d:
+                    strat_events['anti_torigami_mid_prob_SA_dutch'].append(r_d)
+            if rk in ('S', 'A', 'B'):
+                r_f = _score_ticket_plan(mid_picks, actual, dutch=False)
+                r_d = _score_ticket_plan(mid_picks, actual, dutch=True, budget_yen=dutch_race_budget_yen)
+                if r_f:
+                    strat_events['anti_torigami_mid_prob_SAB_flat'].append(r_f)
+                if r_d:
+                    strat_events['anti_torigami_mid_prob_SAB_dutch'].append(r_d)
+
+        mid_all = [(t, p) for t, p in ranked[:12] if 0.03 <= p <= 0.15][:6]
+        if mid_all:
+            r_all = _score_ticket_plan(mid_all, actual, dutch=False)
+            if r_all:
+                strat_events['mid_prob_all_races_top6_flat'].append(r_all)
+
+    portfolio_strategies = {name: _summarize_bet_stream(ev) for name, ev in strat_events.items()}
+
+    # 3. Leak-free ticket-level ROI by predicted probability band (Top-12 tickets, 100 yen flat)
+    bands = (
+        ('p>=0.15_favorite', 0.15, 1.01),
+        ('0.08<=p<0.15_solid', 0.08, 0.15),
+        ('0.04<=p<0.08_mid', 0.04, 0.08),
+        ('0.02<=p<0.04_value', 0.02, 0.04),
+        ('p<0.02_longshot', 0.0, 0.02),
+    )
+
+    def _band_stats(filter_ranks: set[str] | None) -> dict[str, dict[str, Any]]:
+        out = {}
+        for label, lo, hi in bands:
+            tickets = 0
+            hits = 0
+            payout = 0
+            for row in ordered:
+                if filter_ranks is not None and row['rank'] not in filter_ranks:
+                    continue
+                actual = row['actual_payouts']
+                for combo, p in row['ranked_trifectas'][:12]:
+                    if lo <= p < hi:
+                        tickets += 1
+                        pay = actual.get(combo, 0)
+                        if pay > 0:
+                            hits += 1
+                            payout += pay
+            stake = tickets * UNIT_YEN
+            out[label] = {
+                'tickets': tickets,
+                'hits': hits,
+                'hit_rate': round(hits / tickets, 4) if tickets else None,
+                'stake_yen': stake,
+                'payout_yen': payout,
+                'roi': round(payout / stake, 4) if stake else None,
+            }
+        return out
+
+    prob_bands = {
+        'all_races_top12': _band_stats(None),
+        'rank_SA_top12': _band_stats({'S', 'A'}),
+    }
+
+    ranked_best = sorted(
+        (
+            {'strategy': name, **metrics}
+            for name, metrics in portfolio_strategies.items()
+            if metrics['races'] >= 30 and metrics['roi'] is not None
+        ),
+        key=lambda x: -x['roi'],
+    )
+
+    return {
+        'dutch_race_budget_yen': dutch_race_budget_yen,
+        'rank_budget_grid': rank_budget_grid,
+        'portfolio_strategies': portfolio_strategies,
+        'probability_band_ticket_roi': prob_bands,
+        'top_strategies_by_roi': ranked_best[:5],
+    }
+

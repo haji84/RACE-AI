@@ -24,6 +24,7 @@ from math import fsum, log
 import os
 from pathlib import Path
 
+from race_ai import keirin_ev_allocator as ev_alloc
 from race_ai import keirin_learned_order_v2 as learned_v2
 from race_ai import keirin_nationwide_auto_generator as core
 from race_ai import keirin_selection_filter as sel_filter
@@ -145,6 +146,7 @@ def _score_frozen(path: Path, expected_sha: str, eval_payouts: dict, policies: d
     day_ll_deltas_vs_v2 = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))
     rank_records = defaultdict(list)
     style_records = defaultdict(lambda: defaultdict(list))
+    roi_sim_rows = []
     coverage = Counter()
 
     with gzip.open(path, 'rt') as handle:
@@ -236,6 +238,19 @@ def _score_frozen(path: Path, expected_sha: str, eval_payouts: dict, policies: d
                     }
                     rank_records[s_key].append(rec)
                     style_records[s_key][decision['play_style']].append(rec)
+                    if s_key == 'trifecta_top6':
+                        stack_trifecta_law = raw_laws[stacking.MODEL_ID]
+                        ranked_top12 = [
+                            (t, stack_trifecta_law[t])
+                            for t in selections[stacking.MODEL_ID][:12]
+                        ]
+                        roi_sim_rows.append({
+                            'race_id': rid,
+                            'rank': decision['rank'],
+                            'play_style': decision['play_style'],
+                            'ranked_trifectas': ranked_top12,
+                            'actual_payouts': dict(actual),
+                        })
 
     comparison = {}
     for market, (_, _, budgets) in v2_study.MARKETS.items():
@@ -295,11 +310,13 @@ def _score_frozen(path: Path, expected_sha: str, eval_payouts: dict, policies: d
         }
         for key, by_style in sorted(style_records.items())
     }
+    roi_sim = ev_alloc.simulate_stacking_roi_strategies(roi_sim_rows)
     return {
         'coverage': dict(coverage),
         'model_comparison': comparison,
         'rank_selection': rank_summary,
         'play_style_breakdown': play_style_summary,
+        'roi_allocation_simulation': roi_sim,
     }
 
 
@@ -456,13 +473,22 @@ def main(argv=None):
         threads=args.threads,
         allow_unpinned=args.allow_unpinned,
     )
+    roi_sim = result.get('roi_allocation_simulation') or {}
+    grid = roi_sim.get('rank_budget_grid') or {}
     print(json.dumps({
         'private_root': str(args.private_root),
         'coverage': result['coverage'],
         'stacking_weights': result['stacking_meta_model']['fit_meta'].get('weights_by_feature'),
         'model_comparison': result['model_comparison'],
+        'rank_selection_trifecta_top2': result['rank_selection'].get('trifecta_top2'),
+        'rank_selection_trifecta_top4': result['rank_selection'].get('trifecta_top4'),
         'rank_selection_trifecta_top6': result['rank_selection'].get('trifecta_top6'),
         'play_style_trifecta_top6': result['play_style_breakdown'].get('trifecta_top6'),
+        'roi_rank_S_grid': grid.get('S'),
+        'roi_rank_A_grid': grid.get('A'),
+        'roi_portfolio_strategies': roi_sim.get('portfolio_strategies'),
+        'roi_probability_bands': roi_sim.get('probability_band_ticket_roi'),
+        'roi_top_strategies': roi_sim.get('top_strategies_by_roi'),
     }, ensure_ascii=False, indent=2))
 
 
