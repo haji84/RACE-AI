@@ -60,7 +60,7 @@ def _labelled(document, labels):
     return {label: found[0] if len(found) == 1 else '' for label, found in values.items()}
 
 
-def _profile_features(source, snapshot, rider, card_rider, generation):
+def _profile_features(source, snapshot, rider, card_rider, generation, *, parse_gear=False):
     registration = rider['athlete_id']
     url = 'https://keirin.jp/sp/racerracentrecord?snum=' + registration
     observed = form._aware(source['observed_at'])
@@ -73,7 +73,10 @@ def _profile_features(source, snapshot, rider, card_rider, generation):
           receipt._norm(form._text(form._one(document, 'UNQ_orlabel_1'))) == receipt._norm(card_rider['name']) and
           form._updated(form._text(form._one(document, 'UNQ_orlabel_99')), observed) <= observed,
           'PROFILE_IDENTITY_OR_CLOCK')
-    values = _labelled(document, ('年齢', '2連対率', '3連対率'))
+    labels = ('年齢', '2連対率', '3連対率')
+    if parse_gear:
+        labels = (*labels, 'ギヤ倍数', 'ギア倍数', 'ギヤ比', 'ギア比')
+    values = _labelled(document, labels)
     age = re.fullmatch(r'([0-9]{2})(?:歳)?', values['年齢'])
     age = int(age[1]) if age and 18 <= int(age[1]) <= 80 else None
     rates = {}
@@ -83,15 +86,18 @@ def _profile_features(source, snapshot, rider, card_rider, generation):
                           round(rider['recent_form_score'] * 100, 8) <= float(value[1]) <= 100 else None)
     if None not in rates.values() and rates['top2_rate'] > rates['top3_rate']:
         rates = dict.fromkeys(rates)
-    return dict(age=age, gear=None, **rates)
+    gear = None
+    if parse_gear:
+        for label in ('ギヤ倍数', 'ギア倍数', 'ギヤ比', 'ギア比'):
+            raw_gear = values.get(label, '')
+            matched = re.fullmatch(r'([2-5](?:\.[0-9]{1,2})?)', raw_gear)
+            if matched and 2.5 <= float(matched[1]) <= 5.0:
+                gear = float(matched[1])
+                break
+    return dict(age=age, gear=gear, **rates)
 
 
-def project(payload, original):
-    """Return model inputs only after the caller has independently admitted the original.
-
-    Outcome, odds and conditioned-history fields are never used. Optional facts
-    come only from the source receipts already attached at A/B generation.
-    """
+def _project_common(payload, original, *, parse_gear=False):
     race_id, snapshot, generation, cutoff = _bound_original(payload, original)
     args = payload['baseline_arguments']
     card_args = args['card_arguments']
@@ -125,17 +131,52 @@ def project(payload, original):
         # parse_extension_card already validates the published class pattern.
         rider_class = classes[car]
         style = None if rider['style'] == 'UNKNOWN' else rider['style']
-        optional = _profile_features(profiles[roster[car]], snapshot, rider, card_rows[car], generation)
-        riders.append(dict(car=car, mark_rank=len(roster) + 1 if mark == 'UNMARKED' else mark,
-                           points=rider['competition_points'], win_rate=round(rider['recent_form_score'] * 100, 8),
-                           style=style, rider_class=rider_class, **optional))
+        optional = _profile_features(profiles[roster[car]], snapshot, rider, card_rows[car], generation,
+                                     parse_gear=parse_gear)
+        riders.append((rider, dict(car=car, mark_rank=len(roster) + 1 if mark == 'UNMARKED' else mark,
+                                   points=rider['competition_points'], win_rate=round(rider['recent_form_score'] * 100, 8),
+                                   style=style, rider_class=rider_class, **optional)))
     try:
         grades = conditions.calendar_meeting_grades(card_args['calendar_receipt'], day=card['event_date_jst'], now=generation)
     except (ValueError, KeyError):
         grades = {}
-    return dict(race_id=race_id, riders=riders, line_groups=deepcopy(snapshot['line_groups']),
+    return race_id, snapshot, card, riders, grades
+
+
+def project(payload, original):
+    """Return model inputs only after the caller has independently admitted the original.
+
+    Outcome, odds and conditioned-history fields are never used. Optional facts
+    come only from the source receipts already attached at A/B generation.
+    """
+    race_id, snapshot, card, rider_pairs, grades = _project_common(payload, original, parse_gear=False)
+    return dict(race_id=race_id, riders=[row for _, row in rider_pairs],
+                line_groups=deepcopy(snapshot['line_groups']),
                 competition=snapshot['competition'], meeting_grade=grades.get(card['venue_code']),
                 round_stage=conditions.round_stage(snapshot['round_stage']))
+
+
+def project_v2(payload, original, *, venue_geometry=None):
+    """Return v2 inputs preserving h_count, b_count, optional gear and bank geometry."""
+    from . import keirin_learned_order_v2 as v2
+
+    race_id, snapshot, card, rider_pairs, grades = _project_common(payload, original, parse_gear=True)
+    riders = []
+    for source_rider, row in rider_pairs:
+        enriched = dict(row, h_count=source_rider.get('h_count'), b_count=source_rider.get('b_count'))
+        riders.append(enriched)
+    geometry_store = v2.load_venue_geometry() if venue_geometry is None else venue_geometry
+    venue_code = str(card['venue_code']).zfill(2)
+    raw_bank = geometry_store.get(venue_code) if isinstance(geometry_store, dict) else None
+    bank_geometry = (
+        {key: raw_bank[key] for key in v2._GEOMETRY_KEYS if key in raw_bank}
+        if isinstance(raw_bank, dict) else None
+    )
+    return dict(race_id=race_id, riders=riders, line_groups=deepcopy(snapshot['line_groups']),
+                line_contested=False, competition=snapshot['competition'],
+                meeting_grade=grades.get(card['venue_code']),
+                round_stage=conditions.round_stage(snapshot['round_stage']),
+                bank_geometry=bank_geometry)
 
 
 def availability(projected):
@@ -144,3 +185,11 @@ def availability(projected):
     counts = {key: sum(row[key] is not None for row in riders) for key in riders[0] if key != 'car'}
     return dict(counts, races=1, riders=len(riders), **{
         key: int(projected[key] is not None) for key in ('line_groups', 'competition', 'meeting_grade', 'round_stage')})
+
+
+def availability_v2(projected):
+    """Count present v2 features including h_count, b_count and bank geometry."""
+    base = availability(projected)
+    bank = projected.get('bank_geometry')
+    base['bank_geometry'] = int(isinstance(bank, dict) and any(value is not None for value in bank.values()))
+    return base

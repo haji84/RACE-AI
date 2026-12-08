@@ -1,0 +1,135 @@
+name: KEIRIN learned-order v2 manual study
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_dir:
+        description: 'Optional pre-staged directory holding keirin.db and keirin_2026q4.db (if empty, fetch pinned SHA-verified archives into ephemeral runner temp)'
+        required: false
+        default: ''
+        type: string
+      threads:
+        description: 'LightGBM worker thread count'
+        required: false
+        default: '2'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keirin-v2-study-manual-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ARCHIVE_COMMIT: '2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2'
+  KEIRIN_DB_SHA256: '1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4'
+  KEIRIN_Q4_DB_SHA256: 'd915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d'
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  v2-paired-study:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install research and test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -r research/chatgpt_dt_r1/requirements.txt \
+            'lightgbm==4.6.0' \
+            'beautifulsoup4>=4.12,<5' \
+            'pytest>=8,<10'
+
+      - name: Verify v1 SHA immutability and Step 1 unit contracts before training
+        run: |
+          pytest -v \
+            tests/test_keirin_learned_order_v2.py \
+            tests/test_keirin_selection_filter.py \
+            tests/test_keirin_learned_order.py \
+            tests/test_keirin_learned_official_inputs.py
+
+      - name: Run v1 vs v2 chronological paired study and export aggregate report
+        shell: bash
+        env:
+          INPUT_ARCHIVE_DIR: ${{ inputs.archive_dir }}
+          INPUT_THREADS: ${{ inputs.threads }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/keirin-v2-study.XXXXXX")"
+          export_dir="$RUNNER_TEMP/keirin-v2-report"
+          mkdir -p "$export_dir"
+          trap 'rm -rf -- "$work"' EXIT
+
+          if [ -n "$INPUT_ARCHIVE_DIR" ]; then
+            db1="$INPUT_ARCHIVE_DIR/keirin.db"
+            db2="$INPUT_ARCHIVE_DIR/keirin_2026q4.db"
+          else
+            db1="$work/keirin.db"
+            db2="$work/keirin_2026q4.db"
+            base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 2 --connect-timeout 15 --max-time 240 -o "$db1" "$base_url/keirin.db"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 2 --connect-timeout 15 --max-time 180 -o "$db2" "$base_url/keirin_2026q4.db"
+          fi
+
+          echo "${KEIRIN_DB_SHA256}  ${db1}" | sha256sum -c -
+          echo "${KEIRIN_Q4_DB_SHA256}  ${db2}" | sha256sum -c -
+
+          private_out="$work/private_out"
+          mkdir -m 0700 "$private_out"
+
+          PYTHONPATH="$GITHUB_WORKSPACE" python -m scripts.keirin_learned_order_v2_study \
+            --archives "$db1" "$db2" \
+            --private-root "$private_out" \
+            --threads "${INPUT_THREADS:-2}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Export aggregate report-v2.json and model manifest only (never raw DBs or per-race predictions)
+          cp "$private_out/report-v2.json" "$export_dir/report-v2.json"
+          cp "$private_out/model-v2.json" "$export_dir/model-v2.json"
+
+          # Seal v2 booster tree with owner RSA public key if present in repository
+          owner_pub="$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem"
+          if [ -f "$owner_pub" ]; then
+            PYTHONPATH="$GITHUB_WORKSPACE" python - "$private_out" "$export_dir" "$owner_pub" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          from race_ai import keirin_official_run_history as codec
+          from race_ai.keirin_nationwide_auto_storage import checked_public_key
+
+          priv, out, pub_path = map(Path, sys.argv[1:4])
+          manifest = json.loads((priv / 'model-v2.json').read_bytes())
+          report = json.loads((priv / 'report-v2.json').read_bytes())
+          tree_text = (priv / 'trees-v2.txt').read_text(encoding='utf-8')
+          key = checked_public_key(pub_path.read_bytes())
+          day = report['scored_at'][:10]
+          packet = {
+              'schema': 'RACE_AI_KEIRIN_LEARNED_ORDER_V2_RESEARCH_MODEL_V1',
+              'model': manifest,
+              'tree_text': tree_text,
+              'safe_report': {'model': manifest, 'v1_vs_v2_paired': report['v1_vs_v2_paired']},
+          }
+          sealed = codec.seal_evidence(packet, key, day, report['scored_at'])
+          (out / 'model-v2.sealed.json').write_bytes(sealed)
+          PY
+          fi
+
+      - name: Upload aggregate v1-vs-v2 report artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-v2-study-report-${{ github.sha }}
+          path: ${{ runner.temp }}/keirin-v2-report/
+          if-no-files-found: error
+          retention-days: 14
