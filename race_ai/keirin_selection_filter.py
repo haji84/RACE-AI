@@ -300,8 +300,29 @@ class SelectionFilterPolicy:
             if rank == 'D':
                 skip_reasons.append('SKIP_BELOW_PROB_FLOOR')
 
+        regime = meta.get('tactical_regime')
+        regime_ja = meta.get('tactical_regime_ja')
+        if rank == 'D':
+            play_style = 'SKIP'
+            play_style_ja = '見送り'
+        elif regime == 'TACTICAL_UPSET' or (
+            bool(meta.get('is_multi_nige_clash', False))
+            and (meta.get('top6_separate_line_share') or 0.0) >= 0.45
+        ):
+            play_style = 'TACTICAL_UPSET'
+            play_style_ja = '展開波乱狙い（先行争い共倒れ・別線強襲）'
+        elif regime == 'SOLID_SUJI' or (
+            bool(meta.get('is_sole_nige_race', False))
+            and (meta.get('top6_suji_share', 1.0) >= 0.60)
+        ):
+            play_style = 'SOLID_SUJI'
+            play_style_ja = '堅実勝負（本命スジ決着）'
+        else:
+            play_style = 'STANDARD_BALANCE'
+            play_style_ja = '標準バランス（本線＋別線押さえ）'
+
         action = _ACTION_BY_RANK[rank]
-        reason_ja = self._format_reason_ja(rank, skip_reasons, meta, cal_prob)
+        reason_ja = self._format_reason_ja(rank, skip_reasons, meta, cal_prob, play_style=play_style)
 
         return {
             'race_id': meta.get('race_id'),
@@ -309,6 +330,8 @@ class SelectionFilterPolicy:
             'points': self.config.points,
             'rank': rank,
             'action': action,
+            'play_style': play_style,
+            'play_style_ja': play_style_ja,
             'skip_reasons': skip_reasons,
             'reason_ja': reason_ja,
             'shortlist': summary['shortlist'],
@@ -324,6 +347,13 @@ class SelectionFilterPolicy:
                 'lines_known': bool(meta.get('lines_known', False)),
                 'line_contested': bool(meta.get('line_contested', False)),
                 'is_sole_nige_race': bool(meta.get('is_sole_nige_race', False)),
+                'is_multi_nige_clash': bool(meta.get('is_multi_nige_clash', False)),
+                'tactical_regime': regime,
+                'tactical_regime_ja': regime_ja,
+                'learned_top1_agreement': meta.get('learned_top1_agreement'),
+                'js_divergence': meta.get('js_divergence'),
+                'top6_suji_share': meta.get('top6_suji_share'),
+                'top6_separate_line_share': meta.get('top6_separate_line_share'),
                 'points_std_in_field': meta.get('points_std_in_field'),
                 'bank_circumference_m': meta.get('bank_circumference_m'),
                 'bank_straight_m': meta.get('bank_straight_m'),
@@ -343,7 +373,7 @@ class SelectionFilterPolicy:
                 return rank
         return 'D'
 
-    def _format_reason_ja(self, rank, skip_reasons, meta, cal_prob):
+    def _format_reason_ja(self, rank, skip_reasons, meta, cal_prob, *, play_style=None):
         pct = round(cal_prob * 100.0, 1)
         if rank == 'D':
             labels = [_SKIP_REASON_JA.get(code, code) for code in skip_reasons]
@@ -356,6 +386,20 @@ class SelectionFilterPolicy:
             tags.append('ライン確定')
         if meta.get('is_sole_nige_race'):
             tags.append('先行一車')
+        elif meta.get('is_multi_nige_clash'):
+            tags.append('先行複数激突')
+        if meta.get('learned_top1_agreement') is True:
+            tags.append('主要モデル本命一致')
+        elif play_style == 'TACTICAL_UPSET':
+            tags.append('別線台頭シグナル')
+
+        style_tag = {
+            'SOLID_SUJI': '堅実勝負・本命スジ',
+            'TACTICAL_UPSET': '展開波乱狙い',
+        }.get(play_style)
+        if style_tag:
+            tags.insert(0, style_tag)
+
         tier_label = {
             'S': '厳選勝負',
             'A': '主力勝負',

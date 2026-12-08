@@ -13,6 +13,11 @@ on:
         required: false
         default: '2'
         type: string
+      run_stacking:
+        description: 'Also run Step 2 stacking ensemble study (trees_v2 + DT-R1 + tactical B -> report-stacking.json)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -50,11 +55,12 @@ jobs:
             'beautifulsoup4>=4.12,<5' \
             'pytest>=8,<10'
 
-      - name: Verify v1 SHA immutability and Step 1 unit contracts before training
+      - name: Verify v1 SHA immutability and Step 1/2 unit contracts before training
         run: |
           pytest -v \
             tests/test_keirin_learned_order_v2.py \
             tests/test_keirin_selection_filter.py \
+            tests/test_keirin_stacking_ensemble.py \
             tests/test_keirin_learned_order.py \
             tests/test_keirin_learned_official_inputs.py
 
@@ -63,6 +69,7 @@ jobs:
         env:
           INPUT_ARCHIVE_DIR: ${{ inputs.archive_dir }}
           INPUT_THREADS: ${{ inputs.threads }}
+          INPUT_RUN_STACKING: ${{ inputs.run_stacking }}
         run: |
           set -euo pipefail
           umask 077
@@ -98,6 +105,18 @@ jobs:
           # Export aggregate report-v2.json and model manifest only (never raw DBs or per-race predictions)
           cp "$private_out/report-v2.json" "$export_dir/report-v2.json"
           cp "$private_out/model-v2.json" "$export_dir/model-v2.json"
+
+          if [ "$INPUT_RUN_STACKING" = "true" ]; then
+            stack_out="$work/private_stacking"
+            mkdir -m 0700 "$stack_out"
+            PYTHONPATH="$GITHUB_WORKSPACE" python -m scripts.keirin_stacking_study \
+              --archives "$db1" "$db2" \
+              --private-root "$stack_out" \
+              --repo "$GITHUB_WORKSPACE" \
+              --threads "${INPUT_THREADS:-2}" | tee -a "$GITHUB_STEP_SUMMARY"
+            cp "$stack_out/report-stacking.json" "$export_dir/report-stacking.json"
+            cp "$stack_out/stacking-meta-model.json" "$export_dir/stacking-meta-model.json"
+          fi
 
           # Seal v2 booster tree with owner RSA public key if present in repository
           owner_pub="$GITHUB_WORKSPACE/docs/evidence/2026-11-18/keirin_owner_existing_rsa_public_spki3072.pem"
