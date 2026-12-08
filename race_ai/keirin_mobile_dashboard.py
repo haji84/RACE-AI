@@ -32,8 +32,8 @@ _FORBIDDEN_DISPLAY_RE = re.compile(
 )
 
 _RANK_META = {
-    'S': {'rank_label': 'Sランク', 'rank_title': '厳選勝負', 'is_priority': True},
-    'A': {'rank_label': 'Aランク', 'rank_title': '主力勝負', 'is_priority': True},
+    'S': {'rank_label': 'Sランク', 'rank_title': '厳選2点勝負', 'is_priority': True},
+    'A': {'rank_label': 'Aランク', 'rank_title': '主力勝負（2〜6点）', 'is_priority': True},
     'B': {'rank_label': 'Bランク', 'rank_title': '標準対象', 'is_priority': False},
     'C': {'rank_label': 'Cランク', 'rank_title': '様子見', 'is_priority': False},
     'D': {'rank_label': 'Dランク', 'rank_title': '見送り', 'is_priority': False},
@@ -189,6 +189,7 @@ def build_race_card(
         'ticket_count': len(picks_ui),
         'picks': picks_ui,
         'reason_ja': decision.get('reason_ja', ''),
+        'allocation_policy_ja': allocation.get('allocation_policy_ja', ''),
         'allocation_summary_ja': allocation.get('summary_ja', ''),
         'safety_note_ja': allocation.get('safety_note_ja'),
     }

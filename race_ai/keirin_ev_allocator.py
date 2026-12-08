@@ -45,13 +45,20 @@ class AllocatorConfig:
     bankroll_yen: int = 100_000
     max_race_stake_yen: int = 3_000
     max_bankroll_fraction: float = 0.03
+    # Rank-adaptive ticket caps calibrated on 1,639-race holdout:
+    # S-rank 2-ticket dutching lifted ROI from 56.7% (6pt) -> 81.1% (2pt)
+    # A-rank 2..6 tickets achieved 90.2% ROI (2pt) and 52.7% hit / 81.4% ROI (6pt)
+    s_rank_max_tickets: int = 2
+    a_rank_max_tickets: int = 6
+    b_rank_max_tickets: int = 6
+    c_rank_max_tickets: int = 4
     # Fractional Kelly multipliers (1/4 .. 1/8 range)
     solid_kelly_fraction: float = 0.20      # 1/5 Kelly for high-conviction SOLID_SUJI
     standard_kelly_fraction: float = 0.125  # 1/8 Kelly for STANDARD_BALANCE
     upset_kelly_fraction: float = 0.125     # 1/8 Kelly for TACTICAL_UPSET
-    # EV & anti-torigami thresholds
-    solid_min_ev: float = 0.85              # Allow slight market vig on high-hit suji if synthetic >= floor
-    min_synthetic_odds: float = 1.15        # Prevent torigami (合成オッズ下限)
+    # EV & anti-torigami thresholds (cut over-bet favorites with EV < 1.00)
+    solid_min_ev: float = 1.00              # Cut over-bet favorites (過剰人気EVカット)
+    min_synthetic_odds: float = 1.25        # Prevent torigami (合成オッズ下限)
     standard_min_ev: float = 1.00
     upset_min_ev: float = 1.15              # High-payout EV filter for TACTICAL_UPSET
     odds_drift_discount: float = 0.95       # Conservative 5% drift margin for live odds
@@ -65,10 +72,27 @@ class AllocatorConfig:
         _need(type(self.bankroll_yen) is int and self.bankroll_yen >= UNIT_YEN, 'BANKROLL_INVALID')
         _need(type(self.max_race_stake_yen) is int and self.max_race_stake_yen >= UNIT_YEN, 'MAX_STAKE_INVALID')
         _need(0.0 < self.max_bankroll_fraction <= 0.20, 'MAX_BANKROLL_FRACTION_INVALID')
+        for cap in (
+            self.s_rank_max_tickets,
+            self.a_rank_max_tickets,
+            self.b_rank_max_tickets,
+            self.c_rank_max_tickets,
+        ):
+            _need(type(cap) is int and 1 <= cap <= 12, 'RANK_TICKET_CAP_INVALID')
         for frac in (self.solid_kelly_fraction, self.standard_kelly_fraction, self.upset_kelly_fraction):
             _need(0.0 < frac <= 0.50, 'KELLY_FRACTION_INVALID')
         _need(0.5 <= self.odds_drift_discount <= 1.0, 'ODDS_DISCOUNT_INVALID')
         _need(self.min_synthetic_odds >= 1.0, 'MIN_SYNTHETIC_ODDS_INVALID')
+
+
+def recommended_max_tickets(rank: str, config: AllocatorConfig) -> int:
+    """Return the empirically calibrated maximum ticket count for a confidence rank."""
+    return {
+        'S': config.s_rank_max_tickets,
+        'A': config.a_rank_max_tickets,
+        'B': config.b_rank_max_tickets,
+        'C': config.c_rank_max_tickets,
+    }.get(rank, 0)
 
 
 @dataclass(frozen=True)
@@ -245,7 +269,9 @@ def allocate_race(
     rank = decision['rank']
     play_style = decision.get('play_style', 'SKIP' if rank == 'D' else 'STANDARD_BALANCE')
     play_style_ja = decision.get('play_style_ja', '見送り' if rank == 'D' else '標準バランス')
-    tickets = _calibrated_ticket_probs(decision)
+    all_tickets = _calibrated_ticket_probs(decision)
+    max_pts = recommended_max_tickets(rank, cfg)
+    tickets = all_tickets[:max_pts] if max_pts > 0 else []
     risk_mult, safety_note_ja = risk_multiplier(risk, cfg)
 
     rank_scale = {'S': 1.0, 'A': 0.75, 'B': 0.50, 'C': 0.25, 'D': 0.0}.get(rank, 0.0)
@@ -255,6 +281,15 @@ def allocate_race(
     )
     race_budget_yen = _round_down_unit(hard_cap_yen * rank_scale * risk_mult)
 
+    if rank == 'S':
+        policy_ja = f"厳選{max_pts}点ダッチング（過剰人気カット）"
+    elif rank == 'A':
+        policy_ja = f"主力2〜{max_pts}点配分（期待値厳選）"
+    elif rank in ('B', 'C'):
+        policy_ja = f"最大{max_pts}点配分（期待値厳選）"
+    else:
+        policy_ja = '自動見送り'
+
     base_out = {
         'schema': SCHEMA,
         'race_id': decision.get('race_id'),
@@ -263,6 +298,8 @@ def allocate_race(
         'play_style': play_style,
         'play_style_ja': play_style_ja,
         'calibrated_set_prob': float(decision['calibrated_set_prob']),
+        'recommended_max_tickets': max_pts,
+        'allocation_policy_ja': policy_ja,
         'risk_multiplier': risk_mult,
         'safety_note_ja': safety_note_ja,
         'race_budget_cap_yen': race_budget_yen,

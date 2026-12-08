@@ -150,7 +150,38 @@ class EvAllocatorTests(unittest.TestCase):
         self.assertGreater(mid_band['roi'], 1.0)
         self.assertIn('hybrid_S2_A6_dutch', sim['portfolio_strategies'])
 
+    def test_empirical_defaults_s_rank_two_ticket_cap_and_overbet_ev_cut(self):
+        cfg = alloc.AllocatorConfig()
+        self.assertEqual(cfg.s_rank_max_tickets, 2)
+        self.assertEqual(cfg.a_rank_max_tickets, 6)
+        self.assertEqual(cfg.solid_min_ev, 1.00)
+        self.assertEqual(cfg.min_synthetic_odds, 1.25)
+
+        # S-rank with 6 shortlist candidates must be capped to top-2 dutching by default
+        dec_s = _decision(
+            'S', 'SOLID_SUJI',
+            [[1, 5, 2], [1, 5, 4], [5, 1, 2], [1, 5, 3], [5, 1, 4], [1, 2, 5]],
+            [0.28, 0.16, 0.10, 0.06, 0.04, 0.04],
+            0.68,
+        )
+        odds_s = {
+            '1-5-2': 5.5, '1-5-4': 9.8, '5-1-2': 14.0,
+            '1-5-3': 22.0, '5-1-4': 30.0, '1-2-5': 35.0,
+        }
+        res_s = alloc.allocate_race(dec_s, odds_map=odds_s)
+        self.assertEqual(res_s['status'], 'ALLOCATED')
+        self.assertEqual(len(res_s['picks']), 2)
+        self.assertEqual(res_s['recommended_max_tickets'], 2)
+        self.assertIn('2点', res_s['allocation_policy_ja'])
+
+        # Over-bet favorite (prob=0.28, odds=3.0 -> conservative_ev = 0.28*3.0*0.95 = 0.798 < 1.00) is cut
+        odds_overbet = {'1-5-2': 3.0, '1-5-4': 9.8}
+        res_cut = alloc.allocate_race(dec_s, odds_map=odds_overbet)
+        self.assertEqual(res_cut['status'], 'ALLOCATED')
+        self.assertEqual([p['ticket'] for p in res_cut['picks']], ['1-5-4'])
+
 
 if __name__ == '__main__':
     unittest.main()
+
 
