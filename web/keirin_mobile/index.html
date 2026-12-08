@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>競輪AI 勝負レース速報</title>
+  <meta name="description" content="スマホ片手操作に特化した競輪の勝負レース・買い目配分・結果照合・収支分析ダッシュボード">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-top">
+        <div>
+          <h1 id="app-title" class="app-title">競輪AI 勝負レース速報</h1>
+          <p id="day-label" class="day-label">読み込み中…</p>
+        </div>
+        <span id="updated-at" class="updated-chip">--:-- 更新</span>
+      </div>
+
+      <div class="summary-strip" aria-label="本日のレース状況">
+        <div class="summary-cell">
+          <span class="summary-label">勝負レース</span>
+          <strong id="count-priority" class="summary-value is-accent">0件</strong>
+        </div>
+        <div class="summary-cell">
+          <span class="summary-label">発売中</span>
+          <strong id="count-open" class="summary-value">0件</strong>
+        </div>
+        <div class="summary-cell">
+          <span class="summary-label">確定済み</span>
+          <strong id="count-settled" class="summary-value">0件</strong>
+        </div>
+        <div class="summary-cell">
+          <span class="summary-label">見送り</span>
+          <strong id="count-skipped" class="summary-value is-muted">0件</strong>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <!-- タブ1：本日の勝負レース -->
+      <section id="panel-priority" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-priority">
+        <div class="section-head">
+          <h2 class="section-title">本日の勝負レース（S・Aランク厳選）</h2>
+          <p class="section-sub">7車立て優先・ライン確定レースのみを自動抽出</p>
+        </div>
+        <div id="priority-list" class="card-stack"></div>
+      </section>
+
+      <!-- タブ2：全レース・結果照合 -->
+      <section id="panel-all" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-all" hidden>
+        <div class="section-head">
+          <h2 class="section-title">全レース・結果照合</h2>
+          <p class="section-sub">開催場・状態で絞り込みできます</p>
+        </div>
+
+        <div class="filter-panel" aria-label="レース絞り込み">
+          <div id="status-filters" class="chip-row" role="group" aria-label="状態絞り込み">
+            <button type="button" class="filter-chip is-active" data-status="all">すべて</button>
+            <button type="button" class="filter-chip" data-status="open">発売中</button>
+            <button type="button" class="filter-chip" data-status="settled">確定済み</button>
+            <button type="button" class="filter-chip" data-status="skipped">見送り</button>
+          </div>
+          <div id="venue-filters" class="chip-row" role="group" aria-label="開催場絞り込み"></div>
+        </div>
+
+        <div id="all-races-list" class="card-stack"></div>
+      </section>
+
+      <!-- タブ3：収支・成績分析 -->
+      <section id="panel-analytics" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-analytics" hidden>
+        <div class="section-head">
+          <h2 class="section-title">収支・成績分析</h2>
+          <p class="section-sub">確定済みレースの投資額・回収率・ランク別実績</p>
+        </div>
+
+        <div id="analytics-kpi" class="card-stack"></div>
+        <div id="analytics-rank" class="card-stack"></div>
+        <div id="analytics-style" class="card-stack"></div>
+        <div id="analytics-daily" class="card-stack"></div>
+      </section>
+    </main>
+
+    <!-- 片手親指で操作しやすい下部固定ナビ -->
+    <nav class="bottom-nav" role="tablist" aria-label="画面切り替え">
+      <button id="tab-btn-priority" type="button" class="nav-btn is-active" role="tab" aria-selected="true" data-tab="priority">
+        <span class="nav-label">勝負レース</span>
+      </button>
+      <button id="tab-btn-all" type="button" class="nav-btn" role="tab" aria-selected="false" data-tab="all">
+        <span class="nav-label">全レース・結果</span>
+      </button>
+      <button id="tab-btn-analytics" type="button" class="nav-btn" role="tab" aria-selected="false" data-tab="analytics">
+        <span class="nav-label">収支・分析</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
