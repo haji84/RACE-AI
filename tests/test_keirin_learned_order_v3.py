@@ -211,6 +211,17 @@ class LearnedOrderV3Tests(unittest.TestCase):
         self.assertEqual(float(x_c[opts_c.index(3), c_idx]), 1.0)
         self.assertEqual(float(x_c[opts_c.index(1), c_idx]), -1.0)
 
+        # v3.5 3rd-in-line breakthrough: car 5 (pos 3) gets positive third_tsukinuke_potential;
+        # when car 5 (idx 4) wins 1st, same-line bante car 2 (idx 1) gets 1.0 and leader car 1 (idx 0) gets 0.6
+        tsuk_idx = v3.BASE.index('third_tsukinuke_potential')
+        self.assertGreater(float(ctx.static[4, tsuk_idx]), 0.5)
+        self.assertEqual(float(ctx.static[0, tsuk_idx]), 0.0)
+        opts_t, x_t = ctx.choices((4,))
+        tw_idx = v3.FEATURES.index('third_win_to_same_line_2nd')
+        self.assertAlmostEqual(float(x_t[opts_t.index(1), tw_idx]), 1.0)
+        self.assertAlmostEqual(float(x_t[opts_t.index(0), tw_idx]), 0.6)
+        self.assertEqual(float(x_t[opts_t.index(3), tw_idx]), 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()

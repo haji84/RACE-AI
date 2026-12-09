@@ -65,6 +65,7 @@ HISTORY_NUMERIC = (
     'hist_leader_sink_top2_rate',
     'hist_sink_vs_hold_drop',
     'hist_leader_sink_samples_log',
+    'third_tsukinuke_potential',
 )
 
 BASE = v2.BASE + HISTORY_NUMERIC
@@ -81,6 +82,7 @@ CONDITIONAL_V3 = (
     'zubuzubu_2nd_boost',
     'leader_fade_to_third_boost',
     'contested_other_leader_2nd_boost',
+    'third_win_to_same_line_2nd',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -542,6 +544,13 @@ class ContextV3:
                         conditioned[:, 24] = np.where(is_3rd_same == 1.0, s_m + 0.35 * lb, 0.0).astype(np.float32)
                     else:
                         conditioned[:, 24] = 0.0
+                    # Feature 27: third_win_to_same_line_2nd (1st=3rd-in-line breakthrough -> same-line bante/leader 2nd)
+                    if self.static[previous, pos_idx] == 3.0:
+                        is_same_bante = (same_line == 1.0) & (data[:, pos_idx] == 2.0)
+                        is_same_leader = (same_line == 1.0) & (data[:, pos_idx] == 1.0)
+                        conditioned[:, 27] = np.where(is_same_bante, 1.0, np.where(is_same_leader, 0.6, 0.0)).astype(np.float32)
+                    else:
+                        conditioned[:, 27] = 0.0
             conditioned[:, 5 + place] = data[:, pts_idx] - self.static[previous, pts_idx]
             conditioned[:, 7 + place] = self.static[previous, style_idx]
             conditioned[:, 9 + place] = self.static[previous, pos_idx]
@@ -671,6 +680,32 @@ def context(race: dict[str, Any], *, venue_geometry=None) -> ContextV3:
             val = hf.get(col)
             if val is not None and type(val) in (int, float) and isfinite(float(val)):
                 hist_mat[idx, j] = float(val)
+
+    # Compute third_tsukinuke_potential (3rd-in-line breakthrough on long straight / faster closing kick vs bante)
+    tsuk_j = HISTORY_NUMERIC.index('third_tsukinuke_potential')
+    ag_j = HISTORY_NUMERIC.index('hist_recent5_agari_mean')
+    sashi_j = HISTORY_NUMERIC.index('hist_win_sashi_rate')
+    pos_b = v2.BASE.index('line_role')
+    straight_b = v2.BASE.index('bank_straight_m')
+    long_b = v2.BASE.index('is_long_bank')
+    hist_mat[:, tsuk_j] = 0.0
+    if base_ctx.lines is not None:
+        for i in range(n):
+            if base_ctx.static[i, pos_b] == 3.0:
+                line_id = base_ctx.lines[i]
+                my_ag = float(hist_mat[i, ag_j]) if np.isfinite(hist_mat[i, ag_j]) else NAN
+                my_sashi = float(hist_mat[i, sashi_j]) if np.isfinite(hist_mat[i, sashi_j]) else 0.25
+                bante_ag = NAN
+                for j in range(n):
+                    if base_ctx.lines[j] == line_id and base_ctx.static[j, pos_b] == 2.0:
+                        if np.isfinite(hist_mat[j, ag_j]):
+                            bante_ag = float(hist_mat[j, ag_j])
+                        break
+                ag_edge = max(0.0, bante_ag - my_ag) if (isfinite(bante_ag) and isfinite(my_ag)) else 0.0
+                s_val = float(base_ctx.static[i, straight_b]) if np.isfinite(base_ctx.static[i, straight_b]) else 50.0
+                lb_val = float(base_ctx.static[i, long_b]) if np.isfinite(base_ctx.static[i, long_b]) else 0.0
+                straight_scale = (s_val / 50.0) * (1.0 + 0.35 * lb_val)
+                hist_mat[i, tsuk_j] = float((0.3 + ag_edge + my_sashi) * straight_scale)
 
     pair_mat = np.full((n, n), np.nan, dtype=np.float32)
     raw_pairs = race.get('pair_coop_matrix') or {}
