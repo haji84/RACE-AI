@@ -62,6 +62,10 @@ CONDITIONAL_V3 = (
     'prev1_form_diff',
     'prev1_agari_diff',
     'pair_with_prev1_coop_rate',
+    'follower_chigire_risk',
+    'follower_agari_gap_risk',
+    'third_in_line_detach_risk',
+    'other_line_when_follower_weak',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -348,8 +352,27 @@ class ContextV3:
         pos_idx = BASE.index('line_role')
         pts_idx = BASE.index('points')
         style_idx = BASE.index('style')
+        age_idx = BASE.index('age')
         form_idx = BASE.index('hist_recent5_avg_rank')
         agari_idx = BASE.index('hist_recent5_agari_mean')
+
+        # Pre-compute the direct follower's weakness behind prefix[0] (if any)
+        prev1_follower_weakness = np.nan
+        if len(prefix) >= 1 and self.lines is not None:
+            p0 = prefix[0]
+            p0_line = self.lines[p0]
+            p0_pos = self.static[p0, pos_idx]
+            p0_pts = self.static[p0, pts_idx]
+            if np.isfinite(p0_pos) and np.isfinite(p0_pts):
+                for j in range(len(self.cars)):
+                    if j != p0 and self.lines[j] == p0_line and self.static[j, pos_idx] == p0_pos + 1.0:
+                        f_pts = self.static[j, pts_idx]
+                        f_age = self.static[j, age_idx]
+                        if np.isfinite(f_pts):
+                            gap = max(0.0, float(p0_pts - f_pts))
+                            age_mult = max(0.5, (float(f_age) - 25.0) / 15.0) if np.isfinite(f_age) else 1.0
+                            prev1_follower_weakness = gap * age_mult
+                        break
 
         for place, previous in enumerate(prefix):
             if self.lines is not None:
@@ -361,11 +384,26 @@ class ContextV3:
                 conditioned[:, 1 + place] = same_line
                 conditioned[:, 3 + place] = pos_diff
                 if place == 0:
-                    conditioned[:, 11] = ((same_line == 1.0) & (pos_diff == 1.0)).astype(np.float32)
+                    is_direct_f = ((same_line == 1.0) & (pos_diff == 1.0)).astype(np.float32)
+                    conditioned[:, 11] = is_direct_f
                     conditioned[:, 12] = ((same_line == 1.0) & (pos_diff == -1.0)).astype(np.float32)
                     conditioned[:, 13] = (
                         (same_line == 0.0) & (data[:, pos_idx] == 1.0)
                     ).astype(np.float32)
+                    # Feature 18: follower_chigire_risk (direct follower pts gap x age)
+                    pts_gap = np.maximum(0.0, self.static[previous, pts_idx] - data[:, pts_idx])
+                    age_factor = np.where(
+                        np.isfinite(data[:, age_idx]),
+                        np.maximum(0.0, data[:, age_idx] - 30.0) / 10.0,
+                        1.0,
+                    )
+                    conditioned[:, 18] = np.where(is_direct_f == 1.0, pts_gap * age_factor, 0.0).astype(np.float32)
+                    # Feature 19: follower_agari_gap_risk (direct follower slower agari vs leader)
+                    ag_gap = np.maximum(0.0, data[:, agari_idx] - self.static[previous, agari_idx])
+                    conditioned[:, 19] = np.where(is_direct_f == 1.0, ag_gap, 0.0).astype(np.float32)
+                    # Feature 21: other_line_when_follower_weak (other-line stalker opportunity)
+                    if np.isfinite(prev1_follower_weakness):
+                        conditioned[:, 21] = np.where(same_line == 0.0, prev1_follower_weakness, 0.0).astype(np.float32)
             conditioned[:, 5 + place] = data[:, pts_idx] - self.static[previous, pts_idx]
             conditioned[:, 7 + place] = self.static[previous, style_idx]
             conditioned[:, 9 + place] = self.static[previous, pos_idx]
@@ -375,9 +413,20 @@ class ContextV3:
                 conditioned[:, 16] = data[:, agari_idx] - self.static[previous, agari_idx]
                 conditioned[:, 17] = self.pair_coop[list(options), previous]
         if len(prefix) == 2 and self.lines is not None:
-            conditioned[:, 14] = (
-                (conditioned[:, 1] == 1.0) & (conditioned[:, 2] == 1.0)
-            ).astype(np.float32)
+            is_sweep = ((conditioned[:, 1] == 1.0) & (conditioned[:, 2] == 1.0)).astype(np.float32)
+            conditioned[:, 14] = is_sweep
+            # Feature 20: third_in_line_detach_risk (3rd in same line when leader is much stronger / older 3rd rider)
+            p0 = prefix[0]
+            pts_gap3 = np.maximum(0.0, self.static[p0, pts_idx] - data[:, pts_idx])
+            age_f3 = np.where(
+                np.isfinite(data[:, age_idx]),
+                np.maximum(0.5, (data[:, age_idx] - 25.0) / 15.0),
+                1.0,
+            )
+            # Makuri/Allround winner makes 3rd-in-line detachment more likely than steady Nige
+            p0_style = self.static[p0, style_idx]
+            makuri_mult = 1.5 if p0_style in (1.0, 3.0) else 0.8
+            conditioned[:, 20] = np.where(is_sweep == 1.0, pts_gap3 * age_f3 * makuri_mult, 0.0).astype(np.float32)
         return options, np.column_stack((data, conditioned))
 
 
