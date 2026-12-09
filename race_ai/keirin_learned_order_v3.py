@@ -83,6 +83,7 @@ CONDITIONAL_V3 = (
     'leader_fade_to_third_boost',
     'contested_other_leader_2nd_boost',
     'third_win_to_same_line_2nd',
+    'solo_chain_in_chaos',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -603,6 +604,44 @@ class ContextV3:
                 conditioned[:, 25] = np.where(is_fading_leader == 1.0, s_m * (1.0 + 0.5 * lb), 0.0).astype(np.float32)
             else:
                 conditioned[:, 25] = 0.0
+
+        # v3.6 Solo-chain feature (Feature 28: solo_chain_in_chaos)
+        if len(prefix) >= 1 and self.lines is not None:
+            solo_idx = BASE.index('is_solo')
+            nige_ld_idx = BASE.index('nige_leader_count')
+            nige_ld = float(self.static[prefix[0], nige_ld_idx]) if np.isfinite(self.static[prefix[0], nige_ld_idx]) else 1.0
+            chaos_m = 1.0 + 0.4 * max(0.0, nige_ld - 1.0)
+            cand_solo = (data[:, solo_idx] == 1.0)
+            cand_pos = data[:, pos_idx]
+            p0 = prefix[0]
+            p0_solo = bool(self.static[p0, solo_idx] == 1.0)
+
+            if len(prefix) == 1:
+                if p0_solo:
+                    conditioned[:, 28] = np.where(
+                        cand_solo, 1.5 * chaos_m,
+                        np.where(cand_pos == 1.0, 1.0, np.where(cand_pos == 2.0, 0.8, 0.0)),
+                    ).astype(np.float32)
+                else:
+                    conditioned[:, 28] = np.where(cand_solo, 1.0 * chaos_m, 0.0).astype(np.float32)
+            elif len(prefix) == 2:
+                p1 = prefix[1]
+                p1_solo = bool(self.static[p1, solo_idx] == 1.0)
+                solo_top2 = int(p0_solo) + int(p1_solo)
+                if solo_top2 == 2:
+                    conditioned[:, 28] = np.where(
+                        (~cand_solo) & (cand_pos == 2.0), 1.2 * chaos_m,
+                        np.where((~cand_solo) & (cand_pos == 1.0), 1.0 * chaos_m, np.where(cand_solo, 0.7 * chaos_m, 0.0)),
+                    ).astype(np.float32)
+                elif solo_top2 == 1:
+                    same_with_line_rider = (conditioned[:, 2] == 1.0) if p0_solo else (conditioned[:, 1] == 1.0)
+                    conditioned[:, 28] = np.where(
+                        same_with_line_rider, 1.4,
+                        np.where(cand_solo, 0.9 * chaos_m, 0.4),
+                    ).astype(np.float32)
+                else:
+                    conditioned[:, 28] = np.where(cand_solo, 0.8 * chaos_m, 0.0).astype(np.float32)
+
         return options, np.column_stack((data, conditioned))
 
 

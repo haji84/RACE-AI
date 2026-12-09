@@ -222,6 +222,35 @@ class LearnedOrderV3Tests(unittest.TestCase):
         self.assertAlmostEqual(float(x_t[opts_t.index(0), tw_idx]), 0.6)
         self.assertEqual(float(x_t[opts_t.index(3), tw_idx]), 0.0)
 
+    def test_v36_cross_line_and_solo_chain_features(self):
+        vg = v3.v2.load_venue_geometry()
+        # 2 two-car lines ([1,2], [3,4]) + 2 solo riders ([5], [6]) + 1 more line ([7]) -> test all chains
+        card = {
+            'race_id': '202612097408',
+            'riders': [
+                {'car': 1, 'style': 'NIGE', 'rider_class': 'A1', 'mark_rank': 1, 'points': 90.0, 'win_rate': 40.0, 'top2_rate': 60.0, 'top3_rate': 75.0, 'age': 25, 'gear': 3.92, 'h_count': 4, 'b_count': 6},
+                {'car': 2, 'style': 'MARK', 'rider_class': 'A1', 'mark_rank': 2, 'points': 88.0, 'win_rate': 20.0, 'top2_rate': 45.0, 'top3_rate': 65.0, 'age': 34, 'gear': 3.92, 'h_count': 0, 'b_count': 0},
+                {'car': 3, 'style': 'NIGE', 'rider_class': 'A1', 'mark_rank': 3, 'points': 89.0, 'win_rate': 35.0, 'top2_rate': 55.0, 'top3_rate': 70.0, 'age': 26, 'gear': 3.92, 'h_count': 3, 'b_count': 5},
+                {'car': 4, 'style': 'MARK', 'rider_class': 'A1', 'mark_rank': 4, 'points': 87.0, 'win_rate': 18.0, 'top2_rate': 42.0, 'top3_rate': 60.0, 'age': 36, 'gear': 3.92, 'h_count': 0, 'b_count': 0},
+                {'car': 5, 'style': 'ALLROUND', 'rider_class': 'A1', 'mark_rank': 5, 'points': 86.0, 'win_rate': 22.0, 'top2_rate': 40.0, 'top3_rate': 55.0, 'age': 29, 'gear': 3.92, 'h_count': 1, 'b_count': 2},
+                {'car': 6, 'style': 'MAKURI', 'rider_class': 'A1', 'mark_rank': 6, 'points': 85.0, 'win_rate': 15.0, 'top2_rate': 35.0, 'top3_rate': 50.0, 'age': 28, 'gear': 3.92, 'h_count': 1, 'b_count': 1},
+            ],
+            'line_groups': [[1, 2], [3, 4], [5], [6]],
+            'line_contested': False,
+            'competition': 'A1_A2',
+            'meeting_grade': 'F1',
+            'round_stage': 'PRELIMINARY',
+        }
+        ctx = v3.context(card, venue_geometry=vg)
+        sol_idx = v3.FEATURES.index('solo_chain_in_chaos')
+        # Stage 2: 単騎-単騎 (1st=car5 idx4 -> cand=car6 idx5)
+        opts_s2, x_s2 = ctx.choices((4,))
+        self.assertGreater(float(x_s2[opts_s2.index(5), sol_idx]), 1.5)
+        # Stage 3: 単騎-単騎-番手 / 単騎-単騎-先行 (1st=car5 idx4, 2nd=car6 idx5 -> cand=car2 idx1, car1 idx0)
+        opts_s, x_s = ctx.choices((4, 5))
+        self.assertGreater(float(x_s[opts_s.index(1), sol_idx]), 1.2)
+        self.assertGreater(float(x_s[opts_s.index(0), sol_idx]), 1.0)
+
 
 if __name__ == '__main__':
     unittest.main()
