@@ -55,6 +55,12 @@ HISTORY_NUMERIC = (
     'hist_venue_top2_rate',
     'pair_coop_runs_log',
     'pair_coop_onetwo_rate',
+    'hist_win_nige_rate',
+    'hist_win_makuri_rate',
+    'hist_win_sashi_rate',
+    'race_wind_speed',
+    'race_is_rain',
+    'wind_x_front_runner',
 )
 
 BASE = v2.BASE + HISTORY_NUMERIC
@@ -66,6 +72,7 @@ CONDITIONAL_V3 = (
     'follower_agari_gap_risk',
     'third_in_line_detach_risk',
     'other_line_when_follower_weak',
+    'prev1_makuri_x_third_in_line',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -96,24 +103,42 @@ class RiderHistoryIndex:
     """
 
     def __init__(self):
-        # rider_name -> sorted list of (ymd_str, ordinal, venue_code, rank, agari, has_b, has_s, is_inc)
-        self._rider_runs: dict[str, list[tuple[str, int, str, int | None, float | None, int, int, int]]] = {}
+        # rider_name -> sorted list of (ymd_str, ordinal, venue_code, rank, agari, has_b, has_s, is_inc, win_kimarite)
+        self._rider_runs: dict[str, list[tuple[str, int, str, int | None, float | None, int, int, int, str]]] = {}
         self._rider_dates: dict[str, list[str]] = {}
         # (name_a, name_b) canonical sorted pair -> sorted list of (ymd_str, is_onetwo)
         self._pair_runs: dict[tuple[str, str], list[tuple[str, int]]] = {}
         self._pair_dates: dict[tuple[str, str], list[str]] = {}
+        # race_id -> (wind_speed, is_rain)
+        self._race_weather: dict[str, tuple[float | None, float]] = {}
 
     @classmethod
     def build_from_archives(cls, archive_paths: list[Path] | tuple[Path, ...]) -> 'RiderHistoryIndex':
-        """Load historical results and line partnerships from one or more SQLite archives."""
+        """Load historical results, kimarite, weather/wind, and line partnerships from SQLite archives."""
         idx = cls()
-        # Deduplicate across overlapping archives by (race_date, venue_code, rno, kumiban)
         raw_results: dict[tuple[str, str, int, int], tuple[str, int | None, float | None, int, int, int]] = {}
         raw_lines: dict[tuple[str, str, int, int], int] = {}
+        race_kimarite: dict[tuple[str, str, int], str] = {}
 
         for path in archive_paths:
             con = sqlite3.connect(f'file:{Path(path)}?mode=ro', uri=True)
             try:
+                tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if 'races' in tables:
+                    for ymd, vcode, rno, kim, weather, wind in con.execute(
+                        'SELECT race_date, venue_code, rno, kimarite, weather, wind_speed FROM races'
+                    ).fetchall():
+                        if not ymd:
+                            continue
+                        vc = str(vcode).zfill(2)
+                        rn = int(rno)
+                        if kim:
+                            race_kimarite[(str(ymd), vc, rn)] = str(kim).strip()
+                        w_val = float(wind) if wind is not None and isfinite(float(wind)) else None
+                        w_str = str(weather or '')
+                        is_rain = 1.0 if ('雨' in w_str or '雪' in w_str) else (0.0 if w_str else NAN)
+                        idx._race_weather[f'{ymd}{vc}{rn:02d}'] = (w_val, is_rain)
+
                 res_rows = con.execute(
                     'SELECT race_date, venue_code, rno, kumiban, racer_name, rank, agari, sb_mark, is_incident '
                     'FROM results'
@@ -152,9 +177,11 @@ class RiderHistoryIndex:
 
         for (ymd, vcode, rno), members in sorted(by_race.items()):
             ord_day = _parse_ymd(ymd)
+            win_kim = race_kimarite.get((ymd, vcode, rno), '')
             by_line: dict[int, list[tuple[str, int | None]]] = defaultdict(list)
             for car, rname, rk, ag, has_b, has_s, is_inc in members:
-                rider_buckets[rname].append((ymd, ord_day, vcode, rk, ag, has_b, has_s, is_inc))
+                rk_kim = win_kim if rk == 1 else ''
+                rider_buckets[rname].append((ymd, ord_day, vcode, rk, ag, has_b, has_s, is_inc, rk_kim))
                 lno = raw_lines.get((ymd, vcode, rno, car))
                 if lno is not None:
                     by_line[lno].append((rname, rk))
@@ -231,6 +258,13 @@ class RiderHistoryIndex:
             if len(venue_ranks) >= 2 else NAN
         )
 
+        # Prior winning kimarite distribution (逃 / 捲 / 差) with light Bayesian smoothing
+        win_kims = [x[8] for x in prior if x[3] == 1 and x[8]]
+        n_wk = len(win_kims)
+        win_nige_r = (sum(1 for k in win_kims if '逃' in k) + 0.33) / (n_wk + 1.0) if n_wk > 0 else NAN
+        win_makuri_r = (sum(1 for k in win_kims if '捲' in k) + 0.33) / (n_wk + 1.0) if n_wk > 0 else NAN
+        win_sashi_r = (sum(1 for k in win_kims if '差' in k) + 0.33) / (n_wk + 1.0) if n_wk > 0 else NAN
+
         return {
             'hist_runs_log': log1p(len(prior)),
             'hist_recent5_avg_rank': r5_avg_rank,
@@ -246,6 +280,9 @@ class RiderHistoryIndex:
             'hist_meeting_runs': meeting_runs,
             'hist_meeting_avg_rank': meeting_avg_rank,
             'hist_venue_top2_rate': venue_top2,
+            'hist_win_nige_rate': win_nige_r,
+            'hist_win_makuri_rate': win_makuri_r,
+            'hist_win_sashi_rate': win_sashi_r,
         }
 
     def pair_synergy(self, name_a: str, name_b: str, race_date: str) -> tuple[int, float]:
@@ -271,6 +308,8 @@ class RiderHistoryIndex:
         v2_card: dict[str, Any],
         *,
         car_to_name: dict[int, str],
+        wind_speed: float | None = None,
+        is_rain: float | None = None,
     ) -> dict[str, Any]:
         """Return a new v3 card enriched with strictly pre-race rider history & pair synergy."""
         rid = v2_card['race_id']
@@ -279,10 +318,17 @@ class RiderHistoryIndex:
         riders = [dict(r) for r in v2_card['riders']]
         groups = v2_card.get('line_groups')
 
-        # Build direct partner map from line_groups (leader <-> follower)
+        stored_wind, stored_rain = self._race_weather.get(rid, (None, NAN))
+        eff_wind = wind_speed if wind_speed is not None else stored_wind
+        eff_rain = is_rain if is_rain is not None else stored_rain
+
+        # Build direct partner map & front-runner set from line_groups
         partner_of: dict[int, int] = {}
+        front_runners: set[int] = set()
         if groups:
             for g in groups:
+                if g:
+                    front_runners.add(g[0])
                 if len(g) >= 2:
                     partner_of[g[0]] = g[1]
                     for idx in range(1, len(g)):
@@ -303,6 +349,12 @@ class RiderHistoryIndex:
             else:
                 hf['pair_coop_runs_log'] = 0.0
                 hf['pair_coop_onetwo_rate'] = NAN
+            hf['race_wind_speed'] = float(eff_wind) if eff_wind is not None and isfinite(float(eff_wind)) else NAN
+            hf['race_is_rain'] = float(eff_rain) if eff_rain is not None and isfinite(float(eff_rain)) else NAN
+            if isfinite(hf['race_wind_speed']):
+                hf['wind_x_front_runner'] = hf['race_wind_speed'] if car in front_runners else 0.0
+            else:
+                hf['wind_x_front_runner'] = NAN
             if isfinite(hf['hist_recent5_agari_mean']):
                 agari_vals.append(hf['hist_recent5_agari_mean'])
             per_car_hist[car] = hf
@@ -427,6 +479,11 @@ class ContextV3:
             p0_style = self.static[p0, style_idx]
             makuri_mult = 1.5 if p0_style in (1.0, 3.0) else 0.8
             conditioned[:, 20] = np.where(is_sweep == 1.0, pts_gap3 * age_f3 * makuri_mult, 0.0).astype(np.float32)
+            # Feature 22: prev1_makuri_x_third_in_line (historical makuri win rate of 1st-place rider when 3rd is in same line)
+            mak_idx = BASE.index('hist_win_makuri_rate')
+            p0_mak = self.static[p0, mak_idx]
+            if np.isfinite(p0_mak):
+                conditioned[:, 22] = np.where(is_sweep == 1.0, p0_mak, 0.0).astype(np.float32)
         return options, np.column_stack((data, conditioned))
 
 
@@ -586,3 +643,128 @@ def predict(trained, contexts, *, temperature=1.0, threads=2):
 
 def calibrate_temperature(trained, examples, *, bounds=TEMPERATURE_BOUNDS, threads=2):
     return v2.calibrate_temperature(trained, examples, bounds=bounds, threads=threads)
+
+
+def race_regime(ctx: ContextV3) -> str:
+    """Classify a race into physically distinct Keirin regimes: GIRLS, CHALLENGE, or AS_CLASS."""
+    comp = str(ctx.meta.get('competition') or '').upper()
+    if comp == 'GIRLS':
+        return 'GIRLS'
+    stage = str(ctx.meta.get('round_stage') or '')
+    if 'チャレンジ' in stage or 'CHALLENGE' in stage.upper():
+        return 'CHALLENGE'
+    # Also detect A3 challenge races from rider_class column if present
+    rc_idx = BASE.index('rider_class')
+    a3_code = float(v2.RIDER_CLASS.index('A3')) if 'A3' in v2.RIDER_CLASS else -1.0
+    if a3_code >= 0.0 and np.all(ctx.static[:, rc_idx] == a3_code):
+        return 'CHALLENGE'
+    return 'AS_CLASS'
+
+
+def fit_specialized_ensemble(
+    train_examples,
+    cal_examples,
+    *,
+    num_rounds=NUM_ROUNDS,
+    learning_rate=0.04,
+    l2=5.0,
+    feature_fraction=0.85,
+    min_data_in_leaf=160,
+    threads=4,
+):
+    """Train global v3 booster + regime-specialized boosters (GIRLS / CHALLENGE / AS_CLASS).
+
+    Each regime blends ``w * log(p_regime) + (1 - w) * log(p_global)`` with ``w`` tuned
+    strictly on ``cal_examples`` (zero leakage, 100% odds-independent).
+    """
+    global_booster, global_manifest, _ = fit(
+        train_examples,
+        num_rounds=num_rounds,
+        learning_rate=learning_rate,
+        l2=l2,
+        feature_fraction=feature_fraction,
+        min_data_in_leaf=min_data_in_leaf,
+        threads=threads,
+    )
+    cal_g = calibrate_temperature(global_booster, cal_examples, threads=threads)
+    global_temp = float(cal_g['temperature'] if isinstance(cal_g, dict) else cal_g)
+
+    by_regime_train: dict[str, list] = defaultdict(list)
+    by_regime_cal: dict[str, list] = defaultdict(list)
+    for ex in train_examples:
+        by_regime_train[race_regime(ex[0])].append(ex)
+    for ex in cal_examples:
+        by_regime_cal[race_regime(ex[0])].append(ex)
+
+    regime_models = {}
+    regime_leaf = {'GIRLS': 60, 'CHALLENGE': 80, 'AS_CLASS': 140}
+    for reg, tr_sub in by_regime_train.items():
+        if len(tr_sub) < 300:
+            continue
+        b_reg, _, _ = fit(
+            tr_sub,
+            num_rounds=num_rounds,
+            learning_rate=learning_rate,
+            l2=l2 + 3.0,
+            feature_fraction=feature_fraction,
+            min_data_in_leaf=regime_leaf.get(reg, 100),
+            threads=threads,
+        )
+        cal_sub = by_regime_cal.get(reg) or cal_examples
+        c_reg = calibrate_temperature(b_reg, cal_sub, threads=threads)
+        t_reg = float(c_reg['temperature'] if isinstance(c_reg, dict) else c_reg)
+
+        # Tune blend weight w in [0.0, 1.0] on calibration slice to minimize trifecta log-loss
+        g_preds = list(predict(global_booster, [ex[0] for ex in cal_sub], temperature=global_temp, threads=threads))
+        r_preds = list(predict(b_reg, [ex[0] for ex in cal_sub], temperature=t_reg, threads=threads))
+        best_w, best_ll = 0.0, float('inf')
+        for w_int in range(0, 11):
+            w = w_int / 10.0
+            ll = 0.0
+            cnt = 0
+            for (_, winners), jg, jr in zip(cal_sub, g_preds, r_preds, strict=True):
+                lg_m = jg.trifectas()
+                lr_m = jr.trifectas()
+                # Log-linear blend
+                raw = {t: (max(1e-15, lg_m[t]) ** (1.0 - w)) * (max(1e-15, lr_m[t]) ** w) for t in lg_m}
+                z = sum(raw.values())
+                win_p = sum(raw.get(t, 0.0) for t in winners) / z if z > 0 else 1e-15
+                ll += -float(np.log(max(1e-15, win_p)))
+                cnt += 1
+            if cnt and ll / cnt < best_ll:
+                best_ll = ll / cnt
+                best_w = w
+        regime_models[reg] = {'booster': b_reg, 'temperature': t_reg, 'blend_weight': best_w}
+
+    return {
+        'global_booster': global_booster,
+        'global_temperature': global_temp,
+        'global_manifest': global_manifest,
+        'regimes': regime_models,
+    }
+
+
+def predict_specialized(ensemble: dict[str, Any], contexts: list[ContextV3], *, threads: int = 4) -> list[JointFinish]:
+    """Predict blended log-linear JointFinish distributions using global + regime-specialized v3 boosters."""
+    g_preds = list(predict(ensemble['global_booster'], contexts, temperature=ensemble['global_temperature'], threads=threads))
+    reg_groups: dict[str, list[int]] = defaultdict(list)
+    for i, ctx in enumerate(contexts):
+        reg = race_regime(ctx)
+        if reg in ensemble['regimes'] and ensemble['regimes'][reg]['blend_weight'] > 0.0:
+            reg_groups[reg].append(i)
+
+    out = list(g_preds)
+    for reg, idxs in reg_groups.items():
+        rm = ensemble['regimes'][reg]
+        w = rm['blend_weight']
+        r_preds = list(predict(rm['booster'], [contexts[i] for i in idxs], temperature=rm['temperature'], threads=threads))
+        for i, jr in zip(idxs, r_preds, strict=True):
+            jg = g_preds[i]
+            lg_m = jg.trifectas()
+            lr_m = jr.trifectas()
+            raw = {t: (max(1e-15, lg_m[t]) ** (1.0 - w)) * (max(1e-15, lr_m[t]) ** w) for t in lg_m}
+            z = sum(raw.values())
+            blended = {t: v / z for t, v in raw.items()}
+            out[i] = JointFinish(contexts[i].cars, blended, tail=(0.0, 0.0))
+    return out
+
