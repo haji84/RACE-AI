@@ -107,8 +107,8 @@ def _default_heuristic_policy() -> sel_filter.SelectionFilterPolicy:
         config=cfg,
         calibrator=calibrator,
         max_entropy=4.2,
-        cutoffs={'S': 0.56, 'A': 0.44, 'B': 0.34, 'C': 0.24},
-        raw_cutoffs={'S': 0.54, 'A': 0.42, 'B': 0.32, 'C': 0.22},
+        cutoffs={'SS': 0.62, 'S': 0.56, 'A': 0.44, 'B': 0.34, 'C': 0.24},
+        raw_cutoffs={'SS': 0.60, 'S': 0.54, 'A': 0.42, 'B': 0.32, 'C': 0.22},
         calibration_stats={'source': 'default_empirical_fallback'},
     )
 

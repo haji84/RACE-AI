@@ -32,12 +32,14 @@ _FORBIDDEN_DISPLAY_RE = re.compile(
 )
 
 _RANK_META = {
+    'SS': {'rank_label': 'SSランク', 'rank_title': '超厳選3連単（8〜10点）', 'is_priority': True},
     'S': {'rank_label': 'Sランク', 'rank_title': '厳選2点勝負', 'is_priority': True},
     'A': {'rank_label': 'Aランク', 'rank_title': '主力勝負（2〜6点）', 'is_priority': True},
     'B': {'rank_label': 'Bランク', 'rank_title': '標準対象', 'is_priority': False},
     'C': {'rank_label': 'Cランク', 'rank_title': '様子見', 'is_priority': False},
     'D': {'rank_label': 'Dランク', 'rank_title': '見送り', 'is_priority': False},
 }
+_RANK_ORDER = {'SS': 0, 'S': 1, 'A': 2, 'B': 3, 'C': 4, 'D': 5}
 
 _STYLE_META = {
     'SOLID_SUJI': {'badge': '堅実勝負', 'detail': '本命スジ決着'},
@@ -213,7 +215,7 @@ def _summarize_analytics(cards: list[dict], daily_history: list[dict] | None = N
     cum_races = today_n + sum(int(d.get('races', 0)) for d in history)
 
     by_rank = []
-    for r in ('S', 'A', 'B', 'C', 'D'):
+    for r in ('SS', 'S', 'A', 'B', 'C', 'D'):
         subset = [c for c in cards if c['rank'] == r]
         bet_sub = [c for c in subset if c['state_code'] == 'settled' and c['hit'] is not None]
         st = sum(c['total_stake_yen'] for c in bet_sub)
@@ -285,7 +287,10 @@ def build_dashboard_payload(
     daily_history: list[dict] | None = None,
 ) -> dict:
     """Assemble and sanitize the complete mobile dashboard JSON payload."""
-    priority_races = [c for c in race_cards if c['is_priority']]
+    priority_races = sorted(
+        [c for c in race_cards if c['is_priority']],
+        key=lambda c: (_RANK_ORDER.get(c['rank'], 9), c.get('cutoff_time_jst', ''), c['race_id']),
+    )
     venues = sorted({c['venue_name'] for c in race_cards})
     analytics = _summarize_analytics(race_cards, daily_history=daily_history)
 

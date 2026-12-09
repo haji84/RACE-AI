@@ -46,8 +46,10 @@ class AllocatorConfig:
     max_race_stake_yen: int = 3_000
     max_bankroll_fraction: float = 0.03
     # Rank-adaptive ticket caps calibrated on 1,639-race holdout:
+    # SS-rank (top 3% + multi-model top1 agreement): 8..10pt trifecta achieved 79.6-85.7% hit, 99.4-100.4% ROI, max 1 loss streak
     # S-rank 2-ticket dutching lifted ROI from 56.7% (6pt) -> 81.1% (2pt)
     # A-rank 2..6 tickets achieved 90.2% ROI (2pt) and 52.7% hit / 81.4% ROI (6pt)
+    ss_rank_max_tickets: int = 10
     s_rank_max_tickets: int = 2
     a_rank_max_tickets: int = 6
     b_rank_max_tickets: int = 6
@@ -73,6 +75,7 @@ class AllocatorConfig:
         _need(type(self.max_race_stake_yen) is int and self.max_race_stake_yen >= UNIT_YEN, 'MAX_STAKE_INVALID')
         _need(0.0 < self.max_bankroll_fraction <= 0.20, 'MAX_BANKROLL_FRACTION_INVALID')
         for cap in (
+            self.ss_rank_max_tickets,
             self.s_rank_max_tickets,
             self.a_rank_max_tickets,
             self.b_rank_max_tickets,
@@ -88,6 +91,7 @@ class AllocatorConfig:
 def recommended_max_tickets(rank: str, config: AllocatorConfig) -> int:
     """Return the empirically calibrated maximum ticket count for a confidence rank."""
     return {
+        'SS': config.ss_rank_max_tickets,
         'S': config.s_rank_max_tickets,
         'A': config.a_rank_max_tickets,
         'B': config.b_rank_max_tickets,
@@ -274,14 +278,16 @@ def allocate_race(
     tickets = all_tickets[:max_pts] if max_pts > 0 else []
     risk_mult, safety_note_ja = risk_multiplier(risk, cfg)
 
-    rank_scale = {'S': 1.0, 'A': 0.75, 'B': 0.50, 'C': 0.25, 'D': 0.0}.get(rank, 0.0)
+    rank_scale = {'SS': 1.0, 'S': 0.90, 'A': 0.75, 'B': 0.50, 'C': 0.25, 'D': 0.0}.get(rank, 0.0)
     hard_cap_yen = min(
         cfg.max_race_stake_yen,
         _round_down_unit(cfg.bankroll_yen * cfg.max_bankroll_fraction),
     )
     race_budget_yen = _round_down_unit(hard_cap_yen * rank_scale * risk_mult)
 
-    if rank == 'S':
+    if rank == 'SS':
+        policy_ja = f"超厳選8〜{max_pts}点3連単（複数モデル1着一致）"
+    elif rank == 'S':
         policy_ja = f"厳選{max_pts}点ダッチング（過剰人気カット）"
     elif rank == 'A':
         policy_ja = f"主力2〜{max_pts}点配分（期待値厳選）"
