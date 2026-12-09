@@ -64,14 +64,28 @@ def _format_day_ja(day_iso: str) -> str:
 def _extract_line_groups(card: dict[str, Any]) -> tuple[list[list[int]] | None, bool]:
     """Extract ordered line groups ``[[1, 5, 2], [4, 3], ...]`` from a normalized card."""
     contested = bool(card.get('line_contested', False))
+    if not contested:
+        for rider in card.get('riders', []):
+            role_txt = str(rider.get('line_role_text') or rider.get('role') or '')
+            if '競' in role_txt:
+                contested = True
+                break
+    if not contested:
+        for lp in card.get('line_predictions', ()) or ():
+            role_txt = str(lp.get('role', '') if isinstance(lp, dict) else (lp[8] if len(lp) > 8 else ''))
+            if '競' in role_txt:
+                contested = True
+                break
+    if contested:
+        return None, True
     if 'line_groups' in card:
         raw_groups = card.get('line_groups')
         if not raw_groups:
-            return None, contested
+            return None, False
         groups = [[int(c) for c in g] for g in raw_groups if g]
-        return (groups if groups else None), contested
+        return (groups if groups else None), False
     if not card.get('lines_known', True):
-        return None, contested
+        return None, False
     by_line: dict[int, list[tuple[int, int]]] = {}
     singles: list[int] = []
     for rider in card.get('riders', []):
@@ -88,7 +102,7 @@ def _extract_line_groups(card: dict[str, Any]) -> tuple[list[list[int]] | None, 
     ]
     for car in sorted(singles):
         groups.append([car])
-    return (groups if groups else None), contested
+    return (groups if groups else None), False
 
 
 def _default_heuristic_policy() -> sel_filter.SelectionFilterPolicy:

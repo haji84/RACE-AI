@@ -144,6 +144,73 @@ class LearnedOrderV3Tests(unittest.TestCase):
             self.assertIn('自力切替型', v3.classify_follower_resilience_ja(hf_sw))
             self.assertIn('前依存・共倒れ注意', v3.classify_follower_resilience_ja(hf_co))
 
+    def test_parse_kdreams_line_predictions_detects_seri(self):
+        # Exact pattern from Seibuen 6R: 1-leader with contested followers ('競り')
+        seri_rows = [
+            ('20261209', '26', '西武園', 6, 1, 1, 5, 1, '先行', ''),
+            ('20261209', '26', '西武園', 6, 1, 2, 5, 2, '競り', ''),
+            ('20261209', '26', '西武園', 6, 1, 3, 5, 5, '競り', ''),
+            ('20261209', '26', '西武園', 6, 1, 4, 5, 7, '競り', ''),
+            ('20261209', '26', '西武園', 6, 1, 5, 5, 6, '競り', ''),
+            ('20261209', '26', '西武園', 6, 2, 1, 2, 4, '自在', ''),
+            ('20261209', '26', '西武園', 6, 2, 2, 2, 3, '追込', ''),
+        ]
+        groups, contested = v3.parse_kdreams_line_predictions(seri_rows, [1, 2, 3, 4, 5, 6, 7])
+        self.assertIsNone(groups)
+        self.assertTrue(contested)
+
+        clean_rows = [
+            ('20261209', '74', '高知', 7, 1, 1, 3, 1, '先行', ''),
+            ('20261209', '74', '高知', 7, 1, 2, 3, 2, '追込', ''),
+            ('20261209', '74', '高知', 7, 1, 3, 3, 5, '追込', ''),
+            ('20261209', '74', '高知', 7, 2, 1, 2, 4, '自在', ''),
+            ('20261209', '74', '高知', 7, 2, 2, 2, 3, '追込', ''),
+        ]
+        groups2, contested2 = v3.parse_kdreams_line_predictions(clean_rows, [1, 2, 3, 4, 5])
+        self.assertEqual(groups2, [[1, 2, 5], [4, 3]])
+        self.assertFalse(contested2)
+
+    def test_v34_zubuzubu_and_contested_conditional_features(self):
+        vg = v3.v2.load_venue_geometry()
+        # Kochi (venue 74, 500m bank) zubuzubu scenario: 1-2-5 line, 1st=2 (bante), 2nd=5 (3rd), 3rd=1 (leader)
+        card = {
+            'race_id': '202612097407',
+            'riders': [
+                {'car': 1, 'style': 'NIGE', 'rider_class': 'A3', 'mark_rank': 1, 'points': 78.0, 'win_rate': 50.0, 'top2_rate': 70.0, 'top3_rate': 80.0, 'age': 24, 'gear': 3.92, 'h_count': 5, 'b_count': 8},
+                {'car': 2, 'style': 'MARK', 'rider_class': 'A3', 'mark_rank': 2, 'points': 76.0, 'win_rate': 20.0, 'top2_rate': 50.0, 'top3_rate': 70.0, 'age': 35, 'gear': 3.92, 'h_count': 0, 'b_count': 0},
+                {'car': 3, 'style': 'MARK', 'rider_class': 'A3', 'mark_rank': 4, 'points': 70.0, 'win_rate': 5.0, 'top2_rate': 15.0, 'top3_rate': 30.0, 'age': 40, 'gear': 3.92, 'h_count': 0, 'b_count': 0},
+                {'car': 4, 'style': 'NIGE', 'rider_class': 'A3', 'mark_rank': 5, 'points': 71.0, 'win_rate': 10.0, 'top2_rate': 20.0, 'top3_rate': 35.0, 'age': 28, 'gear': 3.92, 'h_count': 2, 'b_count': 3},
+                {'car': 5, 'style': 'MARK', 'rider_class': 'A3', 'mark_rank': 3, 'points': 73.0, 'win_rate': 10.0, 'top2_rate': 30.0, 'top3_rate': 50.0, 'age': 38, 'gear': 3.92, 'h_count': 0, 'b_count': 0},
+            ],
+            'line_groups': [[1, 2, 5], [4, 3]],
+            'line_contested': False,
+            'competition': 'A1_A2',
+            'meeting_grade': 'F2',
+            'round_stage': 'PRELIMINARY',
+        }
+        ctx = v3.context(card, venue_geometry=vg)
+        # Stage 2 after bante (car 2, idx 1) wins 1st: car 5 (idx 4) should get positive zubuzubu_2nd_boost
+        opts2, x2 = ctx.choices((1,))
+        zub_idx = v3.FEATURES.index('zubuzubu_2nd_boost')
+        car5_row = opts2.index(4)
+        car1_row = opts2.index(0)
+        self.assertGreater(float(x2[car5_row, zub_idx]), 1.0)
+        self.assertEqual(float(x2[car1_row, zub_idx]), 0.0)
+
+        # Stage 3 after bante (idx 1) + 3rd (idx 4): fading leader car 1 (idx 0) should get positive leader_fade_to_third_boost
+        opts3, x3 = ctx.choices((1, 4))
+        fade_idx = v3.FEATURES.index('leader_fade_to_third_boost')
+        self.assertGreater(float(x3[opts3.index(0), fade_idx]), 1.0)
+        self.assertEqual(float(x3[opts3.index(3), fade_idx]), 0.0)
+
+        # Contested race: rival jiriki (car 4, NIGE) gets +1.0, markers get -1.0 for 2nd place
+        contested_card = {**card, 'line_groups': None, 'line_contested': True}
+        ctx_c = v3.context(contested_card, venue_geometry=vg)
+        opts_c, x_c = ctx_c.choices((0,))
+        c_idx = v3.FEATURES.index('contested_other_leader_2nd_boost')
+        self.assertEqual(float(x_c[opts_c.index(3), c_idx]), 1.0)
+        self.assertEqual(float(x_c[opts_c.index(1), c_idx]), -1.0)
+
 
 if __name__ == '__main__':
     unittest.main()

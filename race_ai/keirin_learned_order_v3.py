@@ -78,6 +78,9 @@ CONDITIONAL_V3 = (
     'other_line_when_follower_weak',
     'prev1_makuri_x_third_in_line',
     'other_line_win_x_switch_ability',
+    'zubuzubu_2nd_boost',
+    'leader_fade_to_third_boost',
+    'contested_other_leader_2nd_boost',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -528,6 +531,17 @@ class ContextV3:
                         data[:, sink_idx],
                         0.0,
                     ).astype(np.float32)
+                    # Feature 24: zubuzubu_2nd_boost (1st=bante pos2, 2nd=3rd-in-line pos3 of same line on long straight / 500m bank)
+                    straight_idx = BASE.index('bank_straight_m')
+                    long_bank_idx = BASE.index('is_long_bank')
+                    is_bante_1st = (self.static[previous, pos_idx] == 2.0)
+                    if is_bante_1st:
+                        is_3rd_same = ((same_line == 1.0) & (data[:, pos_idx] == 3.0)).astype(np.float32)
+                        s_m = np.where(np.isfinite(data[:, straight_idx]), data[:, straight_idx] / 50.0, 1.0)
+                        lb = np.where(np.isfinite(data[:, long_bank_idx]), data[:, long_bank_idx], 0.0)
+                        conditioned[:, 24] = np.where(is_3rd_same == 1.0, s_m + 0.35 * lb, 0.0).astype(np.float32)
+                    else:
+                        conditioned[:, 24] = 0.0
             conditioned[:, 5 + place] = data[:, pts_idx] - self.static[previous, pts_idx]
             conditioned[:, 7 + place] = self.static[previous, style_idx]
             conditioned[:, 9 + place] = self.static[previous, pos_idx]
@@ -536,11 +550,21 @@ class ContextV3:
                 conditioned[:, 15] = data[:, form_idx] - self.static[previous, form_idx]
                 conditioned[:, 16] = data[:, agari_idx] - self.static[previous, agari_idx]
                 conditioned[:, 17] = self.pair_coop[list(options), previous]
+                # Feature 26: contested_other_leader_2nd_boost (in 競り races, rival jiriki riders thrive for 2nd over tangled markers)
+                contested_idx = BASE.index('line_contested')
+                if np.isfinite(self.static[previous, contested_idx]) and self.static[previous, contested_idx] == 1.0:
+                    cand_styles = data[:, style_idx]
+                    is_jiriki = (cand_styles == 0.0) | (cand_styles == 1.0) | (cand_styles == 4.0)
+                    is_mark = (cand_styles == 2.0) | (cand_styles == 3.0)
+                    conditioned[:, 26] = np.where(is_jiriki, 1.0, np.where(is_mark, -1.0, 0.0)).astype(np.float32)
+                else:
+                    conditioned[:, 26] = 0.0
         if len(prefix) == 2 and self.lines is not None:
             is_sweep = ((conditioned[:, 1] == 1.0) & (conditioned[:, 2] == 1.0)).astype(np.float32)
             conditioned[:, 14] = is_sweep
             # Feature 20: third_in_line_detach_risk (3rd in same line when leader is much stronger / older 3rd rider)
             p0 = prefix[0]
+            p1 = prefix[1]
             pts_gap3 = np.maximum(0.0, self.static[p0, pts_idx] - data[:, pts_idx])
             age_f3 = np.where(
                 np.isfinite(data[:, age_idx]),
@@ -549,14 +573,73 @@ class ContextV3:
             )
             # Makuri/Allround winner makes 3rd-in-line detachment more likely than steady Nige
             p0_style = self.static[p0, style_idx]
-            makuri_mult = 1.5 if p0_style in (1.0, 3.0) else 0.8
+            makuri_mult = 1.5 if p0_style in (1.0, 4.0) else 0.8
             conditioned[:, 20] = np.where(is_sweep == 1.0, pts_gap3 * age_f3 * makuri_mult, 0.0).astype(np.float32)
             # Feature 22: prev1_makuri_x_third_in_line (historical makuri win rate of 1st-place rider when 3rd is in same line)
             mak_idx = BASE.index('hist_win_makuri_rate')
             p0_mak = self.static[p0, mak_idx]
             if np.isfinite(p0_mak):
                 conditioned[:, 22] = np.where(is_sweep == 1.0, p0_mak, 0.0).astype(np.float32)
+            # Feature 25: leader_fade_to_third_boost (exact ズブズブ: 1st=pos2 bante, 2nd=pos3 3rd-in-line, 3rd=pos1 leader)
+            straight_idx = BASE.index('bank_straight_m')
+            long_bank_idx = BASE.index('is_long_bank')
+            if (
+                self.lines[p0] == self.lines[p1]
+                and self.static[p0, pos_idx] == 2.0
+                and self.static[p1, pos_idx] == 3.0
+            ):
+                is_fading_leader = ((is_sweep == 1.0) & (data[:, pos_idx] == 1.0)).astype(np.float32)
+                s_m = np.where(np.isfinite(data[:, straight_idx]), data[:, straight_idx] / 50.0, 1.0)
+                lb = np.where(np.isfinite(data[:, long_bank_idx]), data[:, long_bank_idx], 0.0)
+                conditioned[:, 25] = np.where(is_fading_leader == 1.0, s_m * (1.0 + 0.5 * lb), 0.0).astype(np.float32)
+            else:
+                conditioned[:, 25] = 0.0
         return options, np.column_stack((data, conditioned))
+
+
+def parse_kdreams_line_predictions(
+    line_predictions: list[Any] | tuple[Any, ...] | None,
+    cars: list[int] | tuple[int, ...],
+    *,
+    is_girls: bool = False,
+) -> tuple[list[list[int]] | None, bool]:
+    """Parse ``kdreams`` ``line_predictions`` rows into ``(line_groups, line_contested)``.
+
+    Always detects contested ('競り') markers and returns ``(None, True)`` so live
+    pipelines never mistake a contested-bante race for a peaceful multi-car line.
+    """
+    cars_sorted = sorted(int(c) for c in cars)
+    if not line_predictions:
+        return ([[c] for c in cars_sorted], False) if is_girls else (None, False)
+
+    parsed_rows: list[tuple[int, int, int, str]] = []
+    for row in line_predictions:
+        if isinstance(row, dict):
+            lno = int(row.get('line_no') or 0)
+            pos = int(row.get('position_in_line') or 0)
+            car = int(row.get('kumiban') or row.get('car') or 0)
+            role = str(row.get('role') or '')
+        else:
+            # Standard kdreams/DB tuple: (ymd, vcode, vname, rno, line_no, pos, line_size, kumiban, role, ...)
+            lno = int(row[4])
+            pos = int(row[5])
+            car = int(row[7])
+            role = str(row[8] or '') if len(row) > 8 else ''
+        parsed_rows.append((lno, pos, car, role))
+
+    if any('競' in role for _, _, _, role in parsed_rows):
+        return None, True
+
+    by_line: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for lno, pos, car, _ in parsed_rows:
+        if lno <= 0 or car <= 0:
+            return None, False
+        by_line[lno].append((pos, car))
+
+    groups = [[car for _, car in sorted(members)] for _, members in sorted(by_line.items())]
+    if sorted(c for g in groups for c in g) != cars_sorted:
+        return None, False
+    return groups, False
 
 
 def context(race: dict[str, Any], *, venue_geometry=None) -> ContextV3:
