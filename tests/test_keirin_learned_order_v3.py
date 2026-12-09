@@ -103,6 +103,48 @@ class LearnedOrderV3Tests(unittest.TestCase):
             self.assertEqual(len(joint.trifectas()), 7 * 6 * 5)
             self.assertAlmostEqual(sum(joint.trifectas().values()), 1.0, places=6)
 
+    def test_follower_resilience_distinguishes_switcher_from_sink_with_leader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'resilience.db'
+            con = sqlite3.connect(db)
+            con.executescript("""
+                CREATE TABLE results (
+                    race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+                    kumiban INTEGER, rank INTEGER, is_incident INTEGER, racer_name TEXT,
+                    margin TEXT, agari REAL, sb_mark TEXT, fetched_at TEXT
+                );
+                CREATE TABLE line_predictions (
+                    race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+                    line_no INTEGER, position_in_line INTEGER, line_size INTEGER,
+                    kumiban INTEGER, role TEXT, fetched_at TEXT
+                );
+            """)
+            # Across 5 past races, leader sank (rank=6):
+            # Switcher (自力切替型) still finished 2nd every time; CoSinker (共倒れ型) finished 7th every time.
+            for d_i in range(1, 6):
+                ymd = f'2026100{d_i}'
+                # Line 1: Leader1 sinks (6th), Switcher finishes 2nd
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 1, 6, 0, '先行1', '', 12.5, 'B', ''))
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 2, 2, 0, '切替番手', '', 11.4, '', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 1, 1, 2, 1, '先行', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 1, 2, 2, 2, '番手', ''))
+                # Line 2: Leader2 sinks (5th), CoSinker also sinks (7th)
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 3, 5, 0, '先行2', '', 12.4, '', ''))
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 4, 7, 0, '共倒番手', '', 12.6, '', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 2, 1, 2, 3, '先行', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 2, 2, 2, 4, '番手', ''))
+            con.commit()
+            con.close()
+
+            idx = v3.RiderHistoryIndex.build_from_archives([db])
+            hf_sw = idx.rider_features('切替番手', '20261010', '35')
+            hf_co = idx.rider_features('共倒番手', '20261010', '35')
+            self.assertGreater(hf_sw['hist_leader_sink_top3_rate'], 0.65)
+            self.assertLess(hf_co['hist_leader_sink_top3_rate'], 0.15)
+            self.assertIn('自力切替型', v3.classify_follower_resilience_ja(hf_sw))
+            self.assertIn('前依存・共倒れ注意', v3.classify_follower_resilience_ja(hf_co))
+
 
 if __name__ == '__main__':
     unittest.main()
+

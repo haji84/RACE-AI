@@ -61,6 +61,10 @@ HISTORY_NUMERIC = (
     'race_wind_speed',
     'race_is_rain',
     'wind_x_front_runner',
+    'hist_leader_sink_top3_rate',
+    'hist_leader_sink_top2_rate',
+    'hist_sink_vs_hold_drop',
+    'hist_leader_sink_samples_log',
 )
 
 BASE = v2.BASE + HISTORY_NUMERIC
@@ -73,6 +77,7 @@ CONDITIONAL_V3 = (
     'third_in_line_detach_risk',
     'other_line_when_follower_weak',
     'prev1_makuri_x_third_in_line',
+    'other_line_win_x_switch_ability',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -109,6 +114,12 @@ class RiderHistoryIndex:
         # (name_a, name_b) canonical sorted pair -> sorted list of (ymd_str, is_onetwo)
         self._pair_runs: dict[tuple[str, str], list[tuple[str, int]]] = {}
         self._pair_dates: dict[tuple[str, str], list[str]] = {}
+        # Follower resilience: outcomes when riding behind a line leader who sank (rank>=4 or inc) vs held (rank<=3)
+        # rider_name -> sorted list of (ymd_str, my_top2, my_top3)
+        self._rider_sink_runs: dict[str, list[tuple[str, int, int]]] = {}
+        self._rider_sink_dates: dict[str, list[str]] = {}
+        self._rider_hold_runs: dict[str, list[tuple[str, int]]] = {}
+        self._rider_hold_dates: dict[str, list[str]] = {}
         # race_id -> (wind_speed, is_rain)
         self._race_weather: dict[str, tuple[float | None, float]] = {}
 
@@ -117,7 +128,7 @@ class RiderHistoryIndex:
         """Load historical results, kimarite, weather/wind, and line partnerships from SQLite archives."""
         idx = cls()
         raw_results: dict[tuple[str, str, int, int], tuple[str, int | None, float | None, int, int, int]] = {}
-        raw_lines: dict[tuple[str, str, int, int], int] = {}
+        raw_lines: dict[tuple[str, str, int, int], tuple[int, int]] = {}
         race_kimarite: dict[tuple[str, str, int], str] = {}
 
         for path in archive_paths:
@@ -159,39 +170,55 @@ class RiderHistoryIndex:
                     raw_results[key] = (rname, rk, ag, has_b, has_s, is_inc)
 
                 line_rows = con.execute(
-                    'SELECT race_date, venue_code, rno, kumiban, line_no FROM line_predictions'
+                    'SELECT race_date, venue_code, rno, kumiban, line_no, position_in_line FROM line_predictions'
                 ).fetchall()
-                for ymd, vcode, rno, car, lno in line_rows:
+                for ymd, vcode, rno, car, lno, pos in line_rows:
                     if ymd and lno is not None and int(lno) > 0:
-                        raw_lines[(str(ymd), str(vcode).zfill(2), int(rno), int(car))] = int(lno)
+                        raw_lines[(str(ymd), str(vcode).zfill(2), int(rno), int(car))] = (int(lno), int(pos or 99))
             finally:
                 con.close()
 
-        # Group by race to populate rider runs and same-line pair synergy
+        # Group by race to populate rider runs, pair synergy, and follower resilience
         by_race: dict[tuple[str, str, int], list[tuple[int, str, int | None, float | None, int, int, int]]] = defaultdict(list)
         for (ymd, vcode, rno, car), vals in raw_results.items():
             by_race[(ymd, vcode, rno)].append((car, *vals))
 
         rider_buckets: dict[str, list] = defaultdict(list)
         pair_buckets: dict[tuple[str, str], list] = defaultdict(list)
+        sink_buckets: dict[str, list] = defaultdict(list)
+        hold_buckets: dict[str, list] = defaultdict(list)
 
         for (ymd, vcode, rno), members in sorted(by_race.items()):
             ord_day = _parse_ymd(ymd)
             win_kim = race_kimarite.get((ymd, vcode, rno), '')
-            by_line: dict[int, list[tuple[str, int | None]]] = defaultdict(list)
+            by_line: dict[int, list[tuple[int, str, int | None, int]]] = defaultdict(list)
             for car, rname, rk, ag, has_b, has_s, is_inc in members:
                 rk_kim = win_kim if rk == 1 else ''
                 rider_buckets[rname].append((ymd, ord_day, vcode, rk, ag, has_b, has_s, is_inc, rk_kim))
-                lno = raw_lines.get((ymd, vcode, rno, car))
-                if lno is not None:
-                    by_line[lno].append((rname, rk))
+                lp = raw_lines.get((ymd, vcode, rno, car))
+                if lp is not None:
+                    lno, pos = lp
+                    by_line[lno].append((pos, rname, rk, is_inc))
             for _, line_members in by_line.items():
                 if len(line_members) < 2:
                     continue
+                line_members.sort(key=lambda x: x[0])
+                # Line leader is position 1 (first element)
+                lead_pos, _, lead_rk, lead_inc = line_members[0]
+                if lead_pos == 1:
+                    leader_sank = bool(lead_inc or lead_rk is None or lead_rk >= 4)
+                    for f_pos, f_name, f_rk, _ in line_members[1:]:
+                        if f_pos >= 2:
+                            my_top2 = 1 if (f_rk is not None and f_rk <= 2) else 0
+                            my_top3 = 1 if (f_rk is not None and f_rk <= 3) else 0
+                            if leader_sank:
+                                sink_buckets[f_name].append((ymd, my_top2, my_top3))
+                            else:
+                                hold_buckets[f_name].append((ymd, my_top3))
                 for i in range(len(line_members)):
-                    n1, r1 = line_members[i]
+                    _, n1, r1, _ = line_members[i]
                     for j in range(i + 1, len(line_members)):
-                        n2, r2 = line_members[j]
+                        _, n2, r2, _ = line_members[j]
                         if n1 == n2:
                             continue
                         pair_key = (n1, n2) if n1 < n2 else (n2, n1)
@@ -207,6 +234,16 @@ class RiderHistoryIndex:
             pruns.sort(key=lambda x: x[0])
             idx._pair_runs[pkey] = pruns
             idx._pair_dates[pkey] = [x[0] for x in pruns]
+
+        for rname, sruns in sink_buckets.items():
+            sruns.sort(key=lambda x: x[0])
+            idx._rider_sink_runs[rname] = sruns
+            idx._rider_sink_dates[rname] = [x[0] for x in sruns]
+
+        for rname, hruns in hold_buckets.items():
+            hruns.sort(key=lambda x: x[0])
+            idx._rider_hold_runs[rname] = hruns
+            idx._rider_hold_dates[rname] = [x[0] for x in hruns]
 
         return idx
 
@@ -265,6 +302,29 @@ class RiderHistoryIndex:
         win_makuri_r = (sum(1 for k in win_kims if '捲' in k) + 0.33) / (n_wk + 1.0) if n_wk > 0 else NAN
         win_sashi_r = (sum(1 for k in win_kims if '差' in k) + 0.33) / (n_wk + 1.0) if n_wk > 0 else NAN
 
+        # Follower resilience when line leader sank vs held (strictly pre-race_date)
+        s_dates = self._rider_sink_dates.get(rname)
+        s_cut = bisect_left(s_dates, race_date) if s_dates else 0
+        if s_cut > 0:
+            s_prior = self._rider_sink_runs[rname][:s_cut]
+            n_s = len(s_prior)
+            # Bayesian smoothing toward 0.15 (top2) and 0.25 (top3) with strength 3
+            sink_top2 = (sum(x[1] for x in s_prior) + 0.45) / (n_s + 3.0)
+            sink_top3 = (sum(x[2] for x in s_prior) + 0.75) / (n_s + 3.0)
+            sink_log = log1p(n_s)
+        else:
+            sink_top2, sink_top3, sink_log = NAN, NAN, 0.0
+
+        h_dates = self._rider_hold_dates.get(rname)
+        h_cut = bisect_left(h_dates, race_date) if h_dates else 0
+        if h_cut > 0 and isfinite(sink_top3):
+            h_prior = self._rider_hold_runs[rname][:h_cut]
+            n_h = len(h_prior)
+            hold_top3 = (sum(x[1] for x in h_prior) + 1.5) / (n_h + 3.0)
+            sink_vs_hold = sink_top3 - hold_top3
+        else:
+            sink_vs_hold = NAN
+
         return {
             'hist_runs_log': log1p(len(prior)),
             'hist_recent5_avg_rank': r5_avg_rank,
@@ -283,6 +343,10 @@ class RiderHistoryIndex:
             'hist_win_nige_rate': win_nige_r,
             'hist_win_makuri_rate': win_makuri_r,
             'hist_win_sashi_rate': win_sashi_r,
+            'hist_leader_sink_top3_rate': sink_top3,
+            'hist_leader_sink_top2_rate': sink_top2,
+            'hist_sink_vs_hold_drop': sink_vs_hold,
+            'hist_leader_sink_samples_log': sink_log,
         }
 
     def pair_synergy(self, name_a: str, name_b: str, race_date: str) -> tuple[int, float]:
@@ -456,6 +520,14 @@ class ContextV3:
                     # Feature 21: other_line_when_follower_weak (other-line stalker opportunity)
                     if np.isfinite(prev1_follower_weakness):
                         conditioned[:, 21] = np.where(same_line == 0.0, prev1_follower_weakness, 0.0).astype(np.float32)
+                    # Feature 23: other_line_win_x_switch_ability (when another line won 1st, can this follower switch & survive?)
+                    sink_idx = BASE.index('hist_leader_sink_top3_rate')
+                    is_other_follower = ((same_line == 0.0) & (data[:, pos_idx] >= 2.0)).astype(np.float32)
+                    conditioned[:, 23] = np.where(
+                        is_other_follower == 1.0,
+                        data[:, sink_idx],
+                        0.0,
+                    ).astype(np.float32)
             conditioned[:, 5 + place] = data[:, pts_idx] - self.static[previous, pts_idx]
             conditioned[:, 7 + place] = self.static[previous, style_idx]
             conditioned[:, 9 + place] = self.static[previous, pos_idx]
@@ -767,4 +839,19 @@ def predict_specialized(ensemble: dict[str, Any], contexts: list[ContextV3], *, 
             blended = {t: v / z for t, v in raw.items()}
             out[i] = JointFinish(contexts[i].cars, blended, tail=(0.0, 0.0))
     return out
+
+
+def classify_follower_resilience_ja(history_features: dict[str, float]) -> str:
+    """Classify a follower into a Japanese tactical tag: 自力切替型 / 標準マーク型 / 前依存・共倒れ注意."""
+    sink_top3 = history_features.get('hist_leader_sink_top3_rate')
+    sink_log = history_features.get('hist_leader_sink_samples_log', 0.0)
+    if sink_top3 is None or not isfinite(float(sink_top3)) or float(sink_log or 0.0) < log1p(2):
+        return 'データ蓄積中'
+    val = float(sink_top3)
+    if val >= 0.42:
+        return f'自力切替型（前沈み時3着内{val*100:.0f}%）'
+    if val <= 0.18:
+        return f'前依存・共倒れ注意（前沈み時3着内{val*100:.0f}%）'
+    return f'標準マーク型（前沈み時3着内{val*100:.0f}%）'
+
 
