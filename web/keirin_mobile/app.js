@@ -120,7 +120,12 @@
       card.picks.forEach((p) => {
         const isWinner = card.winning_combo && p.ticket === card.winning_combo;
         const li = el('li', `pick-row${isWinner ? ' is-winner' : ''}`);
-        li.appendChild(renderCarBalls(p.cars));
+        const leftBox = el('div', 'pick-left');
+        leftBox.appendChild(renderCarBalls(p.cars));
+        if (p.weight_label_ja) {
+          leftBox.appendChild(el('span', `weight-pill weight-${p.weight_tier || 'core'}`, p.weight_label_ja));
+        }
+        li.appendChild(leftBox);
 
         const figs = el('div', 'pick-figures');
         figs.appendChild(el('span', null, p.odds_text));

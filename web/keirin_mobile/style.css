@@ -268,6 +268,36 @@ body {
   font-weight: 800;
 }
 
+.pick-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weight-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.weight-heavy {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.weight-core {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.weight-cover {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
 .badge-rank-S {
   background: var(--accent-s);
   color: #ffffff;

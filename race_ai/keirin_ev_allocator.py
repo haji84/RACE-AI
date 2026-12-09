@@ -342,6 +342,7 @@ def allocate_race(
             }
             for t_str, order, prob in tickets
         ]
+        provisional_picks = _annotate_stake_tiers(provisional_picks)
         return {
             **base_out,
             'status': 'PRE_ODDS_PROVISIONAL',
@@ -480,6 +481,7 @@ def allocate_race(
                 'summary_ja': '100円単位の配分でトリガミを解消できないため見送り',
             }
 
+    allocated = _annotate_stake_tiers(allocated)
     total_stake = sum(p['stake_yen'] for p in allocated)
     synth_final = _synthetic_odds([p['odds'] for p in allocated])
     portfolio_ev = (
@@ -502,6 +504,35 @@ def allocate_race(
             f"（合成オッズ{synth_final:.2f}倍／期待値{portfolio_ev:.2f}{note_suffix}）"
         ),
     }
+
+
+def _annotate_stake_tiers(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tag each pick with clear Japanese staking emphasis: 厚張り / 本線 / 押さえ."""
+    if not picks:
+        return []
+    n = len(picks)
+    has_stakes = all(p.get('stake_yen') is not None and p['stake_yen'] > 0 for p in picks)
+    weights = [float(p['stake_yen']) for p in picks] if has_stakes else [max(1e-6, float(p['prob'])) for p in picks]
+    w_sum = fsum(weights)
+    avg_share = 1.0 / n
+
+    out = []
+    for idx, (p, w) in enumerate(zip(picks, weights, strict=True)):
+        share = (w / w_sum) if w_sum > 0 else avg_share
+        share_pct = round(share * 100.0, 1)
+        if n == 1 or (idx < 2 and (share >= 0.28 or share >= avg_share * 1.45)):
+            tier, label_ja = 'heavy', '厚張り'
+        elif share >= 0.14 or share >= avg_share * 0.90:
+            tier, label_ja = 'core', '本線'
+        else:
+            tier, label_ja = 'cover', '押さえ'
+        out.append({
+            **p,
+            'stake_share_pct': share_pct,
+            'weight_tier': tier,
+            'weight_label_ja': label_ja,
+        })
+    return out
 
 
 def _model_dutch_stakes(picks: list[tuple[tuple[int, ...], float]], total_budget_yen: int) -> list[tuple[tuple[int, ...], int]]:

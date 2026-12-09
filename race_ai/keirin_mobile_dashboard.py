@@ -72,7 +72,7 @@ def _assert_clean_text(value, path='root'):
     elif isinstance(value, dict):
         for k, v in value.items():
             # Skip internal non-display machine keys (rank letter, state code, style code)
-            if k in ('rank', 'state_code', 'style_code', 'race_id', 'car', 'cars', 'order'):
+            if k in ('rank', 'state_code', 'style_code', 'weight_tier', 'race_id', 'car', 'cars', 'order'):
                 continue
             _assert_clean_text(v, f'{path}.{k}')
     elif isinstance(value, list):
@@ -150,6 +150,9 @@ def build_race_card(
             'expected_payout_text': (
                 f"{p['expected_payout_yen']:,}円" if p.get('expected_payout_yen') is not None else '—'
             ),
+            'weight_tier': p.get('weight_tier', 'core'),
+            'weight_label_ja': p.get('weight_label_ja', '本線'),
+            'stake_share_pct': p.get('stake_share_pct'),
         })
 
     cal_prob_pct = round(float(decision['calibrated_set_prob']) * 100.0, 1)
