@@ -1,0 +1,108 @@
+"""Tests for odds-independent keirin_learned_order_v3: strict chronological non-leakage,
+odds rejection, history/synergy features, and fit/predict/load_frozen roundtrip.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from race_ai import keirin_learned_order_v3 as v3
+from tests.test_keirin_learned_order_v2 import _make_7car_race
+
+
+def _make_mini_archive(db_path: Path) -> None:
+    con = sqlite3.connect(db_path)
+    con.executescript("""
+        CREATE TABLE results (
+            race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+            kumiban INTEGER, rank INTEGER, is_incident INTEGER, racer_name TEXT,
+            margin TEXT, agari REAL, sb_mark TEXT, fetched_at TEXT
+        );
+        CREATE TABLE line_predictions (
+            race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+            line_no INTEGER, position_in_line INTEGER, line_size INTEGER,
+            kumiban INTEGER, role TEXT, fetched_at TEXT
+        );
+    """)
+    # Past runs on 2026-10-01 and 2026-10-02 (same venue '35' for meeting form!)
+    # Rider A and Rider B rode in line 1 together and finished 1-2 on both days.
+    for day, rk_a, rk_b, ag_a, inc_a in [
+        ('20261001', 1, 2, 11.2, 0),
+        ('20261002', 2, 1, 11.4, 0),
+        ('20261003', 7, 6, 12.9, 1),  # SAME DAY as target race -> MUST NOT LEAK!
+    ]:
+        con.execute(
+            'INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (day, '35', '平塚', 1, 1, rk_a, inc_a, '選手A', '', ag_a, 'B', ''),
+        )
+        con.execute(
+            'INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (day, '35', '平塚', 1, 2, rk_b, 0, '選手B', '', 11.5, '', ''),
+        )
+        con.execute(
+            'INSERT INTO line_predictions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (day, '35', '平塚', 1, 1, 1, 2, 1, '先行', ''),
+        )
+        con.execute(
+            'INSERT INTO line_predictions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (day, '35', '平塚', 1, 1, 2, 2, 2, '番手', ''),
+        )
+    con.commit()
+    con.close()
+
+
+class LearnedOrderV3Tests(unittest.TestCase):
+    def test_history_index_strictly_excludes_same_day_and_future_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'mini.db'
+            _make_mini_archive(db)
+            idx = v3.RiderHistoryIndex.build_from_archives([db])
+
+            # Querying for 20261003 MUST only see 20261001 and 20261002 (NOT the 20261003 crash!)
+            hf_a = idx.rider_features('選手A', '20261003', '35')
+            self.assertAlmostEqual(hf_a['hist_recent5_avg_rank'], 1.5, places=6)
+            self.assertAlmostEqual(hf_a['hist_recent5_agari_mean'], 11.3, places=6)
+            self.assertAlmostEqual(hf_a['hist_recent5_b_rate'], 1.0, places=6)
+            self.assertEqual(hf_a['hist_recent3_incident_flag'], 0.0)
+            self.assertEqual(hf_a['hist_meeting_runs'], 2.0)
+            self.assertAlmostEqual(hf_a['hist_venue_top2_rate'], 1.0, places=6)
+
+            # Querying for 20261004 NOW sees the 20261003 incident flag
+            hf_a_next = idx.rider_features('選手A', '20261004', '35')
+            self.assertEqual(hf_a_next['hist_recent3_incident_flag'], 1.0)
+
+            # Pair synergy between 選手A and 選手B before 20261003: 2/2 one-two finishes
+            pn, prate = idx.pair_synergy('選手A', '選手B', '20261003')
+            self.assertEqual(pn, 2)
+            self.assertAlmostEqual(prate, (2 + 0.4) / (2 + 2.0), places=6)
+
+    def test_v3_rejects_odds_fields_and_fits_predicts_roundtrip(self):
+        card = _make_7car_race(race_id='202610033511', sole_nige=True)
+        with self.assertRaises(ValueError):
+            v3.context({**card, 'odds': {'1-2-3': 5.0}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'mini.db'
+            _make_mini_archive(db)
+            idx = v3.RiderHistoryIndex.build_from_archives([db])
+            car_names = {1: '選手A', 2: '選手B', 3: '選手C', 4: '選手D', 5: '選手E', 6: '選手F', 7: '選手G'}
+
+            examples = []
+            for i in range(12):
+                c = _make_7car_race(race_id=f'2026100335{i+1:02d}', sole_nige=(i % 2 == 0))
+                enriched = idx.enrich_card(c, car_to_name=car_names)
+                ctx = v3.context(enriched)
+                examples.append((ctx, (1, 2, 3) if i % 2 == 0 else (2, 1, 3)))
+
+            booster, manifest, tree_text = v3.fit(examples, num_rounds=8, min_data_in_leaf=2, threads=1)
+            reloaded = v3.load_frozen(manifest, tree_text)
+            joint = next(iter(v3.predict(reloaded, [examples[0][0]], temperature=1.0, threads=1)))
+            self.assertEqual(len(joint.trifectas()), 7 * 6 * 5)
+            self.assertAlmostEqual(sum(joint.trifectas().values()), 1.0, places=6)
+
+
+if __name__ == '__main__':
+    unittest.main()
