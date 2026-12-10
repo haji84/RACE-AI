@@ -105,6 +105,83 @@ class EvAllocatorTests(unittest.TestCase):
         self.assertEqual(res['total_stake_yen'], 0)
         self.assertEqual(res['picks'], [])
 
+    def test_simulate_stacking_roi_strategies_grid_dutch_and_bands(self):
+        # Synthetic S-rank races where top-1 favorite hits with low payout (420 yen):
+        # 6-ticket flat loses money (420/600=0.70), while 2-ticket flat or model-dutch makes profit!
+        ranked = [
+            ((1, 2, 3), 0.30),
+            ((1, 2, 4), 0.16),
+            ((2, 1, 3), 0.11),
+            ((1, 3, 2), 0.08),
+            ((2, 1, 4), 0.06),
+            ((1, 2, 5), 0.05),
+            ((3, 1, 2), 0.03),
+            ((4, 1, 2), 0.02),
+        ]
+        rows = [
+            {
+                'race_id': f'20261101_01_{i:02d}',
+                'rank': 'S',
+                'play_style': 'SOLID_SUJI',
+                'ranked_trifectas': ranked,
+                'actual_payouts': {(1, 2, 3): 420},
+            }
+            for i in range(1, 5)
+        ] + [
+            {
+                'race_id': f'20261102_01_{i:02d}',
+                'rank': 'A',
+                'play_style': 'TACTICAL_UPSET',
+                'ranked_trifectas': ranked,
+                'actual_payouts': {(2, 1, 3): 1800},
+            }
+            for i in range(1, 5)
+        ]
+        sim = alloc.simulate_stacking_roi_strategies(rows, dutch_race_budget_yen=1000)
+        s_top2_flat = sim['rank_budget_grid']['S']['top2']['flat']
+        s_top6_flat = sim['rank_budget_grid']['S']['top6']['flat']
+        s_top6_dutch = sim['rank_budget_grid']['S']['top6']['model_dutch']
+        self.assertEqual(s_top2_flat['races'], 4)
+        self.assertGreater(s_top2_flat['roi'], s_top6_flat['roi'])
+        self.assertGreater(s_top6_dutch['roi'], s_top6_flat['roi'])
+        # Mid-prob band (0.08<=p<0.15) contains (2,1,3) with 1800 payout on 4 of 8 races -> strong ROI
+        mid_band = sim['probability_band_ticket_roi']['all_races_top12']['0.08<=p<0.15_solid']
+        self.assertGreater(mid_band['tickets'], 0)
+        self.assertGreater(mid_band['roi'], 1.0)
+        self.assertIn('hybrid_S2_A6_dutch', sim['portfolio_strategies'])
+
+    def test_empirical_defaults_s_rank_two_ticket_cap_and_overbet_ev_cut(self):
+        cfg = alloc.AllocatorConfig()
+        self.assertEqual(cfg.s_rank_max_tickets, 2)
+        self.assertEqual(cfg.a_rank_max_tickets, 6)
+        self.assertEqual(cfg.solid_min_ev, 1.00)
+        self.assertEqual(cfg.min_synthetic_odds, 1.25)
+
+        # S-rank with 6 shortlist candidates must be capped to top-2 dutching by default
+        dec_s = _decision(
+            'S', 'SOLID_SUJI',
+            [[1, 5, 2], [1, 5, 4], [5, 1, 2], [1, 5, 3], [5, 1, 4], [1, 2, 5]],
+            [0.28, 0.16, 0.10, 0.06, 0.04, 0.04],
+            0.68,
+        )
+        odds_s = {
+            '1-5-2': 5.5, '1-5-4': 9.8, '5-1-2': 14.0,
+            '1-5-3': 22.0, '5-1-4': 30.0, '1-2-5': 35.0,
+        }
+        res_s = alloc.allocate_race(dec_s, odds_map=odds_s)
+        self.assertEqual(res_s['status'], 'ALLOCATED')
+        self.assertEqual(len(res_s['picks']), 2)
+        self.assertEqual(res_s['recommended_max_tickets'], 2)
+        self.assertIn('2点', res_s['allocation_policy_ja'])
+
+        # Over-bet favorite (prob=0.28, odds=3.0 -> conservative_ev = 0.28*3.0*0.95 = 0.798 < 1.00) is cut
+        odds_overbet = {'1-5-2': 3.0, '1-5-4': 9.8}
+        res_cut = alloc.allocate_race(dec_s, odds_map=odds_overbet)
+        self.assertEqual(res_cut['status'], 'ALLOCATED')
+        self.assertEqual([p['ticket'] for p in res_cut['picks']], ['1-5-4'])
+
 
 if __name__ == '__main__':
     unittest.main()
+
+

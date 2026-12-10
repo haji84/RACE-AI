@@ -1,0 +1,132 @@
+name: KEIRIN mobile dashboard daily update
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Target JST date YYYY-MM-DD (empty = today JST)'
+        required: false
+        default: ''
+        type: string
+      mode:
+        description: 'Pipeline input mode: demo, archive_replay, or cards_json'
+        required: false
+        default: 'demo'
+        type: choice
+        options:
+          - demo
+          - archive_replay
+          - cards_json
+      cards_json_path:
+        description: 'Path to cards JSON when mode=cards_json'
+        required: false
+        default: ''
+        type: string
+      odds_json_path:
+        description: 'Optional path to live odds JSON when mode=cards_json'
+        required: false
+        default: ''
+        type: string
+      results_json_path:
+        description: 'Optional path to settled results JSON when mode=cards_json'
+        required: false
+        default: ''
+        type: string
+  schedule:
+    # Opt-in daily morning & evening JST update (gated by repository variable below)
+    - cron: '15 23 * * *'
+    - cron: '30 11 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keirin-mobile-dashboard-update-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ARCHIVE_COMMIT: '2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2'
+  KEIRIN_Q4_DB_SHA256: 'd915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  build-mobile-dashboard:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      vars.RACE_AI_KEIRIN_MOBILE_DASHBOARD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pipeline dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -r research/chatgpt_dt_r1/requirements.txt \
+            'lightgbm==4.6.0' \
+            'pytest>=8,<10'
+
+      - name: Verify mobile dashboard, EV allocator, and pipeline unit contracts
+        run: |
+          pytest -v \
+            tests/test_keirin_ev_allocator.py \
+            tests/test_keirin_mobile_dashboard.py \
+            tests/test_keirin_mobile_daily_pipeline.py
+
+      - name: Generate 100%-Japanese mobile dashboard JSON
+        env:
+          INPUT_DAY: ${{ inputs.day || '' }}
+          INPUT_MODE: ${{ inputs.mode || 'demo' }}
+          INPUT_CARDS: ${{ inputs.cards_json_path || '' }}
+          INPUT_ODDS: ${{ inputs.odds_json_path || '' }}
+          INPUT_RESULTS: ${{ inputs.results_json_path || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/keirin-mobile-site"
+          rm -rf "$out_dir"
+          cp -r "$GITHUB_WORKSPACE/web/keirin_mobile" "$out_dir"
+
+          target_day="$INPUT_DAY"
+          if [ -z "$target_day" ]; then
+            target_day="$(TZ='Asia/Tokyo' date +%Y-%m-%d)"
+          fi
+
+          if [ "$INPUT_MODE" = "demo" ]; then
+            PYTHONPATH="$GITHUB_WORKSPACE" python -m race_ai.keirin_mobile_dashboard \
+              --out "$out_dir/data/latest.json"
+          elif [ "$INPUT_MODE" = "archive_replay" ]; then
+            work="${RUNNER_TEMP}/keirin-mobile-archive"
+            mkdir -p "$work"
+            db_q4="$work/keirin_2026q4.db"
+            curl -fsSL "https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data/keirin_2026q4.db" -o "$db_q4"
+            echo "${KEIRIN_Q4_DB_SHA256}  ${db_q4}" | sha256sum -c -
+            replay_day="${INPUT_DAY:-2026-11-22}"
+            PYTHONPATH="$GITHUB_WORKSPACE" python -m scripts.keirin_mobile_daily_pipeline \
+              --day "$replay_day" \
+              --archive-db "$db_q4" \
+              --out "$out_dir/data/latest.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$INPUT_MODE" = "cards_json" ]; then
+            args=(--day "$target_day" --cards-json "$INPUT_CARDS" --out "$out_dir/data/latest.json")
+            if [ -n "$INPUT_ODDS" ]; then
+              args+=(--odds-json "$INPUT_ODDS")
+            fi
+            if [ -n "$INPUT_RESULTS" ]; then
+              args+=(--results-json "$INPUT_RESULTS")
+            fi
+            PYTHONPATH="$GITHUB_WORKSPACE" python -m scripts.keirin_mobile_daily_pipeline "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload mobile dashboard bundle artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keirin-mobile-dashboard-${{ github.sha }}
+          path: ${{ runner.temp }}/keirin-mobile-site/
+          if-no-files-found: error
+          retention-days: 14
