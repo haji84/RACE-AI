@@ -66,6 +66,11 @@ HISTORY_NUMERIC = (
     'hist_sink_vs_hold_drop',
     'hist_leader_sink_samples_log',
     'third_tsukinuke_potential',
+    'hist_b_hold_top3_rate',
+    'hist_b_hold_win_rate',
+    'hist_makuri_fail_rate',
+    'hist_h2h_vs_field_win_rate',
+    'hist_h2h_vs_field_meetings_log',
 )
 
 BASE = v2.BASE + HISTORY_NUMERIC
@@ -84,6 +89,8 @@ CONDITIONAL_V3 = (
     'contested_other_leader_2nd_boost',
     'third_win_to_same_line_2nd',
     'solo_chain_in_chaos',
+    'h2h_vs_prev1_win_rate',
+    'bante_win_x_leader_b_hold',
 )
 CONDITIONAL = v2.CONDITIONAL + CONDITIONAL_V3
 FEATURES = BASE + CONDITIONAL
@@ -126,6 +133,15 @@ class RiderHistoryIndex:
         self._rider_sink_dates: dict[str, list[str]] = {}
         self._rider_hold_runs: dict[str, list[tuple[str, int]]] = {}
         self._rider_hold_dates: dict[str, list[str]] = {}
+        # B-take (front-runner push/tsuppari) hold vs fade: (ymd, top1, top3)
+        self._rider_b_runs: dict[str, list[tuple[str, int, int]]] = {}
+        self._rider_b_dates: dict[str, list[str]] = {}
+        # Non-B line-leader (makuri attempt) fail vs succeed: (ymd, failed_4plus)
+        self._rider_makuri_runs: dict[str, list[tuple[str, int]]] = {}
+        self._rider_makuri_dates: dict[str, list[str]] = {}
+        # Direct H2H: canonical (name_a < name_b) -> sorted list of (ymd, a_beat_b)
+        self._h2h_runs: dict[tuple[str, str], list[tuple[str, int]]] = {}
+        self._h2h_dates: dict[tuple[str, str], list[str]] = {}
         # race_id -> (wind_speed, is_rain)
         self._race_weather: dict[str, tuple[float | None, float]] = {}
 
@@ -184,7 +200,7 @@ class RiderHistoryIndex:
             finally:
                 con.close()
 
-        # Group by race to populate rider runs, pair synergy, and follower resilience
+        # Group by race to populate rider runs, pair synergy, follower resilience, B-hold, makuri-fail, and H2H
         by_race: dict[tuple[str, str, int], list[tuple[int, str, int | None, float | None, int, int, int]]] = defaultdict(list)
         for (ymd, vcode, rno, car), vals in raw_results.items():
             by_race[(ymd, vcode, rno)].append((car, *vals))
@@ -193,18 +209,41 @@ class RiderHistoryIndex:
         pair_buckets: dict[tuple[str, str], list] = defaultdict(list)
         sink_buckets: dict[str, list] = defaultdict(list)
         hold_buckets: dict[str, list] = defaultdict(list)
+        b_buckets: dict[str, list] = defaultdict(list)
+        makuri_buckets: dict[str, list] = defaultdict(list)
+        h2h_buckets: dict[tuple[str, str], list] = defaultdict(list)
 
         for (ymd, vcode, rno), members in sorted(by_race.items()):
             ord_day = _parse_ymd(ymd)
             win_kim = race_kimarite.get((ymd, vcode, rno), '')
             by_line: dict[int, list[tuple[int, str, int | None, int]]] = defaultdict(list)
+            ranked_members: list[tuple[str, int]] = []
             for car, rname, rk, ag, has_b, has_s, is_inc in members:
                 rk_kim = win_kim if rk == 1 else ''
                 rider_buckets[rname].append((ymd, ord_day, vcode, rk, ag, has_b, has_s, is_inc, rk_kim))
+                if rk is not None and not is_inc:
+                    ranked_members.append((rname, rk))
+                if has_b:
+                    b_buckets[rname].append((ymd, 1 if rk == 1 else 0, 1 if (rk is not None and rk <= 3 and not is_inc) else 0))
                 lp = raw_lines.get((ymd, vcode, rno, car))
                 if lp is not None:
                     lno, pos = lp
                     by_line[lno].append((pos, rname, rk, is_inc))
+                    if pos == 1 and not has_b:
+                        makuri_failed = 1 if (is_inc or rk is None or rk >= 4) else 0
+                        makuri_buckets[rname].append((ymd, makuri_failed))
+            # Direct Head-to-Head pairwise finish outcomes within the race
+            m_len = len(ranked_members)
+            for i in range(m_len):
+                n1, r1 = ranked_members[i]
+                for j in range(i + 1, m_len):
+                    n2, r2 = ranked_members[j]
+                    if n1 == n2 or r1 == r2:
+                        continue
+                    if n1 < n2:
+                        h2h_buckets[(n1, n2)].append((ymd, 1 if r1 < r2 else 0))
+                    else:
+                        h2h_buckets[(n2, n1)].append((ymd, 1 if r2 < r1 else 0))
             for _, line_members in by_line.items():
                 if len(line_members) < 2:
                     continue
@@ -250,6 +289,21 @@ class RiderHistoryIndex:
             hruns.sort(key=lambda x: x[0])
             idx._rider_hold_runs[rname] = hruns
             idx._rider_hold_dates[rname] = [x[0] for x in hruns]
+
+        for rname, bruns in b_buckets.items():
+            bruns.sort(key=lambda x: x[0])
+            idx._rider_b_runs[rname] = bruns
+            idx._rider_b_dates[rname] = [x[0] for x in bruns]
+
+        for rname, mruns in makuri_buckets.items():
+            mruns.sort(key=lambda x: x[0])
+            idx._rider_makuri_runs[rname] = mruns
+            idx._rider_makuri_dates[rname] = [x[0] for x in mruns]
+
+        for hkey, h2h_r in h2h_buckets.items():
+            h2h_r.sort(key=lambda x: x[0])
+            idx._h2h_runs[hkey] = h2h_r
+            idx._h2h_dates[hkey] = [x[0] for x in h2h_r]
 
         return idx
 
@@ -331,6 +385,27 @@ class RiderHistoryIndex:
         else:
             sink_vs_hold = NAN
 
+        # B-take (tsuppari/front-running) hold vs fade rate (strictly pre-race_date)
+        b_dates = self._rider_b_dates.get(rname)
+        b_cut = bisect_left(b_dates, race_date) if b_dates else 0
+        if b_cut > 0:
+            b_prior = self._rider_b_runs[rname][:b_cut]
+            n_b = len(b_prior)
+            b_hold_win = (sum(x[1] for x in b_prior) + 0.45) / (n_b + 3.0)
+            b_hold_top3 = (sum(x[2] for x in b_prior) + 1.2) / (n_b + 3.0)
+        else:
+            b_hold_win, b_hold_top3 = NAN, NAN
+
+        # Non-B line-leader (makuri attempt) fail vs succeed rate (strictly pre-race_date)
+        m_dates = self._rider_makuri_dates.get(rname)
+        m_cut = bisect_left(m_dates, race_date) if m_dates else 0
+        if m_cut > 0:
+            m_prior = self._rider_makuri_runs[rname][:m_cut]
+            n_m = len(m_prior)
+            makuri_fail = (sum(x[1] for x in m_prior) + 1.2) / (n_m + 3.0)
+        else:
+            makuri_fail = NAN
+
         return {
             'hist_runs_log': log1p(len(prior)),
             'hist_recent5_avg_rank': r5_avg_rank,
@@ -353,7 +428,32 @@ class RiderHistoryIndex:
             'hist_leader_sink_top2_rate': sink_top2,
             'hist_sink_vs_hold_drop': sink_vs_hold,
             'hist_leader_sink_samples_log': sink_log,
+            'hist_b_hold_top3_rate': b_hold_top3,
+            'hist_b_hold_win_rate': b_hold_win,
+            'hist_makuri_fail_rate': makuri_fail,
+            'hist_h2h_vs_field_win_rate': NAN,  # filled at race level
+            'hist_h2h_vs_field_meetings_log': 0.0,
         }
+
+    def h2h_record(self, name_a: str, name_b: str, race_date: str) -> tuple[int, int]:
+        """Return strictly pre-``race_date`` ``(a_wins, total_meetings)`` for direct H2H."""
+        na, nb = _norm_name(name_a), _norm_name(name_b)
+        if not na or not nb or na == nb:
+            return 0, 0
+        if na < nb:
+            hkey, flip = (na, nb), False
+        else:
+            hkey, flip = (nb, na), True
+        dates = self._h2h_dates.get(hkey)
+        if not dates:
+            return 0, 0
+        cut = bisect_left(dates, race_date)
+        if cut == 0:
+            return 0, 0
+        prior = self._h2h_runs[hkey][:cut]
+        total = len(prior)
+        first_wins = sum(x[1] for x in prior)
+        return (total - first_wins, total) if flip else (first_wins, total)
 
     def pair_synergy(self, name_a: str, name_b: str, race_date: str) -> tuple[int, float]:
         """Return strictly pre-``race_date`` ``(coop_runs, onetwo_rate)`` for a rider pair."""
@@ -437,8 +537,11 @@ class RiderHistoryIndex:
                 hf['hist_recent5_agari_rel_field'] = hf['hist_recent5_agari_mean'] - field_agari
             r['history_features'] = hf
 
-        # Pairwise cooperation matrix for conditional stage-2/3 lookup
+        # Pairwise cooperation matrix & direct H2H matrix for conditional stage-2/3 lookup
         pair_coop_matrix: dict[str, float] = {}
+        h2h_matrix: dict[str, float] = {}
+        h2h_wins_by_car: dict[int, int] = defaultdict(int)
+        h2h_tot_by_car: dict[int, int] = defaultdict(int)
         cars_sorted = sorted(int(r['car']) for r in riders)
         for i, c1 in enumerate(cars_sorted):
             n1 = car_to_name.get(c1, '')
@@ -448,11 +551,31 @@ class RiderHistoryIndex:
                 if pn > 0 and isfinite(prate):
                     pair_coop_matrix[f'{c1}-{c2}'] = prate
                     pair_coop_matrix[f'{c2}-{c1}'] = prate
+                w1, tot = self.h2h_record(n1, n2, race_date)
+                if tot > 0:
+                    h2h_wins_by_car[c1] += w1
+                    h2h_tot_by_car[c1] += tot
+                    h2h_wins_by_car[c2] += (tot - w1)
+                    h2h_tot_by_car[c2] += tot
+                    h2h_matrix[f'{c1}-{c2}'] = (w1 + 1.0) / (tot + 2.0)
+                    h2h_matrix[f'{c2}-{c1}'] = ((tot - w1) + 1.0) / (tot + 2.0)
+
+        for r in riders:
+            car = int(r['car'])
+            tot = h2h_tot_by_car.get(car, 0)
+            hf = r['history_features']
+            if tot > 0:
+                hf['hist_h2h_vs_field_win_rate'] = (h2h_wins_by_car[car] + 1.0) / (tot + 2.0)
+                hf['hist_h2h_vs_field_meetings_log'] = log1p(tot)
+            else:
+                hf['hist_h2h_vs_field_win_rate'] = NAN
+                hf['hist_h2h_vs_field_meetings_log'] = 0.0
 
         return {
             **v2_card,
             'riders': riders,
             'pair_coop_matrix': pair_coop_matrix,
+            'h2h_matrix': h2h_matrix,
         }
 
 
@@ -463,6 +586,7 @@ class ContextV3:
     static: np.ndarray
     lines: tuple[int, ...] | None
     pair_coop: np.ndarray  # (n_cars, n_cars) historical 1-2 rate (NaN if none)
+    h2h: np.ndarray | None = None  # (n_cars, n_cars) direct H2H win rate of row vs col
     meta: dict = field(default_factory=dict)
 
     def choices(self, prefix):
@@ -642,6 +766,18 @@ class ContextV3:
                 else:
                     conditioned[:, 28] = np.where(cand_solo, 0.8 * chaos_m, 0.0).astype(np.float32)
 
+        # v3.7 Direct H2H vs 1st-place rider (Feature 29) & bante-win x leader B-hold (Feature 30)
+        if len(prefix) >= 1:
+            p0 = prefix[0]
+            if self.h2h is not None:
+                conditioned[:, 29] = self.h2h[list(options), p0]
+            if self.lines is not None and self.static[p0, pos_idx] == 2.0:
+                b_hold_idx = BASE.index('hist_b_hold_top3_rate')
+                is_same_leader = (conditioned[:, 1] == 1.0) & (data[:, pos_idx] == 1.0)
+                conditioned[:, 30] = np.where(is_same_leader, data[:, b_hold_idx], 0.0).astype(np.float32)
+            else:
+                conditioned[:, 30] = 0.0
+
         return options, np.column_stack((data, conditioned))
 
 
@@ -706,7 +842,7 @@ def context(race: dict[str, Any], *, venue_geometry=None) -> ContextV3:
 
     v2_card = {
         k: val for k, val in race.items()
-        if k != 'pair_coop_matrix'
+        if k not in ('pair_coop_matrix', 'h2h_matrix')
     }
     v2_card['riders'] = v2_riders
     base_ctx = v2.context(v2_card, venue_geometry=venue_geometry)
@@ -756,6 +892,15 @@ def context(race: dict[str, Any], *, venue_geometry=None) -> ContextV3:
             if c1 in car_to_idx and c2 in car_to_idx and isfinite(float(val)):
                 pair_mat[car_to_idx[c1], car_to_idx[c2]] = float(val)
 
+    h2h_mat = np.full((n, n), np.nan, dtype=np.float32)
+    raw_h2h = race.get('h2h_matrix') or {}
+    for k_str, val in raw_h2h.items():
+        parts = str(k_str).split('-')
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            c1, c2 = int(parts[0]), int(parts[1])
+            if c1 in car_to_idx and c2 in car_to_idx and isfinite(float(val)):
+                h2h_mat[car_to_idx[c1], car_to_idx[c2]] = float(val)
+
     static_v3 = np.column_stack((base_ctx.static, hist_mat))
     return ContextV3(
         race_id=base_ctx.race_id,
@@ -763,6 +908,7 @@ def context(race: dict[str, Any], *, venue_geometry=None) -> ContextV3:
         static=static_v3,
         lines=base_ctx.lines,
         pair_coop=pair_mat,
+        h2h=h2h_mat,
         meta=dict(base_ctx.meta),
     )
 

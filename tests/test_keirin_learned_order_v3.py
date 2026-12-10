@@ -251,6 +251,42 @@ class LearnedOrderV3Tests(unittest.TestCase):
         self.assertGreater(float(x_s[opts_s.index(1), sol_idx]), 1.2)
         self.assertGreater(float(x_s[opts_s.index(0), sol_idx]), 1.0)
 
+    def test_v37_h2h_b_hold_and_makuri_fail_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'h2h.db'
+            con = sqlite3.connect(db)
+            con.executescript("""
+                CREATE TABLE results (
+                    race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+                    kumiban INTEGER, rank INTEGER, is_incident INTEGER, racer_name TEXT,
+                    margin TEXT, agari REAL, sb_mark TEXT, fetched_at TEXT
+                );
+                CREATE TABLE line_predictions (
+                    race_date TEXT, venue_code TEXT, venue_name TEXT, rno INTEGER,
+                    line_no INTEGER, position_in_line INTEGER, line_size INTEGER,
+                    kumiban INTEGER, role TEXT, fetched_at TEXT
+                );
+            """)
+            # Across 4 prior meetings:
+            # 粘先行 takes B and finishes 1st/2nd every time (high B-hold, beats 垂捲り 4-0 in H2H)
+            # 垂捲り is non-B leader (pos=1, no B) and fails to 6th every time (high makuri-fail)
+            for d_i in range(1, 5):
+                ymd = f'2026100{d_i}'
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 1, 1, 0, '粘先行', '', 11.4, 'B', ''))
+                con.execute('INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 2, 6, 0, '垂捲り', '', 12.1, '', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 1, 1, 1, 1, '先行', ''))
+                con.execute('INSERT INTO line_predictions VALUES (?,?,?,?,?,?,?,?,?,?)', (ymd, '35', '平塚', 1, 2, 1, 1, 2, '自在', ''))
+            con.commit()
+            con.close()
+
+            idx = v3.RiderHistoryIndex.build_from_archives([db])
+            self.assertEqual(idx.h2h_record('粘先行', '垂捲り', '20261010'), (4, 4))
+            self.assertEqual(idx.h2h_record('垂捲り', '粘先行', '20261010'), (0, 4))
+            hf_b = idx.rider_features('粘先行', '20261010', '35')
+            hf_m = idx.rider_features('垂捲り', '20261010', '35')
+            self.assertGreater(hf_b['hist_b_hold_top3_rate'], 0.70)
+            self.assertGreater(hf_m['hist_makuri_fail_rate'], 0.70)
+
 
 if __name__ == '__main__':
     unittest.main()
