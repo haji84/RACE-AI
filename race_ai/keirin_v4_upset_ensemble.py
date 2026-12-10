@@ -16,12 +16,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import permutations
 from math import isfinite, log
 from typing import Any
 
 import lightgbm as lgb
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 
 from . import keirin_learned_order_v2 as v2
 from . import keirin_learned_order_v3 as v3
@@ -78,6 +79,56 @@ UPSET_FEATURES = (
     'bank_straight_m',
     'is_girls',
 )
+
+STAGE2_EXTRA_FEATURES = (
+    's2_is_direct_bante_of_p0',
+    's2_is_direct_bante_x_straight',
+    's2_is_leader_beaten_by_bante',
+    's2_is_leader_beaten_x_b_hold',
+    's2_is_3rd_behind_bante_win',
+    's2_is_strongest_rival_leader',
+    's2_pts_rank_remaining',
+    's2_pts_gap_best_remaining',
+    's2_pts_vs_remaining_mean',
+    's2_top2_rate_vs_remaining',
+    's2_agari_vs_remaining',
+    's2_h2h_vs_remaining_mean',
+)
+
+FEATURES_V4_STAGE2 = FEATURES_V4 + STAGE2_EXTRA_FEATURES
+
+STAGE3_EXTRA_FEATURES = (
+    's3_is_12_same_line',
+    's3_is_12_suji_pattern',
+    's3_is_3rd_behind_12_suji',
+    's3_is_3rd_behind_12_x_straight',
+    's3_is_fading_leader_3rd',
+    's3_is_strongest_rival_leader',
+    's3_is_direct_follower_of_p1',
+    's3_is_direct_follower_of_p0_cross',
+    's3_pts_rank_remaining',
+    's3_pts_gap_best_remaining',
+    's3_pts_vs_remaining_mean',
+    's3_top3_rate_vs_remaining',
+    's3_agari_vs_remaining',
+    's3_h2h_vs_remaining_mean',
+    's3_pair_coop_with_p1',
+    's3_h2h_vs_p1',
+)
+
+FEATURES_V4_STAGE3 = FEATURES_V4 + STAGE3_EXTRA_FEATURES
+
+_IDX_PTS = BASE_V4.index('points')
+_IDX_TOP2 = BASE_V4.index('top2_rate')
+_IDX_H_TOP2 = BASE_V4.index('hist_recent5_top2_rate')
+_IDX_TOP3 = BASE_V4.index('top3_rate')
+_IDX_H_TOP3 = BASE_V4.index('hist_recent5_top3_rate')
+_IDX_H_AGARI = BASE_V4.index('hist_recent5_agari_mean')
+_IDX_B_HOLD = BASE_V4.index('hist_b_hold_top3_rate')
+_IDX_SINK_T3 = BASE_V4.index('hist_leader_sink_top3_rate')
+_IDX_ROLE = BASE_V4.index('line_role')
+_IDX_SOLO = BASE_V4.index('is_solo')
+_IDX_STRAIGHT = BASE_V4.index('bank_straight_m')
 
 
 @dataclass(frozen=True)
@@ -269,9 +320,10 @@ def fit_v4_order(
     feature_fraction: float = 0.80,
     l2: float = 8.0,
     threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
 ) -> lgb.Booster:
     """Fit conditional LightGBM order booster on v4.0 130-feature matrix."""
-    rows, targets, offsets = [], [], [0]
+    rows, targets, offsets, row_weights = [], [], [0], []
     for ctx, winners in examples:
         place_of = {car: i for i, car in enumerate(ctx.cars)}
         finish_list = (
@@ -279,6 +331,8 @@ def fit_v4_order(
             if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
             else list(winners)
         )
+        base_w = float(sample_weights.get(ctx.race_id, 1.0)) if sample_weights else 1.0
+        tie_w = base_w / max(1, len(finish_list))
         for finish in finish_list:
             if not all(c in place_of for c in finish[:3]):
                 continue
@@ -289,17 +343,25 @@ def fit_v4_order(
                 rows.append(matrix)
                 targets.append(target)
                 offsets.append(offsets[-1] + len(options))
+                if sample_weights is not None or len(finish_list) > 1:
+                    row_weights.extend([tie_w] * len(options))
+                else:
+                    row_weights.extend([1.0] * len(options))
                 chosen.append(place_of[winner])
 
     x = np.vstack(rows)
     y = np.asarray(targets, dtype=np.int32)
     off = np.asarray(offsets, dtype=np.int32)
+    w_arr = np.asarray(row_weights, dtype=np.float64) if sample_weights is not None else None
 
     def objective(preds, _data):
         probs = v2.group_softmax(preds, off)
         grad = probs.copy()
         grad[off[:-1] + y] -= 1.0
         hess = np.maximum(probs * (1.0 - probs), 1e-6)
+        if w_arr is not None:
+            grad *= w_arr
+            hess *= w_arr
         return grad, hess
 
     dataset = lgb.Dataset(
@@ -341,11 +403,13 @@ def fit_inclusion_models(
     num_leaves: int = 31,
     min_data_in_leaf: int = 120,
     threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
 ) -> tuple[lgb.Booster, lgb.Booster]:
     """Fit direct Top-2 and Top-3 rider inclusion LightGBM binary classifiers on BASE_V4."""
     xs = []
     y2s = []
     y3s = []
+    ws = []
     for ctx, winners in examples:
         finish_list = (
             [winners]
@@ -359,8 +423,12 @@ def fit_inclusion_models(
         xs.append(ctx.static)
         y2s.extend(1.0 if car in top2_cars else 0.0 for car in ctx.cars)
         y3s.extend(1.0 if car in top3_cars else 0.0 for car in ctx.cars)
+        if sample_weights is not None:
+            w = float(sample_weights.get(ctx.race_id, 1.0))
+            ws.extend([w] * len(ctx.cars))
 
     x_mat = np.vstack(xs)
+    w_vec = np.asarray(ws, dtype=np.float32) if sample_weights is not None else None
     cat_idx = [BASE_V4.index(name) for name in CATEGORICAL_V4 if name in BASE_V4]
     params = {
         'objective': 'binary',
@@ -376,8 +444,14 @@ def fit_inclusion_models(
         'verbosity': -1,
         'seed': 42,
     }
-    d2 = lgb.Dataset(x_mat, label=np.asarray(y2s, dtype=np.float32), feature_name=list(BASE_V4), categorical_feature=cat_idx)
-    d3 = lgb.Dataset(x_mat, label=np.asarray(y3s, dtype=np.float32), feature_name=list(BASE_V4), categorical_feature=cat_idx)
+    d2 = lgb.Dataset(
+        x_mat, label=np.asarray(y2s, dtype=np.float32), weight=w_vec,
+        feature_name=list(BASE_V4), categorical_feature=cat_idx,
+    )
+    d3 = lgb.Dataset(
+        x_mat, label=np.asarray(y3s, dtype=np.float32), weight=w_vec,
+        feature_name=list(BASE_V4), categorical_feature=cat_idx,
+    )
     m2 = lgb.train(params, d2, num_boost_round=num_rounds)
     m3 = lgb.train(params, d3, num_boost_round=num_rounds)
     return m2, m3
@@ -655,3 +729,930 @@ def fit_upset_classifiers(
         lgb.train(params, dm, num_boost_round=num_rounds),
         lgb.train(params, db, num_boost_round=num_rounds),
     )
+
+
+def stage3_choices(ctx: ContextV4, p0: int, p1: int) -> tuple[tuple[int, ...], np.ndarray]:
+    """Build the 146-feature Stage-3 matrix (3rd | 1st=p0, 2nd=p1) for all remaining riders."""
+    options, base_mat = ctx.choices((p0, p1))
+    m = len(options)
+    extra = np.full((m, len(STAGE3_EXTRA_FEATURES)), np.nan, dtype=np.float32)
+
+    static = ctx.static
+    lines = ctx.lines
+    pts = static[:, _IDX_PTS]
+    roles = static[:, _IDX_ROLE]
+    solos = static[:, _IDX_SOLO]
+    straight = float(static[0, _IDX_STRAIGHT]) if (len(static) > 0 and np.isfinite(static[0, _IDX_STRAIGHT])) else 50.0
+    straight_scale = straight / 50.0
+
+    l0 = lines[p0] if lines is not None else -1
+    l1 = lines[p1] if lines is not None else -2
+    is_12_same = 1.0 if (lines is not None and l0 == l1 and solos[p0] != 1.0 and solos[p1] != 1.0) else 0.0
+    r0 = float(roles[p0]) if np.isfinite(roles[p0]) else 0.0
+    r1 = float(roles[p1]) if np.isfinite(roles[p1]) else 0.0
+    if is_12_same == 1.0:
+        if r0 == 1.0 and r1 == 2.0:
+            suji_pattern = 1.0
+        elif r0 == 2.0 and r1 == 1.0:
+            suji_pattern = 2.0
+        elif r0 >= 2.0 and r1 >= 2.0:
+            suji_pattern = 3.0
+        else:
+            suji_pattern = 0.0
+    else:
+        suji_pattern = 0.0
+
+    strongest_rival_leader = -1
+    if is_12_same == 1.0 and lines is not None:
+        best_rival_pts = -1e9
+        for idx in options:
+            if lines[idx] != l0 and solos[idx] != 1.0 and roles[idx] == 1.0:
+                pv = float(pts[idx]) if np.isfinite(pts[idx]) else -1e8
+                if pv > best_rival_pts:
+                    best_rival_pts = pv
+                    strongest_rival_leader = idx
+
+    rem_pts = [float(pts[i]) if np.isfinite(pts[i]) else NAN for i in options]
+    valid_pts = [v for v in rem_pts if isfinite(v)]
+    best_rem_pts = max(valid_pts) if valid_pts else NAN
+    mean_rem_pts = (sum(valid_pts) / len(valid_pts)) if valid_pts else NAN
+    pts_order = sorted(
+        range(m),
+        key=lambda k: (-(rem_pts[k] if isfinite(rem_pts[k]) else -1e9), ctx.cars[options[k]]),
+    )
+    pts_rank_map = {k: float(rk) for rk, k in enumerate(pts_order, start=1)}
+
+    rem_t3 = []
+    rem_ag = []
+    for i in options:
+        t3v = float(static[i, _IDX_TOP3]) if np.isfinite(static[i, _IDX_TOP3]) else (
+            float(static[i, _IDX_H_TOP3]) if np.isfinite(static[i, _IDX_H_TOP3]) else NAN
+        )
+        agv = float(static[i, _IDX_H_AGARI]) if np.isfinite(static[i, _IDX_H_AGARI]) else NAN
+        rem_t3.append(t3v)
+        rem_ag.append(agv)
+    valid_t3 = [v for v in rem_t3 if isfinite(v)]
+    valid_ag = [v for v in rem_ag if isfinite(v)]
+    mean_t3 = (sum(valid_t3) / len(valid_t3)) if valid_t3 else NAN
+    mean_ag = (sum(valid_ag) / len(valid_ag)) if valid_ag else NAN
+
+    for k, idx in enumerate(options):
+        my_role = float(roles[idx]) if np.isfinite(roles[idx]) else 0.0
+        my_line = lines[idx] if lines is not None else -3
+        is_3rd_suji = (
+            1.0
+            if (is_12_same == 1.0 and my_line == l0 and my_role == 3.0 and {r0, r1} == {1.0, 2.0})
+            else 0.0
+        )
+        fading_leader = 0.0
+        if lines is not None and my_role == 1.0 and (my_line == l0 or my_line == l1):
+            bh = float(static[idx, _IDX_B_HOLD]) if np.isfinite(static[idx, _IDX_B_HOLD]) else 0.40
+            fading_leader = bh
+
+        direct_f_p1 = (
+            1.0
+            if (lines is not None and my_line == l1 and solos[idx] != 1.0 and r1 >= 1.0 and my_role == r1 + 1.0)
+            else 0.0
+        )
+        direct_f_p0_cross = (
+            1.0
+            if (is_12_same == 0.0 and lines is not None and my_line == l0 and solos[idx] != 1.0 and r0 >= 1.0 and my_role == r0 + 1.0)
+            else 0.0
+        )
+
+        extra[k, 0] = is_12_same
+        extra[k, 1] = suji_pattern
+        extra[k, 2] = is_3rd_suji
+        extra[k, 3] = is_3rd_suji * straight_scale
+        extra[k, 4] = fading_leader
+        extra[k, 5] = 1.0 if idx == strongest_rival_leader else 0.0
+        extra[k, 6] = direct_f_p1
+        extra[k, 7] = direct_f_p0_cross
+        extra[k, 8] = pts_rank_map[k]
+        if isfinite(rem_pts[k]) and isfinite(best_rem_pts):
+            extra[k, 9] = best_rem_pts - rem_pts[k]
+            extra[k, 10] = rem_pts[k] - mean_rem_pts
+        if isfinite(rem_t3[k]) and isfinite(mean_t3):
+            extra[k, 11] = rem_t3[k] - mean_t3
+        if isfinite(rem_ag[k]) and isfinite(mean_ag):
+            extra[k, 12] = rem_ag[k] - mean_ag
+        if ctx.h2h is not None:
+            h_vals = [float(ctx.h2h[idx, o]) for o in options if o != idx and np.isfinite(ctx.h2h[idx, o])]
+            if h_vals:
+                extra[k, 13] = sum(h_vals) / len(h_vals)
+            if np.isfinite(ctx.h2h[idx, p1]):
+                extra[k, 15] = float(ctx.h2h[idx, p1])
+        if ctx.pair_coop is not None and np.isfinite(ctx.pair_coop[idx, p1]):
+            extra[k, 14] = float(ctx.pair_coop[idx, p1])
+
+    return options, np.column_stack((base_mat, extra))
+
+
+def fit_stage3_specialist(
+    examples,
+    *,
+    num_rounds: int = 240,
+    learning_rate: float = 0.04,
+    num_leaves: int = 31,
+    min_data_in_leaf: int = 140,
+    feature_fraction: float = 0.80,
+    l2: float = 10.0,
+    threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
+) -> lgb.Booster:
+    """Fit a dedicated Stage-3 (3rd | 1st, 2nd) group-softmax LightGBM specialist booster."""
+    rows, targets, offsets, row_weights = [], [], [0], []
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        base_w = float(sample_weights.get(ctx.race_id, 1.0)) if sample_weights else 1.0
+        tie_w = base_w / max(1, len(finish_list))
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:3]):
+                continue
+            p0, p1, p2 = place_of[finish[0]], place_of[finish[1]], place_of[finish[2]]
+            options, mat = stage3_choices(ctx, p0, p1)
+            target = options.index(p2)
+            rows.append(mat)
+            targets.append(target)
+            offsets.append(offsets[-1] + len(options))
+            row_weights.extend([tie_w] * len(options))
+
+    x = np.vstack(rows)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+    w_arr = np.asarray(row_weights, dtype=np.float64) if sample_weights is not None else None
+
+    def objective(preds, _data):
+        probs = v2.group_softmax(preds, off)
+        grad = probs.copy()
+        grad[off[:-1] + y] -= 1.0
+        hess = np.maximum(probs * (1.0 - probs), 1e-6)
+        if w_arr is not None:
+            grad *= w_arr
+            hess *= w_arr
+        return grad, hess
+
+    dataset = lgb.Dataset(
+        x,
+        label=np.zeros(len(x), dtype=np.float32),
+        feature_name=list(FEATURES_V4_STAGE3),
+        categorical_feature=[FEATURES_V4_STAGE3.index(name) for name in CATEGORICAL_V4],
+        free_raw_data=True,
+    )
+    params = {
+        'objective': objective,
+        'learning_rate': learning_rate,
+        'num_leaves': num_leaves,
+        'min_data_in_leaf': min_data_in_leaf,
+        'feature_fraction': feature_fraction,
+        'lambda_l2': l2,
+        'num_threads': threads,
+        'verbosity': -1,
+        'seed': 42,
+    }
+    return lgb.train(params, dataset, num_boost_round=num_rounds)
+
+
+def calibrate_stage3_temperature(
+    booster_s3: lgb.Booster,
+    examples,
+    *,
+    bounds: tuple[float, float] = (0.4, 3.0),
+    threads: int = 2,
+) -> float:
+    """Calibrate Stage-3 specialist temperature minimizing conditional -log P(c3 | c1, c2)."""
+    rows, targets, offsets = [], [], [0]
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:3]):
+                continue
+            p0, p1, p2 = place_of[finish[0]], place_of[finish[1]], place_of[finish[2]]
+            options, mat = stage3_choices(ctx, p0, p1)
+            rows.append(mat)
+            targets.append(options.index(p2))
+            offsets.append(offsets[-1] + len(options))
+    if not targets:
+        return 1.0
+    logits = booster_s3.predict(np.vstack(rows), raw_score=True, num_threads=threads)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+
+    def nll(temp: float) -> float:
+        probs = v2.group_softmax(logits / float(temp), off)
+        p_win = np.maximum(probs[off[:-1] + y], 1e-12)
+        return float(-np.mean(np.log(p_win)))
+
+    res = minimize_scalar(nll, bounds=bounds, method='bounded', options={'xatol': 1e-4})
+    return round(float(res.x), 6)
+
+
+def predict_stage3_conditionals(
+    booster_s3: lgb.Booster,
+    contexts: list[ContextV4],
+    *,
+    temperature: float = 1.0,
+    batch_size: int = 64,
+    threads: int = 2,
+) -> list[dict[tuple[int, int], dict[int, float]]]:
+    """Batch-predict P_s3(car3 | car1, car2) for every ordered (car1, car2) pair per race."""
+    out: list[dict[tuple[int, int], dict[int, float]]] = []
+    inv_t = 1.0 / max(1e-6, float(temperature))
+    for start in range(0, len(contexts), batch_size):
+        batch = contexts[start:start + batch_size]
+        arrays, race_meta, positions = [], [], [0]
+        for ctx in batch:
+            n = len(ctx.cars)
+            groups, ends = [], [0]
+            for p0, p1 in permutations(range(n), 2):
+                options, mat = stage3_choices(ctx, p0, p1)
+                arrays.append(mat)
+                groups.append((ctx.cars[p0], ctx.cars[p1], tuple(ctx.cars[o] for o in options)))
+                ends.append(ends[-1] + len(options))
+            race_meta.append((groups, np.asarray(ends, dtype=np.int32)))
+            positions.append(positions[-1] + ends[-1])
+        logits = booster_s3.predict(np.vstack(arrays), raw_score=True, num_threads=threads) * inv_t
+        for (groups, ends), a, b in zip(race_meta, positions[:-1], positions[1:], strict=True):
+            probs = v2.group_softmax(logits[a:b], ends)
+            cond_map: dict[tuple[int, int], dict[int, float]] = {}
+            for (c1, c2, opt_cars), ga, gb in zip(groups, ends[:-1], ends[1:], strict=True):
+                cond_map[(c1, c2)] = {c3: float(p) for c3, p in zip(opt_cars, probs[ga:gb], strict=True)}
+            out.append(cond_map)
+    return out
+
+
+def blend_stage3_into_trifecta(
+    tri_base: dict[tuple[int, int, int], float],
+    s3_cond: dict[tuple[int, int], dict[int, float]],
+    *,
+    w_s3: float = 0.50,
+    mode: str = 'log',
+) -> dict[tuple[int, int, int], float]:
+    """Replace/blend P(c3 | c1, c2) with Stage-3 specialist while preserving exact P(c1, c2)."""
+    if w_s3 <= 0.0 or not s3_cond:
+        return dict(tri_base)
+    by_pair: dict[tuple[int, int], list[tuple[int, float]]] = defaultdict(list)
+    pair_mass: dict[tuple[int, int], float] = defaultdict(float)
+    for (c1, c2, c3), p in tri_base.items():
+        by_pair[(c1, c2)].append((c3, p))
+        pair_mass[(c1, c2)] += p
+
+    out: dict[tuple[int, int, int], float] = {}
+    w = min(1.0, max(0.0, float(w_s3)))
+    for (c1, c2), items in by_pair.items():
+        pm = pair_mass[(c1, c2)]
+        if pm <= 0.0:
+            continue
+        cond_s3 = s3_cond.get((c1, c2))
+        if not cond_s3:
+            for c3, p in items:
+                out[(c1, c2, c3)] = p
+            continue
+        raw = []
+        tot = 0.0
+        for c3, p in items:
+            pb = max(EPS, p / pm)
+            ps = max(EPS, cond_s3.get(c3, pb))
+            if mode == 'linear':
+                val = (1.0 - w) * pb + w * ps
+            else:
+                val = (pb ** (1.0 - w)) * (ps ** w)
+            raw.append((c3, val))
+            tot += val
+        inv = pm / tot if tot > 0.0 else 0.0
+        for c3, val in raw:
+            out[(c1, c2, c3)] = val * inv
+    return out
+
+
+def tune_stage3_blend(
+    tri_base_list: list[dict[tuple[int, int, int], float]],
+    s3_cond_list: list[dict[tuple[int, int], dict[int, float]]],
+    winners_list: list[list[tuple[int, int, int]]],
+) -> dict[str, Any]:
+    """Tune (mode, w_s3) on calibration races by minimizing exact trifecta log-loss."""
+    if not tri_base_list:
+        return {'mode': 'log', 'w_s3': 0.0, 'cal_ll': 0.0, 'base_ll': 0.0}
+
+    def eval_cfg(mode: str, w: float) -> float:
+        tot = 0.0
+        for tb, s3, wins in zip(tri_base_list, s3_cond_list, winners_list, strict=True):
+            law = blend_stage3_into_trifecta(tb, s3, w_s3=w, mode=mode)
+            tot -= log(max(1e-12, sum(law.get(k, 0.0) for k in wins)))
+        return tot / len(tri_base_list)
+
+    base_ll = eval_cfg('log', 0.0)
+    best = {'mode': 'log', 'w_s3': 0.0, 'cal_ll': base_ll, 'base_ll': base_ll}
+    for mode in ('log', 'linear'):
+        res = minimize_scalar(lambda w: eval_cfg(mode, float(w)), bounds=(0.0, 1.0), method='bounded', options={'xatol': 1e-3})
+        if float(res.fun) < best['cal_ll']:
+            best = {
+                'mode': mode,
+                'w_s3': round(float(res.x), 4),
+                'cal_ll': float(res.fun),
+                'base_ll': base_ll,
+            }
+    return best
+
+
+def _is_same_line_pair(ctx: ContextV4, c1: int, c2: int) -> bool:
+    if ctx.lines is None:
+        return False
+    pos = {car: i for i, car in enumerate(ctx.cars)}
+    i1, i2 = pos.get(c1), pos.get(c2)
+    if i1 is None or i2 is None:
+        return False
+    return bool(
+        ctx.lines[i1] == ctx.lines[i2]
+        and ctx.static[i1, _IDX_SOLO] != 1.0
+        and ctx.static[i2, _IDX_SOLO] != 1.0
+    )
+
+
+def blend_stage3_split(
+    ctx: ContextV4,
+    tri_base: dict[tuple[int, int, int], float],
+    s3_cond: dict[tuple[int, int], dict[int, float]],
+    *,
+    w_same: float = 0.40,
+    w_cross: float = 0.80,
+    mode: str = 'linear',
+) -> dict[tuple[int, int, int], float]:
+    """Blend Stage-3 specialist with separate weights for same-line vs cross-line 1-2 pairs."""
+    if not s3_cond or (w_same <= 0.0 and w_cross <= 0.0):
+        return dict(tri_base)
+    by_pair: dict[tuple[int, int], list[tuple[int, float]]] = defaultdict(list)
+    pair_mass: dict[tuple[int, int], float] = defaultdict(float)
+    for (c1, c2, c3), p in tri_base.items():
+        by_pair[(c1, c2)].append((c3, p))
+        pair_mass[(c1, c2)] += p
+
+    pos = {car: i for i, car in enumerate(ctx.cars)}
+    out: dict[tuple[int, int, int], float] = {}
+    for (c1, c2), items in by_pair.items():
+        pm = pair_mass[(c1, c2)]
+        if pm <= 0.0:
+            continue
+        cond_s3 = s3_cond.get((c1, c2))
+        if not cond_s3:
+            for c3, p in items:
+                out[(c1, c2, c3)] = p
+            continue
+        is_same = False
+        if ctx.lines is not None and c1 in pos and c2 in pos:
+            i1, i2 = pos[c1], pos[c2]
+            is_same = bool(
+                ctx.lines[i1] == ctx.lines[i2]
+                and ctx.static[i1, _IDX_SOLO] != 1.0
+                and ctx.static[i2, _IDX_SOLO] != 1.0
+            )
+        w = min(1.0, max(0.0, float(w_same if is_same else w_cross)))
+        if w <= 0.0:
+            for c3, p in items:
+                out[(c1, c2, c3)] = p
+            continue
+        raw = []
+        tot = 0.0
+        for c3, p in items:
+            pb = max(EPS, p / pm)
+            ps = max(EPS, cond_s3.get(c3, pb))
+            val = ((1.0 - w) * pb + w * ps) if mode == 'linear' else ((pb ** (1.0 - w)) * (ps ** w))
+            raw.append((c3, val))
+            tot += val
+        inv = pm / tot if tot > 0.0 else 0.0
+        for c3, val in raw:
+            out[(c1, c2, c3)] = val * inv
+    return out
+
+
+def tune_stage3_split_blend(
+    ctx_list: list[ContextV4],
+    tri_base_list: list[dict[tuple[int, int, int], float]],
+    s3_cond_list: list[dict[tuple[int, int], dict[int, float]]],
+    winners_list: list[list[tuple[int, int, int]]],
+) -> dict[str, Any]:
+    """Tune separate (w_same, w_cross) Stage-3 blend weights on calibration races."""
+    if not tri_base_list:
+        return {'mode': 'linear', 'w_same': 0.0, 'w_cross': 0.0, 'cal_ll': 0.0, 'base_ll': 0.0}
+    same_idx, cross_idx = [], []
+    for i, (ctx, wins) in enumerate(zip(ctx_list, winners_list, strict=True)):
+        w0 = wins[0]
+        if _is_same_line_pair(ctx, w0[0], w0[1]):
+            same_idx.append(i)
+        else:
+            cross_idx.append(i)
+
+    def eval_subset(idxs, mode: str, w: float) -> float:
+        if not idxs:
+            return 0.0
+        tot = 0.0
+        for i in idxs:
+            law = blend_stage3_into_trifecta(tri_base_list[i], s3_cond_list[i], w_s3=w, mode=mode)
+            tot -= log(max(1e-12, sum(law.get(k, 0.0) for k in winners_list[i])))
+        return tot / len(idxs)
+
+    all_idx = list(range(len(tri_base_list)))
+    base_ll = eval_subset(all_idx, 'linear', 0.0)
+    best = {'mode': 'linear', 'w_same': 0.0, 'w_cross': 0.0, 'cal_ll': base_ll, 'base_ll': base_ll}
+    for mode in ('linear', 'log'):
+        rs = minimize_scalar(lambda w: eval_subset(same_idx, mode, float(w)), bounds=(0.0, 1.0), method='bounded', options={'xatol': 1e-3}) if same_idx else None
+        rc = minimize_scalar(lambda w: eval_subset(cross_idx, mode, float(w)), bounds=(0.0, 1.0), method='bounded', options={'xatol': 1e-3}) if cross_idx else None
+        ws = float(rs.x) if rs is not None else 0.0
+        wc = float(rc.x) if rc is not None else 0.0
+        tot = 0.0
+        for ctx, tb, s3, wins in zip(ctx_list, tri_base_list, s3_cond_list, winners_list, strict=True):
+            law = blend_stage3_split(ctx, tb, s3, w_same=ws, w_cross=wc, mode=mode)
+            tot -= log(max(1e-12, sum(law.get(k, 0.0) for k in wins)))
+        cal_ll = tot / len(tri_base_list)
+        if cal_ll < best['cal_ll']:
+            best = {
+                'mode': mode,
+                'w_same': round(ws, 4),
+                'w_cross': round(wc, 4),
+                'cal_ll': cal_ll,
+                'base_ll': base_ll,
+            }
+    return best
+
+
+def stage2_choices(ctx: ContextV4, p0: int) -> tuple[tuple[int, ...], np.ndarray]:
+    """Build the 142-feature Stage-2 matrix (2nd | 1st=p0) for all remaining riders."""
+    options, base_mat = ctx.choices((p0,))
+    m = len(options)
+    extra = np.full((m, len(STAGE2_EXTRA_FEATURES)), np.nan, dtype=np.float32)
+
+    static = ctx.static
+    lines = ctx.lines
+    pts = static[:, _IDX_PTS]
+    roles = static[:, _IDX_ROLE]
+    solos = static[:, _IDX_SOLO]
+    straight = float(static[0, _IDX_STRAIGHT]) if (len(static) > 0 and np.isfinite(static[0, _IDX_STRAIGHT])) else 50.0
+    straight_scale = straight / 50.0
+
+    l0 = lines[p0] if lines is not None else -1
+    r0 = float(roles[p0]) if np.isfinite(roles[p0]) else 0.0
+    p0_not_solo = solos[p0] != 1.0
+
+    strongest_rival_leader = -1
+    if lines is not None:
+        best_rival_pts = -1e9
+        for idx in options:
+            if lines[idx] != l0 and solos[idx] != 1.0 and roles[idx] == 1.0:
+                pv = float(pts[idx]) if np.isfinite(pts[idx]) else -1e8
+                if pv > best_rival_pts:
+                    best_rival_pts = pv
+                    strongest_rival_leader = idx
+
+    rem_pts = [float(pts[i]) if np.isfinite(pts[i]) else NAN for i in options]
+    valid_pts = [v for v in rem_pts if isfinite(v)]
+    best_rem_pts = max(valid_pts) if valid_pts else NAN
+    mean_rem_pts = (sum(valid_pts) / len(valid_pts)) if valid_pts else NAN
+    pts_order = sorted(
+        range(m),
+        key=lambda k: (-(rem_pts[k] if isfinite(rem_pts[k]) else -1e9), ctx.cars[options[k]]),
+    )
+    pts_rank_map = {k: float(rk) for rk, k in enumerate(pts_order, start=1)}
+
+    rem_t2 = []
+    rem_ag = []
+    for i in options:
+        t2v = float(static[i, _IDX_TOP2]) if np.isfinite(static[i, _IDX_TOP2]) else (
+            float(static[i, _IDX_H_TOP2]) if np.isfinite(static[i, _IDX_H_TOP2]) else NAN
+        )
+        agv = float(static[i, _IDX_H_AGARI]) if np.isfinite(static[i, _IDX_H_AGARI]) else NAN
+        rem_t2.append(t2v)
+        rem_ag.append(agv)
+    valid_t2 = [v for v in rem_t2 if isfinite(v)]
+    valid_ag = [v for v in rem_ag if isfinite(v)]
+    mean_t2 = (sum(valid_t2) / len(valid_t2)) if valid_t2 else NAN
+    mean_ag = (sum(valid_ag) / len(valid_ag)) if valid_ag else NAN
+
+    for k, idx in enumerate(options):
+        my_role = float(roles[idx]) if np.isfinite(roles[idx]) else 0.0
+        my_line = lines[idx] if lines is not None else -3
+        same_l = bool(lines is not None and my_line == l0 and p0_not_solo and solos[idx] != 1.0)
+        direct_bante = 1.0 if (same_l and r0 >= 1.0 and my_role == r0 + 1.0) else 0.0
+        leader_beaten = 1.0 if (same_l and r0 == 2.0 and my_role == 1.0) else 0.0
+        bh = float(static[idx, _IDX_B_HOLD]) if np.isfinite(static[idx, _IDX_B_HOLD]) else 0.40
+        third_behind_bante = 1.0 if (same_l and r0 == 2.0 and my_role == 3.0) else 0.0
+
+        extra[k, 0] = direct_bante
+        extra[k, 1] = direct_bante * straight_scale
+        extra[k, 2] = leader_beaten
+        extra[k, 3] = leader_beaten * bh
+        extra[k, 4] = third_behind_bante
+        extra[k, 5] = 1.0 if idx == strongest_rival_leader else 0.0
+        extra[k, 6] = pts_rank_map[k]
+        if isfinite(rem_pts[k]) and isfinite(best_rem_pts):
+            extra[k, 7] = best_rem_pts - rem_pts[k]
+            extra[k, 8] = rem_pts[k] - mean_rem_pts
+        if isfinite(rem_t2[k]) and isfinite(mean_t2):
+            extra[k, 9] = rem_t2[k] - mean_t2
+        if isfinite(rem_ag[k]) and isfinite(mean_ag):
+            extra[k, 10] = rem_ag[k] - mean_ag
+        if ctx.h2h is not None:
+            h_vals = [float(ctx.h2h[idx, o]) for o in options if o != idx and np.isfinite(ctx.h2h[idx, o])]
+            if h_vals:
+                extra[k, 11] = sum(h_vals) / len(h_vals)
+
+    return options, np.column_stack((base_mat, extra))
+
+
+def fit_stage2_specialist(
+    examples,
+    *,
+    num_rounds: int = 240,
+    learning_rate: float = 0.04,
+    num_leaves: int = 31,
+    min_data_in_leaf: int = 160,
+    feature_fraction: float = 0.80,
+    l2: float = 12.0,
+    threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
+) -> lgb.Booster:
+    """Fit a dedicated Stage-2 (2nd | 1st) group-softmax LightGBM specialist booster."""
+    rows, targets, offsets, row_weights = [], [], [0], []
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        base_w = float(sample_weights.get(ctx.race_id, 1.0)) if sample_weights else 1.0
+        tie_w = base_w / max(1, len(finish_list))
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:2]):
+                continue
+            p0, p1 = place_of[finish[0]], place_of[finish[1]]
+            options, mat = stage2_choices(ctx, p0)
+            target = options.index(p1)
+            rows.append(mat)
+            targets.append(target)
+            offsets.append(offsets[-1] + len(options))
+            row_weights.extend([tie_w] * len(options))
+
+    x = np.vstack(rows)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+    w_arr = np.asarray(row_weights, dtype=np.float64) if sample_weights is not None else None
+
+    def objective(preds, _data):
+        probs = v2.group_softmax(preds, off)
+        grad = probs.copy()
+        grad[off[:-1] + y] -= 1.0
+        hess = np.maximum(probs * (1.0 - probs), 1e-6)
+        if w_arr is not None:
+            grad *= w_arr
+            hess *= w_arr
+        return grad, hess
+
+    dataset = lgb.Dataset(
+        x,
+        label=np.zeros(len(x), dtype=np.float32),
+        feature_name=list(FEATURES_V4_STAGE2),
+        categorical_feature=[FEATURES_V4_STAGE2.index(name) for name in CATEGORICAL_V4],
+        free_raw_data=True,
+    )
+    params = {
+        'objective': objective,
+        'learning_rate': learning_rate,
+        'num_leaves': num_leaves,
+        'min_data_in_leaf': min_data_in_leaf,
+        'feature_fraction': feature_fraction,
+        'lambda_l2': l2,
+        'num_threads': threads,
+        'verbosity': -1,
+        'seed': 42,
+    }
+    return lgb.train(params, dataset, num_boost_round=num_rounds)
+
+
+def calibrate_stage2_temperature(
+    booster_s2: lgb.Booster,
+    examples,
+    *,
+    bounds: tuple[float, float] = (0.4, 3.0),
+    threads: int = 2,
+) -> float:
+    """Calibrate Stage-2 specialist temperature minimizing conditional -log P(c2 | c1)."""
+    rows, targets, offsets = [], [], [0]
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:2]):
+                continue
+            p0, p1 = place_of[finish[0]], place_of[finish[1]]
+            options, mat = stage2_choices(ctx, p0)
+            rows.append(mat)
+            targets.append(options.index(p1))
+            offsets.append(offsets[-1] + len(options))
+    if not targets:
+        return 1.0
+    logits = booster_s2.predict(np.vstack(rows), raw_score=True, num_threads=threads)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+
+    def nll(temp: float) -> float:
+        probs = v2.group_softmax(logits / float(temp), off)
+        return float(-np.mean(np.log(np.maximum(probs[off[:-1] + y], 1e-12))))
+
+    res = minimize_scalar(nll, bounds=bounds, method='bounded', options={'xatol': 1e-4})
+    return round(float(res.x), 6)
+
+
+def predict_stage2_conditionals(
+    booster_s2: lgb.Booster,
+    contexts: list[ContextV4],
+    *,
+    temperature: float = 1.0,
+    batch_size: int = 128,
+    threads: int = 2,
+) -> list[dict[int, dict[int, float]]]:
+    """Batch-predict P_s2(car2 | car1) for every car1 in each race."""
+    out: list[dict[int, dict[int, float]]] = []
+    inv_t = 1.0 / max(1e-6, float(temperature))
+    for start in range(0, len(contexts), batch_size):
+        batch = contexts[start:start + batch_size]
+        arrays, race_meta, positions = [], [], [0]
+        for ctx in batch:
+            n = len(ctx.cars)
+            groups, ends = [], [0]
+            for p0 in range(n):
+                options, mat = stage2_choices(ctx, p0)
+                arrays.append(mat)
+                groups.append((ctx.cars[p0], tuple(ctx.cars[o] for o in options)))
+                ends.append(ends[-1] + len(options))
+            race_meta.append((groups, np.asarray(ends, dtype=np.int32)))
+            positions.append(positions[-1] + ends[-1])
+        logits = booster_s2.predict(np.vstack(arrays), raw_score=True, num_threads=threads) * inv_t
+        for (groups, ends), a, b in zip(race_meta, positions[:-1], positions[1:], strict=True):
+            probs = v2.group_softmax(logits[a:b], ends)
+            cond_map: dict[int, dict[int, float]] = {}
+            for (c1, opt_cars), ga, gb in zip(groups, ends[:-1], ends[1:], strict=True):
+                cond_map[c1] = {c2: float(p) for c2, p in zip(opt_cars, probs[ga:gb], strict=True)}
+            out.append(cond_map)
+    return out
+
+
+def blend_stage2_into_trifecta(
+    tri_base: dict[tuple[int, int, int], float],
+    s2_cond: dict[int, dict[int, float]],
+    *,
+    w_s2: float = 0.50,
+    mode: str = 'linear',
+) -> dict[tuple[int, int, int], float]:
+    """Blend P(c2 | c1) with Stage-2 specialist while preserving exact P(c1) and P(c3 | c1, c2)."""
+    if w_s2 <= 0.0 or not s2_cond:
+        return dict(tri_base)
+    c1_mass: dict[int, float] = defaultdict(float)
+    pair_mass: dict[tuple[int, int], float] = defaultdict(float)
+    c1_c2s: dict[int, set[int]] = defaultdict(set)
+    for (c1, c2, _), p in tri_base.items():
+        c1_mass[c1] += p
+        pair_mass[(c1, c2)] += p
+        c1_c2s[c1].add(c2)
+
+    w = min(1.0, max(0.0, float(w_s2)))
+    pair_scale: dict[tuple[int, int], float] = {}
+    for c1, c2_set in c1_c2s.items():
+        m1 = c1_mass[c1]
+        if m1 <= 0.0:
+            continue
+        cond = s2_cond.get(c1)
+        if not cond:
+            for c2 in c2_set:
+                pair_scale[(c1, c2)] = 1.0
+            continue
+        raw = {}
+        tot = 0.0
+        for c2 in c2_set:
+            pb = max(EPS, pair_mass[(c1, c2)] / m1)
+            ps = max(EPS, cond.get(c2, pb))
+            val = ((1.0 - w) * pb + w * ps) if mode == 'linear' else ((pb ** (1.0 - w)) * (ps ** w))
+            raw[c2] = val
+            tot += val
+        for c2 in c2_set:
+            old_pm = pair_mass[(c1, c2)]
+            new_pm = (m1 * raw[c2] / tot) if tot > 0.0 else old_pm
+            pair_scale[(c1, c2)] = (new_pm / old_pm) if old_pm > 0.0 else 0.0
+
+    return {(c1, c2, c3): p * pair_scale.get((c1, c2), 1.0) for (c1, c2, c3), p in tri_base.items()}
+
+
+def tune_stage2_blend(
+    tri_base_list: list[dict[tuple[int, int, int], float]],
+    s2_cond_list: list[dict[int, dict[int, float]]],
+    winners_list: list[list[tuple[int, int, int]]],
+) -> dict[str, Any]:
+    """Tune (mode, w_s2) on calibration races by minimizing exact trifecta log-loss."""
+    if not tri_base_list:
+        return {'mode': 'linear', 'w_s2': 0.0, 'cal_ll': 0.0, 'base_ll': 0.0}
+
+    def eval_cfg(mode: str, w: float) -> float:
+        tot = 0.0
+        for tb, s2, wins in zip(tri_base_list, s2_cond_list, winners_list, strict=True):
+            law = blend_stage2_into_trifecta(tb, s2, w_s2=w, mode=mode)
+            tot -= log(max(1e-12, sum(law.get(k, 0.0) for k in wins)))
+        return tot / len(tri_base_list)
+
+    base_ll = eval_cfg('linear', 0.0)
+    best = {'mode': 'linear', 'w_s2': 0.0, 'cal_ll': base_ll, 'base_ll': base_ll}
+    for mode in ('linear', 'log'):
+        res = minimize_scalar(lambda w: eval_cfg(mode, float(w)), bounds=(0.0, 1.0), method='bounded', options={'xatol': 1e-3})
+        if float(res.fun) < best['cal_ll']:
+            best = {'mode': mode, 'w_s2': round(float(res.x), 4), 'cal_ll': float(res.fun), 'base_ll': base_ll}
+    return best
+
+
+def fit_stage1_specialist(
+    examples,
+    *,
+    num_rounds: int = 240,
+    learning_rate: float = 0.04,
+    num_leaves: int = 31,
+    min_data_in_leaf: int = 160,
+    feature_fraction: float = 0.80,
+    l2: float = 12.0,
+    threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
+) -> lgb.Booster:
+    """Fit a dedicated Stage-1 (1st-place Winner) group-softmax LightGBM booster on BASE_V4."""
+    rows, targets, offsets, row_weights = [], [], [0], []
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        base_w = float(sample_weights.get(ctx.race_id, 1.0)) if sample_weights else 1.0
+        tie_w = base_w / max(1, len(finish_list))
+        for finish in finish_list:
+            if finish[0] not in place_of:
+                continue
+            rows.append(ctx.static)
+            targets.append(place_of[finish[0]])
+            offsets.append(offsets[-1] + len(ctx.cars))
+            row_weights.extend([tie_w] * len(ctx.cars))
+
+    x = np.vstack(rows)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+    w_arr = np.asarray(row_weights, dtype=np.float64) if sample_weights is not None else None
+
+    def objective(preds, _data):
+        probs = v2.group_softmax(preds, off)
+        grad = probs.copy()
+        grad[off[:-1] + y] -= 1.0
+        hess = np.maximum(probs * (1.0 - probs), 1e-6)
+        if w_arr is not None:
+            grad *= w_arr
+            hess *= w_arr
+        return grad, hess
+
+    cat_idx = [BASE_V4.index(name) for name in CATEGORICAL_V4 if name in BASE_V4]
+    dataset = lgb.Dataset(
+        x,
+        label=np.zeros(len(x), dtype=np.float32),
+        feature_name=list(BASE_V4),
+        categorical_feature=cat_idx,
+        free_raw_data=True,
+    )
+    params = {
+        'objective': objective,
+        'learning_rate': learning_rate,
+        'num_leaves': num_leaves,
+        'min_data_in_leaf': min_data_in_leaf,
+        'feature_fraction': feature_fraction,
+        'lambda_l2': l2,
+        'num_threads': threads,
+        'verbosity': -1,
+        'seed': 42,
+    }
+    return lgb.train(params, dataset, num_boost_round=num_rounds)
+
+
+def calibrate_stage1_temperature(
+    booster_s1: lgb.Booster,
+    examples,
+    *,
+    bounds: tuple[float, float] = (0.4, 3.0),
+    threads: int = 2,
+) -> float:
+    """Calibrate Stage-1 specialist temperature minimizing -log P(c1)."""
+    rows, targets, offsets = [], [], [0]
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        for finish in finish_list:
+            if finish[0] not in place_of:
+                continue
+            rows.append(ctx.static)
+            targets.append(place_of[finish[0]])
+            offsets.append(offsets[-1] + len(ctx.cars))
+    if not targets:
+        return 1.0
+    logits = booster_s1.predict(np.vstack(rows), raw_score=True, num_threads=threads)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+
+    def nll(temp: float) -> float:
+        probs = v2.group_softmax(logits / float(temp), off)
+        return float(-np.mean(np.log(np.maximum(probs[off[:-1] + y], 1e-12))))
+
+    res = minimize_scalar(nll, bounds=bounds, method='bounded', options={'xatol': 1e-4})
+    return round(float(res.x), 6)
+
+
+def predict_stage1_probs(
+    booster_s1: lgb.Booster,
+    contexts: list[ContextV4],
+    *,
+    temperature: float = 1.0,
+    threads: int = 2,
+) -> list[dict[int, float]]:
+    """Batch-predict P_s1(car1) for a list of race contexts."""
+    if not contexts:
+        return []
+    inv_t = 1.0 / max(1e-6, float(temperature))
+    x_all = np.vstack([ctx.static for ctx in contexts])
+    offsets = np.r_[0, np.cumsum([len(ctx.cars) for ctx in contexts])].astype(np.int32)
+    logits = booster_s1.predict(x_all, raw_score=True, num_threads=threads) * inv_t
+    probs = v2.group_softmax(logits, offsets)
+    return [
+        {car: float(p) for car, p in zip(ctx.cars, probs[a:b], strict=True)}
+        for ctx, a, b in zip(contexts, offsets[:-1], offsets[1:], strict=True)
+    ]
+
+
+def blend_stage1_into_trifecta(
+    tri_base: dict[tuple[int, int, int], float],
+    s1_probs: dict[int, float],
+    *,
+    w_s1: float = 0.50,
+    mode: str = 'linear',
+) -> dict[tuple[int, int, int], float]:
+    """Blend P(c1) with Stage-1 specialist while preserving exact P(c2 | c1) and P(c3 | c1, c2)."""
+    if w_s1 <= 0.0 or not s1_probs:
+        return dict(tri_base)
+    c1_mass: dict[int, float] = defaultdict(float)
+    for (c1, _, _), p in tri_base.items():
+        c1_mass[c1] += p
+    w = min(1.0, max(0.0, float(w_s1)))
+    raw = {}
+    tot = 0.0
+    for c1, m1 in c1_mass.items():
+        pb = max(EPS, m1)
+        ps = max(EPS, s1_probs.get(c1, pb))
+        val = ((1.0 - w) * pb + w * ps) if mode == 'linear' else ((pb ** (1.0 - w)) * (ps ** w))
+        raw[c1] = val
+        tot += val
+    scale = {c1: ((raw[c1] / tot) / c1_mass[c1]) if (tot > 0.0 and c1_mass[c1] > 0.0) else 0.0 for c1 in c1_mass}
+    return {(c1, c2, c3): p * scale.get(c1, 1.0) for (c1, c2, c3), p in tri_base.items()}
+
+
+def tune_stage1_blend(
+    tri_base_list: list[dict[tuple[int, int, int], float]],
+    s1_prob_list: list[dict[int, float]],
+    winners_list: list[list[tuple[int, int, int]]],
+) -> dict[str, Any]:
+    """Tune (mode, w_s1) on calibration races by minimizing exact trifecta log-loss."""
+    if not tri_base_list:
+        return {'mode': 'linear', 'w_s1': 0.0, 'cal_ll': 0.0, 'base_ll': 0.0}
+
+    def eval_cfg(mode: str, w: float) -> float:
+        tot = 0.0
+        for tb, s1, wins in zip(tri_base_list, s1_prob_list, winners_list, strict=True):
+            law = blend_stage1_into_trifecta(tb, s1, w_s1=w, mode=mode)
+            tot -= log(max(1e-12, sum(law.get(k, 0.0) for k in wins)))
+        return tot / len(tri_base_list)
+
+    base_ll = eval_cfg('linear', 0.0)
+    best = {'mode': 'linear', 'w_s1': 0.0, 'cal_ll': base_ll, 'base_ll': base_ll}
+    for mode in ('linear', 'log'):
+        res = minimize_scalar(lambda w: eval_cfg(mode, float(w)), bounds=(0.0, 1.0), method='bounded', options={'xatol': 1e-3})
+        if float(res.fun) < best['cal_ll']:
+            best = {'mode': mode, 'w_s1': round(float(res.x), 4), 'cal_ll': float(res.fun), 'base_ll': base_ll}
+    return best
+
+

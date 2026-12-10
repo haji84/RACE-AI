@@ -93,7 +93,7 @@ def _load_pretrained_v3(model_path: Path, manifest_path: Path) -> tuple[lgb.Boos
 
 
 def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
-    """Load and SHA-256-verify the production v4.0 Hybrid + 29-feature ML Upset model suite."""
+    """Load and SHA-256-verify the production v4.0/v4.1 Hybrid + Decoupled Stage-1/2/3 + ML Upset suite."""
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     if list(manifest.get('features_v4', [])) != list(learned_v4.FEATURES_V4):
         raise ValueError('PRETRAINED_V4_FEATURES_MISMATCH')
@@ -112,12 +112,34 @@ def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
             raise ValueError(f'PRETRAINED_V4_SHA_MISMATCH_{key}: {actual_sha}')
         boosters[key] = lgb.Booster(model_file=str(fpath))
 
+    has_stages = all(k in manifest['files'] for k in ('stage1', 'stage2', 'stage3'))
+    if has_stages:
+        if list(manifest.get('features_v4_stage2', [])) != list(learned_v4.FEATURES_V4_STAGE2):
+            raise ValueError('PRETRAINED_V41_STAGE2_FEATURES_MISMATCH')
+        if list(manifest.get('features_v4_stage3', [])) != list(learned_v4.FEATURES_V4_STAGE3):
+            raise ValueError('PRETRAINED_V41_STAGE3_FEATURES_MISMATCH')
+        for key in ('stage1', 'stage2', 'stage3'):
+            finfo = manifest['files'][key]
+            fpath = base_dir / finfo['path']
+            actual_sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+            if finfo.get('sha256') and actual_sha != finfo['sha256']:
+                raise ValueError(f'PRETRAINED_V41_SHA_MISMATCH_{key}: {actual_sha}')
+            boosters[key] = lgb.Booster(model_file=str(fpath))
+
     return {
         'manifest': manifest,
+        'model_version': str(manifest.get('model_version') or ('v4.1-50k-decoupled-s123' if has_stages else 'v4.0-50k-hybrid')),
         'boosters': boosters,
         'temperature': float(manifest['temperature']),
         'weights_solid': dict(manifest['weights_solid']),
         'weights_chaos': dict(manifest['weights_chaos']),
+        'has_stage_specialists': has_stages,
+        'stage1_temperature': float(manifest.get('stage1_temperature', 1.0)),
+        'stage2_temperature': float(manifest.get('stage2_temperature', 1.0)),
+        'stage3_temperature': float(manifest.get('stage3_temperature', 1.0)),
+        'stage1_blend': dict(manifest.get('stage1_blend') or {}),
+        'stage2_blend': dict(manifest.get('stage2_blend') or {}),
+        'stage3_blend': dict(manifest.get('stage3_blend') or {}),
     }
 
 
@@ -1055,22 +1077,41 @@ def build_live_payload(
             b_ord = v4_suite['boosters']['order']
             b_t2 = v4_suite['boosters']['top2']
             b_t3 = v4_suite['boosters']['top3']
-            b_um = v4_suite['boosters']['upset_mid']
-            b_ub = v4_suite['boosters']['upset_big']
             temp_use = v4_suite['temperature']
+            pending_ctxs = [it['ctx'] for it in pending_items]
             joints = list(learned_v4.predict_v4_order(
-                b_ord, [it['ctx'] for it in pending_items], temperature=temp_use, threads=threads
+                b_ord, pending_ctxs, temperature=temp_use, threads=threads
             ))
             inc_probs = learned_v4.predict_inclusion_probs(
-                b_t2, b_t3, [it['ctx'] for it in pending_items], threads=threads
+                b_t2, b_t3, pending_ctxs, threads=threads
             )
+            if v4_suite.get('has_stage_specialists'):
+                s1_list = learned_v4.predict_stage1_probs(
+                    v4_suite['boosters']['stage1'], pending_ctxs,
+                    temperature=v4_suite['stage1_temperature'], threads=threads,
+                )
+                s2_list = learned_v4.predict_stage2_conditionals(
+                    v4_suite['boosters']['stage2'], pending_ctxs,
+                    temperature=v4_suite['stage2_temperature'], threads=threads,
+                )
+                s3_list = learned_v4.predict_stage3_conditionals(
+                    v4_suite['boosters']['stage3'], pending_ctxs,
+                    temperature=v4_suite['stage3_temperature'], threads=threads,
+                )
+            else:
+                s1_list = [None] * len(pending_items)
+                s2_list = [None] * len(pending_items)
+                s3_list = [None] * len(pending_items)
         else:
             joints = list(learned_v3.predict(
                 booster_v3, [it['ctx'] for it in pending_items], temperature=temp_v3, threads=threads
             ))
             inc_probs = [(None, None)] * len(pending_items)
+            s1_list = [None] * len(pending_items)
+            s2_list = [None] * len(pending_items)
+            s3_list = [None] * len(pending_items)
 
-        for it, joint, (p2, p3) in zip(pending_items, joints, inc_probs):
+        for it, joint, (p2, p3), s1_p, s2_c, s3_c in zip(pending_items, joints, inc_probs, s1_list, s2_list, s3_list):
             rid = it['rid']
             card = it['card']
             car_to_name = it['car_to_name']
@@ -1078,6 +1119,29 @@ def build_live_payload(
             line_contested = it['line_contested']
 
             tri_base = joint.trifectas()
+            if use_v4 and v4_suite is not None and v4_suite.get('has_stage_specialists'):
+                b3_cfg = v4_suite['stage3_blend']
+                b2_cfg = v4_suite['stage2_blend']
+                b1_cfg = v4_suite['stage1_blend']
+                if s3_c and b3_cfg:
+                    tri_base = learned_v4.blend_stage3_split(
+                        it['ctx'], tri_base, s3_c,
+                        w_same=float(b3_cfg.get('w_same', 0.35)),
+                        w_cross=float(b3_cfg.get('w_cross', 0.60)),
+                        mode=str(b3_cfg.get('mode', 'linear')),
+                    )
+                if s2_c and b2_cfg:
+                    tri_base = learned_v4.blend_stage2_into_trifecta(
+                        tri_base, s2_c,
+                        w_s2=float(b2_cfg.get('w_s2', 0.25)),
+                        mode=str(b2_cfg.get('mode', 'log')),
+                    )
+                if s1_p and b1_cfg:
+                    tri_base = learned_v4.blend_stage1_into_trifecta(
+                        tri_base, s1_p,
+                        w_s1=float(b1_cfg.get('w_s1', 0.60)),
+                        mode=str(b1_cfg.get('mode', 'linear')),
+                    )
             dt_out = dt_scorer.score_card(card, as_of=as_of_utc)
             dt_law = dt_out.get('dt_r1')
 
@@ -1245,7 +1309,7 @@ def build_live_payload(
     history_days = _update_history_summary(history_json_path, today_ymd, day_label_ja, results_summary)
 
     return {
-        'model_suite': 'v4.0-50k-hybrid' if use_v4 else 'v3.9-50k',
+        'model_suite': v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k',
         'today_ymd': today_ymd,
         'generated_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
         'day_label_ja': day_label_ja,
