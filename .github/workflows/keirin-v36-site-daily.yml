@@ -2,10 +2,12 @@ name: KEIRIN v3.6 Daily Mobile Site Auto-Deploy
 
 on:
   schedule:
-    # 毎日 日本時間 07:00 / 12:00 / 17:00 に自動更新（モーニング1Rにも余裕で間に合う）
+    # 毎日 日本時間 07:00（モーニング全レース事前予想＆前日分DBキャッシュ更新）
     - cron: '0 22 * * *'
-    - cron: '0 3 * * *'
-    - cron: '0 8 * * *'
+    # 日本時間 09:00〜23:30 毎時00分・30分（レース終了ごとの自動結果照合＆更新）
+    - cron: '*/30 0-14 * * *'
+    # 日本時間 23:45（ミッドナイト最終確定締め）
+    - cron: '45 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -49,12 +51,21 @@ jobs:
           restore-keys: |
             keirin-v39-recent-db-
 
-      - name: Fetch pinned archive DBs, sync yesterday's results & generate v3.9 mobile site
+      - name: Checkout gh-pages worktree for pre-race snapshot locking & history ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin gh-pages
+          git worktree add "$RUNNER_TEMP/gh-pages" origin/gh-pages
+          mkdir -p "$RUNNER_TEMP/gh-pages/keirin-v36"
+
+      - name: Fetch pinned archive DBs, sync recent results, reconcile finished races & generate mobile site
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/keirin-v36-work"
           site_out="$RUNNER_TEMP/keirin-v36-site"
+          gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
           mkdir -p "$work" "$site_out" /tmp/keirin_recent_cache
           base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -67,6 +78,8 @@ jobs:
             --pretrained-manifest race_ai/models/keirin_v39_50k_manifest.json \
             --recent-db /tmp/keirin_recent_cache/recent_history.db \
             --recent-days 3 \
+            --prev-json "$gh_dir/today_v36.json" \
+            --history-json "$gh_dir/history_summary.json" \
             --out-dir "$site_out" \
             --threads 4 \
             --top-n 10
@@ -76,18 +89,22 @@ jobs:
         run: |
           set -euo pipefail
           site_out="$RUNNER_TEMP/keirin-v36-site"
-          git fetch origin gh-pages
-          git worktree add "$RUNNER_TEMP/gh-pages" origin/gh-pages
-          mkdir -p "$RUNNER_TEMP/gh-pages/keirin-v36"
-          cp "$site_out/index.html" "$RUNNER_TEMP/gh-pages/keirin-v36/index.html"
-          cp "$site_out/today_v36.json" "$RUNNER_TEMP/gh-pages/keirin-v36/today_v36.json"
+          gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
+          cp "$site_out/index.html" "$gh_dir/index.html"
+          cp "$site_out/today_v36.json" "$gh_dir/today_v36.json"
+          if [ -f "$site_out/history_summary.json" ]; then
+            cp "$site_out/history_summary.json" "$gh_dir/history_summary.json"
+          fi
           cd "$RUNNER_TEMP/gh-pages"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add keirin-v36/index.html keirin-v36/today_v36.json
+          if [ -f keirin-v36/history_summary.json ]; then
+            git add keirin-v36/history_summary.json
+          fi
           if git diff --cached --quiet; then
             echo "No changes to publish."
           else
-            git commit -m "chore(keirin-v36): auto-update daily mobile predictions ($(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M JST'))"
+            git commit -m "chore(keirin-v36): auto-update daily mobile predictions & results ($(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M JST'))"
             git push origin HEAD:gh-pages
           fi
