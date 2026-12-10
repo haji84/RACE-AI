@@ -71,6 +71,7 @@ HISTORY_NUMERIC = (
     'hist_makuri_fail_rate',
     'hist_h2h_vs_field_win_rate',
     'hist_h2h_vs_field_meetings_log',
+    'hist_h2h_venue_edge',
 )
 
 BASE = v2.BASE + HISTORY_NUMERIC
@@ -438,7 +439,44 @@ class RiderHistoryIndex:
             'hist_makuri_fail_rate': makuri_fail,
             'hist_h2h_vs_field_win_rate': NAN,  # filled at race level
             'hist_h2h_vs_field_meetings_log': 0.0,
+            'hist_h2h_venue_edge': 0.0,
         }
+
+    def h2h_split_record(
+        self,
+        name_a: str,
+        name_b: str,
+        race_date: str,
+        venue_code: str,
+    ) -> tuple[int, int, int, int]:
+        """Return strictly pre-``race_date`` ``(all_wins, all_total, venue_wins, venue_total)``."""
+        na, nb = _norm_name(name_a), _norm_name(name_b)
+        if not na or not nb or na == nb:
+            return 0, 0, 0, 0
+        if na < nb:
+            hkey, flip = (na, nb), False
+        else:
+            hkey, flip = (nb, na), True
+        dates = self._h2h_dates.get(hkey)
+        if not dates:
+            return 0, 0, 0, 0
+        cut = bisect_left(dates, race_date)
+        if cut == 0:
+            return 0, 0, 0, 0
+        prior = self._h2h_runs[hkey][:cut]
+        target_vc = str(venue_code).zfill(2) if venue_code else ''
+        all_t = len(prior)
+        all_fw = 0
+        ven_t = 0
+        ven_fw = 0
+        for _, _, vc, first_won in prior:
+            all_fw += first_won
+            if target_vc and vc == target_vc:
+                ven_t += 1
+                ven_fw += first_won
+        if flip:
+            return all_t - all_fw, all_t, ven_t - ven_fw, ven_t
+        return all_fw, all_t, ven_fw, ven_t
 
     def h2h_record(
         self,
@@ -447,49 +485,9 @@ class RiderHistoryIndex:
         race_date: str,
         venue_code: str = '',
     ) -> tuple[float, float]:
-        """Return strictly pre-``race_date`` weighted ``(a_wins, total_weight)`` for direct H2H.
-
-        When ``venue_code`` is supplied, weights prior meetings hierarchically:
-          - Same venue within 1..3 days (今節リマッチ): 4.0x
-          - Same venue (同競輪場): 2.5x
-          - Same bank circumference (333m / 400m / 500m): 1.5x
-          - Other venues (全体ベース): 1.0x
-        """
-        na, nb = _norm_name(name_a), _norm_name(name_b)
-        if not na or not nb or na == nb:
-            return 0.0, 0.0
-        if na < nb:
-            hkey, flip = (na, nb), False
-        else:
-            hkey, flip = (nb, na), True
-        dates = self._h2h_dates.get(hkey)
-        if not dates:
-            return 0.0, 0.0
-        cut = bisect_left(dates, race_date)
-        if cut == 0:
-            return 0.0, 0.0
-        prior = self._h2h_runs[hkey][:cut]
-        if not venue_code:
-            total = float(len(prior))
-            first_wins = float(sum(x[3] for x in prior))
-            return (total - first_wins, total) if flip else (first_wins, total)
-
-        target_vc = str(venue_code).zfill(2)
-        target_ord = _parse_ymd(race_date)
-        target_circ = self._venue_circ.get(target_vc, 0)
-        w_tot = 0.0
-        w_first = 0.0
-        for _, ord_d, vc, first_won in prior:
-            if vc == target_vc:
-                w = 4.0 if (target_ord > 0 and 1 <= (target_ord - ord_d) <= 3) else 2.5
-            elif target_circ and self._venue_circ.get(vc, 0) == target_circ:
-                w = 1.5
-            else:
-                w = 1.0
-            w_tot += w
-            if first_won:
-                w_first += w
-        return (w_tot - w_first, w_tot) if flip else (w_first, w_tot)
+        """Return strictly pre-``race_date`` ``(a_wins, total)`` (unweighted overall when venue_code empty)."""
+        all_w, all_t, _, _ = self.h2h_split_record(name_a, name_b, race_date, venue_code)
+        return float(all_w), float(all_t)
 
     def pair_synergy(self, name_a: str, name_b: str, race_date: str) -> tuple[int, float]:
         """Return strictly pre-``race_date`` ``(coop_runs, onetwo_rate)`` for a rider pair."""
@@ -576,8 +574,10 @@ class RiderHistoryIndex:
         # Pairwise cooperation matrix & direct H2H matrix for conditional stage-2/3 lookup
         pair_coop_matrix: dict[str, float] = {}
         h2h_matrix: dict[str, float] = {}
-        h2h_wins_by_car: dict[int, float] = defaultdict(float)
-        h2h_tot_by_car: dict[int, float] = defaultdict(float)
+        h2h_wins_by_car: dict[int, int] = defaultdict(int)
+        h2h_tot_by_car: dict[int, int] = defaultdict(int)
+        h2h_ven_wins_by_car: dict[int, int] = defaultdict(int)
+        h2h_ven_tot_by_car: dict[int, int] = defaultdict(int)
         cars_sorted = sorted(int(r['car']) for r in riders)
         for i, c1 in enumerate(cars_sorted):
             n1 = car_to_name.get(c1, '')
@@ -587,25 +587,46 @@ class RiderHistoryIndex:
                 if pn > 0 and isfinite(prate):
                     pair_coop_matrix[f'{c1}-{c2}'] = prate
                     pair_coop_matrix[f'{c2}-{c1}'] = prate
-                w1, tot = self.h2h_record(n1, n2, race_date, venue_code=venue_code)
-                if tot > 0:
-                    h2h_wins_by_car[c1] += w1
-                    h2h_tot_by_car[c1] += tot
-                    h2h_wins_by_car[c2] += (tot - w1)
-                    h2h_tot_by_car[c2] += tot
-                    h2h_matrix[f'{c1}-{c2}'] = (w1 + 1.0) / (tot + 2.0)
-                    h2h_matrix[f'{c2}-{c1}'] = ((tot - w1) + 1.0) / (tot + 2.0)
+                w_all, t_all, w_ven, t_ven = self.h2h_split_record(n1, n2, race_date, venue_code)
+                if t_all > 0:
+                    h2h_wins_by_car[c1] += w_all
+                    h2h_tot_by_car[c1] += t_all
+                    h2h_wins_by_car[c2] += (t_all - w_all)
+                    h2h_tot_by_car[c2] += t_all
+                    h2h_ven_wins_by_car[c1] += w_ven
+                    h2h_ven_tot_by_car[c1] += t_ven
+                    h2h_ven_wins_by_car[c2] += (t_ven - w_ven)
+                    h2h_ven_tot_by_car[c2] += t_ven
+                    ov12 = (w_all + 1.0) / (t_all + 2.0)
+                    ov21 = ((t_all - w_all) + 1.0) / (t_all + 2.0)
+                    if t_ven > 0:
+                        shrink = t_ven / (t_ven + 4.0)
+                        v12 = (w_ven + 1.0) / (t_ven + 2.0)
+                        v21 = ((t_ven - w_ven) + 1.0) / (t_ven + 2.0)
+                        h2h_matrix[f'{c1}-{c2}'] = ov12 + (v12 - ov12) * shrink
+                        h2h_matrix[f'{c2}-{c1}'] = ov21 + (v21 - ov21) * shrink
+                    else:
+                        h2h_matrix[f'{c1}-{c2}'] = ov12
+                        h2h_matrix[f'{c2}-{c1}'] = ov21
 
         for r in riders:
             car = int(r['car'])
             tot = h2h_tot_by_car.get(car, 0)
+            vtot = h2h_ven_tot_by_car.get(car, 0)
             hf = r['history_features']
             if tot > 0:
-                hf['hist_h2h_vs_field_win_rate'] = (h2h_wins_by_car[car] + 1.0) / (tot + 2.0)
+                ov_r = (h2h_wins_by_car[car] + 1.0) / (tot + 2.0)
+                hf['hist_h2h_vs_field_win_rate'] = ov_r
                 hf['hist_h2h_vs_field_meetings_log'] = log1p(tot)
+                if vtot > 0:
+                    ven_r = (h2h_ven_wins_by_car[car] + 1.0) / (vtot + 2.0)
+                    hf['hist_h2h_venue_edge'] = (ven_r - ov_r) * (vtot / (vtot + 4.0))
+                else:
+                    hf['hist_h2h_venue_edge'] = 0.0
             else:
                 hf['hist_h2h_vs_field_win_rate'] = NAN
                 hf['hist_h2h_vs_field_meetings_log'] = 0.0
+                hf['hist_h2h_venue_edge'] = 0.0
 
         return {
             **v2_card,
