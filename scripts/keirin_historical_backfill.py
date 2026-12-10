@@ -178,6 +178,7 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
 
     # 1. Entries from default racecard_table
     entries = []
+    rider_sb: dict[int, dict[str, int | None]] = {}
     rc_tables = [
         t for t in soup.find_all('table', class_='racecard_table')
         if 'none' not in (t.get('class') or [])
@@ -215,6 +216,9 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
             kyaku = cells[rider_idx + 2] if rider_idx + 2 < len(cells) else ''
             gear = _to_float(cells[rider_idx + 3]) if rider_idx + 3 < len(cells) else None
             tokuten = _to_float(cells[rider_idx + 4]) if rider_idx + 4 < len(cells) else None
+            s_cnt = _to_int(cells[rider_idx + 5]) if rider_idx + 5 < len(cells) else None
+            b_cnt = _to_int(cells[rider_idx + 6]) if rider_idx + 6 < len(cells) else None
+            rider_sb[car_i] = {'s_count': s_cnt, 'b_count': b_cnt}
             win_r = _to_float(cells[-3]) if len(cells) >= 3 else None
             r2_r = _to_float(cells[-2]) if len(cells) >= 2 else None
             r3_r = _to_float(cells[-1]) if len(cells) >= 1 else None
@@ -313,6 +317,7 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
     return {
         'race': race_row,
         'entries': entries,
+        'rider_sb': rider_sb,
         'line_predictions': line_preds,
         'results': results,
         'payouts': payouts,

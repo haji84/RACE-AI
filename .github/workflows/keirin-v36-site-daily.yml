@@ -41,13 +41,21 @@ jobs:
             'lightgbm==4.6.0' \
             'beautifulsoup4>=4.12,<5'
 
-      - name: Fetch pinned archive DBs & generate today's v3.6 mobile site
+      - name: Restore recent history DB cache (keeps yesterday & current meeting form fresh)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/keirin_recent_cache
+          key: keirin-v39-recent-db-${{ github.run_id }}
+          restore-keys: |
+            keirin-v39-recent-db-
+
+      - name: Fetch pinned archive DBs, sync yesterday's results & generate v3.9 mobile site
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/keirin-v36-work"
           site_out="$RUNNER_TEMP/keirin-v36-site"
-          mkdir -p "$work" "$site_out"
+          mkdir -p "$work" "$site_out" /tmp/keirin_recent_cache
           base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --retry 2 --connect-timeout 15 --max-time 240 -o "$work/keirin.db" "$base_url/keirin.db"
@@ -57,6 +65,8 @@ jobs:
             --archives "$work/keirin.db" "$work/keirin_2026q4.db" \
             --pretrained-model race_ai/models/keirin_v39_50k_booster.txt \
             --pretrained-manifest race_ai/models/keirin_v39_50k_manifest.json \
+            --recent-db /tmp/keirin_recent_cache/recent_history.db \
+            --recent-days 3 \
             --out-dir "$site_out" \
             --threads 4 \
             --top-n 10

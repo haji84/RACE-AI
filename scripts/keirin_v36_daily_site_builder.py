@@ -75,10 +75,26 @@ def build_live_payload(
     cache_dir: Path | None = None,
     pretrained_model: Path | None = None,
     pretrained_manifest: Path | None = None,
+    recent_db: Path | None = None,
+    recent_days: int = 3,
     top_n: int = 10,
 ) -> dict[str, Any]:
     now_jst = datetime.now(JST)
     today_ymd = now_jst.strftime('%Y%m%d')
+
+    # Auto-backfill recent completed days (yesterday & current meeting Day 1..3) so RiderHistoryIndex is always fresh
+    effective_archives = list(archive_paths)
+    if recent_db is not None and recent_days > 0:
+        end_dt = now_jst - timedelta(days=1)
+        start_dt = now_jst - timedelta(days=recent_days)
+        bf.backfill_range(
+            db_path=recent_db,
+            start_date=start_dt.strftime('%Y-%m-%d'),
+            end_date=end_dt.strftime('%Y-%m-%d'),
+            delay_sec=0.08,
+        )
+        if recent_db.exists():
+            effective_archives.append(recent_db)
 
     html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
     soup = BeautifulSoup(html, 'html.parser')
@@ -117,7 +133,7 @@ def build_live_payload(
                 fetched.append(res)
 
     vg = learned_v2.load_venue_geometry()
-    hidx = learned_v3.RiderHistoryIndex.build_from_archives(archive_paths)
+    hidx = learned_v3.RiderHistoryIndex.build_from_archives(effective_archives)
 
     cache_model = (cache_dir / 'v39_cached_booster.txt') if cache_dir else None
     cache_meta = (cache_dir / 'v39_cached_meta.json') if cache_dir else None
@@ -170,9 +186,11 @@ def build_live_payload(
 
         riders = []
         car_to_name = {}
+        sb_map = parsed.get('rider_sb') or {}
         for e in parsed['entries']:
             car = int(e[4])
             car_to_name[car] = e[6]
+            sb = sb_map.get(car) or {}
             riders.append({
                 'car': car,
                 'style': STYLE_MAP.get(e[12], None),
@@ -185,7 +203,7 @@ def build_live_payload(
                 'age': e[9],
                 'gear': e[13],
                 'h_count': None,
-                'b_count': None,
+                'b_count': sb.get('b_count'),
             })
         cars_all = sorted(r['car'] for r in riders)
         line_groups, line_contested = learned_v3.parse_kdreams_line_predictions(
@@ -752,6 +770,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--cache-dir', type=Path, default=None)
     parser.add_argument('--pretrained-model', type=Path, default=None)
     parser.add_argument('--pretrained-manifest', type=Path, default=None)
+    parser.add_argument('--recent-db', type=Path, default=None)
+    parser.add_argument('--recent-days', type=int, default=3)
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--top-n', type=int, default=10)
@@ -766,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
             cache_dir=args.cache_dir,
             pretrained_model=args.pretrained_model,
             pretrained_manifest=args.pretrained_manifest,
+            recent_db=args.recent_db,
+            recent_days=args.recent_days,
             top_n=args.top_n,
         )
     else:
