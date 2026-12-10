@@ -89,15 +89,20 @@ def test_compute_upset_profile_and_tier_classification():
     }
     car_to_name = {c: f'選手{c}' for c in range(1, 8)}
     low_tri = [((c1, c2, c3), 0.025) for c1, c2, c3 in [
-        (1, 2, 3), (3, 4, 1), (5, 6, 7), (4, 3, 2), (7, 1, 5), (3, 1, 4), (5, 1, 3), (2, 4, 6),
+        (1, 2, 3), (2, 1, 3), (1, 2, 4), (2, 1, 5), (3, 4, 1), (5, 6, 7), (4, 3, 2), (7, 1, 5), (3, 1, 4), (5, 1, 3), (2, 4, 6),
     ]]
     up = site.compute_upset_profile(
         card_contested, low_tri, models_agreed=False, bante_type='risk', car_to_name=car_to_name,
     )
+    assert up['upset_algo_v'] == 2
     assert up['upset_score'] >= 70
     assert up['upset_level'] == '大荒れ警戒'
     assert any('番手競り' in r for r in up['upset_reasons'])
-    assert len(up['upset_picks']) >= 1
+    assert len(up['upset_picks']) >= 4
+    up_combos = {p['combo'] for p in up['upset_picks']}
+    # Must strictly exclude chalk top-3 AND main-line (1, 2) suji combos
+    for forbidden in ('1-2-3', '2-1-3', '1-2-4', '2-1-5'):
+        assert forbidden not in up_combos
 
     races = [
         {
