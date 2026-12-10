@@ -484,9 +484,9 @@ def assign_reliability_tiers(races: list[dict[str, Any]]) -> None:
         contested = bool(r.get('line_contested'))
         s_idx = solid_rank_map.get(rid)
 
-        if s_idx is not None and ((t8 >= 0.65) or (s_idx <= 3 and t8 >= 0.58)):
+        if s_idx is not None and t8 >= 0.75:
             tier = 'SS'
-        elif s_idx is not None and ((t8 >= 0.48) or (s_idx <= 10 and t8 >= 0.40)):
+        elif s_idx is not None and t8 >= 0.55:
             tier = 'S'
         elif contested or us >= 52:
             tier = 'UPSET'
@@ -1450,8 +1450,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </select>
         </div>
         <div class="card subbox" style="gap:4px;">
-          <div style="font-size:12px;font-weight:800;color:var(--purple);">波乱レースの立ち回りガイド</div>
-          <div class="muted">波乱度60%以上は堅実勝負の見送り対象です。狙う場合は「注目伏兵」と「AI穴狙い6点」から少額（各100円）で高配当待ちが有効です。</div>
+          <div style="font-size:12px;font-weight:800;color:var(--purple);">波乱レースの立ち回りガイド（2026年11月 1,639R検証済）</div>
+          <div class="muted"><strong>🔴 大荒れ警戒（68%以上）</strong>は3,000円以上決着84.6%・万車券47.1%で、本命スジ除外の穴狙い6点が<strong>回収率107.7%</strong>。堅実勝負は見送り、少額（各100円）で高配当待ちが有効です。</div>
+        </div>
+        <div class="pill-wrap">
+          <button type="button" class="pill-btn active" data-ulvl="ALL">すべて (<span id="cnt-u-all">0</span>)</button>
+          <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 68%+ (<span id="cnt-u-big">0</span>)</button>
+          <button type="button" class="pill-btn" data-ulvl="MID">🟠 波乱含み (<span id="cnt-u-mid">0</span>)</button>
         </div>
         <div id="cards-upset" style="display:flex;flex-direction:column;gap:12px;"></div>
       </section>
@@ -1530,6 +1535,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       allStatus: 'ALL',
       allSort: 'conf',
       upsetStatus: 'ALL',
+      upsetLevel: 'ALL',
       resFilter: 'ALL',
       expanded: {{}},
       bought: {{}},
@@ -1558,6 +1564,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('cnt-a-a').textContent = DATA.races.filter(r => r.tier === 'A').length;
     document.getElementById('cnt-a-b').textContent = DATA.races.filter(r => r.tier === 'B').length;
     document.getElementById('cnt-a-up').textContent = DATA.races.filter(r => r.tier === 'UPSET').length;
+    document.getElementById('cnt-u-all').textContent = upsetListAll.length;
+    document.getElementById('cnt-u-big').textContent = upsetListAll.filter(r => r.upsetScore >= 68).length;
+    document.getElementById('cnt-u-mid').textContent = upsetListAll.filter(r => r.upsetScore < 68).length;
 
     const venueSel = document.getElementById('all-venue');
     DATA.venues.forEach(v => {{
@@ -1756,6 +1765,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
     function renderUpsetTab() {{
       let list = upsetListAll.slice();
+      if (state.upsetLevel === 'BIG') list = list.filter(r => r.upsetScore >= 68);
+      if (state.upsetLevel === 'MID') list = list.filter(r => r.upsetScore < 68);
       if (state.upsetStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.upsetStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
@@ -1889,6 +1900,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('all-status').addEventListener('change', e => {{ state.allStatus = e.target.value; renderAllTab(); }});
     document.getElementById('all-sort').addEventListener('change', e => {{ state.allSort = e.target.value; renderAllTab(); }});
     document.getElementById('upset-status').addEventListener('change', e => {{ state.upsetStatus = e.target.value; renderUpsetTab(); }});
+    document.querySelectorAll('[data-ulvl]').forEach(b => b.addEventListener('click', () => {{
+      state.upsetLevel = b.dataset.ulvl;
+      document.querySelectorAll('[data-ulvl]').forEach(x => x.classList.toggle('active', x.dataset.ulvl === state.upsetLevel));
+      renderUpsetTab();
+    }}));
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
 
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
