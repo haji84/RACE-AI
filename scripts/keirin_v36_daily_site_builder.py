@@ -540,7 +540,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </select>
         </div>
         <div id="cards" style="display:flex;flex-direction:column;gap:14px;"></div>
-        <div class="card muted">※ 毎日 08:30・13:00・17:30（日本時間）に自動更新されます。投票直前に各カードの「トリガミ判定」で実オッズをご確認ください。最終判断はご自身の責任でお願いいたします。</div>
+        <div class="card muted">※ 毎日 07:00・12:00・17:00（日本時間）に自動更新されます。投票直前に各カードの「トリガミ判定」で実オッズをご確認ください。最終判断はご自身の責任でお願いいたします。</div>
       </section>
 
       <section id="sec-plan" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
