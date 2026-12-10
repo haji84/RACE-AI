@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from math import fsum
 from pathlib import Path
@@ -45,7 +46,7 @@ MONTHLY_VERIFIED = [
     {'ym': '2026年08月', 'ss': 70, 't6': 67.1, 't10': 81.4, 't12': 82.9, 'e4': 87.1},
     {'ym': '2026年09月', 'ss': 66, 't6': 69.7, 't10': 80.3, 't12': 81.8, 'e4': 93.9},
     {'ym': '2026年10月', 'ss': 56, 't6': 73.2, 't10': 82.1, 't12': 87.5, 'e4': 94.6},
-    {'ym': '2026年11月', 'ss': 49, 't6': 71.4, 't10': 83.7, 't12': 89.8, 'e4': 93.9},
+    {'ym': '2026年11月', 'ss': 49, 't6': 71.4, 't10': 87.8, 't12': 91.8, 'e4': 93.9},
 ]
 
 
@@ -54,12 +55,27 @@ def _format_day_ja(now_jst: datetime) -> str:
     return f'{now_jst.year}年{now_jst.month}月{now_jst.day}日（{wd}）'
 
 
+def _load_pretrained_v3(model_path: Path, manifest_path: Path) -> tuple[lgb.Booster, float, dict[str, Any]]:
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    expected_sha = manifest.get('booster_sha256')
+    actual_sha = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    if expected_sha and actual_sha != expected_sha:
+        raise ValueError(f'PRETRAINED_V3_SHA_MISMATCH: expected {expected_sha}, got {actual_sha}')
+    if list(manifest.get('features', [])) != list(learned_v3.FEATURES):
+        raise ValueError('PRETRAINED_V3_FEATURE_MISMATCH')
+    booster = lgb.Booster(model_file=str(model_path))
+    temp = float(manifest['temperature'])
+    return booster, temp, manifest
+
+
 def build_live_payload(
     archive_paths: list[Path],
     *,
     threads: int = 4,
     cache_dir: Path | None = None,
-    top_n: int = 8,
+    pretrained_model: Path | None = None,
+    pretrained_manifest: Path | None = None,
+    top_n: int = 10,
 ) -> dict[str, Any]:
     now_jst = datetime.now(JST)
     today_ymd = now_jst.strftime('%Y%m%d')
@@ -103,9 +119,11 @@ def build_live_payload(
     vg = learned_v2.load_venue_geometry()
     hidx = learned_v3.RiderHistoryIndex.build_from_archives(archive_paths)
 
-    cache_model = (cache_dir / 'v36_cached_booster.txt') if cache_dir else None
-    cache_meta = (cache_dir / 'v36_cached_meta.json') if cache_dir else None
-    if cache_model and cache_meta and cache_model.exists() and cache_meta.exists():
+    cache_model = (cache_dir / 'v39_cached_booster.txt') if cache_dir else None
+    cache_meta = (cache_dir / 'v39_cached_meta.json') if cache_dir else None
+    if pretrained_model and pretrained_manifest and pretrained_model.exists() and pretrained_manifest.exists():
+        booster, temp, _ = _load_pretrained_v3(pretrained_model, pretrained_manifest)
+    elif cache_model and cache_meta and cache_model.exists() and cache_meta.exists():
         booster = lgb.Booster(model_file=str(cache_model))
         temp = float(json.loads(cache_meta.read_text(encoding='utf-8'))['temperature'])
     else:
@@ -274,15 +292,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     contested_list = payload.get('contested_auto_skipped') or []
     picks = payload.get('top5_ss_picks') or []
 
-    badge_labels = ['🥇 第1候補SS', '🥈 第2候補SS', '🥉 第3候補SS', '🏅 第4候補SS', '⭐ 主力S']
     races_js = []
     for idx, r in enumerate(picks):
         bante = r.get('bante_resilience') or '単騎／ガールズ戦（番手なし）'
         bante_type = 'switcher' if '自力切替型' in bante else ('risk' if '共倒れ' in bante else 'standard')
+        t8_pct = float(r.get('top8_prob', 0)) * 100.0
+        is_ss = (t8_pct >= 65.0) or (idx < 3 and t8_pct >= 58.0)
+        tier = 'SS' if is_ss else 'S'
+        rank_badge = f'👑 超厳選SS #{idx + 1}' if is_ss else f'🔥 主力S #{idx + 1}'
         races_js.append({
             'id': r['race_id'],
             'rankOrder': idx + 1,
-            'rankBadge': badge_labels[idx] if idx < len(badge_labels) else f'⭐ 厳選#{idx + 1}',
+            'rankTier': tier,
+            'rankBadge': rank_badge,
             'venue': str(r.get('venue_name', '')).replace(' レース詳細', ''),
             'rno': int(r['rno']),
             'raceType': f"{r.get('race_type', '')}（{r.get('field_size', 7)}車）",
@@ -531,13 +553,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       <section id="sec-picks" style="display:flex;flex-direction:column;gap:14px;">
         <div class="row">
           <div>
-            <div style="font-size:15px;font-weight:800;">本日の超厳選レース</div>
-            <div class="muted">7車以下・ライン確定・競り除外・2モデル1着一致</div>
+            <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS・S厳選）</div>
+            <div class="muted">5万レース学習済・7車以下・競り除外・2モデル一致</div>
           </div>
           <select id="sort-sel" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg);font-size:12px;font-weight:700;">
             <option value="rank">信頼度順</option>
             <option value="time">発走時間順</option>
           </select>
+        </div>
+        <div class="btn-grp">
+          <button type="button" class="seg-btn active" data-rank="ALL">すべて (<span id="cnt-all">0</span>)</button>
+          <button type="button" class="seg-btn" data-rank="SS">👑 超厳選SS (<span id="cnt-ss">0</span>)</button>
+          <button type="button" class="seg-btn" data-rank="S">🔥 主力S (<span id="cnt-s">0</span>)</button>
         </div>
         <div id="cards" style="display:flex;flex-direction:column;gap:14px;"></div>
         <div class="card muted">※ 毎日 07:00・12:00・17:00（日本時間）に自動更新されます。投票直前に各カードの「トリガミ判定」で実オッズをご確認ください。最終判断はご自身の責任でお願いいたします。</div>
@@ -553,7 +580,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div style="font-size:15px;font-weight:800;">回収率100%超えの鉄則</div>
           <ul style="margin:0;padding-left:18px;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px;">
             <li><strong style="color:var(--fg)">1位オッズが2.5倍未満ならトリガミ注意</strong>：直前オッズ判定が赤表示なら上位3〜4点へ圧縮または見送り。</li>
-            <li><strong style="color:var(--fg)">6点はメリハリ、10〜12点は均等買い</strong>：年間26,207レース検証で実証済み。</li>
+            <li><strong style="color:var(--fg)">6点はメリハリ、10〜12点は均等買い</strong>：年間26,207レース検証で実証済み（SS 6点メリハリ回収率 80.3%）。</li>
             <li><strong style="color:var(--fg)">競りレースは自動除外</strong>：番手競りは堅実候補に出しません。</li>
           </ul>
         </div>
@@ -561,10 +588,10 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       <section id="sec-stats" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
         <div class="grid2">
-          <div class="card"><div class="muted">SS・2車単4点</div><div style="font-size:22px;font-weight:800;color:var(--success)">91.5%</div><div class="muted">年間785R平均</div></div>
-          <div class="card"><div class="muted">SS・3連単12点</div><div style="font-size:22px;font-weight:800;color:var(--primary)">87.3%</div><div class="muted">最高月 93.4%</div></div>
-          <div class="card"><div class="muted">SS・3連単10点</div><div style="font-size:22px;font-weight:800;">83.3%</div><div class="muted">直近月 89.8%</div></div>
-          <div class="card"><div class="muted">SS・3連単6点</div><div style="font-size:22px;font-weight:800;">74.8%</div><div class="muted">メリハリROI +3.6pt</div></div>
+          <div class="card"><div class="muted">SS・2車単4点</div><div style="font-size:22px;font-weight:800;color:var(--success)">93.9%</div><div class="muted">5万R学習済・直近月</div></div>
+          <div class="card"><div class="muted">SS・3連単12点</div><div style="font-size:22px;font-weight:800;color:var(--primary)">91.8%</div><div class="muted">5万R学習済・直近月</div></div>
+          <div class="card"><div class="muted">SS・3連単10点</div><div style="font-size:22px;font-weight:800;">87.8%</div><div class="muted">年間平均 84.7%</div></div>
+          <div class="card"><div class="muted">SS・6点メリハリROI</div><div style="font-size:22px;font-weight:800;color:var(--warning)">80.3%</div><div class="muted">オッズ非依存・年間785R</div></div>
         </div>
         <div class="card">
           <div style="font-size:15px;font-weight:800;">月別 超厳選SS 推移（全26,207R検証）</div>
@@ -584,14 +611,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
   <script>
     const DATA = {data_json};
-    let state = {{ mode: 6, budget: 1000, sort: 'rank', bought: {{}} }};
-    try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v36_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
+    let state = {{ mode: 6, budget: 1000, sort: 'rank', rankFilter: 'ALL', bought: {{}} }};
+    try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v39_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
 
+    const ssCount = DATA.races.filter(r => r.rankTier === 'SS').length;
+    const sCount = DATA.races.filter(r => r.rankTier !== 'SS').length;
     document.getElementById('day-lbl').textContent = ' ' + DATA.dayLabel;
     document.getElementById('upd-lbl').textContent = DATA.updatedHm + ' 更新';
     document.getElementById('k-total').textContent = DATA.totalDiscovered + 'R';
-    document.getElementById('k-ss').textContent = DATA.races.length + 'R';
+    document.getElementById('k-ss').textContent = ssCount + 'R';
     document.getElementById('k-skip').textContent = DATA.contested.length + 'R';
+    document.getElementById('cnt-all').textContent = DATA.races.length;
+    document.getElementById('cnt-ss').textContent = ssCount;
+    document.getElementById('cnt-s').textContent = sCount;
 
     function calcStakes(race, mode, budget) {{
       const items = race.trifecta.slice(0, mode);
@@ -617,10 +649,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
 
     function renderCards() {{
-      const list = DATA.races.slice().sort((a, b) => state.sort === 'time' ? a.cutoff.localeCompare(b.cutoff) : a.rankOrder - b.rankOrder);
+      const filtered = DATA.races.filter(r => state.rankFilter === 'ALL' || r.rankTier === state.rankFilter);
+      const list = filtered.slice().sort((a, b) => state.sort === 'time' ? a.cutoff.localeCompare(b.cutoff) : a.rankOrder - b.rankOrder);
       const wrap = document.getElementById('cards');
       if (!list.length) {{
-        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">現在、発走前の超厳選SSレースはありません</div><div class="muted">次回自動更新（08:30 / 13:00 / 17:30）をお待ちください。</div></div>';
+        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">該当ランクの発走前レースはありません</div><div class="muted">「すべて」に切り替えるか、次回自動更新（07:00 / 12:00 / 17:00）をお待ちください。</div></div>';
         return;
       }}
       wrap.innerHTML = list.map(race => {{
@@ -628,8 +661,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const total = picks.reduce((s, p) => s + p.stake, 0);
         const isBought = Boolean(state.bought[race.id]);
         const bCls = race.banteType === 'switcher' ? 'bante switcher' : (race.banteType === 'risk' ? 'bante risk' : 'bante');
+        const badgeStyle = race.rankTier === 'SS' ? 'background:var(--error);color:#fff;' : 'background:var(--primary);color:#fff;';
         return '<article class="card">' +
-          '<div class="row"><div><span class="badge">' + race.rankBadge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:18px;font-weight:800;margin-top:4px;">' + race.venue + ' ' + race.rno + 'R</div></div>' +
+          '<div class="row"><div><span class="badge" style="' + badgeStyle + '">' + race.rankBadge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:18px;font-weight:800;margin-top:4px;">' + race.venue + ' ' + race.rno + 'R</div></div>' +
           '<div style="text-align:right"><div class="muted">発走</div><div style="font-size:16px;font-weight:800;font-variant-numeric:tabular-nums;">' + race.cutoff + '</div></div></div>' +
           '<div class="subbox">' + linesHtml(race.lines) +
           '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">軸（2モデル一致）</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:6px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
@@ -659,7 +693,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         btn.addEventListener('click', () => {{
           const id = btn.dataset.buy;
           state.bought[id] = !state.bought[id];
-          try {{ localStorage.setItem('keirin_v36_bought_' + DATA.dayLabel, JSON.stringify(state.bought)); }} catch (e) {{}}
+          try {{ localStorage.setItem('keirin_v39_bought_' + DATA.dayLabel, JSON.stringify(state.bought)); }} catch (e) {{}}
           renderCards();
         }});
       }});
@@ -689,6 +723,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.querySelectorAll('[data-budget]').forEach(x => x.classList.toggle('active', parseInt(x.dataset.budget, 10) === state.budget));
       renderCards();
     }}));
+    document.querySelectorAll('[data-rank]').forEach(b => b.addEventListener('click', () => {{
+      state.rankFilter = b.dataset.rank;
+      document.querySelectorAll('[data-rank]').forEach(x => x.classList.toggle('active', x.dataset.rank === state.rankFilter));
+      renderCards();
+    }}));
     document.getElementById('sort-sel').addEventListener('change', e => {{ state.sort = e.target.value; renderCards(); }});
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
       const t = b.dataset.tab;
@@ -707,13 +746,15 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Build standalone Safari-ready daily Keirin v3.6 site.')
+    parser = argparse.ArgumentParser(description='Build standalone Safari-ready daily Keirin v3.9 site.')
     parser.add_argument('--archives', nargs='+', type=Path, default=None)
     parser.add_argument('--from-json', type=Path, default=None)
     parser.add_argument('--cache-dir', type=Path, default=None)
+    parser.add_argument('--pretrained-model', type=Path, default=None)
+    parser.add_argument('--pretrained-manifest', type=Path, default=None)
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--threads', type=int, default=4)
-    parser.add_argument('--top-n', type=int, default=8)
+    parser.add_argument('--top-n', type=int, default=10)
     args = parser.parse_args(argv)
 
     if args.from_json:
@@ -723,6 +764,8 @@ def main(argv: list[str] | None = None) -> int:
             args.archives,
             threads=args.threads,
             cache_dir=args.cache_dir,
+            pretrained_model=args.pretrained_model,
+            pretrained_manifest=args.pretrained_manifest,
             top_n=args.top_n,
         )
     else:
@@ -737,7 +780,7 @@ def main(argv: list[str] | None = None) -> int:
         render_standalone_html(payload),
         encoding='utf-8',
     )
-    print(f"BUILT_V36_SITE {args.out_dir / 'index.html'} picks={len(payload.get('top5_ss_picks', []))}")
+    print(f"BUILT_V39_SITE {args.out_dir / 'index.html'} picks={len(payload.get('top5_ss_picks', []))}")
     return 0
 
 

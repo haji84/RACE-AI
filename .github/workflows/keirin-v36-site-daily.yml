@@ -55,9 +55,11 @@ jobs:
             --retry 2 --connect-timeout 15 --max-time 180 -o "$work/keirin_2026q4.db" "$base_url/keirin_2026q4.db"
           PYTHONPATH=. python3 scripts/keirin_v36_daily_site_builder.py \
             --archives "$work/keirin.db" "$work/keirin_2026q4.db" \
+            --pretrained-model race_ai/models/keirin_v39_50k_booster.txt \
+            --pretrained-manifest race_ai/models/keirin_v39_50k_manifest.json \
             --out-dir "$site_out" \
             --threads 4 \
-            --top-n 8
+            --top-n 10
 
       - name: Publish to gh-pages (/keirin-v36/)
         shell: bash
