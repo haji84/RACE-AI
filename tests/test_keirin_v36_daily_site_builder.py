@@ -174,10 +174,57 @@ def test_pretrained_v4_manifest_and_html_rendering():
     }
     html = site.render_standalone_html(payload)
     assert 'cdn.tailwindcss.com' not in html
-    for label in ('🎯 勝負', '📋 全レース', '💥 荒れ予想', '📊 結果・収支', '絞り2点', '動的絞り', '2車複6点', '3連複6点'):
+    for label in ('🎯 勝負', '📋 全R', '💥 荒れ', '🎰 重勝式', '📊 結果', '絞り2点', '動的絞り', '2車複6点', '3連複6点'):
         assert label in html
     marker = 'const DATA = '
     start = html.index(marker) + len(marker)
     end = html.index(';\n    let state', start)
     parsed_data = json.loads(html[start:end].replace('<\\/', '</'))
     assert parsed_data['totalScored'] == 0
+    assert parsed_data['jusho'] == []
+
+
+def test_jusho_chariloto_dp_and_live_progress():
+    assert site._parse_ja_yen('4720万50円') == 47_200_050
+    assert site._parse_ja_yen('12万9000円') == 129_000
+    assert site._parse_ja_yen('3525円') == 3_525
+    assert site._parse_ja_yen('0円') == 0
+
+    # Build a synthetic 7-race meeting at 小田原競輪 (R1..R7)
+    races = []
+    for rno in range(1, 8):
+        # R1..R4 are locks (car 1 at 80%), R5..R7 are tighter (car 1 40%, car 2 35%)
+        wps = (
+            [{'car': 1, 'name': '本命', 'prob': 0.80}, {'car': 2, 'name': '対抗', 'prob': 0.15}, {'car': 3, 'name': '単穴', 'prob': 0.05}]
+            if rno <= 4
+            else [{'car': 1, 'name': '本命', 'prob': 0.40}, {'car': 2, 'name': '対抗', 'prob': 0.35}, {'car': 3, 'name': '単穴', 'prob': 0.25}]
+        )
+        races.append({
+            'race_id': f'20261211360{rno}',
+            'venue_name': '小田原競輪',
+            'rno': rno,
+            'grade': 'F2',
+            'field_size': 7,
+            'cutoff_jst': f'1{rno}:00',
+            'win_probs': wps,
+            'settlement': {'tri_combo': '1-2-3'} if rno == 3 else None,
+        })
+
+    meetings = site.build_jusho_meetings(
+        races,
+        jusho_meta={'小田原': {'providers': ['チャリロト'], 'chariloto_on_sale': True, 'co_select7': 129000, 'co_5': 0, 'co_random7': 47200050, 'co_4two': 0}},
+    )
+    assert len(meetings) == 1
+    m = meetings[0]
+    assert m['charilotoOnSale'] is True
+    assert m['coSelect7'] == 129_000
+    assert set(m['plans'].keys()) == {'3', '5', '7'}
+
+    # For 5-race (R3..R7) with budget 8: R3 & R4 are 80% locks (1 head each), R5..R7 get 2 heads each -> 1*1*2*2*2 = 8 tickets!
+    p5 = m['plans']['5']['8']
+    assert p5['cost'] == 8
+    assert [lg['count'] for lg in p5['legs']] == [1, 1, 2, 2, 2]
+    assert p5['status'] == 'alive'  # R3 settled as 1-2-3 (passed!), R4..R7 pending
+    assert p5['passed'] == 1
+    assert p5['legs'][0]['status'] == 'pass'
+
