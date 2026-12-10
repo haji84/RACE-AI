@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -27,6 +28,7 @@ from math import fsum, isfinite
 from pathlib import Path
 import re
 from typing import Any
+import urllib.request
 
 from bs4 import BeautifulSoup
 import lightgbm as lgb
@@ -766,6 +768,346 @@ def assign_reliability_tiers(races: list[dict[str, Any]]) -> None:
         r['upset_order'] = i
 
 
+_JUSHO_BUDGETS: dict[int, tuple[int, ...]] = {
+    3: (1, 4, 8, 12),
+    5: (8, 16, 32),
+    7: (16, 32, 64),
+}
+
+
+def _parse_ja_yen(text: str | None) -> int:
+    """Parse Japanese yen expressions like '4720万50円', '12万9000円', '3525円' -> int yen."""
+    if not text:
+        return 0
+    s = str(text).replace(',', '').replace(' ', '').replace('　', '').replace('円', '').strip()
+    if not s or s == '-':
+        return 0
+    total = 0
+    m_oku = re.search(r'(\d+)億', s)
+    if m_oku:
+        total += int(m_oku.group(1)) * 100_000_000
+        s = s[m_oku.end():]
+    m_man = re.search(r'(\d+)万', s)
+    if m_man:
+        total += int(m_man.group(1)) * 10_000
+        s = s[m_man.end():]
+    m_rem = re.search(r'(\d+)', s)
+    if m_rem:
+        total += int(m_rem.group(1))
+    return total
+
+
+def _short_venue_name(venue_name: str) -> str:
+    s = str(venue_name or '').replace('レース詳細', '').replace('競輪場', '').replace('競輪', '').strip()
+    return s
+
+
+def fetch_jusho_carryovers(timeout: float = 10.0) -> dict[str, dict[str, Any]]:
+    """Best-effort live fetch of Chariloto / Dokanto! / K3-K5 carryover & active sale status.
+
+    Strictly post-prediction metadata for display only; returns empty dict on any network error.
+    """
+    meta: dict[str, dict[str, Any]] = {}
+
+    def _ensure(v: str) -> dict[str, Any]:
+        return meta.setdefault(v, {
+            'providers': [],
+            'chariloto_on_sale': False,
+            'k3_on_sale': False,
+            'k5_on_sale': False,
+            'dokanto_on_sale': False,
+            'co_select7': 0,
+            'co_5': 0,
+            'co_random7': 0,
+            'co_4two': 0,
+        })
+
+    try:
+        req = urllib.request.Request(
+            'https://www.chariloto.com/keirin_jushous/carryover',
+            headers={'User-Agent': 'Mozilla/5.0'},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            soup = BeautifulSoup(resp.read().decode('utf-8', 'ignore'), 'html.parser')
+        tables = soup.find_all('table')
+        if tables:
+            for tr in tables[0].find_all('tr')[1:]:
+                cols = [c.get_text(' ', strip=True) for c in tr.find_all(['th', 'td'])]
+                if len(cols) < 4:
+                    continue
+                # Rows with group cell have 6 cols; continuation rows omit group cell (5 cols)
+                if cols[0].startswith('グループ'):
+                    vname, kuji, co_txt, sched = cols[1], cols[2], cols[3], cols[4] if len(cols) > 4 else ''
+                else:
+                    vname, kuji, co_txt, sched = cols[0], cols[1], cols[2], cols[3] if len(cols) > 3 else ''
+                v = _short_venue_name(vname)
+                if not v:
+                    continue
+                rec = _ensure(v)
+                on_sale = '発売中' in sched
+                co_val = _parse_ja_yen(co_txt)
+                if on_sale:
+                    rec['chariloto_on_sale'] = True
+                    if 'チャリロト' not in rec['providers']:
+                        rec['providers'].append('チャリロト')
+                if 'セレクト' in kuji:
+                    rec['co_select7'] = max(rec['co_select7'], co_val)
+                elif '５' in kuji or '5' in kuji:
+                    rec['co_5'] = max(rec['co_5'], co_val)
+                elif 'チャリロト' in kuji:
+                    rec['co_random7'] = max(rec['co_random7'], co_val)
+        if len(tables) >= 2:
+            for tr in tables[1].find_all('tr')[1:]:
+                cols = [c.get_text(' ', strip=True) for c in tr.find_all(['th', 'td'])]
+                if len(cols) < 4:
+                    continue
+                kuji, vname, co_txt, sched = cols[0], cols[1], cols[2], cols[3]
+                v = _short_venue_name(vname)
+                if not v:
+                    continue
+                rec = _ensure(v)
+                co_val = _parse_ja_yen(co_txt)
+                if '発売中' in sched:
+                    rec['dokanto_on_sale'] = True
+                    if 'Dokanto!' not in rec['providers']:
+                        rec['providers'].append('Dokanto!')
+                if '7' in kuji:
+                    rec['co_random7'] = max(rec['co_random7'], co_val)
+                elif '4' in kuji:
+                    rec['co_4two'] = max(rec['co_4two'], co_val)
+    except Exception:
+        pass
+
+    try:
+        req = urllib.request.Request(
+            'https://keirin.kdreams.jp/jusho/',
+            headers={'User-Agent': 'Mozilla/5.0'},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            soup = BeautifulSoup(resp.read().decode('utf-8', 'ignore'), 'html.parser')
+        page_txt = soup.get_text(' ', strip=True)
+        # Parse active K5 banner: "K5 発売中 前橋 ... キャリーオーバー 0 円"
+        for m in re.finditer(r'K5\s+発売中\s+([^\s]+).*?キャリーオーバー\s*([\d,万億\s]+円)', page_txt):
+            v = _short_venue_name(m.group(1))
+            if v:
+                rec = _ensure(v)
+                rec['k5_on_sale'] = True
+                rec['co_5'] = max(rec['co_5'], _parse_ja_yen(m.group(2)))
+                if 'K3・K5' not in rec['providers']:
+                    rec['providers'].append('K3・K5')
+        for tr in soup.select('table tr'):
+            cols = [c.get_text(' ', strip=True) for c in tr.find_all(['th', 'td'])]
+            if len(cols) >= 4 and '発売中' in cols[3]:
+                v = _short_venue_name(cols[0])
+                if v:
+                    rec = _ensure(v)
+                    rec['k3_on_sale'] = True
+                    if 'K3・K5' not in rec['providers']:
+                        rec['providers'].append('K3・K5')
+    except Exception:
+        pass
+
+    return meta
+
+
+def _extract_race_win_probs(race: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return sorted [{'car', 'name', 'prob'}] for 1st-place win probabilities (with snapshot fallback)."""
+    wp = race.get('win_probs')
+    if wp:
+        return list(wp)
+    # Fallback for older pre-race snapshots without explicit win_probs
+    acc: dict[int, float] = defaultdict(float)
+    for item in (race.get('exacta_top6') or race.get('exacta_top4') or []):
+        parts = str(item.get('combo', '')).split('-')
+        if parts and parts[0].isdigit():
+            acc[int(parts[0])] += float(item.get('prob', 0.0))
+    if not acc:
+        for item in (race.get('trifecta_top12') or []):
+            parts = str(item.get('combo', '')).split('-')
+            if parts and parts[0].isdigit():
+                acc[int(parts[0])] += float(item.get('prob', 0.0))
+    if not acc and race.get('v3_top1_car'):
+        acc[int(race['v3_top1_car'])] = 0.50
+    tot = fsum(acc.values())
+    scale = (1.0 / tot) if tot > 1.0 else 1.0
+    top1_c = int(race.get('v3_top1_car') or 0)
+    top1_n = str(race.get('v3_top1_name') or '')
+    ranked = sorted(acc.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [
+        {'car': c, 'name': top1_n if c == top1_c else '', 'prob': round(p * scale, 4)}
+        for c, p in ranked
+    ]
+
+
+def optimal_jusho_allocation(races_k: list[dict[str, Any]], budget: int) -> dict[str, Any]:
+    """Exact DP selecting 1st-place pick counts (c_1..c_K) with prod(c_i) <= budget maximizing joint hit prob."""
+    race_wps = [_extract_race_win_probs(r) for r in races_k]
+    dp: dict[int, tuple[float, tuple[int, ...]]] = {1: (1.0, ())}
+    for wp in race_wps:
+        cum = []
+        s = 0.0
+        for item in wp:
+            s += float(item['prob'])
+            cum.append(min(1.0, s))
+        if not cum:
+            cum = [0.20]
+        ndp: dict[int, tuple[float, tuple[int, ...]]] = {}
+        for cost, (bp, tup) in dp.items():
+            for c in range(1, len(cum) + 1):
+                nc = cost * c
+                if nc > budget:
+                    break
+                np_ = bp * cum[c - 1]
+                prev = ndp.get(nc)
+                if prev is None or np_ > prev[0]:
+                    ndp[nc] = (np_, tup + (c,))
+        pruned: dict[int, tuple[float, tuple[int, ...]]] = {}
+        best_so_far = -1.0
+        for c_k in sorted(ndp):
+            if ndp[c_k][0] > best_so_far + 1e-12:
+                pruned[c_k] = ndp[c_k]
+                best_so_far = ndp[c_k][0]
+        dp = pruned or {1: (0.0, (1,) * len(races_k))}
+
+    best_cost, (best_p, best_counts) = max(dp.items(), key=lambda kv: kv[1][0])
+
+    legs = []
+    passed = 0
+    failed = 0
+    settled_cnt = 0
+    for r, wp, cnt in zip(races_k, race_wps, best_counts):
+        chosen = wp[:cnt]
+        chosen_cars = [int(x['car']) for x in chosen]
+        pass_p = min(1.0, fsum(float(x['prob']) for x in chosen))
+        st = r.get('settlement')
+        winner_car = None
+        leg_status = 'pending'
+        if st and st.get('tri_combo'):
+            parts = str(st['tri_combo']).split('-')
+            if parts and parts[0].isdigit():
+                winner_car = int(parts[0])
+                settled_cnt += 1
+                if winner_car in chosen_cars:
+                    leg_status = 'pass'
+                    passed += 1
+                else:
+                    leg_status = 'fail'
+                    failed += 1
+        legs.append({
+            'rno': int(r['rno']),
+            'cutoff': r.get('cutoff_jst') or '--:--',
+            'count': int(cnt),
+            'passPct': round(pass_p * 100.0, 1),
+            'picks': [
+                {'car': int(x['car']), 'name': x.get('name', ''), 'pct': round(float(x['prob']) * 100.0, 1)}
+                for x in chosen
+            ],
+            'winnerCar': winner_car,
+            'status': leg_status,
+        })
+
+    k_len = len(races_k)
+    if failed > 0:
+        overall = 'miss'
+    elif passed == k_len and k_len > 0:
+        overall = 'hit'
+    elif passed > 0:
+        overall = 'alive'
+    else:
+        overall = 'pending'
+
+    yen = int(best_cost) * 100
+    be_yen = int(round(yen / max(1e-6, best_p))) if best_p > 0 else 0
+    return {
+        'budget': int(budget),
+        'cost': int(best_cost),
+        'yen': yen,
+        'predPct': round(best_p * 100.0, 1),
+        'breakevenYen': be_yen,
+        'status': overall,
+        'passed': passed,
+        'settled': settled_cnt,
+        'totalLegs': k_len,
+        'legs': legs,
+    }
+
+
+def build_jusho_meetings(
+    all_races: list[dict[str, Any]],
+    jusho_meta: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build per-venue 3/5/7-race multi-win (Chariloto / K3-K5 / Select) optimal formations."""
+    jusho_meta = jusho_meta or {}
+    by_venue: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in all_races:
+        v = str(r.get('venue_name', '')).replace('レース詳細', '').strip()
+        if v:
+            by_venue[v].append(r)
+
+    meetings: list[dict[str, Any]] = []
+    for vname, rs in sorted(by_venue.items()):
+        rs.sort(key=lambda x: int(x.get('rno', 0)))
+        short_v = _short_venue_name(vname)
+        meta = jusho_meta.get(short_v) or {}
+        plans_by_k: dict[str, dict[str, Any]] = {}
+        deadlines: dict[str, str] = {}
+        for k_val, budgets in _JUSHO_BUDGETS.items():
+            if len(rs) < k_val:
+                continue
+            tail = rs[-k_val:]
+            rnos = [int(x['rno']) for x in tail]
+            if rnos != list(range(rnos[0], rnos[0] + k_val)):
+                continue
+            deadlines[str(k_val)] = tail[0].get('cutoff_jst') or '--:--'
+            plans_by_k[str(k_val)] = {
+                str(b): optimal_jusho_allocation(tail, b) for b in budgets
+            }
+        if not plans_by_k:
+            continue
+
+        providers = list(meta.get('providers') or [])
+        chari_on = bool(meta.get('chariloto_on_sale'))
+        k3_on = bool(meta.get('k3_on_sale'))
+        k5_on = bool(meta.get('k5_on_sale'))
+        dok_on = bool(meta.get('dokanto_on_sale'))
+        on_sale_any = chari_on or k3_on or k5_on or dok_on
+        if chari_on:
+            sale_label = '🎰 チャリロト発売中'
+            sale_kind = 'chariloto'
+        elif k3_on or k5_on:
+            sale_label = '🟢 K3・K5発売中' if k5_on else '🟢 K3発売中'
+            sale_kind = 'kdreams'
+        elif dok_on:
+            sale_label = '🟣 Dokanto!/OP対象'
+            sale_kind = 'dokanto'
+        else:
+            sale_label = '📋 全場AI試算'
+            sale_kind = 'other'
+
+        meetings.append({
+            'venue': vname,
+            'shortVenue': short_v,
+            'totalRaces': len(rs),
+            'maxField': max(int(x.get('field_size', 7)) for x in rs),
+            'grade': str(rs[-1].get('grade') or ''),
+            'providers': providers,
+            'saleLabel': sale_label,
+            'saleKind': sale_kind,
+            'onSaleAny': on_sale_any,
+            'charilotoOnSale': chari_on,
+            'k3OnSale': k3_on,
+            'k5OnSale': k5_on,
+            'coSelect7': int(meta.get('co_select7', 0)),
+            'co5': int(meta.get('co_5', 0)),
+            'coRandom7': int(meta.get('co_random7', 0)),
+            'co4two': int(meta.get('co_4two', 0)),
+            'deadlines': deadlines,
+            'plans': plans_by_k,
+        })
+
+    return meetings
+
+
 def summarize_results(all_races: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute real-time settled results & ROI breakdown overall and per reliability tier."""
     def _bucket(items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1231,6 +1573,13 @@ def build_live_payload(
             exacta_top6 = [{'combo': '-'.join(map(str, t)), 'prob': round(p, 4)} for t, p in exa_ranked[:6]]
             trio_top10 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in trio_ranked[:10]]
             quinella_top6 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in qui_ranked[:6]]
+            win_mass: dict[int, float] = defaultdict(float)
+            for (c1, _, _), p in tri_base.items():
+                win_mass[int(c1)] += float(p)
+            win_probs = [
+                {'car': c, 'name': car_to_name.get(c, ''), 'prob': round(p, 4)}
+                for c, p in sorted(win_mass.items(), key=lambda kv: (-kv[1], kv[0]))
+            ]
 
             # STRICTLY POST-PREDICTION: extract live odds (never used in model!) & compute torigami-free EV plan
             if it['raw_settlement'] is None:
@@ -1261,6 +1610,7 @@ def build_live_payload(
                 'line_contested': line_contested,
                 'v3_top1_car': v_top1,
                 'v3_top1_name': car_to_name.get(v_top1, ''),
+                'win_probs': win_probs,
                 'models_agreed': agreed,
                 'bante_resilience': bante_info,
                 'bante_type': bante_type,
@@ -1307,6 +1657,8 @@ def build_live_payload(
     upset_races = [r for r in all_races if r.get('rank_tier') == 'UPSET' or int(r.get('upset_score', 0)) >= 70]
     results_summary = summarize_results(all_races)
     history_days = _update_history_summary(history_json_path, today_ymd, day_label_ja, results_summary)
+    jusho_meta = fetch_jusho_carryovers()
+    jusho_meetings = build_jusho_meetings(all_races, jusho_meta)
 
     return {
         'model_suite': v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k',
@@ -1325,6 +1677,7 @@ def build_live_payload(
         'top5_ss_picks': ss_s_picks[:max(top_n, len(ss_s_picks))],
         'all_races': all_races,
         'upset_races_count': len(upset_races),
+        'jusho_meetings': jusho_meetings,
         'results_summary': results_summary,
         'history_days': history_days,
     }
@@ -1464,6 +1817,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             'url': r.get('url', 'https://keirin.kdreams.jp/racecard/'),
         })
 
+    jusho_list = (
+        payload.get('jusho_meetings')
+        if payload.get('jusho_meetings') is not None
+        else build_jusho_meetings(all_races)
+    )
     data_json = json.dumps(
         {
             'dayLabel': day_label,
@@ -1471,6 +1829,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             'totalScored': len(races_js),
             'venues': sorted(venues_set),
             'races': races_js,
+            'jusho': jusho_list,
             'summary': results_summary,
             'historyDays': history_days,
             'monthly': MONTHLY_VERIFIED,
@@ -1689,13 +2048,25 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       background: var(--card); border-top: 1px solid var(--border);
       padding-bottom: env(safe-area-inset-bottom, 0px);
     }}
-    .nav-inner {{ max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); }}
+    .nav-inner {{ max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); }}
     .nav-btn {{
       appearance: none; background: transparent; border: 0;
-      border-top: 2px solid transparent; padding: 10px 2px;
-      font-size: 11px; font-weight: 700; color: var(--muted); cursor: pointer;
+      border-top: 2px solid transparent; padding: 10px 1px;
+      font-size: 10.5px; font-weight: 700; color: var(--muted); cursor: pointer;
     }}
     .nav-btn.active {{ color: var(--primary); border-top-color: var(--primary); font-weight: 800; }}
+    .co-banner {{
+      padding: 7px 9px; border-radius: 9px; font-size: 12px; font-weight: 800;
+      background: var(--warning-bg); color: var(--gold); border: 1px solid rgba(217,119,6,0.35);
+      display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+    }}
+    .jusho-leg {{
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 6px 8px; border-radius: 8px; background: var(--card); border: 1px solid var(--border);
+      font-size: 12px;
+    }}
+    .jusho-leg.pass {{ border-color: var(--success); background: var(--success-bg); }}
+    .jusho-leg.fail {{ border-color: var(--error); background: var(--error-bg); }}
     .hidden {{ display: none !important; }}
     .grid2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }}
     .grid3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; text-align: center; }}
@@ -1886,14 +2257,43 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div id="monthly-box" style="display:flex;flex-direction:column;gap:6px;"></div>
         </div>
       </section>
+
+      <!-- TAB 5: 重勝式（チャリロト・K3/K5・セレクト） -->
+      <section id="sec-jusho" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="card" style="gap:8px;">
+          <div class="row">
+            <div>
+              <div style="font-size:15px;font-weight:800;">🎰 重勝式（チャリロト / K3・K5 / セレクト）</div>
+              <div class="muted">1着AI確率から各R難度別に最適点数配分（1口100円計算）</div>
+            </div>
+          </div>
+          <div class="chip-bar">
+            <button type="button" class="chip" data-jkind="3">🎯 3重勝 (最終3R)</button>
+            <button type="button" class="chip active" data-jkind="5">🔥 5重勝 (最終5R)</button>
+            <button type="button" class="chip" data-jkind="7">💎 7重勝 (最終7R)</button>
+          </div>
+          <div class="row" style="gap:6px;">
+            <div id="jusho-budget-bar" class="chip-bar" style="flex:1;"></div>
+            <select id="jusho-sale-filter" class="sel">
+              <option value="ALL">発売中優先・全場</option>
+              <option value="SALE">発売中のみ</option>
+            </select>
+          </div>
+          <div class="muted" style="font-size:11px;line-height:1.5;">
+            ※ <strong>チャリロト・セレクト(7R) / チャリロト5 / チャリロト3 / K3・K5</strong> は自分で車番を選べます（Dokanto!と通常チャリロトは自動ランダム）。<strong>キャリーオーバー発生場</strong>が最も期待値◎！
+          </div>
+        </div>
+        <div id="jusho-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+      </section>
     </main>
 
     <nav class="nav">
       <div class="nav-inner">
         <button type="button" class="nav-btn active" data-tab="picks">🎯 勝負</button>
-        <button type="button" class="nav-btn" data-tab="all">📋 全レース</button>
-        <button type="button" class="nav-btn" data-tab="upset">💥 荒れ予想</button>
-        <button type="button" class="nav-btn" data-tab="results">📊 結果・収支</button>
+        <button type="button" class="nav-btn" data-tab="all">📋 全R</button>
+        <button type="button" class="nav-btn" data-tab="upset">💥 荒れ</button>
+        <button type="button" class="nav-btn" data-tab="jusho">🎰 重勝式</button>
+        <button type="button" class="nav-btn" data-tab="results">📊 結果</button>
       </div>
     </nav>
   </div>
@@ -1914,6 +2314,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       upsetStatus: 'ALL',
       upsetLevel: 'ALL',
       upsetMarket: 'qui6',
+      jushoKind: '5',
+      jushoBudget: '16',
+      jushoSale: 'ALL',
       resFilter: 'ALL',
       expanded: {{}},
       bought: {{}},
@@ -2309,10 +2712,142 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       ).join('');
     }}
 
+    const JUSHO_BUDGET_OPTS = {{
+      '3': [['1', '1点(100円)'], ['4', '4点(400円)'], ['8', '8点(800円)'], ['12', '12点(1,200円)']],
+      '5': [['8', '8点(800円)'], ['16', '16点(1,600円)'], ['32', '32点(3,200円)']],
+      '7': [['16', '16点(1,600円)'], ['32', '32点(3,200円)'], ['64', '64点(6,400円)']],
+    }};
+
+    function fmtCoYen(n) {{
+      if (!n || n <= 0) return '0円';
+      if (n >= 10000) {{
+        const man = Math.floor(n / 10000);
+        const rem = n % 10000;
+        return rem > 0 ? (man.toLocaleString() + '万' + rem.toLocaleString() + '円') : (man.toLocaleString() + '万円');
+      }}
+      return n.toLocaleString() + '円';
+    }}
+
+    function jushoTierBadge(kind, predPct) {{
+      if (kind === '3') {{
+        if (predPct >= 75) return ['👑 超狙い目', 'badge badge-ss'];
+        if (predPct >= 60) return ['🔥 狙い目', 'badge badge-s'];
+      }} else if (kind === '5') {{
+        if (predPct >= 40) return ['👑 超狙い目', 'badge badge-ss'];
+        if (predPct >= 25) return ['🔥 狙い目', 'badge badge-s'];
+      }} else {{
+        if (predPct >= 24) return ['👑 超狙い目', 'badge badge-ss'];
+        if (predPct >= 14) return ['🔥 狙い目', 'badge badge-s'];
+      }}
+      return ['📌 参考', 'badge badge-b'];
+    }}
+
+    function renderJushoBudgetBar() {{
+      const opts = JUSHO_BUDGET_OPTS[state.jushoKind] || JUSHO_BUDGET_OPTS['5'];
+      if (!opts.some(([v]) => v === state.jushoBudget)) {{
+        state.jushoBudget = opts[Math.min(1, opts.length - 1)][0];
+      }}
+      const bar = document.getElementById('jusho-budget-bar');
+      bar.innerHTML = opts.map(([val, lbl]) =>
+        '<button type="button" class="chip' + (state.jushoBudget === val ? ' active' : '') + '" data-jbud="' + val + '">' + lbl + '</button>'
+      ).join('');
+      bar.querySelectorAll('[data-jbud]').forEach(btn => btn.addEventListener('click', () => {{
+        state.jushoBudget = btn.dataset.jbud;
+        renderJushoTab();
+      }}));
+    }}
+
+    function renderJushoTab() {{
+      renderJushoBudgetBar();
+      const k = state.jushoKind;
+      const b = state.jushoBudget;
+      const kindTitle = k === '3' ? '3重勝（チャリロト3 / K3）' : (k === '5' ? '5重勝（チャリロト5 / K5）' : '7重勝（チャリロト・セレクト等）');
+
+      let items = (DATA.jusho || []).filter(m => m.plans && m.plans[k] && m.plans[k][b]);
+      if (state.jushoSale === 'SALE') {{
+        items = items.filter(m => m.onSaleAny);
+      }}
+      items.sort((a, bItem) => {{
+        const pa = a.plans[k][b];
+        const pb = bItem.plans[k][b];
+        if (a.onSaleAny !== bItem.onSaleAny) return a.onSaleAny ? -1 : 1;
+        return pb.predPct - pa.predPct;
+      }});
+
+      const container = document.getElementById('jusho-list');
+      if (!items.length) {{
+        container.innerHTML = '<div class="card"><div class="muted">該当する開催場がありません（「発売中優先・全場」に切り替えてご確認ください）。</div></div>';
+        return;
+      }}
+
+      container.innerHTML = items.map((m, idx) => {{
+        const plan = m.plans[k][b];
+        const [tLbl, tCls] = jushoTierBadge(k, plan.predPct);
+        const dl = (m.deadlines && m.deadlines[k]) ? m.deadlines[k] : '--:--';
+        let stTag = '<span class="muted">⏳ 締切 ' + dl + '</span>';
+        if (plan.status === 'hit') stTag = '<span class="ok">🎯 全' + plan.totalLegs + 'R完全的中！</span>';
+        else if (plan.status === 'miss') stTag = '<span class="err">❌ 脱落 (' + plan.passed + '/' + plan.settled + 'R突破)</span>';
+        else if (plan.status === 'alive') stTag = '<span class="ok">🔥 進行中 (' + plan.passed + '/' + plan.totalLegs + 'R突破中!)</span>';
+
+        const coParts = [];
+        if (k === '7' && m.coSelect7 > 0) coParts.push('セレクト7 CO ' + fmtCoYen(m.coSelect7));
+        if (k === '5' && m.co5 > 0) coParts.push('5重勝 CO ' + fmtCoYen(m.co5));
+        if (m.coRandom7 > 0) coParts.push((m.charilotoOnSale ? '通常チャリロト' : 'Dokanto!7') + ' CO ' + fmtCoYen(m.coRandom7));
+        if (m.co4two > 0) coParts.push('Dokanto!4two CO ' + fmtCoYen(m.co4two));
+        const coHtml = coParts.length
+          ? '<div class="co-banner"><span>🔥 キャリーオーバー</span><span>' + coParts.join(' ／ ') + '</span></div>'
+          : '';
+
+        const legsHtml = plan.legs.map(lg => {{
+          const rowCls = lg.status === 'pass' ? 'jusho-leg pass' : (lg.status === 'fail' ? 'jusho-leg fail' : 'jusho-leg');
+          const picksStr = lg.picks.map(p =>
+            '<strong>' + p.car + '</strong>' + (p.name ? '<span class="muted" style="font-size:11px">' + p.name.slice(0, 3) + '</span>' : '') + '<span class="muted" style="font-size:10px">(' + p.pct.toFixed(0) + '%)</span>'
+          ).join('・');
+          const resStr = lg.status === 'pass'
+            ? '<span class="ok">✅ 1着' + lg.winnerCar + '</span>'
+            : (lg.status === 'fail'
+              ? '<span class="err">💥 1着' + lg.winnerCar + '</span>'
+              : '<span class="muted">' + lg.passPct.toFixed(0) + '%</span>');
+          return '<div class="' + rowCls + '">' +
+            '<div><strong>' + lg.rno + 'R</strong> <span class="muted" style="font-size:11px">' + lg.cutoff + '</span> <span class="badge" style="font-size:10px;padding:1px 5px">' + lg.count + '頭</span></div>' +
+            '<div style="flex:1;text-align:center;">' + picksStr + '</div>' +
+            '<div style="min-width:48px;text-align:right;font-size:11px;">' + resStr + '</div>' +
+            '</div>';
+        }}).join('');
+
+        return '<article class="card">' +
+          '<div class="row"><div><span class="' + tCls + '">' + tLbl + '</span> <span class="badge">' + m.saleLabel + '</span></div>' + stTag + '</div>' +
+          '<div class="row"><div style="font-size:17px;font-weight:900;">' + m.venue + ' <span class="muted" style="font-size:12px;font-weight:700">' + m.grade + ' / ' + m.maxField + '車制</span></div><span class="muted" style="font-size:11px">' + kindTitle + '</span></div>' +
+          coHtml +
+          '<div class="grid3">' +
+            '<div class="subbox"><div class="muted">AI突破確率</div><div style="font-size:16px;font-weight:900;color:var(--primary)">' + plan.predPct.toFixed(1) + '%</div></div>' +
+            '<div class="subbox"><div class="muted">点数・金額</div><div style="font-size:15px;font-weight:900;">' + plan.cost + '点 / ' + plan.yen.toLocaleString() + '円</div></div>' +
+            '<div class="subbox"><div class="muted">収支トントン</div><div style="font-size:14px;font-weight:900;color:var(--warning)">' + plan.breakevenYen.toLocaleString() + '円〜</div></div>' +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:5px;">' + legsHtml + '</div>' +
+          '<button type="button" class="act-btn primary" data-jcopy="' + idx + '">📋 このフォーメーションをコピー</button>' +
+          '</article>';
+      }}).join('');
+
+      container.querySelectorAll('[data-jcopy]').forEach(btn => btn.addEventListener('click', () => {{
+        const m = items[parseInt(btn.dataset.jcopy, 10)];
+        const plan = m.plans[k][b];
+        const line = '[' + m.shortVenue + ' ' + k + '重勝 ' + plan.cost + '点/' + plan.yen + '円 AI' + plan.predPct.toFixed(1) + '%] ' +
+          plan.legs.map(lg => lg.rno + 'R:' + lg.picks.map(p => p.car).join(',')).join(' / ');
+        if (navigator.clipboard && navigator.clipboard.writeText) {{
+          navigator.clipboard.writeText(line).then(() => {{
+            btn.textContent = '✅ コピーしました！';
+            setTimeout(() => {{ btn.textContent = '📋 このフォーメーションをコピー'; }}, 1800);
+          }}).catch(() => {{}});
+        }}
+      }}));
+    }}
+
     function renderActiveTab() {{
       if (state.tab === 'picks') renderPicksTab();
       else if (state.tab === 'all') renderAllTab();
       else if (state.tab === 'upset') renderUpsetTab();
+      else if (state.tab === 'jusho') renderJushoTab();
       else renderResultsTab();
     }}
 
@@ -2353,11 +2888,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.querySelectorAll('[data-umkt]').forEach(x => x.classList.toggle('active', x.dataset.umkt === state.upsetMarket));
       renderUpsetTab();
     }}));
+    document.querySelectorAll('[data-jkind]').forEach(b => b.addEventListener('click', () => {{
+      state.jushoKind = b.dataset.jkind;
+      document.querySelectorAll('[data-jkind]').forEach(x => x.classList.toggle('active', x.dataset.jkind === state.jushoKind));
+      renderJushoTab();
+    }}));
+    document.getElementById('jusho-sale-filter').addEventListener('change', e => {{ state.jushoSale = e.target.value; renderJushoTab(); }});
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
 
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
       state.tab = b.dataset.tab;
-      ['picks', 'all', 'upset', 'results'].forEach(k => document.getElementById('sec-' + k).classList.toggle('hidden', k !== state.tab));
+      ['picks', 'all', 'upset', 'jusho', 'results'].forEach(k => document.getElementById('sec-' + k).classList.toggle('hidden', k !== state.tab));
       document.getElementById('ctrl-panel').classList.toggle('hidden', state.tab !== 'picks' && state.tab !== 'all');
       document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === state.tab));
       renderActiveTab();
