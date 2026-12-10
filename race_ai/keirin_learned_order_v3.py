@@ -139,9 +139,14 @@ class RiderHistoryIndex:
         # Non-B line-leader (makuri attempt) fail vs succeed: (ymd, failed_4plus)
         self._rider_makuri_runs: dict[str, list[tuple[str, int]]] = {}
         self._rider_makuri_dates: dict[str, list[str]] = {}
-        # Direct H2H: canonical (name_a < name_b) -> sorted list of (ymd, a_beat_b)
-        self._h2h_runs: dict[tuple[str, str], list[tuple[str, int]]] = {}
+        # Direct H2H: canonical (name_a < name_b) -> sorted list of (ymd, ord_day, vcode, a_beat_b)
+        self._h2h_runs: dict[tuple[str, str], list[tuple[str, int, str, int]]] = {}
         self._h2h_dates: dict[tuple[str, str], list[str]] = {}
+        self._venue_circ: dict[str, int] = {
+            str(vc).zfill(2): int(round(float(g.get('circumference_m', 0))))
+            for vc, g in v2.load_venue_geometry().items()
+            if g.get('circumference_m')
+        }
         # race_id -> (wind_speed, is_rain)
         self._race_weather: dict[str, tuple[float | None, float]] = {}
 
@@ -241,9 +246,9 @@ class RiderHistoryIndex:
                     if n1 == n2 or r1 == r2:
                         continue
                     if n1 < n2:
-                        h2h_buckets[(n1, n2)].append((ymd, 1 if r1 < r2 else 0))
+                        h2h_buckets[(n1, n2)].append((ymd, ord_day, vcode, 1 if r1 < r2 else 0))
                     else:
-                        h2h_buckets[(n2, n1)].append((ymd, 1 if r2 < r1 else 0))
+                        h2h_buckets[(n2, n1)].append((ymd, ord_day, vcode, 1 if r2 < r1 else 0))
             for _, line_members in by_line.items():
                 if len(line_members) < 2:
                     continue
@@ -435,25 +440,56 @@ class RiderHistoryIndex:
             'hist_h2h_vs_field_meetings_log': 0.0,
         }
 
-    def h2h_record(self, name_a: str, name_b: str, race_date: str) -> tuple[int, int]:
-        """Return strictly pre-``race_date`` ``(a_wins, total_meetings)`` for direct H2H."""
+    def h2h_record(
+        self,
+        name_a: str,
+        name_b: str,
+        race_date: str,
+        venue_code: str = '',
+    ) -> tuple[float, float]:
+        """Return strictly pre-``race_date`` weighted ``(a_wins, total_weight)`` for direct H2H.
+
+        When ``venue_code`` is supplied, weights prior meetings hierarchically:
+          - Same venue within 1..3 days (今節リマッチ): 4.0x
+          - Same venue (同競輪場): 2.5x
+          - Same bank circumference (333m / 400m / 500m): 1.5x
+          - Other venues (全体ベース): 1.0x
+        """
         na, nb = _norm_name(name_a), _norm_name(name_b)
         if not na or not nb or na == nb:
-            return 0, 0
+            return 0.0, 0.0
         if na < nb:
             hkey, flip = (na, nb), False
         else:
             hkey, flip = (nb, na), True
         dates = self._h2h_dates.get(hkey)
         if not dates:
-            return 0, 0
+            return 0.0, 0.0
         cut = bisect_left(dates, race_date)
         if cut == 0:
-            return 0, 0
+            return 0.0, 0.0
         prior = self._h2h_runs[hkey][:cut]
-        total = len(prior)
-        first_wins = sum(x[1] for x in prior)
-        return (total - first_wins, total) if flip else (first_wins, total)
+        if not venue_code:
+            total = float(len(prior))
+            first_wins = float(sum(x[3] for x in prior))
+            return (total - first_wins, total) if flip else (first_wins, total)
+
+        target_vc = str(venue_code).zfill(2)
+        target_ord = _parse_ymd(race_date)
+        target_circ = self._venue_circ.get(target_vc, 0)
+        w_tot = 0.0
+        w_first = 0.0
+        for _, ord_d, vc, first_won in prior:
+            if vc == target_vc:
+                w = 4.0 if (target_ord > 0 and 1 <= (target_ord - ord_d) <= 3) else 2.5
+            elif target_circ and self._venue_circ.get(vc, 0) == target_circ:
+                w = 1.5
+            else:
+                w = 1.0
+            w_tot += w
+            if first_won:
+                w_first += w
+        return (w_tot - w_first, w_tot) if flip else (w_first, w_tot)
 
     def pair_synergy(self, name_a: str, name_b: str, race_date: str) -> tuple[int, float]:
         """Return strictly pre-``race_date`` ``(coop_runs, onetwo_rate)`` for a rider pair."""
@@ -540,8 +576,8 @@ class RiderHistoryIndex:
         # Pairwise cooperation matrix & direct H2H matrix for conditional stage-2/3 lookup
         pair_coop_matrix: dict[str, float] = {}
         h2h_matrix: dict[str, float] = {}
-        h2h_wins_by_car: dict[int, int] = defaultdict(int)
-        h2h_tot_by_car: dict[int, int] = defaultdict(int)
+        h2h_wins_by_car: dict[int, float] = defaultdict(float)
+        h2h_tot_by_car: dict[int, float] = defaultdict(float)
         cars_sorted = sorted(int(r['car']) for r in riders)
         for i, c1 in enumerate(cars_sorted):
             n1 = car_to_name.get(c1, '')
@@ -551,7 +587,7 @@ class RiderHistoryIndex:
                 if pn > 0 and isfinite(prate):
                     pair_coop_matrix[f'{c1}-{c2}'] = prate
                     pair_coop_matrix[f'{c2}-{c1}'] = prate
-                w1, tot = self.h2h_record(n1, n2, race_date)
+                w1, tot = self.h2h_record(n1, n2, race_date, venue_code=venue_code)
                 if tot > 0:
                     h2h_wins_by_car[c1] += w1
                     h2h_tot_by_car[c1] += tot
