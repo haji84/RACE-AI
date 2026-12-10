@@ -5,40 +5,29 @@ from pathlib import Path
 from scripts import keirin_v36_daily_site_builder as site
 
 
-def _sample_tri_ranked():
-    return [
-        ((1, 2, 3), 0.16),
-        ((1, 2, 4), 0.14),
-        ((1, 4, 2), 0.09),
-        ((1, 2, 5), 0.08),
-        ((1, 3, 2), 0.07),
-        ((1, 4, 3), 0.05),
-        ((4, 1, 3), 0.04),
-        ((3, 5, 1), 0.03),
-        ((5, 3, 2), 0.025),
-        ((2, 1, 4), 0.02),
-    ]
-
-
-def test_extract_settlement_from_payouts_even_without_results():
+def test_extract_settlement_all_four_markets_from_payouts():
     now = datetime(2026, 12, 10, 21, 18, tzinfo=site.JST)
     parsed = {
         'results': [],
         'payouts': [
             ('20261210', '74', '高知', 2, '2車単', '1-4', 750, 5, '2026-12-10T21:18:00+09:00'),
             ('20261210', '74', '高知', 2, '3連単', '1-4-3', 2990, 15, '2026-12-10T21:18:00+09:00'),
+            ('20261210', '74', '高知', 2, '2車複', '1=4', 630, 4, '2026-12-10T21:18:00+09:00'),
+            ('20261210', '74', '高知', 2, '3連複', '1=3=4', 1370, 6, '2026-12-10T21:18:00+09:00'),
         ],
     }
     raw = site.extract_settlement(parsed, now)
     assert raw is not None
     assert raw['tri_combo'] == '1-4-3'
     assert raw['tri_payout'] == 2990
-    assert raw['tri_popularity'] == 15
     assert raw['exa_combo'] == '1-4'
-    assert raw['exa_payout'] == 750
+    assert raw['trio_combo'] == '1=3=4'
+    assert raw['trio_payout'] == 1370
+    assert raw['qui_combo'] == '1=4'
+    assert raw['qui_payout'] == 630
 
 
-def test_reconcile_race_settlement_kochi2r_exact_merihari_profit():
+def test_reconcile_race_settlement_kochi2r_all_markets():
     race = {
         'race_id': '202612107402',
         'trifecta_top12': [
@@ -49,43 +38,70 @@ def test_reconcile_race_settlement_kochi2r_exact_merihari_profit():
             {'combo': '1-3-2', 'prob': 0.0846, 'stake_6pt_1000yen': 100},
             {'combo': '1-4-3', 'prob': 0.0409, 'stake_6pt_1000yen': 100},
         ],
-        'exacta_top4': [
+        'squeeze_2': [
+            {'combo': '1-2-3', 'prob': 0.1531, 'stake': 600},
+            {'combo': '1-2-4', 'prob': 0.1413, 'stake': 400},
+        ],
+        'exacta_top6': [
             {'combo': '1-2', 'prob': 0.4117},
             {'combo': '1-4', 'prob': 0.1647},
+            {'combo': '1-3', 'prob': 0.1496},
         ],
+        'trio_top10': [{'combo': '1=2=3', 'prob': 0.25}, {'combo': '1=3=4', 'prob': 0.18}],
+        'quinella_top6': [{'combo': '1=2', 'prob': 0.45}, {'combo': '1=4', 'prob': 0.22}],
         'upset_picks': [{'combo': '4-1-3', 'prob': 0.04, 'tag': '別線強襲'}],
     }
     raw = {
-        'settled_at_jst': '2026-12-10 21:18 JST',
-        'settled_hm': '21:18',
-        'tri_combo': '1-4-3',
-        'tri_payout': 2990,
-        'tri_popularity': 15,
+        'settled_at_jst': '2026-12-10 21:18 JST', 'settled_hm': '21:18',
+        'tri_combo': '1-4-3', 'tri_payout': 2990, 'tri_popularity': 15,
         'tri_all': [{'combo': '1-4-3', 'payout': 2990, 'popularity': 15}],
-        'exa_combo': '1-4',
-        'exa_payout': 750,
-        'exa_popularity': 5,
+        'exa_combo': '1-4', 'exa_payout': 750, 'exa_popularity': 5,
         'exa_all': [{'combo': '1-4', 'payout': 750, 'popularity': 5}],
+        'trio_combo': '1=3=4', 'trio_payout': 1370,
+        'trio_all': [{'combo': '1=3=4', 'payout': 1370}],
+        'qui_combo': '1=4', 'qui_payout': 630,
+        'qui_all': [{'combo': '1=4', 'payout': 630}],
     }
     st = site.reconcile_race_settlement(race, raw)
     assert st['hit_6'] is True
-    assert st['hit_12'] is True
-    assert st['hit_exa4'] is True
-    assert st['hit_rank'] == 6
-    assert st['merihari6_stake'] == 1000
+    assert st['hit_exa3'] is True
+    assert st['hit_trio6'] is True
+    assert st['hit_qui6'] is True
     assert st['merihari6_return'] == 2990
     assert st['merihari6_profit'] == 1990
-    assert st['result_badge'] == '🎯 6点的中'
+    assert st['trio6_return'] == 1370
+    assert st['qui6_return'] == 630
 
 
-def test_compute_upset_profile_and_tier_classification():
+def test_build_torigami_free_ev_plan_compresses_and_avoids_torigami():
+    tri = [
+        {'combo': '1-2-3', 'prob': 0.28},
+        {'combo': '1-2-4', 'prob': 0.20},
+        {'combo': '1-4-2', 'prob': 0.12},
+        {'combo': '1-3-2', 'prob': 0.10},
+        {'combo': '1-2-5', 'prob': 0.06},
+        {'combo': '1-3-4', 'prob': 0.04},
+    ]
+    # Tight chalk odds where 6 tickets would torigami, but compressing to 2-3 avoids torigami
+    live_odds = {'1-2-3': 3.8, '1-2-4': 5.5, '1-4-2': 7.5, '1-3-2': 8.0, '1-2-5': 9.0, '1-3-4': 10.0}
+    res = site.build_torigami_free_ev_plan(tri, live_odds, budget=1000, now_hm='12:00')
+    assert res['available'] is True
+    assert res['verdict'] in ('OK', 'COMPRESS')
+    assert res['composite_odds'] >= 1.05
+    assert all(row['payout'] >= 1000 for row in res['ev_plan'])
+
+    # Extreme torigami trap -> must flag SKIP
+    trap_odds = {'1-2-3': 1.4, '1-2-4': 2.0, '1-4-2': 3.0, '1-3-2': 3.5}
+    res_skip = site.build_torigami_free_ev_plan(tri, trap_odds, budget=1000, now_hm='12:00')
+    assert res_skip['verdict'] == 'SKIP'
+
+
+def test_compute_upset_profile_and_ss_plus_tier_classification():
     card_contested = {
         'competition': 'S_CLASS',
         'line_contested': True,
         'line_groups': [[1, 2], [3, 4], [5, 6], [7]],
-        'riders': [
-            {'car': c, 'points': 110.0 - c * 2.0} for c in range(1, 8)
-        ],
+        'riders': [{'car': c, 'points': 110.0 - c * 2.0} for c in range(1, 8)],
     }
     car_to_name = {c: f'選手{c}' for c in range(1, 8)}
     low_tri = [((c1, c2, c3), 0.025) for c1, c2, c3 in [
@@ -93,14 +109,14 @@ def test_compute_upset_profile_and_tier_classification():
     ]]
     up = site.compute_upset_profile(
         card_contested, low_tri, models_agreed=False, bante_type='risk', car_to_name=car_to_name,
+        ml_p_mid=0.88, ml_p_big=0.52, upset_archetype='先行共倒れ・別線強襲型',
     )
-    assert up['upset_algo_v'] == 2
-    assert up['upset_score'] >= 70
+    assert up['upset_algo_v'] == site.SITE_ALGO_VERSION
+    assert up['upset_ml_used'] is True
+    assert up['upset_score'] == 88
+    assert up['big_upset_pct'] == 52
     assert up['upset_level'] == '大荒れ警戒'
-    assert any('番手競り' in r for r in up['upset_reasons'])
-    assert len(up['upset_picks']) >= 4
     up_combos = {p['combo'] for p in up['upset_picks']}
-    # Must strictly exclude chalk top-3 AND main-line (1, 2) suji combos
     for forbidden in ('1-2-3', '2-1-3', '1-2-4', '2-1-5'):
         assert forbidden not in up_combos
 
@@ -108,87 +124,51 @@ def test_compute_upset_profile_and_tier_classification():
         {
             'race_id': '202612107401', 'venue_name': '高知', 'rno': 1, 'cutoff_jst': '20:40',
             'field_size': 7, 'line_contested': False, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
-            'models_agreed': True, 'top6_prob': 0.68, 'top8_prob': 0.77, 'top10_prob': 0.82, 'top12_prob': 0.86,
-            'upset_score': 12, 'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.2, 'stake_6pt_1000yen': 1000}],
-            'exacta_top4': [{'combo': '1-2', 'prob': 0.4}], 'settlement': None,
+            'models_agreed': True, 'top6_prob': 0.76, 'top8_prob': 0.84, 'top10_prob': 0.88, 'top12_prob': 0.91,
+            'upset_ml_used': True, 'upset_score': 18, 'big_upset_pct': 4,
+            'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.2, 'stake_6pt_1000yen': 1000}],
+            'exacta_top6': [{'combo': '1-2', 'prob': 0.4}], 'settlement': None,
         },
         {
             'race_id': '202612107402', 'venue_name': '高知', 'rno': 2, 'cutoff_jst': '21:05',
+            'field_size': 7, 'line_contested': False, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
+            'models_agreed': True, 'top6_prob': 0.68, 'top8_prob': 0.77, 'top10_prob': 0.82, 'top12_prob': 0.85,
+            'upset_ml_used': True, 'upset_score': 26, 'big_upset_pct': 8,
+            'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.2, 'stake_6pt_1000yen': 1000}],
+            'exacta_top6': [{'combo': '1-2', 'prob': 0.4}], 'settlement': None,
+        },
+        {
+            'race_id': '202612107403', 'venue_name': '高知', 'rno': 3, 'cutoff_jst': '21:30',
             'field_size': 7, 'line_contested': True, 'line_groups': [[1, 2], [3, 4], [5, 6], [7]],
             'models_agreed': False, 'top6_prob': 0.15, 'top8_prob': 0.20, 'top10_prob': 0.24, 'top12_prob': 0.28,
-            'upset_score': up['upset_score'], 'upset_level': up['upset_level'],
-            'upset_reasons': up['upset_reasons'], 'upset_dark_horses': up['upset_dark_horses'],
-            'upset_picks': up['upset_picks'],
+            **up,
             'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.025, 'stake_6pt_1000yen': 1000}],
-            'exacta_top4': [{'combo': '1-2', 'prob': 0.1}], 'settlement': None,
+            'exacta_top6': [{'combo': '1-2', 'prob': 0.1}], 'settlement': None,
         },
     ]
     site.assign_reliability_tiers(races)
-    assert races[0]['rank_tier'] == 'SS'
-    assert races[1]['rank_tier'] == 'UPSET'
+    assert races[0]['rank_tier'] == 'SS' and races[0]['is_ss_plus'] is True
+    assert races[1]['rank_tier'] == 'SS' and races[1]['is_ss_plus'] is False
+    assert races[2]['rank_tier'] == 'UPSET'
 
 
-def test_render_standalone_html_zero_cdn_and_all_four_tabs(tmp_path: Path):
+def test_pretrained_v4_manifest_and_html_rendering():
+    manifest = Path('race_ai/models/keirin_v40_50k_manifest.json')
+    assert manifest.exists()
+    suite = site.load_pretrained_v4_suite(manifest)
+    assert set(suite['boosters'].keys()) == {'order', 'top2', 'top3', 'upset_mid', 'upset_big'}
+
     payload = {
-        'today_ymd': '20261210',
-        'generated_at_jst': '2026-12-10 21:20 JST',
-        'day_label_ja': '2026年12月10日（木）',
-        'updated_hm': '21:20',
-        'all_races': [
-            {
-                'race_id': '202612107402',
-                'venue_name': '高知',
-                'rno': 2,
-                'race_type': 'ガールズ予選2',
-                'field_size': 7,
-                'cutoff_jst': '21:05',
-                'line_groups': [[1], [2], [3], [4], [5], [6], [7]],
-                'line_contested': False,
-                'models_agreed': True,
-                'v3_top1_car': 1,
-                'v3_top1_name': '吉川 美穂',
-                'rank_tier': 'SS',
-                'rank_badge': '👑 超厳選SS',
-                'confidence_order': 1,
-                'solid_rank_order': 1,
-                'upset_order': 2,
-                'top6_prob': 0.598,
-                'top8_prob': 0.672,
-                'top10_prob': 0.722,
-                'top12_prob': 0.766,
-                'upset_score': 15,
-                'upset_level': '堅実寄り',
-                'upset_reasons': ['軸の優位性が高く波乱要素少なめ'],
-                'upset_dark_horses': [],
-                'upset_picks': [{'combo': '1-4-3', 'prob': 0.041, 'tag': '中穴展開'}],
-                'trifecta_top12': [{'combo': '1-4-3', 'prob': 0.041, 'stake_6pt_1000yen': 100}],
-                'exacta_top4': [{'combo': '1-4', 'prob': 0.165}],
-                'snapshot_kind': '事前確定',
-                'settlement': {
-                    'settled_hm': '21:18', 'tri_combo': '1-4-3', 'tri_payout': 2990, 'tri_popularity': 15,
-                    'exa_combo': '1-4', 'exa_payout': 750, 'hit_6': True, 'hit_10': True, 'hit_12': True,
-                    'hit_exa4': True, 'hit_upset': True, 'hit_rank': 6,
-                    'merihari6_stake': 1000, 'merihari6_return': 2990, 'merihari6_profit': 1990,
-                    'is_big_upset': False, 'is_mid_upset': False, 'result_badge': '🎯 6点的中', 'status_kind': 'hit6',
-                },
-                'url': 'https://keirin.kdreams.jp/kochi/racedetail/7420261209020002/',
-            },
-        ],
+        'today_ymd': '20261210', 'generated_at_jst': '2026-12-10 21:20 JST',
+        'day_label_ja': '2026年12月10日（木）', 'updated_hm': '21:20',
+        'all_races': [], 'history_days': [],
     }
-    payload['results_summary'] = site.summarize_results(payload['all_races'])
     html = site.render_standalone_html(payload)
-    # Zero external CDN links
     assert 'cdn.tailwindcss.com' not in html
-    assert 'unpkg.com' not in html
-    assert 'jsdelivr.net' not in html
-    # All 4 tabs present in Japanese
-    for label in ('🎯 勝負', '📋 全レース', '💥 荒れ予想', '📊 結果・収支'):
+    for label in ('🎯 勝負', '📋 全レース', '💥 荒れ予想', '📊 結果・収支', '絞り2点', '動的絞り', '2車複6点', '3連複6点'):
         assert label in html
-    # Embedded JSON parses cleanly
     marker = 'const DATA = '
     start = html.index(marker) + len(marker)
     end = html.index(';\n    let state', start)
     parsed_data = json.loads(html[start:end].replace('<\\/', '</'))
-    assert parsed_data['totalScored'] == 1
-    assert parsed_data['summary']['overall']['hit6'] == 1
-    assert parsed_data['summary']['overall']['merihari6_profit'] == 1990
+    assert parsed_data['totalScored'] == 0

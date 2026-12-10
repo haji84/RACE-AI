@@ -1,15 +1,20 @@
-"""Daily Keirin v3.9 mobile prediction, upset radar & per-race result reconciliation site builder.
+"""Daily Keirin v4.0 Hybrid mobile prediction, ML upset radar, live-odds EV/torigami & auto-reconciliation builder.
 
-100% standalone (zero external CDN, Safari/iPhone ready), 100% odds-independent prediction model:
-  - Scores ALL races of the day (7-car, 9-car, Girls, contested '競り', model-disagreed races)
-  - Classifies every race into 5 reliability tiers: SS / S / A / B / UPSET (波乱警戒)
-  - Computes 100% odds-independent upset score, tactical upset reasons, dark-horse riders & upset picks
-  - Freezes pre-race predictions via ``--prev-json`` and automatically reconciles official payouts
-    as each race finishes (exact 6pt merihari P&L, 10pt/12pt/exacta-4pt hits, upset verification)
-  - Emits:
-      - ``index.html``: 4-tab mobile-first Japanese web app (勝負 / 全レース / 荒れ予想 / 結果・収支)
-      - ``today_v36.json``: Full structured daily ledger (backward-compatible ``top5_ss_picks`` + ``all_races`` + ``upset_races`` + ``results_summary``)
-      - ``history_summary.json``: Rolling 30-day daily performance summary
+100% standalone (zero external CDN, Safari/iPhone ready), 100% odds-independent prediction models:
+  - Production ``v4.0`` Hybrid Suite (50,737 races trained + 26,207 OOF races for ML Upset Classifiers):
+      * ``v4.0`` Order Booster (+9 pace-clash / favorite-vulnerability / meeting-overperform features)
+      * Direct ``Top-2`` & ``Top-3`` Inclusion Models + ``DT-R1`` Regime-Aware 3-Model Stacking
+        -> best-in-class 3連単 & 2車単 probabilities
+      * ``v4.0`` Marginal -> best-in-class 3連複 & 2車複 probabilities
+      * 29-Feature ML Upset Classifiers -> calibrated ``P(>=3,000円)``, ``P(>=10,000円)``, & upset archetype
+  - Tightened SS tiers (26,207R verified):
+      * ``💎 神厳選SS+`` (top8 >= 82%: 6pt 89.6% / ROI 86.4% / Exa4 97.2% / Qui4 99.3%)
+      * ``👑 超厳選SS`` (top8 >= 76%: 6pt 78.7% / ROI 79.2% / 12pt 89.7% / Exa3 88.8% ROI 86.8%)
+  - Tight-ticket squeeze modes: ``絞り2点`` / ``動的絞り(2〜5点)`` / ``6点メリハリ`` / ``10点`` / ``12点``
+  - Strictly post-prediction live odds auto-fetch (isolated from model inputs) for automatic
+    composite-odds torigami avoidance & EV-filtered Dutching stakes.
+  - Pre-race snapshot locking via ``--prev-json`` and all-market result auto-reconciliation
+    (3連単 / 2車単 / 3連複 / 2車複) every 30 minutes.
 """
 from __future__ import annotations
 
@@ -18,18 +23,22 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from math import fsum
+from math import fsum, isfinite
 from pathlib import Path
 import re
 from typing import Any
 
 from bs4 import BeautifulSoup
 import lightgbm as lgb
+import numpy as np
 
 from race_ai import keirin_ev_allocator as ev_alloc
 from race_ai import keirin_learned_order_v2 as learned_v2
 from race_ai import keirin_learned_order_v3 as learned_v3
+from race_ai import keirin_public_forecast_odds as odds_src
+from race_ai import keirin_public_live_odds as live_odds_mod
 from race_ai import keirin_stacking_ensemble as stacking
+from race_ai import keirin_v4_upset_ensemble as learned_v4
 from scripts import keirin_historical_backfill as bf
 from scripts import keirin_learned_order_v2_study as v2_study
 from scripts import keirin_learned_order_v3_study as v3s
@@ -47,6 +56,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
+SITE_ALGO_VERSION = 4
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -82,26 +92,203 @@ def _load_pretrained_v3(model_path: Path, manifest_path: Path) -> tuple[lgb.Boos
     return booster, temp, manifest
 
 
-def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, Any] | None:
-    """Extract official trifecta/exacta results & payouts from parsed kdreams page.
+def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
+    """Load and SHA-256-verify the production v4.0 Hybrid + 29-feature ML Upset model suite."""
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if list(manifest.get('features_v4', [])) != list(learned_v4.FEATURES_V4):
+        raise ValueError('PRETRAINED_V4_FEATURES_MISMATCH')
+    if list(manifest.get('base_v4', [])) != list(learned_v4.BASE_V4):
+        raise ValueError('PRETRAINED_V4_BASE_MISMATCH')
+    if list(manifest.get('upset_features', [])) != list(learned_v4.UPSET_FEATURES):
+        raise ValueError('PRETRAINED_V4_UPSET_FEATURES_MISMATCH')
 
-    Works immediately after payout posting even before ``result_table`` finishes populating.
+    base_dir = manifest_path.parent
+    boosters: dict[str, lgb.Booster] = {}
+    for key in ('order', 'top2', 'top3', 'upset_mid', 'upset_big'):
+        finfo = manifest['files'][key]
+        fpath = base_dir / finfo['path']
+        actual_sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+        if finfo.get('sha256') and actual_sha != finfo['sha256']:
+            raise ValueError(f'PRETRAINED_V4_SHA_MISMATCH_{key}: {actual_sha}')
+        boosters[key] = lgb.Booster(model_file=str(fpath))
+
+    return {
+        'manifest': manifest,
+        'boosters': boosters,
+        'temperature': float(manifest['temperature']),
+        'weights_solid': dict(manifest['weights_solid']),
+        'weights_chaos': dict(manifest['weights_chaos']),
+    }
+
+
+def extract_live_odds_post_prediction(rhtml: str, cars: list[int]) -> dict[str, dict[str, float]]:
+    """Strictly post-prediction live odds parser from kdreams racedetail HTML.
+
+    NEVER called before or passed into any prediction model. Returns ``{'3t': {...}, '2t': {...}}``
+    mapping ``'a-b-c'`` / ``'a-b'`` -> float decimal odds, or empty dicts if odds are not open.
     """
+    out: dict[str, dict[str, float]] = {'3t': {}, '2t': {}}
+    if not rhtml or '#JS_ODDSCONTENTS_' not in rhtml and 'JS_ODDSCONTENTS_' not in rhtml:
+        return out
+    try:
+        soup = BeautifulSoup(rhtml, 'html.parser')
+        car_set = set(cars)
+        sec3 = soup.select_one('#JS_ODDSCONTENTS_3rentan')
+        if sec3 is not None:
+            q3 = odds_src._table_quotes(sec3, car_set)
+            out['3t'] = {
+                k: float(v) for k, v in q3.items()
+                if v is not None and isfinite(float(v)) and 1.0 <= float(v) < 9999.9
+            }
+        sec2 = soup.select_one('#JS_ODDSCONTENTS_2shatan')
+        if sec2 is not None:
+            q2 = live_odds_mod._exacta_table(sec2, car_set)
+            out['2t'] = {
+                k: float(v) for k, v in q2.items()
+                if v is not None and isfinite(float(v)) and 1.0 <= float(v) < 9999.9
+            }
+    except Exception:
+        return out
+    return out
+
+
+def build_torigami_free_ev_plan(
+    trifecta_top12: list[dict[str, Any]],
+    live_odds_3t: dict[str, float],
+    *,
+    budget: int = 1000,
+    now_hm: str = '',
+) -> dict[str, Any]:
+    """Post-prediction EV & torigami-avoidance allocator using live 3連単 odds.
+
+    Dynamically compresses 6 -> 4 -> 3 -> 2 tickets if needed to avoid torigami
+    (composite odds < 1.05) and flags ``SKIP`` if even the top 2 are torigami traps.
+    """
+    top6 = trifecta_top12[:6]
+    priced = [
+        {
+            'combo': x['combo'],
+            'prob': float(x['prob']),
+            'odds': float(live_odds_3t[x['combo']]),
+            'ev': round(float(x['prob']) * float(live_odds_3t[x['combo']]), 2),
+        }
+        for x in top6
+        if x['combo'] in live_odds_3t and live_odds_3t[x['combo']] >= 1.0
+    ]
+    if len(priced) < 2:
+        return {
+            'available': False,
+            'source_hm': now_hm,
+            'verdict': 'PENDING',
+            'verdict_ja': '⏳ 実オッズ未発売（発走直前に手動または自動更新で判定）',
+            'composite_odds': None,
+            'best_ev': None,
+            'recommended_count': len(top6),
+            'ev_plan': [],
+        }
+
+    def _dutch(items: list[dict[str, Any]], total_yen: int) -> tuple[float, list[dict[str, Any]], bool]:
+        inv_sum = sum(1.0 / it['odds'] for it in items)
+        comp_odds = (1.0 / inv_sum) if inv_sum > 0 else 0.0
+        # Equal-return Dutching in 100-yen units
+        raw_units = [(1.0 / it['odds']) / inv_sum * (total_yen // 100) for it in items]
+        units = [max(1, int(u)) for u in raw_units]
+        total_u = total_yen // 100
+        while sum(units) > total_u:
+            # Trim 1 unit from highest-unit ticket (>1)
+            idx_max = max(range(len(units)), key=lambda i: units[i])
+            if units[idx_max] <= 1:
+                break
+            units[idx_max] -= 1
+        while sum(units) < total_u:
+            # Add 1 unit to ticket with lowest projected payout
+            idx_low = min(range(len(units)), key=lambda i: units[i] * items[i]['odds'])
+            units[idx_low] += 1
+        plan_rows = []
+        tot_stake = sum(units) * 100
+        min_payout = None
+        for it, u in zip(items, units):
+            st = u * 100
+            pay = int(round(st * it['odds']))
+            min_payout = pay if min_payout is None else min(min_payout, pay)
+            plan_rows.append({
+                **it,
+                'stake': st,
+                'payout': pay,
+                'profit': pay - tot_stake,
+            })
+        no_torigami = bool(min_payout is not None and min_payout >= tot_stake)
+        return round(comp_odds, 2), plan_rows, no_torigami
+
+    best_ev = max(it['ev'] for it in priced)
+    # Try full priced set (up to 6), then compress to 4 -> 3 -> 2 (prioritizing highest EV*prob) until torigami-free
+    chosen_comp = 0.0
+    chosen_plan: list[dict[str, Any]] = []
+    chosen_ok = False
+    chosen_k = len(priced)
+    for k in (len(priced), 4, 3, 2):
+        if k > len(priced) or k < 2:
+            continue
+        sub = priced[:k]
+        comp, plan, ok = _dutch(sub, budget)
+        chosen_comp, chosen_plan, chosen_ok, chosen_k = comp, plan, ok, k
+        if ok and comp >= 1.05:
+            break
+
+    if chosen_ok and best_ev >= 0.95:
+        if chosen_k < len(priced):
+            verdict = 'COMPRESS'
+            verdict_ja = f'🎯 トリガミ回避のため {chosen_k}点へ自動圧縮（合成 {chosen_comp:.2f}倍 / 最大EV {best_ev:.2f}）'
+        else:
+            verdict = 'OK'
+            verdict_ja = f'✅ 勝負OK・トリガミなし（{chosen_k}点 合成 {chosen_comp:.2f}倍 / 最大EV {best_ev:.2f}）'
+    elif chosen_ok:
+        verdict = 'COMPRESS'
+        verdict_ja = f'⚠️ トリガミ回避済（{chosen_k}点 合成 {chosen_comp:.2f}倍）だが期待値やや控えめ（EV {best_ev:.2f}）'
+    else:
+        verdict = 'SKIP'
+        verdict_ja = f'🚫 トリガミ警戒（2点圧縮でも合成 {chosen_comp:.2f}倍・見送りまたは1点絞り推奨）'
+
+    return {
+        'available': True,
+        'source_hm': now_hm,
+        'verdict': verdict,
+        'verdict_ja': verdict_ja,
+        'composite_odds': chosen_comp,
+        'best_ev': round(best_ev, 2),
+        'recommended_count': chosen_k,
+        'ev_plan': chosen_plan,
+    }
+
+
+def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, Any] | None:
+    """Extract official 3連単 / 2車単 / 3連複 / 2車複 results & payouts from parsed kdreams page."""
     payouts = parsed.get('payouts') or []
     results = parsed.get('results') or []
 
     tri_items: list[dict[str, Any]] = []
     exa_items: list[dict[str, Any]] = []
+    trio_items: list[dict[str, Any]] = []
+    qui_items: list[dict[str, Any]] = []
     for p in payouts:
         if len(p) < 8:
             continue
         btype, combo, pay, pop = p[4], str(p[5]).strip(), p[6], p[7]
-        if btype == '3連単' and combo:
-            tri_items.append({'combo': combo, 'payout': int(pay), 'popularity': pop})
-        elif btype == '2車単' and combo:
-            exa_items.append({'combo': combo, 'payout': int(pay), 'popularity': pop})
+        if not combo:
+            continue
+        item = {'combo': combo, 'payout': int(pay), 'popularity': pop}
+        if btype == '3連単':
+            tri_items.append(item)
+        elif btype == '2車単':
+            exa_items.append(item)
+        elif btype == '3連複':
+            # Normalize unordered key to sorted '=' form e.g. '1=3=4'
+            nums = sorted(x for x in combo.replace('-', '=').split('=') if x.isdigit())
+            trio_items.append({'combo': '='.join(nums) if nums else combo, 'payout': int(pay), 'popularity': pop})
+        elif btype == '2車複':
+            nums = sorted(x for x in combo.replace('-', '=').split('=') if x.isdigit())
+            qui_items.append({'combo': '='.join(nums) if nums else combo, 'payout': int(pay), 'popularity': pop})
 
-    # Fallback to finishing ranks if result_table exists before refund_table
     if not tri_items and results:
         ranked = sorted(
             [(int(r[5]), int(r[4])) for r in results if r[5] is not None and int(r[5]) in (1, 2, 3)],
@@ -109,23 +296,22 @@ def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, A
         )
         cars_by_rank = {rk: car for rk, car in ranked}
         if 1 in cars_by_rank and 2 in cars_by_rank and 3 in cars_by_rank:
-            tri_items.append({
-                'combo': f'{cars_by_rank[1]}-{cars_by_rank[2]}-{cars_by_rank[3]}',
-                'payout': None,
-                'popularity': None,
-            })
+            c1, c2, c3 = cars_by_rank[1], cars_by_rank[2], cars_by_rank[3]
+            tri_items.append({'combo': f'{c1}-{c2}-{c3}', 'payout': None, 'popularity': None})
             if not exa_items:
-                exa_items.append({
-                    'combo': f'{cars_by_rank[1]}-{cars_by_rank[2]}',
-                    'payout': None,
-                    'popularity': None,
-                })
+                exa_items.append({'combo': f'{c1}-{c2}', 'payout': None, 'popularity': None})
+            if not trio_items:
+                trio_items.append({'combo': '='.join(map(str, sorted((c1, c2, c3)))), 'payout': None, 'popularity': None})
+            if not qui_items:
+                qui_items.append({'combo': '='.join(map(str, sorted((c1, c2)))), 'payout': None, 'popularity': None})
 
     if not tri_items and not exa_items:
         return None
 
     primary_tri = tri_items[0] if tri_items else {'combo': '', 'payout': None, 'popularity': None}
     primary_exa = exa_items[0] if exa_items else {'combo': '', 'payout': None, 'popularity': None}
+    primary_trio = trio_items[0] if trio_items else {'combo': '', 'payout': None, 'popularity': None}
+    primary_qui = qui_items[0] if qui_items else {'combo': '', 'payout': None, 'popularity': None}
     return {
         'settled_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
         'settled_hm': now_jst.strftime('%H:%M'),
@@ -137,96 +323,152 @@ def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, A
         'exa_payout': primary_exa['payout'],
         'exa_popularity': primary_exa['popularity'],
         'exa_all': exa_items,
+        'trio_combo': primary_trio['combo'],
+        'trio_payout': primary_trio['payout'],
+        'trio_all': trio_items,
+        'qui_combo': primary_qui['combo'],
+        'qui_payout': primary_qui['payout'],
+        'qui_all': qui_items,
     }
 
 
 def reconcile_race_settlement(race: dict[str, Any], raw_settlement: dict[str, Any]) -> dict[str, Any]:
-    """Reconcile a race's prediction against official results & payouts."""
+    """Reconcile all bet types (3連単 2/動的/6/10/12/穴, 2車単 3/4/6, 3連複 4/6, 2車複 4/6)."""
     tri_all = raw_settlement.get('tri_all') or (
         [{'combo': raw_settlement.get('tri_combo', ''), 'payout': raw_settlement.get('tri_payout')}]
-        if raw_settlement.get('tri_combo')
-        else []
+        if raw_settlement.get('tri_combo') else []
     )
     exa_all = raw_settlement.get('exa_all') or (
         [{'combo': raw_settlement.get('exa_combo', ''), 'payout': raw_settlement.get('exa_payout')}]
-        if raw_settlement.get('exa_combo')
-        else []
+        if raw_settlement.get('exa_combo') else []
     )
+    trio_all = raw_settlement.get('trio_all') or (
+        [{'combo': raw_settlement.get('trio_combo', ''), 'payout': raw_settlement.get('trio_payout')}]
+        if raw_settlement.get('trio_combo') else []
+    )
+    qui_all = raw_settlement.get('qui_all') or (
+        [{'combo': raw_settlement.get('qui_combo', ''), 'payout': raw_settlement.get('qui_payout')}]
+        if raw_settlement.get('qui_combo') else []
+    )
+
     tri_pay_map = {it['combo']: it.get('payout') for it in tri_all if it.get('combo')}
     exa_pay_map = {it['combo']: it.get('payout') for it in exa_all if it.get('combo')}
+    trio_pay_map = {it['combo']: it.get('payout') for it in trio_all if it.get('combo')}
+    qui_pay_map = {it['combo']: it.get('payout') for it in qui_all if it.get('combo')}
 
     tri_top12 = race.get('trifecta_top12') or []
-    exa_top4 = race.get('exacta_top4') or []
+    sq2 = race.get('squeeze_2') or tri_top12[:2]
+    dyn = race.get('dynamic_picks') or tri_top12[:4]
+    exa_top = race.get('exacta_top6') or race.get('exacta_top4') or []
+    trio_top = race.get('trio_top10') or []
+    qui_top = race.get('quinella_top6') or []
     upset_picks = race.get('upset_picks') or []
 
-    c6 = [x['combo'] for x in tri_top12[:6]]
-    c10 = [x['combo'] for x in tri_top12[:10]]
-    c12 = [x['combo'] for x in tri_top12[:12]]
-    e4 = [x['combo'] for x in exa_top4[:4]]
-    u6 = [x['combo'] for x in upset_picks[:6]]
+    hit_2 = any(x['combo'] in tri_pay_map for x in sq2[:2])
+    hit_dyn = any(x['combo'] in tri_pay_map for x in dyn)
+    hit_6 = any(x['combo'] in tri_pay_map for x in tri_top12[:6])
+    hit_10 = any(x['combo'] in tri_pay_map for x in tri_top12[:10])
+    hit_12 = any(x['combo'] in tri_pay_map for x in tri_top12[:12])
+    hit_upset = any(x['combo'] in tri_pay_map for x in upset_picks[:6])
+    hit_exa3 = any(x['combo'] in exa_pay_map for x in exa_top[:3])
+    hit_exa4 = any(x['combo'] in exa_pay_map for x in exa_top[:4])
+    hit_exa6 = any(x['combo'] in exa_pay_map for x in exa_top[:6])
+    hit_trio4 = any(x['combo'] in trio_pay_map for x in trio_top[:4])
+    hit_trio6 = any(x['combo'] in trio_pay_map for x in trio_top[:6])
+    hit_qui4 = any(x['combo'] in qui_pay_map for x in qui_top[:4])
+    hit_qui6 = any(x['combo'] in qui_pay_map for x in qui_top[:6])
 
-    hit_6 = any(c in tri_pay_map for c in c6)
-    hit_10 = any(c in tri_pay_map for c in c10)
-    hit_12 = any(c in tri_pay_map for c in c12)
-    hit_exa4 = any(c in exa_pay_map for c in e4)
-    hit_upset = any(c in tri_pay_map for c in u6)
+    hit_rank = next((i for i, x in enumerate(tri_top12, start=1) if x['combo'] in tri_pay_map), None)
 
-    hit_rank = None
-    for idx, x in enumerate(tri_top12, start=1):
-        if x['combo'] in tri_pay_map:
-            hit_rank = idx
-            break
-
+    has_tri_pay = any(v is not None for v in tri_pay_map.values())
     merihari6_stake = sum(int(x.get('stake_6pt_1000yen', 0)) for x in tri_top12[:6]) or 1000
-    merihari6_return: int | None = 0
-    has_tri_payout = any(v is not None for v in tri_pay_map.values())
-    if has_tri_payout:
-        ret = 0
-        for x in tri_top12[:6]:
-            pay = tri_pay_map.get(x['combo'])
-            if pay is not None:
-                stake = int(x.get('stake_6pt_1000yen', 0))
-                ret += (stake * int(pay)) // 100
-        merihari6_return = ret
-        merihari6_profit: int | None = ret - merihari6_stake
+    if has_tri_pay:
+        merihari6_return: int | None = sum(
+            (int(x.get('stake_6pt_1000yen', 0)) * int(tri_pay_map[x['combo']])) // 100
+            for x in tri_top12[:6]
+            if x['combo'] in tri_pay_map and tri_pay_map[x['combo']] is not None
+        )
+        merihari6_profit: int | None = merihari6_return - merihari6_stake
+        sq2_stake = sum(int(x.get('stake', 500)) for x in sq2[:2]) or 1000
+        sq2_return: int | None = sum(
+            (int(x.get('stake', 500)) * int(tri_pay_map[x['combo']])) // 100
+            for x in sq2[:2]
+            if x['combo'] in tri_pay_map and tri_pay_map[x['combo']] is not None
+        )
     else:
         merihari6_return = None
         merihari6_profit = None
+        sq2_stake = 1000
+        sq2_return = None
+
+    has_trio_pay = any(v is not None for v in trio_pay_map.values())
+    trio6_return = (
+        sum(int(trio_pay_map[x['combo']]) for x in trio_top[:6] if x['combo'] in trio_pay_map and trio_pay_map[x['combo']] is not None)
+        if has_trio_pay else None
+    )
+    has_qui_pay = any(v is not None for v in qui_pay_map.values())
+    qui6_return = (
+        sum(int(qui_pay_map[x['combo']]) for x in qui_top[:6] if x['combo'] in qui_pay_map and qui_pay_map[x['combo']] is not None)
+        if has_qui_pay else None
+    )
+    has_exa_pay = any(v is not None for v in exa_pay_map.values())
+    exa3_return = (
+        sum(int(exa_pay_map[x['combo']]) for x in exa_top[:3] if x['combo'] in exa_pay_map and exa_pay_map[x['combo']] is not None)
+        if has_exa_pay else None
+    )
+    exa6_return = (
+        sum(int(exa_pay_map[x['combo']]) for x in exa_top[:6] if x['combo'] in exa_pay_map and exa_pay_map[x['combo']] is not None)
+        if has_exa_pay else None
+    )
 
     tri_payout_max = max((int(v) for v in tri_pay_map.values() if v is not None), default=None)
     is_big_upset = bool(tri_payout_max is not None and tri_payout_max >= 10000)
     is_mid_upset = bool(tri_payout_max is not None and tri_payout_max >= 3000)
 
-    if hit_6:
-        badge = '🎯 6点的中'
-        status_kind = 'hit6'
+    if hit_2:
+        badge, status_kind = '💎 2点絞り的中', 'hit6'
+    elif hit_6:
+        badge, status_kind = '🎯 6点的中', 'hit6'
     elif hit_10:
-        badge = '✅ 10点的中'
-        status_kind = 'hit10'
+        badge, status_kind = '✅ 10点的中', 'hit10'
     elif hit_12:
-        badge = '✅ 12点的中'
-        status_kind = 'hit12'
+        badge, status_kind = '✅ 12点的中', 'hit12'
     elif hit_upset:
-        badge = '💥 穴狙い的中'
-        status_kind = 'hit_upset'
+        badge, status_kind = '💥 穴狙い的中', 'hit_upset'
+    elif hit_trio6:
+        badge, status_kind = '🎯 3連複6点的中', 'hit_trio'
+    elif hit_qui6:
+        badge, status_kind = '🎯 2車複6点的中', 'hit_qui'
     elif hit_exa4:
-        badge = '🎯 2車単的中'
-        status_kind = 'hit_exa'
+        badge, status_kind = '🎯 2車単的中', 'hit_exa'
     else:
-        badge = '❌ 不的中'
-        status_kind = 'miss'
+        badge, status_kind = '❌ 不的中', 'miss'
 
     return {
         **raw_settlement,
+        'hit_2': hit_2,
+        'hit_dyn': hit_dyn,
         'hit_6': hit_6,
         'hit_10': hit_10,
         'hit_12': hit_12,
+        'hit_exa3': hit_exa3,
         'hit_exa4': hit_exa4,
+        'hit_exa6': hit_exa6,
+        'hit_trio4': hit_trio4,
+        'hit_trio6': hit_trio6,
+        'hit_qui4': hit_qui4,
+        'hit_qui6': hit_qui6,
         'hit_upset': hit_upset,
         'hit_rank': hit_rank,
         'merihari6_stake': merihari6_stake,
         'merihari6_return': merihari6_return,
         'merihari6_profit': merihari6_profit,
+        'squeeze2_stake': sq2_stake,
+        'squeeze2_return': sq2_return,
+        'trio6_return': trio6_return,
+        'qui6_return': qui6_return,
+        'exa3_return': exa3_return,
+        'exa6_return': exa6_return,
         'is_big_upset': is_big_upset,
         'is_mid_upset': is_mid_upset,
         'result_badge': badge,
@@ -241,17 +483,19 @@ def compute_upset_profile(
     models_agreed: bool,
     bante_type: str,
     car_to_name: dict[int, str],
+    ml_p_mid: float | None = None,
+    ml_p_big: float | None = None,
+    upset_archetype: str | None = None,
+    race_signals: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    """Compute 100% odds-independent upset score, tactical reasons, dark horses & upset picks."""
+    """Compute 100% odds-independent upset profile (using 29-feat ML probabilities when provided)."""
     riders = card.get('riders') or []
     line_groups = card.get('line_groups') or []
     is_girls = card.get('competition') == 'GIRLS'
     line_contested = bool(card.get('line_contested'))
     field_size = len(riders)
-
     top6_prob = fsum(p for _, p in tri_ranked[:6])
 
-    # Line structure counts
     multi_lines = [g for g in line_groups if len(g) >= 2]
     solo_cars = {g[0] for g in line_groups if len(g) == 1}
     car_line_idx: dict[int, int] = {}
@@ -261,63 +505,66 @@ def compute_upset_profile(
             car_line_idx[c] = li
             car_line_pos[c] = pos
 
-    score = 0.0
     reasons: list[str] = []
-
-    # 1. Concentration / entropy (0..58 pts)
-    conc_pts = min(58.0, max(0.0, (0.44 - top6_prob) / 0.32 * 58.0))
-    score += conc_pts
+    rs = race_signals or {}
     if top6_prob < 0.20:
         reasons.append(f'本命不在の大混戦（上位6点計 {top6_prob * 100:.1f}%）')
     elif top6_prob < 0.30:
         reasons.append(f'力関係拮抗の混戦（上位6点計 {top6_prob * 100:.1f}%）')
-
-    # 2. Contested '競り' (+28 pts)
     if line_contested:
-        score += 28.0
-        reasons.append('番手競り発生（共倒れ・別線強襲リスク大）')
-
-    # 3. Model disagreement (+15 pts)
+        reasons.append('番手競り発生（共倒れ・別線強襲リスク）')
+    if rs.get('race_leader_b_clash', 0.0) >= 0.35:
+        reasons.append('別線先行同士のB回数衝突（もがき合い共倒れ警戒）')
+    if rs.get('race_fav_vulnerability', 0.0) >= 1.2:
+        reasons.append('得点最上位選手に直近失速・落車明けリスク')
     if not models_agreed:
-        score += 15.0
         reasons.append('AI 2モデルで1着見解が分裂（展開分岐）')
-
-    # 4. Multi-line pace battle (non-girls)
     if not is_girls:
         if len(multi_lines) >= 4:
-            score += 14.0
-            reasons.append(f'細切れ{len(multi_lines)}分戦（先行もがき合い警戒）')
+            reasons.append(f'細切れ{len(multi_lines)}分戦')
         elif len(multi_lines) == 3:
-            score += 8.0
             reasons.append('3分戦の踏み合い構図')
         if len(solo_cars) >= 2:
-            score += 6.0
-            reasons.append(f'単騎勢{len(solo_cars)}名の位置取り乱戦')
-
-    # 5. 9-car race (+10 pts)
+            reasons.append(f'単騎勢{len(solo_cars)}名の乱戦')
     if field_size >= 8:
-        score += 10.0
-        reasons.append(f'{field_size}車立て（別線・中団捲り波乱域）')
-
-    # 6. Follower sink risk (+6 pts)
+        reasons.append(f'{field_size}車立て（中団捲り・スジ違い波乱域）')
     if bante_type == 'risk':
-        score += 6.0
-        reasons.append('軸ライン番手が共倒れ傾向（スジ違い警戒）')
+        reasons.append('軸ライン番手が共倒れ傾向')
 
-    upset_score = int(round(min(100.0, max(0.0, score))))
-    if upset_score >= 68:
-        upset_level = '大荒れ警戒'
-    elif upset_score >= 52:
-        upset_level = '波乱含み'
-    elif upset_score >= 38:
-        upset_level = 'やや波乱'
+    if ml_p_mid is not None:
+        upset_score = int(round(min(100.0, max(0.0, ml_p_mid * 100.0))))
+        big_upset_pct = int(round(min(100.0, max(0.0, (ml_p_big or 0.0) * 100.0))))
+        if upset_score >= 83 or big_upset_pct >= 45:
+            upset_level = '大荒れ警戒'
+        elif upset_score >= 74:
+            upset_level = '波乱含み'
+        elif upset_score >= 60:
+            upset_level = 'やや波乱'
+        else:
+            upset_level = '堅実寄り'
     else:
-        upset_level = '堅実寄り'
+        score = min(58.0, max(0.0, (0.44 - top6_prob) / 0.32 * 58.0))
+        if line_contested:
+            score += 28.0
+        if not models_agreed:
+            score += 15.0
+        if not is_girls:
+            score += 14.0 if len(multi_lines) >= 4 else (8.0 if len(multi_lines) == 3 else 0.0)
+            score += 6.0 if len(solo_cars) >= 2 else 0.0
+        if field_size >= 8:
+            score += 10.0
+        if bante_type == 'risk':
+            score += 6.0
+        upset_score = int(round(min(100.0, max(0.0, score))))
+        big_upset_pct = int(round(min(100.0, max(0.0, upset_score * 0.55))))
+        upset_level = (
+            '大荒れ警戒' if upset_score >= 68
+            else ('波乱含み' if upset_score >= 52 else ('やや波乱' if upset_score >= 38 else '堅実寄り'))
+        )
 
     if not reasons:
         reasons.append('軸の優位性が高く波乱要素少なめ')
 
-    # Marginal win / top3 probabilities per car
     win_prob: dict[int, float] = {}
     top3_prob: dict[int, float] = {}
     for (c1, c2, c3), p in tri_ranked:
@@ -326,7 +573,6 @@ def compute_upset_profile(
         top3_prob[c2] = top3_prob.get(c2, 0.0) + p
         top3_prob[c3] = top3_prob.get(c3, 0.0) + p
 
-    # Rank riders by competition points (fallback: win_prob)
     by_pts = sorted(
         riders,
         key=lambda r: (-(float(r['points']) if r.get('points') is not None else -1.0), r['car']),
@@ -334,16 +580,13 @@ def compute_upset_profile(
     pts_rank = {int(r['car']): idx for idx, r in enumerate(by_pts, start=1)}
     chalk_car = int(by_pts[0]['car']) if by_pts else (tri_ranked[0][0][0] if tri_ranked else 1)
 
-    # Dark-horse candidates: ranked 3rd+ in points yet high AI win/top3 probability
     dark_candidates: list[tuple[float, dict[str, Any]]] = []
     for r in riders:
         car = int(r['car'])
         prk = pts_rank.get(car, 1)
         wp = win_prob.get(car, 0.0)
         t3p = top3_prob.get(car, 0.0)
-        if prk < 3:
-            continue
-        if wp < 0.05 and t3p < 0.24:
+        if prk < 3 or (wp < 0.05 and t3p < 0.24):
             continue
         pos = car_line_pos.get(car)
         if not is_girls and car in solo_cars:
@@ -356,22 +599,17 @@ def compute_upset_profile(
             tag = '別線先行・捲り強襲'
         else:
             tag = '伏兵浮上（近況・相性◎）'
-        score_dh = wp * 2.2 + t3p * 0.6 + (prk - 2) * 0.02
         dark_candidates.append((
-            score_dh,
+            wp * 2.2 + t3p * 0.6 + (prk - 2) * 0.02,
             {
-                'car': car,
-                'name': car_to_name.get(car, ''),
-                'pts_rank': prk,
-                'win_prob': round(wp, 4),
-                'top3_prob': round(t3p, 4),
-                'tag': tag,
+                'car': car, 'name': car_to_name.get(car, ''), 'pts_rank': prk,
+                'win_prob': round(wp, 4), 'top3_prob': round(t3p, 4), 'tag': tag,
             },
         ))
     dark_candidates.sort(key=lambda x: -x[0])
     dark_horses = [x[1] for x in dark_candidates[:3]]
 
-    # Upset / non-chalk trifecta picks (6 genuinely non-chalk upset patterns, strictly excluding chalk top-3 & main-line 1-2 suji)
+    # Non-chalk upset trifecta picks (strictly excluding chalk top-3 & main-line 1-2 suji)
     v3_top1_car = tri_ranked[0][0][0] if tri_ranked else chalk_car
     main_lines = {
         li for c in (v3_top1_car, chalk_car)
@@ -388,12 +626,9 @@ def compute_upset_profile(
         p1 = car_line_pos.get(c1, 0)
         p2 = car_line_pos.get(c2, 0)
         same_line_12 = (not is_girls) and (l1 == l2) and (l1 >= 0) and (c1 not in solo_cars)
-
-        # Strictly exclude chalk top-3 AND main-line front-two suji (1-2 / 2-1 of favorite line)
         if t in chalk_top3:
             continue
-        is_main_line_suji = same_line_12 and (l1 in main_lines) and (p1 <= 1) and (p2 <= 1)
-        if is_main_line_suji:
+        if same_line_12 and (l1 in main_lines) and (p1 <= 1) and (p2 <= 1):
             continue
 
         is_cross_line = (not is_girls) and (not same_line_12)
@@ -401,42 +636,25 @@ def compute_upset_profile(
         is_third_break = (not is_girls) and (p1 >= 2 or (same_line_12 and p2 >= 2))
         is_solo_attack = (not is_girls) and (c1 in solo_cars or c2 in solo_cars)
         is_girls_upset = is_girls and (
-            (c1 not in top2_pts_cars and c1 != v3_top1_car)
-            or (c2 not in top2_pts_cars and idx >= 4)
+            (c1 not in top2_pts_cars and c1 != v3_top1_car) or (c2 not in top2_pts_cars and idx >= 4)
         )
-
         if not (is_cross_line or is_rival_line_sweep or is_third_break or is_solo_attack or is_girls_upset):
             continue
 
-        # Assign authentic Japanese tactical upset tag + structural multiplier (100% odds-independent)
         if is_solo_attack:
-            utag = '単騎強襲'
-            boost = 1.25 if c1 in solo_cars else 1.15
+            utag, boost = '単騎強襲', (1.25 if c1 in solo_cars else 1.15)
         elif is_third_break:
-            utag = '3番手突抜'
-            boost = 1.25
+            utag, boost = '3番手突抜', 1.25
         elif is_rival_line_sweep:
-            utag = '別線ワンツー'
-            boost = 1.22
+            utag, boost = '別線ワンツー', 1.22
         elif is_cross_line and c1 != v3_top1_car and c1 != chalk_car:
-            utag = '別線スジ違'
-            boost = 1.30
+            utag, boost = '別線スジ違', 1.30
         elif is_cross_line:
-            utag = 'スジ違い'
-            boost = 1.12
+            utag, boost = 'スジ違い', 1.12
         else:
-            utag = '伏兵一発'
-            boost = 1.15
+            utag, boost = '伏兵一発', 1.15
 
-        upset_scored.append((
-            p * boost,
-            {
-                'combo': f'{c1}-{c2}-{c3}',
-                'prob': round(p, 4),
-                'tag': utag,
-                '_pair': (c1, c2),
-            },
-        ))
+        upset_scored.append((p * boost, {'combo': f'{c1}-{c2}-{c3}', 'prob': round(p, 4), 'tag': utag, '_pair': (c1, c2)}))
 
     upset_scored.sort(key=lambda x: -x[0])
     upset_picks: list[dict[str, Any]] = []
@@ -446,18 +664,17 @@ def compute_upset_profile(
         if pair_counts.get(pair, 0) >= 2:
             continue
         pair_counts[pair] = pair_counts.get(pair, 0) + 1
-        upset_picks.append({
-            'combo': item['combo'],
-            'prob': item['prob'],
-            'tag': item['tag'],
-        })
+        upset_picks.append({'combo': item['combo'], 'prob': item['prob'], 'tag': item['tag']})
         if len(upset_picks) >= 6:
             break
 
     return {
-        'upset_algo_v': 2,
+        'upset_algo_v': SITE_ALGO_VERSION,
+        'upset_ml_used': ml_p_mid is not None,
         'upset_score': upset_score,
+        'big_upset_pct': big_upset_pct,
         'upset_level': upset_level,
+        'upset_archetype': upset_archetype or '混戦・ヒモ荒れ型',
         'upset_reasons': reasons[:4],
         'upset_dark_horses': dark_horses,
         'upset_picks': upset_picks,
@@ -465,14 +682,14 @@ def compute_upset_profile(
 
 
 def assign_reliability_tiers(races: list[dict[str, Any]]) -> None:
-    """Assign 5 reliability tiers (SS / S / A / B / UPSET) and rank orders in-place."""
+    """Assign 5 reliability tiers (SS+/SS / S / A / B / UPSET) verified on 26,207R."""
     solid_candidates = [
         r for r in races
         if r.get('field_size', 9) <= 7
         and not r.get('line_contested')
         and r.get('line_groups') is not None
         and r.get('models_agreed')
-        and int(r.get('upset_score', 0)) < 52
+        and not (r.get('upset_ml_used') and int(r.get('upset_score', 0)) >= 74)
     ]
     solid_candidates.sort(key=lambda x: (-float(x.get('top8_prob', 0.0)), x.get('cutoff_jst') or '99:99'))
     solid_rank_map = {r['race_id']: idx for idx, r in enumerate(solid_candidates, start=1)}
@@ -481,14 +698,20 @@ def assign_reliability_tiers(races: list[dict[str, Any]]) -> None:
         rid = r['race_id']
         t8 = float(r.get('top8_prob', 0.0))
         us = int(r.get('upset_score', 0))
+        ml_used = bool(r.get('upset_ml_used'))
         contested = bool(r.get('line_contested'))
         s_idx = solid_rank_map.get(rid)
+        is_upset_ml = (us >= 74) if ml_used else (contested or us >= 52)
 
-        if s_idx is not None and t8 >= 0.75:
+        is_ss_plus = False
+        if s_idx is not None and t8 >= 0.82:
+            tier = 'SS'
+            is_ss_plus = True
+        elif s_idx is not None and t8 >= 0.76:
             tier = 'SS'
         elif s_idx is not None and t8 >= 0.55:
             tier = 'S'
-        elif contested or us >= 52:
+        elif is_upset_ml:
             tier = 'UPSET'
         elif (not contested) and t8 >= 0.36:
             tier = 'A'
@@ -496,16 +719,27 @@ def assign_reliability_tiers(races: list[dict[str, Any]]) -> None:
             tier = 'B'
 
         r['rank_tier'] = tier
-        r['rank_badge'] = TIER_LABELS[tier]
+        r['is_ss_plus'] = is_ss_plus
+        r['rank_badge'] = '💎 神厳選SS+' if is_ss_plus else TIER_LABELS[tier]
         r['solid_rank_order'] = s_idx if s_idx is not None else 999
 
-    # Assign overall display order (by tier priority then top8_prob) and upset rank order
     tier_prio = {t: i for i, t in enumerate(TIER_ORDER)}
-    by_conf = sorted(races, key=lambda x: (tier_prio.get(x['rank_tier'], 9), -float(x.get('top8_prob', 0.0)), x.get('cutoff_jst') or '99:99'))
+    by_conf = sorted(
+        races,
+        key=lambda x: (
+            0 if x.get('is_ss_plus') else 1,
+            tier_prio.get(x['rank_tier'], 9),
+            -float(x.get('top8_prob', 0.0)),
+            x.get('cutoff_jst') or '99:99',
+        ),
+    )
     for i, r in enumerate(by_conf, start=1):
         r['confidence_order'] = i
 
-    by_upset = sorted(races, key=lambda x: (-int(x.get('upset_score', 0)), float(x.get('top6_prob', 1.0)), x.get('cutoff_jst') or '99:99'))
+    by_upset = sorted(
+        races,
+        key=lambda x: (-int(x.get('upset_score', 0)), -int(x.get('big_upset_pct', 0)), x.get('cutoff_jst') or '99:99'),
+    )
     for i, r in enumerate(by_upset, start=1):
         r['upset_order'] = i
 
@@ -515,10 +749,14 @@ def summarize_results(all_races: list[dict[str, Any]]) -> dict[str, Any]:
     def _bucket(items: list[dict[str, Any]]) -> dict[str, Any]:
         settled = [r for r in items if r.get('settlement')]
         n = len(settled)
+        hit2 = sum(1 for r in settled if r['settlement'].get('hit_2'))
         hit6 = sum(1 for r in settled if r['settlement'].get('hit_6'))
         hit10 = sum(1 for r in settled if r['settlement'].get('hit_10'))
         hit12 = sum(1 for r in settled if r['settlement'].get('hit_12'))
+        hit_e3 = sum(1 for r in settled if r['settlement'].get('hit_exa3'))
         hit_e4 = sum(1 for r in settled if r['settlement'].get('hit_exa4'))
+        hit_trio6 = sum(1 for r in settled if r['settlement'].get('hit_trio6'))
+        hit_qui6 = sum(1 for r in settled if r['settlement'].get('hit_qui6'))
         hit_up = sum(1 for r in settled if r['settlement'].get('hit_upset'))
         big_up = sum(1 for r in settled if r['settlement'].get('is_big_upset'))
         mid_up = sum(1 for r in settled if r['settlement'].get('is_mid_upset'))
@@ -527,20 +765,35 @@ def summarize_results(all_races: list[dict[str, Any]]) -> dict[str, Any]:
         stake = sum(int(r['settlement'].get('merihari6_stake', 1000)) for r in priced)
         ret = sum(int(r['settlement'].get('merihari6_return', 0)) for r in priced)
         roi = round((ret / stake * 100.0), 1) if stake > 0 else 0.0
+
+        p_qui = [r for r in settled if r['settlement'].get('qui6_return') is not None]
+        qui_roi = round(sum(int(r['settlement']['qui6_return']) for r in p_qui) / (len(p_qui) * 600) * 100.0, 1) if p_qui else 0.0
+        p_trio = [r for r in settled if r['settlement'].get('trio6_return') is not None]
+        trio_roi = round(sum(int(r['settlement']['trio6_return']) for r in p_trio) / (len(p_trio) * 600) * 100.0, 1) if p_trio else 0.0
         return {
             'total': len(items),
             'settled': n,
             'upcoming': len(items) - n,
+            'hit2': hit2,
             'hit6': hit6,
             'hit10': hit10,
             'hit12': hit12,
+            'hit_exa3': hit_e3,
             'hit_exa4': hit_e4,
+            'hit_trio6': hit_trio6,
+            'hit_qui6': hit_qui6,
             'hit_upset': hit_up,
+            'hit2_pct': round(hit2 / n * 100.0, 1) if n else 0.0,
             'hit6_pct': round(hit6 / n * 100.0, 1) if n else 0.0,
             'hit10_pct': round(hit10 / n * 100.0, 1) if n else 0.0,
             'hit12_pct': round(hit12 / n * 100.0, 1) if n else 0.0,
+            'hit_exa3_pct': round(hit_e3 / n * 100.0, 1) if n else 0.0,
             'hit_exa4_pct': round(hit_e4 / n * 100.0, 1) if n else 0.0,
+            'hit_trio6_pct': round(hit_trio6 / n * 100.0, 1) if n else 0.0,
+            'hit_qui6_pct': round(hit_qui6 / n * 100.0, 1) if n else 0.0,
             'hit_upset_pct': round(hit_up / n * 100.0, 1) if n else 0.0,
+            'trio6_roi_pct': trio_roi,
+            'qui6_roi_pct': qui_roi,
             'big_upset_count': big_up,
             'mid_upset_count': mid_up,
             'mid_upset_pct': round(mid_up / n * 100.0, 1) if n else 0.0,
@@ -550,20 +803,12 @@ def summarize_results(all_races: list[dict[str, Any]]) -> dict[str, Any]:
             'merihari6_roi_pct': roi,
         }
 
-    by_tier = {
-        t: _bucket([r for r in all_races if r.get('rank_tier') == t])
-        for t in TIER_ORDER
-    }
+    by_tier = {t: _bucket([r for r in all_races if r.get('rank_tier') == t]) for t in TIER_ORDER}
     ss_s = _bucket([r for r in all_races if r.get('rank_tier') in ('SS', 'S')])
-    return {
-        'overall': _bucket(all_races),
-        'ss_s': ss_s,
-        'by_tier': by_tier,
-    }
+    return {'overall': _bucket(all_races), 'ss_s': ss_s, 'by_tier': by_tier}
 
 
 def _load_prev_snapshots(prev_json_path: Path | None, today_ymd: str) -> dict[str, dict[str, Any]]:
-    """Load frozen same-day race predictions from previous ``today_v36.json``."""
     if prev_json_path is None or not prev_json_path.exists():
         return {}
     try:
@@ -574,10 +819,8 @@ def _load_prev_snapshots(prev_json_path: Path | None, today_ymd: str) -> dict[st
     for key in ('all_races', 'top5_ss_picks'):
         for item in prev.get(key) or []:
             rid = str(item.get('race_id') or '')
-            if rid.startswith(today_ymd) and rid not in out:
-                # Only treat as frozen pre-race snapshot if it has predictions
-                if item.get('trifecta_top12'):
-                    out[rid] = item
+            if rid.startswith(today_ymd) and rid not in out and item.get('trifecta_top12'):
+                out[rid] = item
     return out
 
 
@@ -630,6 +873,7 @@ def build_live_payload(
     *,
     threads: int = 4,
     cache_dir: Path | None = None,
+    v4_manifest: Path | None = None,
     pretrained_model: Path | None = None,
     pretrained_manifest: Path | None = None,
     recent_db: Path | None = None,
@@ -642,7 +886,6 @@ def build_live_payload(
     today_ymd = now_jst.strftime('%Y%m%d')
     day_label_ja = _format_day_ja(now_jst)
 
-    # Auto-backfill recent completed days (yesterday & current meeting Day 1..3) so RiderHistoryIndex is always fresh
     effective_archives = list(archive_paths)
     if recent_db is not None and recent_days > 0:
         end_dt = now_jst - timedelta(days=1)
@@ -658,7 +901,6 @@ def build_live_payload(
 
     prev_snapshots = _load_prev_snapshots(prev_json_path, today_ymd)
 
-    # Discover all race URLs on today's kdreams racecard + preserve any URL from prev_snapshots
     html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
     soup = BeautifulSoup(html, 'html.parser')
     url_set = {
@@ -671,7 +913,6 @@ def build_live_payload(
             url_set.add(str(snap['url']).split('?')[0])
     urls = sorted(url_set)
 
-    # Already fully settled races with payouts from prev_snapshots do not need network re-fetching
     settled_by_url: dict[str, dict[str, Any]] = {}
     urls_to_fetch: list[str] = []
     for u in urls:
@@ -683,7 +924,7 @@ def build_live_payload(
             matched is not None
             and matched.get('settlement')
             and matched['settlement'].get('tri_payout') is not None
-            and matched.get('upset_algo_v') == 2
+            and matched.get('upset_algo_v') == SITE_ALGO_VERSION
         ):
             settled_by_url[u] = matched
         else:
@@ -704,7 +945,7 @@ def build_live_payload(
             if not cutoff_str:
                 tm = re.search(r'(\d{2}:\d{2})', rsoup.get_text(' ', strip=True))
                 cutoff_str = tm.group(1) if tm else ''
-            return (u, parsed, cutoff_str)
+            return (u, rhtml, parsed, cutoff_str)
         except Exception:
             return None
 
@@ -717,42 +958,29 @@ def build_live_payload(
     vg = learned_v2.load_venue_geometry()
     hidx = learned_v3.RiderHistoryIndex.build_from_archives(effective_archives)
 
-    cache_model = (cache_dir / 'v39_cached_booster.txt') if cache_dir else None
-    cache_meta = (cache_dir / 'v39_cached_meta.json') if cache_dir else None
-    if pretrained_model and pretrained_manifest and pretrained_model.exists() and pretrained_manifest.exists():
-        booster, temp, _ = _load_pretrained_v3(pretrained_model, pretrained_manifest)
-    elif cache_model and cache_meta and cache_model.exists() and cache_meta.exists():
-        booster = lgb.Booster(model_file=str(cache_model))
-        temp = float(json.loads(cache_meta.read_text(encoding='utf-8'))['temperature'])
-    else:
-        _, tr_c = v2_study._cards_v1_v2(archive_paths, v2_study.TRAIN, venue_geometry=vg)
-        _, ca_c = v2_study._cards_v1_v2(archive_paths, v2_study.CALIBRATE, venue_geometry=vg)
-        tr_n = v3s._load_car_names(archive_paths, v2_study.TRAIN)
-        ca_n = v3s._load_car_names(archive_paths, v2_study.CALIBRATE)
-        tr_p = v2_study._settlements(archive_paths, v2_study.TRAIN)
-        ca_p = v2_study._settlements(archive_paths, v2_study.CALIBRATE)
-        tr_ctx = v3s._enrich_v3_contexts(tr_c, hidx, tr_n, vg)
-        ca_ctx = v3s._enrich_v3_contexts(ca_c, hidx, ca_n, vg)
-        tr_ex = list(v2_study._labels([tr_ctx[r] for r in sorted(tr_ctx)], tr_p))
-        ca_ex = list(v2_study._labels([ca_ctx[r] for r in sorted(ca_ctx)], ca_p))
-        booster, *_ = learned_v3.fit(tr_ex, threads=threads)
-        cal = learned_v3.calibrate_temperature(booster, ca_ex, threads=threads)
-        temp = float(cal['temperature'] if isinstance(cal, dict) else cal)
-        if cache_model and cache_meta:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            booster.save_model(str(cache_model))
-            cache_meta.write_text(json.dumps({'temperature': temp}), encoding='utf-8')
+    use_v4 = bool(v4_manifest and v4_manifest.exists())
+    v4_suite = load_pretrained_v4_suite(v4_manifest) if use_v4 else None
+    if not use_v4:
+        cache_model = (cache_dir / 'v39_cached_booster.txt') if cache_dir else None
+        cache_meta = (cache_dir / 'v39_cached_meta.json') if cache_dir else None
+        if pretrained_model and pretrained_manifest and pretrained_model.exists() and pretrained_manifest.exists():
+            booster_v3, temp_v3, _ = _load_pretrained_v3(pretrained_model, pretrained_manifest)
+        elif cache_model and cache_meta and cache_model.exists() and cache_meta.exists():
+            booster_v3 = lgb.Booster(model_file=str(cache_model))
+            temp_v3 = float(json.loads(cache_meta.read_text(encoding='utf-8'))['temperature'])
+        else:
+            raise ValueError('Either --v4-manifest or --pretrained-model/--pretrained-manifest is required')
 
     dt_scorer = stacking.DtR1CardScorer.from_repository()
     as_of_utc = now_jst.astimezone(timezone.utc).isoformat()
+    now_hm = now_jst.strftime('%H:%M')
 
     all_races_map: dict[str, dict[str, Any]] = {}
     for s in settled_by_url.values():
         all_races_map[s['race_id']] = s
 
-    # Prepare cards for batched v3.9 prediction
     pending_items: list[dict[str, Any]] = []
-    for u, parsed, cutoff_str in fetched:
+    for u, rhtml, parsed, cutoff_str in fetched:
         race_row = parsed['race']
         vcode = str(race_row[1]).zfill(2)
         vname = str(race_row[3] or '').replace(' レース詳細', '').strip()
@@ -765,10 +993,8 @@ def build_live_payload(
 
         raw_settlement = extract_settlement(parsed, now_jst)
 
-        # If we already have a frozen pre-race snapshot for this race and it has now finished,
-        # keep the frozen pre-race predictions and ONLY attach/update the settlement!
         frozen = prev_snapshots.get(rid)
-        if frozen is not None and raw_settlement is not None and frozen.get('upset_algo_v') == 2:
+        if frozen is not None and raw_settlement is not None and frozen.get('upset_algo_v') == SITE_ALGO_VERSION:
             updated_race = dict(frozen)
             updated_race['settlement'] = reconcile_race_settlement(updated_race, raw_settlement)
             all_races_map[rid] = updated_race
@@ -814,54 +1040,84 @@ def build_live_payload(
             'round_stage': race_type or 'PRELIMINARY',
         }
         v3_card = hidx.enrich_card(card, car_to_name=car_to_name, wind_speed=wind_speed, is_rain=is_rain)
-        ctx = learned_v3.context(v3_card, venue_geometry=vg)
+        ctx = learned_v4.context_v4(v3_card, venue_geometry=vg) if use_v4 else learned_v3.context(v3_card, venue_geometry=vg)
         pending_items.append({
-            'u': u,
-            'rid': rid,
-            'vcode': vcode,
-            'vname': vname,
-            'rno': rno,
-            'race_type': race_type,
-            'grade': grade,
-            'is_girls': is_girls,
-            'cutoff_str': cutoff_str,
-            'card': card,
-            'ctx': ctx,
-            'car_to_name': car_to_name,
-            'line_groups': line_groups,
-            'line_contested': bool(line_contested),
-            'raw_settlement': raw_settlement,
+            'u': u, 'rhtml': rhtml, 'rid': rid, 'vcode': vcode, 'vname': vname,
+            'rno': rno, 'race_type': race_type, 'grade': grade, 'is_girls': is_girls,
+            'cutoff_str': cutoff_str, 'card': card, 'ctx': ctx, 'cars_all': cars_all,
+            'car_to_name': car_to_name, 'line_groups': line_groups,
+            'line_contested': bool(line_contested), 'raw_settlement': raw_settlement,
             'frozen': frozen,
         })
 
     if pending_items:
-        joints = list(learned_v3.predict(
-            booster,
-            [it['ctx'] for it in pending_items],
-            temperature=temp,
-            threads=threads,
-        ))
-        for it, joint in zip(pending_items, joints):
+        if use_v4 and v4_suite is not None:
+            b_ord = v4_suite['boosters']['order']
+            b_t2 = v4_suite['boosters']['top2']
+            b_t3 = v4_suite['boosters']['top3']
+            b_um = v4_suite['boosters']['upset_mid']
+            b_ub = v4_suite['boosters']['upset_big']
+            temp_use = v4_suite['temperature']
+            joints = list(learned_v4.predict_v4_order(
+                b_ord, [it['ctx'] for it in pending_items], temperature=temp_use, threads=threads
+            ))
+            inc_probs = learned_v4.predict_inclusion_probs(
+                b_t2, b_t3, [it['ctx'] for it in pending_items], threads=threads
+            )
+        else:
+            joints = list(learned_v3.predict(
+                booster_v3, [it['ctx'] for it in pending_items], temperature=temp_v3, threads=threads
+            ))
+            inc_probs = [(None, None)] * len(pending_items)
+
+        for it, joint, (p2, p3) in zip(pending_items, joints, inc_probs):
             rid = it['rid']
             card = it['card']
             car_to_name = it['car_to_name']
             line_groups = it['line_groups']
             line_contested = it['line_contested']
 
-            tri_ranked = sorted(joint.trifectas().items(), key=lambda kv: (-kv[1], kv[0]))
-            exa_ranked = sorted(joint.exactas().items(), key=lambda kv: (-kv[1], kv[0]))
-
-            v3_top1 = tri_ranked[0][0][0]
+            tri_base = joint.trifectas()
             dt_out = dt_scorer.score_card(card, as_of=as_of_utc)
             dt_law = dt_out.get('dt_r1')
+
+            ml_p_mid = None
+            ml_p_big = None
+            archetype = None
+            race_signals = None
+
+            if use_v4 and v4_suite is not None:
+                up_vec, fmap = learned_v4.extract_upset_features(it['ctx'], tri_base, dt_law)
+                ml_p_mid = float(v4_suite['boosters']['upset_mid'].predict(up_vec.reshape(1, -1))[0])
+                ml_p_big = float(v4_suite['boosters']['upset_big'].predict(up_vec.reshape(1, -1))[0])
+                archetype = learned_v4.classify_upset_archetype_ja(fmap)
+                race_signals = it['ctx'].race_signals
+                is_chaos = ml_p_mid >= 0.65 or fmap['top6_prob'] < 0.28 or fmap['models_agreed'] < 0.5 or fmap['field_size'] >= 8
+                w_use = v4_suite['weights_chaos'] if is_chaos else v4_suite['weights_solid']
+                tri_stacked = learned_v4.stack_trifecta_distribution(tri_base, dt_law, p2, p3, **w_use)
+                # Proven 26,207R hybrid: stacked for 3連単 & 2車単, v4.0 marginal for 3連複 & 2車複
+                mk_ord = learned_v4.derive_markets_from_stacked(tri_stacked, gamma_trio=0.0, gamma_quinella=0.0)
+                mk_unord = learned_v4.derive_markets_from_stacked(tri_base, gamma_trio=0.0, gamma_quinella=0.0)
+                tri_ranked = sorted(mk_ord['trifecta'].items(), key=lambda kv: (-kv[1], kv[0]))
+                exa_ranked = sorted(mk_ord['exacta'].items(), key=lambda kv: (-kv[1], kv[0]))
+                trio_ranked = sorted(mk_unord['trio'].items(), key=lambda kv: (-kv[1], kv[0]))
+                qui_ranked = sorted(mk_unord['quinella'].items(), key=lambda kv: (-kv[1], kv[0]))
+            else:
+                mk_all = learned_v4.derive_markets_from_stacked(tri_base, gamma_trio=0.0, gamma_quinella=0.0)
+                tri_ranked = sorted(mk_all['trifecta'].items(), key=lambda kv: (-kv[1], kv[0]))
+                exa_ranked = sorted(mk_all['exacta'].items(), key=lambda kv: (-kv[1], kv[0]))
+                trio_ranked = sorted(mk_all['trio'].items(), key=lambda kv: (-kv[1], kv[0]))
+                qui_ranked = sorted(mk_all['quinella'].items(), key=lambda kv: (-kv[1], kv[0]))
+
+            v_top1 = tri_ranked[0][0][0]
             dt_top1 = max(dt_law.items(), key=lambda kv: kv[1])[0][0] if dt_law else None
-            agreed = (v3_top1 == dt_top1)
+            agreed = (v_top1 == dt_top1)
 
             bante_info = None
             bante_type = 'standard'
             if line_groups:
                 for g in line_groups:
-                    if g and g[0] == v3_top1 and len(g) >= 2:
+                    if g and g[0] == v_top1 and len(g) >= 2:
                         b_car = g[1]
                         b_name = car_to_name.get(b_car, '')
                         b_hf = hidx.rider_features(b_name, today_ymd, it['vcode'])
@@ -875,6 +1131,14 @@ def build_live_payload(
 
             plan6 = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in tri_ranked[:6]], 1000)
             plan6_map = {t: s for t, s in plan6}
+            plan2 = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in tri_ranked[:2]], 1000)
+            plan2_map = {t: s for t, s in plan2}
+
+            dyn_items = [(t, p) for t, p in tri_ranked[:5] if p >= 0.05]
+            if len(dyn_items) < 2:
+                dyn_items = tri_ranked[:2]
+            plan_dyn = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in dyn_items], 1000)
+            plan_dyn_map = {t: s for t, s in plan_dyn}
 
             upset_prof = compute_upset_profile(
                 card,
@@ -882,38 +1146,43 @@ def build_live_payload(
                 models_agreed=agreed,
                 bante_type=bante_type,
                 car_to_name=car_to_name,
+                ml_p_mid=ml_p_mid,
+                ml_p_big=ml_p_big,
+                upset_archetype=archetype,
+                race_signals=race_signals,
             )
 
-            # Preserve frozen pre-race top12/exacta from earlier run if this is a legacy snapshot upgrading
-            frozen = it['frozen']
-            if frozen is not None and it['raw_settlement'] is not None:
-                trifecta_top12 = frozen.get('trifecta_top12') or [
-                    {'combo': '-'.join(map(str, t)), 'prob': round(p, 4), 'stake_6pt_1000yen': plan6_map.get(t, 0)}
-                    for t, p in tri_ranked[:12]
-                ]
-                exacta_top4 = frozen.get('exacta_top4') or [
-                    {'combo': '-'.join(map(str, t)), 'prob': round(p, 4)}
-                    for t, p in exa_ranked[:4]
-                ]
-                top6_p = float(frozen.get('top6_prob', fsum(p for _, p in tri_ranked[:6])))
-                top8_p = float(frozen.get('top8_prob', fsum(p for _, p in tri_ranked[:8])))
-                top10_p = float(frozen.get('top10_prob', fsum(p for _, p in tri_ranked[:10])))
-                top12_p = float(frozen.get('top12_prob', fsum(p for _, p in tri_ranked[:12])))
-                snapshot_kind = '事前確定'
+            trifecta_top12 = [
+                {'combo': '-'.join(map(str, t)), 'prob': round(p, 4), 'stake_6pt_1000yen': plan6_map.get(t, 0)}
+                for t, p in tri_ranked[:12]
+            ]
+            squeeze_2 = [
+                {'combo': '-'.join(map(str, t)), 'prob': round(p, 4), 'stake': plan2_map.get(t, 500)}
+                for t, p in tri_ranked[:2]
+            ]
+            dynamic_picks = [
+                {'combo': '-'.join(map(str, t)), 'prob': round(p, 4), 'stake': plan_dyn_map.get(t, 200)}
+                for t, p in dyn_items
+            ]
+            exacta_top6 = [{'combo': '-'.join(map(str, t)), 'prob': round(p, 4)} for t, p in exa_ranked[:6]]
+            trio_top10 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in trio_ranked[:10]]
+            quinella_top6 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in qui_ranked[:6]]
+
+            # STRICTLY POST-PREDICTION: extract live odds (never used in model!) & compute torigami-free EV plan
+            if it['raw_settlement'] is None:
+                live_odds = extract_live_odds_post_prediction(it['rhtml'], it['cars_all'])
+                live_odds_summary = build_torigami_free_ev_plan(
+                    trifecta_top12, live_odds.get('3t') or {}, budget=1000, now_hm=now_hm,
+                )
             else:
-                trifecta_top12 = [
-                    {'combo': '-'.join(map(str, t)), 'prob': round(p, 4), 'stake_6pt_1000yen': plan6_map.get(t, 0)}
-                    for t, p in tri_ranked[:12]
-                ]
-                exacta_top4 = [
-                    {'combo': '-'.join(map(str, t)), 'prob': round(p, 4)}
-                    for t, p in exa_ranked[:4]
-                ]
-                top6_p = round(fsum(p for _, p in tri_ranked[:6]), 4)
-                top8_p = round(fsum(p for _, p in tri_ranked[:8]), 4)
-                top10_p = round(fsum(p for _, p in tri_ranked[:10]), 4)
-                top12_p = round(fsum(p for _, p in tri_ranked[:12]), 4)
-                snapshot_kind = '当日遡及照合' if it['raw_settlement'] is not None else '事前確定'
+                live_odds_summary = {
+                    'available': False, 'source_hm': now_hm, 'verdict': 'SETTLED',
+                    'verdict_ja': '', 'composite_odds': None, 'best_ev': None,
+                    'recommended_count': 6, 'ev_plan': [],
+                }
+
+            frozen = it['frozen']
+            snapshot_kind = '当日遡及照合' if (it['raw_settlement'] is not None and frozen is None) else '事前確定'
 
             race_obj: dict[str, Any] = {
                 'race_id': rid,
@@ -926,17 +1195,25 @@ def build_live_payload(
                 'field_size': len(card['riders']),
                 'line_groups': line_groups,
                 'line_contested': line_contested,
-                'v3_top1_car': v3_top1,
-                'v3_top1_name': car_to_name.get(v3_top1, ''),
+                'v3_top1_car': v_top1,
+                'v3_top1_name': car_to_name.get(v_top1, ''),
                 'models_agreed': agreed,
                 'bante_resilience': bante_info,
                 'bante_type': bante_type,
-                'top6_prob': round(top6_p, 4),
-                'top8_prob': round(top8_p, 4),
-                'top10_prob': round(top10_p, 4),
-                'top12_prob': round(top12_p, 4),
+                'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
+                'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
+                'top6_prob': round(fsum(p for _, p in tri_ranked[:6]), 4),
+                'top8_prob': round(fsum(p for _, p in tri_ranked[:8]), 4),
+                'top10_prob': round(fsum(p for _, p in tri_ranked[:10]), 4),
+                'top12_prob': round(fsum(p for _, p in tri_ranked[:12]), 4),
+                'squeeze_2': squeeze_2,
+                'dynamic_picks': dynamic_picks,
                 'trifecta_top12': trifecta_top12,
-                'exacta_top4': exacta_top4,
+                'exacta_top4': exacta_top6[:4],
+                'exacta_top6': exacta_top6,
+                'trio_top10': trio_top10,
+                'quinella_top6': quinella_top6,
+                'live_odds_summary': live_odds_summary,
                 'snapshot_kind': snapshot_kind,
                 'predicted_at_jst': (
                     frozen.get('predicted_at_jst')
@@ -957,30 +1234,18 @@ def build_live_payload(
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
 
     contested_list = [
-        {
-            'venue_name': r['venue_name'],
-            'rno': r['rno'],
-            'cutoff_jst': r.get('cutoff_jst', ''),
-            'race_type': r.get('race_type', ''),
-        }
-        for r in all_races
-        if r.get('line_contested')
+        {'venue_name': r['venue_name'], 'rno': r['rno'], 'cutoff_jst': r.get('cutoff_jst', ''), 'race_type': r.get('race_type', '')}
+        for r in all_races if r.get('line_contested')
     ]
-
-    # Backward-compatible top5_ss_picks: SS & S picks (upcoming prioritized first, then settled)
     ss_s_picks = [r for r in all_races if r.get('rank_tier') in ('SS', 'S')]
-    ss_s_picks.sort(key=lambda x: (1 if x.get('settlement') else 0, x.get('solid_rank_order', 999)))
+    ss_s_picks.sort(key=lambda x: (1 if x.get('settlement') else 0, x.get('confidence_order', 999)))
 
-    upset_races = [
-        r for r in all_races
-        if r.get('rank_tier') == 'UPSET' or int(r.get('upset_score', 0)) >= 50
-    ]
-    upset_races.sort(key=lambda x: (1 if x.get('settlement') else 0, -int(x.get('upset_score', 0))))
-
+    upset_races = [r for r in all_races if r.get('rank_tier') == 'UPSET' or int(r.get('upset_score', 0)) >= 70]
     results_summary = summarize_results(all_races)
     history_days = _update_history_summary(history_json_path, today_ymd, day_label_ja, results_summary)
 
     return {
+        'model_suite': 'v4.0-50k-hybrid' if use_v4 else 'v3.9-50k',
         'today_ymd': today_ymd,
         'generated_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
         'day_label_ja': day_label_ja,
@@ -1002,7 +1267,7 @@ def build_live_payload(
 
 
 def render_standalone_html(payload: dict[str, Any]) -> str:
-    """Render a 100% standalone, zero-CDN, Safari/iPhone-ready 4-tab Japanese HTML web app."""
+    """Render 100% standalone, zero-CDN, Safari/iPhone-ready 4-tab Japanese HTML web app."""
     day_label = payload.get('day_label_ja') or payload.get('generated_at_jst', '')[:10]
     updated_hm = payload.get('updated_hm') or payload.get('generated_at_jst', '--:--')[11:16]
     all_races = payload.get('all_races') or payload.get('top5_ss_picks') or []
@@ -1019,8 +1284,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         bante_type = r.get('bante_type') or (
             'switcher' if '自力切替型' in bante else ('risk' if '共倒れ' in bante else 'standard')
         )
-        tier = r.get('rank_tier') or ('SS' if float(r.get('top8_prob', 0)) >= 0.65 else 'S')
-        rank_badge = r.get('rank_badge') or TIER_LABELS.get(tier, '🔥 主力S')
+        tier = r.get('rank_tier') or 'S'
+        is_ss_plus = bool(r.get('is_ss_plus'))
+        rank_badge = r.get('rank_badge') or ('💎 神厳選SS+' if is_ss_plus else TIER_LABELS.get(tier, '🔥 主力S'))
         st = r.get('settlement')
         st_js = None
         if st:
@@ -1031,10 +1297,20 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
                 'triPop': st.get('tri_popularity'),
                 'exaCombo': st.get('exa_combo') or '',
                 'exaPayout': st.get('exa_payout'),
+                'trioCombo': st.get('trio_combo') or '',
+                'trioPayout': st.get('trio_payout'),
+                'quiCombo': st.get('qui_combo') or '',
+                'quiPayout': st.get('qui_payout'),
+                'hit2': bool(st.get('hit_2')),
+                'hitDyn': bool(st.get('hit_dyn')),
                 'hit6': bool(st.get('hit_6')),
                 'hit10': bool(st.get('hit_10')),
                 'hit12': bool(st.get('hit_12')),
+                'hitExa3': bool(st.get('hit_exa3')),
                 'hitExa4': bool(st.get('hit_exa4')),
+                'hitExa6': bool(st.get('hit_exa6')),
+                'hitTrio6': bool(st.get('hit_trio6')),
+                'hitQui6': bool(st.get('hit_qui6')),
                 'hitUpset': bool(st.get('hit_upset')),
                 'hitRank': st.get('hit_rank'),
                 'stake6': int(st.get('merihari6_stake', 1000)),
@@ -1046,12 +1322,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
                 'kind': st.get('status_kind') or 'miss',
             }
 
+        lo = r.get('live_odds_summary') or {'available': False, 'verdict': 'PENDING', 'verdict_ja': '', 'ev_plan': []}
+        tri12 = r.get('trifecta_top12') or []
+        sq2 = r.get('squeeze_2') or tri12[:2]
+        dyn = r.get('dynamic_picks') or tri12[:4]
+
         races_js.append({
             'id': r['race_id'],
             'confOrder': int(r.get('confidence_order', idx + 1)),
             'solidOrder': int(r.get('solid_rank_order', 999)),
             'upsetOrder': int(r.get('upset_order', idx + 1)),
             'tier': tier,
+            'isSsPlus': is_ss_plus,
             'badge': rank_badge,
             'venue': venue,
             'rno': int(r['rno']),
@@ -1066,44 +1348,54 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             'banteType': bante_type,
             'snapshotKind': r.get('snapshot_kind') or '事前確定',
             'probs': {
-                6: round(float(r.get('top6_prob', 0)) * 100, 1),
-                10: round(float(r.get('top10_prob', 0)) * 100, 1),
-                12: round(float(r.get('top12_prob', 0)) * 100, 1),
+                '2': round(float(r.get('top2_prob', sum(float(x.get('prob', 0)) for x in sq2[:2]))) * 100, 1),
+                'dyn': round(float(r.get('dyn_prob', sum(float(x.get('prob', 0)) for x in dyn))) * 100, 1),
+                '6': round(float(r.get('top6_prob', 0)) * 100, 1),
+                '10': round(float(r.get('top10_prob', 0)) * 100, 1),
+                '12': round(float(r.get('top12_prob', 0)) * 100, 1),
             },
             'upsetScore': int(r.get('upset_score', 0)),
+            'bigUpsetPct': int(r.get('big_upset_pct', 0)),
             'upsetLevel': r.get('upset_level') or '堅実寄り',
+            'upsetArchetype': r.get('upset_archetype') or '混戦・ヒモ荒れ型',
             'upsetReasons': r.get('upset_reasons') or [],
             'darkHorses': [
                 {
-                    'car': int(d['car']),
-                    'name': d.get('name', ''),
-                    'ptsRank': int(d.get('pts_rank', 0)),
+                    'car': int(d['car']), 'name': d.get('name', ''), 'ptsRank': int(d.get('pts_rank', 0)),
                     'winPct': round(float(d.get('win_prob', 0)) * 100, 1),
-                    'top3Pct': round(float(d.get('top3_prob', 0)) * 100, 1),
-                    'tag': d.get('tag', ''),
+                    'top3Pct': round(float(d.get('top3_prob', 0)) * 100, 1), 'tag': d.get('tag', ''),
                 }
                 for d in (r.get('upset_dark_horses') or [])
             ],
             'upsetPicks': [
-                {
-                    'combo': u['combo'],
-                    'prob': round(float(u['prob']) * 100, 1),
-                    'tag': u.get('tag', ''),
-                }
+                {'combo': u['combo'], 'prob': round(float(u['prob']) * 100, 1), 'tag': u.get('tag', '')}
                 for u in (r.get('upset_picks') or [])
             ],
+            'sq2': [
+                {'combo': t['combo'], 'prob': round(float(t['prob']) * 100, 1), 'stake': int(t.get('stake', 500))}
+                for t in sq2[:2]
+            ],
+            'dyn': [
+                {'combo': t['combo'], 'prob': round(float(t['prob']) * 100, 1), 'stake': int(t.get('stake', 200))}
+                for t in dyn
+            ],
             'trifecta': [
-                {
-                    'combo': t['combo'],
-                    'prob': round(float(t['prob']) * 100, 1),
-                    'base6': int(t.get('stake_6pt_1000yen', 0)),
-                }
-                for t in (r.get('trifecta_top12') or [])
+                {'combo': t['combo'], 'prob': round(float(t['prob']) * 100, 1), 'base6': int(t.get('stake_6pt_1000yen', 0))}
+                for t in tri12
             ],
             'exacta': [
                 {'combo': e['combo'], 'prob': round(float(e['prob']) * 100, 1)}
-                for e in (r.get('exacta_top4') or [])
+                for e in (r.get('exacta_top6') or r.get('exacta_top4') or [])
             ],
+            'trio': [
+                {'combo': t['combo'], 'prob': round(float(t['prob']) * 100, 1)}
+                for t in (r.get('trio_top10') or [])[:6]
+            ],
+            'quinella': [
+                {'combo': q['combo'], 'prob': round(float(q['prob']) * 100, 1)}
+                for q in (r.get('quinella_top6') or [])[:6]
+            ],
+            'liveOdds': lo,
             'settlement': st_js,
             'url': r.get('url', 'https://keirin.kdreams.jp/racecard/'),
         })
@@ -1146,6 +1438,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       --error-bg: #fee2e2;
       --purple: #7c3aed;
       --purple-bg: #ede9fe;
+      --gold: #b45309;
     }}
     @media (prefers-color-scheme: dark) {{
       :root {{
@@ -1164,6 +1457,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         --error-bg: rgba(239, 68, 68, 0.18);
         --purple: #a78bfa;
         --purple-bg: rgba(167, 139, 250, 0.18);
+        --gold: #fbbf24;
       }}
     }}
     * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
@@ -1186,6 +1480,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       border-radius: 999px; font-size: 11px; font-weight: 800;
       background: var(--primary); color: var(--primary-fg); white-space: nowrap;
     }}
+    .badge-ssp {{ background: linear-gradient(135deg, #d97706, #dc2626); color: #fff; }}
     .badge-ss {{ background: var(--error); color: #fff; }}
     .badge-s {{ background: var(--primary); color: #fff; }}
     .badge-a {{ background: #0d9488; color: #fff; }}
@@ -1204,9 +1499,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     .kpi-box {{ background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 5px 3px; }}
     .kpi-val {{ font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }}
     .ctrl-wrap {{ margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }}
-    .ctrl-row {{ display: flex; align-items: center; gap: 6px; }}
-    .ctrl-lbl {{ width: 42px; flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--muted); }}
+    .ctrl-row {{ display: flex; align-items: center; gap: 5px; }}
+    .ctrl-lbl {{ width: 38px; flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--muted); }}
     .btn-grp {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; flex: 1; }}
+    .btn-grp-5 {{ display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; flex: 1; }}
+    .btn-grp-4 {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex: 1; }}
     .pill-wrap {{ display: flex; flex-wrap: wrap; gap: 5px; }}
     .pill-btn {{
       appearance: none; border: 1px solid var(--border); border-radius: 999px;
@@ -1216,8 +1513,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     .pill-btn.active {{ background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }}
     .seg-btn {{
       appearance: none; border: 1px solid var(--border); border-radius: 8px;
-      background: var(--bg); color: var(--fg); font-size: 12px; font-weight: 700;
-      padding: 6px 4px; cursor: pointer;
+      background: var(--bg); color: var(--fg); font-size: 11px; font-weight: 700;
+      padding: 6px 2px; cursor: pointer; white-space: nowrap;
     }}
     .seg-btn.active {{ background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }}
     .sel {{
@@ -1232,6 +1529,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
     .card-hit {{ border-color: var(--success); }}
     .card-upset {{ border-color: var(--purple); }}
+    .card-ssp {{ border-color: var(--warning); }}
     .subbox {{
       background: var(--bg); border: 1px solid var(--border);
       border-radius: 10px; padding: 9px;
@@ -1239,12 +1537,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
     .res-banner {{
       border-radius: 10px; padding: 8px 10px;
-      display: flex; flex-direction: column; gap: 3px;
-      font-size: 12px;
+      display: flex; flex-direction: column; gap: 3px; font-size: 12px;
     }}
     .res-banner.hit {{ background: var(--success-bg); border: 1px solid var(--success); }}
     .res-banner.miss {{ background: var(--bg); border: 1px solid var(--border); }}
     .res-banner.upset-hit {{ background: var(--purple-bg); border: 1px solid var(--purple); }}
+    .ev-banner {{
+      border-radius: 9px; padding: 7px 9px; font-size: 12px; font-weight: 700;
+    }}
+    .ev-ok {{ background: var(--success-bg); border: 1px solid var(--success); color: var(--success); }}
+    .ev-warn {{ background: var(--warning-bg); border: 1px solid var(--warning); color: var(--warning); }}
+    .ev-skip {{ background: var(--error-bg); border: 1px solid var(--error); color: var(--error); }}
     .lines {{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }}
     .line-pill {{
       display: inline-flex; align-items: center; gap: 2px;
@@ -1345,7 +1648,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     <header class="header">
       <div class="row">
         <div>
-          <span class="badge">完全オッズ非依存</span>
+          <span class="badge">ハイブリッド最強版</span>
           <span class="muted" id="day-lbl"></span>
           <h1 class="title">競輪AI 全レース予想＆結果速報</h1>
         </div>
@@ -1354,16 +1657,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">全レース</div><div class="kpi-val" id="k-total">0R</div></div>
         <div class="kpi-box"><div class="muted">勝負SS/S</div><div class="kpi-val" style="color:var(--primary)" id="k-ss">0R</div></div>
-        <div class="kpi-box"><div class="muted">波乱警戒</div><div class="kpi-val" style="color:var(--purple)" id="k-upset">0R</div></div>
+        <div class="kpi-box"><div class="muted">AI波乱</div><div class="kpi-val" style="color:var(--purple)" id="k-upset">0R</div></div>
         <div class="kpi-box"><div class="muted">結果確定</div><div class="kpi-val" style="color:var(--success)" id="k-settled">0R</div></div>
       </div>
       <div id="ctrl-panel" class="ctrl-wrap">
         <div class="ctrl-row">
           <span class="ctrl-lbl">買い方</span>
-          <div class="btn-grp">
-            <button type="button" class="seg-btn active" data-mode="6">6点メリハリ</button>
-            <button type="button" class="seg-btn" data-mode="10">10点均等</button>
-            <button type="button" class="seg-btn" data-mode="12">12点的中重視</button>
+          <div class="btn-grp-5">
+            <button type="button" class="seg-btn" data-mode="2">絞り2点</button>
+            <button type="button" class="seg-btn" data-mode="dyn">動的絞り</button>
+            <button type="button" class="seg-btn active" data-mode="6">6点</button>
+            <button type="button" class="seg-btn" data-mode="10">10点</button>
+            <button type="button" class="seg-btn" data-mode="12">12点</button>
           </div>
         </div>
         <div class="ctrl-row">
@@ -1378,12 +1683,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     </header>
 
     <main class="main">
-      <!-- TAB 1: 本日の勝負 (SS / S) -->
+      <!-- TAB 1: 本日の勝負 (SS+ / SS / S) -->
       <section id="sec-picks" style="display:flex;flex-direction:column;gap:12px;">
         <div class="row">
           <div>
-            <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS・S厳選）</div>
-            <div class="muted">7車以下・競り除外・2モデル一致の高信頼度</div>
+            <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS+・SS・S）</div>
+            <div class="muted">5万R学習・3モデル融合・トリガミ自動回避対応</div>
           </div>
           <select id="picks-sort" class="sel">
             <option value="rank">信頼度順</option>
@@ -1403,7 +1708,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </select>
         </div>
         <div id="cards-picks" style="display:flex;flex-direction:column;gap:12px;"></div>
-        <div class="card muted">※ 毎日 07:00（朝一全レース）および 09:00〜23:45 は30分ごとに自動で結果照合・更新されます。投票前に実オッズでトリガミをご確認ください。</div>
+        <div class="card muted">※ 毎日 07:00 および 09:00〜23:45 の30分ごとに自動で直前オッズ取得・結果照合を行います。予想本体は100%オッズ非依存で、オッズはトリガミ回避のみに使用します。</div>
       </section>
 
       <!-- TAB 2: 全レース (信頼度別・開催場別) -->
@@ -1412,7 +1717,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div style="font-size:15px;font-weight:800;">全レース予想（信頼度5段階）</div>
           <div class="muted">本日開催の全レースを信頼度・開催場・確定状況で絞込</div>
         </div>
-        <div class="pill-wrap" id="all-tier-pills">
+        <div class="pill-wrap">
           <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
           <button type="button" class="pill-btn" data-atier="SS">👑SS (<span id="cnt-a-ss">0</span>)</button>
           <button type="button" class="pill-btn" data-atier="S">🔥S (<span id="cnt-a-s">0</span>)</button>
@@ -1430,18 +1735,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <select id="all-sort" class="sel" style="width:100%">
             <option value="conf">信頼度順</option>
             <option value="time">発走順</option>
-            <option value="upset">波乱度順</option>
+            <option value="upset">AI荒れ確率順</option>
           </select>
         </div>
         <div id="cards-all" style="display:flex;flex-direction:column;gap:10px;"></div>
       </section>
 
-      <!-- TAB 3: 荒れ予想 (波乱レーダー) -->
+      <!-- TAB 3: 荒れ予想 (29特徴量AI荒れレーダー) -->
       <section id="sec-upset" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
         <div class="row">
           <div>
-            <div style="font-size:15px;font-weight:800;">💥 荒れ予想・波乱レーダー</div>
-            <div class="muted">競り・細切れ戦・AI見解割れ・混戦から高配当候補を自動抽出</div>
+            <div style="font-size:15px;font-weight:800;">💥 AI荒れ予想・波乱レーダー</div>
+            <div class="muted">26,207R学習AIが「荒れ確率・万車券確率」を直接予測</div>
           </div>
           <select id="upset-status" class="sel">
             <option value="ALL">確定含む</option>
@@ -1450,13 +1755,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </select>
         </div>
         <div class="card subbox" style="gap:4px;">
-          <div style="font-size:12px;font-weight:800;color:var(--purple);">波乱レースの立ち回りガイド（2026年11月 1,639R検証済）</div>
-          <div class="muted"><strong>🔴 大荒れ警戒（68%以上）</strong>は3,000円以上決着84.6%・万車券47.1%で、本命スジ除外の穴狙い6点が<strong>回収率107.7%</strong>。堅実勝負は見送り、少額（各100円）で高配当待ちが有効です。</div>
+          <div style="font-size:12px;font-weight:800;color:var(--purple);">年間26,207R検証済・荒れ戦の最適買い方</div>
+          <div class="muted">荒れ確率83%以上（大荒れ特化）は<strong>荒れ率88〜91%・万車券率52〜56%</strong>。着順不問の<strong>2車複6点（的中56〜64%/ROI 80%）</strong>・<strong>3連複6点（的中39〜47%/ROI 79%）</strong>、高配当狙いなら<strong>2車単6点（ROI 83%）</strong>・<strong>3連単12点（ROI 82%）</strong>が最強です。</div>
         </div>
         <div class="pill-wrap">
           <button type="button" class="pill-btn active" data-ulvl="ALL">すべて (<span id="cnt-u-all">0</span>)</button>
-          <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 68%+ (<span id="cnt-u-big">0</span>)</button>
+          <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 (<span id="cnt-u-big">0</span>)</button>
           <button type="button" class="pill-btn" data-ulvl="MID">🟠 波乱含み (<span id="cnt-u-mid">0</span>)</button>
+        </div>
+        <div class="btn-grp-4">
+          <button type="button" class="seg-btn active" data-umkt="qui6">2車複6点</button>
+          <button type="button" class="seg-btn" data-umkt="trio6">3連複6点</button>
+          <button type="button" class="seg-btn" data-umkt="exa6">2車単6点</button>
+          <button type="button" class="seg-btn" data-umkt="tri">3連単穴/12</button>
         </div>
         <div id="cards-upset" style="display:flex;flex-direction:column;gap:12px;"></div>
       </section>
@@ -1475,7 +1786,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div style="font-size:14px;font-weight:800;">信頼度ランク別 本日の成績</div>
           <table class="tbl">
             <thead>
-              <tr><th>ランク</th><th>確定</th><th>6点</th><th>12点</th><th>2車単</th><th>6点収支</th></tr>
+              <tr><th>ランク</th><th>確定</th><th>6点</th><th>2車単3</th><th>2車複6</th><th>6点収支</th></tr>
             </thead>
             <tbody id="res-tier-tbody"></tbody>
           </table>
@@ -1501,10 +1812,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         </div>
 
         <div class="card">
-          <div style="font-size:14px;font-weight:800;">年間検証実績（全26,207R・超厳選SS）</div>
+          <div style="font-size:14px;font-weight:800;">年間26,207R検証実績（新ハイブリッド基準）</div>
           <div class="grid2" style="margin-bottom:4px;">
-            <div class="subbox"><div class="muted">SS・2車単4点</div><div style="font-size:18px;font-weight:800;color:var(--success)">93.9%</div><div class="muted">5万R学習済・直近月</div></div>
-            <div class="subbox"><div class="muted">SS・3連単12点</div><div style="font-size:18px;font-weight:800;color:var(--primary)">91.8%</div><div class="muted">年間平均 87.4%</div></div>
+            <div class="subbox"><div class="muted">💎 神厳選SS+ (82%+)</div><div style="font-size:17px;font-weight:800;color:var(--warning)">6点 89.6%</div><div class="muted">ROI 86.4% / 2車複4点 99.3%</div></div>
+            <div class="subbox"><div class="muted">👑 超厳選SS (76%+)</div><div style="font-size:17px;font-weight:800;color:var(--primary)">12点 89.7%</div><div class="muted">2車単3点 88.8% / ROI 86.8%</div></div>
+            <div class="subbox"><div class="muted">🔴 大荒れ上位5%</div><div style="font-size:17px;font-weight:800;color:var(--purple)">荒れ 88.1%</div><div class="muted">2車単6点 ROI 82.6% / 2車複6点 56.5%</div></div>
+            <div class="subbox"><div class="muted">🎯 絞り2点 (SS)</div><div style="font-size:17px;font-weight:800;color:var(--success)">的中 59.6%</div><div class="muted">ROI 85.5%（無駄目カット）</div></div>
           </div>
           <div id="monthly-box" style="display:flex;flex-direction:column;gap:6px;"></div>
         </div>
@@ -1525,7 +1838,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     const DATA = {data_json};
     let state = {{
       tab: 'picks',
-      mode: 6,
+      mode: '6',
       budget: 1000,
       picksRank: 'ALL',
       picksSort: 'rank',
@@ -1536,16 +1849,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       allSort: 'conf',
       upsetStatus: 'ALL',
       upsetLevel: 'ALL',
+      upsetMarket: 'qui6',
       resFilter: 'ALL',
       expanded: {{}},
       bought: {{}},
     }};
-    try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v39_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
+    try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v40_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
 
     const ssRaces = DATA.races.filter(r => r.tier === 'SS');
     const sRaces = DATA.races.filter(r => r.tier === 'S');
     const sssRaces = DATA.races.filter(r => r.tier === 'SS' || r.tier === 'S');
-    const upsetListAll = DATA.races.filter(r => r.tier === 'UPSET' || r.upsetScore >= 50);
+    const upsetListAll = DATA.races.filter(r => r.tier === 'UPSET' || r.upsetScore >= 70);
     const settledAll = DATA.races.filter(r => Boolean(r.settlement));
 
     document.getElementById('day-lbl').textContent = ' ' + DATA.dayLabel;
@@ -1565,37 +1879,46 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('cnt-a-b').textContent = DATA.races.filter(r => r.tier === 'B').length;
     document.getElementById('cnt-a-up').textContent = DATA.races.filter(r => r.tier === 'UPSET').length;
     document.getElementById('cnt-u-all').textContent = upsetListAll.length;
-    document.getElementById('cnt-u-big').textContent = upsetListAll.filter(r => r.upsetScore >= 68).length;
-    document.getElementById('cnt-u-mid').textContent = upsetListAll.filter(r => r.upsetScore < 68).length;
+    document.getElementById('cnt-u-big').textContent = upsetListAll.filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45).length;
+    document.getElementById('cnt-u-mid').textContent = upsetListAll.filter(r => r.upsetScore < 83 && r.bigUpsetPct < 45).length;
 
     const venueSel = document.getElementById('all-venue');
     DATA.venues.forEach(v => {{
       const opt = document.createElement('option');
-      opt.value = v;
-      opt.textContent = v;
+      opt.value = v; opt.textContent = v;
       venueSel.appendChild(opt);
     }});
 
-    function badgeCls(tier) {{
-      if (tier === 'SS') return 'badge badge-ss';
-      if (tier === 'S') return 'badge badge-s';
-      if (tier === 'A') return 'badge badge-a';
-      if (tier === 'UPSET') return 'badge badge-upset';
+    function badgeCls(race) {{
+      if (race.isSsPlus) return 'badge badge-ssp';
+      if (race.tier === 'SS') return 'badge badge-ss';
+      if (race.tier === 'S') return 'badge badge-s';
+      if (race.tier === 'A') return 'badge badge-a';
+      if (race.tier === 'UPSET') return 'badge badge-upset';
       return 'badge badge-b';
     }}
 
     function calcStakes(race, mode, budget) {{
-      const items = race.trifecta.slice(0, mode);
-      if (mode === 6) {{
-        const mult = budget / 1000;
+      const mult = budget / 1000;
+      if (mode === '2') {{
+        return race.sq2.map(it => Object.assign({{}}, it, {{ stake: Math.round(it.stake * mult), base6: it.stake }}));
+      }}
+      if (mode === 'dyn') {{
+        return race.dyn.map(it => Object.assign({{}}, it, {{ stake: Math.round(it.stake * mult), base6: it.stake }}));
+      }}
+      const n = parseInt(mode, 10);
+      const items = race.trifecta.slice(0, n);
+      if (n === 6) {{
         return items.map(it => Object.assign({{}}, it, {{ stake: Math.round(it.base6 * mult) }}));
       }}
-      const per = Math.max(100, Math.floor(budget / mode / 100) * 100);
+      const per = Math.max(100, Math.floor(budget / n / 100) * 100);
       return items.map(it => Object.assign({{}}, it, {{ stake: per }}));
     }}
 
     function tierHtml(item, idx, mode) {{
-      if (mode !== 6) return idx === 0 ? '<span class="tier tier-main">本命</span>' : '<span class="tier tier-sub">均等</span>';
+      if (mode === '2') return idx === 0 ? '<span class="tier tier-hot">💎 本命1点</span>' : '<span class="tier tier-main">⭐ 対抗2点</span>';
+      if (mode === 'dyn') return idx === 0 ? '<span class="tier tier-hot">🎯 絞り軸</span>' : '<span class="tier tier-main">📌 厳選</span>';
+      if (mode !== '6') return idx === 0 ? '<span class="tier tier-main">本命</span>' : '<span class="tier tier-sub">均等</span>';
       if (item.base6 >= 300) return '<span class="tier tier-hot">🔥 厚張り</span>';
       if (item.base6 >= 200) return '<span class="tier tier-main">⭐ 本線</span>';
       return '<span class="tier tier-sub">📌 押さえ</span>';
@@ -1613,13 +1936,29 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return (v > 0 ? '+' : '') + v.toLocaleString() + '円';
     }}
 
+    function liveOddsBlockHtml(race) {{
+      const lo = race.liveOdds;
+      if (race.settlement || !lo) return '';
+      if (!lo.available) {{
+        return '';
+      }}
+      const cls = lo.verdict === 'OK' ? 'ev-banner ev-ok' : (lo.verdict === 'SKIP' ? 'ev-banner ev-skip' : 'ev-banner ev-warn');
+      const rows = (lo.ev_plan || []).map(x =>
+        '<div class="pick-row"><div><span class="combo">' + x.combo + '</span><span class="muted">' + x.odds.toFixed(1) + '倍 / EV ' + x.ev.toFixed(2) + '</span></div><div class="stake">' + x.stake.toLocaleString() + '円 → ' + x.payout.toLocaleString() + '円</div></div>'
+      ).join('');
+      return '<div class="' + cls + '">' + lo.verdict_ja + ' <span style="font-weight:400">(' + lo.source_hm + '取得)</span></div>' +
+        (rows ? '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:4px 0;">💴 自動トリガミ回避配分（1,000円基準）</div>' + rows + '</div>' : '');
+    }}
+
     function settlementBannerHtml(race) {{
       const st = race.settlement;
       if (!st) return '';
-      const isHit = st.hit6 || st.hit10 || st.hit12 || st.hitUpset;
-      const bCls = st.hitUpset && !st.hit12 ? 'res-banner upset-hit' : (isHit ? 'res-banner hit' : 'res-banner miss');
+      const isHit = st.hit6 || st.hit10 || st.hit12 || st.hitUpset || st.hitTrio6 || st.hitQui6;
+      const bCls = (st.hitUpset && !st.hit12) ? 'res-banner upset-hit' : (isHit ? 'res-banner hit' : 'res-banner miss');
       const payStr = st.triPayout ? st.triPayout.toLocaleString() + '円' + (st.triPop ? '（' + st.triPop + '番人気）' : '') : '払戻集計中';
-      const exaStr = st.exaCombo ? ('2車単 ' + st.exaCombo + (st.exaPayout ? '（' + st.exaPayout.toLocaleString() + '円）' : '')) : '';
+      const exaStr = st.exaCombo ? ('2車単 ' + st.exaCombo + (st.exaPayout ? ' ' + st.exaPayout.toLocaleString() + '円' : '')) : '';
+      const unordStr = (st.trioCombo ? ('3連複 ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '')) : '') +
+        (st.quiCombo ? (' / 2車複 ' + st.quiCombo + (st.quiPayout ? ' ' + st.quiPayout.toLocaleString() + '円' : '')) : '');
       const plStr = st.profit6 !== null && st.profit6 !== undefined
         ? ('6点収支: <strong class="' + (st.profit6 >= 0 ? 'ok' : 'err') + '">' + fmtYen(st.profit6) + '</strong>')
         : '';
@@ -1629,7 +1968,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="row"><strong>' + st.badge + rankStr + upsetTag + '</strong><span class="muted">' + race.snapshotKind + '</span></div>' +
         '<div>結果：<strong>3連単 ' + st.triCombo + '</strong> ' + payStr + '</div>' +
         '<div class="row"><span class="muted">' + exaStr + '</span><span>' + plStr + '</span></div>' +
+        (unordStr ? '<div class="muted" style="font-size:11px;">' + unordStr + '</div>' : '') +
         '</div>';
+    }}
+
+    function modeLabel(mode, picksLen) {{
+      if (mode === '2') return '厳選2点絞り';
+      if (mode === 'dyn') return '動的絞り（' + picksLen + '点）';
+      return '3連単 ' + mode + '点';
     }}
 
     function renderFullCard(race, collapsible) {{
@@ -1639,38 +1985,46 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const st = race.settlement;
       const isExpanded = !collapsible || Boolean(state.expanded[race.id]);
       const bCls = race.banteType === 'switcher' ? 'bante switcher' : (race.banteType === 'risk' ? 'bante risk' : 'bante');
-      const cardCls = 'card' + (st && (st.hit6 || st.hit10 || st.hit12) ? ' card-hit' : (race.tier === 'UPSET' ? ' card-upset' : ''));
+      const cardCls = 'card' + (st && (st.hit6 || st.hit10 || st.hit12) ? ' card-hit' : (race.isSsPlus ? ' card-ssp' : (race.tier === 'UPSET' ? ' card-upset' : '')));
       const statusPill = st
-        ? '<span class="badge ' + ((st.hit6 || st.hit10 || st.hit12 || st.hitUpset) ? 'badge-hit' : 'badge-miss') + '">' + st.badge + '</span>'
+        ? '<span class="badge ' + ((st.hit6 || st.hit10 || st.hit12 || st.hitUpset || st.hitTrio6 || st.hitQui6) ? 'badge-hit' : 'badge-miss') + '">' + st.badge + '</span>'
         : '<span class="chip-time">発走 ' + race.cutoff + '</span>';
 
       const isUpsetTier = race.tier === 'UPSET';
       const picksSectionHtml = isUpsetTier ? (
-        '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 波乱モード：</strong>ガチガチ本命スジを除外し、スジ違い・別線強襲・単騎・3番手突抜の穴買い目を優先表示しています。</div>' +
-        '<div class="exa-wrap">' + race.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
-        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 AI穴狙い 6点（各100円・高配当狙い）</div>' +
+        '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い6点推奨。</div>' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（年間的中56〜64% / ROI 80%）</div><div class="exa-wrap">' +
+          race.quinella.map(q => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span></span>').join('') +
+        '</div></div>' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（年間的中39〜47% / ROI 79%）</div><div class="exa-wrap">' +
+          race.trio.map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
+        '</div></div>' +
+        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い 6点（本命スジ除外・各100円）</div>' +
           race.upsetPicks.map(p => {{
             const isWinCombo = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
           }}).join('') +
-        '</div>' +
-        '<div class="muted" style="font-size:11px;">※参考（除外した本命ライン上位）：' + race.trifecta.slice(0, 3).map(x => x.combo).join(' / ') + '</div>'
+        '</div>'
       ) : (
-        '<div class="row"><span class="muted" style="font-weight:700">3連単 ' + state.mode + '点 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + race.probs[state.mode].toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
+        liveOddsBlockHtml(race) +
+        '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + race.probs[state.mode].toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
         '<div class="subbox" style="padding:4px 9px;gap:0;">' +
           picks.map((p, i) => {{
             const isWinCombo = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div>' + tierHtml(p, i, state.mode) + '<span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
           }}).join('') +
         '</div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 上位4点</div><div class="exa-wrap">' +
-          race.exacta.map(e => {{
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 厳選3点（SS的中88.8%・ROI 86.8%）＋4点目</div><div class="exa-wrap">' +
+          race.exacta.slice(0, 4).map((e, i) => {{
             const isExaHit = st && st.exaCombo === e.combo;
-            return '<span class="exa-chip' + (isExaHit ? ' hit-chip' : '') + '">' + e.combo + ' <span class="muted">' + e.prob.toFixed(0) + '%</span>' + (isExaHit ? ' 🎯' : '') + '</span>';
+            return '<span class="exa-chip' + (isExaHit ? ' hit-chip' : '') + '"' + (i === 3 ? ' style="opacity:0.7"' : '') + '>' + e.combo + ' <span class="muted">' + e.prob.toFixed(0) + '%</span>' + (isExaHit ? ' 🎯' : '') + '</span>';
           }}).join('') +
         '</div></div>' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点（SS的中88.7%〜93.8%）</div><div class="exa-wrap">' +
+          race.trio.slice(0, 4).map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
+        '</div></div>' +
         (!st ? (
-          '<div class="subbox"><div class="row"><label class="muted" style="font-weight:700" for="o-' + race.id + '">直前オッズ判定（1位 ' + (picks[0] ? picks[0].combo : '') + '）</label><div><input id="o-' + race.id + '" class="odds-inp" type="number" step="0.1" min="1.0" placeholder="3.5" data-id="' + race.id + '" data-p="' + (picks[0] ? picks[0].prob : 0) + '" data-s="' + (picks[0] ? picks[0].stake : 100) + '" data-t="' + total + '" /> <span class="muted">倍</span></div></div><div id="ev-' + race.id + '" class="muted">1位オッズ入力でトリガミ回避＆期待値を即判定</div></div>'
+          '<div class="subbox"><div class="row"><label class="muted" style="font-weight:700" for="o-' + race.id + '">直前手動オッズ判定（1位 ' + (picks[0] ? picks[0].combo : '') + '）</label><div><input id="o-' + race.id + '" class="odds-inp" type="number" step="0.1" min="1.0" placeholder="3.5" data-id="' + race.id + '" data-p="' + (picks[0] ? picks[0].prob : 0) + '" data-s="' + (picks[0] ? picks[0].stake : 100) + '" data-t="' + total + '" /> <span class="muted">倍</span></div></div><div id="ev-' + race.id + '" class="muted">締切直前の1位オッズ入力で即トリガミ＆期待値判定</div></div>'
         ) : '')
       );
 
@@ -1678,18 +2032,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="subbox">' + linesHtml(race.lines) +
         '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
         '<div class="' + bCls + '"><strong>番手診断：</strong>' + race.banteText + '</div>' +
-        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり（波乱警戒対象）</div>' : '') +
+        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         '</div>' +
         picksSectionHtml +
-        '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・結果 ↗</a></div>'
+        '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
       );
 
       return '<article class="' + cardCls + '">' +
-        '<div class="row"><div><span class="' + badgeCls(race.tier) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">波乱度 ' + race.upsetScore + '%</div></div></div>' +
+        '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
         settlementBannerHtml(race) +
-        (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 穴狙い筆頭 ' + (race.upsetPicks[0] ? race.upsetPicks[0].combo : '---')) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('本命スジ除外・穴6点') : ('6点 ' + race.probs[6].toFixed(1) + '% / 12点 ' + race.probs[12].toFixed(1) + '%')) + '</span></div>') : '') +
+        (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 ' + race.upsetArchetype) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('万車券確率 ' + race.bigUpsetPct + '%') : ('2点 ' + race.probs['2'].toFixed(0) + '% / 6点 ' + race.probs['6'].toFixed(0) + '%')) + '</span></div>') : '') +
         detailHtml +
-        (collapsible ? ('<button type="button" class="expand-btn" data-exp="' + race.id + '">' + (isExpanded ? '閉じる ▲' : (isUpsetTier ? '💥 穴狙い買い目を見る ▼' : '買い目・詳細を見る ▼')) + '</button>') : '') +
+        (collapsible ? ('<button type="button" class="expand-btn" data-exp="' + race.id + '">' + (isExpanded ? '閉じる ▲' : (isUpsetTier ? '💥 荒れ攻略買い目を見る ▼' : '買い目・詳細を見る ▼')) + '</button>') : '') +
         '</article>';
     }}
 
@@ -1699,10 +2053,10 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           const v = parseFloat(inp.value);
           const out = document.getElementById('ev-' + inp.dataset.id);
           if (!out) return;
-          if (!v || v < 1.0) {{ out.className = 'muted'; out.textContent = '1位オッズ入力でトリガミ回避＆期待値を即判定'; return; }}
+          if (!v || v < 1.0) {{ out.className = 'muted'; out.textContent = '締切直前の1位オッズ入力で即トリガミ＆期待値判定'; return; }}
           const p = parseFloat(inp.dataset.p) / 100, s = parseFloat(inp.dataset.s), t = parseFloat(inp.dataset.t);
           const pay = Math.round(s * v), ev = p * v;
-          if (pay < t) {{ out.className = 'err'; out.textContent = '🚫 トリガミ注意：払戻 ' + pay.toLocaleString() + '円 < 投資 ' + t.toLocaleString() + '円'; }}
+          if (pay < t) {{ out.className = 'err'; out.textContent = '🚫 トリガミ注意：払戻 ' + pay.toLocaleString() + '円 < 投資 ' + t.toLocaleString() + '円（「絞り2点」へ切替または見送り推奨）'; }}
           else if (ev >= 1.0) {{ out.className = 'ok'; out.textContent = '✅ 勝負OK！的中時 ' + pay.toLocaleString() + '円（+' + (pay - t).toLocaleString() + '円 / EV ' + ev.toFixed(2) + '）'; }}
           else {{ out.className = 'warn'; out.textContent = '⚠️ プラス払戻（' + pay.toLocaleString() + '円）だがEVやや低め（' + ev.toFixed(2) + '）'; }}
         }});
@@ -1711,7 +2065,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         btn.addEventListener('click', () => {{
           const id = btn.dataset.buy;
           state.bought[id] = !state.bought[id];
-          try {{ localStorage.setItem('keirin_v39_bought_' + DATA.dayLabel, JSON.stringify(state.bought)); }} catch (e) {{}}
+          try {{ localStorage.setItem('keirin_v40_bought_' + DATA.dayLabel, JSON.stringify(state.bought)); }} catch (e) {{}}
           renderActiveTab();
         }});
       }});
@@ -1732,7 +2086,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const sa = a.settlement ? 1 : 0, sb = b.settlement ? 1 : 0;
         if (state.picksSort === 'time') return a.cutoff.localeCompare(b.cutoff);
         if (sa !== sb) return sa - sb;
-        return a.solidOrder - b.solidOrder;
+        return a.confOrder - b.confOrder;
       }});
       const wrap = document.getElementById('cards-picks');
       if (!list.length) {{
@@ -1765,8 +2119,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
     function renderUpsetTab() {{
       let list = upsetListAll.slice();
-      if (state.upsetLevel === 'BIG') list = list.filter(r => r.upsetScore >= 68);
-      if (state.upsetLevel === 'MID') list = list.filter(r => r.upsetScore < 68);
+      if (state.upsetLevel === 'BIG') list = list.filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45);
+      if (state.upsetLevel === 'MID') list = list.filter(r => r.upsetScore < 83 && r.bigUpsetPct < 45);
       if (state.upsetStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.upsetStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
@@ -1776,29 +2130,54 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }});
       const wrap = document.getElementById('cards-upset');
       if (!list.length) {{
-        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">該当する波乱警戒レースはありません</div></div>';
+        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">該当するAI波乱警戒レースはありません</div></div>';
         return;
       }}
       wrap.innerHTML = list.map(r => {{
         const st = r.settlement;
-        const barColor = r.upsetScore >= 68 ? 'var(--error)' : (r.upsetScore >= 52 ? 'var(--purple)' : 'var(--warning)');
-        const lvlBadge = r.upsetScore >= 68 ? '🔴 大荒れ警戒' : (r.upsetScore >= 52 ? '🟠 波乱含み' : '🟡 やや波乱');
+        const isBig = r.upsetScore >= 83 || r.bigUpsetPct >= 45;
+        const barColor = isBig ? 'var(--error)' : 'var(--purple)';
+        const lvlBadge = isBig ? '🔴 大荒れ警戒' : '🟠 波乱含み';
         const dhHtml = r.darkHorses.length
           ? r.darkHorses.map(d => '<div class="row" style="padding:4px 0;border-bottom:1px solid var(--border);"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;"><span class="car car-' + d.car + '">' + d.car + '</span>' + d.name + ' <span class="muted">(得点' + d.ptsRank + '位)</span></span><span style="font-size:11px;font-weight:700;color:var(--purple);">' + d.tag + '・3着内' + d.top3Pct.toFixed(0) + '%</span></div>').join('')
           : '<div class="muted">突出した単独伏兵なし（ライン全体の混戦）</div>';
-        const upPicksHtml = r.upsetPicks.map(p => {{
-          const hitU = st && st.triCombo === p.combo;
-          return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
-        }}).join('');
+
+        let marketHtml = '';
+        if (state.upsetMarket === 'qui6') {{
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🛡️ 2車複 上位6点（着順不問・年間的中56〜64% / ROI 80%）</div>' +
+            r.quinella.map((q, i) => {{
+              const hit = st && st.quiCombo === q.combo;
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + q.combo + '</span><span class="muted">' + q.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+            }}).join('') + '</div>';
+        }} else if (state.upsetMarket === 'trio6') {{
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🎯 3連複 上位6点（着順不問・年間的中39〜47% / ROI 79%）</div>' +
+            r.trio.map((t, i) => {{
+              const hit = st && st.trioCombo === t.combo;
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + t.combo + '</span><span class="muted">' + t.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+            }}).join('') + '</div>';
+        }} else if (state.upsetMarket === 'exa6') {{
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--warning);">⚡ 2車単 融合6点（大荒れ時 年間ROI 82.6%）</div>' +
+            r.exacta.slice(0, 6).map((e, i) => {{
+              const hit = st && st.exaCombo === e.combo;
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 3 ? 'tier-hot' : 'tier-sub') + '">' + (i + 1) + '位</span><span class="combo">' + e.combo + '</span><span class="muted">' + e.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+            }}).join('') + '</div>';
+        }} else {{
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い6点（本命スジ除外・各100円）</div>' +
+            r.upsetPicks.map(p => {{
+              const hitU = st && st.triCombo === p.combo;
+              return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+            }}).join('') + '</div>' +
+            '<div class="muted" style="font-size:11px;">3連単融合上位6点（大荒れ時ROI 82%）: ' + r.trifecta.slice(0, 6).map(x => x.combo).join(' / ') + '</div>';
+        }}
+
         return '<article class="card card-upset">' +
-          '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R</div></div><div style="text-align:right"><div style="font-size:16px;font-weight:800;color:' + barColor + '">波乱度 ' + r.upsetScore + '%</div><div class="muted">発走 ' + r.cutoff + '</div></div></div>' +
+          '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.upsetArchetype + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R <span class="muted" style="font-size:12px">' + r.raceType + '</span></div></div><div style="text-align:right"><div style="font-size:15px;font-weight:800;color:' + barColor + '">荒れ ' + r.upsetScore + '%</div><div class="muted">万車券 ' + r.bigUpsetPct + '%・' + r.cutoff + '</div></div></div>' +
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
           settlementBannerHtml(r) +
           '<div class="subbox">' + linesHtml(r.lines) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
-          '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 AI穴狙い 6点（本命スジ完全除外・別線／スジ違い特化）</div>' + upPicksHtml + '</div>' +
-          '<div class="muted" style="font-size:11px;">※除外したガチガチ本命上位：' + r.trifecta.slice(0, 3).map(x => x.combo).join(' / ') + '</div>' +
+          marketHtml +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
           '</article>';
       }}).join('');
@@ -1810,9 +2189,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const sss = s.ss_s;
       document.getElementById('res-settled-lbl').textContent = ov.settled + ' / ' + ov.total + 'R 確定';
       document.getElementById('res-kpi-cards').innerHTML =
-        '<div class="subbox"><div class="muted">勝負SS・S（6点的中）</div><div style="font-size:19px;font-weight:800;color:var(--primary)">' + sss.hit6 + '/' + sss.settled + 'R <span style="font-size:13px">(' + sss.hit6_pct.toFixed(1) + '%)</span></div><div class="muted">12点 ' + sss.hit12_pct.toFixed(1) + '% / 2車単 ' + sss.hit_exa4_pct.toFixed(1) + '%</div></div>' +
-        '<div class="subbox"><div class="muted">勝負SS・S 6点収支</div><div style="font-size:19px;font-weight:800;color:' + (sss.merihari6_profit >= 0 ? 'var(--success)' : 'var(--error)') + '">' + fmtYen(sss.merihari6_profit) + '</div><div class="muted">回収率 ' + sss.merihari6_roi_pct.toFixed(1) + '%</div></div>' +
-        '<div class="subbox"><div class="muted">全レース（12点的中）</div><div style="font-size:18px;font-weight:800;">' + ov.hit12 + '/' + ov.settled + 'R <span style="font-size:12px">(' + ov.hit12_pct.toFixed(1) + '%)</span></div><div class="muted">6点 ' + ov.hit6_pct.toFixed(1) + '% / 2車単 ' + ov.hit_exa4_pct.toFixed(1) + '%</div></div>' +
+        '<div class="subbox"><div class="muted">勝負SS・S（6点的中）</div><div style="font-size:18px;font-weight:800;color:var(--primary)">' + sss.hit6 + '/' + sss.settled + 'R <span style="font-size:12px">(' + sss.hit6_pct.toFixed(1) + '%)</span></div><div class="muted">絞り2点 ' + sss.hit2_pct.toFixed(0) + '% / 2車単3点 ' + sss.hit_exa3_pct.toFixed(0) + '%</div></div>' +
+        '<div class="subbox"><div class="muted">勝負SS・S 6点収支</div><div style="font-size:18px;font-weight:800;color:' + (sss.merihari6_profit >= 0 ? 'var(--success)' : 'var(--error)') + '">' + fmtYen(sss.merihari6_profit) + '</div><div class="muted">回収率 ' + sss.merihari6_roi_pct.toFixed(1) + '%</div></div>' +
+        '<div class="subbox"><div class="muted">波乱警戒 2車複6点</div><div style="font-size:18px;font-weight:800;color:var(--purple)">' + (s.by_tier.UPSET ? s.by_tier.UPSET.hit_qui6_pct.toFixed(1) : '0.0') + '%</div><div class="muted">3連複6点 ' + (s.by_tier.UPSET ? s.by_tier.UPSET.hit_trio6_pct.toFixed(1) : '0.0') + '% / ROI ' + (s.by_tier.UPSET ? s.by_tier.UPSET.qui6_roi_pct.toFixed(0) : '0') + '%</div></div>' +
         '<div class="subbox"><div class="muted">全レース 6点収支</div><div style="font-size:18px;font-weight:800;color:' + (ov.merihari6_profit >= 0 ? 'var(--success)' : 'var(--error)') + '">' + fmtYen(ov.merihari6_profit) + '</div><div class="muted">回収率 ' + ov.merihari6_roi_pct.toFixed(1) + '%</div></div>';
 
       const tiers = [
@@ -1823,19 +2202,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         ['UPSET', '💥 波乱警戒'],
       ];
       document.getElementById('res-tier-tbody').innerHTML = tiers.map(([k, lbl]) => {{
-        const b = s.by_tier[k] || {{ settled: 0, hit6_pct: 0, hit12_pct: 0, hit_exa4_pct: 0, merihari6_profit: 0 }};
+        const b = s.by_tier[k] || {{ settled: 0, hit6_pct: 0, hit_exa3_pct: 0, hit_qui6_pct: 0, merihari6_profit: 0 }};
         const pCls = b.merihari6_profit >= 0 ? 'ok' : 'err';
-        return '<tr><td><strong>' + lbl + '</strong></td><td>' + b.settled + 'R</td><td>' + b.hit6_pct.toFixed(0) + '%</td><td>' + b.hit12_pct.toFixed(0) + '%</td><td>' + b.hit_exa4_pct.toFixed(0) + '%</td><td class="' + pCls + '">' + fmtYen(b.merihari6_profit) + '</td></tr>';
+        return '<tr><td><strong>' + lbl + '</strong></td><td>' + b.settled + 'R</td><td>' + b.hit6_pct.toFixed(0) + '%</td><td>' + b.hit_exa3_pct.toFixed(0) + '%</td><td>' + b.hit_qui6_pct.toFixed(0) + '%</td><td class="' + pCls + '">' + fmtYen(b.merihari6_profit) + '</td></tr>';
       }}).join('');
 
-      const upB = s.by_tier.UPSET || {{ settled: 0, mid_upset_count: 0, big_upset_count: 0, hit_upset: 0 }};
+      const upB = s.by_tier.UPSET || {{ settled: 0, mid_upset_count: 0, big_upset_count: 0, hit_qui6: 0, hit_trio6: 0 }};
       document.getElementById('res-upset-note').textContent =
-        '💥 波乱警戒 確定 ' + upB.settled + 'R中：3,000円以上の荒れ決着 ' + upB.mid_upset_count + 'R（うち万車券 ' + upB.big_upset_count + 'R）／ AI穴狙い6点的中 ' + upB.hit_upset + 'R';
+        '💥 AI波乱警戒 確定 ' + upB.settled + 'R中：3,000円以上荒れ ' + upB.mid_upset_count + 'R（万車券 ' + upB.big_upset_count + 'R）／ 2車複6点的中 ' + upB.hit_qui6 + 'R・3連複6点的中 ' + upB.hit_trio6 + 'R';
 
       let settled = settledAll.slice();
       if (state.resFilter === 'SS_S') settled = settled.filter(r => r.tier === 'SS' || r.tier === 'S');
-      if (state.resFilter === 'UPSET') settled = settled.filter(r => r.tier === 'UPSET' || r.upsetScore >= 50);
-      if (state.resFilter === 'HIT') settled = settled.filter(r => r.settlement.hit6 || r.settlement.hit10 || r.settlement.hit12 || r.settlement.hitUpset);
+      if (state.resFilter === 'UPSET') settled = settled.filter(r => r.tier === 'UPSET' || r.upsetScore >= 70);
+      if (state.resFilter === 'HIT') settled = settled.filter(r => r.settlement.hit6 || r.settlement.hit10 || r.settlement.hit12 || r.settlement.hitUpset || r.settlement.hitTrio6 || r.settlement.hitQui6);
       settled.sort((a, b) => b.cutoff.localeCompare(a.cutoff) || a.venue.localeCompare(b.venue) || b.rno - a.rno);
 
       document.getElementById('res-timeline').innerHTML = settled.length
@@ -1844,9 +2223,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             const pay = st.triPayout ? st.triPayout.toLocaleString() + '円' : '---';
             const top3Pred = r.trifecta.slice(0, 3).map(x => x.combo).join(' / ');
             return '<div class="subbox" style="gap:4px;">' +
-              '<div class="row"><div><span class="' + badgeCls(r.tier) + '">' + r.badge + '</span> <strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted">(' + r.cutoff + ')</span></div><strong>' + st.badge + '</strong></div>' +
-              '<div class="row"><span>結果 <strong>' + st.triCombo + '</strong> (' + pay + ')</span><span class="' + ((st.profit6 || 0) >= 0 ? 'ok' : 'err') + '">' + fmtYen(st.profit6) + '</span></div>' +
-              '<div class="muted" style="font-size:11px;">AI上位: ' + top3Pred + ' ｜ 2車単結果: ' + st.exaCombo + ' (' + (st.exaPayout ? st.exaPayout.toLocaleString() + '円' : '---') + ')</div>' +
+              '<div class="row"><div><span class="' + badgeCls(r) + '">' + r.badge + '</span> <strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted">(' + r.cutoff + ')</span></div><strong>' + st.badge + '</strong></div>' +
+              '<div class="row"><span>3連単 <strong>' + st.triCombo + '</strong> (' + pay + ')</span><span class="' + ((st.profit6 || 0) >= 0 ? 'ok' : 'err') + '">' + fmtYen(st.profit6) + '</span></div>' +
+              '<div class="muted" style="font-size:11px;">AI上位: ' + top3Pred + ' ｜ 2車単: ' + st.exaCombo + ' (' + (st.exaPayout ? st.exaPayout.toLocaleString() + '円' : '---') + ')' + (st.trioCombo ? ' ｜ 3連複: ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '') : '') + '</div>' +
               '</div>';
           }}).join('')
         : '<div class="muted">該当する確定レースはまだありません。レース終了後、30分ごとの自動更新で順次反映されます。</div>';
@@ -1874,8 +2253,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
 
     document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {{
-      state.mode = parseInt(b.dataset.mode, 10);
-      document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', parseInt(x.dataset.mode, 10) === state.mode));
+      state.mode = b.dataset.mode;
+      document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x.dataset.mode === state.mode));
       renderActiveTab();
     }}));
     document.querySelectorAll('[data-budget]').forEach(b => b.addEventListener('click', () => {{
@@ -1905,6 +2284,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.querySelectorAll('[data-ulvl]').forEach(x => x.classList.toggle('active', x.dataset.ulvl === state.upsetLevel));
       renderUpsetTab();
     }}));
+    document.querySelectorAll('[data-umkt]').forEach(b => b.addEventListener('click', () => {{
+      state.upsetMarket = b.dataset.umkt;
+      document.querySelectorAll('[data-umkt]').forEach(x => x.classList.toggle('active', x.dataset.umkt === state.upsetMarket));
+      renderUpsetTab();
+    }}));
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
 
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
@@ -1924,10 +2308,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Build standalone Safari-ready daily Keirin v3.9 site.')
+    parser = argparse.ArgumentParser(description='Build standalone Safari-ready daily Keirin v4.0 Hybrid site.')
     parser.add_argument('--archives', nargs='+', type=Path, default=None)
     parser.add_argument('--from-json', type=Path, default=None)
     parser.add_argument('--cache-dir', type=Path, default=None)
+    parser.add_argument('--v4-manifest', type=Path, default=None)
     parser.add_argument('--pretrained-model', type=Path, default=None)
     parser.add_argument('--pretrained-manifest', type=Path, default=None)
     parser.add_argument('--recent-db', type=Path, default=None)
@@ -1946,6 +2331,7 @@ def main(argv: list[str] | None = None) -> int:
             args.archives,
             threads=args.threads,
             cache_dir=args.cache_dir,
+            v4_manifest=args.v4_manifest,
             pretrained_model=args.pretrained_model,
             pretrained_manifest=args.pretrained_manifest,
             recent_db=args.recent_db,
@@ -1972,7 +2358,8 @@ def main(argv: list[str] | None = None) -> int:
         encoding='utf-8',
     )
     print(
-        f"BUILT_V39_SITE {args.out_dir / 'index.html'} "
+        f"BUILT_V40_SITE {args.out_dir / 'index.html'} "
+        f"suite={payload.get('model_suite')} "
         f"all={len(payload.get('all_races', []))} "
         f"ss_s={len(payload.get('top5_ss_picks', []))} "
         f"settled={payload.get('results_summary', {}).get('overall', {}).get('settled', 0)}"
