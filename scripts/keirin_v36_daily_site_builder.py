@@ -371,48 +371,91 @@ def compute_upset_profile(
     dark_candidates.sort(key=lambda x: -x[0])
     dark_horses = [x[1] for x in dark_candidates[:3]]
 
-    # Upset / non-chalk trifecta picks (top 6 non-chalk or cross-line patterns from top 50)
-    upset_picks: list[dict[str, Any]] = []
+    # Upset / non-chalk trifecta picks (6 genuinely non-chalk upset patterns, strictly excluding chalk top-3 & main-line 1-2 suji)
+    v3_top1_car = tri_ranked[0][0][0] if tri_ranked else chalk_car
+    main_lines = {
+        li for c in (v3_top1_car, chalk_car)
+        if (li := car_line_idx.get(c, -1)) >= 0 and c not in solo_cars
+    }
     chalk_top3 = {t for t, _ in tri_ranked[:3]}
-    for idx, (t, p) in enumerate(tri_ranked[:50]):
+    top2_pts_cars = {int(r['car']) for r in by_pts[:2]}
+
+    upset_scored: list[tuple[float, dict[str, Any]]] = []
+    for idx, (t, p) in enumerate(tri_ranked[:80]):
         c1, c2, c3 = t
         l1 = car_line_idx.get(c1, -1)
         l2 = car_line_idx.get(c2, -2)
+        p1 = car_line_pos.get(c1, 0)
+        p2 = car_line_pos.get(c2, 0)
         same_line_12 = (not is_girls) and (l1 == l2) and (l1 >= 0) and (c1 not in solo_cars)
-        is_non_chalk_winner = (c1 != chalk_car)
+
+        # Strictly exclude chalk top-3 AND main-line front-two suji (1-2 / 2-1 of favorite line)
+        if t in chalk_top3:
+            continue
+        is_main_line_suji = same_line_12 and (l1 in main_lines) and (p1 <= 1) and (p2 <= 1)
+        if is_main_line_suji:
+            continue
+
         is_cross_line = (not is_girls) and (not same_line_12)
-        is_third_break = (not is_girls) and (car_line_pos.get(c1, 0) >= 2)
-        is_solo_win = (not is_girls) and (c1 in solo_cars)
+        is_rival_line_sweep = (not is_girls) and same_line_12 and (l1 not in main_lines)
+        is_third_break = (not is_girls) and (p1 >= 2 or (same_line_12 and p2 >= 2))
+        is_solo_attack = (not is_girls) and (c1 in solo_cars or c2 in solo_cars)
+        is_girls_upset = is_girls and (
+            (c1 not in top2_pts_cars and c1 != v3_top1_car)
+            or (c2 not in top2_pts_cars and idx >= 4)
+        )
 
-        if t in chalk_top3 and not line_contested and upset_score < 52:
-            continue
-        if not (is_non_chalk_winner or is_cross_line or idx >= 4):
+        if not (is_cross_line or is_rival_line_sweep or is_third_break or is_solo_attack or is_girls_upset):
             continue
 
-        if is_solo_win:
+        # Assign authentic Japanese tactical upset tag + structural multiplier (100% odds-independent)
+        if is_solo_attack:
             utag = '単騎強襲'
+            boost = 1.25 if c1 in solo_cars else 1.15
         elif is_third_break:
             utag = '3番手突抜'
-        elif not is_girls and car_line_pos.get(c1, 0) == 1 and same_line_12:
-            utag = '番手差し'
-        elif is_non_chalk_winner and is_cross_line:
+            boost = 1.25
+        elif is_rival_line_sweep:
+            utag = '別線ワンツー'
+            boost = 1.22
+        elif is_cross_line and c1 != v3_top1_car and c1 != chalk_car:
             utag = '別線スジ違'
-        elif is_non_chalk_winner:
-            utag = '別線強襲'
+            boost = 1.30
         elif is_cross_line:
             utag = 'スジ違い'
+            boost = 1.12
         else:
-            utag = '中穴展開'
+            utag = '伏兵一発'
+            boost = 1.15
 
+        upset_scored.append((
+            p * boost,
+            {
+                'combo': f'{c1}-{c2}-{c3}',
+                'prob': round(p, 4),
+                'tag': utag,
+                '_pair': (c1, c2),
+            },
+        ))
+
+    upset_scored.sort(key=lambda x: -x[0])
+    upset_picks: list[dict[str, Any]] = []
+    pair_counts: dict[tuple[int, int], int] = {}
+    for _, item in upset_scored:
+        pair = item['_pair']
+        if pair_counts.get(pair, 0) >= 2:
+            continue
+        pair_counts[pair] = pair_counts.get(pair, 0) + 1
         upset_picks.append({
-            'combo': f'{c1}-{c2}-{c3}',
-            'prob': round(p, 4),
-            'tag': utag,
+            'combo': item['combo'],
+            'prob': item['prob'],
+            'tag': item['tag'],
         })
         if len(upset_picks) >= 6:
             break
 
     return {
+        'upset_algo_v': 2,
         'upset_score': upset_score,
         'upset_level': upset_level,
         'upset_reasons': reasons[:4],
@@ -640,7 +683,7 @@ def build_live_payload(
             matched is not None
             and matched.get('settlement')
             and matched['settlement'].get('tri_payout') is not None
-            and matched.get('upset_score') is not None
+            and matched.get('upset_algo_v') == 2
         ):
             settled_by_url[u] = matched
         else:
@@ -725,7 +768,7 @@ def build_live_payload(
         # If we already have a frozen pre-race snapshot for this race and it has now finished,
         # keep the frozen pre-race predictions and ONLY attach/update the settlement!
         frozen = prev_snapshots.get(rid)
-        if frozen is not None and raw_settlement is not None and frozen.get('upset_score') is not None:
+        if frozen is not None and raw_settlement is not None and frozen.get('upset_algo_v') == 2:
             updated_race = dict(frozen)
             updated_race['settlement'] = reconcile_race_settlement(updated_race, raw_settlement)
             all_races_map[rid] = updated_race
@@ -1592,12 +1635,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         ? '<span class="badge ' + ((st.hit6 || st.hit10 || st.hit12 || st.hitUpset) ? 'badge-hit' : 'badge-miss') + '">' + st.badge + '</span>'
         : '<span class="chip-time">発走 ' + race.cutoff + '</span>';
 
-      const detailHtml = !isExpanded ? '' : (
-        '<div class="subbox">' + linesHtml(race.lines) +
-        '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
-        '<div class="' + bCls + '"><strong>番手診断：</strong>' + race.banteText + '</div>' +
-        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり（波乱警戒対象）</div>' : '') +
+      const isUpsetTier = race.tier === 'UPSET';
+      const picksSectionHtml = isUpsetTier ? (
+        '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 波乱モード：</strong>ガチガチ本命スジを除外し、スジ違い・別線強襲・単騎・3番手突抜の穴買い目を優先表示しています。</div>' +
+        '<div class="exa-wrap">' + race.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
+        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 AI穴狙い 6点（各100円・高配当狙い）</div>' +
+          race.upsetPicks.map(p => {{
+            const isWinCombo = st && st.triCombo === p.combo;
+            return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+          }}).join('') +
         '</div>' +
+        '<div class="muted" style="font-size:11px;">※参考（除外した本命ライン上位）：' + race.trifecta.slice(0, 3).map(x => x.combo).join(' / ') + '</div>'
+      ) : (
         '<div class="row"><span class="muted" style="font-weight:700">3連単 ' + state.mode + '点 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + race.probs[state.mode].toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
         '<div class="subbox" style="padding:4px 9px;gap:0;">' +
           picks.map((p, i) => {{
@@ -1613,16 +1662,25 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '</div></div>' +
         (!st ? (
           '<div class="subbox"><div class="row"><label class="muted" style="font-weight:700" for="o-' + race.id + '">直前オッズ判定（1位 ' + (picks[0] ? picks[0].combo : '') + '）</label><div><input id="o-' + race.id + '" class="odds-inp" type="number" step="0.1" min="1.0" placeholder="3.5" data-id="' + race.id + '" data-p="' + (picks[0] ? picks[0].prob : 0) + '" data-s="' + (picks[0] ? picks[0].stake : 100) + '" data-t="' + total + '" /> <span class="muted">倍</span></div></div><div id="ev-' + race.id + '" class="muted">1位オッズ入力でトリガミ回避＆期待値を即判定</div></div>'
-        ) : '') +
+        ) : '')
+      );
+
+      const detailHtml = !isExpanded ? '' : (
+        '<div class="subbox">' + linesHtml(race.lines) +
+        '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
+        '<div class="' + bCls + '"><strong>番手診断：</strong>' + race.banteText + '</div>' +
+        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり（波乱警戒対象）</div>' : '') +
+        '</div>' +
+        picksSectionHtml +
         '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・結果 ↗</a></div>'
       );
 
       return '<article class="' + cardCls + '">' +
         '<div class="row"><div><span class="' + badgeCls(race.tier) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">波乱度 ' + race.upsetScore + '%</div></div></div>' +
         settlementBannerHtml(race) +
-        (collapsible && !isExpanded ? ('<div class="row muted"><span>軸 ' + race.top1Car + '番 ' + race.top1Name + '</span><span>6点 ' + race.probs[6].toFixed(1) + '% / 12点 ' + race.probs[12].toFixed(1) + '%</span></div>') : '') +
+        (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 穴狙い筆頭 ' + (race.upsetPicks[0] ? race.upsetPicks[0].combo : '---')) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('本命スジ除外・穴6点') : ('6点 ' + race.probs[6].toFixed(1) + '% / 12点 ' + race.probs[12].toFixed(1) + '%')) + '</span></div>') : '') +
         detailHtml +
-        (collapsible ? ('<button type="button" class="expand-btn" data-exp="' + race.id + '">' + (isExpanded ? '閉じる ▲' : '買い目・詳細を見る ▼') + '</button>') : '') +
+        (collapsible ? ('<button type="button" class="expand-btn" data-exp="' + race.id + '">' + (isExpanded ? '閉じる ▲' : (isUpsetTier ? '💥 穴狙い買い目を見る ▼' : '買い目・詳細を見る ▼')) + '</button>') : '') +
         '</article>';
     }}
 
@@ -1712,14 +1770,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }}
       wrap.innerHTML = list.map(r => {{
         const st = r.settlement;
-        const barColor = r.upsetScore >= 70 ? 'var(--error)' : (r.upsetScore >= 55 ? 'var(--purple)' : 'var(--warning)');
-        const lvlBadge = r.upsetScore >= 70 ? '🔴 大荒れ警戒' : (r.upsetScore >= 55 ? '🟠 波乱含み' : '🟡 やや波乱');
+        const barColor = r.upsetScore >= 68 ? 'var(--error)' : (r.upsetScore >= 52 ? 'var(--purple)' : 'var(--warning)');
+        const lvlBadge = r.upsetScore >= 68 ? '🔴 大荒れ警戒' : (r.upsetScore >= 52 ? '🟠 波乱含み' : '🟡 やや波乱');
         const dhHtml = r.darkHorses.length
           ? r.darkHorses.map(d => '<div class="row" style="padding:4px 0;border-bottom:1px solid var(--border);"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;"><span class="car car-' + d.car + '">' + d.car + '</span>' + d.name + ' <span class="muted">(得点' + d.ptsRank + '位)</span></span><span style="font-size:11px;font-weight:700;color:var(--purple);">' + d.tag + '・3着内' + d.top3Pct.toFixed(0) + '%</span></div>').join('')
           : '<div class="muted">突出した単独伏兵なし（ライン全体の混戦）</div>';
         const upPicksHtml = r.upsetPicks.map(p => {{
           const hitU = st && st.triCombo === p.combo;
-          return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="muted">穴候補</div></div>';
+          return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
         }}).join('');
         return '<article class="card card-upset">' +
           '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R</div></div><div style="text-align:right"><div style="font-size:16px;font-weight:800;color:' + barColor + '">波乱度 ' + r.upsetScore + '%</div><div class="muted">発走 ' + r.cutoff + '</div></div></div>' +
@@ -1728,7 +1786,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           settlementBannerHtml(r) +
           '<div class="subbox">' + linesHtml(r.lines) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
-          '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;">💥 AI穴狙い 6点（別線・スジ違い抽出）</div>' + upPicksHtml + '</div>' +
+          '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 AI穴狙い 6点（本命スジ完全除外・別線／スジ違い特化）</div>' + upPicksHtml + '</div>' +
+          '<div class="muted" style="font-size:11px;">※除外したガチガチ本命上位：' + r.trifecta.slice(0, 3).map(x => x.combo).join(' / ') + '</div>' +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
           '</article>';
       }}).join('');
