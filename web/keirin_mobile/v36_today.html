@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>競輪AI 勝負レース速報</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .line-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-weight: 700;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--background);
+    }
+    .car-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .car-1 { background: #f8fafc; color: #0f172a; border: 1px solid #94a3b8; }
+    .car-2 { background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
+    .car-3 { background: #dc2626; color: #ffffff; }
+    .car-4 { background: #2563eb; color: #ffffff; }
+    .car-5 { background: #eab308; color: #0f172a; }
+    .car-6 { background: #16a34a; color: #ffffff; }
+    .car-7 { background: #ea580c; color: #ffffff; }
+    .car-8 { background: #ec4899; color: #ffffff; }
+    .car-9 { background: #7c3aed; color: #ffffff; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-lg mx-auto min-h-full pb-24">
+    <!-- ヘッダー -->
+    <header class="sticky top-0 z-20 bg-[var(--card)] border-b border-[var(--border)] px-4 pt-3 pb-3">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">完全オッズ非依存</span>
+            <span class="text-xs text-[var(--muted-foreground)] tabular-nums">2026年12月10日（木）</span>
+          </div>
+          <h1 class="text-lg font-extrabold tracking-tight mt-1">競輪AI 勝負レース速報</h1>
+        </div>
+        <div class="text-right shrink-0">
+          <span class="inline-block text-xs px-2 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] tabular-nums">09:04 更新</span>
+        </div>
+      </div>
+
+      <!-- サマリー帯 -->
+      <div class="grid grid-cols-4 gap-2 mt-3 text-center">
+        <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] py-1.5 px-1">
+          <div class="text-xs text-[var(--muted-foreground)]">解析済</div>
+          <div class="text-sm font-extrabold tabular-nums">93R</div>
+        </div>
+        <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] py-1.5 px-1">
+          <div class="text-xs text-[var(--muted-foreground)]">超厳選SS</div>
+          <div class="text-sm font-extrabold tabular-nums text-[var(--primary)]">5R</div>
+        </div>
+        <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] py-1.5 px-1">
+          <div class="text-xs text-[var(--muted-foreground)]">競り見送</div>
+          <div class="text-sm font-extrabold tabular-nums">0R</div>
+        </div>
+        <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] py-1.5 px-1">
+          <div class="text-xs text-[var(--muted-foreground)]">購入済</div>
+          <div id="bought-count" class="text-sm font-extrabold tabular-nums text-[var(--success)]">0R</div>
+        </div>
+      </div>
+
+      <!-- コントロール（点数モード & 1R予算） -->
+      <div id="header-controls" class="mt-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0">買い方</span>
+          <div class="grid grid-cols-3 gap-1.5 flex-1">
+            <button type="button" data-mode="6" class="mode-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)]">6点メリハリ</button>
+            <button type="button" data-mode="10" class="mode-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">10点均等</button>
+            <button type="button" data-mode="12" class="mode-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">12点的中重視</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0">1R予算</span>
+          <div class="grid grid-cols-3 gap-1.5 flex-1">
+            <button type="button" data-budget="1000" class="budget-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] tabular-nums">1,000円</button>
+            <button type="button" data-budget="2000" class="budget-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] tabular-nums">2,000円</button>
+            <button type="button" data-budget="3000" class="budget-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] tabular-nums">3,000円</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- メイン領域 -->
+    <main class="px-3.5 pt-4 space-y-4">
+      <!-- タブ1：本日の勝負レース -->
+      <section id="tab-picks" class="space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-extrabold">本日の超厳選SSレース（5選）</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">男子7車以下・ライン確定・競り除外・2モデル1着一致のみ抽出</p>
+          </div>
+          <select id="sort-select" aria-label="並び替え" class="text-xs font-semibold rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] px-2 py-1.5">
+            <option value="rank">信頼度順</option>
+            <option value="time">発走時間順</option>
+          </select>
+        </div>
+
+        <div id="race-cards" class="space-y-4"></div>
+
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
+          ※ 本サイトは過去の競走データ・ライン戦術・番手耐性に基づく統計予測です。オッズを一切見ずに予想を作成しているため、投票直前に各カードの「トリガミ判定」で実オッズをご確認ください。最終判断はご自身の責任でお願いいたします。
+        </div>
+      </section>
+
+      <!-- タブ2：軍資金プラン -->
+      <section id="tab-plan" class="hidden space-y-4">
+        <div>
+          <h2 class="text-base font-extrabold">本日の軍資金別・買い方プラン</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">ご予算に合わせて無理なく戦えるおすすめ組み合わせ</p>
+        </div>
+
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)]">おすすめ</span>
+            <span class="text-sm font-extrabold tabular-nums">軍資金 3,000円プラン</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">本日の上位3レースに各1,000円ずつ「6点メリハリ配分」で集中投資する主力構成です。</p>
+          <div class="space-y-2 text-xs">
+            <div class="flex items-center justify-between py-2 border-b border-[var(--border)]">
+              <span class="font-bold">🥇 松戸 4R（17:05）</span>
+              <span class="tabular-nums text-[var(--muted-foreground)]">7-5軸 / 6点計 1,000円</span>
+            </div>
+            <div class="flex items-center justify-between py-2 border-b border-[var(--border)]">
+              <span class="font-bold">🥈 名古屋 5R（13:09）</span>
+              <span class="tabular-nums text-[var(--muted-foreground)]">7-3軸 / 6点計 1,000円</span>
+            </div>
+            <div class="flex items-center justify-between py-2">
+              <span class="font-bold">🥉 名古屋 7R（14:06）</span>
+              <span class="tabular-nums text-[var(--muted-foreground)]">3-7軸＋単騎1 / 6点計 1,000円</span>
+            </div>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">※ 朝から勝負したい場合は名古屋7Rの代わりに <strong>防府 4R（09:50）</strong> を組み込んでください。</p>
+        </div>
+
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--background)] border border-[var(--border)]">堅実派</span>
+            <span class="text-sm font-extrabold tabular-nums">軍資金 2,000円プラン</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">本日もっとも信頼度が高い2レース（松戸4R・名古屋5R）だけに絞るプランです。</p>
+          <div class="space-y-2 text-xs">
+            <div class="flex items-center justify-between py-2 border-b border-[var(--border)]">
+              <span class="font-bold">🥇 松戸 4R（17:05）</span>
+              <span class="tabular-nums text-[var(--muted-foreground)]">推定6点的中率 71.5% / 1,000円</span>
+            </div>
+            <div class="flex items-center justify-between py-2">
+              <span class="font-bold">🥈 名古屋 5R（13:09）</span>
+              <span class="tabular-nums text-[var(--muted-foreground)]">推定6点的中率 58.8% / 1,000円</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-2.5">
+          <h3 class="text-sm font-extrabold">回収率100%超えを狙う鉄則（3か条）</h3>
+          <ul class="text-xs space-y-2 text-[var(--muted-foreground)] list-disc pl-4">
+            <li><strong class="text-[var(--foreground)]">厚張り目が2.5倍未満なら見送りまたは圧縮</strong>：1点目がガチガチすぎると的中してもトリガミになります。各カードの「トリガミ判定」で直前オッズを入れて確認してください。</li>
+            <li><strong class="text-[var(--foreground)]">6点はメリハリ、10〜12点は均等買い</strong>：年間26,207レース検証で、6点買いは厚張りメリハリが均等より回収率+3.6pt上回り、10〜12点は均等買いの方が中穴取りこぼしを防げます。</li>
+            <li><strong class="text-[var(--foreground)]">競り・ガールズ波乱は無理に追わない</strong>：並び予想に「競り」があるレースは自動除外しています。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- タブ3：1年間検証実績 -->
+      <section id="tab-stats" class="hidden space-y-4">
+        <div>
+          <h2 class="text-base font-extrabold">1年間・26,207レース検証実績</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">2025年10月〜2026年11月・完全リークなし・オッズ非依存の実測データ</p>
+        </div>
+
+        <!-- KPIカード -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5">
+            <div class="text-xs text-[var(--muted-foreground)]">超厳選SS・2車単4点</div>
+            <div class="text-2xl font-extrabold tabular-nums text-[var(--success)] mt-1">91.5%</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">年間785レース平均</div>
+          </div>
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5">
+            <div class="text-xs text-[var(--muted-foreground)]">超厳選SS・3連単12点</div>
+            <div class="text-2xl font-extrabold tabular-nums text-[var(--primary)] mt-1">87.3%</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">最高月 93.4%</div>
+          </div>
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5">
+            <div class="text-xs text-[var(--muted-foreground)]">超厳選SS・3連単10点</div>
+            <div class="text-2xl font-extrabold tabular-nums mt-1">83.3%</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">直近月 89.8% / ROI 101.5%</div>
+          </div>
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5">
+            <div class="text-xs text-[var(--muted-foreground)]">超厳選SS・3連単6点</div>
+            <div class="text-2xl font-extrabold tabular-nums mt-1">74.8%</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">メリハリ配分でROI +3.6pt</div>
+          </div>
+        </div>
+
+        <!-- ランク別比較 -->
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-2.5">
+          <h3 class="text-sm font-extrabold">厳選ランク別の的中率（全26,207R）</h3>
+          <div class="space-y-2 text-xs">
+            <div class="space-y-1">
+              <div class="flex justify-between font-bold"><span>超厳選SS（上位3%・785R）</span><span class="tabular-nums">3連単12点 87.3% / 2車単4点 91.5%</span></div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:87.3%"></div></div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex justify-between font-semibold"><span>上位5%（S以上・1,310R）</span><span class="tabular-nums">3連単12点 83.9% / 2車単4点 87.1%</span></div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden"><div class="h-full rounded-full bg-[var(--success)]" style="width:83.9%"></div></div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex justify-between"><span>上位10%（A以上・2,619R）</span><span class="tabular-nums">3連単12点 78.4% / 2車単4点 82.7%</span></div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden"><div class="h-full rounded-full bg-[var(--warning)]" style="width:78.4%"></div></div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex justify-between text-[var(--muted-foreground)]"><span>全レース無選別（26,207R）</span><span class="tabular-nums">3連単12点 48.5% / 2車単4点 54.0%</span></div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden"><div class="h-full rounded-full bg-[var(--muted-foreground)]" style="width:48.5%"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 月別推移テーブル -->
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-2.5">
+          <h3 class="text-sm font-extrabold">月別 超厳選SS 的中率推移（全12ヶ月）</h3>
+          <div id="monthly-rows" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 下部固定ナビ（片手親指操作） -->
+    <nav class="fixed bottom-0 left-0 right-0 z-30 bg-[var(--card)] border-t border-[var(--border)]">
+      <div class="max-w-lg mx-auto grid grid-cols-3">
+        <button type="button" data-tab="picks" class="nav-btn py-2.5 text-center text-xs font-extrabold text-[var(--primary)] border-t-2 border-[var(--primary)]">
+          <div>🎯 本日の勝負</div>
+        </button>
+        <button type="button" data-tab="plan" class="nav-btn py-2.5 text-center text-xs font-bold text-[var(--muted-foreground)] border-t-2 border-transparent">
+          <div>💴 資金プラン</div>
+        </button>
+        <button type="button" data-tab="stats" class="nav-btn py-2.5 text-center text-xs font-bold text-[var(--muted-foreground)] border-t-2 border-transparent">
+          <div>📊 1年実績</div>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <script>
+    const RACES = [
+      {
+        id: "202612103104",
+        rankOrder: 1,
+        rankBadge: "🥇 本日ダントツSS",
+        venue: "松戸",
+        rno: 4,
+        raceType: "A級予選（7車）",
+        cutoff: "17:05",
+        lines: [[7, 5, 2], [1, 4, 3], [6]],
+        top1Car: 7,
+        top1Name: "川村 峻輝",
+        banteText: "5番 小林 卓人（標準マーク型・前沈み時3着内29%）",
+        banteType: "standard",
+        note: "3車本線（7-5-2）が圧倒的。2車単7-5単体で67%評価。",
+        probs: { 6: 71.5, 10: 79.1, 12: 81.4 },
+        trifecta: [
+          { combo: "7-5-2", prob: 38.4, base6: 400 },
+          { combo: "7-5-1", prob: 10.5, base6: 200 },
+          { combo: "7-5-6", prob: 6.2, base6: 100 },
+          { combo: "7-5-4", prob: 6.1, base6: 100 },
+          { combo: "7-5-3", prob: 5.9, base6: 100 },
+          { combo: "5-7-2", prob: 4.6, base6: 100 },
+          { combo: "7-1-5", prob: 2.7, base6: 0 },
+          { combo: "7-2-5", prob: 2.0, base6: 0 },
+          { combo: "7-6-5", prob: 1.5, base6: 0 },
+          { combo: "7-4-5", prob: 1.4, base6: 0 },
+          { combo: "7-1-4", prob: 1.3, base6: 0 },
+          { combo: "7-3-5", prob: 1.0, base6: 0 }
+        ],
+        exacta: [
+          { combo: "7-5", prob: 67.0 },
+          { combo: "5-7", prob: 7.1 },
+          { combo: "7-1", prob: 5.9 },
+          { combo: "7-4", prob: 3.4 }
+        ],
+        url: "https://keirin.kdreams.jp/matsudo/racedetail/3120261210010004/"
+      },
+      {
+        id: "202612104205",
+        rankOrder: 2,
+        rankBadge: "🥈 昼の主力SS",
+        venue: "名古屋",
+        rno: 5,
+        raceType: "チャレンジ予選（7車）",
+        cutoff: "13:09",
+        lines: [[7, 3, 5], [1, 4], [6, 2]],
+        top1Car: 7,
+        top1Name: "大村 涼兼",
+        banteText: "3番 佐藤 和典（標準マーク型・前沈み時3着内20%）",
+        banteType: "standard",
+        note: "3車ライン（7-3-5）が優位。7-3と3-7の裏表で2車単64.6%。",
+        probs: { 6: 58.8, 10: 67.2, 12: 70.7 },
+        trifecta: [
+          { combo: "7-3-5", prob: 22.2, base6: 300 },
+          { combo: "7-3-4", prob: 11.3, base6: 200 },
+          { combo: "7-3-1", prob: 8.9, base6: 200 },
+          { combo: "7-3-6", prob: 8.0, base6: 100 },
+          { combo: "3-7-5", prob: 5.3, base6: 100 },
+          { combo: "7-3-2", prob: 3.1, base6: 100 },
+          { combo: "7-4-3", prob: 2.4, base6: 0 },
+          { combo: "7-6-3", prob: 2.2, base6: 0 },
+          { combo: "3-7-4", prob: 2.1, base6: 0 },
+          { combo: "7-1-4", prob: 1.8, base6: 0 },
+          { combo: "7-1-3", prob: 1.8, base6: 0 },
+          { combo: "7-5-3", prob: 1.7, base6: 0 }
+        ],
+        exacta: [
+          { combo: "7-3", prob: 53.5 },
+          { combo: "3-7", prob: 11.1 },
+          { combo: "7-4", prob: 5.1 },
+          { combo: "7-6", prob: 4.6 }
+        ],
+        url: "https://keirin.kdreams.jp/nagoya/racedetail/4220261210010005/"
+      },
+      {
+        id: "202612104207",
+        rankOrder: 3,
+        rankBadge: "🥉 単騎絡みSS",
+        venue: "名古屋",
+        rno: 7,
+        raceType: "特予選（7車）",
+        cutoff: "14:06",
+        lines: [[3, 7, 4], [1], [5, 2], [6]],
+        top1Car: 3,
+        top1Name: "田中 衛太",
+        banteText: "7番 徳吉 広紀（標準マーク型・前沈み時3着内30%）",
+        banteType: "standard",
+        note: "単騎1番の強襲（3-7-1・3-1-7・3-1-4）まで6点内でしっかりカバー。",
+        probs: { 6: 56.3, 10: 65.6, 12: 68.5 },
+        trifecta: [
+          { combo: "3-7-4", prob: 28.0, base6: 400 },
+          { combo: "3-7-1", prob: 8.7, base6: 200 },
+          { combo: "3-4-7", prob: 6.0, base6: 100 },
+          { combo: "3-1-7", prob: 5.6, base6: 100 },
+          { combo: "7-3-4", prob: 4.2, base6: 100 },
+          { combo: "3-1-4", prob: 3.9, base6: 100 },
+          { combo: "3-7-2", prob: 2.9, base6: 0 },
+          { combo: "3-7-5", prob: 2.5, base6: 0 },
+          { combo: "3-4-1", prob: 2.1, base6: 0 },
+          { combo: "1-3-7", prob: 1.8, base6: 0 },
+          { combo: "3-1-2", prob: 1.5, base6: 0 },
+          { combo: "3-1-5", prob: 1.4, base6: 0 }
+        ],
+        exacta: [
+          { combo: "3-7", prob: 43.4 },
+          { combo: "3-1", prob: 13.1 },
+          { combo: "3-4", prob: 9.7 },
+          { combo: "7-3", prob: 6.5 }
+        ],
+        url: "https://keirin.kdreams.jp/nagoya/racedetail/4220261210010007/"
+      },
+      {
+        id: "202612106304",
+        rankOrder: 4,
+        rankBadge: "🏅 朝の勝負SS",
+        venue: "防府",
+        rno: 4,
+        raceType: "A級特選（7車）",
+        cutoff: "09:50",
+        lines: [[7, 2, 4], [3, 6], [5, 1]],
+        top1Car: 7,
+        top1Name: "齊藤 英伊須",
+        banteText: "2番 佐藤 雅彦（自力切替型・前沈み時3着内43%）",
+        banteType: "switcher",
+        note: "優秀な自力切替型番手。ズブズブ2-4-7（6点内）と3番手突き抜け4-7-2（10点内）まで網羅。",
+        probs: { 6: 54.9, 10: 62.1, 12: 65.3 },
+        trifecta: [
+          { combo: "7-2-4", prob: 31.0, base6: 400 },
+          { combo: "2-7-4", prob: 9.0, base6: 200 },
+          { combo: "7-4-2", prob: 4.8, base6: 100 },
+          { combo: "7-2-5", prob: 3.8, base6: 100 },
+          { combo: "7-2-3", prob: 3.7, base6: 100 },
+          { combo: "2-4-7", prob: 2.6, base6: 100 },
+          { combo: "7-2-1", prob: 2.0, base6: 0 },
+          { combo: "7-2-6", prob: 1.8, base6: 0 },
+          { combo: "4-7-2", prob: 1.7, base6: 0 },
+          { combo: "7-5-2", prob: 1.7, base6: 0 },
+          { combo: "7-3-2", prob: 1.6, base6: 0 },
+          { combo: "4-2-7", prob: 1.6, base6: 0 }
+        ],
+        exacta: [
+          { combo: "7-2", prob: 42.3 },
+          { combo: "2-7", prob: 12.0 },
+          { combo: "7-4", prob: 6.3 },
+          { combo: "7-5", prob: 3.9 }
+        ],
+        url: "https://keirin.kdreams.jp/hofu/racedetail/6320261208030004/"
+      },
+      {
+        id: "202612104702",
+        rankOrder: 5,
+        rankBadge: "⭐ 主力S（6車戦）",
+        venue: "松阪",
+        rno: 2,
+        raceType: "チャレンジ一般（6車）",
+        cutoff: "16:29",
+        lines: [[2, 4], [1, 3], [5], [6]],
+        top1Car: 2,
+        top1Name: "玉村 元気",
+        banteText: "4番 吉田 彰久（標準マーク型・前沈み時3着内27%）",
+        banteType: "standard",
+        note: "頭数の少ない6車立て。2-4裏表を軸に単騎5番・別線3番の3着押さえ。",
+        probs: { 6: 51.2, 10: 62.1, 12: 66.0 },
+        trifecta: [
+          { combo: "2-4-3", prob: 19.8, base6: 300 },
+          { combo: "4-2-3", prob: 10.0, base6: 200 },
+          { combo: "2-4-5", prob: 8.2, base6: 200 },
+          { combo: "2-3-4", prob: 5.0, base6: 100 },
+          { combo: "4-2-5", prob: 4.4, base6: 100 },
+          { combo: "2-4-1", prob: 3.9, base6: 100 },
+          { combo: "2-4-6", prob: 3.3, base6: 0 },
+          { combo: "3-2-4", prob: 3.2, base6: 0 },
+          { combo: "4-3-2", prob: 2.3, base6: 0 },
+          { combo: "3-4-2", prob: 2.1, base6: 0 },
+          { combo: "4-2-1", prob: 2.1, base6: 0 },
+          { combo: "4-2-6", prob: 1.8, base6: 0 }
+        ],
+        exacta: [
+          { combo: "2-4", prob: 35.1 },
+          { combo: "4-2", prob: 18.3 },
+          { combo: "2-3", prob: 8.1 },
+          { combo: "3-2", prob: 5.5 }
+        ],
+        url: "https://keirin.kdreams.jp/matsusaka/racedetail/4720261208030002/"
+      }
+    ];
+
+    const MONTHLY = [
+      { ym: "2025年10月", ss: 69, t6: 79.7, t10: 87.0, t12: 88.4, e4: 94.2 },
+      { ym: "2025年11月", ss: 61, t6: 83.6, t10: 90.2, t12: 93.4, e4: 91.8 },
+      { ym: "2025年12月", ss: 67, t6: 67.2, t10: 82.1, t12: 92.5, e4: 86.6 },
+      { ym: "2026年03月", ss: 68, t6: 75.0, t10: 82.3, t12: 85.3, e4: 91.2 },
+      { ym: "2026年04月", ss: 70, t6: 82.9, t10: 87.1, t12: 91.4, e4: 95.7 },
+      { ym: "2026年05月", ss: 69, t6: 72.5, t10: 78.3, t12: 84.1, e4: 89.9 },
+      { ym: "2026年06月", ss: 68, t6: 76.5, t10: 83.8, t12: 85.3, e4: 86.8 },
+      { ym: "2026年07月", ss: 72, t6: 77.8, t10: 81.9, t12: 86.1, e4: 93.1 },
+      { ym: "2026年08月", ss: 70, t6: 67.1, t10: 81.4, t12: 82.9, e4: 87.1 },
+      { ym: "2026年09月", ss: 66, t6: 69.7, t10: 80.3, t12: 81.8, e4: 93.9 },
+      { ym: "2026年10月", ss: 56, t6: 73.2, t10: 82.1, t12: 87.5, e4: 94.6 },
+      { ym: "2026年11月", ss: 49, t6: 71.4, t10: 83.7, t12: 89.8, e4: 93.9 }
+    ];
+
+    let state = {
+      mode: 6,
+      budget: 1000,
+      sort: "rank",
+      bought: JSON.parse(localStorage.getItem("keirin_v36_bought_1210") || "{}")
+    };
+
+    function calcStakes(race, mode, budget) {
+      const items = race.trifecta.slice(0, mode);
+      if (mode === 6) {
+        const mult = budget / 1000;
+        return items.map(it => ({ ...it, stake: Math.round(it.base6 * mult) }));
+      }
+      // 10点・12点は均等買い（100円単位）
+      const per = Math.max(100, Math.floor(budget / mode / 100) * 100);
+      return items.map(it => ({ ...it, stake: per }));
+    }
+
+    function tierBadge(item, idx, mode) {
+      if (mode !== 6) {
+        return idx === 0
+          ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">本命</span>'
+          : '<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">均等</span>';
+      }
+      if (item.base6 >= 300) return '<span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--error)] text-white">🔥 厚張り</span>';
+      if (item.base6 >= 200) return '<span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">⭐ 本線</span>';
+      return '<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">📌 押さえ</span>';
+    }
+
+    function renderLines(lines) {
+      return '<div class="flex flex-wrap items-center gap-1.5"><span class="text-xs font-bold text-[var(--muted-foreground)]">←</span>' +
+        lines.map(g =>
+          '<span class="line-pill">' +
+          g.map(c => `<span class="car-badge car-${c}">${c}</span>`).join('') +
+          '</span>'
+        ).join('<span class="text-xs text-[var(--muted-foreground)]">・</span>') +
+        '</div>';
+    }
+
+    function renderCards() {
+      const list = [...RACES].sort((a, b) =>
+        state.sort === "time" ? a.cutoff.localeCompare(b.cutoff) : a.rankOrder - b.rankOrder
+      );
+      const container = document.getElementById("race-cards");
+      container.innerHTML = list.map(race => {
+        const picks = calcStakes(race, state.mode, state.budget);
+        const totalStake = picks.reduce((s, p) => s + p.stake, 0);
+        const isBought = Boolean(state.bought[race.id]);
+        const banteClass = race.banteType === "switcher"
+          ? "text-[var(--success)] border-[var(--success)]"
+          : "text-[var(--foreground)] border-[var(--border)]";
+
+        const pickRows = picks.map((p, i) => `
+          <div class="flex items-center justify-between gap-2 py-1.5 border-b border-[var(--border)] last:border-b-0">
+            <div class="flex items-center gap-2 min-w-0">
+              ${tierBadge(p, i, state.mode)}
+              <span class="font-extrabold text-sm tabular-nums tracking-wide">${p.combo}</span>
+              <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${p.prob.toFixed(1)}%</span>
+            </div>
+            <div class="font-extrabold text-sm tabular-nums shrink-0">${p.stake.toLocaleString()}円</div>
+          </div>
+        `).join('');
+
+        const exaHtml = race.exacta.map(e =>
+          `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-bold tabular-nums">${e.combo} <span class="text-[var(--muted-foreground)] font-normal">${e.prob.toFixed(0)}%</span></span>`
+        ).join('');
+
+        return `
+          <article class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+            <!-- カード上部 -->
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)]">${race.rankBadge}</span>
+                  <span class="text-xs text-[var(--muted-foreground)]">${race.raceType}</span>
+                </div>
+                <h3 class="text-lg font-extrabold mt-1">${race.venue} ${race.rno}R</h3>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-xs text-[var(--muted-foreground)]">発走</div>
+                <div class="text-base font-extrabold tabular-nums">${race.cutoff}</div>
+              </div>
+            </div>
+
+            <!-- 並び・軸・番手診断 -->
+            <div class="space-y-2 rounded-xl bg-[var(--background)] border border-[var(--border)] p-3">
+              ${renderLines(race.lines)}
+              <div class="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]">
+                <span class="text-[var(--muted-foreground)]">軸（2モデル一致）</span>
+                <span class="font-extrabold flex items-center gap-1.5"><span class="car-badge car-${race.top1Car}">${race.top1Car}</span>${race.top1Name}</span>
+              </div>
+              <div class="text-xs px-2.5 py-1.5 rounded-lg border ${banteClass} bg-[var(--card)]">
+                <span class="font-bold">番手診断：</span>${race.banteText}
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">${race.note}</p>
+            </div>
+
+            <!-- 推定的中率 -->
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-[var(--muted-foreground)]">3連単 ${state.mode}点 推定的中率</span>
+              <span class="text-sm font-extrabold tabular-nums text-[var(--primary)]">${race.probs[state.mode].toFixed(1)}%（計 ${totalStake.toLocaleString()}円）</span>
+            </div>
+
+            <!-- 買い目リスト -->
+            <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] px-3 py-1">
+              ${pickRows}
+            </div>
+
+            <!-- 2車単 -->
+            <div class="space-y-1.5">
+              <div class="text-xs font-bold text-[var(--muted-foreground)]">2車単 上位4点（参考）</div>
+              <div class="flex flex-wrap gap-1.5">${exaHtml}</div>
+            </div>
+
+            <!-- 直前オッズ・トリガミ自動判定 -->
+            <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] p-2.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-xs font-bold text-[var(--muted-foreground)]" for="odds-${race.id}">直前オッズ判定（1位 ${picks[0].combo}）</label>
+                <div class="flex items-center gap-1">
+                  <input id="odds-${race.id}" data-race-id="${race.id}" data-top-prob="${picks[0].prob}" data-top-stake="${picks[0].stake}" data-total-stake="${totalStake}" type="number" step="0.1" min="1.0" placeholder="例 3.5" class="odds-input w-20 text-xs font-bold tabular-nums px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] text-right" />
+                  <span class="text-xs text-[var(--muted-foreground)]">倍</span>
+                </div>
+              </div>
+              <div id="ev-out-${race.id}" class="text-xs text-[var(--muted-foreground)]">1位オッズを入力すると、トリガミ回避＆期待値を自動判定します。</div>
+            </div>
+
+            <!-- アクションボタン -->
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" data-buy-id="${race.id}" class="buy-btn text-xs font-extrabold py-2.5 px-3 rounded-xl border border-[var(--border)] ${isBought ? 'bg-[var(--success)] text-white' : 'bg-[var(--background)] text-[var(--foreground)]'}">
+                ${isBought ? '✅ 購入メモ済み' : '☑️ 購入メモする'}
+              </button>
+              <a href="${race.url}" target="_blank" rel="noopener noreferrer" class="text-center text-xs font-extrabold py-2.5 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)]">
+                出走表・オッズを開く ↗
+              </a>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      // 購入カウント更新
+      document.getElementById("bought-count").textContent = Object.values(state.bought).filter(Boolean).length + "R";
+
+      // トリガミ判定イベント
+      document.querySelectorAll(".odds-input").forEach(inp => {
+        inp.addEventListener("input", () => {
+          const val = parseFloat(inp.value);
+          const out = document.getElementById("ev-out-" + inp.dataset.raceId);
+          if (!val || val < 1.0) {
+            out.textContent = "1位オッズを入力すると、トリガミ回避＆期待値を自動判定します。";
+            out.className = "text-xs text-[var(--muted-foreground)]";
+            return;
+          }
+          const topProb = parseFloat(inp.dataset.topProb) / 100;
+          const topStake = parseFloat(inp.dataset.topStake);
+          const totalStake = parseFloat(inp.dataset.totalStake);
+          const payout = Math.round(topStake * val);
+          const ev = topProb * val;
+          if (payout < totalStake) {
+            out.textContent = `🚫 トリガミ注意：的中払戻 ${payout.toLocaleString()}円 < 投資 ${totalStake.toLocaleString()}円（上位3〜4点へ圧縮または見送り推奨）`;
+            out.className = "text-xs font-bold text-[var(--error)]";
+          } else if (ev >= 1.0) {
+            out.textContent = `✅ 勝負OK！1位的中時 ${payout.toLocaleString()}円（+ ${(payout - totalStake).toLocaleString()}円 / 期待値 ${ev.toFixed(2)}）`;
+            out.className = "text-xs font-bold text-[var(--success)]";
+          } else {
+            out.textContent = `⚠️ プラス払戻（${payout.toLocaleString()}円）だが期待値やや低め（${ev.toFixed(2)}）。厚張り重視なら可。`;
+            out.className = "text-xs font-bold text-[var(--warning)]";
+          }
+        });
+      });
+
+      // 購入チェックイベント
+      document.querySelectorAll(".buy-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.buyId;
+          state.bought[id] = !state.bought[id];
+          localStorage.setItem("keirin_v36_bought_1210", JSON.stringify(state.bought));
+          renderCards();
+        });
+      });
+    }
+
+    function renderMonthly() {
+      document.getElementById("monthly-rows").innerHTML = MONTHLY.map(m => `
+        <div class="rounded-xl bg-[var(--background)] border border-[var(--border)] p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between font-bold">
+            <span>${m.ym}（SS ${m.ss}R）</span>
+            <span class="tabular-nums text-[var(--primary)]">2車単4点 ${m.e4.toFixed(1)}%</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+            <div class="rounded-lg bg-[var(--card)] py-1 border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">6点</div>
+              <div class="font-extrabold">${m.t6.toFixed(1)}%</div>
+            </div>
+            <div class="rounded-lg bg-[var(--card)] py-1 border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">10点</div>
+              <div class="font-extrabold">${m.t10.toFixed(1)}%</div>
+            </div>
+            <div class="rounded-lg bg-[var(--card)] py-1 border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">12点</div>
+              <div class="font-extrabold text-[var(--success)]">${m.t12.toFixed(1)}%</div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // モード切替
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.mode = parseInt(btn.dataset.mode, 10);
+        document.querySelectorAll(".mode-btn").forEach(b => {
+          const active = parseInt(b.dataset.mode, 10) === state.mode;
+          b.className = active
+            ? "mode-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)]"
+            : "mode-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]";
+        });
+        renderCards();
+      });
+    });
+
+    // 予算切替
+    document.querySelectorAll(".budget-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.budget = parseInt(btn.dataset.budget, 10);
+        document.querySelectorAll(".budget-btn").forEach(b => {
+          const active = parseInt(b.dataset.budget, 10) === state.budget;
+          b.className = active
+            ? "budget-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] tabular-nums"
+            : "budget-btn text-xs font-bold py-1.5 px-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] tabular-nums";
+        });
+        renderCards();
+      });
+    });
+
+    // 並び替え
+    document.getElementById("sort-select").addEventListener("change", (e) => {
+      state.sort = e.target.value;
+      renderCards();
+    });
+
+    // タブ切替
+    document.querySelectorAll(".nav-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        ["picks", "plan", "stats"].forEach(t => {
+          document.getElementById("tab-" + t).classList.toggle("hidden", t !== target);
+        });
+        document.getElementById("header-controls").classList.toggle("hidden", target !== "picks");
+        document.querySelectorAll(".nav-btn").forEach(b => {
+          const active = b.dataset.tab === target;
+          b.className = active
+            ? "nav-btn py-2.5 text-center text-xs font-extrabold text-[var(--primary)] border-t-2 border-[var(--primary)]"
+            : "nav-btn py-2.5 text-center text-xs font-bold text-[var(--muted-foreground)] border-t-2 border-transparent";
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    renderCards();
+    renderMonthly();
+  </script>
+</body>
+</html>
