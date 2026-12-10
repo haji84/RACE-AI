@@ -138,7 +138,7 @@ jobs:
               'schema': 'RACE_AI_KEIRIN_LEARNED_ORDER_V2_RESEARCH_MODEL_V1',
               'model': manifest,
               'tree_text': tree_text,
-              'safe_report': {'model': manifest, 'v1_vs_v2_paired': report['v1_vs_v2_paired']},
+              'safe_report': {'day_jst': day, 'model': manifest, 'v1_vs_v2_paired': report['v1_vs_v2_paired']},
           }
           sealed = codec.seal_evidence(packet, key, day, report['scored_at'])
           (out / 'model-v2.sealed.json').write_bytes(sealed)

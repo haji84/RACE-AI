@@ -32,12 +32,14 @@ _FORBIDDEN_DISPLAY_RE = re.compile(
 )
 
 _RANK_META = {
-    'S': {'rank_label': 'Sランク', 'rank_title': '厳選勝負', 'is_priority': True},
-    'A': {'rank_label': 'Aランク', 'rank_title': '主力勝負', 'is_priority': True},
+    'SS': {'rank_label': 'SSランク', 'rank_title': '超厳選3連単（8〜10点）', 'is_priority': True},
+    'S': {'rank_label': 'Sランク', 'rank_title': '厳選2点勝負', 'is_priority': True},
+    'A': {'rank_label': 'Aランク', 'rank_title': '主力勝負（2〜6点）', 'is_priority': True},
     'B': {'rank_label': 'Bランク', 'rank_title': '標準対象', 'is_priority': False},
     'C': {'rank_label': 'Cランク', 'rank_title': '様子見', 'is_priority': False},
     'D': {'rank_label': 'Dランク', 'rank_title': '見送り', 'is_priority': False},
 }
+_RANK_ORDER = {'SS': 0, 'S': 1, 'A': 2, 'B': 3, 'C': 4, 'D': 5}
 
 _STYLE_META = {
     'SOLID_SUJI': {'badge': '堅実勝負', 'detail': '本命スジ決着'},
@@ -70,7 +72,7 @@ def _assert_clean_text(value, path='root'):
     elif isinstance(value, dict):
         for k, v in value.items():
             # Skip internal non-display machine keys (rank letter, state code, style code)
-            if k in ('rank', 'state_code', 'style_code', 'race_id', 'car', 'cars', 'order'):
+            if k in ('rank', 'state_code', 'style_code', 'weight_tier', 'race_id', 'car', 'cars', 'order'):
                 continue
             _assert_clean_text(v, f'{path}.{k}')
     elif isinstance(value, list):
@@ -148,6 +150,9 @@ def build_race_card(
             'expected_payout_text': (
                 f"{p['expected_payout_yen']:,}円" if p.get('expected_payout_yen') is not None else '—'
             ),
+            'weight_tier': p.get('weight_tier', 'core'),
+            'weight_label_ja': p.get('weight_label_ja', '本線'),
+            'stake_share_pct': p.get('stake_share_pct'),
         })
 
     cal_prob_pct = round(float(decision['calibrated_set_prob']) * 100.0, 1)
@@ -189,6 +194,7 @@ def build_race_card(
         'ticket_count': len(picks_ui),
         'picks': picks_ui,
         'reason_ja': decision.get('reason_ja', ''),
+        'allocation_policy_ja': allocation.get('allocation_policy_ja', ''),
         'allocation_summary_ja': allocation.get('summary_ja', ''),
         'safety_note_ja': allocation.get('safety_note_ja'),
     }
@@ -212,7 +218,7 @@ def _summarize_analytics(cards: list[dict], daily_history: list[dict] | None = N
     cum_races = today_n + sum(int(d.get('races', 0)) for d in history)
 
     by_rank = []
-    for r in ('S', 'A', 'B', 'C', 'D'):
+    for r in ('SS', 'S', 'A', 'B', 'C', 'D'):
         subset = [c for c in cards if c['rank'] == r]
         bet_sub = [c for c in subset if c['state_code'] == 'settled' and c['hit'] is not None]
         st = sum(c['total_stake_yen'] for c in bet_sub)
@@ -284,7 +290,10 @@ def build_dashboard_payload(
     daily_history: list[dict] | None = None,
 ) -> dict:
     """Assemble and sanitize the complete mobile dashboard JSON payload."""
-    priority_races = [c for c in race_cards if c['is_priority']]
+    priority_races = sorted(
+        [c for c in race_cards if c['is_priority']],
+        key=lambda c: (_RANK_ORDER.get(c['rank'], 9), c.get('cutoff_time_jst', ''), c['race_id']),
+    )
     venues = sorted({c['venue_name'] for c in race_cards})
     analytics = _summarize_analytics(race_cards, daily_history=daily_history)
 

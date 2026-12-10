@@ -113,7 +113,7 @@ class StackingEnsembleTests(unittest.TestCase):
         }
         solid_joint, solid_meta = restored.predict_race(solid_card, solid_arms)
         solid_dec = policy.evaluate_race(solid_joint, solid_meta)
-        self.assertIn(solid_dec['rank'], ('S', 'A'))
+        self.assertIn(solid_dec['rank'], ('SS', 'S', 'A'))
         self.assertEqual(solid_dec['play_style'], 'SOLID_SUJI')
         self.assertIn('堅実勝負', solid_dec['reason_ja'])
         self.assertAlmostEqual(sum(solid_joint.trifectas().values()), 1.0, places=6)

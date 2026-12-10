@@ -150,6 +150,32 @@ class SelectionFilterTests(unittest.TestCase):
                 self.assertIsNotNone(summary['S_PLUS_A']['hit_rate_ci95'])
                 self.assertIsNotNone(summary['S_PLUS_A']['return_rate'])
 
+    def test_ss_rank_requires_top1_agreement_and_expands_trifecta_shortlist_to_10(self):
+        cal_rows = _calibration_dataset(n=120, seed=17)
+        cfg = sf.FilterConfig(market='trifecta', points=6, ss_points=10, ss_quantile=0.95)
+        policy = sf.SelectionFilterPolicy.fit(cal_rows, config=cfg)
+
+        sharp = _peaked_joint((1, 2, 3, 4, 5, 6, 7), 0.55)
+        base_meta = {
+            'race_id': '202611223511',
+            'field_size': 7,
+            'lines_known': True,
+            'line_contested': False,
+            'is_sole_nige_race': True,
+        }
+        dec_ss = policy.evaluate_race(sharp, {**base_meta, 'learned_top1_agreement': True})
+        self.assertEqual(dec_ss['rank'], 'SS')
+        self.assertEqual(dec_ss['points'], 10)
+        self.assertEqual(len(dec_ss['shortlist']), 10)
+        self.assertIn('SSランク', dec_ss['reason_ja'])
+
+        # Without multi-model top-1 agreement, the same sharp race stays S (6-ticket shortlist)
+        dec_s = policy.evaluate_race(sharp, {**base_meta, 'learned_top1_agreement': False})
+        self.assertEqual(dec_s['rank'], 'S')
+        self.assertEqual(dec_s['points'], 6)
+        self.assertEqual(len(dec_s['shortlist']), 6)
+
 
 if __name__ == '__main__':
     unittest.main()
+

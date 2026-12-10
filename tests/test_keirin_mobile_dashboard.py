@@ -23,11 +23,11 @@ class MobileDashboardTests(unittest.TestCase):
         self.assertEqual(payload['app_title'], '競輪AI 勝負レース速報')
         self.assertGreater(payload['counts']['priority'], 0)
         self.assertEqual(payload['counts']['total'], len(payload['all_races']))
-        self.assertTrue(all(r['is_priority'] and r['rank'] in ('S', 'A') for r in payload['priority_races']))
+        self.assertTrue(all(r['is_priority'] and r['rank'] in ('SS', 'S', 'A') for r in payload['priority_races']))
 
-        # Analytics cover today, cumulative, S-D ranks, play styles, and daily history
+        # Analytics cover today, cumulative, SS/S-D ranks, play styles, and daily history
         analytics = payload['analytics']
-        self.assertEqual([r['rank'] for r in analytics['by_rank']], ['S', 'A', 'B', 'C', 'D'])
+        self.assertEqual([r['rank'] for r in analytics['by_rank']], ['SS', 'S', 'A', 'B', 'C', 'D'])
         self.assertGreaterEqual(len(analytics['by_style']), 2)
         self.assertGreater(analytics['today']['settled_races'], 0)
         self.assertGreater(analytics['cumulative']['settled_races'], analytics['today']['settled_races'])
