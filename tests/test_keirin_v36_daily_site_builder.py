@@ -108,8 +108,8 @@ def test_compute_upset_profile_and_tier_classification():
         {
             'race_id': '202612107401', 'venue_name': '高知', 'rno': 1, 'cutoff_jst': '20:40',
             'field_size': 7, 'line_contested': False, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
-            'models_agreed': True, 'top6_prob': 0.58, 'top8_prob': 0.67, 'top10_prob': 0.72, 'top12_prob': 0.76,
-            'upset_score': 18, 'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.2, 'stake_6pt_1000yen': 1000}],
+            'models_agreed': True, 'top6_prob': 0.68, 'top8_prob': 0.77, 'top10_prob': 0.82, 'top12_prob': 0.86,
+            'upset_score': 12, 'trifecta_top12': [{'combo': '1-2-3', 'prob': 0.2, 'stake_6pt_1000yen': 1000}],
             'exacta_top4': [{'combo': '1-2', 'prob': 0.4}], 'settlement': None,
         },
         {
