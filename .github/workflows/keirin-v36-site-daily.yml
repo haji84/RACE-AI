@@ -74,7 +74,7 @@ jobs:
             --retry 2 --connect-timeout 15 --max-time 180 -o "$work/keirin_2026q4.db" "$base_url/keirin_2026q4.db"
           PYTHONPATH=. python3 scripts/keirin_v36_daily_site_builder.py \
             --archives "$work/keirin.db" "$work/keirin_2026q4.db" \
-            --v4-manifest race_ai/models/keirin_v40_50k_manifest.json \
+            --v4-manifest race_ai/models/keirin_v41_50k_manifest.json \
             --recent-db /tmp/keirin_recent_cache/recent_history.db \
             --recent-days 3 \
             --prev-json "$gh_dir/today_v36.json" \
