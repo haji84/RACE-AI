@@ -1757,8 +1757,8 @@ def build_live_payload(
     }
 
 
-def render_standalone_html(payload: dict[str, Any]) -> str:
-    """Render 100% standalone, zero-CDN, Safari/iPhone-ready 4-tab Japanese HTML web app."""
+def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build compact client-side DATA payload used by both embedded HTML and live client_data.json refresh."""
     day_label = payload.get('day_label_ja') or payload.get('generated_at_jst', '')[:10]
     updated_hm = payload.get('updated_hm') or payload.get('generated_at_jst', '--:--')[11:16]
     all_races = payload.get('all_races') or payload.get('top5_ss_picks') or []
@@ -1896,20 +1896,23 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         if payload.get('jusho_meetings') is not None
         else build_jusho_meetings(all_races)
     )
-    data_json = json.dumps(
-        {
-            'dayLabel': day_label,
-            'updatedHm': updated_hm,
-            'totalScored': len(races_js),
-            'venues': sorted(venues_set),
-            'races': races_js,
-            'jusho': jusho_list,
-            'summary': results_summary,
-            'historyDays': history_days,
-            'monthly': MONTHLY_VERIFIED,
-        },
-        ensure_ascii=False,
-    ).replace('</', '<\\/')
+    return {
+        'dayLabel': day_label,
+        'updatedHm': updated_hm,
+        'totalScored': len(races_js),
+        'venues': sorted(venues_set),
+        'races': races_js,
+        'jusho': jusho_list,
+        'summary': results_summary,
+        'historyDays': history_days,
+        'monthly': MONTHLY_VERIFIED,
+    }
+
+
+def render_standalone_html(payload: dict[str, Any]) -> str:
+    """Render 100% standalone, zero-CDN, Safari/iPhone-ready 5-tab Japanese HTML web app."""
+    client_data = build_client_data(payload)
+    data_json = json.dumps(client_data, ensure_ascii=False).replace('</', '<\\/')
 
     return f"""<!DOCTYPE html>
 <html lang="ja">
@@ -2161,7 +2164,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <span class="muted" id="day-lbl"></span>
           <h1 class="title">競輪AI 全レース予想＆結果速報</h1>
         </div>
-        <span class="chip-time" id="upd-lbl"></span>
+        <button type="button" class="chip-time" id="upd-lbl" style="cursor:pointer;" title="最新の結果・オッズを再取得"></button>
       </div>
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">全レース</div><div class="kpi-val" id="k-total">0R</div></div>
@@ -2194,37 +2197,36 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     <main class="main">
       <!-- TAB 1: 本日の勝負 (SS+ / SS / S) -->
       <section id="sec-picks" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="row">
-          <div>
-            <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS+・SS・S）</div>
-            <div class="muted">5万R学習・3モデル融合・トリガミ自動回避対応</div>
-          </div>
-          <select id="picks-sort" class="sel">
-            <option value="rank">信頼度順</option>
-            <option value="time">発走順</option>
-          </select>
+        <div>
+          <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS+・SS・S）</div>
+          <div class="muted">5万R学習・3モデル融合・全レースは下の「📋 全R」タブで閲覧可能</div>
         </div>
-        <div class="row">
-          <div class="pill-wrap">
-            <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
-            <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
-            <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
-          </div>
-          <select id="picks-status" class="sel">
+        <div class="pill-wrap">
+          <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
+          <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
+          <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
+        </div>
+        <div class="grid3" style="text-align:left;">
+          <select id="picks-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
+          <select id="picks-status" class="sel" style="width:100%">
             <option value="ALL">確定含む</option>
             <option value="UPCOMING">発走前のみ</option>
             <option value="SETTLED">結果確定</option>
           </select>
+          <select id="picks-sort" class="sel" style="width:100%">
+            <option value="rank">信頼度順</option>
+            <option value="time">締切順</option>
+          </select>
         </div>
         <div id="cards-picks" style="display:flex;flex-direction:column;gap:12px;"></div>
-        <div class="card muted">※ 毎日 07:00 および 09:00〜23:45 の30分ごとに自動で直前オッズ取得・結果照合を行います。予想本体は100%オッズ非依存で、オッズはトリガミ回避のみに使用します。</div>
+        <div class="card muted">※ 毎日 07:11〜24:52 に約15分間隔で自動結果照合・オッズ更新を行います。右上の「更新 🔄」をタップすると最新結果をすぐ再読込できます。予想本体は100%オッズ非依存です。</div>
       </section>
 
       <!-- TAB 2: 全レース (信頼度別・開催場別) -->
       <section id="sec-all" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <div style="font-size:15px;font-weight:800;">全レース予想（信頼度5段階）</div>
-          <div class="muted">本日開催の全レースを信頼度・開催場・確定状況で絞込</div>
+          <div style="font-size:15px;font-weight:800;">全レース予想（本日全会場・全R掲載）</div>
+          <div class="muted">本日開催の全レースを会場ごと・締切順・信頼度別で絞込</div>
         </div>
         <div class="pill-wrap">
           <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
@@ -2243,7 +2245,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </select>
           <select id="all-sort" class="sel" style="width:100%">
             <option value="conf">信頼度順</option>
-            <option value="time">発走順</option>
+            <option value="time">締切順</option>
             <option value="upset">AI荒れ確率順</option>
           </select>
         </div>
@@ -2252,16 +2254,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       <!-- TAB 3: 荒れ予想 (29特徴量AI荒れレーダー) -->
       <section id="sec-upset" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="row">
-          <div>
-            <div style="font-size:15px;font-weight:800;">💥 AI荒れ予想・波乱レーダー</div>
-            <div class="muted">26,207R学習AIが「荒れ確率・万車券確率」を直接予測</div>
-          </div>
-          <select id="upset-status" class="sel">
-            <option value="ALL">確定含む</option>
-            <option value="UPCOMING">発走前のみ</option>
-            <option value="SETTLED">結果確定</option>
-          </select>
+        <div>
+          <div style="font-size:15px;font-weight:800;">💥 AI荒れ予想・波乱レーダー</div>
+          <div class="muted">26,207R学習AIが「荒れ確率・万車券確率」を直接予測</div>
         </div>
         <div class="card subbox" style="gap:4px;">
           <div style="font-size:12px;font-weight:800;color:var(--purple);">年間26,207R検証済・荒れ戦の最適買い方</div>
@@ -2272,6 +2267,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <button type="button" class="pill-btn active" data-ulvl="ALL">すべて (<span id="cnt-u-all">0</span>)</button>
           <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 (<span id="cnt-u-big">0</span>)</button>
           <button type="button" class="pill-btn" data-ulvl="MID">🟠 波乱含み (<span id="cnt-u-mid">0</span>)</button>
+        </div>
+        <div class="grid3" style="text-align:left;">
+          <select id="upset-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
+          <select id="upset-status" class="sel" style="width:100%">
+            <option value="ALL">確定含む</option>
+            <option value="UPCOMING">発走前のみ</option>
+            <option value="SETTLED">結果確定</option>
+          </select>
+          <select id="upset-sort" class="sel" style="width:100%">
+            <option value="upset">AI荒れ順</option>
+            <option value="time">締切順</option>
+          </select>
         </div>
         <div class="btn-grp-4">
           <button type="button" class="seg-btn active" data-umkt="qui6">2車複6点</button>
@@ -2381,13 +2388,16 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       mode: '6',
       budget: 1000,
       picksRank: 'ALL',
+      picksVenue: 'ALL',
       picksSort: 'rank',
       picksStatus: 'ALL',
       allTier: 'ALL',
       allVenue: 'ALL',
       allStatus: 'ALL',
       allSort: 'conf',
+      upsetVenue: 'ALL',
       upsetStatus: 'ALL',
+      upsetSort: 'upset',
       upsetLevel: 'ALL',
       upsetMarket: 'qui6',
       jushoKind: 'random',
@@ -2399,38 +2409,96 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }};
     try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v40_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
 
-    const ssRaces = DATA.races.filter(r => r.tier === 'SS');
-    const sRaces = DATA.races.filter(r => r.tier === 'S');
-    const sssRaces = DATA.races.filter(r => r.tier === 'SS' || r.tier === 'S');
-    const upsetListAll = DATA.races.filter(r => r.tier === 'UPSET' || r.upsetScore >= 70);
-    const settledAll = DATA.races.filter(r => Boolean(r.settlement));
+    let ssRaces = [];
+    let sRaces = [];
+    let sssRaces = [];
+    let upsetListAll = [];
+    let settledAll = [];
 
-    document.getElementById('day-lbl').textContent = ' ' + DATA.dayLabel;
-    document.getElementById('upd-lbl').textContent = DATA.updatedHm + ' 更新';
-    document.getElementById('k-total').textContent = DATA.totalScored + 'R';
-    document.getElementById('k-ss').textContent = sssRaces.length + 'R';
-    document.getElementById('k-upset').textContent = upsetListAll.length + 'R';
-    document.getElementById('k-settled').textContent = settledAll.length + 'R';
+    function cutoffSortKey(hm) {{
+      const m = /^(\\d{{1,2}}):(\\d{{2}})$/.exec((hm || '').trim());
+      if (!m) return 9999;
+      let hh = parseInt(m[1], 10);
+      const mm = parseInt(m[2], 10);
+      if (hh < 5) hh += 24;
+      return hh * 60 + mm;
+    }}
 
-    document.getElementById('cnt-p-all').textContent = sssRaces.length;
-    document.getElementById('cnt-p-ss').textContent = ssRaces.length;
-    document.getElementById('cnt-p-s').textContent = sRaces.length;
-    document.getElementById('cnt-a-all').textContent = DATA.races.length;
-    document.getElementById('cnt-a-ss').textContent = ssRaces.length;
-    document.getElementById('cnt-a-s').textContent = sRaces.length;
-    document.getElementById('cnt-a-a').textContent = DATA.races.filter(r => r.tier === 'A').length;
-    document.getElementById('cnt-a-b').textContent = DATA.races.filter(r => r.tier === 'B').length;
-    document.getElementById('cnt-a-up').textContent = DATA.races.filter(r => r.tier === 'UPSET').length;
-    document.getElementById('cnt-u-all').textContent = upsetListAll.length;
-    document.getElementById('cnt-u-big').textContent = upsetListAll.filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45).length;
-    document.getElementById('cnt-u-mid').textContent = upsetListAll.filter(r => r.upsetScore < 83 && r.bigUpsetPct < 45).length;
+    function populateVenueSelect(selId, currentVal) {{
+      const el = document.getElementById(selId);
+      if (!el) return;
+      el.innerHTML = '<option value="ALL">全開催場</option>';
+      (DATA.venues || []).forEach(v => {{
+        const opt = document.createElement('option');
+        opt.value = v; opt.textContent = v;
+        el.appendChild(opt);
+      }});
+      el.value = (DATA.venues || []).includes(currentVal) ? currentVal : 'ALL';
+    }}
 
-    const venueSel = document.getElementById('all-venue');
-    DATA.venues.forEach(v => {{
-      const opt = document.createElement('option');
-      opt.value = v; opt.textContent = v;
-      venueSel.appendChild(opt);
-    }});
+    function syncDataUI() {{
+      ssRaces = DATA.races.filter(r => r.tier === 'SS');
+      sRaces = DATA.races.filter(r => r.tier === 'S');
+      sssRaces = DATA.races.filter(r => r.tier === 'SS' || r.tier === 'S');
+      upsetListAll = DATA.races.filter(r => r.tier === 'UPSET' || r.upsetScore >= 70);
+      settledAll = DATA.races.filter(r => Boolean(r.settlement));
+
+      document.getElementById('day-lbl').textContent = ' ' + DATA.dayLabel;
+      document.getElementById('upd-lbl').textContent = DATA.updatedHm + ' 更新 🔄';
+      document.getElementById('k-total').textContent = DATA.totalScored + 'R';
+      document.getElementById('k-ss').textContent = sssRaces.length + 'R';
+      document.getElementById('k-upset').textContent = upsetListAll.length + 'R';
+      document.getElementById('k-settled').textContent = settledAll.length + 'R';
+
+      document.getElementById('cnt-p-all').textContent = sssRaces.length;
+      document.getElementById('cnt-p-ss').textContent = ssRaces.length;
+      document.getElementById('cnt-p-s').textContent = sRaces.length;
+      document.getElementById('cnt-a-all').textContent = DATA.races.length;
+      document.getElementById('cnt-a-ss').textContent = ssRaces.length;
+      document.getElementById('cnt-a-s').textContent = sRaces.length;
+      document.getElementById('cnt-a-a').textContent = DATA.races.filter(r => r.tier === 'A').length;
+      document.getElementById('cnt-a-b').textContent = DATA.races.filter(r => r.tier === 'B').length;
+      document.getElementById('cnt-a-up').textContent = DATA.races.filter(r => r.tier === 'UPSET').length;
+      document.getElementById('cnt-u-all').textContent = upsetListAll.length;
+      document.getElementById('cnt-u-big').textContent = upsetListAll.filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45).length;
+      document.getElementById('cnt-u-mid').textContent = upsetListAll.filter(r => r.upsetScore < 83 && r.bigUpsetPct < 45).length;
+
+      populateVenueSelect('picks-venue', state.picksVenue);
+      populateVenueSelect('all-venue', state.allVenue);
+      populateVenueSelect('upset-venue', state.upsetVenue);
+    }}
+
+    let refreshing = false;
+    async function refreshLatestData(manual) {{
+      if (refreshing || typeof fetch !== 'function') return;
+      if (typeof location !== 'undefined' && location.protocol === 'file:') return;
+      refreshing = true;
+      const updEl = document.getElementById('upd-lbl');
+      if (manual && updEl) updEl.textContent = '更新中…';
+      try {{
+        const resp = await fetch('./client_data.json?t=' + Date.now(), {{ cache: 'no-store' }});
+        if (resp.ok) {{
+          const fresh = await resp.json();
+          if (fresh && Array.isArray(fresh.races)) {{
+            const prevKey = DATA.dayLabel + '|' + DATA.updatedHm + '|' + settledAll.length;
+            const nextSettled = fresh.races.filter(r => Boolean(r.settlement)).length;
+            const nextKey = fresh.dayLabel + '|' + fresh.updatedHm + '|' + nextSettled;
+            if (manual || nextKey !== prevKey) {{
+              Object.assign(DATA, fresh);
+              syncDataUI();
+              renderActiveTab();
+            }}
+          }}
+        }}
+      }} catch (e) {{
+        // Offline or standalone preview: keep embedded DATA
+      }} finally {{
+        if (updEl) updEl.textContent = DATA.updatedHm + ' 更新 🔄';
+        refreshing = false;
+      }}
+    }}
+
+    syncDataUI();
 
     function badgeCls(race) {{
       if (race.isSsPlus) return 'badge badge-ssp';
@@ -2623,17 +2691,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
     function renderPicksTab() {{
       let list = sssRaces.filter(r => state.picksRank === 'ALL' || r.tier === state.picksRank);
+      if (state.picksVenue !== 'ALL') list = list.filter(r => r.venue === state.picksVenue);
       if (state.picksStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.picksStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list = list.slice().sort((a, b) => {{
+        if (state.picksSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
         const sa = a.settlement ? 1 : 0, sb = b.settlement ? 1 : 0;
-        if (state.picksSort === 'time') return a.cutoff.localeCompare(b.cutoff);
         if (sa !== sb) return sa - sb;
         return a.confOrder - b.confOrder;
       }});
       const wrap = document.getElementById('cards-picks');
       if (!list.length) {{
-        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">該当する勝負レースはありません</div><div class="muted">フィルタを「確定含む」や「すべて」に切り替えるか、「全レース」タブをご覧ください。</div></div>';
+        wrap.innerHTML = '<div class="card"><div style="font-weight:800;">該当する勝負レースはありません</div><div class="muted">フィルタを「全開催場」や「確定含む」に切り替えるか、「📋 全R」タブをご覧ください。</div></div>';
         return;
       }}
       wrap.innerHTML = list.map(r => renderFullCard(r, false)).join('');
@@ -2647,7 +2716,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       if (state.allStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.allStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
-        if (state.allSort === 'time') return a.cutoff.localeCompare(b.cutoff) || a.venue.localeCompare(b.venue) || a.rno - b.rno;
+        if (state.allSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
         if (state.allSort === 'upset') return b.upsetScore - a.upsetScore;
         return a.confOrder - b.confOrder;
       }});
@@ -2664,9 +2733,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       let list = upsetListAll.slice();
       if (state.upsetLevel === 'BIG') list = list.filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45);
       if (state.upsetLevel === 'MID') list = list.filter(r => r.upsetScore < 83 && r.bigUpsetPct < 45);
+      if (state.upsetVenue !== 'ALL') list = list.filter(r => r.venue === state.upsetVenue);
       if (state.upsetStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.upsetStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
+        if (state.upsetSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
         const sa = a.settlement ? 1 : 0, sb = b.settlement ? 1 : 0;
         if (sa !== sb) return sa - sb;
         return b.upsetScore - a.upsetScore;
@@ -3235,6 +3306,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.querySelectorAll('[data-prank]').forEach(x => x.classList.toggle('active', x.dataset.prank === state.picksRank));
       renderPicksTab();
     }}));
+    document.getElementById('picks-venue').addEventListener('change', e => {{ state.picksVenue = e.target.value; renderPicksTab(); }});
     document.getElementById('picks-sort').addEventListener('change', e => {{ state.picksSort = e.target.value; renderPicksTab(); }});
     document.getElementById('picks-status').addEventListener('change', e => {{ state.picksStatus = e.target.value; renderPicksTab(); }});
 
@@ -3246,7 +3318,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('all-venue').addEventListener('change', e => {{ state.allVenue = e.target.value; renderAllTab(); }});
     document.getElementById('all-status').addEventListener('change', e => {{ state.allStatus = e.target.value; renderAllTab(); }});
     document.getElementById('all-sort').addEventListener('change', e => {{ state.allSort = e.target.value; renderAllTab(); }});
+    document.getElementById('upset-venue').addEventListener('change', e => {{ state.upsetVenue = e.target.value; renderUpsetTab(); }});
     document.getElementById('upset-status').addEventListener('change', e => {{ state.upsetStatus = e.target.value; renderUpsetTab(); }});
+    document.getElementById('upset-sort').addEventListener('change', e => {{ state.upsetSort = e.target.value; renderUpsetTab(); }});
     document.querySelectorAll('[data-ulvl]').forEach(b => b.addEventListener('click', () => {{
       state.upsetLevel = b.dataset.ulvl;
       document.querySelectorAll('[data-ulvl]').forEach(x => x.classList.toggle('active', x.dataset.ulvl === state.upsetLevel));
@@ -3264,6 +3338,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}));
     document.getElementById('jusho-sale-filter').addEventListener('change', e => {{ state.jushoSale = e.target.value; renderJushoTab(); }});
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
+    document.getElementById('upd-lbl').addEventListener('click', () => {{ refreshLatestData(true); }});
+    if (typeof document.addEventListener === 'function') {{
+      document.addEventListener('visibilitychange', () => {{
+        if (document.visibilityState === 'visible') refreshLatestData(false);
+      }});
+    }}
 
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
       state.tab = b.dataset.tab;
@@ -3275,6 +3355,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}));
 
     renderPicksTab();
+    refreshLatestData(false);
   </script>
 </body>
 </html>
@@ -3320,6 +3401,10 @@ def main(argv: list[str] | None = None) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / 'today_v36.json').write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding='utf-8',
+    )
+    (args.out_dir / 'client_data.json').write_text(
+        json.dumps(build_client_data(payload), ensure_ascii=False),
         encoding='utf-8',
     )
     if 'history_days' in payload:
