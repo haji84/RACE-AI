@@ -239,7 +239,17 @@ def _fit_series(training, calibration, validation, joint):
     for obs, hit, mass in validation:
         probability = predict(obs.context, mass)
         groups[_grade(probability, limits)].append((obs, hit, probability))
-    return predict, limits, groups
+    basis = 'CALIBRATED_JOINT' if joint else None
+    if not joint:
+        # Both forecasts face the same later races. The constant uses only
+        # calibration days from this model, selection policy and ticket count.
+        baseline = _rate(calibration)
+        scored = [row for group in groups.values() for row in group]
+        if (len({probability for _, _, probability in scored}) > 1 and
+                fsum((probability - hit) ** 2 for _, hit, probability in scored) <
+                fsum((baseline - hit) ** 2 for _, hit, _ in scored)):
+            basis = 'RACE_CONTEXT_VALIDATED'
+    return predict, limits, groups, basis
 
 
 def _early_fold(observations):
@@ -299,13 +309,15 @@ def assess(selection, context, fitted, *, joint=None):
     model = fitted.get((series, joint is not None))
     if model is None:
         return conservative_low()
-    predict, limits, groups = model
+    predict, limits, groups, basis = model
     probability = predict(context, joint.for_selection(selection) if joint is not None else None)
     grade = _grade(probability, limits)
     sample = groups[grade]
     evidence = _sample(sample)
     if grade is None or evidence['n'] < _VALIDATION_MIN_RACES or evidence['days'] < _MIN_DAYS_PER_FOLD:
         return conservative_low(validation=evidence)
+    if basis is None:
+        return conservative_low('RACE_CONTEXT', evidence)
     actual = evidence['hits'] / evidence['n']
     lo, hi = evidence['ci95']
     floor = _FLOORS[grade]
@@ -313,7 +325,8 @@ def assess(selection, context, fitted, *, joint=None):
     if (probability < floor or actual < floor or abs(actual - expected) > .10 or
             abs(actual - probability) > .10 or not lo <= probability <= hi or (floor >= .80 and lo < floor)):
         return conservative_low('ERROR', evidence)
-    return dict(state='GRADED', grade=grade, probability=probability, validation=evidence)
+    return dict(state='GRADED', grade=grade, probability=probability,
+                validation=dict(evidence, probability_basis=basis))
 
 
 def freeze_row(selection, assessment, frozen_at):
