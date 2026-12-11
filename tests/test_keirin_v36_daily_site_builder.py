@@ -174,7 +174,11 @@ def test_pretrained_v4_manifest_and_html_rendering():
     }
     html = site.render_standalone_html(payload)
     assert 'cdn.tailwindcss.com' not in html
-    for label in ('🎯 勝負', '📋 全R', '💥 荒れ', '🎰 重勝式', '📊 結果', '絞り2点', '動的絞り', '2車複6点', '3連複6点'):
+    for label in (
+        '🎯 勝負', '📋 全R', '💥 荒れ', '🎰 重勝式', '📊 結果',
+        '絞り2点', '動的絞り', '2車複6点', '3連複6点',
+        'classifyWinZones', 'classifyQuiZones', '全7R 生存チェック表', "jushoKind: 'random'",
+    ):
         assert label in html
     marker = 'const DATA = '
     start = html.index(marker) + len(marker)
