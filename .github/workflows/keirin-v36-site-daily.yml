@@ -2,12 +2,13 @@ name: KEIRIN v3.6 Daily Mobile Site Auto-Deploy
 
 on:
   schedule:
-    # 毎日 日本時間 07:00（モーニング全レース事前予想＆前日分DBキャッシュ更新）
-    - cron: '0 22 * * *'
-    # 日本時間 09:00〜23:30 毎時00分・30分（レース終了ごとの自動結果照合＆更新）
-    - cron: '*/30 0-14 * * *'
-    # 日本時間 23:45（ミッドナイト最終確定締め）
-    - cron: '45 14 * * *'
+    # 毎日 日本時間 07:11〜08:41（モーニング全レース事前予想＆前日分DBキャッシュ更新・オフピーク分）
+    - cron: '11,41 22-23 * * *'
+    # 日本時間 09:07〜24:52 毎時15分ごと（オフピーク分・レース終了ごとの自動結果照合＆更新）
+    - cron: '7,22,37,52 0-15 * * *'
+  workflow_run:
+    workflows: ['KEIRIN public Site result updates']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -91,6 +92,9 @@ jobs:
           gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
           cp "$site_out/index.html" "$gh_dir/index.html"
           cp "$site_out/today_v36.json" "$gh_dir/today_v36.json"
+          if [ -f "$site_out/client_data.json" ]; then
+            cp "$site_out/client_data.json" "$gh_dir/client_data.json"
+          fi
           if [ -f "$site_out/history_summary.json" ]; then
             cp "$site_out/history_summary.json" "$gh_dir/history_summary.json"
           fi
@@ -98,6 +102,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add keirin-v36/index.html keirin-v36/today_v36.json
+          if [ -f keirin-v36/client_data.json ]; then
+            git add keirin-v36/client_data.json
+          fi
           if [ -f keirin-v36/history_summary.json ]; then
             git add keirin-v36/history_summary.json
           fi
