@@ -236,3 +236,50 @@ def test_jusho_chariloto_dp_and_live_progress():
     assert len(m['dokanto4twoLegs']) == 4
 
 
+def test_compute_upset_profile_splits_solo_jiriki_vs_oikomi():
+    card = {
+        'competition': 'A1_A2',
+        'line_contested': False,
+        'line_groups': [[1, 2], [3, 4], [5], [6], [7]],
+        'riders': [
+            {'car': 1, 'points': 100.0, 'style': 'NIGE', 'b_count': 8},
+            {'car': 2, 'points': 98.0, 'style': 'MARK', 'b_count': 0},
+            {'car': 3, 'points': 95.0, 'style': 'ALLROUND', 'b_count': 4},
+            {'car': 4, 'points': 94.0, 'style': 'MARK', 'b_count': 0},
+            {'car': 5, 'points': 92.0, 'style': 'NIGE', 'b_count': 6},     # 自力単騎
+            {'car': 6, 'points': 91.0, 'style': 'MARK', 'b_count': 0},     # 追込単騎
+            {'car': 7, 'points': 89.0, 'style': 'ALLROUND', 'b_count': 2}, # 自力捲り単騎
+        ],
+    }
+    car_to_name = {c: f'選手{c}' for c in range(1, 8)}
+    # Equal probabilities for solo 5 (jiriki 1st), solo 6 (oikomi 1st), solo 6 (oikomi 2nd), solo 6 (oikomi 3rd)
+    tri = [
+        ((1, 2, 3), 0.14), ((2, 1, 3), 0.10), ((1, 2, 4), 0.09),
+        ((5, 1, 3), 0.060),  # 自力単騎 1着 -> boost 1.25 -> 0.0750 (単騎自力捲り)
+        ((5, 2, 1), 0.055),  # 自力単騎 1着 -> boost 1.25 -> 0.06875 (単騎自力捲り)
+        ((3, 6, 1), 0.060),  # 追込単騎 2着 -> boost 1.25 -> 0.0750 (単騎切替差し)
+        ((1, 3, 6), 0.060),  # 追込単騎 3着 -> boost 1.12*1.15 -> 0.07728 (単騎切替ヒモ)
+        ((6, 1, 3), 0.060),  # 追込単騎 1着 -> boost 0.70 -> 0.0420 (deprioritized!)
+        ((7, 3, 1), 0.056),  # 自力単騎 1着 -> boost 1.25 -> 0.0700 (単騎自力捲り)
+        ((3, 5, 1), 0.054),  # 自力単騎 2着 -> boost 1.15 -> 0.0621
+        ((4, 3, 6), 0.040),
+        ((4, 3, 1), 0.035),
+    ]
+    up = site.compute_upset_profile(
+        card, tri, models_agreed=False, bante_type='standard', car_to_name=car_to_name,
+        ml_p_mid=0.80, ml_p_big=0.40,
+    )
+    dh_tags = {d['car']: d['tag'] for d in up['upset_dark_horses']}
+    assert dh_tags.get(5) == '単騎・自力捲り警戒（頭あり）'
+    assert dh_tags.get(6) == '単騎・切替差し警戒（2・3着）'
+
+    picks = up['upset_picks']
+    tag_by_combo = {p['combo']: p['tag'] for p in picks}
+    assert tag_by_combo.get('5-1-3') == '単騎自力捲り'
+    assert tag_by_combo.get('3-6-1') == '単騎切替差し'
+    assert tag_by_combo.get('1-3-6') == '単騎切替ヒモ'
+    # Deprioritized oikomi 1st (6-1-3, score 0.021) must rank below jiriki 1st (5-1-3) and oikomi 2nd/3rd
+    assert '6-1-3' not in tag_by_combo
+
+
+
