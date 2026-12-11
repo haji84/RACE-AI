@@ -227,4 +227,8 @@ def test_jusho_chariloto_dp_and_live_progress():
     assert p5['status'] == 'alive'  # R3 settled as 1-2-3 (passed!), R4..R7 pending
     assert p5['passed'] == 1
     assert p5['legs'][0]['status'] == 'pass'
+    assert len(m['random7Legs']) == 7
+    assert m['random7Legs'][0]['isLock'] is True
+    assert len(m['dokanto4twoLegs']) == 4
+
 
