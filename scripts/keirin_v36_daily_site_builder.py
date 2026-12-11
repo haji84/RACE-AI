@@ -1035,9 +1035,11 @@ def optimal_jusho_allocation(races_k: list[dict[str, Any]], budget: int) -> dict
 def build_jusho_meetings(
     all_races: list[dict[str, Any]],
     jusho_meta: dict[str, dict[str, Any]] | None = None,
+    qui_full_by_rid: dict[str, list[dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build per-venue 3/5/7-race multi-win (Chariloto / K3-K5 / Select) optimal formations."""
+    """Build per-venue 3/5/7-race multi-win (Chariloto / K3-K5 / Select) + Random Kuji guide."""
     jusho_meta = jusho_meta or {}
+    qui_full_by_rid = qui_full_by_rid or {}
     by_venue: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in all_races:
         v = str(r.get('venue_name', '')).replace('レース詳細', '').strip()
@@ -1064,6 +1066,49 @@ def build_jusho_meetings(
             }
         if not plans_by_k:
             continue
+
+        # Random 7-race guide (普通チャリロト & Dokanto!7): final 7 consecutive races
+        random7_legs: list[dict[str, Any]] = []
+        if len(rs) >= 7:
+            tail7 = rs[-7:]
+            rnos7 = [int(x['rno']) for x in tail7]
+            if rnos7 == list(range(rnos7[0], rnos7[0] + 7)):
+                for rx in tail7:
+                    wps = _extract_race_win_probs(rx)
+                    top1_pct = round(float(wps[0]['prob']) * 100.0, 1) if wps else 0.0
+                    random7_legs.append({
+                        'rno': int(rx['rno']),
+                        'cutoff': rx.get('cutoff_jst') or '--:--',
+                        'fieldSize': int(rx.get('field_size', 7)),
+                        'isLock': top1_pct >= 45.0,
+                        'probs': [
+                            {'car': int(w['car']), 'name': w.get('name', ''), 'pct': round(float(w['prob']) * 100.0, 1)}
+                            for w in wps
+                        ],
+                    })
+
+        # Random 4-race 2-car quinella guide (Dokanto!4two): final 4 consecutive races
+        dok4two_legs: list[dict[str, Any]] = []
+        if len(rs) >= 4:
+            tail4 = rs[-4:]
+            rnos4 = [int(x['rno']) for x in tail4]
+            if rnos4 == list(range(rnos4[0], rnos4[0] + 4)):
+                deadlines['4two'] = tail4[0].get('cutoff_jst') or '--:--'
+                for rx in tail4:
+                    rid_x = str(rx.get('race_id') or '')
+                    q_src = qui_full_by_rid.get(rid_x) or rx.get('quinella_top6') or []
+                    pairs = [
+                        {'combo': str(q['combo']), 'pct': round(float(q['prob']) * 100.0, 1)}
+                        for q in q_src
+                    ]
+                    top1_q = pairs[0]['pct'] if pairs else 0.0
+                    dok4two_legs.append({
+                        'rno': int(rx['rno']),
+                        'cutoff': rx.get('cutoff_jst') or '--:--',
+                        'fieldSize': int(rx.get('field_size', 7)),
+                        'isLock': top1_q >= 30.0,
+                        'pairs': pairs,
+                    })
 
         providers = list(meta.get('providers') or [])
         chari_on = bool(meta.get('chariloto_on_sale'))
@@ -1095,6 +1140,7 @@ def build_jusho_meetings(
             'saleKind': sale_kind,
             'onSaleAny': on_sale_any,
             'charilotoOnSale': chari_on,
+            'dokantoOnSale': dok_on,
             'k3OnSale': k3_on,
             'k5OnSale': k5_on,
             'coSelect7': int(meta.get('co_select7', 0)),
@@ -1103,6 +1149,8 @@ def build_jusho_meetings(
             'co4two': int(meta.get('co_4two', 0)),
             'deadlines': deadlines,
             'plans': plans_by_k,
+            'random7Legs': random7_legs,
+            'dokanto4twoLegs': dok4two_legs,
         })
 
     return meetings
@@ -1340,6 +1388,7 @@ def build_live_payload(
     now_hm = now_jst.strftime('%H:%M')
 
     all_races_map: dict[str, dict[str, Any]] = {}
+    qui_full_by_rid: dict[str, list[dict[str, Any]]] = {}
     for s in settled_by_url.values():
         all_races_map[s['race_id']] = s
 
@@ -1573,6 +1622,7 @@ def build_live_payload(
             exacta_top6 = [{'combo': '-'.join(map(str, t)), 'prob': round(p, 4)} for t, p in exa_ranked[:6]]
             trio_top10 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in trio_ranked[:10]]
             quinella_top6 = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in qui_ranked[:6]]
+            qui_full_by_rid[rid] = [{'combo': '='.join(map(str, t)), 'prob': round(p, 4)} for t, p in qui_ranked]
             win_mass: dict[int, float] = defaultdict(float)
             for (c1, _, _), p in tri_base.items():
                 win_mass[int(c1)] += float(p)
@@ -1658,7 +1708,7 @@ def build_live_payload(
     results_summary = summarize_results(all_races)
     history_days = _update_history_summary(history_json_path, today_ymd, day_label_ja, results_summary)
     jusho_meta = fetch_jusho_carryovers()
-    jusho_meetings = build_jusho_meetings(all_races, jusho_meta)
+    jusho_meetings = build_jusho_meetings(all_races, jusho_meta, qui_full_by_rid=qui_full_by_rid)
 
     return {
         'model_suite': v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k',
@@ -2268,11 +2318,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             </div>
           </div>
           <div class="chip-bar">
-            <button type="button" class="chip" data-jkind="3">🎯 3重勝 (最終3R)</button>
-            <button type="button" class="chip active" data-jkind="5">🔥 5重勝 (最終5R)</button>
-            <button type="button" class="chip" data-jkind="7">💎 7重勝 (最終7R)</button>
+            <button type="button" class="chip" data-jkind="3">🎯 3重勝</button>
+            <button type="button" class="chip active" data-jkind="5">🔥 5重勝</button>
+            <button type="button" class="chip" data-jkind="7">💎 7重勝</button>
+            <button type="button" class="chip" data-jkind="random">🎲 ランダム判定 (チャリロト/Dokanto!)</button>
           </div>
-          <div class="row" style="gap:6px;">
+          <div id="jusho-budget-row" class="row" style="gap:6px;">
             <div id="jusho-budget-bar" class="chip-bar" style="flex:1;"></div>
             <select id="jusho-sale-filter" class="sel">
               <option value="ALL">発売中優先・全場</option>
@@ -2280,7 +2331,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             </select>
           </div>
           <div class="muted" style="font-size:11px;line-height:1.5;">
-            ※ <strong>チャリロト・セレクト(7R) / チャリロト5 / チャリロト3 / K3・K5</strong> は自分で車番を選べます（Dokanto!と通常チャリロトは自動ランダム）。<strong>キャリーオーバー発生場</strong>が最も期待値◎！
+            ※ <strong>3/5/7重勝</strong>は自分で車番を選べるタイプ用（1口100円）。<strong>🎲 ランダム判定</strong>では普通のチャリロト・Dokanto!7・Dokanto!4twoで「どの数字が入っていたら買いか」＆出た組番の即判定が使えます！
           </div>
         </div>
         <div id="jusho-list" style="display:flex;flex-direction:column;gap:10px;"></div>
@@ -2757,9 +2808,235 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }}));
     }}
 
+    function evalRandom7Input(legs, rawText) {{
+      const digits = (rawText || '').replace(/[^1-9]/g, '').split('').map(x => parseInt(x, 10));
+      if (digits.length !== legs.length) {{
+        return {{ error: legs.length + '桁の車番を入力してください（例: ' + legs.map(l => l.probs[0] ? l.probs[0].car : 1).join('') + '）' }};
+      }}
+      let pAi = 1.0;
+      let pRand = 1.0;
+      let top1Hits = 0;
+      let top2Hits = 0;
+      let lockTotal = 0;
+      let lockHits = 0;
+      let deadCount = 0;
+      const details = [];
+      for (let i = 0; i < legs.length; i++) {{
+        const lg = legs[i];
+        const car = digits[i];
+        const idx = lg.probs.findIndex(p => p.car === car);
+        const pct = idx >= 0 ? lg.probs[idx].pct : 1.0;
+        const rk = idx >= 0 ? (idx + 1) : lg.fieldSize;
+        pAi *= Math.max(0.005, pct / 100.0);
+        pRand *= 1.0 / Math.max(5, lg.fieldSize || 7);
+        if (rk === 1) top1Hits++;
+        if (rk <= 2) top2Hits++;
+        if (lg.isLock) {{
+          lockTotal++;
+          if (rk === 1) lockHits++;
+        }}
+        if (pct < 8.0) deadCount++;
+        details.push({{ rno: lg.rno, car, rk, pct, isLock: lg.isLock }});
+      }}
+      const ratio = pAi / Math.max(1e-12, pRand);
+      let verdict = '❌ キャンセル推奨（死に目が多い）';
+      let vCls = 'err';
+      if (ratio >= 15.0 || (top2Hits >= 5 && (lockTotal === 0 || lockHits >= 1))) {{
+        verdict = '🔥 激アツ！買い推奨（神引き）';
+        vCls = 'ok';
+      }} else if (ratio >= 4.0 || (top2Hits >= 4 && deadCount <= 1)) {{
+        verdict = '🟡 悪くない（CO狙いなら買いアリ）';
+        vCls = 'warn';
+      }}
+      return {{ ratio, top1Hits, top2Hits, lockTotal, lockHits, deadCount, verdict, vCls, details }};
+    }}
+
+    function evalDokanto4twoInput(legs, rawText) {{
+      const tokens = (rawText || '').trim().split(/[\\s,\\/→]+/).filter(Boolean);
+      const pairs = [];
+      for (const tok of tokens) {{
+        const ds = tok.replace(/[^1-9]/g, '');
+        if (ds.length === 2) {{
+          const a = parseInt(ds[0], 10);
+          const b = parseInt(ds[1], 10);
+          if (a !== b) pairs.push(Math.min(a, b) + '=' + Math.max(a, b));
+        }}
+      }}
+      if (pairs.length !== legs.length) {{
+        return {{ error: '4レース分の2車複ペアを入力してください（例: ' + legs.map(l => l.pairs[0] ? l.pairs[0].combo : '1=2').join(' ') + '）' }};
+      }}
+      let pAi = 1.0;
+      let pRand = 1.0;
+      let top3Hits = 0;
+      let top6Hits = 0;
+      let lockHits = 0;
+      let lockTotal = 0;
+      const details = [];
+      for (let i = 0; i < legs.length; i++) {{
+        const lg = legs[i];
+        const combo = pairs[i];
+        const idx = lg.pairs.findIndex(p => p.combo === combo);
+        const pct = idx >= 0 ? lg.pairs[idx].pct : 0.8;
+        const rk = idx >= 0 ? (idx + 1) : 99;
+        const n = Math.max(5, lg.fieldSize || 9);
+        pAi *= Math.max(0.002, pct / 100.0);
+        pRand *= 1.0 / (n * (n - 1) / 2);
+        if (rk <= 3) top3Hits++;
+        if (rk <= 6) top6Hits++;
+        if (lg.isLock) {{
+          lockTotal++;
+          if (rk === 1) lockHits++;
+        }}
+        details.push({{ rno: lg.rno, combo, rk, pct, isLock: lg.isLock }});
+      }}
+      const ratio = pAi / Math.max(1e-12, pRand);
+      let verdict = '❌ キャンセル推奨（AI本命とズレ大）';
+      let vCls = 'err';
+      if (ratio >= 20.0 || (top3Hits >= 2 && lockHits >= 1) || top3Hits >= 3) {{
+        verdict = '🔥 激アツ！買い推奨（大チャンス目）';
+        vCls = 'ok';
+      }} else if (ratio >= 4.0 || top3Hits >= 2 || (top6Hits >= 3)) {{
+        verdict = '🟡 悪くない（CO大きければ買いアリ）';
+        vCls = 'warn';
+      }}
+      return {{ ratio, top3Hits, top6Hits, lockHits, lockTotal, verdict, vCls, details }};
+    }}
+
+    function renderRandomKujiTab() {{
+      document.getElementById('jusho-budget-bar').innerHTML =
+        '<span class="muted" style="font-size:11px;padding:4px 2px;">出たランダム組番を下に打つと0.1秒で買い/キャンセル判定！</span>';
+
+      let list = (DATA.jusho || []).filter(m => (m.random7Legs && m.random7Legs.length === 7) || (m.dokanto4twoLegs && m.dokanto4twoLegs.length === 4));
+      if (state.jushoSale === 'SALE') {{
+        list = list.filter(m => m.charilotoOnSale || m.dokantoOnSale);
+      }}
+      // Build card entries: Dokanto!4two card (for Dokanto! venues) + Random7 card (普通チャリロト / Dokanto!7)
+      const cards = [];
+      list.forEach(m => {{
+        if (m.dokantoOnSale && m.dokanto4twoLegs && m.dokanto4twoLegs.length === 4) {{
+          cards.push({{ kind: '4two', co: m.co4two || 0, onSale: true, m }});
+        }}
+        if (m.random7Legs && m.random7Legs.length === 7) {{
+          cards.push({{ kind: 'rand7', co: m.coRandom7 || 0, onSale: Boolean(m.charilotoOnSale || m.dokantoOnSale), m }});
+        }}
+      }});
+      cards.sort((a, b) => {{
+        if (a.onSale !== b.onSale) return a.onSale ? -1 : 1;
+        return b.co - a.co;
+      }});
+
+      const container = document.getElementById('jusho-list');
+      if (!cards.length) {{
+        container.innerHTML = '<div class="card"><div class="muted">対象開催がありません。</div></div>';
+        return;
+      }}
+
+      container.innerHTML = cards.map((entry, idx) => {{
+        const m = entry.m;
+        if (entry.kind === '4two') {{
+          const legs = m.dokanto4twoLegs;
+          const locks = legs.filter(l => l.isLock && l.pairs.length);
+          const lockHtml = locks.length
+            ? '<div style="font-size:12px;font-weight:800;color:var(--error);">🔴 最重要ペア（これ入りなら激アツ）：' +
+              locks.map(l => l.rno + 'R【' + l.pairs[0].combo + '】(' + l.pairs[0].pct.toFixed(0) + '%)').join(' ／ ') + '</div>'
+            : '';
+          const rowsHtml = legs.map(l => {{
+            const top3 = l.pairs.slice(0, 3).map((p, pi) =>
+              (pi === 0 ? '<strong style="color:var(--primary)">' + p.combo + '</strong>' : '<strong>' + p.combo + '</strong>') +
+              '<span class="muted" style="font-size:10px">(' + p.pct.toFixed(0) + '%)</span>'
+            ).join(' / ');
+            return '<div class="jusho-leg' + (l.isLock ? ' pass' : '') + '">' +
+              '<div><strong>' + l.rno + 'R</strong> <span class="muted" style="font-size:11px">' + l.cutoff + '</span>' + (l.isLock ? ' <span class="badge badge-ss" style="font-size:10px;padding:1px 4px">鉄板</span>' : '') + '</div>' +
+              '<div style="text-align:right;">' + top3 + '</div></div>';
+          }}).join('');
+          const placeholder = legs.map(l => l.pairs[0] ? l.pairs[0].combo : '1=2').join(' ');
+          return '<article class="card">' +
+            '<div class="row"><div><span class="badge badge-upset">🎲 Dokanto!4two</span> <span class="badge">' + m.saleLabel + '</span></div><span class="muted">⏳ 締切 ' + ((m.deadlines && m.deadlines['4two']) || '--:--') + '</span></div>' +
+            '<div class="row"><div style="font-size:17px;font-weight:900;">' + m.venue + ' <span class="muted" style="font-size:12px;">' + m.grade + ' / 後半4R 2車複</span></div></div>' +
+            (m.co4two > 0 ? '<div class="co-banner"><span>🔥 Dokanto!4two CO</span><span>' + fmtCoYen(m.co4two) + '</span></div>' : '') +
+            '<div class="subbox" style="gap:5px;">' +
+              '<div style="font-size:12px;font-weight:800;">🎯 このペアが入っていたら買い！（買い基準：上位3入り2R以上＋鉄板一致）</div>' +
+              lockHtml +
+              '<div style="display:flex;flex-direction:column;gap:4px;">' + rowsHtml + '</div>' +
+            '</div>' +
+            '<div class="subbox" style="gap:6px;">' +
+              '<div style="font-size:12px;font-weight:800;">🔍 出たランダム組番を即判定（4ペアをスペース区切り）</div>' +
+              '<div class="row" style="gap:6px;"><input type="text" class="odds-inp" style="flex:1;width:auto;text-align:left;padding:7px 9px;" id="rk-inp-' + idx + '" placeholder="例: ' + placeholder + '" /><button type="button" class="act-btn primary" style="padding:7px 12px;" data-rcheck="' + idx + '">判定</button></div>' +
+              '<div id="rk-out-' + idx + '" class="muted" style="font-size:11px;">例のように入力して「判定」を押すと買い/キャンセルを即判定します</div>' +
+            '</div>' +
+            '</article>';
+        }}
+
+        // Random 7-race card (普通チャリロト / Dokanto!7)
+        const legs = m.random7Legs;
+        const kujiName = m.charilotoOnSale ? '🎲 普通チャリロト（1口200円）' : (m.dokantoOnSale ? '🎲 Dokanto!7（1口200円）' : '🎲 ランダム7重勝 AI基準');
+        const locks = legs.filter(l => l.isLock && l.probs.length);
+        const lockHtml = locks.length
+          ? '<div style="font-size:12px;font-weight:800;color:var(--error);">🔴 鉄板数字（ここが一致すると激アツ！）：' +
+            locks.map(l => l.rno + 'R【' + l.probs[0].car + '番】(' + l.probs[0].pct.toFixed(0) + '%)').join(' ／ ') + '</div>'
+          : '<div style="font-size:12px;font-weight:700;color:var(--muted);">※ 混戦デー：全7R中 4〜5R以上が下のAI上位2頭に入っていれば買いチャンス！</div>';
+        const rowsHtml = legs.map(l => {{
+          const top2 = l.probs.slice(0, 2).map((p, pi) =>
+            (pi === 0 ? '<strong style="color:var(--primary)">' + p.car + '番</strong>' : '<strong>' + p.car + '番</strong>') +
+            (p.name ? '<span class="muted" style="font-size:10px">' + p.name.slice(0, 2) + '</span>' : '') +
+            '<span class="muted" style="font-size:10px">(' + p.pct.toFixed(0) + '%)</span>'
+          ).join(' ・ ');
+          const avoid = l.probs.slice(-2).map(p => p.car).join(',');
+          return '<div class="jusho-leg' + (l.isLock ? ' pass' : '') + '">' +
+            '<div><strong>' + l.rno + 'R</strong>' + (l.isLock ? ' <span class="badge badge-ss" style="font-size:10px;padding:1px 4px">鉄板</span>' : '') + '</div>' +
+            '<div style="flex:1;text-align:center;">' + top2 + '</div>' +
+            '<div class="muted" style="font-size:10px;">消し:' + avoid + '</div></div>';
+        }}).join('');
+        const placeholder = legs.map(l => l.probs[0] ? l.probs[0].car : 1).join('');
+        return '<article class="card">' +
+          '<div class="row"><div><span class="badge badge-ss">' + kujiName + '</span> <span class="badge">' + m.saleLabel + '</span></div><span class="muted">⏳ 締切 ' + ((m.deadlines && m.deadlines['7']) || '--:--') + '</span></div>' +
+          '<div class="row"><div style="font-size:17px;font-weight:900;">' + m.venue + ' <span class="muted" style="font-size:12px;">' + m.grade + ' / ' + m.maxField + '車制</span></div></div>' +
+          (m.coRandom7 > 0 ? '<div class="co-banner"><span>🔥 キャリーオーバー</span><span>' + fmtCoYen(m.coRandom7) + '</span></div>' : '') +
+          '<div class="subbox" style="gap:5px;">' +
+            '<div style="font-size:12px;font-weight:800;">🎯 この数字が入っていたら買い！（目安：7R中4R以上が上位2頭入り＋鉄板一致）</div>' +
+            lockHtml +
+            '<div style="display:flex;flex-direction:column;gap:4px;">' + rowsHtml + '</div>' +
+          '</div>' +
+          '<div class="subbox" style="gap:6px;">' +
+            '<div style="font-size:12px;font-weight:800;">🔍 出た7桁の組番を即判定（例: ' + placeholder + '）</div>' +
+            '<div class="row" style="gap:6px;"><input type="text" inputmode="numeric" class="odds-inp" style="flex:1;width:auto;text-align:left;padding:7px 9px;" id="rk-inp-' + idx + '" placeholder="7桁を入力 (例: ' + placeholder + ')" /><button type="button" class="act-btn primary" style="padding:7px 12px;" data-rcheck="' + idx + '">判定</button></div>' +
+            '<div id="rk-out-' + idx + '" class="muted" style="font-size:11px;">ランダム発行された7つの数字をそのまま入れて「判定」をタップ！</div>' +
+          '</div>' +
+          '</article>';
+      }}).join('');
+
+      container.querySelectorAll('[data-rcheck]').forEach(btn => btn.addEventListener('click', () => {{
+        const idx = parseInt(btn.dataset.rcheck, 10);
+        const entry = cards[idx];
+        const raw = document.getElementById('rk-inp-' + idx).value;
+        const outEl = document.getElementById('rk-out-' + idx);
+        if (entry.kind === '4two') {{
+          const res = evalDokanto4twoInput(entry.m.dokanto4twoLegs, raw);
+          if (res.error) {{ outEl.innerHTML = '<span class="err">' + res.error + '</span>'; return; }}
+          const tags = res.details.map(d => {{
+            const c = d.rk <= 3 ? 'ok' : (d.rk <= 6 ? 'warn' : 'err');
+            return '<span class="' + c + '">' + d.rno + 'R:' + d.combo + '(' + (d.rk <= 10 ? 'AI' + d.rk + '位 ' + d.pct.toFixed(0) + '%' : '圏外') + ')</span>';
+          }}).join(' → ');
+          outEl.innerHTML = '<div class="' + res.vCls + '" style="font-size:13px;margin-bottom:4px;">' + res.verdict + '（ランダム平均の ' + res.ratio.toFixed(1) + '倍 / 上位3入り ' + res.top3Hits + '/4R）</div><div style="line-height:1.6;">' + tags + '</div>';
+        }} else {{
+          const res = evalRandom7Input(entry.m.random7Legs, raw);
+          if (res.error) {{ outEl.innerHTML = '<span class="err">' + res.error + '</span>'; return; }}
+          const tags = res.details.map(d => {{
+            const c = d.rk === 1 ? 'ok' : (d.rk <= 2 ? 'warn' : 'err');
+            return '<span class="' + c + '">' + d.rno + 'R:' + d.car + '(' + d.rk + '位/' + d.pct.toFixed(0) + '%)</span>';
+          }}).join(' ');
+          outEl.innerHTML = '<div class="' + res.vCls + '" style="font-size:13px;margin-bottom:4px;">' + res.verdict + '（ランダム平均の ' + res.ratio.toFixed(1) + '倍 / 上位2頭 ' + res.top2Hits + '/7R・◎ ' + res.top1Hits + '/7R）</div><div style="line-height:1.6;">' + tags + '</div>';
+        }}
+      }}));
+    }}
+
     function renderJushoTab() {{
-      renderJushoBudgetBar();
       const k = state.jushoKind;
+      if (k === 'random') {{
+        renderRandomKujiTab();
+        return;
+      }}
+      renderJushoBudgetBar();
       const b = state.jushoBudget;
       const kindTitle = k === '3' ? '3重勝（チャリロト3 / K3）' : (k === '5' ? '5重勝（チャリロト5 / K5）' : '7重勝（チャリロト・セレクト等）');
 
