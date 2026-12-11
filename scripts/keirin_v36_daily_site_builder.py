@@ -259,16 +259,23 @@ def build_torigami_free_ev_plan(
         if ok and comp >= 1.05:
             break
 
-    if chosen_ok and best_ev >= 0.95:
+    tot_plan_stake = sum(int(row['stake']) for row in chosen_plan)
+    plan_ev = (
+        round(sum(float(row['prob']) * float(row['payout']) for row in chosen_plan) / tot_plan_stake, 2)
+        if tot_plan_stake > 0 else 0.0
+    )
+    is_early_thin_pool = bool(plan_ev >= 2.0 or chosen_comp >= 8.0)
+
+    if chosen_ok and (plan_ev >= 1.0 or best_ev >= 0.95):
         if chosen_k < len(priced):
             verdict = 'COMPRESS'
-            verdict_ja = f'🎯 トリガミ回避のため {chosen_k}点へ自動圧縮（合成 {chosen_comp:.2f}倍 / 最大EV {best_ev:.2f}）'
+            verdict_ja = f'🎯 トリガミ回避のため {chosen_k}点へ自動圧縮（合成 {chosen_comp:.2f}倍 / 全体EV {plan_ev:.2f} / 最大EV {best_ev:.2f}）'
         else:
             verdict = 'OK'
-            verdict_ja = f'✅ 勝負OK・トリガミなし（{chosen_k}点 合成 {chosen_comp:.2f}倍 / 最大EV {best_ev:.2f}）'
+            verdict_ja = f'✅ 勝負OK・トリガミなし（{chosen_k}点 合成 {chosen_comp:.2f}倍 / 全体EV {plan_ev:.2f} / 最大EV {best_ev:.2f}）'
     elif chosen_ok:
         verdict = 'COMPRESS'
-        verdict_ja = f'⚠️ トリガミ回避済（{chosen_k}点 合成 {chosen_comp:.2f}倍）だが期待値やや控えめ（EV {best_ev:.2f}）'
+        verdict_ja = f'⚠️ トリガミ回避済（{chosen_k}点 合成 {chosen_comp:.2f}倍）だが期待値やや控えめ（全体EV {plan_ev:.2f}）'
     else:
         verdict = 'SKIP'
         verdict_ja = f'🚫 トリガミ警戒（2点圧縮でも合成 {chosen_comp:.2f}倍・見送りまたは1点絞り推奨）'
@@ -279,7 +286,9 @@ def build_torigami_free_ev_plan(
         'verdict': verdict,
         'verdict_ja': verdict_ja,
         'composite_odds': chosen_comp,
+        'plan_ev': plan_ev,
         'best_ev': round(best_ev, 2),
+        'is_early_thin_pool': is_early_thin_pool,
         'recommended_count': chosen_k,
         'ev_plan': chosen_plan,
     }
@@ -2197,12 +2206,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     <main class="main">
       <!-- TAB 1: 本日の勝負 (SS+ / SS / S) -->
       <section id="sec-picks" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="ev-radar-box" style="display:flex;flex-direction:column;gap:8px;"></div>
         <div>
           <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS+・SS・S）</div>
           <div class="muted">5万R学習・3モデル融合・全レースは下の「📋 全R」タブで閲覧可能</div>
         </div>
         <div class="pill-wrap">
           <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
+          <button type="button" class="pill-btn" data-prank="EV">💎EV1.0+ (<span id="cnt-p-ev">0</span>)</button>
           <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
           <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
         </div>
@@ -2216,6 +2227,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <select id="picks-sort" class="sel" style="width:100%">
             <option value="rank">信頼度順</option>
             <option value="time">締切順</option>
+            <option value="ev">期待値EV順</option>
           </select>
         </div>
         <div id="cards-picks" style="display:flex;flex-direction:column;gap:12px;"></div>
@@ -2230,6 +2242,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         </div>
         <div class="pill-wrap">
           <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
+          <button type="button" class="pill-btn" data-atier="EV">💎EV1.0+ (<span id="cnt-a-ev">0</span>)</button>
           <button type="button" class="pill-btn" data-atier="SS">👑SS (<span id="cnt-a-ss">0</span>)</button>
           <button type="button" class="pill-btn" data-atier="S">🔥S (<span id="cnt-a-s">0</span>)</button>
           <button type="button" class="pill-btn" data-atier="A">⭐A (<span id="cnt-a-a">0</span>)</button>
@@ -2246,6 +2259,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <select id="all-sort" class="sel" style="width:100%">
             <option value="conf">信頼度順</option>
             <option value="time">締切順</option>
+            <option value="ev">期待値EV順</option>
             <option value="upset">AI荒れ確率順</option>
           </select>
         </div>
@@ -2424,6 +2438,21 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return hh * 60 + mm;
     }}
 
+    function racePlanEv(r) {{
+      const lo = r.liveOdds || {{}};
+      if (!lo.available || !lo.ev_plan || !lo.ev_plan.length || lo.verdict === 'SKIP') return null;
+      if (typeof lo.plan_ev === 'number' && isFinite(lo.plan_ev)) return lo.plan_ev;
+      const stk = lo.ev_plan.reduce((s, x) => s + (x.stake || 0), 0);
+      if (stk <= 0) return null;
+      const expRet = lo.ev_plan.reduce((s, x) => s + (x.prob || 0) * (x.payout || 0), 0);
+      return Math.round((expRet / stk) * 100) / 100;
+    }}
+
+    function isEvOkRace(r) {{
+      const ev = racePlanEv(r);
+      return ev !== null && ev >= 1.0;
+    }}
+
     function populateVenueSelect(selId, currentVal) {{
       const el = document.getElementById(selId);
       if (!el) return;
@@ -2451,9 +2480,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.getElementById('k-settled').textContent = settledAll.length + 'R';
 
       document.getElementById('cnt-p-all').textContent = sssRaces.length;
+      document.getElementById('cnt-p-ev').textContent = sssRaces.filter(r => !r.settlement && isEvOkRace(r)).length;
       document.getElementById('cnt-p-ss').textContent = ssRaces.length;
       document.getElementById('cnt-p-s').textContent = sRaces.length;
       document.getElementById('cnt-a-all').textContent = DATA.races.length;
+      document.getElementById('cnt-a-ev').textContent = DATA.races.filter(r => !r.settlement && isEvOkRace(r)).length;
       document.getElementById('cnt-a-ss').textContent = ssRaces.length;
       document.getElementById('cnt-a-s').textContent = sRaces.length;
       document.getElementById('cnt-a-a').textContent = DATA.races.filter(r => r.tier === 'A').length;
@@ -2649,7 +2680,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
       );
 
-      return '<article class="' + cardCls + '">' +
+      return '<article id="rc-' + race.id + '" class="' + cardCls + '">' +
         '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
         settlementBannerHtml(race) +
         (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 ' + race.upsetArchetype) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('万車券確率 ' + race.bigUpsetPct + '%') : ('2点 ' + race.probs['2'].toFixed(0) + '% / 6点 ' + race.probs['6'].toFixed(0) + '%')) + '</span></div>') : '') +
@@ -2689,13 +2720,115 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }});
     }}
 
+    function switchToTab(tabName) {{
+      state.tab = tabName;
+      ['picks', 'all', 'upset', 'jusho', 'results'].forEach(k => document.getElementById('sec-' + k).classList.toggle('hidden', k !== state.tab));
+      document.getElementById('ctrl-panel').classList.toggle('hidden', state.tab !== 'picks' && state.tab !== 'all');
+      document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === state.tab));
+      renderActiveTab();
+    }}
+
+    function renderEvRadar() {{
+      const box = document.getElementById('ev-radar-box');
+      if (!box) return;
+      const upcoming = DATA.races.filter(r => !r.settlement);
+      const evSss = upcoming.filter(r => (r.tier === 'SS' || r.tier === 'S') && isEvOkRace(r))
+        .sort((a, b) => cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff));
+      const evA = upcoming.filter(r => r.tier === 'A' && isEvOkRace(r))
+        .sort((a, b) => cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff));
+      const evShow = evSss.concat(evA).slice(0, 6);
+
+      const bigUpsets = upcoming
+        .filter(r => r.upsetScore >= 83 || r.bigUpsetPct >= 45)
+        .sort((a, b) => cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff))
+        .slice(0, 3);
+
+      const bigCo = (DATA.jusho || [])
+        .filter(m => (m.charilotoOnSale || m.dokantoOnSale) && ((m.coRandom7 || 0) >= 1000000 || (m.co4two || 0) >= 1000000))
+        .sort((a, b) => Math.max(b.coRandom7 || 0, b.co4two || 0) - Math.max(a.coRandom7 || 0, a.co4two || 0))
+        .slice(0, 2);
+
+      const evRowsHtml = evShow.length
+        ? evShow.map(r => {{
+            const lo = r.liveOdds || {{}};
+            const ev = racePlanEv(r);
+            const thin = Boolean(lo.is_early_thin_pool || (ev !== null && ev >= 2.0) || ((lo.composite_odds || 0) >= 8.0));
+            return '<button type="button" data-jumprace="' + r.id + '" style="width:100%;text-align:left;padding:7px 9px;border-radius:9px;border:1px solid var(--border);background:var(--card);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+              '<div><span class="' + badgeCls(r) + '" style="font-size:10px;padding:1px 5px;">' + (r.isSsPlus ? 'SS+' : r.tier) + '</span> <strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted" style="font-size:11px;">⏳' + r.cutoff + '</span>' +
+              (thin ? ' <span class="warn" style="font-size:10px;">⚠️初期オッズ</span>' : '') + '</div>' +
+              '<div style="text-align:right;font-size:11px;"><span class="ok">EV ' + ev.toFixed(2) + '</span> <span class="muted">(' + (lo.recommended_count || (lo.ev_plan || []).length) + '点/合成' + (lo.composite_odds ? lo.composite_odds.toFixed(2) : '-') + '倍)</span></div>' +
+              '</button>';
+          }}).join('')
+        : '<div class="muted" style="font-size:11px;">現在、発走前の SS/S/A で EV≧1.00 の該当レースはありません（無理せず見送り推奨・締切直前のオッズ変動で浮上します）。</div>';
+
+      const upsetRowsHtml = bigUpsets.length
+        ? '<div class="subbox" style="gap:4px;"><div class="row"><div style="font-size:12px;font-weight:800;color:var(--purple);">🥈 荒れ高配当狙い（🔴大荒れ特化・3連複6点おすすめ）</div><button type="button" class="chip" data-jumptab="upset" style="font-size:10px;padding:2px 7px;">荒れタブへ ↗</button></div>' +
+          bigUpsets.map(r => '<div class="row" style="font-size:11px;padding:3px 0;border-bottom:1px solid var(--border);"><span><strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted">(' + r.cutoff + ' / 荒れ' + r.upsetScore + '%)</span></span><span style="color:var(--purple);font-weight:700;">' + r.trio.slice(0, 3).map(x => x.combo).join('・') + '…</span></div>').join('') +
+          '</div>'
+        : '';
+
+      const coRowsHtml = bigCo.length
+        ? '<div class="co-banner" style="cursor:pointer;" data-jumptab="jusho"><span>🥉 大型CO重勝式チャンス（全R生存ランダム狙い）</span><span>' +
+            bigCo.map(m => m.venue + ' ' + fmtCoYen(Math.max(m.coRandom7 || 0, m.co4two || 0))).join(' / ') + ' ↗</span></div>'
+        : '';
+
+      box.innerHTML =
+        '<div class="card" style="border-color:var(--success);gap:8px;">' +
+          '<div class="row"><div><div style="font-size:14px;font-weight:900;color:var(--success);">💎 今買える 高期待値（EV≧1.0）おすすめボード</div><div class="muted" style="font-size:11px;">発走前 × トリガミなし × 期待値プラスだけを締切順に自動抽出（タップで即表示）</div></div></div>' +
+          '<div class="subbox" style="gap:5px;"><div style="font-size:12px;font-weight:800;">🥇 堅実EV勝負（SS/S優先・A含む / 締切順）</div>' + evRowsHtml + '</div>' +
+          upsetRowsHtml +
+          coRowsHtml +
+        '</div>';
+
+      box.querySelectorAll('[data-jumprace]').forEach(btn => btn.addEventListener('click', () => {{
+        const rid = btn.dataset.jumprace;
+        const r = DATA.races.find(x => x.id === rid);
+        if (!r) return;
+        if (r.tier === 'SS' || r.tier === 'S') {{
+          state.picksRank = 'ALL';
+          state.picksVenue = 'ALL';
+          state.picksStatus = 'ALL';
+          document.querySelectorAll('[data-prank]').forEach(x => x.classList.toggle('active', x.dataset.prank === 'ALL'));
+          document.getElementById('picks-venue').value = 'ALL';
+          document.getElementById('picks-status').value = 'ALL';
+          renderPicksTab();
+        }} else {{
+          state.allTier = 'EV';
+          state.allVenue = 'ALL';
+          state.allStatus = 'UPCOMING';
+          state.expanded[rid] = true;
+          document.querySelectorAll('[data-atier]').forEach(x => x.classList.toggle('active', x.dataset.atier === 'EV'));
+          document.getElementById('all-venue').value = 'ALL';
+          document.getElementById('all-status').value = 'UPCOMING';
+          switchToTab('all');
+        }}
+        const target = document.getElementById('rc-' + rid);
+        if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+      }}));
+      box.querySelectorAll('[data-jumptab]').forEach(el => el.addEventListener('click', () => {{
+        const t = el.dataset.jumptab;
+        if (t === 'upset') {{
+          state.upsetMarket = 'trio6';
+          document.querySelectorAll('[data-umkt]').forEach(x => x.classList.toggle('active', x.dataset.umkt === 'trio6'));
+        }}
+        switchToTab(t);
+        window.scrollTo({{ top: 0, behavior: 'smooth' }});
+      }}));
+    }}
+
     function renderPicksTab() {{
-      let list = sssRaces.filter(r => state.picksRank === 'ALL' || r.tier === state.picksRank);
+      renderEvRadar();
+      let list = sssRaces.filter(r => {{
+        if (state.picksRank === 'ALL') return true;
+        if (state.picksRank === 'EV') return !r.settlement && isEvOkRace(r);
+        return r.tier === state.picksRank;
+      }});
       if (state.picksVenue !== 'ALL') list = list.filter(r => r.venue === state.picksVenue);
       if (state.picksStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.picksStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list = list.slice().sort((a, b) => {{
         if (state.picksSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
+        if (state.picksSort === 'ev') return (racePlanEv(b) || -1) - (racePlanEv(a) || -1);
         const sa = a.settlement ? 1 : 0, sb = b.settlement ? 1 : 0;
         if (sa !== sb) return sa - sb;
         return a.confOrder - b.confOrder;
@@ -2711,12 +2844,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
     function renderAllTab() {{
       let list = DATA.races.slice();
-      if (state.allTier !== 'ALL') list = list.filter(r => r.tier === state.allTier);
+      if (state.allTier === 'EV') list = list.filter(r => !r.settlement && isEvOkRace(r));
+      else if (state.allTier !== 'ALL') list = list.filter(r => r.tier === state.allTier);
       if (state.allVenue !== 'ALL') list = list.filter(r => r.venue === state.allVenue);
       if (state.allStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
       if (state.allStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
         if (state.allSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
+        if (state.allSort === 'ev') return (racePlanEv(b) || -1) - (racePlanEv(a) || -1);
         if (state.allSort === 'upset') return b.upsetScore - a.upsetScore;
         return a.confOrder - b.confOrder;
       }});

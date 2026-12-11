@@ -88,6 +88,7 @@ def test_build_torigami_free_ev_plan_compresses_and_avoids_torigami():
     assert res['available'] is True
     assert res['verdict'] in ('OK', 'COMPRESS')
     assert res['composite_odds'] >= 1.05
+    assert isinstance(res['plan_ev'], float) and res['plan_ev'] > 0.5
     assert all(row['payout'] >= 1000 for row in res['ev_plan'])
 
     # Extreme torigami trap -> must flag SKIP
