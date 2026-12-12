@@ -285,4 +285,12 @@ def test_compute_upset_profile_splits_solo_jiriki_vs_oikomi():
     assert '6-1-3' not in tag_by_combo
 
 
+def test_fast_refresh_returns_none_on_missing_or_stale_day(tmp_path):
+    assert site.fast_refresh_payload(tmp_path / 'missing.json') is None
+    stale = tmp_path / 'stale.json'
+    stale.write_text(json.dumps({'today_ymd': '20200101', 'all_races': [{'race_id': 'x'}]}), encoding='utf-8')
+    assert site.fast_refresh_payload(stale) is None
+
+
+
 

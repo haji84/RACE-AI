@@ -1766,6 +1766,161 @@ def build_live_payload(
     }
 
 
+def fast_refresh_payload(
+    prev_json_path: Path | None,
+    *,
+    history_json_path: Path | None = None,
+    top_n: int = 10,
+) -> dict[str, Any] | None:
+    """Ultra-fast (~10s) live odds, EV, carryover & settlement refresh for today's already-scored races.
+
+    Returns ``None`` if full AI scoring is required (new day, missing prev_json, algorithm version change,
+    or brand-new race URLs discovered on kdreams).
+    """
+    if prev_json_path is None or not prev_json_path.exists():
+        return None
+    try:
+        prev = json.loads(prev_json_path.read_text(encoding='utf-8'))
+    except Exception:
+        return None
+
+    now_jst = datetime.now(JST)
+    today_ymd = now_jst.strftime('%Y%m%d')
+    day_label_ja = _format_day_ja(now_jst)
+    now_hm = now_jst.strftime('%H:%M')
+
+    if str(prev.get('today_ymd', '')) != today_ymd:
+        return None
+    prev_races = prev.get('all_races') or []
+    if not prev_races:
+        return None
+    if any(r.get('upset_algo_v') != SITE_ALGO_VERSION for r in prev_races):
+        return None
+
+    known_urls = {str(r.get('url', '')).split('?')[0] for r in prev_races if r.get('url')}
+    try:
+        rc_html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
+        rc_soup = BeautifulSoup(rc_html, 'html.parser')
+        live_urls = {
+            (a['href'] if a['href'].startswith('http') else f"{bf.BASE_URL}{a['href']}").split('?')[0]
+            for a in rc_soup.find_all('a', href=True)
+            if '/racedetail/' in a['href']
+        }
+        # If new races opened on kdreams that aren't scored yet, trigger full AI scoring
+        if live_urls - known_urls:
+            return None
+    except Exception:
+        pass
+
+    # Preserve full 36-pair quinella tables from previous Dokanto!4two payload
+    prev_qui_full_by_rid: dict[str, list[dict[str, Any]]] = {}
+    rid_by_vr = {(str(r.get('venue_name', '')).replace(' レース詳細', '').strip(), int(r['rno'])): r['race_id'] for r in prev_races}
+    for m in (prev.get('jusho_meetings') or []):
+        v = str(m.get('venue', '')).strip()
+        for lg in (m.get('dokanto4twoLegs') or []):
+            rid = rid_by_vr.get((v, int(lg.get('rno', 0))))
+            if rid and lg.get('pairs'):
+                prev_qui_full_by_rid[rid] = [
+                    {'combo': str(p['combo']), 'prob': float(p['pct']) / 100.0}
+                    for p in lg['pairs']
+                ]
+
+    def _cutoff_minutes(hm: str) -> int | None:
+        m = re.match(r'^(\d{1,2}):(\d{2})$', (hm or '').strip())
+        if not m:
+            return None
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if hh < 5:
+            hh += 24
+        return hh * 60 + mm
+
+    now_min = (now_jst.hour + (24 if now_jst.hour < 5 else 0)) * 60 + now_jst.minute
+
+    all_races = [dict(r) for r in prev_races]
+    pending = []
+    for r in all_races:
+        if not r.get('url'):
+            continue
+        if r.get('settlement') and r['settlement'].get('tri_payout') is not None:
+            continue
+        cmin = _cutoff_minutes(r.get('cutoff_jst') or '')
+        has_odds = bool((r.get('live_odds_summary') or {}).get('available'))
+        # Refresh if past cutoff (needs settlement), within next 90 min (live pre-cutoff odds), or missing odds
+        if cmin is None or cmin <= now_min + 90 or not has_odds:
+            pending.append((r, cmin))
+
+    def _fetch_html_only(item: tuple[dict[str, Any], int | None]):
+        r, cmin = item
+        u = str(r['url']).split('?')[0]
+        try:
+            return (r['race_id'], u, cmin, bf._fetch_html(u))
+        except Exception:
+            return (r['race_id'], u, cmin, None)
+
+    fetched_map: dict[str, tuple[str, int | None, str | None]] = {}
+    if pending:
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            for rid, u, cmin, rhtml in pool.map(_fetch_html_only, pending):
+                fetched_map[rid] = (u, cmin, rhtml)
+
+    for r in all_races:
+        rid = r['race_id']
+        if rid not in fetched_map:
+            continue
+        u, cmin, rhtml = fetched_map[rid]
+        if not rhtml:
+            continue
+        cars = [int(w['car']) for w in (r.get('win_probs') or [])]
+        if not cars:
+            cars = sorted({int(c) for g in (r.get('line_groups') or []) for c in g})
+
+        # Only parse full settlement HTML when cutoff is near or passed (saves ~0.6s/race on future races)
+        if cmin is None or cmin <= now_min + 5:
+            parsed = bf.parse_racedetail_html(rhtml, u, today_ymd)
+            if parsed:
+                raw_settlement = extract_settlement(parsed, now_jst)
+                if raw_settlement is not None:
+                    r['settlement'] = reconcile_race_settlement(r, raw_settlement)
+                    continue
+                if not cars:
+                    cars = [int(e[4]) for e in (parsed.get('entries') or [])]
+
+        live_odds = extract_live_odds_post_prediction(rhtml, cars)
+        if live_odds.get('3t'):
+            r['live_odds_summary'] = build_torigami_free_ev_plan(
+                r.get('trifecta_top12') or [],
+                live_odds['3t'],
+                budget=1000,
+                now_hm=now_hm,
+            )
+
+    assign_reliability_tiers(all_races)
+    all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
+    ss_s_picks = [r for r in all_races if r.get('rank_tier') in ('SS', 'S')]
+    ss_s_picks.sort(key=lambda x: (1 if x.get('settlement') else 0, x.get('confidence_order', 999)))
+    upset_races = [r for r in all_races if r.get('rank_tier') == 'UPSET' or int(r.get('upset_score', 0)) >= 70]
+    results_summary = summarize_results(all_races)
+    history_days = _update_history_summary(history_json_path, today_ymd, day_label_ja, results_summary)
+    jusho_meta = fetch_jusho_carryovers()
+    jusho_meetings = build_jusho_meetings(all_races, jusho_meta, qui_full_by_rid=prev_qui_full_by_rid)
+
+    return {
+        **prev,
+        'today_ymd': today_ymd,
+        'generated_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
+        'day_label_ja': day_label_ja,
+        'updated_hm': now_hm,
+        'total_scored': len(all_races),
+        'total_upcoming_clean': sum(1 for r in all_races if not r.get('settlement') and not r.get('line_contested')),
+        'top5_ss_picks': ss_s_picks[:max(top_n, len(ss_s_picks))],
+        'all_races': all_races,
+        'upset_races_count': len(upset_races),
+        'jusho_meetings': jusho_meetings,
+        'results_summary': results_summary,
+        'history_days': history_days,
+    }
+
+
 def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
     """Build compact client-side DATA payload used by both embedded HTML and live client_data.json refresh."""
     day_label = payload.get('day_label_ja') or payload.get('generated_at_jst', '')[:10]
@@ -2173,7 +2328,25 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <span class="muted" id="day-lbl"></span>
           <h1 class="title">競輪AI 全レース予想＆結果速報</h1>
         </div>
-        <button type="button" class="chip-time" id="upd-lbl" style="cursor:pointer;" title="最新の結果・オッズを再取得"></button>
+        <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+          <button type="button" class="chip-time" id="upd-lbl" style="cursor:pointer;" title="最新データを再読込"></button>
+          <button type="button" class="chip-time" id="btn-sync-now" style="cursor:pointer;background:var(--primary);color:#fff;border-color:var(--primary);" title="サーバーで最新オッズ＆結果照合を実行">⚡照合</button>
+        </div>
+      </div>
+      <div id="sync-drawer" class="hidden subbox" style="margin-top:8px;gap:6px;">
+        <div class="row">
+          <strong style="font-size:12px;">⚡ 最新オッズ＆結果照合を今すぐ実行（約25秒）</strong>
+          <button type="button" id="btn-sync-close" class="chip" style="font-size:10px;padding:2px 7px;">閉じる</button>
+        </div>
+        <div class="muted" style="font-size:11px;line-height:1.45;">初回だけ GitHub トークンをこのスマホ内に保存すると、以降は右上の「⚡照合」1タップで最新オッズ＆結果照合が自動完了します（外部送信なし・GitHub API専用）。</div>
+        <div style="display:flex;gap:6px;">
+          <input type="password" id="sync-token-inp" class="odds-inp" style="flex:1;text-align:left;padding:6px 8px;font-size:12px;" placeholder="ghp_... または github_pat_..." />
+          <button type="button" id="btn-sync-save" class="act-btn primary" style="width:auto;padding:6px 12px;font-size:12px;">保存して実行</button>
+        </div>
+        <div class="row" style="font-size:11px;">
+          <span id="sync-status-msg" class="muted">トークン未登録</span>
+          <a href="https://github.com/haji84/RACE-AI/actions/workflows/keirin-v36-site-daily.yml" target="_blank" rel="noopener noreferrer" style="color:var(--primary);font-weight:700;text-decoration:none;">GitHubで直接実行 ↗</a>
+        </div>
       </div>
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">全レース</div><div class="kpi-val" id="k-total">0R</div></div>
@@ -2545,6 +2718,80 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           }}
         }}
         refreshing = false;
+      }}
+    }}
+
+    const SYNC_TOK_KEY = 'keirin_gh_dispatch_token_v1';
+    let syncRunning = false;
+    function getSavedSyncToken() {{
+      try {{ return (localStorage.getItem(SYNC_TOK_KEY) || '').trim(); }} catch (e) {{ return ''; }}
+    }}
+    async function triggerServerSync() {{
+      if (syncRunning) return;
+      const tok = getSavedSyncToken();
+      const drawer = document.getElementById('sync-drawer');
+      const statusEl = document.getElementById('sync-status-msg');
+      const btn = document.getElementById('btn-sync-now');
+      if (!tok) {{
+        if (drawer) drawer.classList.remove('hidden');
+        if (statusEl) {{ statusEl.className = 'muted'; statusEl.textContent = '初回だけ GitHub トークンを貼り付けて「保存して実行」を押してください'; }}
+        return;
+      }}
+      syncRunning = true;
+      const prevStamp = DATA.dayLabel + '|' + DATA.updatedHm + '|' + settledAll.length;
+      if (btn) btn.textContent = '⚡送信中…';
+      if (statusEl) {{ statusEl.className = 'warn'; statusEl.textContent = 'GitHub Actions へ最新照合をリクエスト中…'; }}
+      try {{
+        const res = await fetch('https://api.github.com/repos/haji84/RACE-AI/actions/workflows/keirin-v36-site-daily.yml/dispatches', {{
+          method: 'POST',
+          headers: {{
+            'Authorization': 'Bearer ' + tok,
+            'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json',
+          }},
+          body: JSON.stringify({{ ref: 'main' }}),
+        }});
+        if (res.status !== 204 && !res.ok) {{
+          if (drawer) drawer.classList.remove('hidden');
+          if (statusEl) {{ statusEl.className = 'err'; statusEl.textContent = 'トークン認証エラー (HTTP ' + res.status + ')。トークンを再確認してください。'; }}
+          if (btn) btn.textContent = '⚡照合';
+          syncRunning = false;
+          return;
+        }}
+        if (drawer) drawer.classList.add('hidden');
+        // Poll client_data.json every 5s up to 90s until new timestamp arrives
+        let updated = false;
+        for (let step = 1; step <= 18; step++) {{
+          if (btn) btn.textContent = '⚡集計 ' + (step * 5) + '秒';
+          await new Promise(r => setTimeout(r, 5000));
+          try {{
+            const cresp = await fetch('./client_data.json?t=' + Date.now(), {{ cache: 'no-store' }});
+            if (cresp.ok) {{
+              const fresh = await cresp.json();
+              if (fresh && Array.isArray(fresh.races)) {{
+                const ns = fresh.races.filter(x => Boolean(x.settlement)).length;
+                const nextStamp = fresh.dayLabel + '|' + fresh.updatedHm + '|' + ns;
+                if (nextStamp !== prevStamp) {{
+                  Object.assign(DATA, fresh);
+                  syncDataUI();
+                  renderActiveTab();
+                  updated = true;
+                  break;
+                }}
+              }}
+            }}
+          }} catch (e) {{}}
+        }}
+        if (btn) {{
+          btn.textContent = updated ? '✅完了!' : '⚡完了待ち';
+          setTimeout(() => {{ btn.textContent = '⚡照合'; }}, 2500);
+        }}
+      }} catch (e) {{
+        if (btn) btn.textContent = '⚠️失敗';
+        setTimeout(() => {{ if (btn) btn.textContent = '⚡照合'; }}, 2000);
+      }} finally {{
+        syncRunning = false;
       }}
     }}
 
@@ -3493,6 +3740,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('jusho-sale-filter').addEventListener('change', e => {{ state.jushoSale = e.target.value; renderJushoTab(); }});
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
     document.getElementById('upd-lbl').addEventListener('click', () => {{ refreshLatestData(true); }});
+    document.getElementById('btn-sync-now').addEventListener('click', () => {{ triggerServerSync(); }});
+    document.getElementById('btn-sync-close').addEventListener('click', () => {{ document.getElementById('sync-drawer').classList.add('hidden'); }});
+    document.getElementById('btn-sync-save').addEventListener('click', () => {{
+      const inp = document.getElementById('sync-token-inp');
+      const v = ((inp && inp.value) || '').trim();
+      if (!v) {{
+        document.getElementById('sync-status-msg').textContent = 'トークンを入力してください';
+        return;
+      }}
+      try {{ localStorage.setItem(SYNC_TOK_KEY, v); }} catch (e) {{}}
+      if (inp) inp.value = '';
+      triggerServerSync();
+    }});
     if (typeof document.addEventListener === 'function') {{
       document.addEventListener('visibilitychange', () => {{
         if (document.visibilityState === 'visible') refreshLatestData(false);
@@ -3531,9 +3791,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--top-n', type=int, default=10)
+    parser.add_argument('--fast-refresh-only', action='store_true')
     args = parser.parse_args(argv)
 
-    if args.from_json:
+    if args.fast_refresh_only:
+        payload = fast_refresh_payload(
+            args.prev_json,
+            history_json_path=args.history_json,
+            top_n=args.top_n,
+        )
+        if payload is None:
+            print('FAST_REFRESH_FALLBACK_REQUIRED')
+            return 2
+    elif args.from_json:
         payload = json.loads(args.from_json.read_text(encoding='utf-8'))
     elif args.archives:
         payload = build_live_payload(
@@ -3550,7 +3820,7 @@ def main(argv: list[str] | None = None) -> int:
             history_json_path=args.history_json,
         )
     else:
-        raise SystemExit('Either --from-json or --archives is required')
+        raise SystemExit('Either --fast-refresh-only, --from-json, or --archives is required')
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / 'today_v36.json').write_text(
