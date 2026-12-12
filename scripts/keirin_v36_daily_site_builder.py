@@ -2500,12 +2500,15 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
 
     let refreshing = false;
+    let updResetTimer = null;
     async function refreshLatestData(manual) {{
       if (refreshing || typeof fetch !== 'function') return;
       if (typeof location !== 'undefined' && location.protocol === 'file:') return;
       refreshing = true;
       const updEl = document.getElementById('upd-lbl');
-      if (manual && updEl) updEl.textContent = '更新中…';
+      if (updResetTimer) {{ clearTimeout(updResetTimer); updResetTimer = null; }}
+      if (manual && updEl) updEl.textContent = '確認中…';
+      let feedback = null;
       try {{
         const resp = await fetch('./client_data.json?t=' + Date.now(), {{ cache: 'no-store' }});
         if (resp.ok) {{
@@ -2514,17 +2517,33 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             const prevKey = DATA.dayLabel + '|' + DATA.updatedHm + '|' + settledAll.length;
             const nextSettled = fresh.races.filter(r => Boolean(r.settlement)).length;
             const nextKey = fresh.dayLabel + '|' + fresh.updatedHm + '|' + nextSettled;
-            if (manual || nextKey !== prevKey) {{
+            const changed = nextKey !== prevKey;
+            if (manual || changed) {{
               Object.assign(DATA, fresh);
               syncDataUI();
               renderActiveTab();
             }}
+            if (manual) {{
+              feedback = changed ? ('✅ ' + DATA.updatedHm + 'に更新!') : ('✓ 最新済 (' + DATA.updatedHm + ')');
+            }}
           }}
+        }} else if (manual) {{
+          feedback = '⚠️ 取得失敗';
         }}
       }} catch (e) {{
-        // Offline or standalone preview: keep embedded DATA
+        if (manual) feedback = '⚠️ 通信エラー';
       }} finally {{
-        if (updEl) updEl.textContent = DATA.updatedHm + ' 更新 🔄';
+        if (updEl) {{
+          if (feedback) {{
+            updEl.textContent = feedback;
+            updResetTimer = setTimeout(() => {{
+              updEl.textContent = DATA.updatedHm + ' 更新 🔄';
+              updResetTimer = null;
+            }}, 1800);
+          }} else {{
+            updEl.textContent = DATA.updatedHm + ' 更新 🔄';
+          }}
+        }}
         refreshing = false;
       }}
     }}
