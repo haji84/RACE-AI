@@ -1,0 +1,1218 @@
+{
+  "archive_sha256": [
+    "1bdad22b9744c9c5563f7bb1af31875170a3e6b7f4b0dd73fba8f98d645d8fc4",
+    "d915560877493816b90df8bcd5e7bdef45557f57100b4cd40a3d017cd959334d"
+  ],
+  "by_seed": {
+    "registered": {
+      "current_opening": {
+        "24": {
+          "s_marker": {
+            "brier": 0.8603282816767628,
+            "ece_10_equal_width": 0.06442855461904763,
+            "hit1": 8,
+            "hit4": 45,
+            "log_loss": 1.9568987398677302,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9956831890145725,
+            "ece_10_equal_width": 0.0001071356071428561,
+            "hit1": 1,
+            "hit4": 4,
+            "log_loss": 5.548406235417643,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8554965245783819,
+            "ece_10_equal_width": 0.004916649845238102,
+            "hit1": 13,
+            "hit4": 51,
+            "log_loss": 1.9408917237126695,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.8553939857423342,
+            "ece_10_equal_width": 0.007878803809523795,
+            "hit1": 22,
+            "hit4": 83,
+            "log_loss": 1.9394910912673682,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9960536824039108,
+            "ece_10_equal_width": 0.011857135761904761,
+            "hit1": 0,
+            "hit4": 2,
+            "log_loss": 5.4193667224708,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8562970225638504,
+            "ece_10_equal_width": 0.021759414330827058,
+            "hit1": 24,
+            "hit4": 74,
+            "log_loss": 1.9430235307218735,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.857312878605723,
+            "ece_10_equal_width": 0.020240724468253975,
+            "hit1": 30,
+            "hit4": 128,
+            "log_loss": 1.9462607323897312,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9959102656080379,
+            "ece_10_equal_width": 0.007308748605222733,
+            "hit1": 1,
+            "hit4": 6,
+            "log_loss": 5.469317501676029,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8559871523759272,
+            "ece_10_equal_width": 0.011433195940092157,
+            "hit1": 37,
+            "hit4": 125,
+            "log_loss": 1.9421983151054074,
+            "races": 217
+          }
+        }
+      },
+      "pooled_500m": {
+        "24": {
+          "s_marker": {
+            "brier": 0.762127210698051,
+            "ece_10_equal_width": 0.018655018760204138,
+            "hit1": 36,
+            "hit4": 64,
+            "log_loss": 1.7121649046219518,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9949393316213354,
+            "ece_10_equal_width": 0.004166655357142855,
+            "hit1": 1,
+            "hit4": 2,
+            "log_loss": 5.586922968188079,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8339793657793955,
+            "ece_10_equal_width": 0.03560724160374152,
+            "hit1": 23,
+            "hit4": 60,
+            "log_loss": 1.870417849379108,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7890040740979486,
+            "ece_10_equal_width": 0.06220427654004325,
+            "hit1": 49,
+            "hit4": 103,
+            "log_loss": 1.735571737902164,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9960230799237614,
+            "ece_10_equal_width": 0.008075177137844612,
+            "hit1": 1,
+            "hit4": 3,
+            "log_loss": 5.7188210063201295,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8476521302596537,
+            "ece_10_equal_width": 0.04081192911278197,
+            "hit1": 27,
+            "hit4": 92,
+            "log_loss": 1.9067057772209193,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.7785519605535439,
+            "ece_10_equal_width": 0.03200897658862429,
+            "hit1": 85,
+            "hit4": 167,
+            "log_loss": 1.7264690805154148,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9956035644518546,
+            "ece_10_equal_width": 0.006562200964669738,
+            "hit1": 2,
+            "hit4": 5,
+            "log_loss": 5.667763701236756,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8423594472350376,
+            "ece_10_equal_width": 0.013009116023041473,
+            "hit1": 50,
+            "hit4": 152,
+            "log_loss": 1.8926588374111857,
+            "races": 217
+          }
+        }
+      },
+      "venue_only": {
+        "24": {
+          "s_marker": {
+            "brier": 0.7662496311674835,
+            "ece_10_equal_width": 0.02708360216836735,
+            "hit1": 36,
+            "hit4": 63,
+            "log_loss": 1.7327827244308402,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9956697118510497,
+            "ece_10_equal_width": 0.01599998876190476,
+            "hit1": 0,
+            "hit4": 1,
+            "log_loss": 5.66804513748892,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8362060538022053,
+            "ece_10_equal_width": 0.029321530202380958,
+            "hit1": 23,
+            "hit4": 58,
+            "log_loss": 1.879343452440864,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7914634567397908,
+            "ece_10_equal_width": 0.07026495895562765,
+            "hit1": 49,
+            "hit4": 103,
+            "log_loss": 1.7432389739714957,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9955465991774757,
+            "ece_10_equal_width": 0.0064736955313283205,
+            "hit1": 3,
+            "hit4": 3,
+            "log_loss": 5.645059735580043,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8453056816593226,
+            "ece_10_equal_width": 0.03708260953383457,
+            "hit1": 27,
+            "hit4": 93,
+            "log_loss": 1.8985624837062414,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.7816580801283379,
+            "ece_10_equal_width": 0.03240718518518518,
+            "hit1": 85,
+            "hit4": 166,
+            "log_loss": 1.7391726547056854,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9955942556962786,
+            "ece_10_equal_width": 0.0022257951628264203,
+            "hit1": 3,
+            "hit4": 4,
+            "log_loss": 5.653957310512511,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8417832450694708,
+            "ece_10_equal_width": 0.011377781248847916,
+            "hit1": 50,
+            "hit4": 151,
+            "log_loss": 1.8911228587002888,
+            "races": 217
+          }
+        }
+      },
+      "venue_shrunk": {
+        "24": {
+          "s_marker": {
+            "brier": 0.7653215150951481,
+            "ece_10_equal_width": 0.02992883741836736,
+            "hit1": 36,
+            "hit4": 64,
+            "log_loss": 1.7275505667836237,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9955290691323354,
+            "ece_10_equal_width": 0.015845227011904762,
+            "hit1": 0,
+            "hit4": 0,
+            "log_loss": 5.646270313845945,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8351018883438718,
+            "ece_10_equal_width": 0.0345358141037415,
+            "hit1": 23,
+            "hit4": 60,
+            "log_loss": 1.8753154697939542,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7904659106136712,
+            "ece_10_equal_width": 0.07908311463961037,
+            "hit1": 49,
+            "hit4": 103,
+            "log_loss": 1.7401872042993536,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9956337870782878,
+            "ece_10_equal_width": 0.0007293123032581462,
+            "hit1": 2,
+            "hit4": 3,
+            "log_loss": 5.563434373612692,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8455791099244956,
+            "ece_10_equal_width": 0.03836832253383459,
+            "hit1": 27,
+            "hit4": 94,
+            "log_loss": 1.898963689250102,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.78068753457869,
+            "ece_10_equal_width": 0.036689577728174556,
+            "hit1": 85,
+            "hit4": 167,
+            "log_loss": 1.7352729563765699,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9955932510992094,
+            "ece_10_equal_width": 0.006580634125960061,
+            "hit1": 2,
+            "hit4": 3,
+            "log_loss": 5.595499898864274,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8415234112481251,
+            "ece_10_equal_width": 0.011972250700460834,
+            "hit1": 50,
+            "hit4": 154,
+            "log_loss": 1.8898095397832062,
+            "races": 217
+          }
+        }
+      }
+    },
+    "sensitivity": {
+      "current_opening": {
+        "24": {
+          "s_marker": {
+            "brier": 0.8508643626046198,
+            "ece_10_equal_width": 0.05472620717857141,
+            "hit1": 18,
+            "hit4": 63,
+            "log_loss": 1.9238795052657172,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9963644740805725,
+            "ece_10_equal_width": 0.01182142151190476,
+            "hit1": 0,
+            "hit4": 2,
+            "log_loss": 5.472035390047706,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8540945497870961,
+            "ece_10_equal_width": 0.019142873714285698,
+            "hit1": 15,
+            "hit4": 51,
+            "log_loss": 1.9351394049850517,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.8576244834631525,
+            "ece_10_equal_width": 0.046348467720779225,
+            "hit1": 15,
+            "hit4": 80,
+            "log_loss": 1.9474844553833361,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9966754562129935,
+            "ece_10_equal_width": 0.011827060604010023,
+            "hit1": 0,
+            "hit4": 2,
+            "log_loss": 5.518484302963911,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.860810145793234,
+            "ece_10_equal_width": 0.03201502061654136,
+            "hit1": 17,
+            "hit4": 66,
+            "log_loss": 1.9588573207716324,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.8549955475737231,
+            "ece_10_equal_width": 0.007041649704365082,
+            "hit1": 33,
+            "hit4": 143,
+            "log_loss": 1.9383047525598176,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9965550760327014,
+            "ece_10_equal_width": 0.011824877729646695,
+            "hit1": 0,
+            "hit4": 4,
+            "log_loss": 5.500504078609251,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.858210560242471,
+            "ece_10_equal_width": 0.012211964746543789,
+            "hit1": 32,
+            "hit4": 117,
+            "log_loss": 1.9496761920800527,
+            "races": 217
+          }
+        }
+      },
+      "pooled_500m": {
+        "24": {
+          "s_marker": {
+            "brier": 0.7594822841783849,
+            "ece_10_equal_width": 0.012988371365646295,
+            "hit1": 36,
+            "hit4": 63,
+            "log_loss": 1.7041042293715039,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.994443474994002,
+            "ece_10_equal_width": 0.01603570301190476,
+            "hit1": 0,
+            "hit4": 3,
+            "log_loss": 5.265355809974571,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8328557475980625,
+            "ece_10_equal_width": 0.029726291702380954,
+            "hit1": 23,
+            "hit4": 63,
+            "log_loss": 1.868100069365934,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7925030096455247,
+            "ece_10_equal_width": 0.07735579169155839,
+            "hit1": 49,
+            "hit4": 103,
+            "log_loss": 1.7492601201046718,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9955359375747388,
+            "ece_10_equal_width": 0.0012255524085213018,
+            "hit1": 2,
+            "hit4": 7,
+            "log_loss": 5.477649542125505,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8512429990628715,
+            "ece_10_equal_width": 0.03979689253383457,
+            "hit1": 27,
+            "hit4": 90,
+            "log_loss": 1.9202693154704753,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.7796616164083037,
+            "ece_10_equal_width": 0.042221950502645454,
+            "hit1": 85,
+            "hit4": 166,
+            "log_loss": 1.731699495930662,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9951130488338085,
+            "ece_10_equal_width": 0.006958513932411674,
+            "hit1": 2,
+            "hit4": 10,
+            "log_loss": 5.395471323228369,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8441253533345583,
+            "ece_10_equal_width": 0.012884692184331801,
+            "hit1": 50,
+            "hit4": 153,
+            "log_loss": 1.900074768591298,
+            "races": 217
+          }
+        }
+      },
+      "venue_only": {
+        "24": {
+          "s_marker": {
+            "brier": 0.7648951315431511,
+            "ece_10_equal_width": 0.003344949035714251,
+            "hit1": 36,
+            "hit4": 64,
+            "log_loss": 1.7252524886070202,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9949046412145258,
+            "ece_10_equal_width": 0.01572617951190476,
+            "hit1": 0,
+            "hit4": 2,
+            "log_loss": 5.321870916144961,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.834359198138777,
+            "ece_10_equal_width": 0.027190579952380983,
+            "hit1": 23,
+            "hit4": 61,
+            "log_loss": 1.874246006499824,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7925728040210939,
+            "ece_10_equal_width": 0.08509831208766229,
+            "hit1": 49,
+            "hit4": 105,
+            "log_loss": 1.7510678559571367,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9955224788948893,
+            "ece_10_equal_width": 0.0011879584611528813,
+            "hit1": 2,
+            "hit4": 5,
+            "log_loss": 5.553672627828751,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.8475911079155332,
+            "ece_10_equal_width": 0.037157797428571414,
+            "hit1": 27,
+            "hit4": 98,
+            "log_loss": 1.9067225595281845,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.7818092647241162,
+            "ece_10_equal_width": 0.05330533756746031,
+            "hit1": 85,
+            "hit4": 169,
+            "log_loss": 1.7410285464320914,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.9952833159218454,
+            "ece_10_equal_width": 0.006815656932411674,
+            "hit1": 2,
+            "hit4": 7,
+            "log_loss": 5.4639429329834135,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8424690783245308,
+            "ece_10_equal_width": 0.012248748119815663,
+            "hit1": 50,
+            "hit4": 159,
+            "log_loss": 1.8941509906139804,
+            "races": 217
+          }
+        }
+      },
+      "venue_shrunk": {
+        "24": {
+          "s_marker": {
+            "brier": 0.7625847069735304,
+            "ece_10_equal_width": 0.0009282847857142887,
+            "hit1": 36,
+            "hit4": 65,
+            "log_loss": 1.7153813555748614,
+            "races": 84
+          },
+          "trifecta": {
+            "brier": 0.9943813798324782,
+            "ece_10_equal_width": 0.01580951276190476,
+            "hit1": 0,
+            "hit4": 2,
+            "log_loss": 5.261302847713354,
+            "races": 84
+          },
+          "winner": {
+            "brier": 0.8331914614028244,
+            "ece_10_equal_width": 0.02825010270238096,
+            "hit1": 23,
+            "hit4": 61,
+            "log_loss": 1.8706775346348572,
+            "races": 84
+          }
+        },
+        "25": {
+          "s_marker": {
+            "brier": 0.7925123631722772,
+            "ece_10_equal_width": 0.08768162335714284,
+            "hit1": 49,
+            "hit4": 105,
+            "log_loss": 1.7508717896116968,
+            "races": 132
+          },
+          "trifecta": {
+            "brier": 0.9955408849182276,
+            "ece_10_equal_width": 0.006481214320802007,
+            "hit1": 3,
+            "hit4": 4,
+            "log_loss": 5.561741566579592,
+            "races": 133
+          },
+          "winner": {
+            "brier": 0.848816760937909,
+            "ece_10_equal_width": 0.038052533375939834,
+            "hit1": 27,
+            "hit4": 96,
+            "log_loss": 1.9114667116691848,
+            "races": 133
+          }
+        },
+        "ALL": {
+          "s_marker": {
+            "brier": 0.7808738302060979,
+            "ece_10_equal_width": 0.05394421391269837,
+            "hit1": 85,
+            "hit4": 170,
+            "log_loss": 1.7370699541529275,
+            "races": 216
+          },
+          "trifecta": {
+            "brier": 0.995092044239873,
+            "ece_10_equal_width": 0.0021474542273425485,
+            "hit1": 3,
+            "hit4": 6,
+            "log_loss": 5.445442707663629,
+            "races": 217
+          },
+          "winner": {
+            "brier": 0.8427682578920699,
+            "ece_10_equal_width": 0.012386996829493093,
+            "hit1": 50,
+            "hit4": 157,
+            "log_loss": 1.8956773528171869,
+            "races": 217
+          }
+        }
+      }
+    }
+  },
+  "code_commit": "12c43853b48fc9241d519f512da633d96a367eb5",
+  "code_tree": "100bba854edd21f55ff24183fcf453e3c99290ba",
+  "day_block_differences": {
+    "pooled_500m_minus_current_opening.s_marker.brier": {
+      "day_block_ci95": [
+        -0.11616710332190998,
+        -0.04168717588304825
+      ],
+      "days": 23,
+      "mean": -0.07704742460879926
+    },
+    "pooled_500m_minus_current_opening.s_marker.hit1": {
+      "day_block_ci95": [
+        0.18269230769230768,
+        0.3195121951219512
+      ],
+      "days": 23,
+      "mean": 0.24768518518518517
+    },
+    "pooled_500m_minus_current_opening.s_marker.hit4": {
+      "day_block_ci95": [
+        0.08541666666666667,
+        0.20642201834862386
+      ],
+      "days": 23,
+      "mean": 0.14351851851851852
+    },
+    "pooled_500m_minus_current_opening.s_marker.log_loss": {
+      "day_block_ci95": [
+        -0.3002597801014391,
+        -0.1339599535882192
+      ],
+      "days": 23,
+      "mean": -0.213198454251736
+    },
+    "pooled_500m_minus_current_opening.trifecta.brier": {
+      "day_block_ci95": [
+        -0.0016528945501037996,
+        -0.0001579515002411733
+      ],
+      "days": 23,
+      "mean": -0.0008743641775381808
+    },
+    "pooled_500m_minus_current_opening.trifecta.hit1": {
+      "day_block_ci95": [
+        -0.0022624434389140274,
+        0.017766497461928935
+      ],
+      "days": 23,
+      "mean": 0.0069124423963133645
+    },
+    "pooled_500m_minus_current_opening.trifecta.hit4": {
+      "day_block_ci95": [
+        -0.011904761904761904,
+        0.035545023696682464
+      ],
+      "days": 23,
+      "mean": 0.01152073732718894
+    },
+    "pooled_500m_minus_current_opening.trifecta.log_loss": {
+      "day_block_ci95": [
+        -0.11971987532646487,
+        0.23778816719780352
+      ],
+      "days": 23,
+      "mean": 0.0467067220899223
+    },
+    "pooled_500m_minus_current_opening.winner.brier": {
+      "day_block_ci95": [
+        -0.025169852118409056,
+        -0.0012164698899414434
+      ],
+      "days": 23,
+      "mean": -0.013856456024401087
+    },
+    "pooled_500m_minus_current_opening.winner.hit1": {
+      "day_block_ci95": [
+        0.0023584905660377358,
+        0.1314655172413793
+      ],
+      "days": 23,
+      "mean": 0.07142857142857142
+    },
+    "pooled_500m_minus_current_opening.winner.hit4": {
+      "day_block_ci95": [
+        0.08744394618834081,
+        0.20334928229665072
+      ],
+      "days": 23,
+      "mean": 0.14516129032258066
+    },
+    "pooled_500m_minus_current_opening.winner.log_loss": {
+      "day_block_ci95": [
+        -0.08243582401303891,
+        -0.014334414207880558
+      ],
+      "days": 23,
+      "mean": -0.04957045059148823
+    },
+    "venue_only_minus_current_opening.s_marker.brier": {
+      "day_block_ci95": [
+        -0.11515705204161658,
+        -0.0379153746740778
+      ],
+      "days": 23,
+      "mean": -0.07442054066349603
+    },
+    "venue_only_minus_current_opening.s_marker.hit1": {
+      "day_block_ci95": [
+        0.18269230769230768,
+        0.3195121951219512
+      ],
+      "days": 23,
+      "mean": 0.24768518518518517
+    },
+    "venue_only_minus_current_opening.s_marker.hit4": {
+      "day_block_ci95": [
+        0.08991228070175439,
+        0.2132701421800948
+      ],
+      "days": 23,
+      "mean": 0.14814814814814814
+    },
+    "venue_only_minus_current_opening.s_marker.log_loss": {
+      "day_block_ci95": [
+        -0.29505299516857564,
+        -0.11788999460244878
+      ],
+      "days": 23,
+      "mean": -0.2021821419058861
+    },
+    "venue_only_minus_current_opening.trifecta.brier": {
+      "day_block_ci95": [
+        -0.0015170041187675177,
+        -0.00011671978499438914
+      ],
+      "days": 23,
+      "mean": -0.0007938850113077454
+    },
+    "venue_only_minus_current_opening.trifecta.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.02102803738317757
+      ],
+      "days": 23,
+      "mean": 0.009216589861751152
+    },
+    "venue_only_minus_current_opening.trifecta.hit4": {
+      "day_block_ci95": [
+        -0.016908212560386472,
+        0.0215311004784689
+      ],
+      "days": 23,
+      "mean": 0.002304147465437788
+    },
+    "venue_only_minus_current_opening.trifecta.log_loss": {
+      "day_block_ci95": [
+        -0.1240603258353894,
+        0.2937713701903952
+      ],
+      "days": 23,
+      "mean": 0.07403933160532204
+    },
+    "venue_only_minus_current_opening.winner.brier": {
+      "day_block_ci95": [
+        -0.026125733138845995,
+        -0.0030239825529815656
+      ],
+      "days": 23,
+      "mean": -0.014972694612198254
+    },
+    "venue_only_minus_current_opening.winner.hit1": {
+      "day_block_ci95": [
+        0.0023584905660377358,
+        0.1314655172413793
+      ],
+      "days": 23,
+      "mean": 0.07142857142857142
+    },
+    "venue_only_minus_current_opening.winner.hit4": {
+      "day_block_ci95": [
+        0.09268292682926829,
+        0.22018348623853212
+      ],
+      "days": 23,
+      "mean": 0.15668202764976957
+    },
+    "venue_only_minus_current_opening.winner.log_loss": {
+      "day_block_ci95": [
+        -0.08528177369400641,
+        -0.019096895387691312
+      ],
+      "days": 23,
+      "mean": -0.0533003289355955
+    },
+    "venue_shrunk_minus_current_opening.s_marker.brier": {
+      "day_block_ci95": [
+        -0.11594848131444119,
+        -0.03944542032173831
+      ],
+      "days": 23,
+      "mean": -0.07537353069732912
+    },
+    "venue_shrunk_minus_current_opening.s_marker.hit1": {
+      "day_block_ci95": [
+        0.18269230769230768,
+        0.3195121951219512
+      ],
+      "days": 23,
+      "mean": 0.24768518518518517
+    },
+    "venue_shrunk_minus_current_opening.s_marker.hit4": {
+      "day_block_ci95": [
+        0.09523809523809523,
+        0.2152777777777778
+      ],
+      "days": 23,
+      "mean": 0.1527777777777778
+    },
+    "venue_shrunk_minus_current_opening.s_marker.log_loss": {
+      "day_block_ci95": [
+        -0.29663471124807855,
+        -0.12239933997046942
+      ],
+      "days": 23,
+      "mean": -0.20611128721002572
+    },
+    "venue_shrunk_minus_current_opening.trifecta.brier": {
+      "day_block_ci95": [
+        -0.001676012481306031,
+        -0.00011702944689425174
+      ],
+      "days": 23,
+      "mean": -0.0008900231508285027
+    },
+    "venue_shrunk_minus_current_opening.trifecta.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.02102803738317757
+      ],
+      "days": 23,
+      "mean": 0.009216589861751152
+    },
+    "venue_shrunk_minus_current_opening.trifecta.hit4": {
+      "day_block_ci95": [
+        -0.02122641509433962,
+        0.01694915254237288
+      ],
+      "days": 23,
+      "mean": -0.002304147465437788
+    },
+    "venue_shrunk_minus_current_opening.trifecta.log_loss": {
+      "day_block_ci95": [
+        -0.13953298066171596,
+        0.25143830614163354
+      ],
+      "days": 23,
+      "mean": 0.03556051312131111
+    },
+    "venue_shrunk_minus_current_opening.winner.brier": {
+      "day_block_ci95": [
+        -0.02627112358111823,
+        -0.002641755116498067
+      ],
+      "days": 23,
+      "mean": -0.01495302173910156
+    },
+    "venue_shrunk_minus_current_opening.winner.hit1": {
+      "day_block_ci95": [
+        0.0023584905660377358,
+        0.1314655172413793
+      ],
+      "days": 23,
+      "mean": 0.07142857142857142
+    },
+    "venue_shrunk_minus_current_opening.winner.hit4": {
+      "day_block_ci95": [
+        0.09691629955947137,
+        0.22033898305084745
+      ],
+      "days": 23,
+      "mean": 0.15898617511520738
+    },
+    "venue_shrunk_minus_current_opening.winner.log_loss": {
+      "day_block_ci95": [
+        -0.08665769272749241,
+        -0.01760625766104792
+      ],
+      "days": 23,
+      "mean": -0.05319380729253357
+    },
+    "venue_shrunk_minus_pooled_500m.s_marker.brier": {
+      "day_block_ci95": [
+        -0.00039019810797358767,
+        0.0038749125143194623
+      ],
+      "days": 23,
+      "mean": 0.0016738939114701533
+    },
+    "venue_shrunk_minus_pooled_500m.s_marker.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.0
+      ],
+      "days": 23,
+      "mean": 0
+    },
+    "venue_shrunk_minus_pooled_500m.s_marker.hit4": {
+      "day_block_ci95": [
+        -0.011467889908256881,
+        0.02912621359223301
+      ],
+      "days": 23,
+      "mean": 0.009259259259259259
+    },
+    "venue_shrunk_minus_pooled_500m.s_marker.log_loss": {
+      "day_block_ci95": [
+        -0.0003369847551069479,
+        0.016041364123403182
+      ],
+      "days": 23,
+      "mean": 0.007087167041710258
+    },
+    "venue_shrunk_minus_pooled_500m.trifecta.brier": {
+      "day_block_ci95": [
+        -0.0003267529309090854,
+        0.00026374634580994614
+      ],
+      "days": 23,
+      "mean": -1.5658973290321928e-05
+    },
+    "venue_shrunk_minus_pooled_500m.trifecta.hit1": {
+      "day_block_ci95": [
+        -0.004878048780487805,
+        0.010683760683760684
+      ],
+      "days": 23,
+      "mean": 0.002304147465437788
+    },
+    "venue_shrunk_minus_pooled_500m.trifecta.hit4": {
+      "day_block_ci95": [
+        -0.02511415525114155,
+        -0.0026041666666666665
+      ],
+      "days": 23,
+      "mean": -0.013824884792626729
+    },
+    "venue_shrunk_minus_pooled_500m.trifecta.log_loss": {
+      "day_block_ci95": [
+        -0.09478987760920195,
+        0.07621012625644596
+      ],
+      "days": 23,
+      "mean": -0.011146208968611192
+    },
+    "venue_shrunk_minus_pooled_500m.winner.brier": {
+      "day_block_ci95": [
+        -0.00238503002528388,
+        0.00011405721686132761
+      ],
+      "days": 23,
+      "mean": -0.0010965657147004725
+    },
+    "venue_shrunk_minus_pooled_500m.winner.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.0
+      ],
+      "days": 23,
+      "mean": 0
+    },
+    "venue_shrunk_minus_pooled_500m.winner.hit4": {
+      "day_block_ci95": [
+        -0.013392857142857142,
+        0.03787878787878788
+      ],
+      "days": 23,
+      "mean": 0.013824884792626729
+    },
+    "venue_shrunk_minus_pooled_500m.winner.log_loss": {
+      "day_block_ci95": [
+        -0.008430835683706398,
+        0.0009635502425753132
+      ],
+      "days": 23,
+      "mean": -0.003623356701045343
+    },
+    "venue_shrunk_minus_venue_only.s_marker.brier": {
+      "day_block_ci95": [
+        -0.0018291709371090527,
+        -5.46720674238398e-05
+      ],
+      "days": 23,
+      "mean": -0.0009529900338330835
+    },
+    "venue_shrunk_minus_venue_only.s_marker.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.0
+      ],
+      "days": 23,
+      "mean": 0
+    },
+    "venue_shrunk_minus_venue_only.s_marker.hit4": {
+      "day_block_ci95": [
+        -0.004524886877828055,
+        0.014150943396226415
+      ],
+      "days": 23,
+      "mean": 0.004629629629629629
+    },
+    "venue_shrunk_minus_venue_only.s_marker.log_loss": {
+      "day_block_ci95": [
+        -0.007802769684024683,
+        -0.0003391175619936686
+      ],
+      "days": 23,
+      "mean": -0.003929145304139648
+    },
+    "venue_shrunk_minus_venue_only.trifecta.brier": {
+      "day_block_ci95": [
+        -0.00029545464332434454,
+        0.00011290942656187966
+      ],
+      "days": 23,
+      "mean": -9.61381395207573e-05
+    },
+    "venue_shrunk_minus_venue_only.trifecta.hit1": {
+      "day_block_ci95": [
+        -0.0069767441860465115,
+        0.007009345794392523
+      ],
+      "days": 23,
+      "mean": 0.0
+    },
+    "venue_shrunk_minus_venue_only.trifecta.hit4": {
+      "day_block_ci95": [
+        -0.011627906976744186,
+        0.0
+      ],
+      "days": 23,
+      "mean": -0.004608294930875576
+    },
+    "venue_shrunk_minus_venue_only.trifecta.log_loss": {
+      "day_block_ci95": [
+        -0.11655488400412148,
+        0.005583268871495605
+      ],
+      "days": 23,
+      "mean": -0.03847881848401094
+    },
+    "venue_shrunk_minus_venue_only.winner.brier": {
+      "day_block_ci95": [
+        -0.000869119822144996,
+        0.0008551573195982337
+      ],
+      "days": 23,
+      "mean": 1.9672873096693275e-05
+    },
+    "venue_shrunk_minus_venue_only.winner.hit1": {
+      "day_block_ci95": [
+        0.0,
+        0.0
+      ],
+      "days": 23,
+      "mean": 0
+    },
+    "venue_shrunk_minus_venue_only.winner.hit4": {
+      "day_block_ci95": [
+        -0.01179245283018868,
+        0.02054794520547945
+      ],
+      "days": 23,
+      "mean": 0.002304147465437788
+    },
+    "venue_shrunk_minus_venue_only.winner.log_loss": {
+      "day_block_ci95": [
+        -0.002768806579820103,
+        0.0029046939764010163
+      ],
+      "days": 23,
+      "mean": 0.00010652164306193062
+    }
+  },
+  "elapsed_seconds": 79.459,
+  "evaluation_coverage": {
+    "incident_or_unordered_finish": 17,
+    "s_marker_eligible": 216,
+    "s_marker_missing_or_ambiguous": 1,
+    "unsupported_roster": 9
+  },
+  "evaluation_days": 23,
+  "field_sizes": {
+    "evaluation": {
+      "7": 217
+    },
+    "fit": {
+      "7": 698,
+      "9": 80
+    },
+    "tune": {
+      "7": 183
+    }
+  },
+  "fit_coverage": {
+    "incident_or_unordered_finish": 75,
+    "result_roster_disagreement": 11,
+    "s_marker_eligible": 760,
+    "s_marker_missing_or_ambiguous": 18,
+    "unsupported_roster": 33
+  },
+  "identified_rider_history_inputs": 0,
+  "kochi_races": 0,
+  "lap_m": 500,
+  "operational_model_changed": false,
+  "paired_evaluation": {
+    "races": 217,
+    "s_marker": 216,
+    "venue_24": 84,
+    "venue_25": 133
+  },
+  "prospective_evaluation_races": 0,
+  "race_day_cutoff_verified": false,
+  "registered_primary": "trifecta.hit1",
+  "schema": "GORICAL_500M_CROSS_VENUE_OPENING_RETROSPECTIVE_V1",
+  "scope": "SECONDARY_ARCHIVE_RETROSPECTIVE",
+  "script_sha256": "711a0488a2b67d11b83bb894fe7f41f140579378352694d248cb79f74e8fa420",
+  "seed_recipe": {
+    "registered": 0,
+    "sensitivity": 7640891576956012809
+  },
+  "shrinkage_selected": 64,
+  "shrinkage_tuning_log_loss": {
+    "8": 1.5465682901327698,
+    "24": 1.5453313959036152,
+    "64": 1.5428307322269734
+  },
+  "study_races": {
+    "evaluation": 217,
+    "fit": 778,
+    "tune": 183
+  },
+  "trials": 1000,
+  "tune_coverage": {
+    "incident_or_unordered_finish": 14,
+    "s_marker_eligible": 183,
+    "unsupported_roster": 9
+  },
+  "venues": {
+    "24": "Utsunomiya",
+    "25": "Omiya"
+  },
+  "windows": {
+    "evaluation": [
+      "20260925",
+      "20261122"
+    ],
+    "fit": [
+      "20251001",
+      "20260630"
+    ],
+    "tune": [
+      "20260701",
+      "20260922"
+    ]
+  }
+}
