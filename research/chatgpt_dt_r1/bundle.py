@@ -61,12 +61,18 @@ def validate_public_model(model):
     from .features import FEATURE_NAMES
     from .context import EXTRA_NAMES
     from .agari import AGARI_NAMES
+    from .abilities import ABILITY_NAMES
+
+    return _validate_model_parameters(model, FEATURE_NAMES + EXTRA_NAMES + AGARI_NAMES + ABILITY_NAMES)
+
+
+def _validate_model_parameters(model, allowed_names):
     from .abilities import ABILITY_NAMES, VERSION as ABILITY_VERSION
+
     RankModel.from_dict(model)
     require(set(model) == set('schema model_id feature_names pair_names mean scale weights pair_weights temperature fit_meta model_sha256'.split()),
             'PUBLIC_MODEL_FIELDS_INVALID')
-    allowed_names = set(FEATURE_NAMES + EXTRA_NAMES + AGARI_NAMES + ABILITY_NAMES)
-    require(set(model['feature_names']) <= allowed_names, 'PUBLIC_FEATURE_NAMES_INVALID')
+    require(set(model['feature_names']) <= set(allowed_names), 'PUBLIC_FEATURE_NAMES_INVALID')
     meta = model['fit_meta']
     dates = {'fit_before_day', 'training_first_day', 'training_last_day', 'parameter_information_end_day'}
     counts = {'training_races', 'input_races', 'no_top3_label', 'iterations'}

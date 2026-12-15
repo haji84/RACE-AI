@@ -1,0 +1,369 @@
+{
+  "action_training": {
+    "common_finish_term": 0.35,
+    "earlier_events": {
+      "BANTE_MAKURI": 51,
+      "KAMASHI": 60,
+      "MAKURI": 486,
+      "OSAE": 12,
+      "TOBITSUKI": 95,
+      "TSUPPARI": 341
+    },
+    "first_place_features": [
+      "points_relative",
+      "style_nige",
+      "style_ryo",
+      "style_oi",
+      "history_form_last10",
+      "history_same_venue_form",
+      "history_venue_half_lap_mean",
+      "history_venue_half_lap_missing",
+      "line_known",
+      "line_size_fraction",
+      "line_position_fraction"
+    ],
+    "frozen_model_sha256": "d3203199818a41c23a8ba3e3faf34c4826bd425d5d34786cfad3f620bb4f8909",
+    "holdout_start": "2026-01-01",
+    "stages": [
+      "RED_BOARD",
+      "BELL",
+      "FINAL_HOME",
+      "FINAL_BACK"
+    ],
+    "valid_fit_timing_events": 225
+  },
+  "census": {
+    "calendar_committed_sha256": "4a52d4a9f1f0086ec0192e49b7044677e230c65bcfd68ab3bb197db0426e877c",
+    "earlier_feature_fingerprint": "d42863ac95da44b8a1081ac11b79e665e12f9ed1ec0aa3c486fa03b8d0fa4dad",
+    "eligible": 55234,
+    "eligible_move_fraction": 0.013832059963066228,
+    "finish_observations": 55112,
+    "observed_tactical_races": 764,
+    "race_coverage_sha256": "74e54321193071101bd2e049e44d8340a6538ebef5caf8a7b67dd3814ce5cd02",
+    "registered": 55241,
+    "weights": {
+      "all_race_joint": "d3203199818a41c23a8ba3e3faf34c4826bd425d5d34786cfad3f620bb4f8909",
+      "documented": "d3a95f578b73b01ce6aa046e74de8ce0ec125703f2709e5bb39c3ff9e3f04454"
+    },
+    "years": {
+      "2024": {
+        "first_place": 27717,
+        "held_first_place": 66,
+        "registered": 27783,
+        "timed": 83,
+        "type_only": 272,
+        "unobserved": 27428
+      },
+      "2025": {
+        "cancelled": 7,
+        "first_place": 27395,
+        "held_first_place": 56,
+        "registered": 27458,
+        "timed": 132,
+        "type_only": 277,
+        "unobserved": 27049
+      }
+    }
+  },
+  "confirmed_full_tactical_supervision": false,
+  "current_branch_base": "71fb7b7a621e4872ef3ef4c9689f96f14381edad",
+  "delivery": {
+    "additional_instructions_during_run": 0,
+    "completed_joint_fits": 1,
+    "experiment_seconds": 123.0,
+    "regression": {
+      "failed": 0,
+      "log_sha256": "154d12d26729ccd6e22a841d86612d8c3a8abe03e59b376696bcab5ceb5063bc",
+      "passed": 492
+    },
+    "scope_to_record_seconds": 667.4,
+    "tokens": "UNAVAILABLE"
+  },
+  "evaluation": {
+    "encrypted_sha256": "c0a8dcbcd7a5b8fece9d230ec995bb3cb85596e8de393bf5754c898130107c5e",
+    "independent_race_readback": "MATCHED_FROZEN_SCENARIOS",
+    "labels_source_frozen_before_scoring": true,
+    "metrics": {
+      "new_holdout": {
+        "all_race_joint": {
+          "evaluable_races": 112,
+          "event_hit1": 20,
+          "event_hit3": 52,
+          "event_loss": 3.121043132177124,
+          "event_prior_loss": 3.5320607816387306,
+          "events": 157,
+          "races": 112,
+          "timed_events": 35,
+          "timing_hits": 31,
+          "timing_loss": 0.6758033238266318,
+          "timing_prior_hits": 12,
+          "timing_prior_loss": 1.3567802872004897
+        },
+        "documented": {
+          "evaluable_races": 112,
+          "event_hit1": 20,
+          "event_hit3": 52,
+          "event_loss": 3.142910219318522,
+          "event_prior_loss": 3.5320607816387306,
+          "events": 157,
+          "races": 112,
+          "timed_events": 35,
+          "timing_hits": 31,
+          "timing_loss": 0.6758033238266318,
+          "timing_prior_hits": 12,
+          "timing_prior_loss": 1.3567802872004897
+        }
+      },
+      "previous_holdout": {
+        "all_race_joint": {
+          "evaluable_races": 80,
+          "event_hit1": 15,
+          "event_hit3": 39,
+          "event_loss": 3.155601172161216,
+          "event_prior_loss": 3.6126963259510663,
+          "events": 105,
+          "races": 80,
+          "timed_events": 19,
+          "timing_hits": 15,
+          "timing_loss": 0.8080192857772301,
+          "timing_prior_hits": 8,
+          "timing_prior_loss": 1.2365383690777152
+        },
+        "documented": {
+          "evaluable_races": 80,
+          "event_hit1": 15,
+          "event_hit3": 39,
+          "event_loss": 3.1860566592750494,
+          "event_prior_loss": 3.6126963259510663,
+          "events": 105,
+          "races": 80,
+          "timed_events": 19,
+          "timing_hits": 15,
+          "timing_loss": 0.8080192857772301,
+          "timing_prior_hits": 8,
+          "timing_prior_loss": 1.2365383690777152
+        }
+      }
+    },
+    "model_sha256": "d3203199818a41c23a8ba3e3faf34c4826bd425d5d34786cfad3f620bb4f8909",
+    "runtime_seconds": 123.0
+  },
+  "forecast_freeze": {
+    "count": 192,
+    "model_sha256": {
+      "all_race_joint": "d3203199818a41c23a8ba3e3faf34c4826bd425d5d34786cfad3f620bb4f8909",
+      "documented": "d3a95f578b73b01ce6aa046e74de8ce0ec125703f2709e5bb39c3ff9e3f04454"
+    },
+    "sha256": "b27900edbe8cdfc0ae54b1421246561571bb5d3d59ab9604abe4635d3b2141ff"
+  },
+  "holdout_by_kind": {
+    "new_holdout": {
+      "all_race_joint": {
+        "BANTE_MAKURI": {
+          "event_top3": 0,
+          "events": 5
+        },
+        "KAMASHI": {
+          "event_top3": 0,
+          "events": 17
+        },
+        "MAKURI": {
+          "event_top3": 26,
+          "events": 67
+        },
+        "OSAE": {
+          "event_top3": 0,
+          "events": 1
+        },
+        "TOBITSUKI": {
+          "event_top3": 0,
+          "events": 12
+        },
+        "TSUPPARI": {
+          "event_top3": 30,
+          "events": 55
+        }
+      },
+      "documented": {
+        "BANTE_MAKURI": {
+          "event_top3": 0,
+          "events": 5
+        },
+        "KAMASHI": {
+          "event_top3": 0,
+          "events": 17
+        },
+        "MAKURI": {
+          "event_top3": 25,
+          "events": 67
+        },
+        "OSAE": {
+          "event_top3": 0,
+          "events": 1
+        },
+        "TOBITSUKI": {
+          "event_top3": 0,
+          "events": 12
+        },
+        "TSUPPARI": {
+          "event_top3": 31,
+          "events": 55
+        }
+      }
+    },
+    "previous_holdout": {
+      "all_race_joint": {
+        "BANTE_MAKURI": {
+          "event_top3": 0,
+          "events": 9
+        },
+        "KAMASHI": {
+          "event_top3": 0,
+          "events": 5
+        },
+        "MAKURI": {
+          "event_top3": 23,
+          "events": 50
+        },
+        "OSAE": {
+          "event_top3": 0,
+          "events": 1
+        },
+        "TOBITSUKI": {
+          "event_top3": 0,
+          "events": 16
+        },
+        "TSUPPARI": {
+          "event_top3": 18,
+          "events": 24
+        }
+      },
+      "documented": {
+        "BANTE_MAKURI": {
+          "event_top3": 0,
+          "events": 9
+        },
+        "KAMASHI": {
+          "event_top3": 0,
+          "events": 5
+        },
+        "MAKURI": {
+          "event_top3": 22,
+          "events": 50
+        },
+        "OSAE": {
+          "event_top3": 0,
+          "events": 1
+        },
+        "TOBITSUKI": {
+          "event_top3": 0,
+          "events": 16
+        },
+        "TSUPPARI": {
+          "event_top3": 19,
+          "events": 24
+        }
+      }
+    }
+  },
+  "independent_verification": {
+    "exact_census_ledger": true,
+    "page_hashes_checked": 351,
+    "reevaluated_2026_rows": 192,
+    "scores_match": true
+  },
+  "media_access": {
+    "prior_permission_window": "ONE_2026-11-25_RACE_OUTSIDE_TRAINING_SCOPE",
+    "status": "NO_RANGE_MATCHED_ACCESS_OR_BATCH_ACTION_EXPORT_VERIFIED"
+  },
+  "observed_action_coverage": {
+    "held_years": {
+      "2024": {
+        "BANTE_MAKURI": 22,
+        "KAMASHI": 35,
+        "MAKURI": 230,
+        "OSAE": 7,
+        "TOBITSUKI": 38,
+        "TSUPPARI": 147,
+        "annotated_races": 355,
+        "no_attributed_actions": 233,
+        "numbered_report_sections": 667,
+        "phase_BELL": 7,
+        "phase_FINAL_BACK": 3,
+        "phase_FINAL_CORNER": 1,
+        "phase_FINAL_HOME": 31,
+        "phase_RED_BOARD": 44,
+        "timed_BANTE_MAKURI": 3,
+        "timed_KAMASHI": 8,
+        "timed_MAKURI": 30,
+        "timed_OSAE": 2,
+        "timed_TSUPPARI": 43,
+        "unbound_sections": 79
+      },
+      "2025": {
+        "BANTE_MAKURI": 29,
+        "KAMASHI": 25,
+        "MAKURI": 256,
+        "OSAE": 5,
+        "TOBITSUKI": 57,
+        "TSUPPARI": 194,
+        "annotated_races": 409,
+        "no_attributed_actions": 282,
+        "numbered_report_sections": 816,
+        "phase_BELL": 15,
+        "phase_FINAL_BACK": 12,
+        "phase_FINAL_HOME": 35,
+        "phase_RED_BOARD": 78,
+        "timed_BANTE_MAKURI": 4,
+        "timed_KAMASHI": 7,
+        "timed_MAKURI": 41,
+        "timed_OSAE": 2,
+        "timed_TOBITSUKI": 2,
+        "timed_TSUPPARI": 84,
+        "unbound_sections": 125
+      },
+      "2026": {
+        "BANTE_MAKURI": 14,
+        "KAMASHI": 22,
+        "MAKURI": 117,
+        "OSAE": 2,
+        "TOBITSUKI": 28,
+        "TSUPPARI": 79,
+        "annotated_races": 192,
+        "no_attributed_actions": 140,
+        "numbered_report_sections": 438,
+        "phase_BELL": 13,
+        "phase_FINAL_BACK": 2,
+        "phase_FINAL_HOME": 19,
+        "phase_RED_BOARD": 20,
+        "timed_BANTE_MAKURI": 2,
+        "timed_KAMASHI": 13,
+        "timed_MAKURI": 16,
+        "timed_OSAE": 1,
+        "timed_TOBITSUKI": 2,
+        "timed_TSUPPARI": 20,
+        "unbound_sections": 106
+      }
+    },
+    "observation_sha256": "842c0f3d3b683c4f9e4e9d3273b7d8514b49e9e78f4c3df646484f350524c61b",
+    "source_pages": 351
+  },
+  "pins": {
+    "code": "bb52c53b569e50f688856f62948c6ea740813e4beb16a66757ff560ce30fb5fb",
+    "driver": "2454878d6fdbc5c50d303ad0baf4561ab07b2173b3673120094bfcee3409173c",
+    "fit": "098375d323e39ddf7aece1c202070bbd36bddb05b9117f6ee1c10a676d2ca6df",
+    "score": "c4b535a23a50bb43343660f979583b5e8b8d5fddaf3150f37e4823521f078d90",
+    "source_index": "23cdeeafc3e865b4f3cae8c6750d9e54964c99839b5fb7c605485345a17c1ed2"
+  },
+  "production_promoted": false,
+  "proportional_tie_targets": 141,
+  "scope": "ALL_2024_25_CENSUS_AUXILIARY_TRAINING_WITH_SPARSE_OBSERVED_TACTICS",
+  "source_expansion": {
+    "accepted_additional_report_pages": 246,
+    "previous_report_pages": 105,
+    "probed_meetings": 110,
+    "restricted_or_throttled": false,
+    "total_report_pages": 351,
+    "venue_index_names": 49
+  }
+}

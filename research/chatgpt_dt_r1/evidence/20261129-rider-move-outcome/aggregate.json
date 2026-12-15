@@ -1,0 +1,185 @@
+{
+  "actual_reviewed_example": {
+    "bytes": 5934,
+    "ledger_sha256": "cc4051e15be8611ac19e87282414f7deb6347fc1373367afd915147c4902634d",
+    "media_scope": "SIX_REVIEWED_INTERVALS_NOT_COMPLETE_TRAJECTORIES",
+    "official_finish_verified": true,
+    "reviewed_events": 6,
+    "riders": 6,
+    "riders_with_reviewed_events": 5,
+    "sealed_sha256": "767ecc5e0ca8be0f8dfd0ba6a9d264bd1d2f65415c626f962ffdd6434f998d18",
+    "source": "2026-11-25 TAKEO 1R"
+  },
+  "artifact_pins": {
+    "archive_pack": "0887edb27f3172bc46253c4500519ed973a9d07303f886835c1ef9b21af43685",
+    "movement_finish": "46284b49ed9cb94348a30f5670ce23b4ad66e7a3ea30c432c077cf383b6e9450",
+    "rider_flow": "54c7b52b4240cd8370a4e3df764fc653937d2fda5ed9935e26f3afc1aeba9249",
+    "settlement": "1560c667ba217015aec56e04697a220960b32e26176be32307434fbc5eb20d28"
+  },
+  "delivery": {
+    "additional_owner_instructions": 0,
+    "elapsed_from_scope_seconds": 576.7,
+    "interim_tally_correction": "RACE_AND_RIDER_CANCELLED_COUNTERS_SEPARATED",
+    "regression": {
+      "log_sha256": "e2f93595ed4fedb1c4885df60dbd8e6eb756e0100a13e8ef0c5ae6229ad964cd",
+      "passed": 497
+    },
+    "rider_link_and_forecast_elapsed_seconds": 60.1,
+    "token_usage": "UNAVAILABLE"
+  },
+  "effectiveness": {
+    "evaluation": {
+      "new": {
+        "control": {
+          "hit1": 2,
+          "hit4": 14,
+          "log_loss": 5.29912896207473,
+          "n": 112,
+          "registered": 112
+        },
+        "observed_moves": {
+          "hit1": 6,
+          "hit4": 20,
+          "log_loss": 5.145526852895917,
+          "n": 112,
+          "registered": 112
+        },
+        "predicted_moves": {
+          "hit1": 4,
+          "hit4": 16,
+          "log_loss": 5.236082114760699,
+          "n": 112,
+          "registered": 112
+        }
+      },
+      "prior_development": {
+        "control": {
+          "hit1": 1,
+          "hit4": 9,
+          "log_loss": 5.326373051740982,
+          "n": 79,
+          "registered": 80
+        },
+        "observed_moves": {
+          "hit1": 3,
+          "hit4": 10,
+          "log_loss": 5.35530900523576,
+          "n": 79,
+          "registered": 80
+        },
+        "predicted_moves": {
+          "hit1": 1,
+          "hit4": 7,
+          "log_loss": 5.274471785481792,
+          "n": 79,
+          "registered": 80
+        }
+      }
+    },
+    "official_owner_decryption_performed": false,
+    "production_promoted": false,
+    "sealed_model_sha256": "219a147605bb3f91bdf94e85628775b8d4e7c3ff7547cfca38bdec156b0747f7"
+  },
+  "finished_field_complete_movement_labels": false,
+  "fit": {
+    "boundary": "2026-01-01",
+    "matched_label_sha256": "4bed5860a0de66d444eaf0435d80948b5044ad8d9c968dce07d299b11003d2e9",
+    "models": {
+      "conditional": "2183e41423e4400f6e832f49ba4261230bea9197f7db5c77d8018840d6044988",
+      "control": "253ec97e3de8d433868e9f082d088b5ca7a5582e473b06cbfa158beb1106f8c4"
+    },
+    "movement_labelled_races": 764,
+    "registered": 55241,
+    "source_tactics_sha256": "842c0f3d3b683c4f9e4e9d3273b7d8514b49e9e78f4c3df646484f350524c61b",
+    "training_races": 759
+  },
+  "forecast_freeze": {
+    "forecasts_sha256": "a9624ed1d1246d1f2118257e4cc84ee9178ddc1baa2a3fea764acce8ade27073",
+    "hypothetical_action_model_sha256": "d3203199818a41c23a8ba3e3faf34c4826bd425d5d34786cfad3f620bb4f8909",
+    "model_sha256": {
+      "conditional": "2183e41423e4400f6e832f49ba4261230bea9197f7db5c77d8018840d6044988",
+      "control": "253ec97e3de8d433868e9f082d088b5ca7a5582e473b06cbfa158beb1106f8c4"
+    },
+    "registered": 192
+  },
+  "historical_coverage": {
+    "combined": {
+      "FINAL_BACK_leader": 6586,
+      "INITIAL_leader": 6150,
+      "cancelled_races": 7,
+      "official_report_events": 1045,
+      "official_result_checkpoint_events": 12736,
+      "races": 55241,
+      "races_with_any_observation": 7250,
+      "races_with_checkpoints": 6586,
+      "races_with_named_observation": 764,
+      "rider_entries": 392088,
+      "rider_status_ABSENT": 607,
+      "rider_status_CANCELLED": 46,
+      "rider_status_FINISHED": 386105,
+      "rider_status_INCIDENT": 4512,
+      "rider_status_UNRESOLVED": 818,
+      "riders_with_any_observation": 12172,
+      "riders_with_named_observation": 988
+    },
+    "years": {
+      "2024": {
+        "coverage": {
+          "cancelled_races": 0,
+          "official_report_events": 479,
+          "races": 27783,
+          "races_with_any_observation": 355,
+          "races_with_checkpoints": 0,
+          "races_with_named_observation": 355,
+          "rider_entries": 196997,
+          "rider_status_ABSENT": 305,
+          "rider_status_FINISHED": 193905,
+          "rider_status_INCIDENT": 2352,
+          "rider_status_UNRESOLVED": 435,
+          "riders_with_any_observation": 455,
+          "riders_with_named_observation": 455
+        },
+        "encrypted_bytes": 5949602,
+        "encrypted_sha256": "3942f7088b5bb627778b860d117cf4fff1d3567eb72dc6c47cfb73fb33536a8a",
+        "file": "archive-rider-flow-2024.sealed.json",
+        "ledger_sha256": "82c5d2cd1bfe61c86d81675a8ba880265caea6592c470ed3ca929273018b80c5"
+      },
+      "2025": {
+        "coverage": {
+          "FINAL_BACK_leader": 6586,
+          "INITIAL_leader": 6150,
+          "cancelled_races": 7,
+          "official_report_events": 566,
+          "official_result_checkpoint_events": 12736,
+          "races": 27458,
+          "races_with_any_observation": 6895,
+          "races_with_checkpoints": 6586,
+          "races_with_named_observation": 409,
+          "rider_entries": 195091,
+          "rider_status_ABSENT": 302,
+          "rider_status_CANCELLED": 46,
+          "rider_status_FINISHED": 192200,
+          "rider_status_INCIDENT": 2160,
+          "rider_status_UNRESOLVED": 383,
+          "riders_with_any_observation": 11717,
+          "riders_with_named_observation": 533
+        },
+        "encrypted_bytes": 6209510,
+        "encrypted_sha256": "4da990e5639b982b0ed7312c8270e8536374430cf5dff7576d475dc0ba170db1",
+        "file": "archive-rider-flow-2025.sealed.json",
+        "ledger_sha256": "3806e3bc2c66074bf0c1603e6ead14b618120a5122da8b426ed953a750a032a8"
+      }
+    }
+  },
+  "independent_verification": {
+    "conditional_observed_moves_scored_as_postrace_diagnostic": true,
+    "exact_calendar_races": 55241,
+    "exact_roster_rows": 392088,
+    "joint_prediction_scope": "CANDIDATES_FROM_PRE_RACE_FEATURES_ONLY",
+    "pre_race_recomputed": 192,
+    "tested_motion_training_source": "NAMED_OFFICIAL_REPORT_EVENTS"
+  },
+  "scheduled_races_without_observation": 47984,
+  "scope": "REGISTERED_RIDER_MOVEMENT_AND_RESULT_RESEARCH",
+  "source_policy": "REVIEWED_INTERVALS_AND_ARCHIVED_FACTS_WITHOUT_IMPUTED_MOVEMENT"
+}
