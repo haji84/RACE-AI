@@ -292,5 +292,41 @@ def test_fast_refresh_returns_none_on_missing_or_stale_day(tmp_path):
     assert site.fast_refresh_payload(stale) is None
 
 
+def test_compute_line_bante_profiles_ok_vs_chigire_risk():
+    card = {
+        'competition': 'A1_A2',
+        'line_groups': [[1, 2, 3], [4, 5], [6]],
+        'riders': [
+            {'car': 1, 'points': 102.0, 'age': 26},
+            {'car': 2, 'points': 101.0, 'age': 31},  # Strong follower -> 追走◎
+            {'car': 3, 'points': 95.0, 'age': 35},
+            {'car': 4, 'points': 100.0, 'age': 24},
+            {'car': 5, 'points': 92.0, 'age': 46},   # Weak + 46yo + pts gap 8.0 -> 千切れ警戒
+            {'car': 6, 'points': 94.0, 'age': 33},
+        ],
+    }
+    car_to_name = {c: f'選手{c}' for c in range(1, 7)}
+    # Line 1->2 has high follow rate (75% 2nd, 85% top3); Line 4->5 has low follow rate (15% 2nd, 25% top3)
+    tri = [
+        ((1, 2, 3), 0.30), ((1, 2, 4), 0.15), ((1, 4, 2), 0.06), ((1, 4, 6), 0.09),  # p_win(1)=0.60, f2=0.45/0.60=75%, f3=0.51/0.60=85%
+        ((4, 5, 1), 0.06), ((4, 1, 5), 0.04), ((4, 1, 2), 0.20), ((4, 2, 1), 0.10),  # p_win(4)=0.40, f2=0.06/0.40=15%, f3=0.10/0.40=25%
+    ]
+    exa = [
+        ((1, 2), 0.45), ((1, 4), 0.15),
+        ((4, 5), 0.06), ((4, 1), 0.24), ((4, 2), 0.10),
+    ]
+    profs = site.compute_line_bante_profiles(card, tri, exa, car_to_name=car_to_name)
+    assert len(profs) == 2
+    p12, p45 = profs[0], profs[1]
+    assert p12['leadCar'] == 1 and p12['banteCar'] == 2
+    assert p12['chaseLevel'] == 'ok' and '追走◎' in p12['chaseLabel']
+    assert p12['follow2Pct'] == 75.0 and p12['follow3Pct'] == 85.0
+
+    assert p45['leadCar'] == 4 and p45['banteCar'] == 5
+    assert p45['chaseLevel'] == 'risk' and '千切れ警戒' in p45['chaseLabel']
+    assert '得点-8.0' in p45['note'] and '46歳' in p45['note']
+
+
+
 
 
