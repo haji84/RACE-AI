@@ -326,6 +326,52 @@ def test_compute_line_bante_profiles_ok_vs_chigire_risk():
     assert p45['chaseLevel'] == 'risk' and '千切れ警戒' in p45['chaseLabel']
     assert '得点-8.0' in p45['note'] and '46歳' in p45['note']
 
+    # 3-car line [1, 2, 3] exposes 3rd-in-line trailing diagnosis
+    assert len(p12['trailing']) == 1
+    tr3 = p12['trailing'][0]
+    assert tr3['pos'] == 3 and tr3['car'] == 3
+    assert tr3['follow3Pct'] == 50.0
+    assert tr3['chaseLevel'] in ('ok', 'mid', 'risk')
+    assert p45['trailing'] == []
+
+
+def test_compute_pace_battle_profile_regimes():
+    car_to_name = {c: f'選手{c}' for c in range(1, 8)}
+    card_clash = {
+        'competition': 'A1_A2',
+        'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
+        'line_contested': False,
+        'riders': [
+            {'car': 1, 'b_count': 14, 'style': 'NIGE', 'points': 95.0},
+            {'car': 3, 'b_count': 12, 'style': 'NIGE', 'points': 94.0},
+            {'car': 5, 'b_count': 2, 'style': 'MAKURI', 'points': 96.0},
+        ],
+    }
+    pb_danger = site.compute_pace_battle_profile(
+        card_clash, car_to_name=car_to_name, race_signals={'race_leader_b_clash': 0.42}
+    )
+    assert pb_danger['level'] == 'danger'
+    assert '先行激突' in pb_danger['label']
+    assert pb_danger['bClashPct'] == 42
+    assert len(pb_danger['runners']) == 2
+
+    card_calm = {
+        'competition': 'A1_A2',
+        'line_groups': [[1, 2, 3], [4, 5], [6, 7]],
+        'line_contested': False,
+        'riders': [
+            {'car': 1, 'b_count': 13, 'style': 'NIGE', 'points': 98.0},
+            {'car': 4, 'b_count': 2, 'style': 'MAKURI', 'points': 94.0},
+            {'car': 6, 'b_count': 1, 'style': 'OIKOMI', 'points': 92.0},
+        ],
+    }
+    pb_calm = site.compute_pace_battle_profile(
+        card_calm, car_to_name=car_to_name, race_signals={'race_leader_b_clash': 0.05}
+    )
+    assert pb_calm['level'] == 'calm'
+    assert '先行1車' in pb_calm['label']
+    assert pb_calm['nigeCount'] == 1
+
 
 
 
