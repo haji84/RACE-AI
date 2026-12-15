@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 5
+SITE_ALGO_VERSION = 6
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -507,6 +507,114 @@ def reconcile_race_settlement(race: dict[str, Any], raw_settlement: dict[str, An
         'result_badge': badge,
         'status_kind': status_kind,
     }
+
+
+def compute_line_bante_profiles(
+    card: dict[str, Any],
+    tri_ranked: list[tuple[tuple[int, int, int], float]],
+    exa_ranked: list[tuple[tuple[int, int], float]],
+    *,
+    car_to_name: dict[int, str],
+    rider_hist_fn: Any = None,
+) -> list[dict[str, Any]]:
+    """Diagnose every multi-car line's bante (2nd-in-line) chasing ability vs chigire risk.
+
+    Combines exact conditional AI probabilities P(bante top-2/top-3 | leader 1st) with the
+    physical chigire risk formula (leader-follower points gap x age factor) and historical
+    follower resilience (自力切替型 / 標準マーク型 / 前依存・共倒れ注意).
+    """
+    if card.get('competition') == 'GIRLS':
+        return []
+    line_groups = card.get('line_groups') or []
+    riders_by_car = {int(r['car']): r for r in (card.get('riders') or [])}
+    if not line_groups or not riders_by_car:
+        return []
+
+    p_win: dict[int, float] = {}
+    p_exa: dict[tuple[int, int], float] = {}
+    for (a, b), p in exa_ranked:
+        p_win[a] = p_win.get(a, 0.0) + p
+        p_exa[(a, b)] = p_exa.get((a, b), 0.0) + p
+
+    p_follow3: dict[tuple[int, int], float] = {}
+    for (c1, c2, c3), p in tri_ranked:
+        p_follow3[(c1, c2)] = p_follow3.get((c1, c2), 0.0) + p
+        p_follow3[(c1, c3)] = p_follow3.get((c1, c3), 0.0) + p
+
+    profiles: list[dict[str, Any]] = []
+    for g in line_groups:
+        if len(g) < 2:
+            continue
+        lead_car = int(g[0])
+        ban_car = int(g[1])
+        lead_r = riders_by_car.get(lead_car) or {}
+        ban_r = riders_by_car.get(ban_car) or {}
+        ban_name = car_to_name.get(ban_car, '')
+
+        pw = p_win.get(lead_car, 0.0)
+        f2_pct = round(p_exa.get((lead_car, ban_car), 0.0) / pw * 100.0, 1) if pw > 1e-6 else 0.0
+        f3_pct = round(p_follow3.get((lead_car, ban_car), 0.0) / pw * 100.0, 1) if pw > 1e-6 else 0.0
+
+        l_pts = lead_r.get('points')
+        b_pts = ban_r.get('points')
+        b_age = ban_r.get('age')
+        pts_gap = round(float(l_pts) - float(b_pts), 1) if (l_pts is not None and b_pts is not None) else 0.0
+        age_mult = max(0.5, (float(b_age) - 25.0) / 15.0) if (b_age is not None and isfinite(float(b_age))) else 1.0
+        chigire_score = max(0.0, pts_gap) * age_mult
+
+        b_hf = rider_hist_fn(ban_name) if callable(rider_hist_fn) else {}
+        resilience_full = learned_v3.classify_follower_resilience_ja(b_hf)
+        if '自力切替型' in resilience_full:
+            res_short, res_type = '自力切替', 'switcher'
+        elif '共倒れ' in resilience_full:
+            res_short, res_type = '共倒れ注意', 'risk'
+        else:
+            res_short, res_type = '標準マーク', 'standard'
+
+        hist_hold = b_hf.get('hist_leader_hold_top3_rate') if isinstance(b_hf, dict) else None
+        hist_hold_pct = (
+            int(round(float(hist_hold) * 100.0))
+            if (hist_hold is not None and isfinite(float(hist_hold)))
+            else None
+        )
+
+        # 3-tier chasing verdict
+        if f3_pct >= 68.0 and f2_pct >= 45.0 and chigire_score < 4.0:
+            chase_level = 'ok'
+            chase_label = '🟢 追走◎'
+        elif f3_pct < 48.0 or f2_pct < 26.0 or chigire_score >= 7.5 or (pts_gap >= 5.0 and (b_age or 0) >= 40):
+            chase_level = 'risk'
+            chase_label = '🔴 千切れ警戒'
+        else:
+            chase_level = 'mid'
+            chase_label = '🟡 追走◯'
+
+        notes: list[str] = []
+        if pts_gap >= 3.5:
+            notes.append(f'得点-{pts_gap:.1f}')
+        elif pts_gap <= -2.0:
+            notes.append(f'格上+{abs(pts_gap):.1f}')
+        if b_age is not None and int(b_age) >= 44 and pts_gap >= 2.0:
+            notes.append(f'{int(b_age)}歳')
+        if hist_hold_pct is not None:
+            notes.append(f'実績{hist_hold_pct}%')
+
+        profiles.append({
+            'line': list(g),
+            'leadCar': lead_car,
+            'banteCar': ban_car,
+            'banteName': ban_name,
+            'follow2Pct': f2_pct,
+            'follow3Pct': f3_pct,
+            'ptsGap': pts_gap,
+            'chaseLevel': chase_level,
+            'chaseLabel': chase_label,
+            'resLabel': res_short,
+            'resFull': resilience_full,
+            'resType': res_type,
+            'note': '・'.join(notes),
+        })
+    return profiles
 
 
 def compute_upset_profile(
@@ -1601,21 +1709,23 @@ def build_live_payload(
             dt_top1 = max(dt_law.items(), key=lambda kv: kv[1])[0][0] if dt_law else None
             agreed = (v_top1 == dt_top1)
 
+            line_bante_profiles = compute_line_bante_profiles(
+                card,
+                tri_ranked,
+                exa_ranked,
+                car_to_name=car_to_name,
+                rider_hist_fn=lambda nm: hidx.rider_features(nm, today_ymd, it['vcode']),
+            )
             bante_info = None
             bante_type = 'standard'
-            if line_groups:
-                for g in line_groups:
-                    if g and g[0] == v_top1 and len(g) >= 2:
-                        b_car = g[1]
-                        b_name = car_to_name.get(b_car, '')
-                        b_hf = hidx.rider_features(b_name, today_ymd, it['vcode'])
-                        b_label = learned_v3.classify_follower_resilience_ja(b_hf)
-                        bante_info = f'{b_car}番 {b_name}（{b_label}）'
-                        bante_type = (
-                            'switcher' if '自力切替型' in b_label
-                            else ('risk' if '共倒れ' in b_label else 'standard')
-                        )
-                        break
+            for bp in line_bante_profiles:
+                if bp['leadCar'] == v_top1:
+                    bante_info = f"{bp['banteCar']}番 {bp['banteName']}（{bp['chaseLabel']}・追走率{bp['follow3Pct']:.0f}% / {bp['resFull']}）"
+                    bante_type = (
+                        'risk' if (bp['chaseLevel'] == 'risk' or bp['resType'] == 'risk')
+                        else ('switcher' if bp['resType'] == 'switcher' else 'standard')
+                    )
+                    break
 
             plan6 = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in tri_ranked[:6]], 1000)
             plan6_map = {t: s for t, s in plan6}
@@ -1697,6 +1807,7 @@ def build_live_payload(
                 'models_agreed': agreed,
                 'bante_resilience': bante_info,
                 'bante_type': bante_type,
+                'line_bante_profiles': line_bante_profiles,
                 'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
                 'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
                 'top6_prob': round(fsum(p for _, p in tri_ranked[:6]), 4),
@@ -2001,6 +2112,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'top1Name': r.get('v3_top1_name') or '',
             'banteText': bante,
             'banteType': bante_type,
+            'lineBante': r.get('line_bante_profiles') or [],
             'snapshotKind': r.get('snapshot_kind') or '事前確定',
             'probs': {
                 '2': round(float(r.get('top2_prob', sum(float(x.get('prob', 0)) for x in sq2[:2]))) * 100, 1),
@@ -2330,22 +2442,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
           <button type="button" class="chip-time" id="upd-lbl" style="cursor:pointer;" title="最新データを再読込"></button>
-          <button type="button" class="chip-time" id="btn-sync-now" style="cursor:pointer;background:var(--primary);color:#fff;border-color:var(--primary);" title="サーバーで最新オッズ＆結果照合を実行">⚡照合</button>
-        </div>
-      </div>
-      <div id="sync-drawer" class="hidden subbox" style="margin-top:8px;gap:6px;">
-        <div class="row">
-          <strong style="font-size:12px;">⚡ 最新オッズ＆結果照合を今すぐ実行（約25秒）</strong>
-          <button type="button" id="btn-sync-close" class="chip" style="font-size:10px;padding:2px 7px;">閉じる</button>
-        </div>
-        <div class="muted" style="font-size:11px;line-height:1.45;">初回だけ GitHub トークンをこのスマホ内に保存すると、以降は右上の「⚡照合」1タップで最新オッズ＆結果照合が自動完了します（外部送信なし・GitHub API専用）。</div>
-        <div style="display:flex;gap:6px;">
-          <input type="password" id="sync-token-inp" class="odds-inp" style="flex:1;text-align:left;padding:6px 8px;font-size:12px;" placeholder="ghp_... または github_pat_..." />
-          <button type="button" id="btn-sync-save" class="act-btn primary" style="width:auto;padding:6px 12px;font-size:12px;">保存して実行</button>
-        </div>
-        <div class="row" style="font-size:11px;">
-          <span id="sync-status-msg" class="muted">トークン未登録</span>
-          <a href="https://github.com/haji84/RACE-AI/actions/workflows/keirin-v36-site-daily.yml" target="_blank" rel="noopener noreferrer" style="color:var(--primary);font-weight:700;text-decoration:none;">GitHubで直接実行 ↗</a>
+          <button type="button" class="chip-time" id="btn-sync-now" style="cursor:pointer;background:var(--primary);color:#fff;border-color:var(--primary);" title="最新オッズ＆結果照合を実行">⚡照合</button>
         </div>
       </div>
       <div class="kpi-grid">
@@ -2721,78 +2818,111 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }}
     }}
 
-    const SYNC_TOK_KEY = 'keirin_gh_dispatch_token_v1';
+    const SYNC_WEBHOOK_URL = '';
+    const SYNC_WEBHOOK_KEY = 'keirin_gas_webhook_v1';
+    const GH_WORKFLOW_URL = 'https://github.com/haji84/RACE-AI/actions/workflows/keirin-v36-site-daily.yml';
     let syncRunning = false;
-    function getSavedSyncToken() {{
-      try {{ return (localStorage.getItem(SYNC_TOK_KEY) || '').trim(); }} catch (e) {{ return ''; }}
+    (function initWebhookFromQuery() {{
+      try {{
+        if (typeof location !== 'undefined' && location.search) {{
+          const params = new URLSearchParams(location.search);
+          const wh = (params.get('webhook') || '').trim();
+          if (wh.startsWith('https://script.google.com/macros/s/')) {{
+            localStorage.setItem(SYNC_WEBHOOK_KEY, wh);
+          }}
+        }}
+      }} catch (e) {{}}
+    }})();
+    function getSyncWebhookUrl() {{
+      if (SYNC_WEBHOOK_URL) return SYNC_WEBHOOK_URL;
+      try {{ return (localStorage.getItem(SYNC_WEBHOOK_KEY) || '').trim(); }} catch (e) {{ return ''; }}
+    }}
+    async function pollUntilFresh(btn, prevStamp) {{
+      let updated = false;
+      for (let step = 1; step <= 18; step++) {{
+        if (btn) btn.textContent = '⚡集計 ' + (step * 5) + '秒';
+        await new Promise(r => setTimeout(r, 5000));
+        try {{
+          const cresp = await fetch('./client_data.json?t=' + Date.now(), {{ cache: 'no-store' }});
+          if (cresp.ok) {{
+            const fresh = await cresp.json();
+            if (fresh && Array.isArray(fresh.races)) {{
+              const ns = fresh.races.filter(x => Boolean(x.settlement)).length;
+              const nextStamp = fresh.dayLabel + '|' + fresh.updatedHm + '|' + ns;
+              if (nextStamp !== prevStamp) {{
+                Object.assign(DATA, fresh);
+                syncDataUI();
+                renderActiveTab();
+                updated = true;
+                break;
+              }}
+            }}
+          }}
+        }} catch (e) {{}}
+      }}
+      if (btn) {{
+        btn.textContent = updated ? '✅完了!' : '⚡完了待ち';
+        setTimeout(() => {{ btn.textContent = '⚡照合'; }}, 2500);
+      }}
     }}
     async function triggerServerSync() {{
       if (syncRunning) return;
-      const tok = getSavedSyncToken();
-      const drawer = document.getElementById('sync-drawer');
-      const statusEl = document.getElementById('sync-status-msg');
       const btn = document.getElementById('btn-sync-now');
-      if (!tok) {{
-        if (drawer) drawer.classList.remove('hidden');
-        if (statusEl) {{ statusEl.className = 'muted'; statusEl.textContent = '初回だけ GitHub トークンを貼り付けて「保存して実行」を押してください'; }}
+      const webhookUrl = getSyncWebhookUrl();
+      const prevStamp = DATA.dayLabel + '|' + DATA.updatedHm + '|' + settledAll.length;
+      if (webhookUrl) {{
+        syncRunning = true;
+        if (btn) btn.textContent = '⚡実行中…';
+        try {{
+          await fetch(webhookUrl + (webhookUrl.includes('?') ? '&' : '?') + 't=' + Date.now(), {{ mode: 'no-cors', cache: 'no-store' }});
+          await pollUntilFresh(btn, prevStamp);
+        }} catch (e) {{
+          if (btn) btn.textContent = '⚠️失敗';
+          setTimeout(() => {{ if (btn) btn.textContent = '⚡照合'; }}, 2000);
+        }} finally {{
+          syncRunning = false;
+        }}
         return;
       }}
+      // Zero-token direct launch: open GitHub's Run workflow page (uses existing GitHub Safari login) & auto-poll
+      try {{ window.open(GH_WORKFLOW_URL, '_blank', 'noopener,noreferrer'); }} catch (e) {{}}
       syncRunning = true;
-      const prevStamp = DATA.dayLabel + '|' + DATA.updatedHm + '|' + settledAll.length;
-      if (btn) btn.textContent = '⚡送信中…';
-      if (statusEl) {{ statusEl.className = 'warn'; statusEl.textContent = 'GitHub Actions へ最新照合をリクエスト中…'; }}
       try {{
-        const res = await fetch('https://api.github.com/repos/haji84/RACE-AI/actions/workflows/keirin-v36-site-daily.yml/dispatches', {{
-          method: 'POST',
-          headers: {{
-            'Authorization': 'Bearer ' + tok,
-            'Accept': 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-            'Content-Type': 'application/json',
-          }},
-          body: JSON.stringify({{ ref: 'main' }}),
-        }});
-        if (res.status !== 204 && !res.ok) {{
-          if (drawer) drawer.classList.remove('hidden');
-          if (statusEl) {{ statusEl.className = 'err'; statusEl.textContent = 'トークン認証エラー (HTTP ' + res.status + ')。トークンを再確認してください。'; }}
-          if (btn) btn.textContent = '⚡照合';
-          syncRunning = false;
-          return;
-        }}
-        if (drawer) drawer.classList.add('hidden');
-        // Poll client_data.json every 5s up to 90s until new timestamp arrives
-        let updated = false;
-        for (let step = 1; step <= 18; step++) {{
-          if (btn) btn.textContent = '⚡集計 ' + (step * 5) + '秒';
-          await new Promise(r => setTimeout(r, 5000));
-          try {{
-            const cresp = await fetch('./client_data.json?t=' + Date.now(), {{ cache: 'no-store' }});
-            if (cresp.ok) {{
-              const fresh = await cresp.json();
-              if (fresh && Array.isArray(fresh.races)) {{
-                const ns = fresh.races.filter(x => Boolean(x.settlement)).length;
-                const nextStamp = fresh.dayLabel + '|' + fresh.updatedHm + '|' + ns;
-                if (nextStamp !== prevStamp) {{
-                  Object.assign(DATA, fresh);
-                  syncDataUI();
-                  renderActiveTab();
-                  updated = true;
-                  break;
-                }}
-              }}
-            }}
-          }} catch (e) {{}}
-        }}
-        if (btn) {{
-          btn.textContent = updated ? '✅完了!' : '⚡完了待ち';
-          setTimeout(() => {{ btn.textContent = '⚡照合'; }}, 2500);
-        }}
-      }} catch (e) {{
-        if (btn) btn.textContent = '⚠️失敗';
-        setTimeout(() => {{ if (btn) btn.textContent = '⚡照合'; }}, 2000);
+        await pollUntilFresh(btn, prevStamp);
       }} finally {{
         syncRunning = false;
       }}
+    }}
+
+    function renderLineBanteHtml(race) {{
+      const items = race.lineBante || [];
+      if (!items.length) {{
+        const bCls = race.banteType === 'switcher' ? 'bante switcher' : (race.banteType === 'risk' ? 'bante risk' : 'bante');
+        return '<div class="' + bCls + '"><strong>番手診断：</strong>' + race.banteText + '</div>';
+      }}
+      const rows = items.map(bp => {{
+        const isMain = bp.leadCar === race.top1Car;
+        const cCls = bp.chaseLevel === 'ok' ? 'ok' : (bp.chaseLevel === 'risk' ? 'err' : 'warn');
+        const rCls = bp.resType === 'switcher' ? 'ok' : (bp.resType === 'risk' ? 'err' : 'muted');
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:7px;background:var(--card);border:1px solid ' + (bp.chaseLevel === 'risk' ? 'rgba(220,38,38,0.35)' : (bp.chaseLevel === 'ok' ? 'rgba(22,163,74,0.3)' : 'var(--border)')) + ';font-size:11px;">' +
+          '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
+            '<span class="car car-' + bp.leadCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.leadCar + '</span>' +
+            '<span class="muted">→</span>' +
+            '<span class="car car-' + bp.banteCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.banteCar + '</span>' +
+            '<strong style="white-space:nowrap;">' + bp.banteName + '</strong>' +
+            (isMain ? '<span class="badge badge-ss" style="font-size:9px;padding:0 4px;">軸</span>' : '') +
+            '<span class="' + rCls + '" style="font-size:10px;">[' + bp.resLabel + ']</span>' +
+          '</div>' +
+          '<div style="text-align:right;flex-shrink:0;">' +
+            '<div class="' + cCls + '" style="font-size:11px;font-weight:800;">' + bp.chaseLabel + ' <span style="font-weight:700;">' + bp.follow3Pct.toFixed(0) + '%</span></div>' +
+            '<div class="muted" style="font-size:9.5px;">2着' + bp.follow2Pct.toFixed(0) + '%' + (bp.note ? '・' + bp.note : '') + '</div>' +
+          '</div>' +
+        '</div>';
+      }}).join('');
+      return '<div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;">' +
+        '<div style="font-size:11px;font-weight:800;color:var(--muted);">🧲 各ライン番手の追走診断（前が来た時に千切れず追走できるか）</div>' +
+        rows +
+      '</div>';
     }}
 
     syncDataUI();
@@ -2939,7 +3069,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const detailHtml = !isExpanded ? '' : (
         '<div class="subbox">' + linesHtml(race.lines) +
         '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
-        '<div class="' + bCls + '"><strong>番手診断：</strong>' + race.banteText + '</div>' +
+        renderLineBanteHtml(race) +
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         '</div>' +
         picksSectionHtml +
@@ -3190,7 +3320,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
           settlementBannerHtml(r) +
-          '<div class="subbox">' + linesHtml(r.lines) + '</div>' +
+          '<div class="subbox">' + linesHtml(r.lines) + renderLineBanteHtml(r) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
           marketHtml +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
@@ -3741,18 +3871,6 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     document.getElementById('res-tier-filter').addEventListener('change', e => {{ state.resFilter = e.target.value; renderResultsTab(); }});
     document.getElementById('upd-lbl').addEventListener('click', () => {{ refreshLatestData(true); }});
     document.getElementById('btn-sync-now').addEventListener('click', () => {{ triggerServerSync(); }});
-    document.getElementById('btn-sync-close').addEventListener('click', () => {{ document.getElementById('sync-drawer').classList.add('hidden'); }});
-    document.getElementById('btn-sync-save').addEventListener('click', () => {{
-      const inp = document.getElementById('sync-token-inp');
-      const v = ((inp && inp.value) || '').trim();
-      if (!v) {{
-        document.getElementById('sync-status-msg').textContent = 'トークンを入力してください';
-        return;
-      }}
-      try {{ localStorage.setItem(SYNC_TOK_KEY, v); }} catch (e) {{}}
-      if (inp) inp.value = '';
-      triggerServerSync();
-    }});
     if (typeof document.addEventListener === 'function') {{
       document.addEventListener('visibilitychange', () => {{
         if (document.visibilityState === 'visible') refreshLatestData(false);
