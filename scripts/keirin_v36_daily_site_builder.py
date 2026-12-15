@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 6
+SITE_ALGO_VERSION = 7
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -599,6 +599,62 @@ def compute_line_bante_profiles(
         if hist_hold_pct is not None:
             notes.append(f'実績{hist_hold_pct}%')
 
+        trailing: list[dict[str, Any]] = []
+        p_line_win = p_win.get(lead_car, 0.0) + p_win.get(ban_car, 0.0)
+        front_pts_candidates = [float(x) for x in (l_pts, b_pts) if x is not None and isfinite(float(x))]
+        front_pts = max(front_pts_candidates) if front_pts_candidates else None
+        for pos_idx in range(2, len(g)):
+            t_car = int(g[pos_idx])
+            t_r = riders_by_car.get(t_car) or {}
+            t_name = car_to_name.get(t_car, '')
+            p_t_f3 = p_follow3.get((lead_car, t_car), 0.0) + p_follow3.get((ban_car, t_car), 0.0)
+            p_t_f2 = p_exa.get((lead_car, t_car), 0.0) + p_exa.get((ban_car, t_car), 0.0)
+            t_f3_pct = round(p_t_f3 / p_line_win * 100.0, 1) if p_line_win > 1e-6 else 0.0
+            t_f2_pct = round(p_t_f2 / p_line_win * 100.0, 1) if p_line_win > 1e-6 else 0.0
+
+            t_pts = t_r.get('points')
+            t_age = t_r.get('age')
+            t_pts_gap = round(front_pts - float(t_pts), 1) if (front_pts is not None and t_pts is not None) else 0.0
+            t_age_mult = max(0.5, (float(t_age) - 25.0) / 15.0) if (t_age is not None and isfinite(float(t_age))) else 1.0
+            t_chigire = max(0.0, t_pts_gap) * t_age_mult
+            cascade = (chase_level == 'risk')
+
+            if t_f3_pct >= 42.0 and t_chigire < 4.5 and not cascade:
+                t_level, t_label = 'ok', '🟢 追走◎'
+            elif (
+                t_f3_pct < 24.0
+                or t_chigire >= 8.0
+                or (t_pts_gap >= 5.5 and (t_age or 0) >= 40)
+                or (cascade and t_f3_pct < 35.0)
+            ):
+                t_level, t_label = 'risk', '🔴 千切れ警戒'
+            else:
+                t_level, t_label = 'mid', '🟡 追走◯'
+
+            t_notes: list[str] = []
+            if t_pts_gap >= 3.5:
+                t_notes.append(f'得点-{t_pts_gap:.1f}')
+            elif t_pts_gap <= -1.5:
+                t_notes.append(f'格上+{abs(t_pts_gap):.1f}')
+            if t_age is not None and int(t_age) >= 44 and t_pts_gap >= 2.0:
+                t_notes.append(f'{int(t_age)}歳')
+            if t_f2_pct >= 18.0:
+                t_notes.append('ズブ注意')
+            if cascade:
+                t_notes.append('番手千切れ連動')
+
+            trailing.append({
+                'pos': pos_idx + 1,
+                'car': t_car,
+                'name': t_name,
+                'follow2Pct': t_f2_pct,
+                'follow3Pct': t_f3_pct,
+                'ptsGap': t_pts_gap,
+                'chaseLevel': t_level,
+                'chaseLabel': t_label,
+                'note': '・'.join(t_notes),
+            })
+
         profiles.append({
             'line': list(g),
             'leadCar': lead_car,
@@ -613,8 +669,104 @@ def compute_line_bante_profiles(
             'resFull': resilience_full,
             'resType': res_type,
             'note': '・'.join(notes),
+            'trailing': trailing,
         })
     return profiles
+
+
+def compute_pace_battle_profile(
+    card: dict[str, Any],
+    *,
+    car_to_name: dict[int, str],
+    race_signals: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Diagnose front-runner pace battle (先行同士の踏み合い・消耗) vs solo-lead calm pace."""
+    riders = card.get('riders') or []
+    riders_by_car = {int(r['car']): r for r in riders}
+    line_groups = card.get('line_groups') or []
+    is_girls = card.get('competition') == 'GIRLS'
+    contested = bool(card.get('line_contested'))
+    rs = race_signals or {}
+    b_clash = float(rs.get('race_leader_b_clash', 0.0) or 0.0)
+
+    candidates: list[dict[str, Any]] = []
+    if is_girls or not line_groups:
+        for r in riders:
+            c = int(r['car'])
+            bc = int(r.get('b_count') or 0)
+            st = str(r.get('style') or '')
+            if bc >= 5 or st == 'NIGE':
+                candidates.append({
+                    'car': c,
+                    'name': car_to_name.get(c, str(r.get('name') or '')),
+                    'bCount': bc,
+                    'style': st,
+                    'lineLen': 1,
+                    'pts': float(r.get('points') or 0.0),
+                })
+    else:
+        for g in line_groups:
+            if not g:
+                continue
+            lead_car = int(g[0])
+            r = riders_by_car.get(lead_car) or {}
+            bc = int(r.get('b_count') or 0)
+            st = str(r.get('style') or '')
+            if bc >= 5 or st == 'NIGE':
+                candidates.append({
+                    'car': lead_car,
+                    'name': car_to_name.get(lead_car, str(r.get('name') or '')),
+                    'bCount': bc,
+                    'style': st,
+                    'lineLen': len(g),
+                    'pts': float(r.get('points') or 0.0),
+                })
+
+    candidates.sort(key=lambda x: (-x['bCount'], -x['pts'], x['car']))
+    strong_nige = [x for x in candidates if x['bCount'] >= 7 or (x['style'] == 'NIGE' and x['bCount'] >= 4)]
+    clash_pct = int(round(min(100.0, max(0.0, b_clash * 100.0))))
+
+    if contested:
+        level = 'danger'
+        label = '🔴 番手競り・ライン消耗警戒'
+        summary = '番手競りで主導権ラインが消耗しやすく、別線強襲・波乱に注意'
+    elif (
+        b_clash >= 0.35
+        or len(strong_nige) >= 3
+        or (len(strong_nige) >= 2 and strong_nige[1]['bCount'] >= 10 and b_clash >= 0.22)
+    ):
+        level = 'danger'
+        label = '🔴 先行激突・消耗警戒'
+        summary = '先行同士のもがき合い共倒れリスク高 → 中団捲り・追い込み有利'
+    elif b_clash >= 0.18 or len(strong_nige) >= 2:
+        level = 'warn'
+        label = '🟡 先行踏み合い注意'
+        summary = '先行候補が複数おり、主導権争いで終盤失速の可能性'
+    elif len(strong_nige) == 1:
+        level = 'calm'
+        label = '🟢 先行1車・マイペース有利'
+        summary = '単騎先行ペースで前残り・ライン決着が濃厚'
+    else:
+        level = 'slow'
+        label = '⚪ 先行不在・捲り勝負'
+        summary = '積極先行が薄くスローからの瞬発力・捲り勝負'
+
+    return {
+        'level': level,
+        'label': label,
+        'summary': summary,
+        'bClashPct': clash_pct,
+        'nigeCount': len(strong_nige),
+        'runners': [
+            {
+                'car': x['car'],
+                'name': x['name'],
+                'bCount': x['bCount'],
+                'lineLen': x['lineLen'],
+            }
+            for x in (strong_nige or candidates)[:3]
+        ],
+    }
 
 
 def compute_upset_profile(
@@ -1716,6 +1868,11 @@ def build_live_payload(
                 car_to_name=car_to_name,
                 rider_hist_fn=lambda nm: hidx.rider_features(nm, today_ymd, it['vcode']),
             )
+            pace_battle_profile = compute_pace_battle_profile(
+                card,
+                car_to_name=car_to_name,
+                race_signals=race_signals,
+            )
             bante_info = None
             bante_type = 'standard'
             for bp in line_bante_profiles:
@@ -1808,6 +1965,7 @@ def build_live_payload(
                 'bante_resilience': bante_info,
                 'bante_type': bante_type,
                 'line_bante_profiles': line_bante_profiles,
+                'pace_battle': pace_battle_profile,
                 'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
                 'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
                 'top6_prob': round(fsum(p for _, p in tri_ranked[:6]), 4),
@@ -2113,6 +2271,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'banteText': bante,
             'banteType': bante_type,
             'lineBante': r.get('line_bante_profiles') or [],
+            'paceBattle': r.get('pace_battle') or None,
             'snapshotKind': r.get('snapshot_kind') or '事前確定',
             'probs': {
                 '2': round(float(r.get('top2_prob', sum(float(x.get('prob', 0)) for x in sq2[:2]))) * 100, 1),
@@ -2894,6 +3053,27 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }}
     }}
 
+    function renderPaceBattleHtml(race) {{
+      const pb = race.paceBattle;
+      if (!pb) return '';
+      const borderCol = pb.level === 'danger' ? 'rgba(220,38,38,0.45)' : (pb.level === 'warn' ? 'rgba(217,119,6,0.4)' : (pb.level === 'calm' ? 'rgba(22,163,74,0.35)' : 'var(--border)'));
+      const lblCls = pb.level === 'danger' ? 'err' : (pb.level === 'warn' ? 'warn' : (pb.level === 'calm' ? 'ok' : 'muted'));
+      const runners = (pb.runners || []).map(rn =>
+        '<span style="display:inline-flex;align-items:center;gap:2px;white-space:nowrap;">' +
+          '<span class="car car-' + rn.car + '" style="width:16px;height:16px;font-size:9.5px;">' + rn.car + '</span>' +
+          '<span>' + rn.name + '(B' + rn.bCount + ')</span>' +
+        '</span>'
+      ).join('<span class="muted" style="margin:0 2px;">vs</span>');
+      return '<div style="padding:5px 7px;border-radius:8px;background:var(--card);border:1px solid ' + borderCol + ';font-size:11px;display:flex;flex-direction:column;gap:3px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          '<strong class="' + lblCls + '">🔥 先行展開：' + pb.label + '</strong>' +
+          (pb.bClashPct > 0 ? '<span class="muted" style="font-size:10px;">衝突度' + pb.bClashPct + '%</span>' : '') +
+        '</div>' +
+        '<div class="muted" style="font-size:10px;">' + pb.summary + '</div>' +
+        (runners ? '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:10.5px;">' + runners + '</div>' : '') +
+      '</div>';
+    }}
+
     function renderLineBanteHtml(race) {{
       const items = race.lineBante || [];
       if (!items.length) {{
@@ -2904,23 +3084,40 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const isMain = bp.leadCar === race.top1Car;
         const cCls = bp.chaseLevel === 'ok' ? 'ok' : (bp.chaseLevel === 'risk' ? 'err' : 'warn');
         const rCls = bp.resType === 'switcher' ? 'ok' : (bp.resType === 'risk' ? 'err' : 'muted');
-        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:7px;background:var(--card);border:1px solid ' + (bp.chaseLevel === 'risk' ? 'rgba(220,38,38,0.35)' : (bp.chaseLevel === 'ok' ? 'rgba(22,163,74,0.3)' : 'var(--border)')) + ';font-size:11px;">' +
-          '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
-            '<span class="car car-' + bp.leadCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.leadCar + '</span>' +
-            '<span class="muted">→</span>' +
-            '<span class="car car-' + bp.banteCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.banteCar + '</span>' +
-            '<strong style="white-space:nowrap;">' + bp.banteName + '</strong>' +
-            (isMain ? '<span class="badge badge-ss" style="font-size:9px;padding:0 4px;">軸</span>' : '') +
-            '<span class="' + rCls + '" style="font-size:10px;">[' + bp.resLabel + ']</span>' +
+        const trailingRows = (bp.trailing || []).map(tr => {{
+          const tcCls = tr.chaseLevel === 'ok' ? 'ok' : (tr.chaseLevel === 'risk' ? 'err' : 'warn');
+          return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 6px 2px 14px;border-top:1px dashed var(--border);font-size:10.5px;">' +
+            '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
+              '<span class="muted">└ ' + tr.pos + '番手</span>' +
+              '<span class="car car-' + tr.car + '" style="width:16px;height:16px;font-size:9.5px;">' + tr.car + '</span>' +
+              '<strong style="white-space:nowrap;">' + tr.name + '</strong>' +
+            '</div>' +
+            '<div style="text-align:right;flex-shrink:0;">' +
+              '<div class="' + tcCls + '" style="font-size:10.5px;font-weight:800;">' + tr.chaseLabel + ' <span style="font-weight:700;">' + tr.follow3Pct.toFixed(0) + '%</span></div>' +
+              '<div class="muted" style="font-size:9px;">2着' + tr.follow2Pct.toFixed(0) + '%' + (tr.note ? '・' + tr.note : '') + '</div>' +
+            '</div>' +
+          '</div>';
+        }}).join('');
+        return '<div style="border-radius:7px;background:var(--card);border:1px solid ' + (bp.chaseLevel === 'risk' ? 'rgba(220,38,38,0.35)' : (bp.chaseLevel === 'ok' ? 'rgba(22,163,74,0.3)' : 'var(--border)')) + ';font-size:11px;overflow:hidden;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;">' +
+            '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
+              '<span class="car car-' + bp.leadCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.leadCar + '</span>' +
+              '<span class="muted">→</span>' +
+              '<span class="car car-' + bp.banteCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.banteCar + '</span>' +
+              '<strong style="white-space:nowrap;">' + bp.banteName + '</strong>' +
+              (isMain ? '<span class="badge badge-ss" style="font-size:9px;padding:0 4px;">軸</span>' : '') +
+              '<span class="' + rCls + '" style="font-size:10px;">[' + bp.resLabel + ']</span>' +
+            '</div>' +
+            '<div style="text-align:right;flex-shrink:0;">' +
+              '<div class="' + cCls + '" style="font-size:11px;font-weight:800;">' + bp.chaseLabel + ' <span style="font-weight:700;">' + bp.follow3Pct.toFixed(0) + '%</span></div>' +
+              '<div class="muted" style="font-size:9.5px;">2着' + bp.follow2Pct.toFixed(0) + '%' + (bp.note ? '・' + bp.note : '') + '</div>' +
+            '</div>' +
           '</div>' +
-          '<div style="text-align:right;flex-shrink:0;">' +
-            '<div class="' + cCls + '" style="font-size:11px;font-weight:800;">' + bp.chaseLabel + ' <span style="font-weight:700;">' + bp.follow3Pct.toFixed(0) + '%</span></div>' +
-            '<div class="muted" style="font-size:9.5px;">2着' + bp.follow2Pct.toFixed(0) + '%' + (bp.note ? '・' + bp.note : '') + '</div>' +
-          '</div>' +
+          trailingRows +
         '</div>';
       }}).join('');
       return '<div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;">' +
-        '<div style="font-size:11px;font-weight:800;color:var(--muted);">🧲 各ライン番手の追走診断（前が来た時に千切れず追走できるか）</div>' +
+        '<div style="font-size:11px;font-weight:800;color:var(--muted);">🧲 各ライン番手・3番手の追走診断（千切れず追走できるか）</div>' +
         rows +
       '</div>';
     }}
@@ -3069,6 +3266,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const detailHtml = !isExpanded ? '' : (
         '<div class="subbox">' + linesHtml(race.lines) +
         '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
+        renderPaceBattleHtml(race) +
         renderLineBanteHtml(race) +
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         '</div>' +
@@ -3320,7 +3518,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
           settlementBannerHtml(r) +
-          '<div class="subbox">' + linesHtml(r.lines) + renderLineBanteHtml(r) + '</div>' +
+          '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
           marketHtml +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
