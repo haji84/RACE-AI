@@ -2591,13 +2591,25 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       background: var(--bg); color: var(--fg);
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
       font-size: 14px; line-height: 1.5;
-      overflow-x: hidden;
+      overflow-x: clip;
     }}
     .shell {{ max-width: 480px; margin: 0 auto; padding-bottom: 84px; }}
     .header {{
-      position: sticky; top: 0; z-index: 20;
       background: var(--card); border-bottom: 1px solid var(--border);
-      padding: 10px 12px;
+      padding: 10px 12px 8px;
+    }}
+    .sticky-dock {{
+      position: sticky; top: 0; z-index: 30;
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 6px 12px 7px;
+      box-shadow: 0 2px 8px rgba(15,23,42,0.06);
+    }}
+    .sticky-filter {{
+      position: sticky; top: var(--ctrl-h, 74px); z-index: 25;
+      background: var(--bg);
+      margin: -4px -12px 0; padding: 6px 12px 7px;
+      border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
     }}
     .row {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; }}
     .badge {{
@@ -2800,7 +2812,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         <div class="kpi-box"><div class="muted">AI波乱</div><div class="kpi-val" style="color:var(--purple)" id="k-upset">0R</div></div>
         <div class="kpi-box"><div class="muted">結果確定</div><div class="kpi-val" style="color:var(--success)" id="k-settled">0R</div></div>
       </div>
-      <div id="ctrl-panel" class="ctrl-wrap">
+    </header>
+    <div id="ctrl-dock" class="sticky-dock">
+      <div id="ctrl-panel" class="ctrl-wrap" style="margin-top:0;">
         <div class="ctrl-row">
           <span class="ctrl-lbl">買い方</span>
           <div class="btn-grp-5">
@@ -2820,7 +2834,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           </div>
         </div>
       </div>
-    </header>
+    </div>
 
     <main class="main">
       <!-- TAB 1: 本日の勝負 (SS+ / SS / S) -->
@@ -2828,29 +2842,31 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         <div id="ev-radar-box" style="display:flex;flex-direction:column;gap:8px;"></div>
         <div>
           <div style="font-size:15px;font-weight:800;">本日の勝負レース（SS+・SS・S）</div>
-          <div class="muted">5万R学習・3モデル融合・全レースは下の「📋 全R」タブで閲覧可能</div>
+          <div class="muted">7.8万R学習・v4.2融合・全レースは下の「📋 全R」タブで閲覧可能</div>
         </div>
-        <div class="pill-wrap">
-          <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
-          <button type="button" class="pill-btn" data-prank="EV">💎EV1.0+ (<span id="cnt-p-ev">0</span>)</button>
-          <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
-          <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
-        </div>
-        <div class="grid3" style="text-align:left;">
-          <select id="picks-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
-          <select id="picks-status" class="sel" style="width:100%">
-            <option value="ALL">確定含む</option>
-            <option value="UPCOMING">発走前のみ</option>
-            <option value="SETTLED">結果確定</option>
-          </select>
-          <select id="picks-sort" class="sel" style="width:100%">
-            <option value="rank">信頼度順</option>
-            <option value="time">締切順</option>
-            <option value="ev">期待値EV順</option>
-          </select>
+        <div class="sticky-filter">
+          <div class="pill-wrap">
+            <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
+            <button type="button" class="pill-btn" data-prank="EV">💎EV1.0+ (<span id="cnt-p-ev">0</span>)</button>
+            <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
+            <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
+          </div>
+          <div class="grid3" style="text-align:left;">
+            <select id="picks-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
+            <select id="picks-status" class="sel" style="width:100%">
+              <option value="ALL">確定含む</option>
+              <option value="UPCOMING">発走前のみ</option>
+              <option value="SETTLED">結果確定</option>
+            </select>
+            <select id="picks-sort" class="sel" style="width:100%">
+              <option value="rank">信頼度順</option>
+              <option value="time">締切順</option>
+              <option value="ev">期待値EV順</option>
+            </select>
+          </div>
         </div>
         <div id="cards-picks" style="display:flex;flex-direction:column;gap:12px;"></div>
-        <div class="card muted">※ 毎日 07:11〜24:52 に約15分間隔で自動結果照合・オッズ更新を行います。右上の「更新 🔄」をタップすると最新結果をすぐ再読込できます。予想本体は100%オッズ非依存です。</div>
+        <div class="card muted">※ 毎日 07:13〜24:43 に約4分間隔の連続ライブ巡回で自動結果照合・オッズ更新・欠場再予想を行います。右上の「更新 🔄」をタップすると最新結果をすぐ再読込できます。予想本体は100%オッズ非依存です。</div>
       </section>
 
       <!-- TAB 2: 全レース (信頼度別・開催場別) -->
@@ -2859,28 +2875,30 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div style="font-size:15px;font-weight:800;">全レース予想（本日全会場・全R掲載）</div>
           <div class="muted">本日開催の全レースを会場ごと・締切順・信頼度別で絞込</div>
         </div>
-        <div class="pill-wrap">
-          <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="EV">💎EV1.0+ (<span id="cnt-a-ev">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="SS">👑SS (<span id="cnt-a-ss">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="S">🔥S (<span id="cnt-a-s">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="A">⭐A (<span id="cnt-a-a">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="B">📌B (<span id="cnt-a-b">0</span>)</button>
-          <button type="button" class="pill-btn" data-atier="UPSET">💥波乱 (<span id="cnt-a-up">0</span>)</button>
-        </div>
-        <div class="grid3" style="text-align:left;">
-          <select id="all-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
-          <select id="all-status" class="sel" style="width:100%">
-            <option value="ALL">全状態</option>
-            <option value="UPCOMING">発走前のみ</option>
-            <option value="SETTLED">結果確定</option>
-          </select>
-          <select id="all-sort" class="sel" style="width:100%">
-            <option value="conf">信頼度順</option>
-            <option value="time">締切順</option>
-            <option value="ev">期待値EV順</option>
-            <option value="upset">AI荒れ確率順</option>
-          </select>
+        <div class="sticky-filter">
+          <div class="pill-wrap">
+            <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="EV">💎EV1.0+ (<span id="cnt-a-ev">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="SS">👑SS (<span id="cnt-a-ss">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="S">🔥S (<span id="cnt-a-s">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="A">⭐A (<span id="cnt-a-a">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="B">📌B (<span id="cnt-a-b">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="UPSET">💥波乱 (<span id="cnt-a-up">0</span>)</button>
+          </div>
+          <div class="grid3" style="text-align:left;">
+            <select id="all-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
+            <select id="all-status" class="sel" style="width:100%">
+              <option value="ALL">全状態</option>
+              <option value="UPCOMING">発走前のみ</option>
+              <option value="SETTLED">結果確定</option>
+            </select>
+            <select id="all-sort" class="sel" style="width:100%">
+              <option value="conf">信頼度順</option>
+              <option value="time">締切順</option>
+              <option value="ev">期待値EV順</option>
+              <option value="upset">AI荒れ確率順</option>
+            </select>
+          </div>
         </div>
         <div id="cards-all" style="display:flex;flex-direction:column;gap:10px;"></div>
       </section>
@@ -2896,22 +2914,24 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <div class="muted">荒れ確率83%以上（大荒れ特化）は<strong>荒れ率88〜91%・万車券率52〜56%</strong>。着順不問の<strong>2車複6点（的中56〜64%/ROI 80%）</strong>・<strong>3連複6点（的中39〜47%/ROI 79%）</strong>、高配当狙いなら<strong>2車単6点（ROI 83%）</strong>・<strong>3連単12点（ROI 82%）</strong>が最強です。</div>
           <div class="muted" style="font-size:11px;">※ 単騎は47,663R検証に基づき <strong>単騎自力捲り（逃/両＝頭狙い）</strong> と <strong>単騎切替差し（追＝2・3着ヒモ狙い）</strong> に自動分離しています。</div>
         </div>
-        <div class="pill-wrap">
-          <button type="button" class="pill-btn active" data-ulvl="ALL">すべて (<span id="cnt-u-all">0</span>)</button>
-          <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 (<span id="cnt-u-big">0</span>)</button>
-          <button type="button" class="pill-btn" data-ulvl="MID">🟠 波乱含み (<span id="cnt-u-mid">0</span>)</button>
-        </div>
-        <div class="grid3" style="text-align:left;">
-          <select id="upset-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
-          <select id="upset-status" class="sel" style="width:100%">
-            <option value="ALL">確定含む</option>
-            <option value="UPCOMING">発走前のみ</option>
-            <option value="SETTLED">結果確定</option>
-          </select>
-          <select id="upset-sort" class="sel" style="width:100%">
-            <option value="upset">AI荒れ順</option>
-            <option value="time">締切順</option>
-          </select>
+        <div class="sticky-filter">
+          <div class="pill-wrap">
+            <button type="button" class="pill-btn active" data-ulvl="ALL">すべて (<span id="cnt-u-all">0</span>)</button>
+            <button type="button" class="pill-btn" data-ulvl="BIG">🔴 大荒れ特化 (<span id="cnt-u-big">0</span>)</button>
+            <button type="button" class="pill-btn" data-ulvl="MID">🟠 波乱含み (<span id="cnt-u-mid">0</span>)</button>
+          </div>
+          <div class="grid3" style="text-align:left;">
+            <select id="upset-venue" class="sel" style="width:100%"><option value="ALL">全開催場</option></select>
+            <select id="upset-status" class="sel" style="width:100%">
+              <option value="ALL">確定含む</option>
+              <option value="UPCOMING">発走前のみ</option>
+              <option value="SETTLED">結果確定</option>
+            </select>
+            <select id="upset-sort" class="sel" style="width:100%">
+              <option value="upset">AI荒れ順</option>
+              <option value="time">締切順</option>
+            </select>
+          </div>
         </div>
         <div class="btn-grp-4">
           <button type="button" class="seg-btn active" data-umkt="qui6">2車複6点</button>
@@ -3469,6 +3489,30 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         (rows ? '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:4px 0;">💴 自動トリガミ回避配分（1,000円基準）</div>' + rows + '</div>' : '');
     }}
 
+    function calcUpsetStakes(race, mode, budget) {{
+      const scSet = getManualScratchSet(race.id);
+      const n = mode === '2' ? 2 : (mode === 'dyn' ? 4 : parseInt(mode, 10));
+      const baseUpset = filterScratchCombos(race.upsetPicks, scSet);
+      const seen = new Set(baseUpset.map(x => x.combo));
+      const pool = baseUpset.slice();
+      if (pool.length < n) {{
+        filterScratchCombos(race.trifecta, scSet).forEach(t => {{
+          if (pool.length < n && !seen.has(t.combo)) {{
+            seen.add(t.combo);
+            pool.push({{ combo: t.combo, prob: t.prob, tag: '本線補完' }});
+          }}
+        }});
+      }}
+      const items = pool.slice(0, n);
+      if (!items.length) return [];
+      const basePer = Math.max(100, Math.floor(budget / items.length / 100) * 100);
+      let rem = Math.max(0, Math.round((budget - basePer * items.length) / 100));
+      return items.map((it, idx) => {{
+        const extra = idx < rem ? 100 : 0;
+        return Object.assign({{}}, it, {{ stake: basePer + extra }});
+      }});
+    }}
+
     function settlementBannerHtml(race) {{
       const st = race.settlement;
       if (!st) return '';
@@ -3478,9 +3522,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const exaStr = st.exaCombo ? ('2車単 ' + st.exaCombo + (st.exaPayout ? ' ' + st.exaPayout.toLocaleString() + '円' : '')) : '';
       const unordStr = (st.trioCombo ? ('3連複 ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '')) : '') +
         (st.quiCombo ? (' / 2車複 ' + st.quiCombo + (st.quiPayout ? ' ' + st.quiPayout.toLocaleString() + '円' : '')) : '');
-      const plStr = st.profit6 !== null && st.profit6 !== undefined
-        ? ('6点収支: <strong class="' + (st.profit6 >= 0 ? 'ok' : 'err') + '">' + fmtYen(st.profit6) + '</strong>')
-        : '';
+
+      // Dynamic P/L matching the user's currently selected mode & budget
+      let plStr = '';
+      if (st.triPayout !== null && st.triPayout !== undefined) {{
+        const isUpsetTier = race.tier === 'UPSET';
+        const curPicks = isUpsetTier ? calcUpsetStakes(race, state.mode, state.budget) : calcStakes(race, state.mode, state.budget);
+        const curStake = curPicks.reduce((s, p) => s + p.stake, 0);
+        const hitPick = curPicks.find(p => p.combo === st.triCombo);
+        const curRet = hitPick ? Math.round((hitPick.stake * st.triPayout) / 100) : 0;
+        const curProfit = curRet - curStake;
+        const lbl = isUpsetTier ? ('穴' + curPicks.length + '点収支') : (modeLabel(state.mode, curPicks.length).replace('3連単 ', '') + '収支');
+        plStr = lbl + ': <strong class="' + (curProfit >= 0 ? 'ok' : 'err') + '">' + fmtYen(curProfit) + '</strong>';
+      }}
       const rankStr = st.hitRank ? ('・AI ' + st.hitRank + '位的中') : '';
       const upsetTag = st.isBigUpset ? ' <span class="badge badge-upset">万車券</span>' : (st.isMidUpset ? ' <span class="badge" style="background:var(--warning);color:#fff;">中穴</span>' : '');
       return '<div class="' + bCls + '">' +
@@ -3504,7 +3558,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const exaList = filterScratchCombos(race.exacta, scSet);
       const trioList = filterScratchCombos(race.trio, scSet);
       const quiList = filterScratchCombos(race.quinella, scSet);
-      const upsetList = filterScratchCombos(race.upsetPicks, scSet);
+      const upsetStaked = calcUpsetStakes(race, state.mode, state.budget);
+      const upsetTotal = upsetStaked.reduce((s, p) => s + p.stake, 0);
+      const unordPer = Math.max(100, Math.floor(state.budget / 6 / 100) * 100);
       const shownProb = scSet.size
         ? Math.min(99.9, picks.reduce((s, p) => s + Number(p.prob || 0), 0))
         : race.probs[state.mode];
@@ -3519,17 +3575,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       const isUpsetTier = race.tier === 'UPSET';
       const picksSectionHtml = isUpsetTier ? (
-        '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い6点推奨。</div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（年間的中56〜64% / ROI 80%）</div><div class="exa-wrap">' +
+        '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い推奨。</div>' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中56〜64%）</div><div class="exa-wrap">' +
           quiList.map(q => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（年間的中39〜47% / ROI 79%）</div><div class="exa-wrap">' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中39〜47%）</div><div class="exa-wrap">' +
           trioList.map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
-        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い 6点（本命スジ除外・各100円）</div>' +
-          upsetList.map(p => {{
+        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い ' + upsetStaked.length + '点（計 ' + upsetTotal.toLocaleString() + '円）</div>' +
+          upsetStaked.map(p => {{
             const isWinCombo = st && st.triCombo === p.combo;
-            return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+            return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
           }}).join('') +
         '</div>'
       ) : (
@@ -3627,11 +3683,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }});
     }}
 
+    function syncStickyOffset() {{
+      const dock = document.getElementById('ctrl-dock');
+      const h = (dock && !dock.classList.contains('hidden')) ? dock.offsetHeight : 0;
+      document.documentElement.style.setProperty('--ctrl-h', h + 'px');
+    }}
+
     function switchToTab(tabName) {{
       state.tab = tabName;
       ['picks', 'all', 'upset', 'jusho', 'results'].forEach(k => document.getElementById('sec-' + k).classList.toggle('hidden', k !== state.tab));
-      document.getElementById('ctrl-panel').classList.toggle('hidden', state.tab !== 'picks' && state.tab !== 'all');
+      const dock = document.getElementById('ctrl-dock');
+      if (dock) dock.classList.toggle('hidden', state.tab !== 'picks' && state.tab !== 'all' && state.tab !== 'upset');
       document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === state.tab));
+      syncStickyOffset();
       renderActiveTab();
     }}
 
@@ -3798,30 +3862,35 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           ? r.darkHorses.map(d => '<div class="row" style="padding:4px 0;border-bottom:1px solid var(--border);"><span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;"><span class="car car-' + d.car + '">' + d.car + '</span>' + d.name + ' <span class="muted">(得点' + d.ptsRank + '位)</span></span><span style="font-size:11px;font-weight:700;color:var(--purple);">' + d.tag + '・3着内' + d.top3Pct.toFixed(0) + '%</span></div>').join('')
           : '<div class="muted">突出した単独伏兵なし（ライン全体の混戦）</div>';
 
+        const uPer = Math.max(100, Math.floor(state.budget / 6 / 100) * 100);
+        const uRem = Math.max(0, Math.round((state.budget - uPer * 6) / 100));
+        const uStake = idx => (uPer + (idx < uRem ? 100 : 0)).toLocaleString() + '円';
         let marketHtml = '';
         if (state.upsetMarket === 'qui6') {{
-          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🛡️ 2車複 上位6点（着順不問・年間的中56〜64% / ROI 80%）</div>' +
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🛡️ 2車複 上位6点（予算 ' + state.budget.toLocaleString() + '円 / 的中56〜64%）</div>' +
             r.quinella.map((q, i) => {{
               const hit = st && st.quiCombo === q.combo;
-              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + q.combo + '</span><span class="muted">' + q.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + q.combo + '</span><span class="muted">' + q.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">' + uStake(i) + '</div></div>';
             }}).join('') + '</div>';
         }} else if (state.upsetMarket === 'trio6') {{
-          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🎯 3連複 上位6点（着順不問・年間的中39〜47% / ROI 79%）</div>' +
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--primary);">🎯 3連複 上位6点（予算 ' + state.budget.toLocaleString() + '円 / 的中39〜47%）</div>' +
             r.trio.map((t, i) => {{
               const hit = st && st.trioCombo === t.combo;
-              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + t.combo + '</span><span class="muted">' + t.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 4 ? 'tier-main' : 'tier-sub') + '">' + (i < 4 ? '上位4' : '押さえ') + '</span><span class="combo">' + t.combo + '</span><span class="muted">' + t.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">' + uStake(i) + '</div></div>';
             }}).join('') + '</div>';
         }} else if (state.upsetMarket === 'exa6') {{
-          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--warning);">⚡ 2車単 融合6点（大荒れ時 年間ROI 82.6%）</div>' +
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--warning);">⚡ 2車単 融合6点（予算 ' + state.budget.toLocaleString() + '円 / 大荒れROI 82.6%）</div>' +
             r.exacta.slice(0, 6).map((e, i) => {{
               const hit = st && st.exaCombo === e.combo;
-              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 3 ? 'tier-hot' : 'tier-sub') + '">' + (i + 1) + '位</span><span class="combo">' + e.combo + '</span><span class="muted">' + e.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+              return '<div class="pick-row' + (hit ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 3 ? 'tier-hot' : 'tier-sub') + '">' + (i + 1) + '位</span><span class="combo">' + e.combo + '</span><span class="muted">' + e.prob.toFixed(1) + '%</span>' + (hit ? ' <span class="ok">🎯的中!</span>' : '') + '</div><div class="stake">' + uStake(i) + '</div></div>';
             }}).join('') + '</div>';
         }} else {{
-          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い6点（本命スジ除外・各100円）</div>' +
-            r.upsetPicks.map(p => {{
+          const uPicks = calcUpsetStakes(r, state.mode, state.budget);
+          const uTot = uPicks.reduce((s, p) => s + p.stake, 0);
+          marketHtml = '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い ' + uPicks.length + '点（計 ' + uTot.toLocaleString() + '円）</div>' +
+            uPicks.map(p => {{
               const hitU = st && st.triCombo === p.combo;
-              return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
+              return '<div class="pick-row' + (hitU ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (hitU ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
             }}).join('') + '</div>' +
             '<div class="muted" style="font-size:11px;">3連単融合上位6点（大荒れ時ROI 82%）: ' + r.trifecta.slice(0, 6).map(x => x.combo).join(' / ') + '</div>';
         }}
@@ -4391,14 +4460,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
 
     document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => {{
-      state.tab = b.dataset.tab;
-      ['picks', 'all', 'upset', 'jusho', 'results'].forEach(k => document.getElementById('sec-' + k).classList.toggle('hidden', k !== state.tab));
-      document.getElementById('ctrl-panel').classList.toggle('hidden', state.tab !== 'picks' && state.tab !== 'all');
-      document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === state.tab));
-      renderActiveTab();
+      switchToTab(b.dataset.tab);
       window.scrollTo({{ top: 0, behavior: 'smooth' }});
     }}));
+    window.addEventListener('resize', syncStickyOffset);
 
+    syncStickyOffset();
     renderPicksTab();
     refreshLatestData(false);
   </script>
