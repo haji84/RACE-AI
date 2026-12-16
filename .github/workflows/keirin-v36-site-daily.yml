@@ -134,30 +134,24 @@ jobs:
           if [ -f "$site_out/client_data.json" ]; then
             cp "$site_out/client_data.json" "$gh_dir/client_data.json"
             mkdir -p "$gh_dir/archive"
-            python3 - "$site_out/client_data.json" "$gh_dir/archive" <<'PY'
-import json, shutil, sys
-from pathlib import Path
-src = Path(sys.argv[1])
-arch_dir = Path(sys.argv[2])
-cd = json.loads(src.read_text(encoding='utf-8'))
-ymd = str(cd.get('todayYmd') or '').strip()
-if len(ymd) == 8 and ymd.isdigit():
-    shutil.copy2(src, arch_dir / f'{ymd}.json')
-items = []
-for p in sorted(arch_dir.glob('20??????.json'), reverse=True)[:60]:
-    try:
-        d = json.loads(p.read_text(encoding='utf-8'))
-        races = d.get('races') or []
-        items.append({
-            'ymd': p.stem,
-            'dayLabel': d.get('dayLabel') or p.stem,
-            'total': len(races),
-            'settled': sum(1 for x in races if x.get('settlement')),
-        })
-    except Exception:
-        pass
-(arch_dir / 'index.json').write_text(json.dumps(items, ensure_ascii=False), encoding='utf-8')
-PY
+            python3 -c 'import textwrap; exec(textwrap.dedent("""
+              import json, shutil, sys
+              from pathlib import Path
+              src, arch_dir = Path(sys.argv[1]), Path(sys.argv[2])
+              cd = json.loads(src.read_text(encoding="utf-8"))
+              ymd = str(cd.get("todayYmd") or "").strip()
+              if len(ymd) == 8 and ymd.isdigit():
+                  shutil.copy2(src, arch_dir / f"{ymd}.json")
+              items = []
+              for p in sorted(arch_dir.glob("20??????.json"), reverse=True)[:60]:
+                  try:
+                      d = json.loads(p.read_text(encoding="utf-8"))
+                      races = d.get("races") or []
+                      items.append({"ymd": p.stem, "dayLabel": d.get("dayLabel") or p.stem, "total": len(races), "settled": sum(1 for x in races if x.get("settlement"))})
+                  except Exception:
+                      pass
+              (arch_dir / "index.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+            """))' "$site_out/client_data.json" "$gh_dir/archive"
           fi
           if [ -f "$site_out/history_summary.json" ]; then
             cp "$site_out/history_summary.json" "$gh_dir/history_summary.json"
