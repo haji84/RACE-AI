@@ -2,10 +2,10 @@ name: KEIRIN v3.6 Daily Mobile Site Auto-Deploy
 
 on:
   schedule:
-    # 毎日 日本時間 07:11〜08:41（モーニング全レース事前予想＆前日分DBキャッシュ更新・オフピーク分）
-    - cron: '11,41 22-23 * * *'
-    # 日本時間 09:07〜24:52 毎時15分ごと（オフピーク分・レース終了ごとの自動結果照合＆更新）
-    - cron: '7,22,37,52 0-15 * * *'
+    # 毎日 日本時間 07:13〜08:43（モーニング全レース事前予想＆前日分DBキャッシュ更新）
+    - cron: '13,43 22-23 * * *'
+    # 日本時間 09:13〜24:43 毎時30分ごと起動 → 1回の起動で4分おきに最大36分間ライブ巡回
+    - cron: '13,43 0-15 * * *'
   workflow_run:
     workflows: ['KEIRIN public Site result updates']
     types: [completed]
@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: keirin-v36-site-daily
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   ARCHIVE_COMMIT: '2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2'
@@ -32,7 +32,7 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - name: Checkout main repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -153,3 +153,65 @@ jobs:
             git commit -m "chore(keirin-v36): auto-update daily mobile predictions & results ($(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M JST'))"
             git push origin HEAD:gh-pages
           fi
+
+      - name: Continuous 4-min live odds, scratch & result poll (scheduled runs only)
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/keirin-v36-work"
+          site_out="$RUNNER_TEMP/keirin-v36-site"
+          gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
+          base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
+          for cycle in 1 2 3 4 5 6 7 8 9; do
+            sleep 240
+            echo "=== Live poll cycle ${cycle}/9 ($(TZ=Asia/Tokyo date '+%H:%M JST')) ==="
+            set +e
+            PYTHONPATH=. python3 scripts/keirin_v36_daily_site_builder.py \
+              --fast-refresh-only \
+              --prev-json "$gh_dir/today_v36.json" \
+              --history-json "$gh_dir/history_summary.json" \
+              --out-dir "$site_out" \
+              --top-n 10
+            rc=$?
+            set -e
+            if [ "$rc" -eq 2 ]; then
+              echo "Cycle ${cycle}: scratch/new race detected -> running full v4.2 AI re-prediction"
+              mkdir -p "$work" /tmp/keirin_recent_cache
+              if [ ! -f "$work/keirin.db" ]; then
+                curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                  --retry 2 --connect-timeout 15 --max-time 240 -o "$work/keirin.db" "$base_url/keirin.db"
+              fi
+              if [ ! -f "$work/keirin_2026q4.db" ]; then
+                curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                  --retry 2 --connect-timeout 15 --max-time 180 -o "$work/keirin_2026q4.db" "$base_url/keirin_2026q4.db"
+              fi
+              PYTHONPATH=. python3 scripts/keirin_v36_daily_site_builder.py \
+                --archives "$work/keirin.db" "$work/keirin_2026q4.db" \
+                --v4-manifest race_ai/models/keirin_v42_78k_manifest.json \
+                --recent-db /tmp/keirin_recent_cache/recent_history.db \
+                --recent-days 3 \
+                --prev-json "$gh_dir/today_v36.json" \
+                --history-json "$gh_dir/history_summary.json" \
+                --out-dir "$site_out" \
+                --threads 4 \
+                --top-n 10
+            elif [ "$rc" -ne 0 ]; then
+              echo "Cycle ${cycle}: refresh failed with rc=${rc}, continuing next cycle"
+              continue
+            fi
+            cp "$site_out/index.html" "$gh_dir/index.html"
+            cp "$site_out/today_v36.json" "$gh_dir/today_v36.json"
+            [ -f "$site_out/client_data.json" ] && cp "$site_out/client_data.json" "$gh_dir/client_data.json"
+            [ -f "$site_out/history_summary.json" ] && cp "$site_out/history_summary.json" "$gh_dir/history_summary.json"
+            (
+              cd "$RUNNER_TEMP/gh-pages"
+              git add keirin-v36/index.html keirin-v36/today_v36.json
+              [ -f keirin-v36/client_data.json ] && git add keirin-v36/client_data.json
+              [ -f keirin-v36/history_summary.json ] && git add keirin-v36/history_summary.json
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(keirin-v36): live poll #${cycle} ($(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M JST'))"
+                git push origin HEAD:gh-pages
+              fi
+            )
+          done
