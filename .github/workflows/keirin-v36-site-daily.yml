@@ -15,6 +15,10 @@ on:
         description: 'Force full AI re-scoring (ignore fast-refresh)'
         required: false
         default: 'false'
+      continuous:
+        description: 'Run 5h continuous 4-min polling + self-chaining baton relay'
+        required: false
+        default: 'true'
 
 permissions:
   contents: write
@@ -32,7 +36,7 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 345
     steps:
       - name: Checkout main repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -176,8 +180,8 @@ jobs:
             git push origin HEAD:gh-pages
           fi
 
-      - name: Continuous 4-min live odds, scratch & result poll (scheduled runs only)
-        if: github.event_name == 'schedule'
+      - name: Continuous 4-min live odds, scratch & result poll (up to ~5h)
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.continuous != 'false')
         shell: bash
         run: |
           set -euo pipefail
@@ -185,9 +189,19 @@ jobs:
           site_out="$RUNNER_TEMP/keirin-v36-site"
           gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
           base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
-          for cycle in 1 2 3 4 5 6 7 8 9; do
+          for cycle in $(seq 1 72); do
+            jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
+            if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
+              echo "Overnight quiet window (${jst_hm} JST) -> ending continuous poll cleanly."
+              break
+            fi
             sleep 240
-            echo "=== Live poll cycle ${cycle}/9 ($(TZ=Asia/Tokyo date '+%H:%M JST')) ==="
+            jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
+            if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
+              echo "Overnight quiet window (${jst_hm} JST) -> ending continuous poll cleanly."
+              break
+            fi
+            echo "=== Live poll cycle ${cycle}/72 ($(TZ=Asia/Tokyo date '+%H:%M JST')) ==="
             set +e
             PYTHONPATH=. python3 scripts/keirin_v36_daily_site_builder.py \
               --fast-refresh-only \
@@ -224,16 +238,70 @@ jobs:
             fi
             cp "$site_out/index.html" "$gh_dir/index.html"
             cp "$site_out/today_v36.json" "$gh_dir/today_v36.json"
-            [ -f "$site_out/client_data.json" ] && cp "$site_out/client_data.json" "$gh_dir/client_data.json"
+            if [ -f "$site_out/client_data.json" ]; then
+              cp "$site_out/client_data.json" "$gh_dir/client_data.json"
+              mkdir -p "$gh_dir/archive"
+              python3 -c 'import textwrap; exec(textwrap.dedent("""
+                import json, shutil, sys
+                from pathlib import Path
+                src, arch_dir = Path(sys.argv[1]), Path(sys.argv[2])
+                cd = json.loads(src.read_text(encoding="utf-8"))
+                ymd = str(cd.get("todayYmd") or "").strip()
+                if len(ymd) == 8 and ymd.isdigit():
+                    shutil.copy2(src, arch_dir / f"{ymd}.json")
+                items = []
+                for p in sorted(arch_dir.glob("20??????.json"), reverse=True)[:60]:
+                    try:
+                        d = json.loads(p.read_text(encoding="utf-8"))
+                        races = d.get("races") or []
+                        items.append({"ymd": p.stem, "dayLabel": d.get("dayLabel") or p.stem, "total": len(races), "settled": sum(1 for x in races if x.get("settlement"))})
+                    except Exception:
+                        pass
+                (arch_dir / "index.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+              """))' "$site_out/client_data.json" "$gh_dir/archive"
+            fi
             [ -f "$site_out/history_summary.json" ] && cp "$site_out/history_summary.json" "$gh_dir/history_summary.json"
             (
               cd "$RUNNER_TEMP/gh-pages"
               git add keirin-v36/index.html keirin-v36/today_v36.json
               [ -f keirin-v36/client_data.json ] && git add keirin-v36/client_data.json
+              [ -d keirin-v36/archive ] && git add keirin-v36/archive
               [ -f keirin-v36/history_summary.json ] && git add keirin-v36/history_summary.json
               if ! git diff --cached --quiet; then
                 git commit -m "chore(keirin-v36): live poll #${cycle} ($(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M JST'))"
                 git push origin HEAD:gh-pages
               fi
             )
+            # If late night (>= 23:35 JST) and all today's races are settled, stop early
+            if [ "$jst_hm" -ge 2335 ] && [ -f "$gh_dir/client_data.json" ]; then
+              pending_cnt="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=d.get("races") or []; print(sum(1 for x in r if not x.get("settlement")) if r else 1)' "$gh_dir/client_data.json" || echo 1)"
+              if [ "$pending_cnt" = "0" ]; then
+                echo "All races settled late night (${jst_hm} JST) -> ending continuous poll cleanly."
+                break
+              fi
+            fi
           done
+
+      - name: Baton relay to next 5h cycle (zero-stall self-chaining)
+        if: always() && !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.continuous != 'false'))
+        env:
+          ACTIONS_PAT: ${{ secrets.ACTIONS_PAT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
+          if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
+            echo "Overnight quiet window (${jst_hm} JST) -> skipping baton relay until morning."
+            exit 0
+          fi
+          if [ -z "${ACTIONS_PAT:-}" ]; then
+            echo "ACTIONS_PAT secret not configured yet; skipping self-chaining baton relay."
+            exit 0
+          fi
+          echo "Triggering next 5h continuous polling baton relay (${jst_hm} JST)..."
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer ${ACTIONS_PAT}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/keirin-v36-site-daily.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"continuous":"true"}}'
+          echo "BATON_RELAY_DISPATCHED_OK"
