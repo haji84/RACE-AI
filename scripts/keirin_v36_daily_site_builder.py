@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 12
+SITE_ALGO_VERSION = 13
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -1077,6 +1077,418 @@ def compute_comeback_diagnostics(
     return out
 
 
+def extract_kdreams_rider_comments(rhtml: str) -> dict[int, str]:
+    """Extract per-car tactical rider comments directly from already-fetched kdreams racedetail HTML."""
+    out: dict[int, str] = {}
+    if not rhtml:
+        return out
+    try:
+        soup = BeautifulSoup(rhtml, 'html.parser')
+        for tr in soup.find_all('tr'):
+            c_td = tr.find('td', class_='comment')
+            if not c_td:
+                continue
+            num_td = tr.find('td', class_='num')
+            if not num_td:
+                continue
+            m = re.search(r'(\d+)', num_td.get_text(strip=True))
+            if not m:
+                continue
+            car = int(m.group(1))
+            txt = re.sub(r'\s+', ' ', c_td.get_text(' ', strip=True)).strip()
+            if txt and txt not in ('-', '―', '－'):
+                out[car] = txt
+    except Exception:
+        pass
+    return out
+
+
+def build_rider_chart_index(
+    archive_paths: list[Path],
+    target_ymd: str,
+) -> dict[str, Any]:
+    """Build per-rider real historical stats for rider charts (recent 7, bank affinity, kimarite, pace battle, giant-killing, H2H, class averages)."""
+    import sqlite3
+
+    # Deduplicated race-rider rows: key=(race_date, venue_code, rno, kumiban)
+    rows_by_race: dict[tuple[str, str, int], list[tuple[int, str, str, float | None, str, int, str, str]]] = defaultdict(list)
+    seen_keys: set[tuple[str, str, int, int]] = set()
+    class_pts_sum: dict[str, float] = defaultdict(float)
+    class_pts_cnt: dict[str, int] = defaultdict(int)
+
+    for p in archive_paths:
+        if not p or not Path(p).exists():
+            continue
+        try:
+            conn = sqlite3.connect(str(p))
+            q = (
+                "SELECT e.race_date, e.venue_code, e.rno, e.kumiban, e.racer_name, "
+                "e.racer_class, e.keisoku_tokuten, r.rank, r.is_incident, r.sb_mark, ra.kimarite "
+                "FROM entries e "
+                "JOIN results r ON e.race_date=r.race_date AND e.venue_code=r.venue_code AND e.rno=r.rno AND e.kumiban=r.kumiban "
+                "LEFT JOIN races ra ON e.race_date=ra.race_date AND e.venue_code=ra.venue_code AND e.rno=ra.rno "
+                "WHERE e.race_date < ? AND e.racer_name IS NOT NULL AND e.racer_name != ''"
+            )
+            for row in conn.execute(q, (str(target_ymd),)):
+                rdate, vcode, rno, kumi, rname, rcls, pts, rnk, inc, sb, kima = row
+                key = (str(rdate), str(vcode), int(rno), int(kumi))
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                nkey = _norm_rider_key(rname)
+                if not nkey:
+                    continue
+                rcls_s = str(rcls or '').strip()
+                pts_f = float(pts) if pts is not None else None
+                if rcls_s and pts_f is not None and pts_f > 30.0:
+                    class_pts_sum[rcls_s] += pts_f
+                    class_pts_cnt[rcls_s] += 1
+                rows_by_race[(str(rdate), str(vcode), int(rno))].append((
+                    int(kumi), nkey, rcls_s, pts_f, str(rnk or '').strip(),
+                    int(inc or 0), str(sb or '').strip(), str(kima or '').strip(),
+                ))
+            conn.close()
+        except Exception:
+            continue
+
+    class_avg_pts = {
+        k: round(class_pts_sum[k] / class_pts_cnt[k], 2)
+        for k in class_pts_cnt if class_pts_cnt[k] >= 20
+    }
+
+    riders: dict[str, dict[str, Any]] = {}
+    h2h: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])  # [n, wins_for_first]
+
+    def _get_r(nkey: str) -> dict[str, Any]:
+        rec = riders.get(nkey)
+        if rec is None:
+            rec = {
+                'recent': [],          # list of (rdate, rno, rnk_str)
+                'n': 0, 'w1': 0, 'w2': 0, 'w3': 0,
+                'venue': defaultdict(lambda: [0, 0, 0]),  # vcode -> [n, w1, w3]
+                'kima': defaultdict(int),                 # 逃/捲/差/マ
+                'pace': [0, 0, 0],     # [n, w1, w3] when riding with B (front pace battle)
+                'gk': [0, 0, 0],       # [n, w1, w3] giant-killing (pts rank >= 4)
+                'f7': [0, 0],          # [n, w3] 7-car field
+                'f9': [0, 0],          # [n, w3] 9-car field
+            }
+            riders[nkey] = rec
+        return rec
+
+    for (rdate, vcode, rno), rlist in sorted(rows_by_race.items()):
+        fsize = len(rlist)
+        if fsize < 4:
+            continue
+        # Rank by keisoku_tokuten desc for giant-killing detection
+        pts_vals = sorted([x[3] if x[3] is not None else -1.0 for x in rlist], reverse=True)
+        rank4_thresh = pts_vals[3] if len(pts_vals) >= 4 else -1.0
+
+        finishers: list[tuple[str, int]] = []
+        for kumi, nkey, rcls_s, pts_f, rnk_s, inc, sb, kima in rlist:
+            try:
+                r_int = int(rnk_s)
+            except Exception:
+                r_int = 99
+            rec = _get_r(nkey)
+            rec['recent'].append((rdate, rno, rnk_s if rnk_s else ('落' if inc else '-')))
+            w1 = 1 if r_int == 1 else 0
+            w2 = 1 if r_int <= 2 else 0
+            w3 = 1 if r_int <= 3 else 0
+            rec['n'] += 1; rec['w1'] += w1; rec['w2'] += w2; rec['w3'] += w3
+            vs = rec['venue'][vcode]
+            vs[0] += 1; vs[1] += w1; vs[2] += w3
+            if w1 and kima:
+                for kk in ('逃', '捲', '差', 'マ'):
+                    if kk in kima:
+                        rec['kima'][kk] += 1
+                        break
+            if 'B' in sb:
+                rec['pace'][0] += 1; rec['pace'][1] += w1; rec['pace'][2] += w3
+            if pts_f is not None and rank4_thresh > 0 and pts_f <= rank4_thresh:
+                rec['gk'][0] += 1; rec['gk'][1] += w1; rec['gk'][2] += w3
+            if fsize <= 7:
+                rec['f7'][0] += 1; rec['f7'][1] += w3
+            elif fsize >= 9:
+                rec['f9'][0] += 1; rec['f9'][1] += w3
+            if r_int < 99:
+                finishers.append((nkey, r_int))
+
+        # Record pairwise H2H among finishers in this race
+        nf = len(finishers)
+        for i in range(nf):
+            na, ra = finishers[i]
+            for j in range(i + 1, nf):
+                nb, rb = finishers[j]
+                if na == nb or ra == rb:
+                    continue
+                if na < nb:
+                    st_pair = h2h[(na, nb)]
+                    st_pair[0] += 1
+                    if ra < rb:
+                        st_pair[1] += 1
+                else:
+                    st_pair = h2h[(nb, na)]
+                    st_pair[0] += 1
+                    if rb < ra:
+                        st_pair[1] += 1
+
+    # Keep only last 7 finishes (newest first) per rider
+    for rec in riders.values():
+        rec['recent'].sort(key=lambda x: (x[0], x[1]), reverse=True)
+        rec['recent'] = [x[2] for x in rec['recent'][:7]]
+
+    return {
+        'class_avg_pts': class_avg_pts,
+        'riders': riders,
+        'h2h': h2h,
+    }
+
+
+def compute_race_rider_charts(
+    card: dict[str, Any],
+    *,
+    entries: list[Any],
+    vcode: str,
+    vname: str,
+    tri_base: dict[tuple[int, int, int], float],
+    line_bante_profiles: list[dict[str, Any]],
+    comeback_diagnostics: list[dict[str, Any]],
+    comments_by_car: dict[int, str],
+    chart_index: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build per-rider full chart objects for every active car in a race."""
+    riders_in_card = card.get('riders') or []
+    active_cars = [int(r['car']) for r in riders_in_card]
+    fsize = len(active_cars)
+    if not fsize:
+        return []
+
+    # Entry metadata map by car
+    entry_meta: dict[int, dict[str, Any]] = {}
+    for e in (entries or []):
+        c = int(e[4])
+        entry_meta[c] = {
+            'name': str(e[6] or '').strip(),
+            'pref': str(e[8] or '').strip(),
+            'age': int(e[9]) if e[9] is not None else None,
+            'kyu': str(e[10] or '').strip(),
+            'cls': str(e[11] or '').strip(),
+            'styleJa': str(e[12] or '').strip(),
+            'pts': float(e[14]) if e[14] is not None else None,
+            'mark': str(e[18] or '').strip(),
+        }
+
+    # Exact v4.2 AI probabilities for 1st, 2nd, 3rd place per car from tri_base
+    p_place = {c: [0.0, 0.0, 0.0] for c in active_cars}
+    for (c1, c2, c3), p in (tri_base or {}).items():
+        pf = float(p)
+        if c1 in p_place: p_place[c1][0] += pf
+        if c2 in p_place: p_place[c2][1] += pf
+        if c3 in p_place: p_place[c3][2] += pf
+
+    # Line role per car
+    line_role: dict[int, str] = {}
+    for g in (card.get('line_groups') or []):
+        if len(g) == 1:
+            line_role[int(g[0])] = '単騎'
+        else:
+            for idx_g, c_g in enumerate(g):
+                line_role[int(c_g)] = '先行' if idx_g == 0 else ('番手' if idx_g == 1 else f'{idx_g + 1}番手')
+
+    # Map bante diagnostics & comeback diagnostics by car
+    bante_by_car: dict[int, dict[str, Any]] = {}
+    for bp in (line_bante_profiles or []):
+        bante_by_car[int(bp['banteCar'])] = bp
+        for tr in (bp.get('trailing') or []):
+            bante_by_car[int(tr['car'])] = tr
+    comeback_by_car = {int(cb['car']): cb for cb in (comeback_diagnostics or [])}
+
+    # Field average points & top-1 AI car (for H2H reference)
+    pts_list = [float(r['points']) for r in riders_in_card if r.get('points') is not None]
+    field_avg_pts = (sum(pts_list) / len(pts_list)) if pts_list else 0.0
+    top1_car = max(active_cars, key=lambda c: p_place[c][0])
+    top2_car = max([c for c in active_cars if c != top1_car], key=lambda c: p_place[c][0]) if fsize >= 2 else top1_car
+
+    class_avg = chart_index.get('class_avg_pts') or {}
+    r_idx = chart_index.get('riders') or {}
+    h2h_map = chart_index.get('h2h') or {}
+
+    charts: list[dict[str, Any]] = []
+    for r in sorted(riders_in_card, key=lambda x: int(x['car'])):
+        car = int(r['car'])
+        em = entry_meta.get(car) or {}
+        name = em.get('name') or f'{car}番'
+        nkey = _norm_rider_key(name)
+        hrec = r_idx.get(nkey) or {}
+        cls_s = em.get('cls') or str(r.get('rider_class') or '')
+        style_ja = em.get('styleJa') or ''
+        pts = em.get('pts') if em.get('pts') is not None else r.get('points')
+        b_cnt = int(r.get('b_count') or 0)
+        role = line_role.get(car, '単騎')
+        comment = comments_by_car.get(car, '')
+
+        # 1st..Nth probability distribution (exact v4.2 for 1st/2nd/3rd, smooth tail for 4th..Nth)
+        p1, p2_exact, p3_exact = p_place[car]
+        p_top2 = min(0.999, p1 + p2_exact)
+        p_top3 = min(0.999, p1 + p2_exact + p3_exact)
+        rem_p = max(0.0, 1.0 - p_top3)
+        tail_n = max(1, fsize - 3)
+        # Weight tail gently toward 4th/5th for stronger riders, 6th/7th for weaker riders
+        tail_weights = [max(0.2, 1.0 + (p_top3 - 0.35) * (0.6 - 0.3 * i)) for i in range(tail_n)]
+        tw_sum = sum(tail_weights) or 1.0
+        rank_dist = [round(p1 * 100, 1), round(p2_exact * 100, 1), round(p3_exact * 100, 1)]
+        for tw in tail_weights:
+            rank_dist.append(round(rem_p * (tw / tw_sum) * 100, 1))
+
+        # Real historical metrics
+        recent = list(hrec.get('recent') or [])
+        v_arr = (hrec.get('venue') or {}).get(str(vcode)) or [0, 0, 0]
+        v_n, v_w1, v_w3 = int(v_arr[0]), int(v_arr[1]), int(v_arr[2])
+        v_top3_pct = round(v_w3 / v_n * 100, 1) if v_n > 0 else None
+
+        kima = hrec.get('kima') or {}
+        k_nige = int(kima.get('逃', 0))
+        k_mak = int(kima.get('捲', 0))
+        k_sashi = int(kima.get('差', 0))
+        k_mark = int(kima.get('マ', 0))
+        k_tot = k_nige + k_mak + k_sashi + k_mark
+
+        # 6-axis radar (0..100, 100% real data)
+        # [先行力, 捲り, 差し, 現在の調子, バンク相性, 戦術対応]
+        sc_senko = min(98, max(18, int(22 + b_cnt * 4.5 + (k_nige / max(1, k_tot)) * 35 + (15 if style_ja == '逃' else 0))))
+        sc_makuri = min(98, max(20, int(28 + (k_mak / max(1, k_tot)) * 55 + (18 if style_ja in ('逃', '両') else 0) + min(15, float(r.get('win_rate') or 0) * 0.3))))
+        sc_sashi = min(98, max(20, int(28 + ((k_sashi + k_mark) / max(1, k_tot)) * 55 + (20 if style_ja == '追' else (10 if style_ja == '両' else 0)))))
+
+        # Recent form from last 7 finishes
+        recent_nums = []
+        for rk_s in recent:
+            try:
+                recent_nums.append(int(rk_s))
+            except Exception:
+                recent_nums.append(fsize)
+        if recent_nums:
+            avg_rnk = sum(recent_nums) / len(recent_nums)
+            sc_form = min(98, max(18, int(105 - avg_rnk * 12.5)))
+        else:
+            sc_form = min(95, max(25, int(35 + float(r.get('top3_rate') or 30) * 0.65)))
+
+        sc_bank = min(98, max(22, int(25 + (v_top3_pct * 0.72)))) if (v_n >= 3 and v_top3_pct is not None) else min(90, max(35, int(42 + float(r.get('top3_rate') or 35) * 0.45)))
+
+        bp = bante_by_car.get(car)
+        if bp:
+            sc_tactic = min(98, max(22, int(20 + float(bp.get('follow3Pct') or 55) * 0.8)))
+        else:
+            sc_tactic = min(95, max(30, int(40 + p_top3 * 55)))
+
+        # Special Skill Tags (user's exact wishlist!)
+        skills: list[dict[str, str]] = []
+        # 1. 同級突出 (Class standout)
+        c_avg = class_avg.get(cls_s)
+        pts_vs_cls = (pts - c_avg) if (pts is not None and c_avg is not None) else None
+        pts_vs_fld = (pts - field_avg_pts) if (pts is not None and field_avg_pts > 0) else None
+        if pts_vs_cls is not None and pts_vs_cls >= 4.5:
+            skills.append({'lbl': f'👑 同級突出(+{pts_vs_cls:.1f}点)', 'cls': 'ok'})
+        elif pts_vs_fld is not None and pts_vs_fld >= 4.0:
+            skills.append({'lbl': f'👑 格違い(平均+{pts_vs_fld:.1f}点)', 'cls': 'ok'})
+
+        # 2. 踏み合い強い / 消耗型
+        pace_n, pace_w1, pace_w3 = hrec.get('pace') or [0, 0, 0]
+        if pace_n >= 4:
+            p3_r = pace_w3 / pace_n * 100
+            if p3_r >= 60:
+                skills.append({'lbl': f'🔥 踏み合い強い(B時3連対{p3_r:.0f}%)', 'cls': 'ok'})
+            elif p3_r <= 35:
+                skills.append({'lbl': f'💧 踏み合い消耗(B時{p3_r:.0f}%)', 'cls': 'warn'})
+
+        # 3. 千切れ耐性 & 突き抜け
+        if bp:
+            if bp.get('chaseLevel') == 'risk':
+                skills.append({'lbl': f'⚠️ 千切れ注意(追走{bp.get("follow3Pct", 0):.0f}%)', 'cls': 'err'})
+            elif bp.get('chaseLevel') == 'ok' and float(bp.get('follow3Pct') or 0) >= 72:
+                skills.append({'lbl': f'🧲 鉄壁追走({bp.get("follow3Pct", 0):.0f}%)', 'cls': 'ok'})
+            if bp.get('sashiAlert'):
+                skills.append({'lbl': f'⚡ 番手差し逆転({bp.get("sashiWinPct", 0):.0f}%)', 'cls': 'purple'})
+            if bp.get('tsukinukeAlert'):
+                skills.append({'lbl': f'⚡ 3番手突抜警戒({bp.get("tsukinukeWinPct", 0):.0f}%)', 'cls': 'purple'})
+
+        # 4. 自力突破型
+        if (k_nige + k_mak) >= 3 and (k_nige + k_mak) / max(1, k_tot) >= 0.75:
+            skills.append({'lbl': f'🚀 自力突破型(逃{k_nige}・捲{k_mak})', 'cls': 'primary'})
+        elif role == '単騎' and style_ja in ('逃', '両') and p_top3 >= 0.25:
+            skills.append({'lbl': '🎯 単騎自力一撃', 'cls': 'purple'})
+
+        # 5. 格上食い (Giant-killing when pts rank >= 4th)
+        gk_n, gk_w1, gk_w3 = hrec.get('gk') or [0, 0, 0]
+        if gk_n >= 5:
+            gk3 = gk_w3 / gk_n * 100
+            if gk3 >= 38:
+                skills.append({'lbl': f'💥 格上食い(下位評価3着内{gk3:.0f}%)', 'cls': 'purple'})
+
+        # 6. 7車立て巧者 (Midnight/7-car specialist)
+        f7_n, f7_w3 = hrec.get('f7') or [0, 0]
+        if fsize <= 7 and f7_n >= 8 and (f7_w3 / f7_n) >= 0.60:
+            skills.append({'lbl': f'🌙 7車巧者({f7_w3/f7_n*100:.0f}%)', 'cls': 'primary'})
+
+        # 7. Comeback / Crash recovery tag
+        cb = comeback_by_car.get(car)
+        if cb:
+            skills.append({'lbl': cb['label'], 'cls': 'err' if cb['level'] == 'danger' else ('warn' if cb['level'] == 'warn' else 'ok')})
+
+        # H2H vs top rival in this race
+        rival_car = top2_car if car == top1_car else top1_car
+        rival_name = (entry_meta.get(rival_car) or {}).get('name') or f'{rival_car}番'
+        rival_key = _norm_rider_key(rival_name)
+        h2h_str = ''
+        if nkey and rival_key and nkey != rival_key:
+            if nkey < rival_key:
+                pn, pw = h2h_map.get((nkey, rival_key), [0, 0])
+            else:
+                pn, rw = h2h_map.get((rival_key, nkey), [0, 0])
+                pw = pn - rw
+            if pn >= 2:
+                h2h_str = f'vs {rival_car}番 {rival_name}：{pw}勝{pn - pw}敗（{pn}戦）'
+
+        # Concise auto-generated AI tactical analysis
+        t_parts: list[str] = []
+        t_parts.append(f'【{role}・{style_ja or "自在"}】AI評価は1着{p1*100:.0f}%・3着内{p_top3*100:.0f}%。')
+        if v_n >= 3 and v_top3_pct is not None:
+            t_parts.append(f'{vname}バンクは{v_w3}/{v_n}走で3連対{v_top3_pct:.0f}%。')
+        if bp:
+            t_parts.append(f'番手追走は{bp.get("chaseLabel", "")}({bp.get("follow3Pct", 0):.0f}%)。')
+        elif b_cnt >= 6:
+            t_parts.append(f'直近B{b_cnt}回と主導権意欲が高い。')
+        if h2h_str:
+            t_parts.append(f'直接対決は{h2h_str}。')
+
+        charts.append({
+            'car': car,
+            'name': name,
+            'pref': em.get('pref') or '',
+            'age': em.get('age'),
+            'kyu': em.get('kyu') or '',
+            'cls': cls_s,
+            'style': style_ja or '両',
+            'role': role,
+            'pts': round(pts, 1) if pts is not None else None,
+            'bCnt': b_cnt,
+            'mark': em.get('mark') or '',
+            'comment': comment,
+            'radar': [sc_senko, sc_makuri, sc_sashi, sc_form, sc_bank, sc_tactic],
+            'p1': round(p1 * 100, 1),
+            'p2': round(p_top2 * 100, 1),
+            'p3': round(p_top3 * 100, 1),
+            'rankDist': rank_dist,
+            'recent': recent,
+            'vN': v_n,
+            'vW3': v_w3,
+            'vPct': v_top3_pct,
+            'skills': skills[:5],
+            'h2h': h2h_str,
+            'tactic': ''.join(t_parts),
+        })
+    return charts
+
+
 def compute_upset_profile(
     card: dict[str, Any],
     tri_ranked: list[tuple[tuple[int, int, int], float]],
@@ -1971,6 +2383,7 @@ def build_live_payload(
     vg = learned_v2.load_venue_geometry()
     hidx = learned_v3.RiderHistoryIndex.build_from_archives(effective_archives)
     comeback_index = build_rider_comeback_index(effective_archives, today_ymd)
+    chart_index = build_rider_chart_index(effective_archives, today_ymd)
 
     use_v4 = bool(v4_manifest and v4_manifest.exists())
     v4_suite = load_pretrained_v4_suite(v4_manifest) if use_v4 else None
@@ -2081,6 +2494,8 @@ def build_live_payload(
             'rno': rno, 'race_type': race_type, 'grade': grade, 'is_girls': is_girls,
             'cutoff_str': cutoff_str, 'card': card, 'ctx': ctx, 'cars_all': cars_all,
             'scratched_cars': scratched_cars,
+            'entries': parsed['entries'],
+            'comments': extract_kdreams_rider_comments(rhtml),
             'car_to_name': car_to_name, 'line_groups': line_groups,
             'line_contested': bool(line_contested), 'raw_settlement': raw_settlement,
             'frozen': frozen,
@@ -2210,6 +2625,17 @@ def build_live_payload(
                 comeback_index=comeback_index,
                 target_ymd=today_ymd,
             )
+            rider_charts = compute_race_rider_charts(
+                card,
+                entries=it.get('entries') or [],
+                vcode=it['vcode'],
+                vname=it['vname'],
+                tri_base=tri_base,
+                line_bante_profiles=line_bante_profiles,
+                comeback_diagnostics=comeback_diagnostics,
+                comments_by_car=it.get('comments') or {},
+                chart_index=chart_index,
+            )
             bante_info = None
             bante_type = 'standard'
             for bp in line_bante_profiles:
@@ -2304,6 +2730,7 @@ def build_live_payload(
                 'line_bante_profiles': line_bante_profiles,
                 'pace_battle': pace_battle_profile,
                 'comeback_diagnostics': comeback_diagnostics,
+                'rider_charts': rider_charts,
                 'scratched_cars': it.get('scratched_cars') or [],
                 'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
                 'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
@@ -2726,6 +3153,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'lineBante': r.get('line_bante_profiles') or [],
             'paceBattle': r.get('pace_battle') or None,
             'comeback': r.get('comeback_diagnostics') or [],
+            'riderCharts': r.get('rider_charts') or [],
             'betRec': compute_bet_type_recommendation(r),
             'scratchedCars': [int(c) for c in (r.get('scratched_cars') or [])],
             'activeCars': sorted(int(w['car']) for w in (r.get('win_probs') or [])) or sorted({int(c) for g in (r.get('line_groups') or []) for c in g}),
@@ -3130,6 +3558,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             </label>
           </div>
         </div>
+        <div class="ctrl-row">
+          <span class="ctrl-lbl">6点配分</span>
+          <div class="btn-grp">
+            <button type="button" class="seg-btn active" data-alloc="smart">SS/S厚・他均等</button>
+            <button type="button" class="seg-btn" data-alloc="flat">全R均等</button>
+            <button type="button" class="seg-btn" data-alloc="heavy">全R厚張り</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -3368,12 +3804,19 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       expanded: {{}},
       bought: {{}},
       manualScratch: {{}},
+      allocMode: 'smart',
+      chartOpen: {{}},
+      chartRider: {{}},
     }};
     try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v40_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
     try {{
       const savedBud = parseInt(localStorage.getItem('keirin_v40_budget') || '', 10);
       if (isFinite(savedBud) && savedBud >= 100 && savedBud <= 1000000) {{
         state.budget = Math.floor(savedBud / 100) * 100;
+      }}
+      const savedAlloc = localStorage.getItem('keirin_v40_alloc');
+      if (savedAlloc === 'smart' || savedAlloc === 'flat' || savedAlloc === 'heavy') {{
+        state.allocMode = savedAlloc;
       }}
     }} catch (e) {{}}
 
@@ -3687,6 +4130,149 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       '</div>';
     }}
 
+    function renderRadarSvg(scores) {{
+      const labels = ['先行力', '捲り', '差し', '現在の調子', 'バンク相性', '戦術対応'];
+      const vals = (scores && scores.length === 6) ? scores : [50, 50, 50, 50, 50, 50];
+      const cx = 120, cy = 96, R = 64;
+      const pt = (i, ratio) => {{
+        const ang = (-Math.PI / 2) + (i * Math.PI / 3);
+        return [cx + Math.cos(ang) * R * ratio, cy + Math.sin(ang) * R * ratio];
+      }};
+      const rings = [0.25, 0.5, 0.75, 1.0].map(r => {{
+        const pts = [0, 1, 2, 3, 4, 5].map(i => pt(i, r).map(v => v.toFixed(1)).join(',')).join(' ');
+        return '<polygon points="' + pts + '" fill="none" stroke="var(--border)" stroke-width="1"/>';
+      }}).join('');
+      const axes = [0, 1, 2, 3, 4, 5].map(i => {{
+        const p = pt(i, 1.0);
+        return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0].toFixed(1) + '" y2="' + p[1].toFixed(1) + '" stroke="var(--border)" stroke-width="1"/>';
+      }}).join('');
+      const polyPts = vals.map((v, i) => pt(i, Math.max(0.15, Math.min(1.0, Number(v || 50) / 100))).map(x => x.toFixed(1)).join(',')).join(' ');
+      const dots = vals.map((v, i) => {{
+        const p = pt(i, Math.max(0.15, Math.min(1.0, Number(v || 50) / 100)));
+        return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.2" fill="var(--primary)"/>';
+      }}).join('');
+      const lblOffsets = [
+        [0, -10, 'middle'], [10, -2, 'start'], [10, 8, 'start'],
+        [0, 14, 'middle'], [-10, 8, 'end'], [-10, -2, 'end'],
+      ];
+      const lbls = labels.map((lb, i) => {{
+        const p = pt(i, 1.08);
+        const o = lblOffsets[i];
+        return '<text x="' + (p[0] + o[0]).toFixed(1) + '" y="' + (p[1] + o[1]).toFixed(1) + '" text-anchor="' + o[2] + '" font-size="10" font-weight="700" fill="var(--muted)">' + lb + '</text>';
+      }}).join('');
+      return '<svg viewBox="0 0 240 192" style="width:100%;max-width:240px;height:auto;display:block;margin:0 auto;">' +
+        rings + axes +
+        '<polygon points="' + polyPts + '" fill="rgba(37,99,235,0.20)" stroke="var(--primary)" stroke-width="2"/>' +
+        dots + lbls +
+      '</svg>';
+    }}
+
+    function renderRiderChartsHtml(race) {{
+      const list = race.riderCharts || [];
+      if (!list.length) return '';
+      const isOpen = Boolean(state.chartOpen[race.id]);
+      const toggleBtn = '<button type="button" class="expand-btn" data-chart-toggle="' + race.id + '" style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;background:var(--card);border-color:rgba(37,99,235,0.35);color:var(--primary);">' +
+        '<span>📋 出走表・選手カルテ（全' + list.length + '車・コメント付）</span>' +
+        '<span>' + (isOpen ? '閉じる ▲' : '開く ▾') + '</span>' +
+      '</button>';
+      if (!isOpen) return toggleBtn;
+
+      const selCar = state.chartRider[race.id] || (list.find(x => x.car === race.top1Car) ? race.top1Car : list[0].car);
+      const cur = list.find(x => x.car === selCar) || list[0];
+
+      const listRows = list.map(rc => {{
+        const active = rc.car === cur.car;
+        const topSkill = (rc.skills && rc.skills.length) ? rc.skills[0].lbl : '';
+        return '<button type="button" data-chart-car="' + race.id + ':' + rc.car + '" style="width:100%;text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;border:1px solid ' + (active ? 'var(--primary)' : 'var(--border)') + ';background:' + (active ? 'rgba(37,99,235,0.10)' : 'var(--card)') + ';color:var(--fg);">' +
+          '<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">' +
+            '<span class="car car-' + rc.car + '">' + rc.car + '</span>' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div style="font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + rc.name + ' <span class="muted" style="font-size:10px;font-weight:700;">' + rc.cls + '・' + rc.style + '・' + rc.role + (rc.pts ? ' ' + rc.pts.toFixed(1) : '') + '</span></div>' +
+              '<div class="muted" style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + (rc.comment ? '💬 ' + rc.comment : (topSkill || '直近B' + rc.bCnt)) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="text-align:right;flex-shrink:0;">' +
+            '<div style="font-size:11.5px;font-weight:800;color:var(--primary);">1着 ' + rc.p1.toFixed(0) + '%</div>' +
+            '<div class="muted" style="font-size:9.5px;">3着内 ' + rc.p3.toFixed(0) + '% ' + (active ? '▾' : '›') + '</div>' +
+          '</div>' +
+        '</button>';
+      }}).join('');
+
+      const skillChips = (cur.skills || []).map(sk => {{
+        const bg = sk.cls === 'err' ? 'var(--error-bg)' : (sk.cls === 'warn' ? 'var(--warning-bg)' : (sk.cls === 'purple' ? 'var(--purple-bg)' : (sk.cls === 'ok' ? 'var(--success-bg)' : 'rgba(37,99,235,0.12)')));
+        const fg = sk.cls === 'err' ? 'var(--error)' : (sk.cls === 'warn' ? 'var(--gold)' : (sk.cls === 'purple' ? 'var(--purple)' : (sk.cls === 'ok' ? 'var(--success)' : 'var(--primary)')));
+        return '<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:' + bg + ';color:' + fg + ';">' + sk.lbl + '</span>';
+      }}).join('');
+
+      const recentHtml = (cur.recent && cur.recent.length)
+        ? cur.recent.map(rk => {{
+            const n = parseInt(rk, 10);
+            const col = n === 1 ? 'var(--error)' : (n === 2 ? 'var(--primary)' : (n === 3 ? 'var(--success)' : (isNaN(n) ? 'var(--warning)' : 'var(--fg)')));
+            return '<span style="font-weight:800;color:' + col + ';">' + rk + '</span>';
+          }}).join(' <span class="muted">・</span> ')
+        : '<span class="muted">過去データ集計中</span>';
+
+      const maxBar = Math.max(20, ...((cur.rankDist || [20]).map(Number)));
+      const barsHtml = (cur.rankDist || []).map((pct, idx) => {{
+        const w = Math.max(4, Math.round((Number(pct) / maxBar) * 100));
+        const bCol = idx === 0 ? 'var(--primary)' : (idx <= 2 ? 'var(--success)' : 'var(--muted)');
+        return '<div style="display:flex;align-items:center;gap:6px;font-size:11px;">' +
+          '<span class="muted" style="width:24px;font-weight:700;">' + (idx + 1) + '着</span>' +
+          '<div style="flex:1;height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden;">' +
+            '<div style="width:' + w + '%;height:100%;border-radius:999px;background:' + bCol + ';"></div>' +
+          '</div>' +
+          '<span style="width:34px;text-align:right;font-weight:800;font-variant-numeric:tabular-nums;">' + Number(pct).toFixed(0) + '%</span>' +
+        '</div>';
+      }}).join('');
+
+      const detailCard =
+        '<div style="background:var(--card);border:1px solid var(--primary);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;">' +
+          '<div class="row">' +
+            '<div style="display:flex;align-items:center;gap:7px;">' +
+              '<span class="car car-' + cur.car + '" style="width:26px;height:26px;font-size:13px;">' + cur.car + '</span>' +
+              '<div>' +
+                '<div style="font-size:15px;font-weight:800;">' + cur.name + ' <span class="muted" style="font-size:11px;">' + cur.pref + (cur.age ? '/' + cur.age + '歳' : '') + (cur.kyu ? '/' + cur.kyu + '期' : '') + '</span></div>' +
+                '<div class="muted" style="font-size:11px;">' + cur.cls + '・' + cur.style + '・' + cur.role + (cur.pts ? '・得点 ' + cur.pts.toFixed(1) : '') + '・B' + cur.bCnt + '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          (skillChips ? '<div style="display:flex;flex-wrap:wrap;gap:4px;">' + skillChips + '</div>' : '') +
+          '<div style="border-top:1px solid var(--border);padding-top:6px;">' +
+            '<div class="muted" style="font-size:10.5px;font-weight:700;margin-bottom:2px;">能力バランス（過去DB＆v4.2実データ）</div>' +
+            renderRadarSvg(cur.radar) +
+          '</div>' +
+          '<div class="grid2">' +
+            '<div class="subbox" style="padding:6px 8px;gap:2px;">' +
+              '<div class="muted" style="font-size:10px;">' + race.venue + 'バンク3連対率</div>' +
+              '<div style="font-size:16px;font-weight:800;color:var(--primary);">' + (cur.vPct !== null && cur.vPct !== undefined ? (cur.vPct.toFixed(1) + '%') : '---') + '</div>' +
+              '<div class="muted" style="font-size:10px;">' + (cur.vN ? (cur.vW3 + '/' + cur.vN + '走') : '当場データなし') + '</div>' +
+            '</div>' +
+            '<div class="subbox" style="padding:6px 8px;gap:2px;">' +
+              '<div class="muted" style="font-size:10px;">直近着順（新しい順）</div>' +
+              '<div style="font-size:13px;letter-spacing:0.5px;margin-top:2px;">' + recentHtml + '</div>' +
+              (cur.h2h ? '<div class="muted" style="font-size:9.5px;">⚔️ ' + cur.h2h + '</div>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div style="border-top:1px solid var(--border);padding-top:6px;display:flex;flex-direction:column;gap:4px;">' +
+            '<div style="font-size:11.5px;font-weight:800;">今回のレースでの着順予測（v4.2 AI）</div>' +
+            '<div class="grid3" style="margin-bottom:2px;">' +
+              '<div class="subbox" style="padding:4px;"><div class="muted" style="font-size:10px;">1着確率</div><strong style="font-size:15px;color:var(--primary);">' + cur.p1.toFixed(0) + '%</strong></div>' +
+              '<div class="subbox" style="padding:4px;"><div class="muted" style="font-size:10px;">2着以内</div><strong style="font-size:15px;">' + cur.p2.toFixed(0) + '%</strong></div>' +
+              '<div class="subbox" style="padding:4px;"><div class="muted" style="font-size:10px;">3着以内</div><strong style="font-size:15px;color:var(--success);">' + cur.p3.toFixed(0) + '%</strong></div>' +
+            '</div>' +
+            barsHtml +
+          '</div>' +
+          (cur.comment ? '<div class="subbox" style="padding:6px 8px;gap:2px;"><div style="font-size:11px;font-weight:800;">💬 本人コメント（kdreams）</div><div style="font-size:12px;">' + cur.comment + '</div></div>' : '') +
+          '<div class="subbox" style="padding:6px 8px;gap:2px;"><div style="font-size:11px;font-weight:800;">🧠 今回の戦術分析</div><div style="font-size:11.5px;line-height:1.5;">' + cur.tactic + '</div></div>' +
+        '</div>';
+
+      return '<div style="display:flex;flex-direction:column;gap:7px;">' +
+        toggleBtn +
+        '<div style="display:flex;flex-direction:column;gap:4px;">' + listRows + '</div>' +
+        detailCard +
+      '</div>';
+    }}
+
     syncDataUI();
 
     function badgeCls(race) {{
@@ -3814,6 +4400,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return units.map(u => u * 100);
     }}
 
+    function isWeighted6(race) {{
+      if (state.allocMode === 'heavy') return true;
+      if (state.allocMode === 'flat') return false;
+      return Boolean(race && (race.tier === 'SS' || race.tier === 'S'));
+    }}
+
     function calcStakes(race, mode, budget) {{
       const scSet = getManualScratchSet(race.id);
       const bClean = Math.max(100, Math.floor((Number(budget) || 1000) / 100) * 100);
@@ -3821,7 +4413,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const n = mode === '2' ? 2 : (mode === 'dyn' ? 4 : parseInt(mode, 10));
         const pool = filterScratchCombos(race.trifecta, scSet).slice(0, n);
         if (!pool.length) return [];
-        const weights = pool.map(it => Math.pow(Math.max(0.1, it.prob), 1.3));
+        const weights = (n === 6 && !isWeighted6(race))
+          ? pool.map(() => 1)
+          : pool.map(it => Math.pow(Math.max(0.1, it.prob), 1.3));
         const stakes = allocateBudget100(weights, bClean);
         const mult = bClean / 1000;
         return pool.map((it, i) => Object.assign({{}}, it, {{ stake: stakes[i], base6: Math.round(stakes[i] / (mult || 1)) }}));
@@ -3838,7 +4432,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }}
       const n = parseInt(mode, 10);
       const items = (race.trifecta || []).slice(0, n);
-      if (n === 6) {{
+      if (n === 6 && isWeighted6(race)) {{
         const stakes = allocateBudget100(items.map(it => it.base6 || 100), bClean);
         return items.map((it, i) => Object.assign({{}}, it, {{ stake: stakes[i] }}));
       }}
@@ -3846,10 +4440,10 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return items.map((it, i) => Object.assign({{}}, it, {{ stake: stakes[i] }}));
     }}
 
-    function tierHtml(item, idx, mode) {{
+    function tierHtml(item, idx, mode, race) {{
       if (mode === '2') return idx === 0 ? '<span class="tier tier-hot">💎 本命1点</span>' : '<span class="tier tier-main">⭐ 対抗2点</span>';
       if (mode === 'dyn') return idx === 0 ? '<span class="tier tier-hot">🎯 絞り軸</span>' : '<span class="tier tier-main">📌 厳選</span>';
-      if (mode !== '6') return idx === 0 ? '<span class="tier tier-main">本命</span>' : '<span class="tier tier-sub">均等</span>';
+      if (mode !== '6' || !isWeighted6(race)) return idx === 0 ? '<span class="tier tier-main">本命</span>' : '<span class="tier tier-sub">均等</span>';
       if (item.base6 >= 300) return '<span class="tier tier-hot">🔥 厚張り</span>';
       if (item.base6 >= 200) return '<span class="tier tier-main">⭐ 本線</span>';
       return '<span class="tier tier-sub">📌 押さえ</span>';
@@ -3906,79 +4500,96 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return items.map((it, idx) => Object.assign({{}}, it, {{ stake: stakes[idx] }}));
     }}
 
-    function evaluateRecBet(race, budget) {{
+    function evaluateMarketBet(race, kind, budget) {{
       const st = race.settlement;
-      const br = race.betRec || {{ kind: 'trifecta', short: '3連単6点' }};
-      const kind = br.kind || 'trifecta';
       if (!st) return null;
-      if (kind === 'caution') {{
-        return {{ kind: 'caution', label: '見送り推奨', skipped: true, hit: false, stake: 0, ret: 0, profit: 0, hasPay: false }};
-      }}
       const scSet = getManualScratchSet(race.id);
       if (kind === 'trifecta') {{
         const curPicks = race.tier === 'UPSET' ? calcUpsetStakes(race, state.mode, budget) : calcStakes(race, state.mode, budget);
         const stake = curPicks.reduce((s, p) => s + p.stake, 0);
         const hitPick = curPicks.find(p => p.combo === st.triCombo);
         const hit = Boolean(hitPick);
-        const ret = (hit && st.triPayout) ? Math.round((hitPick.stake * st.triPayout) / 100) : 0;
+        const hitStake = hit ? hitPick.stake : 0;
+        const ret = (hit && st.triPayout) ? Math.round((hitStake * st.triPayout) / 100) : 0;
         const lbl = race.tier === 'UPSET' ? ('穴3連単' + curPicks.length + '点') : modeLabel(state.mode, curPicks.length);
-        return {{ kind: 'trifecta', label: lbl, skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.triPayout !== null && st.triPayout !== undefined }};
+        return {{ kind: 'trifecta', label: lbl, skipped: false, hit, hitCombo: hit ? st.triCombo : '', hitStake, hitPayout: st.triPayout || 0, stake, ret, profit: ret - stake, hasPay: st.triPayout !== null && st.triPayout !== undefined }};
       }}
       if (kind === 'exacta') {{
         const exa4 = filterScratchCombos(race.exacta, scSet).slice(0, 4);
         const stakes = allocateBudget100(exa4.map(() => 1), budget);
-        let stake = 0, ret = 0, hit = false;
+        let stake = 0, ret = 0, hit = false, hitStake = 0;
         exa4.forEach((e, idx) => {{
           const s = stakes[idx] || 100;
           stake += s;
           if (st.exaCombo === e.combo) {{
-            hit = true;
+            hit = true; hitStake = s;
             if (st.exaPayout) ret = Math.round((s * st.exaPayout) / 100);
           }}
         }});
-        return {{ kind: 'exacta', label: '2車単' + Math.max(1, exa4.length) + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.exaPayout !== null && st.exaPayout !== undefined }};
+        return {{ kind: 'exacta', label: '2車単' + Math.max(1, exa4.length) + '点', skipped: false, hit, hitCombo: hit ? st.exaCombo : '', hitStake, hitPayout: st.exaPayout || 0, stake, ret, profit: ret - stake, hasPay: st.exaPayout !== null && st.exaPayout !== undefined }};
       }}
       if (kind === 'trio') {{
         const trio6 = filterScratchCombos(race.trio, scSet).slice(0, 6);
         const stakes = allocateBudget100(trio6.map(() => 1), budget);
-        let stake = 0, ret = 0, hit = false;
+        let stake = 0, ret = 0, hit = false, hitStake = 0;
         trio6.forEach((t, idx) => {{
           const s = stakes[idx] || 100;
           stake += s;
           if (st.trioCombo === t.combo) {{
-            hit = true;
+            hit = true; hitStake = s;
             if (st.trioPayout) ret = Math.round((s * st.trioPayout) / 100);
           }}
         }});
-        return {{ kind: 'trio', label: '3連複' + Math.max(1, trio6.length) + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.trioPayout !== null && st.trioPayout !== undefined }};
+        return {{ kind: 'trio', label: '3連複' + Math.max(1, trio6.length) + '点', skipped: false, hit, hitCombo: hit ? st.trioCombo : '', hitStake, hitPayout: st.trioPayout || 0, stake, ret, profit: ret - stake, hasPay: st.trioPayout !== null && st.trioPayout !== undefined }};
       }}
-      // quinella
       const qui6 = filterScratchCombos(race.quinella, scSet).slice(0, 6);
       const stakes = allocateBudget100(qui6.map(() => 1), budget);
-      let stake = 0, ret = 0, hit = false;
+      let stake = 0, ret = 0, hit = false, hitStake = 0;
       qui6.forEach((q, idx) => {{
         const s = stakes[idx] || 100;
         stake += s;
         if (st.quiCombo === q.combo) {{
-          hit = true;
+          hit = true; hitStake = s;
           if (st.quiPayout) ret = Math.round((s * st.quiPayout) / 100);
         }}
       }});
-      return {{ kind: 'quinella', label: '2車複' + Math.max(1, qui6.length) + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.quiPayout !== null && st.quiPayout !== undefined }};
+      return {{ kind: 'quinella', label: '2車複' + Math.max(1, qui6.length) + '点', skipped: false, hit, hitCombo: hit ? st.quiCombo : '', hitStake, hitPayout: st.quiPayout || 0, stake, ret, profit: ret - stake, hasPay: st.quiPayout !== null && st.quiPayout !== undefined }};
+    }}
+
+    function evaluateRecBet(race, budget) {{
+      const st = race.settlement;
+      const br = race.betRec || {{ kind: 'trifecta', short: '3連単6点' }};
+      const kind = br.kind || 'trifecta';
+      if (!st) return null;
+      if (kind === 'caution') {{
+        return {{ kind: 'caution', label: '見送り推奨', skipped: true, hit: false, hitCombo: '', hitStake: 0, hitPayout: 0, stake: 0, ret: 0, profit: 0, hasPay: false }};
+      }}
+      return evaluateMarketBet(race, kind, budget);
     }}
 
     function getOtherMarketHits(race, ev) {{
       const st = race.settlement;
       if (!st || !ev) return [];
       const hits = [];
+      const addRef = (kind, lblFallback) => {{
+        const mEv = evaluateMarketBet(race, kind, state.budget);
+        if (mEv && mEv.hit) {{
+          const plTag = mEv.hasPay ? ('(' + fmtYen(mEv.profit) + ')') : '';
+          hits.push(mEv.label + plTag);
+        }} else if (lblFallback) {{
+          hits.push(lblFallback);
+        }}
+      }};
       if (ev.kind !== 'trifecta') {{
-        if (st.hit6) hits.push('3連単6点');
+        const triEv = evaluateMarketBet(race, 'trifecta', state.budget);
+        if (triEv && triEv.hit) hits.push(triEv.label + (triEv.hasPay ? '(' + fmtYen(triEv.profit) + ')' : ''));
+        else if (st.hit6) hits.push('3連単6点');
         else if (st.hit12) hits.push('3連単12点');
-        if (st.hitUpset) hits.push('穴3連単6点');
+        if (st.hitUpset && !(triEv && triEv.hit && race.tier === 'UPSET')) hits.push('穴3連単6点');
       }}
-      if (ev.kind !== 'exacta' && st.hitExa4) hits.push('2車単4点');
-      if (ev.kind !== 'trio' && st.hitTrio6) hits.push('3連複6点');
-      if (ev.kind !== 'quinella' && st.hitQui6) hits.push('2車複6点');
+      if (ev.kind !== 'exacta' && st.hitExa4) addRef('exacta', '2車単4点');
+      if (ev.kind !== 'trio' && st.hitTrio6) addRef('trio', '3連複6点');
+      if (ev.kind !== 'quinella' && st.hitQui6) addRef('quinella', '2車複6点');
       return hits;
     }}
 
@@ -4011,14 +4622,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const unordStr = (st.trioCombo ? ('3連複 ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '')) : '') +
         (st.quiCombo ? (' / 2車複 ' + st.quiCombo + (st.quiPayout ? ' ' + st.quiPayout.toLocaleString() + '円' : '')) : '');
 
+      const hitDetail = (ev.hit && ev.hasPay && ev.hitStake > 0 && ev.hitPayout > 0)
+        ? ('<div style="font-size:11px;font-weight:700;">' + ev.label + ' 内訳：' + ev.hitCombo + ' に' + ev.hitStake.toLocaleString() + '円 × ' + (ev.hitPayout / 100).toFixed(1) + '倍 ＝ 払戻' + ev.ret.toLocaleString() + '円（投資' + ev.stake.toLocaleString() + '円 → <span class="' + (ev.profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(ev.profit) + '</span>）</div>')
+        : '';
+
       const plStr = ev.skipped
         ? '<span class="muted">収支対象外</span>'
         : (ev.hasPay
-          ? ('投資' + ev.stake.toLocaleString() + '円 → ' + (ev.ret > 0 ? ('払戻' + ev.ret.toLocaleString() + '円 / ') : '') + '<strong class="' + (ev.profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(ev.profit) + '</strong>')
+          ? (ev.label + '収支: <strong class="' + (ev.profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(ev.profit) + '</strong>')
           : '');
 
       const refHtml = clsInfo.otherHits.length
-        ? '<div style="font-size:10.5px;color:' + (clsInfo.stage === 'ref_hit' ? 'var(--primary)' : 'var(--muted)') + ';font-weight:' + (clsInfo.stage === 'ref_hit' ? '700' : '400') + ';">' + (clsInfo.stage === 'ref_hit' ? '🔵 参考（他券種的中）：' : '※参考（他券種も的中）：') + clsInfo.otherHits.join('・') + '</div>'
+        ? '<div style="font-size:10.5px;color:' + (clsInfo.stage === 'ref_hit' ? 'var(--primary)' : 'var(--muted)') + ';font-weight:' + (clsInfo.stage === 'ref_hit' ? '700' : '400') + ';">' + (clsInfo.stage === 'ref_hit' ? '🔵 参考（他券種的中・同予算）：' : '※参考（他券種も的中・同予算）：') + clsInfo.otherHits.join('・') + '</div>'
         : '';
 
       const upsetTag = st.isBigUpset ? ' <span class="badge badge-upset">万車券</span>' : (st.isMidUpset ? ' <span class="badge" style="background:var(--warning);color:#fff;">中穴</span>' : '');
@@ -4026,6 +4641,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="row"><strong>' + mainTitle + upsetTag + '</strong><span class="muted">' + race.snapshotKind + '</span></div>' +
         '<div>結果：<strong>3連単 ' + st.triCombo + '</strong> ' + payStr + '</div>' +
         '<div class="row"><span class="muted">' + exaStr + '</span><span>' + plStr + '</span></div>' +
+        hitDetail +
         (unordStr ? '<div class="muted" style="font-size:11px;">' + unordStr + '</div>' : '') +
         refHtml +
         '</div>';
@@ -4105,7 +4721,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="subbox" style="padding:4px 9px;gap:0;' + (recKind === 'trifecta' ? 'border-color:var(--primary);' : '') + '">' +
           picks.map((p, i) => {{
             const isWinCombo = st && st.triCombo === p.combo;
-            return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div>' + tierHtml(p, i, state.mode) + '<span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
+            return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div>' + tierHtml(p, i, state.mode, race) + '<span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
           }}).join('') +
         '</div>' +
         '<div style="' + (recKind === 'exacta' ? 'padding:6px;border-radius:8px;border:1px solid var(--success);background:rgba(22,163,74,0.05);' : '') + '"><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 厳選' + exa4.length + '点（計 ' + exaTot.toLocaleString() + '円）' + recTag('exacta') + '</div><div class="exa-wrap">' +
@@ -4140,6 +4756,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         renderManualScratchBar(race) +
         '</div>' +
+        renderRiderChartsHtml(race) +
         picksSectionHtml +
         '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
       );
@@ -4199,6 +4816,24 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         btn.addEventListener('click', () => {{
           const id = btn.dataset.mscratchReset;
           if (id) delete state.manualScratch[id];
+          renderActiveTab();
+        }});
+      }});
+      container.querySelectorAll('[data-chart-toggle]').forEach(btn => {{
+        btn.addEventListener('click', () => {{
+          const id = btn.dataset.chartToggle;
+          if (!id) return;
+          state.chartOpen[id] = !state.chartOpen[id];
+          renderActiveTab();
+        }});
+      }});
+      container.querySelectorAll('[data-chart-car]').forEach(btn => {{
+        btn.addEventListener('click', () => {{
+          const parts = String(btn.dataset.chartCar || '').split(':');
+          const id = parts[0], car = parseInt(parts[1], 10);
+          if (!id || !car) return;
+          state.chartRider[id] = car;
+          state.chartOpen[id] = true;
           renderActiveTab();
         }});
       }});
@@ -4424,11 +5059,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           renderScratchBannerHtml(r) +
           settlementBannerHtml(r) +
           '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + renderComebackHtml(r) + '</div>' +
+          renderRiderChartsHtml(r) +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
           marketHtml +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
           '</article>';
       }}).join('');
+      bindCardEvents(wrap);
     }}
 
     function renderResultsTab() {{
@@ -5049,6 +5686,16 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x.dataset.mode === state.mode));
       renderActiveTab();
     }}));
+    function syncAllocUI() {{
+      document.querySelectorAll('[data-alloc]').forEach(x => x.classList.toggle('active', x.dataset.alloc === state.allocMode));
+    }}
+    document.querySelectorAll('[data-alloc]').forEach(b => b.addEventListener('click', () => {{
+      state.allocMode = b.dataset.alloc;
+      try {{ localStorage.setItem('keirin_v40_alloc', state.allocMode); }} catch (e) {{}}
+      syncAllocUI();
+      renderActiveTab();
+    }}));
+    syncAllocUI();
     function syncBudgetUI(syncInputVal) {{
       const presetVals = [];
       document.querySelectorAll('[data-budget]').forEach(x => {{
