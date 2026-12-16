@@ -424,6 +424,42 @@ def test_detect_kdreams_scratches_and_fast_escalation(tmp_path, monkeypatch):
     assert site.fast_refresh_payload(prev_path) is None
 
 
+def test_compute_bet_type_recommendation_regimes():
+    # 1. Solid SS race -> 3連単推奨
+    r_tri = {
+        'rank_tier': 'SS', 'upset_score': 25, 'top6_prob': 0.68, 'top2_prob': 0.40,
+        'exacta_top6': [{'prob': 0.30}, {'prob': 0.20}, {'prob': 0.15}, {'prob': 0.10}],
+        'trio_top10': [{'prob': 0.30}, {'prob': 0.20}, {'prob': 0.15}, {'prob': 0.10}],
+        'v3_top1_car': 1, 'line_bante_profiles': [{'leadCar': 1, 'chaseLevel': 'ok', 'sashiAlert': False}],
+    }
+    assert site.compute_bet_type_recommendation(r_tri)['kind'] == 'trifecta'
+
+    # 2. Strong top-2 (exacta4=72%) but messy 3rd (tri6=44%) -> 2車単推奨
+    r_exa = {
+        'rank_tier': 'A', 'upset_score': 45, 'top6_prob': 0.44, 'top2_prob': 0.22,
+        'exacta_top6': [{'prob': 0.25}, {'prob': 0.20}, {'prob': 0.15}, {'prob': 0.12}],
+        'trio_top10': [{'prob': 0.12}, {'prob': 0.10}, {'prob': 0.09}, {'prob': 0.08}],
+        'v3_top1_car': 1, 'line_bante_profiles': [{'leadCar': 1, 'chaseLevel': 'ok', 'sashiAlert': False}],
+    }
+    assert site.compute_bet_type_recommendation(r_exa)['kind'] == 'exacta'
+
+    # 3. Bante sashi reversal alert + strong trio6 (60%) -> 3連複推奨
+    r_trio = {
+        'rank_tier': 'S', 'upset_score': 55, 'top6_prob': 0.42, 'top2_prob': 0.18,
+        'exacta_top6': [{'prob': 0.15}, {'prob': 0.14}, {'prob': 0.12}, {'prob': 0.10}],
+        'trio_top10': [{'prob': 0.14}, {'prob': 0.12}, {'prob': 0.11}, {'prob': 0.10}, {'prob': 0.08}, {'prob': 0.06}],
+        'v3_top1_car': 1, 'line_bante_profiles': [{'leadCar': 1, 'chaseLevel': 'ok', 'sashiAlert': True}],
+    }
+    assert site.compute_bet_type_recommendation(r_trio)['kind'] == 'trio'
+
+    # 4. Contested high-upset race -> 2車複/穴6点推奨
+    r_qui = {
+        'rank_tier': 'UPSET', 'upset_score': 82, 'line_contested': True, 'top6_prob': 0.20,
+        'quinella_top6': [{'prob': 0.12}] * 6, 'trio_top10': [{'prob': 0.06}] * 6,
+    }
+    assert site.compute_bet_type_recommendation(r_qui)['kind'] == 'quinella'
+
+
 
 
 

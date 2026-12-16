@@ -2281,6 +2281,102 @@ def fast_refresh_payload(
     }
 
 
+def compute_bet_type_recommendation(r: dict[str, Any]) -> dict[str, Any]:
+    """Recommend optimal bet type (3連単 / 2車単 / 3連複 / 2車複) per race from v4.2 probs & live EV."""
+    tier = str(r.get('rank_tier') or 'B')
+    upset_score = int(r.get('upset_score', 0))
+    contested = bool(r.get('line_contested'))
+    agreed = bool(r.get('models_agreed', True))
+
+    tri6 = float(r.get('top6_prob') or 0.0) * 100.0
+    tri2 = float(r.get('top2_prob') or 0.0) * 100.0
+    exa_list = r.get('exacta_top6') or r.get('exacta_top4') or []
+    exa3 = sum(float(x.get('prob') or 0.0) for x in exa_list[:3]) * 100.0
+    exa4 = sum(float(x.get('prob') or 0.0) for x in exa_list[:4]) * 100.0
+    trio_list = r.get('trio_top10') or []
+    trio4 = sum(float(x.get('prob') or 0.0) for x in trio_list[:4]) * 100.0
+    trio6 = sum(float(x.get('prob') or 0.0) for x in trio_list[:6]) * 100.0
+    qui_list = r.get('quinella_top6') or []
+    qui6 = sum(float(x.get('prob') or 0.0) for x in qui_list[:6]) * 100.0
+
+    lo = r.get('live_odds_summary') or {}
+    lo_ev = lo.get('plan_ev') if (lo.get('available') and lo.get('verdict') == 'OK') else None
+
+    top1_car = int(r.get('v3_top1_car') or 0)
+    top1_bp = next((bp for bp in (r.get('line_bante_profiles') or []) if int(bp.get('leadCar', 0)) == top1_car), None)
+    sashi_alert = bool(top1_bp and top1_bp.get('sashiAlert'))
+    chase_risk = bool(top1_bp and top1_bp.get('chaseLevel') == 'risk')
+    pace_lv = str((r.get('pace_battle') or {}).get('level') or '')
+
+    if tier == 'UPSET' or contested or upset_score >= 75:
+        if trio6 >= 48.0 and not contested:
+            return {
+                'kind': 'trio',
+                'badge': '🛡️ 3連複6点 推奨',
+                'short': '3連複6点',
+                'reason': f'波乱含み（荒れ{upset_score}%）だが上位圏は3連複6点{trio6:.0f}%でカバー可',
+                'sub': f'次点: 2車複6点 {qui6:.0f}% / 穴3連単6点',
+            }
+        return {
+            'kind': 'quinella',
+            'badge': '🛡️ 2車複6点 or 穴6点 推奨',
+            'short': '2車複6点',
+            'reason': f'波乱警戒（荒れ{upset_score}%・着順乱れ大）→ 3連単本命は危険、2車複{qui6:.0f}%か穴狙い',
+            'sub': f'参考: 3連複6点 {trio6:.0f}%（見送りも有効）',
+        }
+
+    if (lo_ev is not None and float(lo_ev) >= 1.0 and tri6 >= 42.0) or (
+        tier in ('SS', 'S') and tri6 >= 56.0 and not sashi_alert and not chase_risk
+    ):
+        pts_lbl = '絞り2点〜6点' if tri2 >= 36.0 else '6点'
+        ev_str = f'・EV {float(lo_ev):.2f}' if lo_ev is not None else ''
+        return {
+            'kind': 'trifecta',
+            'badge': f'💎 3連単（{pts_lbl}）推奨',
+            'short': f'3連単{pts_lbl}',
+            'reason': f'軸・番手とも堅く着順まで絞れる（3連単6点{tri6:.0f}%{ev_str}）',
+            'sub': f'手堅く行くなら 2車単3点 {exa3:.0f}% / 3連複4点 {trio4:.0f}%',
+        }
+
+    if (exa4 >= 62.0 or exa3 >= 52.0) and (tri6 < 54.0 or (exa4 - tri6) >= 15.0) and not sashi_alert:
+        return {
+            'kind': 'exacta',
+            'badge': '🎯 2車単（3〜4点）推奨',
+            'short': '2車単3〜4点',
+            'reason': f'1・2着は堅い（2車単4点{exa4:.0f}%）が3着が混戦（3連単6点{tri6:.0f}%）→ 3着抜け防止',
+            'sub': f'広げるなら 3連複4点 {trio4:.0f}%',
+        }
+
+    if (trio6 >= 52.0 or trio4 >= 44.0) and (
+        sashi_alert or pace_lv in ('warn', 'danger') or (trio6 - tri6) >= 16.0 or not agreed
+    ):
+        why = '番手差し逆転あり' if sashi_alert else ('踏み合い・着順入替あり' if pace_lv in ('warn', 'danger') else '着順入れ替わり警戒')
+        return {
+            'kind': 'trio',
+            'badge': '🛡️ 3連複（4〜6点）推奨',
+            'short': '3連複4〜6点',
+            'reason': f'{why} → 着順不問の3連複（4点{trio4:.0f}% / 6点{trio6:.0f}%）が最も安定',
+            'sub': f'次点: 2車単4点 {exa4:.0f}% / 3連単6点 {tri6:.0f}%',
+        }
+
+    if exa4 >= trio4 + 6.0 and exa4 >= 48.0:
+        return {
+            'kind': 'exacta',
+            'badge': '🎯 2車単（4点）推奨',
+            'short': '2車単4点',
+            'reason': f'3着混戦のため2車単4点（{exa4:.0f}%）が3連単（{tri6:.0f}%）より高効率',
+            'sub': f'参考: 3連複6点 {trio6:.0f}%',
+        }
+
+    return {
+        'kind': 'trio' if trio6 >= 45.0 else 'caution',
+        'badge': '🛡️ 3連複6点 推奨' if trio6 >= 45.0 else '📌 少額（3連複/2車単）or 見送り',
+        'short': '3連複6点' if trio6 >= 45.0 else '様子見',
+        'reason': f'力関係拮抗（3連単6点{tri6:.0f}%）→ 着順不問の3連複6点（{trio6:.0f}%）か見送り推奨',
+        'sub': f'比較: 2車単4点 {exa4:.0f}% / 2車複6点 {qui6:.0f}%',
+    }
+
+
 def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
     """Build compact client-side DATA payload used by both embedded HTML and live client_data.json refresh."""
     day_label = payload.get('day_label_ja') or payload.get('generated_at_jst', '')[:10]
@@ -2363,6 +2459,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'banteType': bante_type,
             'lineBante': r.get('line_bante_profiles') or [],
             'paceBattle': r.get('pace_battle') or None,
+            'betRec': compute_bet_type_recommendation(r),
             'scratchedCars': [int(c) for c in (r.get('scratched_cars') or [])],
             'activeCars': sorted(int(w['car']) for w in (r.get('win_probs') or [])) or sorted({int(c) for g in (r.get('line_groups') or []) for c in g}),
             'snapshotKind': r.get('snapshot_kind') or '事前確定',
@@ -3256,6 +3353,30 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return kept.map(it => Object.assign({{}}, it, {{ prob: Math.min(99.9, Number(it.prob || 0) * scale) }}));
     }}
 
+    function renderBetRecHtml(race) {{
+      const br = race.betRec;
+      if (!br) return '';
+      const bg = br.kind === 'trifecta'
+        ? 'rgba(37,99,235,0.08)'
+        : (br.kind === 'exacta'
+          ? 'rgba(22,163,74,0.08)'
+          : (br.kind === 'trio' ? 'rgba(124,58,237,0.08)' : (br.kind === 'quinella' ? 'rgba(217,119,6,0.09)' : 'var(--card)')));
+      const bd = br.kind === 'trifecta'
+        ? 'rgba(37,99,235,0.35)'
+        : (br.kind === 'exacta'
+          ? 'rgba(22,163,74,0.35)'
+          : (br.kind === 'trio' ? 'rgba(124,58,237,0.35)' : (br.kind === 'quinella' ? 'rgba(217,119,6,0.4)' : 'var(--border)')));
+      const cls = br.kind === 'trifecta' ? '' : (br.kind === 'exacta' ? 'ok' : (br.kind === 'quinella' ? 'warn' : ''));
+      const colStyle = br.kind === 'trifecta' ? 'color:var(--primary);' : (br.kind === 'trio' ? 'color:var(--purple);' : '');
+      return '<div style="padding:6px 8px;border-radius:8px;background:' + bg + ';border:1px solid ' + bd + ';font-size:11px;display:flex;flex-direction:column;gap:2px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          '<strong class="' + cls + '" style="' + colStyle + '">💡 おすすめ券種：' + br.badge + '</strong>' +
+        '</div>' +
+        '<div style="font-size:10.5px;">' + br.reason + '</div>' +
+        (br.sub ? '<div class="muted" style="font-size:9.5px;">' + br.sub + '</div>' : '') +
+      '</div>';
+    }}
+
     function renderScratchBannerHtml(race) {{
       const autoSc = race.scratchedCars || [];
       const manSc = Array.from(getManualScratchSet(race.id)).sort((a, b) => a - b);
@@ -3448,6 +3569,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       return '<article id="rc-' + race.id + '" class="' + cardCls + '">' +
         '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
+        renderBetRecHtml(race) +
         renderScratchBannerHtml(race) +
         settlementBannerHtml(race) +
         (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 ' + race.upsetArchetype) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('万車券確率 ' + race.bigUpsetPct + '%') : ('2点 ' + race.probs['2'].toFixed(0) + '% / 6点 ' + race.probs['6'].toFixed(0) + '%')) + '</span></div>') : '') +
@@ -3708,6 +3830,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.upsetArchetype + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R <span class="muted" style="font-size:12px">' + r.raceType + '</span></div></div><div style="text-align:right"><div style="font-size:15px;font-weight:800;color:' + barColor + '">荒れ ' + r.upsetScore + '%</div><div class="muted">万車券 ' + r.bigUpsetPct + '%・' + r.cutoff + '</div></div></div>' +
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
+          renderBetRecHtml(r) +
           renderScratchBannerHtml(r) +
           settlementBannerHtml(r) +
           '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + '</div>' +
