@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 10
+SITE_ALGO_VERSION = 11
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -1802,8 +1802,17 @@ def build_live_payload(
         if len(riders) < 4:
             continue
         cars_all = sorted(r['car'] for r in riders)
+        raw_lp = parsed.get('line_predictions') or []
+        if scratched_set and raw_lp:
+            filtered_lp = []
+            for row in raw_lp:
+                lp_car = int(row.get('kumiban') or row.get('car') or 0) if isinstance(row, dict) else int(row[7])
+                if lp_car not in scratched_set:
+                    filtered_lp.append(row)
+        else:
+            filtered_lp = raw_lp
         line_groups, line_contested = learned_v3.parse_kdreams_line_predictions(
-            parsed['line_predictions'], cars_all, is_girls=is_girls
+            filtered_lp, cars_all, is_girls=is_girls
         )
 
         comp = (
@@ -2391,7 +2400,14 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
         venue = str(r.get('venue_name', '')).replace(' レース詳細', '').strip()
         if venue:
             venues_set.add(venue)
-        bante = r.get('bante_resilience') or '単騎／ガールズ戦（番手なし）'
+        if r.get('bante_resilience'):
+            bante = r['bante_resilience']
+        elif r.get('is_girls'):
+            bante = 'ガールズ戦（ライン・番手なし）'
+        elif not (r.get('line_groups') or []):
+            bante = '並び予想未発表（番手診断なし）'
+        else:
+            bante = '本命軸が単騎（番手なし）'
         bante_type = r.get('bante_type') or (
             'switcher' if '自力切替型' in bante else ('risk' if '共倒れ' in bante else 'standard')
         )
