@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 9
+SITE_ALGO_VERSION = 10
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -150,6 +150,57 @@ def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
         'stage2_blend': dict(manifest.get('stage2_blend') or {}),
         'stage3_blend': dict(manifest.get('stage3_blend') or {}),
     }
+
+
+WITHDRAWN_MARKERS = ('欠場', '病気欠場', '負傷欠場', '欠車', '出走取消', '出走取り消し', '不出走')
+_WITHDRAWN_FAST_TOKENS = ('absence', 'cancel', '欠車', '欠場', '出走取消', '出走取り消し', '不出走')
+
+
+def detect_kdreams_scratches(rhtml: str) -> list[int]:
+    """Detect scratched/withdrawn car numbers (欠場・欠車) from kdreams racedetail HTML.
+
+    Uses a sub-millisecond substring pre-check so normal races incur zero BeautifulSoup cost.
+    """
+    if not rhtml or not any(tok in rhtml for tok in _WITHDRAWN_FAST_TOKENS):
+        return []
+    soup = BeautifulSoup(rhtml, 'html.parser')
+    rc_tables = [
+        t for t in soup.find_all('table', class_='racecard_table')
+        if 'none' not in (t.get('class') or [])
+    ]
+    if not rc_tables:
+        return []
+    rc = rc_tables[0]
+    scratches: list[int] = []
+    for car_i in range(1, 10):
+        tr = rc.find('tr', class_=f'n{car_i}')
+        if tr is None:
+            continue
+        tr_classes = set(tr.get('class') or [])
+        if 'absence' in tr_classes or 'cancel' in tr_classes:
+            scratches.append(car_i)
+            continue
+        notices = tr.select('td.absence, td.cancel, td.rider span, td.rider a span')
+        hit = False
+        for el in notices:
+            txt = re.sub(r'\s+', '', el.get_text('', strip=True))
+            if txt in WITHDRAWN_MARKERS or any(m in txt for m in WITHDRAWN_MARKERS):
+                hit = True
+                break
+        if not hit:
+            # Also handle cells whose entire compact text is a withdrawn marker
+            for td in tr.find_all(['td', 'th']):
+                td_cls = set(td.get('class') or [])
+                if 'absence' in td_cls or 'cancel' in td_cls:
+                    hit = True
+                    break
+                txt = re.sub(r'\s+', '', td.get_text('', strip=True))
+                if txt in WITHDRAWN_MARKERS:
+                    hit = True
+                    break
+        if hit:
+            scratches.append(car_i)
+    return sorted(set(scratches))
 
 
 def extract_live_odds_post_prediction(rhtml: str, cars: list[int]) -> dict[str, dict[str, float]]:
@@ -1722,11 +1773,16 @@ def build_live_payload(
             all_races_map[rid] = updated_race
             continue
 
+        scratched_cars = detect_kdreams_scratches(rhtml)
+        scratched_set = set(scratched_cars)
+
         riders = []
         car_to_name = {}
         sb_map = parsed.get('rider_sb') or {}
         for e in parsed['entries']:
             car = int(e[4])
+            if car in scratched_set:
+                continue
             car_to_name[car] = e[6]
             sb = sb_map.get(car) or {}
             riders.append({
@@ -1743,6 +1799,8 @@ def build_live_payload(
                 'h_count': None,
                 'b_count': sb.get('b_count'),
             })
+        if len(riders) < 4:
+            continue
         cars_all = sorted(r['car'] for r in riders)
         line_groups, line_contested = learned_v3.parse_kdreams_line_predictions(
             parsed['line_predictions'], cars_all, is_girls=is_girls
@@ -1771,6 +1829,7 @@ def build_live_payload(
             'u': u, 'rhtml': rhtml, 'rid': rid, 'vcode': vcode, 'vname': vname,
             'rno': rno, 'race_type': race_type, 'grade': grade, 'is_girls': is_girls,
             'cutoff_str': cutoff_str, 'card': card, 'ctx': ctx, 'cars_all': cars_all,
+            'scratched_cars': scratched_cars,
             'car_to_name': car_to_name, 'line_groups': line_groups,
             'line_contested': bool(line_contested), 'raw_settlement': raw_settlement,
             'frozen': frozen,
@@ -1986,6 +2045,7 @@ def build_live_payload(
                 'bante_type': bante_type,
                 'line_bante_profiles': line_bante_profiles,
                 'pace_battle': pace_battle_profile,
+                'scratched_cars': it.get('scratched_cars') or [],
                 'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
                 'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
                 'top6_prob': round(fsum(p for _, p in tri_ranked[:6]), 4),
@@ -2174,6 +2234,17 @@ def fast_refresh_payload(
                 if not cars:
                     cars = [int(e[4]) for e in (parsed.get('entries') or [])]
 
+        # Detect any new scratch/withdrawal (欠場・欠車) on unsettled races -> trigger full AI re-prediction!
+        live_scratches = detect_kdreams_scratches(rhtml)
+        prev_scratches = [int(c) for c in (r.get('scratched_cars') or [])]
+        if set(live_scratches) != set(prev_scratches) or (set(live_scratches) & set(cars)):
+            print(
+                f'[fast-refresh] Scratch detected in {rid} (prev={prev_scratches} -> live={live_scratches}); '
+                f'escalating to full AI re-prediction',
+                flush=True,
+            )
+            return None
+
         live_odds = extract_live_odds_post_prediction(rhtml, cars)
         if live_odds.get('3t'):
             r['live_odds_summary'] = build_torigami_free_ev_plan(
@@ -2292,6 +2363,8 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'banteType': bante_type,
             'lineBante': r.get('line_bante_profiles') or [],
             'paceBattle': r.get('pace_battle') or None,
+            'scratchedCars': [int(c) for c in (r.get('scratched_cars') or [])],
+            'activeCars': sorted(int(w['car']) for w in (r.get('win_probs') or [])) or sorted({int(c) for g in (r.get('line_groups') or []) for c in g}),
             'snapshotKind': r.get('snapshot_kind') or '事前確定',
             'probs': {
                 '2': round(float(r.get('top2_prob', sum(float(x.get('prob', 0)) for x in sq2[:2]))) * 100, 1),
@@ -2869,6 +2942,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       resFilter: 'ALL',
       expanded: {{}},
       bought: {{}},
+      manualScratch: {{}},
     }};
     try {{ state.bought = JSON.parse(localStorage.getItem('keirin_v40_bought_' + DATA.dayLabel) || '{{}}'); }} catch (e) {{}}
 
@@ -3159,8 +3233,71 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return 'badge badge-b';
     }}
 
+    function getManualScratchSet(raceId) {{
+      return new Set((state.manualScratch[raceId] || []).map(Number));
+    }}
+
+    function comboHasScratch(combo, scSet) {{
+      if (!scSet || !scSet.size) return false;
+      const parts = String(combo || '').split(/[-=]/);
+      for (let i = 0; i < parts.length; i++) {{
+        if (scSet.has(parseInt(parts[i], 10))) return true;
+      }}
+      return false;
+    }}
+
+    function filterScratchCombos(list, scSet) {{
+      const src = list || [];
+      if (!scSet || !scSet.size) return src;
+      const kept = src.filter(it => !comboHasScratch(it.combo, scSet));
+      const origSum = src.reduce((s, it) => s + Number(it.prob || 0), 0);
+      const keptSum = kept.reduce((s, it) => s + Number(it.prob || 0), 0);
+      const scale = (origSum > 0 && keptSum > 0) ? Math.min(2.5, origSum / keptSum) : 1.0;
+      return kept.map(it => Object.assign({{}}, it, {{ prob: Math.min(99.9, Number(it.prob || 0) * scale) }}));
+    }}
+
+    function renderScratchBannerHtml(race) {{
+      const autoSc = race.scratchedCars || [];
+      const manSc = Array.from(getManualScratchSet(race.id)).sort((a, b) => a - b);
+      let out = '';
+      if (autoSc.length) {{
+        out += '<div class="bante risk" style="border-color:rgba(220,38,38,0.5);background:rgba(220,38,38,0.06);"><strong>⚠️ 欠場反映済（' + autoSc.map(c => c + '番').join('・') + ' 欠車）：</strong>欠場車を除外してライン組み直し・v4.2 AI再予想済み</div>';
+      }}
+      if (manSc.length) {{
+        out += '<div class="bante" style="border-color:var(--purple);color:var(--purple);background:rgba(124,58,237,0.06);"><strong>⚡ 手動欠場除外中（' + manSc.map(c => c + '番').join('・') + ' 抜き）：</strong>欠場車を含む買い目を即席除外・再配分して表示中</div>';
+      }}
+      return out;
+    }}
+
+    function renderManualScratchBar(race) {{
+      if (race.settlement) return '';
+      const activeCars = (race.activeCars && race.activeCars.length) ? race.activeCars : [1, 2, 3, 4, 5, 6, 7];
+      const scSet = getManualScratchSet(race.id);
+      const btns = activeCars.map(c => {{
+        const on = scSet.has(c);
+        return '<button type="button" data-mscratch="' + race.id + ':' + c + '" style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;border:1px solid ' + (on ? 'var(--danger)' : 'var(--border)') + ';background:' + (on ? 'rgba(220,38,38,0.16)' : 'var(--card)') + ';color:' + (on ? 'var(--danger)' : 'var(--fg)') + ';font-weight:800;font-size:11px;cursor:pointer;' + (on ? 'text-decoration:line-through;' : '') + '">' + c + '</button>';
+      }}).join('');
+      const resetBtn = scSet.size ? '<button type="button" data-mscratch-reset="' + race.id + '" style="padding:2px 7px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:10px;font-weight:700;cursor:pointer;">戻す</button>' : '';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:6px;">' +
+        '<span class="muted" style="font-size:10.5px;font-weight:700;">🚫 急な欠場を即席除外</span>' +
+        '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">' + btns + resetBtn + '</div>' +
+      '</div>';
+    }}
+
     function calcStakes(race, mode, budget) {{
+      const scSet = getManualScratchSet(race.id);
       const mult = budget / 1000;
+      if (scSet.size) {{
+        const n = mode === '2' ? 2 : (mode === 'dyn' ? 4 : parseInt(mode, 10));
+        const pool = filterScratchCombos(race.trifecta, scSet).slice(0, n);
+        if (!pool.length) return [];
+        const wSum = pool.reduce((s, it) => s + Math.pow(Math.max(0.1, it.prob), 1.3), 0);
+        return pool.map(it => {{
+          const raw = budget * (Math.pow(Math.max(0.1, it.prob), 1.3) / (wSum || 1));
+          const st = Math.max(100, Math.round(raw / 100) * 100);
+          return Object.assign({{}}, it, {{ stake: st, base6: Math.round(st / mult) }});
+        }});
+      }}
       if (mode === '2') {{
         return race.sq2.map(it => Object.assign({{}}, it, {{ stake: Math.round(it.stake * mult), base6: it.stake }}));
       }}
@@ -3240,8 +3377,16 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}
 
     function renderFullCard(race, collapsible) {{
+      const scSet = getManualScratchSet(race.id);
       const picks = calcStakes(race, state.mode, state.budget);
       const total = picks.reduce((s, p) => s + p.stake, 0);
+      const exaList = filterScratchCombos(race.exacta, scSet);
+      const trioList = filterScratchCombos(race.trio, scSet);
+      const quiList = filterScratchCombos(race.quinella, scSet);
+      const upsetList = filterScratchCombos(race.upsetPicks, scSet);
+      const shownProb = scSet.size
+        ? Math.min(99.9, picks.reduce((s, p) => s + Number(p.prob || 0), 0))
+        : race.probs[state.mode];
       const isBought = Boolean(state.bought[race.id]);
       const st = race.settlement;
       const isExpanded = !collapsible || Boolean(state.expanded[race.id]);
@@ -3255,20 +3400,20 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const picksSectionHtml = isUpsetTier ? (
         '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い6点推奨。</div>' +
         '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（年間的中56〜64% / ROI 80%）</div><div class="exa-wrap">' +
-          race.quinella.map(q => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span></span>').join('') +
+          quiList.map(q => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
         '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（年間的中39〜47% / ROI 79%）</div><div class="exa-wrap">' +
-          race.trio.map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
+          trioList.map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
         '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い 6点（本命スジ除外・各100円）</div>' +
-          race.upsetPicks.map(p => {{
+          upsetList.map(p => {{
             const isWinCombo = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">100円</div></div>';
           }}).join('') +
         '</div>'
       ) : (
         liveOddsBlockHtml(race) +
-        '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + race.probs[state.mode].toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
+        '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + shownProb.toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
         '<div class="subbox" style="padding:4px 9px;gap:0;">' +
           picks.map((p, i) => {{
             const isWinCombo = st && st.triCombo === p.combo;
@@ -3276,13 +3421,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           }}).join('') +
         '</div>' +
         '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 厳選3点（SS的中88.8%・ROI 86.8%）＋4点目</div><div class="exa-wrap">' +
-          race.exacta.slice(0, 4).map((e, i) => {{
+          exaList.slice(0, 4).map((e, i) => {{
             const isExaHit = st && st.exaCombo === e.combo;
             return '<span class="exa-chip' + (isExaHit ? ' hit-chip' : '') + '"' + (i === 3 ? ' style="opacity:0.7"' : '') + '>' + e.combo + ' <span class="muted">' + e.prob.toFixed(0) + '%</span>' + (isExaHit ? ' 🎯' : '') + '</span>';
           }}).join('') +
         '</div></div>' +
         '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点（SS的中88.7%〜93.8%）</div><div class="exa-wrap">' +
-          race.trio.slice(0, 4).map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
+          trioList.slice(0, 4).map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
         (!st ? (
           '<div class="subbox"><div class="row"><label class="muted" style="font-weight:700" for="o-' + race.id + '">直前手動オッズ判定（1位 ' + (picks[0] ? picks[0].combo : '') + '）</label><div><input id="o-' + race.id + '" class="odds-inp" type="number" step="0.1" min="1.0" placeholder="3.5" data-id="' + race.id + '" data-p="' + (picks[0] ? picks[0].prob : 0) + '" data-s="' + (picks[0] ? picks[0].stake : 100) + '" data-t="' + total + '" /> <span class="muted">倍</span></div></div><div id="ev-' + race.id + '" class="muted">締切直前の1位オッズ入力で即トリガミ＆期待値判定</div></div>'
@@ -3295,6 +3440,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         renderPaceBattleHtml(race) +
         renderLineBanteHtml(race) +
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
+        renderManualScratchBar(race) +
         '</div>' +
         picksSectionHtml +
         '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
@@ -3302,6 +3448,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       return '<article id="rc-' + race.id + '" class="' + cardCls + '">' +
         '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
+        renderScratchBannerHtml(race) +
         settlementBannerHtml(race) +
         (collapsible && !isExpanded ? ('<div class="row muted"><span>' + (isUpsetTier ? ('💥 ' + race.upsetArchetype) : ('軸 ' + race.top1Car + '番 ' + race.top1Name)) + '</span><span>' + (isUpsetTier ? ('万車券確率 ' + race.bigUpsetPct + '%') : ('2点 ' + race.probs['2'].toFixed(0) + '% / 6点 ' + race.probs['6'].toFixed(0) + '%')) + '</span></div>') : '') +
         detailHtml +
@@ -3335,6 +3482,24 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         btn.addEventListener('click', () => {{
           const id = btn.dataset.exp;
           state.expanded[id] = !state.expanded[id];
+          renderActiveTab();
+        }});
+      }});
+      container.querySelectorAll('[data-mscratch]').forEach(btn => {{
+        btn.addEventListener('click', () => {{
+          const parts = String(btn.dataset.mscratch || '').split(':');
+          const id = parts[0], car = parseInt(parts[1], 10);
+          if (!id || !car) return;
+          const cur = new Set((state.manualScratch[id] || []).map(Number));
+          if (cur.has(car)) cur.delete(car); else cur.add(car);
+          state.manualScratch[id] = Array.from(cur).sort((a, b) => a - b);
+          renderActiveTab();
+        }});
+      }});
+      container.querySelectorAll('[data-mscratch-reset]').forEach(btn => {{
+        btn.addEventListener('click', () => {{
+          const id = btn.dataset.mscratchReset;
+          if (id) delete state.manualScratch[id];
           renderActiveTab();
         }});
       }});
@@ -3543,6 +3708,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.upsetArchetype + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R <span class="muted" style="font-size:12px">' + r.raceType + '</span></div></div><div style="text-align:right"><div style="font-size:15px;font-weight:800;color:' + barColor + '">荒れ ' + r.upsetScore + '%</div><div class="muted">万車券 ' + r.bigUpsetPct + '%・' + r.cutoff + '</div></div></div>' +
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
+          renderScratchBannerHtml(r) +
           settlementBannerHtml(r) +
           '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
