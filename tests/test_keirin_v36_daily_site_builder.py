@@ -460,6 +460,66 @@ def test_compute_bet_type_recommendation_regimes():
     assert site.compute_bet_type_recommendation(r_qui)['kind'] == 'quinella'
 
 
+def test_render_three_stage_verdict_and_custom_budget_allocator():
+    import re
+    import shutil
+    import subprocess
+
+    payload = {
+        'generated_at_jst': '2026-12-16 18:00 JST',
+        'day_label_ja': '12月16日（水）',
+        'today_ymd': '20261216',
+        'model_suite': 'v4.2-test',
+        'venues': ['高知'],
+        'all_races': [],
+        'top5_ss_picks': [],
+        'upset_races': [],
+        'jusho_meetings': [],
+        'results_summary': site.summarize_results([]),
+        'history_days': [],
+    }
+    html = site.render_standalone_html(payload)
+    assert 'id="budget-custom-inp"' in html
+    assert 'badge-refhit' in html
+    assert 'res-banner.refhit' in html
+    assert 'value="REC_HIT"' in html
+    assert 'value="REF_HIT"' in html
+    assert 'value="MISS"' in html
+    assert 'function allocateBudget100(' in html
+    assert 'function classifySettlementStage(' in html
+
+    m = re.search(r'<script>(.*)</script>', html, flags=re.S)
+    assert m is not None
+    js = m.group(1)
+    if shutil.which('node'):
+        res = subprocess.run(['node', '--check'], input=js, text=True, capture_output=True)
+        assert res.returncode == 0, res.stderr
+        fn_m = re.search(r'(function allocateBudget100\(.*?\n    \})', js, flags=re.S)
+        assert fn_m is not None
+        probe = fn_m.group(1) + """
+const assert = require('assert');
+for (const [w, b, expSum] of [
+  [[300, 200, 200, 100, 100, 100], 1000, 1000],
+  [[300, 200, 200, 100, 100, 100], 2500, 2500],
+  [[300, 200, 200, 100, 100, 100], 5000, 5000],
+  [[300, 200, 200, 100, 100, 100], 7700, 7700],
+  [[300, 200, 200, 100, 100, 100], 500, 600],
+  [[1, 1, 1, 1], 1500, 1500],
+  [[1, 1, 1, 1, 1, 1], 2500, 2500],
+]) {
+  const out = allocateBudget100(w, b);
+  assert.strictEqual(out.length, w.length);
+  assert.strictEqual(out.reduce((s, v) => s + v, 0), expSum);
+  for (const v of out) {
+    assert(v >= 100 && v % 100 === 0, 'invalid stake: ' + v);
+  }
+}
+console.log('ALLOC_OK');
+"""
+        run_res = subprocess.run(['node', '-e', probe], text=True, capture_output=True)
+        assert run_res.returncode == 0 and 'ALLOC_OK' in run_res.stdout, run_res.stderr
+
+
 
 
 
