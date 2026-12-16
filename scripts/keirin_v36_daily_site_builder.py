@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 8
+SITE_ALGO_VERSION = 9
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -559,8 +559,11 @@ def compute_line_bante_profiles(
         ban_name = car_to_name.get(ban_car, '')
 
         pw = p_win.get(lead_car, 0.0)
+        p_ban_win = p_win.get(ban_car, 0.0)
         f2_pct = round(p_exa.get((lead_car, ban_car), 0.0) / pw * 100.0, 1) if pw > 1e-6 else 0.0
         f3_pct = round(p_follow3.get((lead_car, ban_car), 0.0) / pw * 100.0, 1) if pw > 1e-6 else 0.0
+        sashi_win_pct = round(p_ban_win * 100.0, 1)
+        sashi_alert = bool(sashi_win_pct >= 20.0 or (sashi_win_pct >= 14.0 and p_ban_win >= pw * 0.85))
 
         l_pts = lead_r.get('points')
         b_pts = ban_r.get('points')
@@ -618,6 +621,8 @@ def compute_line_bante_profiles(
             p_t_f2 = p_exa.get((lead_car, t_car), 0.0) + p_exa.get((ban_car, t_car), 0.0)
             t_f3_pct = round(p_t_f3 / p_line_win * 100.0, 1) if p_line_win > 1e-6 else 0.0
             t_f2_pct = round(p_t_f2 / p_line_win * 100.0, 1) if p_line_win > 1e-6 else 0.0
+            tsuki_win_pct = round(p_win.get(t_car, 0.0) * 100.0, 1)
+            tsuki_alert = bool(tsuki_win_pct >= 8.0)
 
             t_pts = t_r.get('points')
             t_age = t_r.get('age')
@@ -656,6 +661,8 @@ def compute_line_bante_profiles(
                 'name': t_name,
                 'follow2Pct': t_f2_pct,
                 'follow3Pct': t_f3_pct,
+                'tsukiWinPct': tsuki_win_pct,
+                'tsukiAlert': tsuki_alert,
                 'ptsGap': t_pts_gap,
                 'chaseLevel': t_level,
                 'chaseLabel': t_label,
@@ -669,6 +676,8 @@ def compute_line_bante_profiles(
             'banteName': ban_name,
             'follow2Pct': f2_pct,
             'follow3Pct': f3_pct,
+            'sashiWinPct': sashi_win_pct,
+            'sashiAlert': sashi_alert,
             'ptsGap': pts_gap,
             'chaseLevel': chase_level,
             'chaseLabel': chase_label,
@@ -3097,18 +3106,23 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const rCls = bp.resType === 'switcher' ? 'ok' : (bp.resType === 'risk' ? 'err' : 'muted');
         const trailingRows = (bp.trailing || []).map(tr => {{
           const tcCls = tr.chaseLevel === 'ok' ? 'ok' : (tr.chaseLevel === 'risk' ? 'err' : 'warn');
+          const tsukiPct = Number(tr.tsukiWinPct || 0);
+          const tsukiStr = tsukiPct >= 3 ? ('・突抜1着' + tsukiPct.toFixed(0) + '%') : '';
           return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 6px 2px 14px;border-top:1px dashed var(--border);font-size:10.5px;">' +
             '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
               '<span class="muted">└ ' + tr.pos + '番手</span>' +
               '<span class="car car-' + tr.car + '" style="width:16px;height:16px;font-size:9.5px;">' + tr.car + '</span>' +
               '<strong style="white-space:nowrap;">' + tr.name + '</strong>' +
+              (tr.tsukiAlert ? '<span style="font-size:9px;padding:0 4px;border-radius:4px;background:rgba(124,58,237,0.14);color:var(--purple);font-weight:800;">⚡突抜警戒</span>' : '') +
             '</div>' +
             '<div style="text-align:right;flex-shrink:0;">' +
               '<div class="' + tcCls + '" style="font-size:10.5px;font-weight:800;">' + tr.chaseLabel + ' <span style="font-weight:700;">' + tr.follow3Pct.toFixed(0) + '%</span></div>' +
-              '<div class="muted" style="font-size:9px;">2着' + tr.follow2Pct.toFixed(0) + '%' + (tr.note ? '・' + tr.note : '') + '</div>' +
+              '<div class="muted" style="font-size:9px;">2着' + tr.follow2Pct.toFixed(0) + '%' + tsukiStr + (tr.note ? '・' + tr.note : '') + '</div>' +
             '</div>' +
           '</div>';
         }}).join('');
+        const sashiPct = Number(bp.sashiWinPct || 0);
+        const sashiStr = sashiPct >= 5 ? ('・差し1着' + sashiPct.toFixed(0) + '%') : '';
         return '<div style="border-radius:7px;background:var(--card);border:1px solid ' + (bp.chaseLevel === 'risk' ? 'rgba(220,38,38,0.35)' : (bp.chaseLevel === 'ok' ? 'rgba(22,163,74,0.3)' : 'var(--border)')) + ';font-size:11px;overflow:hidden;">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;">' +
             '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;">' +
@@ -3117,11 +3131,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
               '<span class="car car-' + bp.banteCar + '" style="width:18px;height:18px;font-size:10px;">' + bp.banteCar + '</span>' +
               '<strong style="white-space:nowrap;">' + bp.banteName + '</strong>' +
               (isMain ? '<span class="badge badge-ss" style="font-size:9px;padding:0 4px;">軸</span>' : '') +
+              (bp.sashiAlert ? '<span style="font-size:9px;padding:0 4px;border-radius:4px;background:rgba(124,58,237,0.14);color:var(--purple);font-weight:800;">⚡差し逆転</span>' : '') +
               '<span class="' + rCls + '" style="font-size:10px;">[' + bp.resLabel + ']</span>' +
             '</div>' +
             '<div style="text-align:right;flex-shrink:0;">' +
               '<div class="' + cCls + '" style="font-size:11px;font-weight:800;">' + bp.chaseLabel + ' <span style="font-weight:700;">' + bp.follow3Pct.toFixed(0) + '%</span></div>' +
-              '<div class="muted" style="font-size:9.5px;">2着' + bp.follow2Pct.toFixed(0) + '%' + (bp.note ? '・' + bp.note : '') + '</div>' +
+              '<div class="muted" style="font-size:9.5px;">2着' + bp.follow2Pct.toFixed(0) + '%' + sashiStr + (bp.note ? '・' + bp.note : '') + '</div>' +
             '</div>' +
           '</div>' +
           trailingRows +
