@@ -520,6 +520,55 @@ console.log('ALLOC_OK');
         assert run_res.returncode == 0 and 'ALLOC_OK' in run_res.stdout, run_res.stderr
 
 
+def test_compute_comeback_diagnostics_per_rider():
+    idx = {
+        '落車太郎': {
+            'last_date': '20261025', 'last_incident': 1, 'prev_was_layoff_day1': False,
+            'crash_n': 3, 'crash_w1': 0, 'crash_w3': 1,
+            'layoff_n': 0, 'layoff_w1': 0, 'layoff_w3': 0,
+        },
+        '休養花子': {
+            'last_date': '20261101', 'last_incident': 0, 'prev_was_layoff_day1': False,
+            'crash_n': 0, 'crash_w1': 0, 'crash_w3': 0,
+            'layoff_n': 2, 'layoff_w1': 2, 'layoff_w3': 2,
+        },
+        '通常次郎': {
+            'last_date': '20261206', 'last_incident': 0, 'prev_was_layoff_day1': False,
+            'crash_n': 0, 'crash_w1': 0, 'crash_w3': 0,
+            'layoff_n': 0, 'layoff_w1': 0, 'layoff_w3': 0,
+        },
+        '二走三郎': {
+            'last_date': '20261215', 'last_incident': 0, 'prev_was_layoff_day1': True,
+            'crash_n': 0, 'crash_w1': 0, 'crash_w3': 0,
+            'layoff_n': 1, 'layoff_w1': 0, 'layoff_w3': 1,
+        },
+    }
+    card = {
+        'competition': 'KEIRIN',
+        'grade': 'A1',
+        'riders': [
+            {'car': 1, 'name': '落車 太郎', 'racer_class': 'S1'},
+            {'car': 2, 'name': '休養 花子', 'racer_class': 'A1'},
+            {'car': 3, 'name': '通常 次郎', 'racer_class': 'A1'},
+            {'car': 4, 'name': '二走 三郎', 'racer_class': 'A2'},
+        ],
+    }
+    out = site.compute_comeback_diagnostics(
+        card,
+        car_to_name={1: '落車 太郎', 2: '休養 花子', 3: '通常 次郎', 4: '二走 三郎'},
+        top1_car=1,
+        comeback_index=idx,
+        target_ymd='20261216',
+    )
+    by_car = {x['car']: x for x in out}
+    assert 3 not in by_car  # normal rider not flagged
+    assert by_car[1]['kind'] == 'crash_layoff' and by_car[1]['level'] == 'danger' and by_car[1]['isAxis']
+    assert '復帰脆い型' in by_car[1]['detail']
+    assert by_car[2]['kind'] == 'layoff_fresh' and by_car[2]['level'] == 'ok'
+    assert '復帰強い型' in by_car[2]['detail']
+    assert by_car[4]['kind'] == 'comeback_day2' and by_car[4]['level'] == 'warn'
+
+
 
 
 

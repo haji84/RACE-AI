@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 11
+SITE_ALGO_VERSION = 12
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -834,6 +834,247 @@ def compute_pace_battle_profile(
             for x in (strong_nige or candidates)[:3]
         ],
     }
+
+
+def _norm_rider_key(name: str | None) -> str:
+    return re.sub(r'\s+', '', str(name or '')).strip()
+
+
+def build_rider_comeback_index(
+    archive_paths: list[Path],
+    target_ymd: str,
+) -> dict[str, dict[str, Any]]:
+    """Build per-rider layoff / crash-recovery state and personal historical comeback record."""
+    import sqlite3
+
+    records: dict[tuple[str, str, int, int], tuple[str, str, int, str, int]] = {}
+    for p in archive_paths:
+        if not p or not Path(p).exists():
+            continue
+        try:
+            conn = sqlite3.connect(str(p))
+            q = (
+                "SELECT e.race_date, e.venue_code, e.rno, e.kumiban, e.racer_name, r.rank, r.is_incident "
+                "FROM entries e JOIN results r "
+                "ON e.race_date = r.race_date AND e.venue_code = r.venue_code "
+                "AND e.rno = r.rno AND e.kumiban = r.kumiban "
+                "WHERE e.race_date < ? AND e.racer_name IS NOT NULL AND e.racer_name != ''"
+            )
+            for row in conn.execute(q, (str(target_ymd),)):
+                rdate, vcode, rno, kumi, rname, rnk, inc = row
+                key = (str(rdate), str(vcode), int(rno), int(kumi))
+                rnk_s = str(rnk or '').strip()
+                try:
+                    r_int = int(rnk_s)
+                except Exception:
+                    r_int = 99
+                is_inc = 1 if (inc == 1 or rnk_s in ('落', '棄', '失', '欠', '故', '妨') or r_int == 99) else 0
+                records[key] = (str(rdate), _norm_rider_key(rname), int(rno), rnk_s, is_inc if r_int == 99 or is_inc else 0)
+            conn.close()
+        except Exception:
+            continue
+
+    by_rider: dict[str, list[tuple[str, int, int, int]]] = defaultdict(list)
+    for rdate, nkey, rno, rnk_s, is_inc in records.values():
+        if not nkey:
+            continue
+        try:
+            r_int = int(rnk_s)
+        except Exception:
+            r_int = 99
+        by_rider[nkey].append((rdate, rno, r_int, is_inc))
+
+    index: dict[str, dict[str, Any]] = {}
+    for nkey, starts in by_rider.items():
+        starts.sort(key=lambda x: (x[0], x[1]))
+        prev_dt: datetime | None = None
+        prev_inc = 0
+        prev_was_layoff_day1 = False
+
+        crash_n = crash_w1 = crash_w3 = 0
+        layoff_n = layoff_w1 = layoff_w3 = 0
+        crash_layoff_n = crash_layoff_w1 = crash_layoff_w3 = 0
+
+        for rdate, _rno, r_int, is_inc in starts:
+            try:
+                cur_dt = datetime.strptime(rdate, '%Y%m%d')
+            except Exception:
+                continue
+            if prev_dt is not None:
+                gap = (cur_dt - prev_dt).days
+                w1 = 1 if r_int == 1 else 0
+                w3 = 1 if r_int <= 3 else 0
+                if prev_inc and gap >= 36:
+                    crash_layoff_n += 1
+                    crash_layoff_w1 += w1
+                    crash_layoff_w3 += w3
+                if prev_inc and gap >= 1:
+                    crash_n += 1
+                    crash_w1 += w1
+                    crash_w3 += w3
+                if (not prev_inc) and gap >= 36:
+                    layoff_n += 1
+                    layoff_w1 += w1
+                    layoff_w3 += w3
+                prev_was_layoff_day1 = (gap >= 36)
+            else:
+                prev_was_layoff_day1 = False
+            prev_dt = cur_dt
+            prev_inc = is_inc
+
+        if prev_dt is not None:
+            index[nkey] = {
+                'last_date': prev_dt.strftime('%Y%m%d'),
+                'last_incident': int(prev_inc),
+                'prev_was_layoff_day1': bool(prev_was_layoff_day1),
+                'crash_n': crash_n,
+                'crash_w1': crash_w1,
+                'crash_w3': crash_w3,
+                'layoff_n': layoff_n,
+                'layoff_w1': layoff_w1,
+                'layoff_w3': layoff_w3,
+                'crash_layoff_n': crash_layoff_n,
+                'crash_layoff_w1': crash_layoff_w1,
+                'crash_layoff_w3': crash_layoff_w3,
+            }
+    return index
+
+
+def compute_comeback_diagnostics(
+    card: dict[str, Any],
+    *,
+    car_to_name: dict[int, str],
+    top1_car: int | None,
+    comeback_index: dict[str, dict[str, Any]],
+    target_ymd: str,
+) -> list[dict[str, Any]]:
+    """Return per-rider injury/crash/layoff comeback diagnostics grounded in 50,820-race study."""
+    if not comeback_index:
+        return []
+    try:
+        tgt_dt = datetime.strptime(str(target_ymd), '%Y%m%d')
+    except Exception:
+        return []
+
+    is_girls = card.get('competition') == 'GIRLS'
+    grade_str = str(card.get('grade') or '')
+    out: list[dict[str, Any]] = []
+
+    for rider in (card.get('riders') or []):
+        car = int(rider.get('car') or 0)
+        name = car_to_name.get(car) or str(rider.get('name') or '')
+        rec = comeback_index.get(_norm_rider_key(name))
+        if not rec:
+            continue
+        try:
+            last_dt = datetime.strptime(rec['last_date'], '%Y%m%d')
+        except Exception:
+            continue
+        gap = (tgt_dt - last_dt).days
+        if gap < 1:
+            continue
+
+        prev_inc = bool(rec.get('last_incident'))
+        prev_l1 = bool(rec.get('prev_was_layoff_day1'))
+        rcls = str(rider.get('racer_class') or grade_str or '')
+        is_s_class = (not is_girls) and rcls.startswith('S')
+
+        kind = ''
+        level = 'ok'
+        label = ''
+        base_note = ''
+        hist_n = hist_w1 = hist_w3 = 0
+        hist_prefix = ''
+
+        if prev_inc and gap >= 36:
+            kind = 'crash_layoff'
+            level = 'danger'
+            label = f'🚨 落車＋長期明け({gap}日ぶり)'
+            base_note = '5万R基準: 本命1着率-16%と激落ち危険'
+            hist_n = int(rec.get('crash_n') or 0)
+            hist_w1 = int(rec.get('crash_w1') or 0)
+            hist_w3 = int(rec.get('crash_w3') or 0)
+            hist_prefix = '個人落車明け'
+        elif gap >= 61:
+            kind = 'long_layoff'
+            level = 'warn'
+            label = f'⚠️ 超長期欠場明け({gap}日ぶり)'
+            base_note = '5万R基準: 2ヶ月超ブランクは1着率-14%'
+            hist_n = int(rec.get('layoff_n') or 0)
+            hist_w1 = int(rec.get('layoff_w1') or 0)
+            hist_w3 = int(rec.get('layoff_w3') or 0)
+            hist_prefix = '個人長期明け'
+        elif prev_inc:
+            kind = 'crash_recent'
+            level = 'warn'
+            label = f'🩹 前走落車/事故明け({gap}日ぶり)'
+            base_note = '5万R基準: 前走落車明けは1着率-6.5%'
+            hist_n = int(rec.get('crash_n') or 0)
+            hist_w1 = int(rec.get('crash_w1') or 0)
+            hist_w3 = int(rec.get('crash_w3') or 0)
+            hist_prefix = '個人落車明け'
+        elif gap >= 36 and is_s_class:
+            kind = 'layoff_s'
+            level = 'warn'
+            label = f'⚠️ S級長期明け({gap}日ぶり)'
+            base_note = '5万R基準: S級の長期明けは1着率-12%'
+            hist_n = int(rec.get('layoff_n') or 0)
+            hist_w1 = int(rec.get('layoff_w1') or 0)
+            hist_w3 = int(rec.get('layoff_w3') or 0)
+            hist_prefix = '個人長期明け'
+        elif gap >= 36:
+            kind = 'layoff_fresh'
+            level = 'ok'
+            label = f'🟢 事故なし復帰戦({gap}日ぶり)'
+            base_note = '5万R基準: 事故なし休養明けはフレッシュ好走傾向'
+            hist_n = int(rec.get('layoff_n') or 0)
+            hist_w1 = int(rec.get('layoff_w1') or 0)
+            hist_w3 = int(rec.get('layoff_w3') or 0)
+            hist_prefix = '個人長期明け'
+        elif prev_l1 and gap <= 3:
+            kind = 'comeback_day2'
+            level = 'warn'
+            label = '🟡 復帰2走目(疲れ注意)'
+            base_note = '5万R基準: 復帰初戦より2走目に疲れが出やすい'
+            hist_n = int(rec.get('layoff_n') or 0)
+            hist_w1 = int(rec.get('layoff_w1') or 0)
+            hist_w3 = int(rec.get('layoff_w3') or 0)
+            hist_prefix = '個人長期明け'
+        else:
+            continue
+
+        if hist_n >= 2:
+            w3_rate = hist_w3 / hist_n
+            w1_rate = hist_w1 / hist_n
+            if w1_rate >= 0.45 or w3_rate >= 0.65:
+                type_tag = '復帰強い型'
+            elif w3_rate <= 0.35:
+                type_tag = '復帰脆い型'
+            else:
+                type_tag = '復帰標準型'
+            detail = f'{hist_prefix} {hist_w1}/{hist_n}勝(3着内{hist_w3})・{type_tag}'
+        elif hist_n == 1:
+            detail = f'{hist_prefix} 1走({hist_w1}勝/3着内{hist_w3})・{base_note}'
+        else:
+            detail = base_note
+
+        out.append({
+            'car': car,
+            'name': name,
+            'isAxis': bool(top1_car is not None and car == int(top1_car)),
+            'kind': kind,
+            'level': level,
+            'gapDays': int(gap),
+            'label': label,
+            'detail': detail,
+            'histN': hist_n,
+            'histW1': hist_w1,
+            'histW3': hist_w3,
+        })
+
+    lvl_ord = {'danger': 0, 'warn': 1, 'ok': 2}
+    out.sort(key=lambda x: (0 if x['isAxis'] else 1, lvl_ord.get(x['level'], 9), x['car']))
+    return out
 
 
 def compute_upset_profile(
@@ -1729,6 +1970,7 @@ def build_live_payload(
 
     vg = learned_v2.load_venue_geometry()
     hidx = learned_v3.RiderHistoryIndex.build_from_archives(effective_archives)
+    comeback_index = build_rider_comeback_index(effective_archives, today_ymd)
 
     use_v4 = bool(v4_manifest and v4_manifest.exists())
     v4_suite = load_pretrained_v4_suite(v4_manifest) if use_v4 else None
@@ -1961,6 +2203,13 @@ def build_live_payload(
                 car_to_name=car_to_name,
                 race_signals=race_signals,
             )
+            comeback_diagnostics = compute_comeback_diagnostics(
+                card,
+                car_to_name=car_to_name,
+                top1_car=v_top1,
+                comeback_index=comeback_index,
+                target_ymd=today_ymd,
+            )
             bante_info = None
             bante_type = 'standard'
             for bp in line_bante_profiles:
@@ -2054,6 +2303,7 @@ def build_live_payload(
                 'bante_type': bante_type,
                 'line_bante_profiles': line_bante_profiles,
                 'pace_battle': pace_battle_profile,
+                'comeback_diagnostics': comeback_diagnostics,
                 'scratched_cars': it.get('scratched_cars') or [],
                 'top2_prob': round(fsum(p for _, p in tri_ranked[:2]), 4),
                 'dyn_prob': round(fsum(p for _, p in dyn_items), 4),
@@ -2475,6 +2725,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'banteType': bante_type,
             'lineBante': r.get('line_bante_profiles') or [],
             'paceBattle': r.get('pace_battle') or None,
+            'comeback': r.get('comeback_diagnostics') or [],
             'betRec': compute_bet_type_recommendation(r),
             'scratchedCars': [int(c) for c in (r.get('scratched_cars') or [])],
             'activeCars': sorted(int(w['car']) for w in (r.get('win_probs') or [])) or sorted({int(c) for g in (r.get('line_groups') or []) for c in g}),
@@ -3407,6 +3658,35 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       '</div>';
     }}
 
+    function renderComebackHtml(race) {{
+      const list = race.comeback || [];
+      if (!list.length) return '';
+      const rows = list.map(cb => {{
+        const bd = cb.level === 'danger'
+          ? 'rgba(220,38,38,0.45)'
+          : (cb.level === 'warn' ? 'rgba(217,119,6,0.4)' : 'rgba(22,163,74,0.35)');
+        const bg = cb.level === 'danger'
+          ? 'rgba(220,38,38,0.06)'
+          : (cb.level === 'warn' ? 'rgba(217,119,6,0.06)' : 'rgba(22,163,74,0.05)');
+        const colCls = cb.level === 'danger' ? 'err' : (cb.level === 'warn' ? 'warn' : 'ok');
+        return '<div style="border-radius:7px;background:' + bg + ';border:1px solid ' + bd + ';padding:4px 6px;font-size:11px;display:flex;flex-direction:column;gap:2px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-weight:800;">' +
+              '<span class="car car-' + cb.car + '" style="width:18px;height:18px;font-size:10px;">' + cb.car + '</span>' +
+              cb.name +
+              (cb.isAxis ? ' <span class="badge badge-ss" style="font-size:9px;padding:0 4px;">軸</span>' : '') +
+            '</span>' +
+            '<strong class="' + colCls + '" style="font-size:10.5px;">' + cb.label + '</strong>' +
+          '</div>' +
+          '<div class="muted" style="font-size:10px;">' + cb.detail + '</div>' +
+        '</div>';
+      }}).join('');
+      return '<div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;">' +
+        '<div style="font-size:11px;font-weight:800;color:var(--muted);">🩹 復帰戦・落車明け 個人診断（過去5万R検証＋選手個人実績）</div>' +
+        rows +
+      '</div>';
+    }}
+
     syncDataUI();
 
     function badgeCls(race) {{
@@ -3856,6 +4136,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
         renderPaceBattleHtml(race) +
         renderLineBanteHtml(race) +
+        renderComebackHtml(race) +
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         renderManualScratchBar(race) +
         '</div>' +
@@ -4142,7 +4423,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           renderBetRecHtml(r) +
           renderScratchBannerHtml(r) +
           settlementBannerHtml(r) +
-          '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + '</div>' +
+          '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + renderComebackHtml(r) + '</div>' +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
           marketHtml +
           '<a class="act-btn primary" href="' + r.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ・結果 ↗</a>' +
