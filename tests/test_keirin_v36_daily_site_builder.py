@@ -164,7 +164,17 @@ def test_pretrained_v4_manifest_and_html_rendering():
     assert manifest_v41.exists()
     suite_v41 = site.load_pretrained_v4_suite(manifest_v41)
     assert suite_v41['has_stage_specialists'] is True
+    assert suite_v41['is_v42'] is False
     assert set(suite_v41['boosters'].keys()) == {
+        'order', 'top2', 'top3', 'upset_mid', 'upset_big', 'stage1', 'stage2', 'stage3',
+    }
+
+    manifest_v42 = Path('race_ai/models/keirin_v42_78k_manifest.json')
+    assert manifest_v42.exists()
+    suite_v42 = site.load_pretrained_v4_suite(manifest_v42)
+    assert suite_v42['has_stage_specialists'] is True
+    assert suite_v42['is_v42'] is True
+    assert set(suite_v42['boosters'].keys()) == {
         'order', 'top2', 'top3', 'upset_mid', 'upset_big', 'stage1', 'stage2', 'stage3',
     }
 

@@ -44,8 +44,19 @@ V4_EXTRA_NUMERIC = (
     'rider_meeting_overperform',
 )
 
+V42_EXTRA_NUMERIC = (
+    'solo_nige_dominance',
+    'race_3way_pace_clash',
+    'bante_chigire_risk_me',
+    'my_bante_chigire_risk',
+    'third_chigire_risk_me',
+    'bante_behind_clash_resilience',
+)
+
 BASE_V4 = v3.BASE + V4_EXTRA_NUMERIC
 FEATURES_V4 = BASE_V4 + v3.CONDITIONAL
+BASE_V42 = BASE_V4 + V42_EXTRA_NUMERIC
+FEATURES_V42 = BASE_V42 + v3.CONDITIONAL
 CATEGORICAL_V4 = v3.CATEGORICAL
 
 UPSET_FEATURES = (
@@ -96,6 +107,7 @@ STAGE2_EXTRA_FEATURES = (
 )
 
 FEATURES_V4_STAGE2 = FEATURES_V4 + STAGE2_EXTRA_FEATURES
+FEATURES_V42_STAGE2 = FEATURES_V42 + STAGE2_EXTRA_FEATURES
 
 STAGE3_EXTRA_FEATURES = (
     's3_is_12_same_line',
@@ -117,6 +129,7 @@ STAGE3_EXTRA_FEATURES = (
 )
 
 FEATURES_V4_STAGE3 = FEATURES_V4 + STAGE3_EXTRA_FEATURES
+FEATURES_V42_STAGE3 = FEATURES_V42 + STAGE3_EXTRA_FEATURES
 
 _IDX_PTS = BASE_V4.index('points')
 _IDX_TOP2 = BASE_V4.index('top2_rate')
@@ -161,7 +174,12 @@ class ContextV4:
         return options, np.column_stack((v3_mat[:, :len(v3.BASE)], extra_cols, cond_cols))
 
 
-def context_v4(v3_card: dict[str, Any], *, venue_geometry=None) -> ContextV4:
+def context_v4(
+    v3_card: dict[str, Any],
+    *,
+    venue_geometry=None,
+    include_v42: bool = False,
+) -> ContextV4:
     """Build ContextV4 from a v3-enriched (odds-free) card."""
     base_v3 = v3.context(v3_card, venue_geometry=venue_geometry)
     n = len(base_v3.cars)
@@ -282,6 +300,80 @@ def context_v4(v3_card: dict[str, Any], *, venue_geometry=None) -> ContextV4:
         extra[i, 8] = float(pts_rank[i] - mrk) if isfinite(mrk) else 0.0
 
     static_v4 = np.column_stack((base_v3.static, extra))
+    if include_v42:
+        age_idx = v3.BASE.index('age')
+        fail_t3_idx = v3.BASE.index('hist_leader_sink_top3_rate')
+        add42 = np.zeros((n, len(V42_EXTRA_NUMERIC)), dtype=np.float32)
+
+        all_aggr: list[tuple[float, int, int]] = []
+        by_line_42: dict[int, list[int]] = defaultdict(list)
+        if base_v3.lines is not None:
+            for i in range(n):
+                by_line_42[base_v3.lines[i]].append(i)
+            for lid, members in by_line_42.items():
+                lead_i = next((i for i in members if base_v3.static[i, pos_idx] == 1.0), members[0])
+                hb = float(base_v3.static[lead_i, hist_b_idx]) if np.isfinite(base_v3.static[lead_i, hist_b_idx]) else NAN
+                bc = float(base_v3.static[lead_i, b_cnt_idx]) if np.isfinite(base_v3.static[lead_i, b_cnt_idx]) else NAN
+                bc_norm = min(1.0, max(0.0, bc / 12.0)) if isfinite(bc) else NAN
+                if isfinite(hb) and isfinite(bc_norm):
+                    aggr = 0.6 * hb + 0.4 * bc_norm
+                elif isfinite(hb):
+                    aggr = hb
+                elif isfinite(bc_norm):
+                    aggr = bc_norm
+                else:
+                    s_val = base_v3.static[lead_i, style_idx]
+                    aggr = 0.45 if s_val == 0.0 else (0.20 if s_val == 1.0 else 0.05)
+                if len(members) >= 2 or aggr >= 0.35:
+                    all_aggr.append((aggr, lead_i, lid))
+
+        all_aggr.sort(key=lambda x: -x[0])
+        b1_42 = all_aggr[0][0] if len(all_aggr) >= 1 else 0.0
+        b2_42 = all_aggr[1][0] if len(all_aggr) >= 2 else 0.0
+        b3_42 = all_aggr[2][0] if len(all_aggr) >= 3 else 0.0
+        dom_lid = all_aggr[0][2] if (len(all_aggr) >= 1 and b1_42 >= 0.42 and b2_42 < 0.25) else None
+        solo_dom = float(max(0.0, b1_42 - b2_42)) if dom_lid is not None else 0.0
+
+        line_bante_chigire: dict[int, float] = {}
+        line_front_max_pts: dict[int, float] = {}
+        for lid, members in by_line_42.items():
+            if len(members) < 2:
+                continue
+            lead_i = next((i for i in members if base_v3.static[i, pos_idx] == 1.0), members[0])
+            ban_i = next((i for i in members if base_v3.static[i, pos_idx] == 2.0), members[1])
+            lp = float(base_v3.static[lead_i, pts_idx]) if np.isfinite(base_v3.static[lead_i, pts_idx]) else NAN
+            bp = float(base_v3.static[ban_i, pts_idx]) if np.isfinite(base_v3.static[ban_i, pts_idx]) else NAN
+            bage = float(base_v3.static[ban_i, age_idx]) if np.isfinite(base_v3.static[ban_i, age_idx]) else 35.0
+            b_gap = max(0.0, lp - bp) if (isfinite(lp) and isfinite(bp)) else 0.0
+            b_age_m = max(0.5, (bage - 25.0) / 15.0)
+            line_bante_chigire[lid] = float(b_gap * b_age_m)
+            cands = [x for x in (lp, bp) if isfinite(x)]
+            line_front_max_pts[lid] = max(cands) if cands else NAN
+
+        clash_lids_42 = {x[2] for x in all_aggr[:2]} if (len(all_aggr) >= 2 and min(b1_42, b2_42) >= 0.15) else set()
+        for i in range(n):
+            lid = base_v3.lines[i] if base_v3.lines is not None else -1
+            pos = float(base_v3.static[i, pos_idx]) if np.isfinite(base_v3.static[i, pos_idx]) else 0.0
+            if dom_lid is not None:
+                add42[i, 0] = solo_dom if lid == dom_lid else (-0.35 * solo_dom)
+            add42[i, 1] = float(b3_42)
+            bc_risk = line_bante_chigire.get(lid, 0.0)
+            if pos == 2.0:
+                add42[i, 2] = bc_risk
+            if pos == 1.0 or pos >= 3.0:
+                add42[i, 3] = bc_risk
+            if pos >= 3.0:
+                fp = line_front_max_pts.get(lid, NAN)
+                mp = float(base_v3.static[i, pts_idx]) if np.isfinite(base_v3.static[i, pts_idx]) else NAN
+                mage = float(base_v3.static[i, age_idx]) if np.isfinite(base_v3.static[i, age_idx]) else 35.0
+                t_gap = max(0.0, fp - mp) if (isfinite(fp) and isfinite(mp)) else 0.0
+                t_age_m = max(0.5, (mage - 25.0) / 15.0)
+                add42[i, 4] = float(t_gap * t_age_m + 0.5 * bc_risk)
+            if pos == 2.0 and lid in clash_lids_42:
+                ft3 = float(base_v3.static[i, fail_t3_idx]) if np.isfinite(base_v3.static[i, fail_t3_idx]) else 0.30
+                add42[i, 5] = float(b_clash * (ft3 - 0.30))
+
+        static_v4 = np.column_stack((static_v4, add42)).astype(np.float32)
     lg = v3_card.get('line_groups') or []
     race_signals = {
         'race_leader_b_clash': float(b_clash),
@@ -364,11 +456,12 @@ def fit_v4_order(
             hess *= w_arr
         return grad, hess
 
+    feat_names = FEATURES_V42 if x.shape[1] == len(FEATURES_V42) else FEATURES_V4
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
-        feature_name=list(FEATURES_V4),
-        categorical_feature=[FEATURES_V4.index(name) for name in CATEGORICAL_V4],
+        feature_name=list(feat_names),
+        categorical_feature=[feat_names.index(name) for name in CATEGORICAL_V4],
         free_raw_data=True,
     )
     params = {
@@ -429,7 +522,8 @@ def fit_inclusion_models(
 
     x_mat = np.vstack(xs)
     w_vec = np.asarray(ws, dtype=np.float32) if sample_weights is not None else None
-    cat_idx = [BASE_V4.index(name) for name in CATEGORICAL_V4 if name in BASE_V4]
+    base_names = BASE_V42 if x_mat.shape[1] == len(BASE_V42) else BASE_V4
+    cat_idx = [base_names.index(name) for name in CATEGORICAL_V4 if name in base_names]
     params = {
         'objective': 'binary',
         'metric': 'binary_logloss',
@@ -446,11 +540,11 @@ def fit_inclusion_models(
     }
     d2 = lgb.Dataset(
         x_mat, label=np.asarray(y2s, dtype=np.float32), weight=w_vec,
-        feature_name=list(BASE_V4), categorical_feature=cat_idx,
+        feature_name=list(base_names), categorical_feature=cat_idx,
     )
     d3 = lgb.Dataset(
         x_mat, label=np.asarray(y3s, dtype=np.float32), weight=w_vec,
-        feature_name=list(BASE_V4), categorical_feature=cat_idx,
+        feature_name=list(base_names), categorical_feature=cat_idx,
     )
     m2 = lgb.train(params, d2, num_boost_round=num_rounds)
     m3 = lgb.train(params, d3, num_boost_round=num_rounds)
@@ -897,11 +991,12 @@ def fit_stage3_specialist(
             hess *= w_arr
         return grad, hess
 
+    feat_names = FEATURES_V42_STAGE3 if x.shape[1] == len(FEATURES_V42_STAGE3) else FEATURES_V4_STAGE3
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
-        feature_name=list(FEATURES_V4_STAGE3),
-        categorical_feature=[FEATURES_V4_STAGE3.index(name) for name in CATEGORICAL_V4],
+        feature_name=list(feat_names),
+        categorical_feature=[feat_names.index(name) for name in CATEGORICAL_V4],
         free_raw_data=True,
     )
     params = {
@@ -1317,11 +1412,12 @@ def fit_stage2_specialist(
             hess *= w_arr
         return grad, hess
 
+    feat_names = FEATURES_V42_STAGE2 if x.shape[1] == len(FEATURES_V42_STAGE2) else FEATURES_V4_STAGE2
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
-        feature_name=list(FEATURES_V4_STAGE2),
-        categorical_feature=[FEATURES_V4_STAGE2.index(name) for name in CATEGORICAL_V4],
+        feature_name=list(feat_names),
+        categorical_feature=[feat_names.index(name) for name in CATEGORICAL_V4],
         free_raw_data=True,
     )
     params = {
@@ -1526,11 +1622,12 @@ def fit_stage1_specialist(
             hess *= w_arr
         return grad, hess
 
-    cat_idx = [BASE_V4.index(name) for name in CATEGORICAL_V4 if name in BASE_V4]
+    base_names = BASE_V42 if x.shape[1] == len(BASE_V42) else BASE_V4
+    cat_idx = [base_names.index(name) for name in CATEGORICAL_V4 if name in base_names]
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
-        feature_name=list(BASE_V4),
+        feature_name=list(base_names),
         categorical_feature=cat_idx,
         free_raw_data=True,
     )
