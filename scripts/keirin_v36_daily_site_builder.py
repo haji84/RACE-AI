@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 7
+SITE_ALGO_VERSION = 8
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -95,11 +95,17 @@ def _load_pretrained_v3(model_path: Path, manifest_path: Path) -> tuple[lgb.Boos
 
 
 def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
-    """Load and SHA-256-verify the production v4.0/v4.1 Hybrid + Decoupled Stage-1/2/3 + ML Upset suite."""
+    """Load and SHA-256-verify the production v4.0/v4.1/v4.2 Hybrid + Decoupled Stage-1/2/3 + ML Upset suite."""
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if list(manifest.get('features_v4', [])) != list(learned_v4.FEATURES_V4):
+    is_v42 = list(manifest.get('base_v4', [])) == list(learned_v4.BASE_V42)
+    exp_base = learned_v4.BASE_V42 if is_v42 else learned_v4.BASE_V4
+    exp_feat = learned_v4.FEATURES_V42 if is_v42 else learned_v4.FEATURES_V4
+    exp_s2 = learned_v4.FEATURES_V42_STAGE2 if is_v42 else learned_v4.FEATURES_V4_STAGE2
+    exp_s3 = learned_v4.FEATURES_V42_STAGE3 if is_v42 else learned_v4.FEATURES_V4_STAGE3
+
+    if list(manifest.get('features_v4', [])) != list(exp_feat):
         raise ValueError('PRETRAINED_V4_FEATURES_MISMATCH')
-    if list(manifest.get('base_v4', [])) != list(learned_v4.BASE_V4):
+    if list(manifest.get('base_v4', [])) != list(exp_base):
         raise ValueError('PRETRAINED_V4_BASE_MISMATCH')
     if list(manifest.get('upset_features', [])) != list(learned_v4.UPSET_FEATURES):
         raise ValueError('PRETRAINED_V4_UPSET_FEATURES_MISMATCH')
@@ -116,9 +122,9 @@ def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
 
     has_stages = all(k in manifest['files'] for k in ('stage1', 'stage2', 'stage3'))
     if has_stages:
-        if list(manifest.get('features_v4_stage2', [])) != list(learned_v4.FEATURES_V4_STAGE2):
+        if list(manifest.get('features_v4_stage2', [])) != list(exp_s2):
             raise ValueError('PRETRAINED_V41_STAGE2_FEATURES_MISMATCH')
-        if list(manifest.get('features_v4_stage3', [])) != list(learned_v4.FEATURES_V4_STAGE3):
+        if list(manifest.get('features_v4_stage3', [])) != list(exp_s3):
             raise ValueError('PRETRAINED_V41_STAGE3_FEATURES_MISMATCH')
         for key in ('stage1', 'stage2', 'stage3'):
             finfo = manifest['files'][key]
@@ -130,7 +136,8 @@ def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
 
     return {
         'manifest': manifest,
-        'model_version': str(manifest.get('model_version') or ('v4.1-50k-decoupled-s123' if has_stages else 'v4.0-50k-hybrid')),
+        'model_version': str(manifest.get('model_version') or ('v4.2-78k-decoupled-s123' if is_v42 else ('v4.1-50k-decoupled-s123' if has_stages else 'v4.0-50k-hybrid'))),
+        'is_v42': is_v42,
         'boosters': boosters,
         'temperature': float(manifest['temperature']),
         'weights_solid': dict(manifest['weights_solid']),
@@ -1746,7 +1753,11 @@ def build_live_payload(
             'round_stage': race_type or 'PRELIMINARY',
         }
         v3_card = hidx.enrich_card(card, car_to_name=car_to_name, wind_speed=wind_speed, is_rain=is_rain)
-        ctx = learned_v4.context_v4(v3_card, venue_geometry=vg) if use_v4 else learned_v3.context(v3_card, venue_geometry=vg)
+        ctx = (
+            learned_v4.context_v4(v3_card, venue_geometry=vg, include_v42=bool(v4_suite and v4_suite.get('is_v42')))
+            if use_v4
+            else learned_v3.context(v3_card, venue_geometry=vg)
+        )
         pending_items.append({
             'u': u, 'rhtml': rhtml, 'rid': rid, 'vcode': vcode, 'vname': vname,
             'rno': rno, 'race_type': race_type, 'grade': grade, 'is_girls': is_girls,

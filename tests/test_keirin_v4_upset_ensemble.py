@@ -62,6 +62,13 @@ def test_context_v4_pace_clash_and_vulnerability_signals():
     ov_idx = v4.BASE_V4.index('rider_meeting_overperform')
     assert ctx.static[4, ov_idx] > 2.5
 
+    # v4.2 extension (105 base / 136 order features)
+    ctx42 = v4.context_v4(_dummy_v3_card(), include_v42=True)
+    assert ctx42.static.shape == (7, len(v4.BASE_V42))
+    _, mat42 = ctx42.choices(())
+    assert mat42.shape == (7, len(v4.FEATURES_V42))
+    assert np.all(np.isfinite(ctx42.static[:, -len(v4.V42_EXTRA_NUMERIC):]))
+
 
 def test_stacking_and_upset_feature_extraction():
     ctx = v4.context_v4(_dummy_v3_card())
