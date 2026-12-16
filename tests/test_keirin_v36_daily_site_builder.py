@@ -336,11 +336,13 @@ def test_compute_line_bante_profiles_ok_vs_chigire_risk():
     assert p45['chaseLevel'] == 'risk' and '千切れ警戒' in p45['chaseLabel']
     assert '得点-8.0' in p45['note'] and '46歳' in p45['note']
 
-    # 3-car line [1, 2, 3] exposes 3rd-in-line trailing diagnosis
+    # 3-car line [1, 2, 3] exposes 3rd-in-line trailing diagnosis + sashi/tsukinuke win %
+    assert 'sashiWinPct' in p12 and 'sashiAlert' in p12
     assert len(p12['trailing']) == 1
     tr3 = p12['trailing'][0]
     assert tr3['pos'] == 3 and tr3['car'] == 3
     assert tr3['follow3Pct'] == 50.0
+    assert 'tsukiWinPct' in tr3 and 'tsukiAlert' in tr3
     assert tr3['chaseLevel'] in ('ok', 'mid', 'risk')
     assert p45['trailing'] == []
 
