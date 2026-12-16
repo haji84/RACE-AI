@@ -3619,8 +3619,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             return '<span class="exa-chip' + (isExaHit ? ' hit-chip' : '') + '"' + (i === 3 ? ' style="opacity:0.7"' : '') + '>' + e.combo + ' <span class="muted">' + e.prob.toFixed(0) + '%</span>' + (isExaHit ? ' 🎯' : '') + '</span>';
           }}).join('') +
         '</div></div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点（SS的中88.7%〜93.8%）</div><div class="exa-wrap">' +
-          trioList.slice(0, 4).map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点＋押さえ2点（計6点 / 各' + unordPer.toLocaleString() + '円）</div><div class="exa-wrap">' +
+          trioList.slice(0, 6).map((t, i) => {{
+            const isTrioHit = st && st.trioCombo === t.combo;
+            return '<span class="exa-chip' + (isTrioHit ? ' hit-chip' : '') + '"' + (i >= 4 ? ' style="opacity:0.7"' : '') + '>' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span>' + (isTrioHit ? ' 🎯' : '') + '</span>';
+          }}).join('') +
+        '</div></div>' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複 上位6点（着順不問 / 各' + unordPer.toLocaleString() + '円）</div><div class="exa-wrap">' +
+          quiList.slice(0, 6).map((q, i) => {{
+            const isQuiHit = st && st.quiCombo === q.combo;
+            return '<span class="exa-chip' + (isQuiHit ? ' hit-chip' : '') + '"' + (i >= 4 ? ' style="opacity:0.7"' : '') + '>' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span>' + (isQuiHit ? ' 🎯' : '') + '</span>';
+          }}).join('') +
         '</div></div>' +
         (!st ? (
           '<div class="subbox"><div class="row"><label class="muted" style="font-weight:700" for="o-' + race.id + '">直前手動オッズ判定（1位 ' + (picks[0] ? picks[0].combo : '') + '）</label><div><input id="o-' + race.id + '" class="odds-inp" type="number" step="0.1" min="1.0" placeholder="3.5" data-id="' + race.id + '" data-p="' + (picks[0] ? picks[0].prob : 0) + '" data-s="' + (picks[0] ? picks[0].stake : 100) + '" data-t="' + total + '" /> <span class="muted">倍</span></div></div><div id="ev-' + race.id + '" class="muted">締切直前の1位オッズ入力で即トリガミ＆期待値判定</div></div>'
