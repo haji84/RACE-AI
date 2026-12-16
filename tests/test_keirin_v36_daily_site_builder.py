@@ -385,6 +385,45 @@ def test_compute_pace_battle_profile_regimes():
     assert pb_calm['nigeCount'] == 1
 
 
+def test_detect_kdreams_scratches_and_fast_escalation(tmp_path, monkeypatch):
+    normal_html = (
+        '<table class="racecard_table">'
+        '<tr class="n1"><td class="num">1</td><td class="rider">山田太郎</td></tr>'
+        '<tr class="n2"><td class="num">2</td><td class="rider">鈴木一郎</td></tr>'
+        '</table>'
+    )
+    assert site.detect_kdreams_scratches(normal_html) == []
+
+    scratched_html = (
+        '<table class="racecard_table">'
+        '<tr class="n1"><td class="num">1</td><td class="rider">山田太郎</td></tr>'
+        '<tr class="n2"><td class="num">2</td><td class="rider">鈴木一郎<span>欠車</span></td><td class="absence">欠場</td></tr>'
+        '<tr class="n5 cancel"><td class="num">5</td><td class="rider">佐藤花子</td></tr>'
+        '</table>'
+    )
+    assert site.detect_kdreams_scratches(scratched_html) == [2, 5]
+
+    # Verify fast_refresh_payload escalates (returns None) when a live race suddenly has a scratched car
+    today_ymd = site.datetime.now(site.JST).strftime('%Y%m%d')
+    prev_path = tmp_path / 'prev.json'
+    prev_path.write_text(json.dumps({
+        'today_ymd': today_ymd,
+        'all_races': [{
+            'race_id': f'{today_ymd}2201',
+            'url': 'https://keirin.kdreams.jp/maebashi/racedetail/2220261216010001/',
+            'venue_name': '前橋',
+            'rno': 1,
+            'cutoff_jst': '23:55',
+            'upset_algo_v': site.SITE_ALGO_VERSION,
+            'win_probs': [{'car': c, 'prob': 1 / 7} for c in range(1, 8)],
+            'scratched_cars': [],
+            'live_odds_summary': {'available': False},
+        }],
+    }), encoding='utf-8')
+    monkeypatch.setattr(site.bf, '_fetch_html', lambda url: scratched_html if 'racedetail' in url else '<html></html>')
+    assert site.fast_refresh_payload(prev_path) is None
+
+
 
 
 
