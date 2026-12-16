@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 13
+SITE_ALGO_VERSION = 14
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -1111,7 +1111,7 @@ def build_rider_chart_index(
     import sqlite3
 
     # Deduplicated race-rider rows: key=(race_date, venue_code, rno, kumiban)
-    rows_by_race: dict[tuple[str, str, int], list[tuple[int, str, str, float | None, str, int, str, str]]] = defaultdict(list)
+    rows_by_race: dict[tuple[str, str, int], list[tuple[int, str, str, float | None, str, int, str, str, int, int | None, int | None]]] = defaultdict(list)
     seen_keys: set[tuple[str, str, int, int]] = set()
     class_pts_sum: dict[str, float] = defaultdict(float)
     class_pts_cnt: dict[str, int] = defaultdict(int)
@@ -1123,14 +1123,16 @@ def build_rider_chart_index(
             conn = sqlite3.connect(str(p))
             q = (
                 "SELECT e.race_date, e.venue_code, e.rno, e.kumiban, e.racer_name, "
-                "e.racer_class, e.keisoku_tokuten, r.rank, r.is_incident, r.sb_mark, ra.kimarite "
+                "e.racer_class, e.keisoku_tokuten, r.rank, r.is_incident, r.sb_mark, "
+                "ra.kimarite, ra.is_girls, lp.line_no, lp.line_size "
                 "FROM entries e "
                 "JOIN results r ON e.race_date=r.race_date AND e.venue_code=r.venue_code AND e.rno=r.rno AND e.kumiban=r.kumiban "
                 "LEFT JOIN races ra ON e.race_date=ra.race_date AND e.venue_code=ra.venue_code AND e.rno=ra.rno "
+                "LEFT JOIN line_predictions lp ON e.race_date=lp.race_date AND e.venue_code=lp.venue_code AND e.rno=lp.rno AND e.kumiban=lp.kumiban "
                 "WHERE e.race_date < ? AND e.racer_name IS NOT NULL AND e.racer_name != ''"
             )
             for row in conn.execute(q, (str(target_ymd),)):
-                rdate, vcode, rno, kumi, rname, rcls, pts, rnk, inc, sb, kima = row
+                rdate, vcode, rno, kumi, rname, rcls, pts, rnk, inc, sb, kima, is_g, lno, lsize = row
                 key = (str(rdate), str(vcode), int(rno), int(kumi))
                 if key in seen_keys:
                     continue
@@ -1146,6 +1148,7 @@ def build_rider_chart_index(
                 rows_by_race[(str(rdate), str(vcode), int(rno))].append((
                     int(kumi), nkey, rcls_s, pts_f, str(rnk or '').strip(),
                     int(inc or 0), str(sb or '').strip(), str(kima or '').strip(),
+                    int(is_g or 0), (int(lno) if lno is not None else None), (int(lsize) if lsize is not None else None),
                 ))
             conn.close()
         except Exception:
@@ -1169,6 +1172,9 @@ def build_rider_chart_index(
                 'kima': defaultdict(int),                 # 逃/捲/差/マ
                 'pace': [0, 0, 0],     # [n, w1, w3] when riding with B (front pace battle)
                 'gk': [0, 0, 0],       # [n, w1, w3] giant-killing (pts rank >= 4)
+                'solo': [0, 0, 0],     # [n, w1, w3] men's solo (line_size == 1)
+                'bessen': [0, 0, 0],   # [n, w1, w3] rival-line & pts rank >= 3
+                'himo': [0, 0],        # [n, w23] low-ranked (pts rank >= 4) finishing 2nd or 3rd
                 'f7': [0, 0],          # [n, w3] 7-car field
                 'f9': [0, 0],          # [n, w3] 9-car field
             }
@@ -1179,12 +1185,14 @@ def build_rider_chart_index(
         fsize = len(rlist)
         if fsize < 4:
             continue
-        # Rank by keisoku_tokuten desc for giant-killing detection
         pts_vals = sorted([x[3] if x[3] is not None else -1.0 for x in rlist], reverse=True)
+        rank3_thresh = pts_vals[2] if len(pts_vals) >= 3 else -1.0
         rank4_thresh = pts_vals[3] if len(pts_vals) >= 4 else -1.0
+        top_row = max(rlist, key=lambda x: x[3] if x[3] is not None else -1.0)
+        fav_line = top_row[9]
 
         finishers: list[tuple[str, int]] = []
-        for kumi, nkey, rcls_s, pts_f, rnk_s, inc, sb, kima in rlist:
+        for kumi, nkey, rcls_s, pts_f, rnk_s, inc, sb, kima, is_g, lno, lsize in rlist:
             try:
                 r_int = int(rnk_s)
             except Exception:
@@ -1194,6 +1202,7 @@ def build_rider_chart_index(
             w1 = 1 if r_int == 1 else 0
             w2 = 1 if r_int <= 2 else 0
             w3 = 1 if r_int <= 3 else 0
+            w23 = 1 if r_int in (2, 3) else 0
             rec['n'] += 1; rec['w1'] += w1; rec['w2'] += w2; rec['w3'] += w3
             vs = rec['venue'][vcode]
             vs[0] += 1; vs[1] += w1; vs[2] += w3
@@ -1206,6 +1215,12 @@ def build_rider_chart_index(
                 rec['pace'][0] += 1; rec['pace'][1] += w1; rec['pace'][2] += w3
             if pts_f is not None and rank4_thresh > 0 and pts_f <= rank4_thresh:
                 rec['gk'][0] += 1; rec['gk'][1] += w1; rec['gk'][2] += w3
+                rec['himo'][0] += 1; rec['himo'][1] += w23
+            is_mens = (is_g == 0) and (not rcls_s.startswith('L'))
+            if is_mens and lsize == 1:
+                rec['solo'][0] += 1; rec['solo'][1] += w1; rec['solo'][2] += w3
+            if is_mens and lno is not None and fav_line is not None and lno != fav_line and (lsize or 0) >= 2 and pts_f is not None and rank3_thresh > 0 and pts_f <= rank3_thresh:
+                rec['bessen'][0] += 1; rec['bessen'][1] += w1; rec['bessen'][2] += w3
             if fsize <= 7:
                 rec['f7'][0] += 1; rec['f7'][1] += w3
             elif fsize >= 9:
@@ -1424,6 +1439,50 @@ def compute_race_rider_charts(
             if gk3 >= 38:
                 skills.append({'lbl': f'💥 格上食い(下位評価3着内{gk3:.0f}%)', 'cls': 'purple'})
 
+        # 5b. 単騎職人 / 別線キラー / ヒモ穴職人 (line-aware dark-horse specialists)
+        is_girls_race = card.get('competition') == 'GIRLS'
+        fav_line_cars: set[int] = set()
+        for g in (card.get('line_groups') or []):
+            if top1_car in [int(x) for x in g]:
+                fav_line_cars = {int(x) for x in g}
+                break
+        is_bessen_today = (not is_girls_race) and (role != '単騎') and (car not in fav_line_cars)
+
+        solo_n, solo_w1, solo_w3 = hrec.get('solo') or [0, 0, 0]
+        bessen_n, bessen_w1, bessen_w3 = hrec.get('bessen') or [0, 0, 0]
+        himo_n, himo_w23 = hrec.get('himo') or [0, 0]
+
+        dh_alert: dict[str, Any] | None = None
+        if (not is_girls_race) and solo_n >= 4 and (solo_w3 / solo_n) >= 0.42:
+            s3 = solo_w3 / solo_n * 100
+            s1 = solo_w1 / solo_n * 100
+            skills.append({'lbl': f'🎯 単騎職人(3着内{s3:.0f}%・1着{s1:.0f}%)', 'cls': 'purple'})
+            if role == '単騎':
+                dh_alert = {
+                    'tag': '🎯 単騎穴候補',
+                    'detail': f'単騎{solo_n}走で1着{s1:.0f}%・3着内{s3:.0f}%（単騎でも残る職人）',
+                    'score': round(s3 + s1 * 0.5, 1),
+                }
+        if (not is_girls_race) and bessen_n >= 5 and (bessen_w3 / bessen_n) >= 0.45:
+            b3 = bessen_w3 / bessen_n * 100
+            b1 = bessen_w1 / bessen_n * 100
+            skills.append({'lbl': f'⚔️ 別線キラー(3着内{b3:.0f}%・1着{b1:.0f}%)', 'cls': 'purple'})
+            if is_bessen_today and car != top1_car and (dh_alert is None or (b3 + b1 * 0.5) > dh_alert['score']):
+                dh_alert = {
+                    'tag': '⚔️ 別線穴候補',
+                    'detail': f'本命別線{bessen_n}走で1着{b1:.0f}%・3着内{b3:.0f}%（別線から突っ込む）',
+                    'score': round(b3 + b1 * 0.5, 1),
+                }
+        if himo_n >= 6 and (himo_w23 / himo_n) >= 0.32:
+            h23 = himo_w23 / himo_n * 100
+            skills.append({'lbl': f'🕳️ ヒモ穴職人(2・3着{h23:.0f}%)', 'cls': 'warn'})
+            if car != top1_car and dh_alert is None and h23 >= 34:
+                dh_alert = {
+                    'tag': '🕳️ ヒモ穴候補',
+                    'detail': f'下位評価{himo_n}走で2・3着{h23:.0f}%（3連単のヒモ注意）',
+                    'score': round(h23, 1),
+                }
+
         # 6. 7車立て巧者 (Midnight/7-car specialist)
         f7_n, f7_w3 = hrec.get('f7') or [0, 0]
         if fsize <= 7 and f7_n >= 8 and (f7_w3 / f7_n) >= 0.60:
@@ -1457,6 +1516,8 @@ def compute_race_rider_charts(
             t_parts.append(f'番手追走は{bp.get("chaseLabel", "")}({bp.get("follow3Pct", 0):.0f}%)。')
         elif b_cnt >= 6:
             t_parts.append(f'直近B{b_cnt}回と主導権意欲が高い。')
+        if dh_alert:
+            t_parts.append(f'{dh_alert["tag"]}：{dh_alert["detail"]}。')
         if h2h_str:
             t_parts.append(f'直接対決は{h2h_str}。')
 
@@ -1482,7 +1543,8 @@ def compute_race_rider_charts(
             'vN': v_n,
             'vW3': v_w3,
             'vPct': v_top3_pct,
-            'skills': skills[:5],
+            'skills': skills[:6],
+            'dhAlert': dh_alert,
             'h2h': h2h_str,
             'tactic': ''.join(t_parts),
         })
@@ -4130,6 +4192,33 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       '</div>';
     }}
 
+    function renderDarkHorseAlertsHtml(race) {{
+      const list = (race.riderCharts || []).filter(rc => rc.dhAlert);
+      if (!list.length) return '';
+      list.sort((a, b) => (b.dhAlert.score || 0) - (a.dhAlert.score || 0));
+      const rows = list.slice(0, 3).map(rc => {{
+        const dh = rc.dhAlert;
+        const isHimo = String(dh.tag || '').includes('ヒモ');
+        const bd = isHimo ? 'rgba(217,119,6,0.4)' : 'rgba(124,58,237,0.4)';
+        const bg = isHimo ? 'rgba(217,119,6,0.06)' : 'rgba(124,58,237,0.06)';
+        const colStyle = isHimo ? 'color:var(--gold);' : 'color:var(--purple);';
+        return '<button type="button" data-chart-car="' + race.id + ':' + rc.car + '" style="width:100%;text-align:left;cursor:pointer;border-radius:7px;background:' + bg + ';border:1px solid ' + bd + ';padding:4px 6px;font-size:11px;display:flex;flex-direction:column;gap:2px;color:var(--fg);">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;width:100%;">' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-weight:800;">' +
+              '<span class="car car-' + rc.car + '" style="width:18px;height:18px;font-size:10px;">' + rc.car + '</span>' +
+              rc.name + ' <span class="muted" style="font-size:10px;">[' + rc.role + ']</span>' +
+            '</span>' +
+            '<strong style="font-size:10.5px;' + colStyle + '">' + dh.tag + ' ▸</strong>' +
+          '</div>' +
+          '<div class="muted" style="font-size:10px;">' + dh.detail + '</div>' +
+        '</button>';
+      }}).join('');
+      return '<div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;">' +
+        '<div style="font-size:11px;font-weight:800;color:var(--purple);">🕵️ 穴候補レーダー（単騎・別線・ヒモ穴／タップでカルテ）</div>' +
+        rows +
+      '</div>';
+    }}
+
     function renderRadarSvg(scores) {{
       const labels = ['先行力', '捲り', '差し', '現在の調子', 'バンク相性', '戦術対応'];
       const vals = (scores && scores.length === 6) ? scores : [50, 50, 50, 50, 50, 50];
@@ -4753,6 +4842,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         renderPaceBattleHtml(race) +
         renderLineBanteHtml(race) +
         renderComebackHtml(race) +
+        renderDarkHorseAlertsHtml(race) +
         (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
         renderManualScratchBar(race) +
         '</div>' +
@@ -5058,7 +5148,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           renderBetRecHtml(r) +
           renderScratchBannerHtml(r) +
           settlementBannerHtml(r) +
-          '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + renderComebackHtml(r) + '</div>' +
+          '<div class="subbox">' + linesHtml(r.lines) + renderPaceBattleHtml(r) + renderLineBanteHtml(r) + renderComebackHtml(r) + renderDarkHorseAlertsHtml(r) + '</div>' +
           renderRiderChartsHtml(r) +
           '<div class="subbox"><div style="font-size:12px;font-weight:800;">🕵️ 注目伏兵・穴候補</div>' + dhHtml + '</div>' +
           marketHtml +

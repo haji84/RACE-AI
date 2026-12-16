@@ -599,7 +599,23 @@ def test_rider_charts_and_comments():
                 'kima': {'差': 1},
                 'pace': [0, 0, 0],
                 'gk': [6, 1, 3],
+                'solo': [0, 0, 0],
+                'bessen': [0, 0, 0],
+                'himo': [8, 4],
                 'f7': [6, 3],
+                'f9': [0, 0],
+            },
+            '鈴木三郎': {
+                'recent': ['2', '1', '5'],
+                'n': 12, 'w1': 3, 'w2': 5, 'w3': 7,
+                'venue': {'26': [3, 1, 2]},
+                'kima': {'捲': 3},
+                'pace': [2, 0, 1],
+                'gk': [8, 2, 5],
+                'solo': [6, 2, 4],
+                'bessen': [8, 3, 6],
+                'himo': [6, 2],
+                'f7': [8, 5],
                 'f9': [0, 0],
             },
         },
@@ -634,7 +650,7 @@ def test_rider_charts_and_comments():
         chart_index=chart_idx,
     )
     assert len(charts) == 4
-    c1 = charts[0]
+    c1, c2, c3 = charts[0], charts[1], charts[2]
     assert c1['car'] == 1 and c1['comment'] == '自力。'
     assert len(c1['radar']) == 6
     assert c1['vPct'] == 80.0 and c1['vN'] == 10
@@ -642,6 +658,8 @@ def test_rider_charts_and_comments():
     assert any('同級突出' in s for s in skill_lbls)
     assert any('踏み合い強い' in s for s in skill_lbls)
     assert 'vs 2番 佐藤 次郎：3勝1敗' in c1['h2h']
+    assert c2['dhAlert'] is not None and 'ヒモ穴候補' in c2['dhAlert']['tag']
+    assert c3['dhAlert'] is not None and '別線穴候補' in c3['dhAlert']['tag']
 
     payload = {
         'generated_at_jst': '2026-12-16 23:55 JST',
@@ -660,6 +678,7 @@ def test_rider_charts_and_comments():
     assert 'data-alloc="smart"' in html
     assert 'function renderRadarSvg(' in html
     assert 'function renderRiderChartsHtml(' in html
+    assert 'function renderDarkHorseAlertsHtml(' in html
 
 
 
