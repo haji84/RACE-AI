@@ -2538,6 +2538,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
         else build_jusho_meetings(all_races)
     )
     return {
+        'todayYmd': str(payload.get('today_ymd') or ''),
         'dayLabel': day_label,
         'updatedHm': updated_hm,
         'totalScored': len(races_js),
@@ -2822,6 +2823,16 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           <button type="button" class="chip-time" id="btn-sync-now" style="cursor:pointer;background:var(--primary);color:#fff;border-color:var(--primary);" title="最新オッズ＆結果照合を実行">⚡照合</button>
         </div>
       </div>
+      <div class="row" style="margin-top:6px;">
+        <div style="display:flex;align-items:center;gap:5px;font-size:11px;">
+          <span class="muted" style="font-weight:700;">📅 日付切替</span>
+          <select id="archive-day-sel" class="sel" style="padding:3px 7px;font-size:11px;">
+            <option value="TODAY">本日（最新）</option>
+          </select>
+        </div>
+        <button type="button" id="btn-back-today" class="pill-btn hidden" style="padding:3px 9px;font-size:11px;background:var(--primary);color:#fff;border-color:var(--primary);">今日に戻る ↩</button>
+      </div>
+      <div id="archive-banner" class="hidden" style="margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--warning-bg);border:1px solid var(--warning);color:var(--gold);font-size:11px;font-weight:800;"></div>
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">全レース</div><div class="kpi-val" id="k-total">0R</div></div>
         <div class="kpi-box"><div class="muted">勝負SS/S</div><div class="kpi-val" style="color:var(--primary)" id="k-ss">0R</div></div>
@@ -2960,9 +2971,18 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
       <!-- TAB 4: 結果・収支 -->
       <section id="sec-results" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card" style="border-color:var(--primary);">
+          <div class="row">
+            <div style="font-size:15px;font-weight:800;">⭐ AI推奨1本勝負のリアル成績（厳格採点）</div>
+            <span class="badge" style="font-size:10px;">1R=推奨1券種のみ</span>
+          </div>
+          <div class="muted" style="font-size:11px;">各レースでAIが事前推奨した<strong>1券種だけ</strong>を買った時の正直な成績（他券種で当たっても不的中扱い・見送りRは0円）</div>
+          <div id="res-rec-ledger" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
         <div class="card">
           <div class="row">
-            <div style="font-size:15px;font-weight:800;">本日のリアルタイム照合サマリー</div>
+            <div style="font-size:15px;font-weight:800;">全4券種 性能チェック（参考比較）</div>
             <span class="muted" id="res-settled-lbl">0/0R 確定</span>
           </div>
           <div class="grid2" id="res-kpi-cards"></div>
@@ -3160,6 +3180,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     async function refreshLatestData(manual) {{
       if (refreshing || typeof fetch !== 'function') return;
       if (typeof location !== 'undefined' && location.protocol === 'file:') return;
+      if (typeof viewingArchiveYmd !== 'undefined' && viewingArchiveYmd && !manual) return;
+      if (typeof viewingArchiveYmd !== 'undefined' && viewingArchiveYmd && manual) {{
+        viewingArchiveYmd = null;
+        if (typeof updateArchiveBannerUI === 'function') updateArchiveBannerUI();
+      }}
       refreshing = true;
       const updEl = document.getElementById('upd-lbl');
       if (updResetTimer) {{ clearTimeout(updResetTimer); updResetTimer = null; }}
@@ -3529,35 +3554,109 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       }});
     }}
 
+    function evaluateRecBet(race, budget) {{
+      const st = race.settlement;
+      const br = race.betRec || {{ kind: 'trifecta', short: '3連単6点' }};
+      const kind = br.kind || 'trifecta';
+      if (!st) return null;
+      if (kind === 'caution') {{
+        return {{ kind: 'caution', label: '見送り推奨', skipped: true, hit: false, stake: 0, ret: 0, profit: 0 }};
+      }}
+      const scSet = getManualScratchSet(race.id);
+      if (kind === 'trifecta') {{
+        const curPicks = race.tier === 'UPSET' ? calcUpsetStakes(race, state.mode, budget) : calcStakes(race, state.mode, budget);
+        const stake = curPicks.reduce((s, p) => s + p.stake, 0);
+        const hitPick = curPicks.find(p => p.combo === st.triCombo);
+        const hit = Boolean(hitPick);
+        const ret = (hit && st.triPayout) ? Math.round((hitPick.stake * st.triPayout) / 100) : 0;
+        const lbl = race.tier === 'UPSET' ? ('穴3連単' + curPicks.length + '点') : modeLabel(state.mode, curPicks.length);
+        return {{ kind: 'trifecta', label: lbl, skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.triPayout !== null && st.triPayout !== undefined }};
+      }}
+      if (kind === 'exacta') {{
+        const exa4 = filterScratchCombos(race.exacta, scSet).slice(0, 4);
+        const n = Math.max(1, exa4.length);
+        const per = Math.max(100, Math.floor(budget / n / 100) * 100);
+        const rem = Math.max(0, Math.round((budget - per * n) / 100));
+        let stake = 0, ret = 0, hit = false;
+        exa4.forEach((e, idx) => {{
+          const s = per + (idx < rem ? 100 : 0);
+          stake += s;
+          if (st.exaCombo === e.combo) {{
+            hit = true;
+            if (st.exaPayout) ret = Math.round((s * st.exaPayout) / 100);
+          }}
+        }});
+        return {{ kind: 'exacta', label: '2車単' + n + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.exaPayout !== null && st.exaPayout !== undefined }};
+      }}
+      if (kind === 'trio') {{
+        const trio6 = filterScratchCombos(race.trio, scSet).slice(0, 6);
+        const n = Math.max(1, trio6.length);
+        const per = Math.max(100, Math.floor(budget / n / 100) * 100);
+        const rem = Math.max(0, Math.round((budget - per * n) / 100));
+        let stake = 0, ret = 0, hit = false;
+        trio6.forEach((t, idx) => {{
+          const s = per + (idx < rem ? 100 : 0);
+          stake += s;
+          if (st.trioCombo === t.combo) {{
+            hit = true;
+            if (st.trioPayout) ret = Math.round((s * st.trioPayout) / 100);
+          }}
+        }});
+        return {{ kind: 'trio', label: '3連複' + n + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.trioPayout !== null && st.trioPayout !== undefined }};
+      }}
+      // quinella
+      const qui6 = filterScratchCombos(race.quinella, scSet).slice(0, 6);
+      const n = Math.max(1, qui6.length);
+      const per = Math.max(100, Math.floor(budget / n / 100) * 100);
+      const rem = Math.max(0, Math.round((budget - per * n) / 100));
+      let stake = 0, ret = 0, hit = false;
+      qui6.forEach((q, idx) => {{
+        const s = per + (idx < rem ? 100 : 0);
+        stake += s;
+        if (st.quiCombo === q.combo) {{
+          hit = true;
+          if (st.quiPayout) ret = Math.round((s * st.quiPayout) / 100);
+        }}
+      }});
+      return {{ kind: 'quinella', label: '2車複' + n + '点', skipped: false, hit: hit, stake: stake, ret: ret, profit: ret - stake, hasPay: st.quiPayout !== null && st.quiPayout !== undefined }};
+    }}
+
     function settlementBannerHtml(race) {{
       const st = race.settlement;
       if (!st) return '';
-      const isHit = st.hit6 || st.hit10 || st.hit12 || st.hitUpset || st.hitTrio6 || st.hitQui6;
-      const bCls = (st.hitUpset && !st.hit12) ? 'res-banner upset-hit' : (isHit ? 'res-banner hit' : 'res-banner miss');
+      const ev = evaluateRecBet(race, state.budget);
+      const bCls = ev.skipped ? 'res-banner miss' : (ev.hit ? 'res-banner hit' : 'res-banner miss');
+      const mainTitle = ev.skipped
+        ? '⏭️ 見送り推奨レース（投資0円）'
+        : (ev.hit ? ('🎯 推奨的中！（' + ev.label + '）') : ('❌ 推奨ハズレ（' + ev.label + '）'));
       const payStr = st.triPayout ? st.triPayout.toLocaleString() + '円' + (st.triPop ? '（' + st.triPop + '番人気）' : '') : '払戻集計中';
       const exaStr = st.exaCombo ? ('2車単 ' + st.exaCombo + (st.exaPayout ? ' ' + st.exaPayout.toLocaleString() + '円' : '')) : '';
       const unordStr = (st.trioCombo ? ('3連複 ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '')) : '') +
         (st.quiCombo ? (' / 2車複 ' + st.quiCombo + (st.quiPayout ? ' ' + st.quiPayout.toLocaleString() + '円' : '')) : '');
 
-      // Dynamic P/L matching the user's currently selected mode & budget
-      let plStr = '';
-      if (st.triPayout !== null && st.triPayout !== undefined) {{
-        const isUpsetTier = race.tier === 'UPSET';
-        const curPicks = isUpsetTier ? calcUpsetStakes(race, state.mode, state.budget) : calcStakes(race, state.mode, state.budget);
-        const curStake = curPicks.reduce((s, p) => s + p.stake, 0);
-        const hitPick = curPicks.find(p => p.combo === st.triCombo);
-        const curRet = hitPick ? Math.round((hitPick.stake * st.triPayout) / 100) : 0;
-        const curProfit = curRet - curStake;
-        const lbl = isUpsetTier ? ('穴' + curPicks.length + '点収支') : (modeLabel(state.mode, curPicks.length).replace('3連単 ', '') + '収支');
-        plStr = lbl + ': <strong class="' + (curProfit >= 0 ? 'ok' : 'err') + '">' + fmtYen(curProfit) + '</strong>';
-      }}
-      const rankStr = st.hitRank ? ('・AI ' + st.hitRank + '位的中') : '';
+      const plStr = ev.skipped
+        ? '<span class="muted">収支対象外</span>'
+        : (ev.hasPay ? (ev.label + '収支: <strong class="' + (ev.profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(ev.profit) + '</strong>') : '');
+
+      // Reference hits in other markets (strictly separated from the primary recommended bet verdict!)
+      const refHits = [];
+      if (st.hit6 && ev.kind !== 'trifecta') refHits.push('3連単6点');
+      else if (st.hit12 && ev.kind !== 'trifecta') refHits.push('3連単12点');
+      if (st.hitUpset && ev.kind !== 'trifecta') refHits.push('穴3連単6点');
+      if (st.hitExa4 && ev.kind !== 'exacta') refHits.push('2車単4点');
+      if (st.hitTrio6 && ev.kind !== 'trio') refHits.push('3連複6点');
+      if (st.hitQui6 && ev.kind !== 'quinella') refHits.push('2車複6点');
+      const refHtml = refHits.length
+        ? '<div class="muted" style="font-size:10.5px;">※参考（他券種）：' + refHits.join('・') + ' は的中</div>'
+        : '';
+
       const upsetTag = st.isBigUpset ? ' <span class="badge badge-upset">万車券</span>' : (st.isMidUpset ? ' <span class="badge" style="background:var(--warning);color:#fff;">中穴</span>' : '');
       return '<div class="' + bCls + '">' +
-        '<div class="row"><strong>' + st.badge + rankStr + upsetTag + '</strong><span class="muted">' + race.snapshotKind + '</span></div>' +
+        '<div class="row"><strong>' + mainTitle + upsetTag + '</strong><span class="muted">' + race.snapshotKind + '</span></div>' +
         '<div>結果：<strong>3連単 ' + st.triCombo + '</strong> ' + payStr + '</div>' +
         '<div class="row"><span class="muted">' + exaStr + '</span><span>' + plStr + '</span></div>' +
         (unordStr ? '<div class="muted" style="font-size:11px;">' + unordStr + '</div>' : '') +
+        refHtml +
         '</div>';
     }}
 
@@ -3582,23 +3681,26 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         : race.probs[state.mode];
       const isBought = Boolean(state.bought[race.id]);
       const st = race.settlement;
+      const evRec = st ? evaluateRecBet(race, state.budget) : null;
+      const recKind = (race.betRec && race.betRec.kind) || '';
+      const recTag = k => recKind === k ? ' <span class="badge" style="font-size:9.5px;padding:1px 5px;background:var(--primary);color:#fff;">⭐ 本命推奨</span>' : '';
       const isExpanded = !collapsible || Boolean(state.expanded[race.id]);
       const bCls = race.banteType === 'switcher' ? 'bante switcher' : (race.banteType === 'risk' ? 'bante risk' : 'bante');
-      const cardCls = 'card' + (st && (st.hit6 || st.hit10 || st.hit12) ? ' card-hit' : (race.isSsPlus ? ' card-ssp' : (race.tier === 'UPSET' ? ' card-upset' : '')));
+      const cardCls = 'card' + (evRec && evRec.hit ? ' card-hit' : (race.isSsPlus ? ' card-ssp' : (race.tier === 'UPSET' ? ' card-upset' : '')));
       const statusPill = st
-        ? '<span class="badge ' + ((st.hit6 || st.hit10 || st.hit12 || st.hitUpset || st.hitTrio6 || st.hitQui6) ? 'badge-hit' : 'badge-miss') + '">' + st.badge + '</span>'
+        ? '<span class="badge ' + (evRec && evRec.hit ? 'badge-hit' : 'badge-miss') + '">' + (evRec.skipped ? '⏭️ 見送り' : (evRec.hit ? '🎯 推奨的中' : '❌ 推奨ハズレ')) + '</span>'
         : '<span class="chip-time">発走 ' + race.cutoff + '</span>';
 
       const isUpsetTier = race.tier === 'UPSET';
       const picksSectionHtml = isUpsetTier ? (
         '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い推奨。</div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中56〜64%）</div><div class="exa-wrap">' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中56〜64%）' + recTag('quinella') + '</div><div class="exa-wrap">' +
           quiList.map(q => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中39〜47%）</div><div class="exa-wrap">' +
+        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🎯 3連複6点（各' + unordPer.toLocaleString() + '円・計' + (unordPer * 6).toLocaleString() + '円 / 的中39〜47%）' + recTag('trio') + '</div><div class="exa-wrap">' +
           trioList.map(t => '<span class="exa-chip' + (st && st.trioCombo === t.combo ? ' hit-chip' : '') + '">' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span></span>').join('') +
         '</div></div>' +
-        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い ' + upsetStaked.length + '点（計 ' + upsetTotal.toLocaleString() + '円）</div>' +
+        '<div class="subbox" style="padding:4px 9px;gap:0;"><div class="muted" style="font-weight:800;padding:5px 0;color:var(--purple);">💥 3連単 AI穴狙い ' + upsetStaked.length + '点（計 ' + upsetTotal.toLocaleString() + '円）' + recTag('trifecta') + '</div>' +
           upsetStaked.map(p => {{
             const isWinCombo = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div><span class="tier tier-upset">' + p.tag + '</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">💥的中!</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
@@ -3606,26 +3708,26 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '</div>'
       ) : (
         liveOddsBlockHtml(race) +
-        '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + shownProb.toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
-        '<div class="subbox" style="padding:4px 9px;gap:0;">' +
+        '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率' + recTag('trifecta') + '</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + shownProb.toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
+        '<div class="subbox" style="padding:4px 9px;gap:0;' + (recKind === 'trifecta' ? 'border-color:var(--primary);' : '') + '">' +
           picks.map((p, i) => {{
             const isWinCombo = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (isWinCombo ? ' hit-row' : '') + '"><div>' + tierHtml(p, i, state.mode) + '<span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%</span>' + (isWinCombo ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + p.stake.toLocaleString() + '円</div></div>';
           }}).join('') +
         '</div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 厳選3点（SS的中88.8%・ROI 86.8%）＋4点目</div><div class="exa-wrap">' +
+        '<div style="' + (recKind === 'exacta' ? 'padding:6px;border-radius:8px;border:1px solid var(--success);background:rgba(22,163,74,0.05);' : '') + '"><div class="muted" style="font-weight:700;margin-bottom:4px;">2車単 厳選3点＋4点目' + recTag('exacta') + '</div><div class="exa-wrap">' +
           exaList.slice(0, 4).map((e, i) => {{
             const isExaHit = st && st.exaCombo === e.combo;
             return '<span class="exa-chip' + (isExaHit ? ' hit-chip' : '') + '"' + (i === 3 ? ' style="opacity:0.7"' : '') + '>' + e.combo + ' <span class="muted">' + e.prob.toFixed(0) + '%</span>' + (isExaHit ? ' 🎯' : '') + '</span>';
           }}).join('') +
         '</div></div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点＋押さえ2点（計6点 / 各' + unordPer.toLocaleString() + '円）</div><div class="exa-wrap">' +
+        '<div style="' + (recKind === 'trio' ? 'padding:6px;border-radius:8px;border:1px solid var(--purple);background:rgba(124,58,237,0.05);' : '') + '"><div class="muted" style="font-weight:700;margin-bottom:4px;">3連複 上位4点＋押さえ2点（計6点 / 各' + unordPer.toLocaleString() + '円）' + recTag('trio') + '</div><div class="exa-wrap">' +
           trioList.slice(0, 6).map((t, i) => {{
             const isTrioHit = st && st.trioCombo === t.combo;
             return '<span class="exa-chip' + (isTrioHit ? ' hit-chip' : '') + '"' + (i >= 4 ? ' style="opacity:0.7"' : '') + '>' + t.combo + ' <span class="muted">' + t.prob.toFixed(0) + '%</span>' + (isTrioHit ? ' 🎯' : '') + '</span>';
           }}).join('') +
         '</div></div>' +
-        '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複 上位6点（着順不問 / 各' + unordPer.toLocaleString() + '円）</div><div class="exa-wrap">' +
+        '<div style="' + (recKind === 'quinella' ? 'padding:6px;border-radius:8px;border:1px solid var(--warning);background:rgba(217,119,6,0.06);' : '') + '"><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複 上位6点（着順不問 / 各' + unordPer.toLocaleString() + '円）' + recTag('quinella') + '</div><div class="exa-wrap">' +
           quiList.slice(0, 6).map((q, i) => {{
             const isQuiHit = st && st.quiCombo === q.combo;
             return '<span class="exa-chip' + (isQuiHit ? ' hit-chip' : '') + '"' + (i >= 4 ? ' style="opacity:0.7"' : '') + '>' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%</span>' + (isQuiHit ? ' 🎯' : '') + '</span>';
@@ -3939,6 +4041,55 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const s = DATA.summary;
       const ov = s.overall;
       const sss = s.ss_s;
+
+      // Strict 1-bet-per-race AI Recommended Bet Ledger (honest real-betting P/L)
+      const recStats = {{
+        betRaces: 0, hitRaces: 0, skipped: 0, stake: 0, ret: 0,
+        byKind: {{
+          trifecta: {{ lbl: '💎 3連単推奨', n: 0, h: 0, st: 0, rt: 0 }},
+          exacta: {{ lbl: '🎯 2車単推奨', n: 0, h: 0, st: 0, rt: 0 }},
+          trio: {{ lbl: '🛡️ 3連複推奨', n: 0, h: 0, st: 0, rt: 0 }},
+          quinella: {{ lbl: '🛡️ 2車複推奨', n: 0, h: 0, st: 0, rt: 0 }},
+        }},
+      }};
+      settledAll.forEach(r => {{
+        const ev = evaluateRecBet(r, state.budget);
+        if (!ev) return;
+        if (ev.skipped) {{ recStats.skipped += 1; return; }}
+        recStats.betRaces += 1;
+        if (ev.hit) recStats.hitRaces += 1;
+        if (ev.hasPay) {{
+          recStats.stake += ev.stake;
+          recStats.ret += ev.ret;
+        }}
+        const bk = recStats.byKind[ev.kind];
+        if (bk) {{
+          bk.n += 1;
+          if (ev.hit) bk.h += 1;
+          if (ev.hasPay) {{ bk.st += ev.stake; bk.rt += ev.ret; }}
+        }}
+      }});
+      const recHitPct = recStats.betRaces ? (recStats.hitRaces / recStats.betRaces * 100.0) : 0.0;
+      const recProfit = recStats.ret - recStats.stake;
+      const recRoi = recStats.stake > 0 ? (recStats.ret / recStats.stake * 100.0) : 0.0;
+      const recRowsHtml = Object.values(recStats.byKind).filter(b => b.n > 0).map(b => {{
+        const hp = (b.h / b.n * 100.0).toFixed(0);
+        const pf = b.rt - b.st;
+        const roi = b.st > 0 ? (b.rt / b.st * 100.0).toFixed(0) : '0';
+        return '<tr><td><strong>' + b.lbl + '</strong></td><td>' + b.h + '/' + b.n + 'R</td><td>' + hp + '%</td><td class="' + (pf >= 0 ? 'ok' : 'err') + '">' + fmtYen(pf) + '</td><td>' + roi + '%</td></tr>';
+      }}).join('');
+      const recBox = document.getElementById('res-rec-ledger');
+      if (recBox) {{
+        recBox.innerHTML =
+          '<div class="grid2">' +
+            '<div class="subbox"><div class="muted">推奨1本勝負 的中率</div><div style="font-size:18px;font-weight:800;color:var(--primary)">' + recStats.hitRaces + '/' + recStats.betRaces + 'R <span style="font-size:12px">(' + recHitPct.toFixed(1) + '%)</span></div><div class="muted">見送り除外: ' + recStats.skipped + 'R / 予算 ' + state.budget.toLocaleString() + '円基準</div></div>' +
+            '<div class="subbox"><div class="muted">推奨1本勝負 実収支</div><div style="font-size:18px;font-weight:800;color:' + (recProfit >= 0 ? 'var(--success)' : 'var(--error)') + '">' + fmtYen(recProfit) + '</div><div class="muted">回収率 ' + recRoi.toFixed(1) + '%（投資 ' + recStats.stake.toLocaleString() + '円）</div></div>' +
+          '</div>' +
+          (recRowsHtml
+            ? '<table class="tbl"><thead><tr><th>推奨券種</th><th>的中</th><th>的中率</th><th>実収支</th><th>回収率</th></tr></thead><tbody>' + recRowsHtml + '</tbody></table>'
+            : '<div class="muted" style="font-size:11px;">確定レースが出ると推奨券種別のリアル成績が集計されます。</div>');
+      }}
+
       document.getElementById('res-settled-lbl').textContent = ov.settled + ' / ' + ov.total + 'R 確定';
       document.getElementById('res-kpi-cards').innerHTML =
         '<div class="subbox"><div class="muted">勝負SS・S（6点的中）</div><div style="font-size:18px;font-weight:800;color:var(--primary)">' + sss.hit6 + '/' + sss.settled + 'R <span style="font-size:12px">(' + sss.hit6_pct.toFixed(1) + '%)</span></div><div class="muted">絞り2点 ' + sss.hit2_pct.toFixed(0) + '% / 2車単3点 ' + sss.hit_exa3_pct.toFixed(0) + '%</div></div>' +
@@ -3966,28 +4117,40 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       let settled = settledAll.slice();
       if (state.resFilter === 'SS_S') settled = settled.filter(r => r.tier === 'SS' || r.tier === 'S');
       if (state.resFilter === 'UPSET') settled = settled.filter(r => r.tier === 'UPSET' || r.upsetScore >= 70);
-      if (state.resFilter === 'HIT') settled = settled.filter(r => r.settlement.hit6 || r.settlement.hit10 || r.settlement.hit12 || r.settlement.hitUpset || r.settlement.hitTrio6 || r.settlement.hitQui6);
+      if (state.resFilter === 'HIT') settled = settled.filter(r => {{ const ev = evaluateRecBet(r, state.budget); return ev && ev.hit; }});
       settled.sort((a, b) => b.cutoff.localeCompare(a.cutoff) || a.venue.localeCompare(b.venue) || b.rno - a.rno);
 
       document.getElementById('res-timeline').innerHTML = settled.length
         ? settled.map(r => {{
             const st = r.settlement;
+            const ev = evaluateRecBet(r, state.budget);
             const pay = st.triPayout ? st.triPayout.toLocaleString() + '円' : '---';
             const top3Pred = r.trifecta.slice(0, 3).map(x => x.combo).join(' / ');
+            const recLbl = ev.skipped ? '⏭️ 見送り' : (ev.hit ? ('🎯 ' + ev.label + '的中') : ('❌ ' + ev.label + 'ハズレ'));
+            const recPl = ev.skipped ? '<span class="muted">0円</span>' : (ev.hasPay ? '<span class="' + (ev.profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(ev.profit) + '</span>' : '');
             return '<div class="subbox" style="gap:4px;">' +
-              '<div class="row"><div><span class="' + badgeCls(r) + '">' + r.badge + '</span> <strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted">(' + r.cutoff + ')</span></div><strong>' + st.badge + '</strong></div>' +
-              '<div class="row"><span>3連単 <strong>' + st.triCombo + '</strong> (' + pay + ')</span><span class="' + ((st.profit6 || 0) >= 0 ? 'ok' : 'err') + '">' + fmtYen(st.profit6) + '</span></div>' +
+              '<div class="row"><div><span class="' + badgeCls(r) + '">' + r.badge + '</span> <strong>' + r.venue + ' ' + r.rno + 'R</strong> <span class="muted">(' + r.cutoff + ')</span></div><strong>' + recLbl + '</strong></div>' +
+              '<div class="row"><span>3連単 <strong>' + st.triCombo + '</strong> (' + pay + ')</span>' + recPl + '</div>' +
               '<div class="muted" style="font-size:11px;">AI上位: ' + top3Pred + ' ｜ 2車単: ' + st.exaCombo + ' (' + (st.exaPayout ? st.exaPayout.toLocaleString() + '円' : '---') + ')' + (st.trioCombo ? ' ｜ 3連複: ' + st.trioCombo + (st.trioPayout ? ' ' + st.trioPayout.toLocaleString() + '円' : '') : '') + '</div>' +
               '</div>';
           }}).join('')
-        : '<div class="muted">該当する確定レースはまだありません。レース終了後、30分ごとの自動更新で順次反映されます。</div>';
+        : '<div class="muted">該当する確定レースはまだありません。</div>';
 
-      document.getElementById('history-list').innerHTML = DATA.historyDays.length
+      const histEl = document.getElementById('history-list');
+      histEl.innerHTML = DATA.historyDays.length
         ? DATA.historyDays.map(d =>
-            '<div class="subbox" style="gap:3px;"><div class="row"><strong>' + d.day_label_ja + '</strong><span class="muted">確定 ' + d.settled + '/' + d.total + 'R</span></div>' +
-            '<div class="row" style="font-size:12px;"><span>SS・S 6点 ' + d.ss_s_hit6 + '/' + d.ss_s_settled + 'R / 12点 ' + d.ss_s_hit12 + 'R</span><strong class="' + (d.ss_s_profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(d.ss_s_profit) + ' (' + d.ss_s_roi_pct.toFixed(0) + '%)</strong></div></div>'
+            '<button type="button" data-archday="' + (d.ymd || '') + '" class="subbox" style="width:100%;text-align:left;cursor:pointer;gap:3px;color:var(--fg);">' +
+              '<div class="row" style="width:100%;"><strong>' + d.day_label_ja + '</strong><span class="muted">確定 ' + d.settled + '/' + d.total + 'R ▸</span></div>' +
+              '<div class="row" style="width:100%;font-size:12px;"><span>SS・S 6点 ' + d.ss_s_hit6 + '/' + d.ss_s_settled + 'R / 12点 ' + d.ss_s_hit12 + 'R</span><strong class="' + (d.ss_s_profit >= 0 ? 'ok' : 'err') + '">' + fmtYen(d.ss_s_profit) + ' (' + d.ss_s_roi_pct.toFixed(0) + '%)</strong></div>' +
+            '</button>'
           ).join('')
         : '<div class="muted">本日より自動記録を開始しました。</div>';
+      histEl.querySelectorAll('[data-archday]').forEach(btn => {{
+        btn.addEventListener('click', () => {{
+          const ymd = btn.dataset.archday;
+          if (ymd) loadArchiveDay(ymd);
+        }});
+      }});
 
       document.getElementById('monthly-box').innerHTML = DATA.monthly.map(m =>
         '<div class="subbox"><div class="row"><strong style="font-size:12px">' + m.ym + '（SS ' + m.ss + 'R）</strong><span style="font-size:12px;font-weight:800;color:var(--primary)">2車単4点 ' + m.e4.toFixed(1) + '%</span></div>' +
@@ -4490,9 +4653,95 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
     }}));
     window.addEventListener('resize', syncStickyOffset);
 
+    let TODAY_DATA_SNAPSHOT = JSON.parse(JSON.stringify(DATA));
+    let viewingArchiveYmd = null;
+
+    function updateArchiveBannerUI() {{
+      const banner = document.getElementById('archive-banner');
+      const backBtn = document.getElementById('btn-back-today');
+      const sel = document.getElementById('archive-day-sel');
+      if (viewingArchiveYmd) {{
+        if (banner) {{
+          banner.textContent = '📅 過去アーカイブ表示中：' + DATA.dayLabel + '（全' + DATA.totalScored + 'Rの予想・結果）';
+          banner.classList.remove('hidden');
+        }}
+        if (backBtn) backBtn.classList.remove('hidden');
+        if (sel) sel.value = viewingArchiveYmd;
+      }} else {{
+        if (banner) banner.classList.add('hidden');
+        if (backBtn) backBtn.classList.add('hidden');
+        if (sel) sel.value = 'TODAY';
+      }}
+      syncStickyOffset();
+    }}
+
+    function returnToToday() {{
+      viewingArchiveYmd = null;
+      Object.assign(DATA, JSON.parse(JSON.stringify(TODAY_DATA_SNAPSHOT)));
+      syncDataUI();
+      updateArchiveBannerUI();
+      renderActiveTab();
+      refreshLatestData(false);
+    }}
+
+    async function loadArchiveDay(ymd) {{
+      if (!ymd || ymd === 'TODAY' || ymd === TODAY_DATA_SNAPSHOT.todayYmd) {{
+        returnToToday();
+        return;
+      }}
+      if (typeof fetch !== 'function' || (typeof location !== 'undefined' && location.protocol === 'file:')) return;
+      try {{
+        const resp = await fetch('./archive/' + encodeURIComponent(ymd) + '.json?t=' + Date.now(), {{ cache: 'no-store' }});
+        if (!resp.ok) {{
+          alert('この日付（' + ymd + '）のアーカイブデータはまだ保存されていません。');
+          return;
+        }}
+        const arch = await resp.json();
+        if (arch && Array.isArray(arch.races)) {{
+          viewingArchiveYmd = ymd;
+          Object.assign(DATA, arch);
+          syncDataUI();
+          updateArchiveBannerUI();
+          renderActiveTab();
+          window.scrollTo({{ top: 0, behavior: 'smooth' }});
+        }}
+      }} catch (e) {{
+        alert('過去アーカイブの読込に失敗しました。');
+      }}
+    }}
+
+    async function loadArchiveIndex() {{
+      if (typeof fetch !== 'function' || (typeof location !== 'undefined' && location.protocol === 'file:')) return;
+      try {{
+        const resp = await fetch('./archive/index.json?t=' + Date.now(), {{ cache: 'no-store' }});
+        if (!resp.ok) return;
+        const list = await resp.json();
+        const sel = document.getElementById('archive-day-sel');
+        if (!sel || !Array.isArray(list)) return;
+        const todayYmd = TODAY_DATA_SNAPSHOT.todayYmd || '';
+        sel.innerHTML = '<option value="TODAY">本日（' + (TODAY_DATA_SNAPSHOT.dayLabel || '最新') + '）</option>';
+        list.forEach(item => {{
+          if (!item || !item.ymd || item.ymd === todayYmd) return;
+          const opt = document.createElement('option');
+          opt.value = item.ymd;
+          opt.textContent = (item.dayLabel || item.ymd) + '（' + (item.settled || 0) + '/' + (item.total || 0) + 'R）';
+          sel.appendChild(opt);
+        }});
+        if (viewingArchiveYmd) sel.value = viewingArchiveYmd;
+      }} catch (e) {{}}
+    }}
+
+    const archSelEl = document.getElementById('archive-day-sel');
+    if (archSelEl) archSelEl.addEventListener('change', e => loadArchiveDay(e.target.value));
+    const backTodayEl = document.getElementById('btn-back-today');
+    if (backTodayEl) backTodayEl.addEventListener('click', returnToToday);
+
     syncStickyOffset();
     renderPicksTab();
-    refreshLatestData(false);
+    refreshLatestData(false).then(() => {{
+      if (!viewingArchiveYmd) TODAY_DATA_SNAPSHOT = JSON.parse(JSON.stringify(DATA));
+    }});
+    loadArchiveIndex();
   </script>
 </body>
 </html>
