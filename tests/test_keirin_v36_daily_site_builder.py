@@ -569,6 +569,99 @@ def test_compute_comeback_diagnostics_per_rider():
     assert by_car[4]['kind'] == 'comeback_day2' and by_car[4]['level'] == 'warn'
 
 
+def test_rider_charts_and_comments():
+    sample_html = (
+        '<table>'
+        '<tr><td class="num">1</td><td class="rider">山田 太郎</td><td class="comment bdr_r">自力。</td></tr>'
+        '<tr><td class="num">2</td><td class="rider">佐藤 次郎</td><td class="comment bdr_r">山田君へ。</td></tr>'
+        '</table>'
+    )
+    cmts = site.extract_kdreams_rider_comments(sample_html)
+    assert cmts == {1: '自力。', 2: '山田君へ。'}
+
+    chart_idx = {
+        'class_avg_pts': {'A3': 72.0, 'A1': 86.0},
+        'riders': {
+            '山田太郎': {
+                'recent': ['1', '1', '2', '1', '3'],
+                'n': 20, 'w1': 12, 'w2': 16, 'w3': 18,
+                'venue': {'26': [10, 5, 8]},
+                'kima': {'逃': 8, '捲': 4, '差': 0, 'マ': 0},
+                'pace': [10, 6, 8],
+                'gk': [6, 1, 3],
+                'f7': [12, 10],
+                'f9': [0, 0],
+            },
+            '佐藤次郎': {
+                'recent': ['2', '3', '4'],
+                'n': 10, 'w1': 1, 'w2': 4, 'w3': 6,
+                'venue': {'26': [4, 0, 2]},
+                'kima': {'差': 1},
+                'pace': [0, 0, 0],
+                'gk': [6, 1, 3],
+                'f7': [6, 3],
+                'f9': [0, 0],
+            },
+        },
+        'h2h': {('佐藤次郎', '山田太郎'): [4, 1]},
+    }
+    card = {
+        'competition': 'KEIRIN',
+        'line_groups': [[1, 2], [3, 4]],
+        'riders': [
+            {'car': 1, 'points': 79.5, 'rider_class': 'A3', 'b_count': 12, 'win_rate': 55.0, 'top3_rate': 85.0},
+            {'car': 2, 'points': 73.0, 'rider_class': 'A3', 'b_count': 0, 'win_rate': 10.0, 'top3_rate': 50.0},
+            {'car': 3, 'points': 71.0, 'rider_class': 'A3', 'b_count': 4, 'win_rate': 15.0, 'top3_rate': 40.0},
+            {'car': 4, 'points': 70.0, 'rider_class': 'A3', 'b_count': 0, 'win_rate': 5.0, 'top3_rate': 30.0},
+        ],
+    }
+    entries = [
+        (None, None, None, None, 1, 1, '山田 太郎', '男', '東京', 23, '125', 'A3', '逃', 3.92, 79.5, 55.0, 75.0, 85.0, '◎'),
+        (None, None, None, None, 2, 2, '佐藤 次郎', '男', '埼玉', 35, '101', 'A3', '追', 3.92, 73.0, 10.0, 30.0, 50.0, '○'),
+        (None, None, None, None, 3, 3, '鈴木 三郎', '男', '千葉', 28, '115', 'A3', '両', 3.92, 71.0, 15.0, 25.0, 40.0, '▲'),
+        (None, None, None, None, 4, 4, '高橋 四郎', '男', '神奈川', 40, '95', 'A3', '追', 3.92, 70.0, 5.0, 15.0, 30.0, '△'),
+    ]
+    tri_base = {(1, 2, 3): 0.5, (1, 2, 4): 0.2, (2, 1, 3): 0.15, (3, 1, 2): 0.15}
+    charts = site.compute_race_rider_charts(
+        card,
+        entries=entries,
+        vcode='26',
+        vname='西武園',
+        tri_base=tri_base,
+        line_bante_profiles=[],
+        comeback_diagnostics=[],
+        comments_by_car=cmts,
+        chart_index=chart_idx,
+    )
+    assert len(charts) == 4
+    c1 = charts[0]
+    assert c1['car'] == 1 and c1['comment'] == '自力。'
+    assert len(c1['radar']) == 6
+    assert c1['vPct'] == 80.0 and c1['vN'] == 10
+    skill_lbls = [s['lbl'] for s in c1['skills']]
+    assert any('同級突出' in s for s in skill_lbls)
+    assert any('踏み合い強い' in s for s in skill_lbls)
+    assert 'vs 2番 佐藤 次郎：3勝1敗' in c1['h2h']
+
+    payload = {
+        'generated_at_jst': '2026-12-16 23:55 JST',
+        'day_label_ja': '12月16日（水）',
+        'today_ymd': '20261216',
+        'model_suite': 'v4.2-test',
+        'venues': ['西武園'],
+        'all_races': [],
+        'top5_ss_picks': [],
+        'upset_races': [],
+        'jusho_meetings': [],
+        'results_summary': site.summarize_results([]),
+        'history_days': [],
+    }
+    html = site.render_standalone_html(payload)
+    assert 'data-alloc="smart"' in html
+    assert 'function renderRadarSvg(' in html
+    assert 'function renderRiderChartsHtml(' in html
+
+
 
 
 
