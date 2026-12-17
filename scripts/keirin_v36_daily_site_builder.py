@@ -544,6 +544,154 @@ def fetch_kdreams_harailist_settlements(ymd: str, now_jst: datetime) -> dict[tup
         return {}
 
 
+def _extract_oddspark_combos(td: Any, *, unordered: bool) -> list[str]:
+    """Extract combo strings (e.g. '3-2-1' or '1=2=3') from an OddsPark payout combo <td>."""
+    if td is None:
+        return []
+    # Split on <br> or <p>/<div>/<li> blocks for dead-heats (同着)
+    lines: list[list[str]] = [[]]
+    for node in td.descendants:
+        name = getattr(node, 'name', None)
+        if name in ('br', 'p', 'div', 'li'):
+            if lines[-1]:
+                lines.append([])
+        elif name == 'img':
+            alt = str(node.get('alt') or '').strip()
+            src = str(node.get('src') or '')
+            m = re.search(r'[1-9]', alt)
+            if not m:
+                m = re.search(r'(?:car|num|sha|no)[_-]?([1-9])(?:\D|$)', src, re.I)
+            if m:
+                lines[-1].append(m.group(1) if m.lastindex else m.group(0))
+        elif name is None:
+            txt = str(node)
+            for d in re.findall(r'[1-9]', txt):
+                lines[-1].append(d)
+    combos: list[str] = []
+    for digits in lines:
+        if len(digits) in (2, 3):
+            if unordered:
+                combos.append('='.join(sorted(digits)))
+            else:
+                combos.append('-'.join(digits))
+    return combos
+
+
+def _extract_oddspark_payouts(td: Any) -> list[tuple[int, int | None]]:
+    """Extract [(payout_yen, popularity)] pairs from an OddsPark payout cell like '4,660円(16)'."""
+    if td is None:
+        return []
+    txt = td.get_text(' ', strip=True)
+    out: list[tuple[int, int | None]] = []
+    for m in re.finditer(r'([\d,]+)\s*円(?:\s*[\(（]\s*(\d+)\s*[\)）])?', txt):
+        pay = int(m.group(1).replace(',', ''))
+        pop = int(m.group(2)) if m.group(2) else None
+        out.append((pay, pop))
+    return out
+
+
+def parse_oddspark_all_results_html(html: str, now_jst: datetime) -> dict[int, dict[str, Any]]:
+    """Parse OddsPark ALLRaceResult.do HTML into {rno: raw_settlement}."""
+    soup = BeautifulSoup(html, 'html.parser')
+    by_rno: dict[int, dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: {'3連単': [], '2車単': [], '3連複': [], '2車複': []}
+    )
+    cur_rno: int | None = None
+
+    for tr in soup.find_all('tr'):
+        cells = tr.find_all(['th', 'td'])
+        if len(cells) < 6:
+            continue
+        first_txt = cells[0].get_text(' ', strip=True)
+        m_r = re.match(r'^(\d{1,2})R\b', first_txt)
+        if m_r:
+            cur_rno = int(m_r.group(1))
+        if cur_rno is None:
+            continue
+
+        # Walk cells looking for '複' or '単' labels: 1st=2枠, 2nd=2車, 3rd=3連
+        fuku_idx = 0
+        tan_idx = 0
+        for i, cell in enumerate(cells):
+            lbl = cell.get_text(' ', strip=True)
+            if lbl not in ('複', '単') or i + 2 >= len(cells):
+                continue
+            combo_td = cells[i + 1]
+            pay_td = cells[i + 2]
+            if lbl == '複':
+                fuku_idx += 1
+                btype = {2: '2車複', 3: '3連複'}.get(fuku_idx)
+            else:
+                tan_idx += 1
+                btype = {2: '2車単', 3: '3連単'}.get(tan_idx)
+            if not btype:
+                continue
+            unordered = btype in ('2車複', '3連複')
+            combos = _extract_oddspark_combos(combo_td, unordered=unordered)
+            pays = _extract_oddspark_payouts(pay_td)
+            if not combos or not pays:
+                continue
+            for idx, cb in enumerate(combos):
+                pay, pop = pays[idx] if idx < len(pays) else pays[0]
+                by_rno[cur_rno][btype].append({'combo': cb, 'payout': pay, 'popularity': pop})
+
+    out: dict[int, dict[str, Any]] = {}
+    for rno, bmap in by_rno.items():
+        tri_items = bmap['3連単']
+        exa_items = bmap['2車単']
+        trio_items = bmap['3連複']
+        qui_items = bmap['2車複']
+        if not tri_items and not exa_items:
+            continue
+        primary_tri = tri_items[0] if tri_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_exa = exa_items[0] if exa_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_trio = trio_items[0] if trio_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_qui = qui_items[0] if qui_items else {'combo': '', 'payout': None, 'popularity': None}
+        out[rno] = {
+            'settled_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
+            'settled_hm': now_jst.strftime('%H:%M'),
+            'tri_combo': primary_tri['combo'],
+            'tri_payout': primary_tri['payout'],
+            'tri_popularity': primary_tri['popularity'],
+            'tri_all': tri_items,
+            'exa_combo': primary_exa['combo'],
+            'exa_payout': primary_exa['payout'],
+            'exa_popularity': primary_exa['popularity'],
+            'exa_all': exa_items,
+            'trio_combo': primary_trio['combo'],
+            'trio_payout': primary_trio['payout'],
+            'trio_all': trio_items,
+            'qui_combo': primary_qui['combo'],
+            'qui_payout': primary_qui['payout'],
+            'qui_all': qui_items,
+        }
+    return out
+
+
+def fetch_oddspark_venue_settlements(vcode: str, ymd: str, now_jst: datetime) -> dict[int, dict[str, Any]]:
+    """Fetch OddsPark ALLRaceResult.do for a single venue/day as independent settlement fallback."""
+    import urllib.request
+    vc = str(vcode).zfill(2)
+    url = f'https://www.oddspark.com/keirin/ALLRaceResult.do?joCode={vc}&kaisaiBi={ymd}'
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': bf.USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
+            raw = resp.read()
+            ctype = str(resp.headers.get('Content-Type') or '').lower()
+        enc = 'cp932' if ('shift_jis' in ctype or 'sjis' in ctype) else 'utf-8'
+        html = raw.decode(enc, 'ignore')
+        if '払戻' not in html and enc != 'cp932':
+            alt = raw.decode('cp932', 'ignore')
+            if '払戻' in alt:
+                html = alt
+        res = parse_oddspark_all_results_html(html, now_jst)
+        print(f'ODDSPARK_FALLBACK vc={vc} ymd={ymd} len={len(html)} parsed={len(res)}', flush=True)
+        return res
+    except Exception as exc:
+        print(f'ODDSPARK_FETCH_ERR vc={vc} {url}: {exc!r}', flush=True)
+        return {}
+
+
 
 def reconcile_race_settlement(race: dict[str, Any], raw_settlement: dict[str, Any]) -> dict[str, Any]:
     """Reconcile all bet types (3連単 2/動的/6/10/12/穴, 2車単 3/4/6, 3連複 4/6, 2車複 4/6)."""
@@ -3507,6 +3655,30 @@ def fast_refresh_payload(
             f'available={len(harai_map)} settled={settled_via_harai}',
             flush=True,
         )
+        # Independent domain fallback: OddsPark ALLRaceResult.do (survives K-dreams DERUCA maintenance)
+        remaining_past = [
+            r for r in still_unsettled_past
+            if not r.get('settlement') or r['settlement'].get('tri_payout') is None
+        ]
+        if remaining_past:
+            by_vc: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for r in remaining_past:
+                rid_s = str(r.get('race_id') or '')
+                vc = rid_s[8:10] if len(rid_s) >= 12 else str(r.get('venue_code') or '').zfill(2)
+                if vc.isdigit():
+                    by_vc[vc].append(r)
+            settled_via_op = 0
+            for vc, v_races in sorted(by_vc.items()):
+                op_map = fetch_oddspark_venue_settlements(vc, today_ymd, now_jst)
+                for r in v_races:
+                    raw_s = op_map.get(int(r.get('rno') or 0))
+                    if raw_s is not None:
+                        r['settlement'] = reconcile_race_settlement(r, raw_s)
+                        settled_via_op += 1
+            print(
+                f'ODDSPARK_SETTLED ymd={today_ymd} venues={len(by_vc)} settled={settled_via_op}/{len(remaining_past)}',
+                flush=True,
+            )
 
     assign_reliability_tiers(all_races)
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
