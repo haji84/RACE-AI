@@ -58,7 +58,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 14
+SITE_ALGO_VERSION = 15
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -1229,9 +1229,24 @@ def parse_netkeirin_entry_fallback(
 
 def fetch_netkeirin_fallback(rid: str, active_cars: list[int], *, is_girls: bool = False) -> dict[str, Any]:
     """Fetch netkeirin entry page for a single race as fallback when kdreams lacks lines or comments."""
+    import urllib.request
     url = f'https://keirin.netkeiba.com/race/entry/?race_id={rid}'
     try:
-        html = bf._fetch_html(url)
+        req = urllib.request.Request(url, headers={'User-Agent': bf.USER_AGENT})
+        with urllib.request.urlopen(req, timeout=12.0) as resp:
+            raw = resp.read()
+            ctype = str(resp.headers.get('Content-Type') or '').lower()
+        head_ascii = raw[:2048].decode('ascii', 'ignore').lower()
+        enc = 'utf-8'
+        if 'euc-jp' in ctype or 'euc_jp' in ctype or 'euc-jp' in head_ascii or 'euc_jp' in head_ascii:
+            enc = 'euc_jp'
+        elif 'shift_jis' in ctype or 'sjis' in ctype or 'shift_jis' in head_ascii:
+            enc = 'cp932'
+        html = raw.decode(enc, 'ignore')
+        if '並び予想' not in html and '出走表' not in html and enc != 'euc_jp':
+            alt = raw.decode('euc_jp', 'ignore')
+            if '並び予想' in alt or '出走表' in alt:
+                html = alt
         return parse_netkeirin_entry_fallback(html, active_cars, is_girls=is_girls)
     except Exception:
         return {'line_groups': None, 'line_contested': False, 'contested_groups': [], 'contested_cars': [], 'comments': {}}
