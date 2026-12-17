@@ -42,6 +42,7 @@ from race_ai import keirin_public_live_odds as live_odds_mod
 from race_ai import keirin_stacking_ensemble as stacking
 from race_ai import keirin_v4_upset_ensemble as learned_v4
 from scripts import keirin_historical_backfill as bf
+from scripts import keirin_winticket_provider as wt_provider
 from scripts import keirin_learned_order_v2_study as v2_study
 from scripts import keirin_learned_order_v3_study as v3s
 
@@ -3428,6 +3429,7 @@ def build_live_payload(
             all_races_map[rid] = snap
 
     all_races = list(all_races_map.values())
+    wt_provider.backfill_lines_and_comments_from_winticket(today_ymd, all_races)
     _backfill_missing_lines_from_netkeirin(all_races)
     assign_reliability_tiers(all_races)
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
@@ -3553,6 +3555,7 @@ def fast_refresh_payload(
                 ]
 
     all_races = [dict(r) for r in prev_races]
+    wt_provider.backfill_lines_and_comments_from_winticket(today_ymd, all_races)
     _backfill_missing_lines_from_netkeirin(all_races)
     pending = []
     for r in all_races:
@@ -3655,7 +3658,19 @@ def fast_refresh_payload(
             f'available={len(harai_map)} settled={settled_via_harai}',
             flush=True,
         )
-        # Independent domain fallback: OddsPark ALLRaceResult.do (survives K-dreams DERUCA maintenance)
+        # Independent domain fallback 1: WINTICKET (survives K-dreams DERUCA maintenance)
+        remaining_past = [
+            r for r in still_unsettled_past
+            if not r.get('settlement') or r['settlement'].get('tri_payout') is None
+        ]
+        if remaining_past:
+            wt_map = wt_provider.fetch_winticket_settlements(today_ymd, remaining_past, now_jst)
+            for r in remaining_past:
+                raw_s = wt_map.get(str(r.get('race_id') or ''))
+                if raw_s is not None:
+                    r['settlement'] = reconcile_race_settlement(r, raw_s)
+
+        # Independent domain fallback 2: OddsPark ALLRaceResult.do
         remaining_past = [
             r for r in still_unsettled_past
             if not r.get('settlement') or r['settlement'].get('tri_payout') is None
