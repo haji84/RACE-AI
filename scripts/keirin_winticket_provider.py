@@ -662,3 +662,143 @@ def fetch_winticket_settlements(
                 out[rid] = raw_s
     print(f'WINTICKET_SETTLE ymd={ymd} targets={len(unsettled_races)} discovered={len(day_refs)} settled={len(out)}', flush=True)
     return out
+
+
+def parse_winticket_racecard_to_parsed(
+    jdata: dict[str, Any],
+    ref: dict[str, Any],
+    ymd: str,
+) -> tuple[dict[str, Any], str] | None:
+    """Convert a WINTICKET race JSON payload into the `parsed` dict schema expected by `build_live_payload`."""
+    vc = str(ref['vcode']).zfill(2)
+    vname = VENUE_MAP.get(vc, ('', ''))[1]
+    rno = int(ref['rno'])
+    entries_raw: list[dict[str, Any]] = []
+    race_name = ''
+    grade = ''
+    cutoff_str = ''
+
+    for d in _walk_dicts(jdata):
+        if not race_name and isinstance(d.get('name'), str) and ('級' in d['name'] or 'ガールズ' in d['name'] or '決勝' in d['name'] or '予選' in d['name']):
+            race_name = d['name'].strip()
+        if not grade and isinstance(d.get('grade'), str) and d['grade'].strip():
+            grade = d['grade'].strip()
+        if not cutoff_str:
+            for tk in ('closeAt', 'startAt', 'deadline', 'startTime'):
+                tv = d.get(tk)
+                if isinstance(tv, (int, float)) and tv > 1_000_000_000:
+                    cutoff_str = datetime.fromtimestamp(float(tv), JST).strftime('%H:%M')
+                    break
+                if isinstance(tv, str):
+                    m = re.search(r'(\d{1,2}:\d{2})', tv)
+                    if m:
+                        cutoff_str = m.group(1)
+                        break
+        for ek in ('entries', 'players', 'lineups'):
+            ev = d.get(ek)
+            if isinstance(ev, list) and len(ev) >= 4 and isinstance(ev[0], dict) and not entries_raw:
+                entries_raw = ev
+
+    if len(entries_raw) < 4:
+        return None
+
+    is_girls = ('ガールズ' in race_name) or ('L級' in race_name)
+    entries: list[tuple[Any, ...]] = []
+    rider_sb: dict[int, dict[str, Any]] = {}
+    active_cars: list[int] = []
+    for e in entries_raw:
+        car_v = e.get('number') or e.get('carNumber') or e.get('frameNumber')
+        if car_v is None or not str(car_v).isdigit():
+            continue
+        car = int(car_v)
+        active_cars.append(car)
+        player = e.get('player') if isinstance(e.get('player'), dict) else e
+        name = str(player.get('name') or e.get('playerName') or f'{car}番').strip()
+        rcls = str(player.get('class') or e.get('class') or '').strip()
+        style = str(player.get('style') or e.get('style') or '').strip()
+        gear = e.get('gear') or player.get('gear')
+        pts = e.get('racePoint') or e.get('points') or player.get('racePoint') or player.get('points')
+        age = player.get('age') or e.get('age')
+        win_r = e.get('winRate') or player.get('winRate')
+        top2_r = e.get('quinellaRate') or e.get('top2Rate') or player.get('top2Rate')
+        top3_r = e.get('trioRate') or e.get('top3Rate') or player.get('top3Rate')
+        b_cnt = e.get('backCount') or e.get('bCount') or player.get('backCount')
+        rider_sb[car] = {'b_count': int(b_cnt) if b_cnt is not None and str(b_cnt).isdigit() else None}
+        # Match 19-element entry tuple expected by build_live_payload
+        entries.append((
+            ymd, vc, rno, car, car, '', name, '', '',
+            int(age) if age is not None and str(age).isdigit() else None,
+            '', rcls, style,
+            float(gear) if gear is not None else None,
+            float(pts) if pts is not None else None,
+            float(win_r) if win_r is not None else None,
+            float(top2_r) if top2_r is not None else None,
+            float(top3_r) if top3_r is not None else None,
+            '',
+        ))
+
+    if len(entries) < 4:
+        return None
+
+    lc = parse_winticket_lines_and_comments_from_json(jdata, active_cars, is_girls=is_girls)
+    line_predictions: list[dict[str, Any]] = []
+    if lc.get('line_groups'):
+        for g_idx, grp in enumerate(lc['line_groups'], 1):
+            for pos, c in enumerate(grp, 1):
+                line_predictions.append({'line_no': g_idx, 'pos': pos, 'kumiban': c, 'car': c})
+
+    parsed = {
+        'race': (ymd, vc, ref['slug'], vname, rno, '', race_name, grade, is_girls, '', None, ''),
+        'entries': entries,
+        'results': [],
+        'payouts': [],
+        'rider_sb': rider_sb,
+        'line_predictions': line_predictions,
+        'line_contested': bool(lc.get('line_contested')),
+        'contested_groups': lc.get('contested_groups') or [],
+        'contested_cars': lc.get('contested_cars') or [],
+        'rider_comments': lc.get('comments') or {},
+        'source_provider': 'winticket',
+    }
+    return parsed, cutoff_str
+
+
+def fetch_winticket_full_cards(ymd: str) -> list[tuple[str, str, dict[str, Any], str]]:
+    """Fetch full day's racecards from WINTICKET when K-dreams `/racecard/` is unavailable."""
+    day_refs = discover_winticket_day_races(ymd)
+    if not day_refs:
+        print(f'WINTICKET_FULL_CARDS ymd={ymd} discovered=0', flush=True)
+        return []
+
+    def _one(ref: dict[str, Any]):
+        jdata, html = _fetch_winticket_race_payload(ref, want_result=False)
+        if jdata is None:
+            return None
+        conv = parse_winticket_racecard_to_parsed(jdata, ref, ymd)
+        if conv is None:
+            return None
+        parsed, cutoff_str = conv
+        return (ref['racecard_url'], html, parsed, cutoff_str)
+
+    out: list[tuple[str, str, dict[str, Any], str]] = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for res in pool.map(_one, day_refs.values()):
+            if res is not None:
+                out.append(res)
+    print(f'WINTICKET_FULL_CARDS ymd={ymd} discovered={len(day_refs)} parsed={len(out)}', flush=True)
+    return out
+
+
+if __name__ == '__main__':
+    import sys
+    ymd_arg = sys.argv[1] if len(sys.argv) > 1 else datetime.now(JST).strftime('%Y%m%d')
+    refs = discover_winticket_day_races(ymd_arg)
+    print(f'WINTICKET_CLI_PROBE ymd={ymd_arg} discovered={len(refs)} sample={list(refs.keys())[:6]}', flush=True)
+    if refs:
+        first_ref = next(iter(refs.values()))
+        jd, ht = _fetch_winticket_race_payload(first_ref, want_result=False)
+        print(
+            f'WINTICKET_CLI_RACE url={first_ref["racecard_url"]} json_keys={list(jd.keys())[:10] if isinstance(jd, dict) else None} html_len={len(ht)}',
+            flush=True,
+        )
+
