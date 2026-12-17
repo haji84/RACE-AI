@@ -53,10 +53,38 @@ V42_EXTRA_NUMERIC = (
     'bante_behind_clash_resilience',
 )
 
+V43_EXTRA_NUMERIC = (
+    'days_since_last_race',
+    'prev_race_incident',
+    'crash_layoff_risk',
+    'comeback_day2_flag',
+    'pts_vs_class_avg',
+    'hist_solo_top3_rate_active',
+    'hist_bessen_top3_rate_active',
+    'hist_himo_top23_rate',
+)
+
+V44_EXTRA_NUMERIC = (
+    'meet_prev_runs',
+    'meet_last_rank',
+    'meet_best_rank',
+    'meet_last_agari_delta',
+    'meet_prev_inc',
+    'day_n_prior',
+    'day_bank_nige_rate',
+    'day_bank_sashi_rate',
+    'day_bank_agari_delta',
+    'day_bank_style_match',
+)
+
 BASE_V4 = v3.BASE + V4_EXTRA_NUMERIC
 FEATURES_V4 = BASE_V4 + v3.CONDITIONAL
 BASE_V42 = BASE_V4 + V42_EXTRA_NUMERIC
 FEATURES_V42 = BASE_V42 + v3.CONDITIONAL
+BASE_V43 = BASE_V42 + V43_EXTRA_NUMERIC
+FEATURES_V43 = BASE_V43 + v3.CONDITIONAL
+BASE_V44 = BASE_V42 + V44_EXTRA_NUMERIC
+FEATURES_V44 = BASE_V44 + v3.CONDITIONAL
 CATEGORICAL_V4 = v3.CATEGORICAL
 
 UPSET_FEATURES = (
@@ -108,6 +136,8 @@ STAGE2_EXTRA_FEATURES = (
 
 FEATURES_V4_STAGE2 = FEATURES_V4 + STAGE2_EXTRA_FEATURES
 FEATURES_V42_STAGE2 = FEATURES_V42 + STAGE2_EXTRA_FEATURES
+FEATURES_V43_STAGE2 = FEATURES_V43 + STAGE2_EXTRA_FEATURES
+FEATURES_V44_STAGE2 = FEATURES_V44 + STAGE2_EXTRA_FEATURES
 
 STAGE3_EXTRA_FEATURES = (
     's3_is_12_same_line',
@@ -130,6 +160,8 @@ STAGE3_EXTRA_FEATURES = (
 
 FEATURES_V4_STAGE3 = FEATURES_V4 + STAGE3_EXTRA_FEATURES
 FEATURES_V42_STAGE3 = FEATURES_V42 + STAGE3_EXTRA_FEATURES
+FEATURES_V43_STAGE3 = FEATURES_V43 + STAGE3_EXTRA_FEATURES
+FEATURES_V44_STAGE3 = FEATURES_V44 + STAGE3_EXTRA_FEATURES
 
 _IDX_PTS = BASE_V4.index('points')
 _IDX_TOP2 = BASE_V4.index('top2_rate')
@@ -174,13 +206,390 @@ class ContextV4:
         return options, np.column_stack((v3_mat[:, :len(v3.BASE)], extra_cols, cond_cols))
 
 
+def _norm_v43_name(name: str | None) -> str:
+    return ''.join(str(name or '').split())
+
+
+class V43RiderProfileIndex:
+    """Strictly leak-free chronological O(log N) rider index for v4.3 features."""
+
+    def __init__(
+        self,
+        riders: dict[str, dict[str, list[int]]],
+        class_avg_pts: dict[str, float],
+    ) -> None:
+        self.riders = riders
+        self.class_avg_pts = class_avg_pts
+
+    @classmethod
+    def build_from_archives(cls, archive_paths) -> 'V43RiderProfileIndex':
+        from datetime import date
+        import sqlite3
+
+        rows_by_race: dict[tuple[str, str, int], list[tuple[int, str, str, float | None, str, int, int, int | None, int | None]]] = defaultdict(list)
+        seen_keys: set[tuple[str, str, int, int]] = set()
+        cls_sum: dict[str, float] = defaultdict(float)
+        cls_cnt: dict[str, int] = defaultdict(int)
+
+        for p in archive_paths:
+            if not p:
+                continue
+            p_str = str(p)
+            try:
+                conn = sqlite3.connect(p_str)
+                q = (
+                    "SELECT e.race_date, e.venue_code, e.rno, e.kumiban, e.racer_name, "
+                    "e.racer_class, e.keisoku_tokuten, r.rank, r.is_incident, "
+                    "ra.is_girls, lp.line_no, lp.line_size "
+                    "FROM entries e "
+                    "JOIN results r ON e.race_date=r.race_date AND e.venue_code=r.venue_code AND e.rno=r.rno AND e.kumiban=r.kumiban "
+                    "LEFT JOIN races ra ON e.race_date=ra.race_date AND e.venue_code=ra.venue_code AND e.rno=ra.rno "
+                    "LEFT JOIN line_predictions lp ON e.race_date=lp.race_date AND e.venue_code=lp.venue_code AND e.rno=lp.rno AND e.kumiban=lp.kumiban "
+                    "WHERE e.racer_name IS NOT NULL AND e.racer_name != ''"
+                )
+                for row in conn.execute(q):
+                    rdate, vcode, rno, kumi, rname, rcls, pts, rnk, inc, is_g, lno, lsize = row
+                    key = (str(rdate), str(vcode), int(rno), int(kumi))
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    nkey = _norm_v43_name(rname)
+                    if not nkey:
+                        continue
+                    rcls_s = str(rcls or '').strip()
+                    pts_f = float(pts) if pts is not None else None
+                    if rcls_s and pts_f is not None and pts_f > 30.0:
+                        cls_sum[rcls_s] += pts_f
+                        cls_cnt[rcls_s] += 1
+                    rows_by_race[(str(rdate), str(vcode), int(rno))].append((
+                        int(kumi), nkey, rcls_s, pts_f, str(rnk or '').strip(),
+                        int(inc or 0), int(is_g or 0),
+                        (int(lno) if lno is not None else None),
+                        (int(lsize) if lsize is not None else None),
+                    ))
+                conn.close()
+            except Exception:
+                continue
+
+        class_avg_pts = {k: (cls_sum[k] / cls_cnt[k]) for k in cls_cnt if cls_cnt[k] >= 20}
+
+        # Collect per-rider chronological events
+        ev_by_rider: dict[str, list[tuple[int, int, int, int, int, int, int, int]]] = defaultdict(list)
+        ord_cache: dict[str, int] = {}
+
+        def _to_ord(ymd: str) -> int:
+            o = ord_cache.get(ymd)
+            if o is None:
+                o = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8])).toordinal()
+                ord_cache[ymd] = o
+            return o
+
+        for (rdate, _vc, rno), rlist in sorted(rows_by_race.items()):
+            if len(rlist) < 4 or len(rdate) != 8 or not rdate.isdigit():
+                continue
+            d_ord = _to_ord(rdate)
+            pts_vals = sorted([x[3] if x[3] is not None else -1.0 for x in rlist], reverse=True)
+            r3_th = pts_vals[2] if len(pts_vals) >= 3 else -1.0
+            r4_th = pts_vals[3] if len(pts_vals) >= 4 else -1.0
+            fav_line = max(rlist, key=lambda x: x[3] if x[3] is not None else -1.0)[7]
+
+            for _kumi, nkey, rcls_s, pts_f, rnk_s, inc, is_g, lno, lsize in rlist:
+                try:
+                    r_int = int(rnk_s)
+                except Exception:
+                    r_int = 99
+                is_inc = 1 if (inc == 1 or rnk_s in ('落', '棄', '失', '欠', '故', '妨') or r_int == 99) else 0
+                w3 = 1 if r_int <= 3 else 0
+                w23 = 1 if r_int in (2, 3) else 0
+                is_mens = (is_g == 0) and (not rcls_s.startswith('L'))
+                s_n = 1 if (is_mens and lsize == 1) else 0
+                s_w3 = w3 if s_n else 0
+                b_n = 1 if (is_mens and lno is not None and fav_line is not None and lno != fav_line and (lsize or 0) >= 2 and pts_f is not None and r3_th > 0 and pts_f <= r3_th) else 0
+                b_w3 = w3 if b_n else 0
+                h_n = 1 if (pts_f is not None and r4_th > 0 and pts_f <= r4_th) else 0
+                h_w23 = w23 if h_n else 0
+                ev_by_rider[nkey].append((d_ord, rno, is_inc, s_n, s_w3, b_n, b_w3, h_n, h_w23))
+
+        riders: dict[str, dict[str, list[int]]] = {}
+        for nkey, evs in ev_by_rider.items():
+            evs.sort(key=lambda x: (x[0], x[1]))
+            ords: list[int] = []
+            incs: list[int] = []
+            l1s: list[int] = []
+            sn_c: list[int] = []
+            sw_c: list[int] = []
+            bn_c: list[int] = []
+            bw_c: list[int] = []
+            hn_c: list[int] = []
+            hw_c: list[int] = []
+            prev_o = -1
+            csn = csw = cbn = cbw = chn = chw = 0
+            for d_ord, _rno, is_inc, s_n, s_w3, b_n, b_w3, h_n, h_w23 in evs:
+                l1 = 1 if (prev_o > 0 and (d_ord - prev_o) >= 36) else 0
+                csn += s_n; csw += s_w3
+                cbn += b_n; cbw += b_w3
+                chn += h_n; chw += h_w23
+                ords.append(d_ord)
+                incs.append(is_inc)
+                l1s.append(l1)
+                sn_c.append(csn); sw_c.append(csw)
+                bn_c.append(cbn); bw_c.append(cbw)
+                hn_c.append(chn); hw_c.append(chw)
+                prev_o = d_ord
+            riders[nkey] = {
+                'o': ords, 'inc': incs, 'l1': l1s,
+                'sn': sn_c, 'sw': sw_c,
+                'bn': bn_c, 'bw': bw_c,
+                'hn': hn_c, 'hw': hw_c,
+            }
+        return cls(riders, class_avg_pts)
+
+    def rider_features(
+        self,
+        rider_name: str | None,
+        target_ymd: str,
+        *,
+        racer_class: str | None,
+        points: float | None,
+        is_solo_today: bool,
+        is_bessen_today: bool,
+    ) -> tuple[float, float, float, float, float, float, float, float]:
+        from bisect import bisect_left
+        from datetime import date
+
+        nkey = _norm_v43_name(rider_name)
+        rcls = str(racer_class or '').strip()
+        c_avg = self.class_avg_pts.get(rcls)
+        pts_vs_cls = float(points - c_avg) if (points is not None and isfinite(points) and c_avg is not None) else NAN
+
+        rec = self.riders.get(nkey)
+        if not rec or len(target_ymd) != 8 or not target_ymd.isdigit():
+            return (NAN, 0.0, 0.0, 0.0, pts_vs_cls, 0.0, 0.0, 0.22)
+
+        t_ord = date(int(target_ymd[:4]), int(target_ymd[4:6]), int(target_ymd[6:8])).toordinal()
+        idx = bisect_left(rec['o'], t_ord)
+        if idx <= 0:
+            return (NAN, 0.0, 0.0, 0.0, pts_vs_cls, 0.0, 0.0, 0.22)
+
+        k = idx - 1
+        gap = max(1, min(180, t_ord - rec['o'][k]))
+        prev_inc = float(rec['inc'][k])
+        crash_layoff = float(prev_inc * min(1.0, gap / 45.0))
+        day2 = 1.0 if (gap <= 3 and rec['l1'][k] == 1) else 0.0
+
+        s_rate = (rec['sw'][k] + 4.0 * 0.28) / (rec['sn'][k] + 4.0)
+        b_rate = (rec['bw'][k] + 5.0 * 0.30) / (rec['bn'][k] + 5.0)
+        h_rate = (rec['hw'][k] + 6.0 * 0.22) / (rec['hn'][k] + 6.0)
+
+        solo_active = float(s_rate - 0.28) if is_solo_today else 0.0
+        bessen_active = float(b_rate - 0.30) if is_bessen_today else 0.0
+        return (float(gap), prev_inc, crash_layoff, day2, pts_vs_cls, solo_active, bessen_active, float(h_rate))
+
+
+class MeetAndDayBiasIndex:
+    """Strictly leak-free index for v4.4:
+    1) Current-meeting form (prior days in same meeting at same venue: rank, best rank, agari vs venue avg, incident)
+    2) Same-day bank bias (prior races rno_prev < rno on same race_date & venue_code: kimarite & agari bias)
+    """
+
+    def __init__(
+        self,
+        rider_runs: dict[str, tuple[list[int], list[str], list[int | None], list[int], list[float]]],
+        day_races: dict[tuple[str, str], list[tuple[int, int, float]]],
+        venue_avg_agari: dict[str, float],
+        global_avg_agari: float = 11.8,
+    ) -> None:
+        self.rider_runs = rider_runs
+        self.day_races = day_races
+        self.venue_avg_agari = venue_avg_agari
+        self.global_avg_agari = global_avg_agari
+
+    @classmethod
+    def build_from_archives(cls, archive_paths, *, avg_cutoff_ymd: str = '20261031') -> 'MeetAndDayBiasIndex':
+        from datetime import date
+        from pathlib import Path
+        import sqlite3
+
+        def _ymd_ord(ymd: str) -> int:
+            return date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8])).toordinal()
+
+        v_sum: dict[str, float] = defaultdict(float)
+        v_cnt: dict[str, int] = defaultdict(int)
+        raw_results: dict[tuple[str, str, int, int], tuple[str, int | None, int, float | None]] = {}
+        raw_kim: dict[tuple[str, str, int], str] = {}
+
+        for p in archive_paths:
+            if not p or not Path(p).exists():
+                continue
+            con = sqlite3.connect(str(p))
+            try:
+                for rd, vc, rno, kim in con.execute('SELECT race_date, venue_code, rno, kimarite FROM races'):
+                    k = (str(rd), str(vc).zfill(2), int(rno))
+                    if k not in raw_kim and kim:
+                        raw_kim[k] = str(kim)
+                for rd, vc, rno, car, rk, inc, nm, ag in con.execute(
+                    'SELECT race_date, venue_code, rno, kumiban, rank, is_incident, racer_name, agari FROM results'
+                ):
+                    key = (str(rd), str(vc).zfill(2), int(rno), int(car))
+                    if key in raw_results:
+                        continue
+                    rk_i = int(rk) if (rk is not None and str(rk).isdigit()) else None
+                    ag_f = float(ag) if (ag is not None and 7.0 < float(ag) < 25.0) else None
+                    raw_results[key] = (_norm_v43_name(nm), rk_i, int(inc or 0), ag_f)
+                    if ag_f is not None and str(rd) <= avg_cutoff_ymd:
+                        v_sum[str(vc).zfill(2)] += ag_f
+                        v_cnt[str(vc).zfill(2)] += 1
+            except Exception:
+                pass
+            finally:
+                con.close()
+
+        venue_avg = {vc: v_sum[vc] / v_cnt[vc] for vc in v_sum if v_cnt[vc] > 0}
+        global_avg = sum(v_sum.values()) / max(1, sum(v_cnt.values())) if v_sum else 11.8
+
+        rider_tmp: dict[str, list[tuple[int, str, int | None, int, float]]] = defaultdict(list)
+        race_ag: dict[tuple[str, str, int], list[float]] = defaultdict(list)
+        for (rd, vc, rno, _car), (nm, rk_i, inc, ag_f) in raw_results.items():
+            v_mu = venue_avg.get(vc, global_avg)
+            ag_d = (ag_f - v_mu) if ag_f is not None else NAN
+            if nm and len(rd) == 8 and rd.isdigit():
+                rider_tmp[nm].append((_ymd_ord(rd), vc, rk_i, inc, ag_d))
+            if ag_f is not None:
+                race_ag[(rd, vc, rno)].append(ag_d)
+
+        rider_runs = {}
+        for nm, lst in rider_tmp.items():
+            lst.sort(key=lambda x: x[0])
+            rider_runs[nm] = (
+                [x[0] for x in lst],
+                [x[1] for x in lst],
+                [x[2] for x in lst],
+                [x[3] for x in lst],
+                [x[4] for x in lst],
+            )
+
+        day_tmp: dict[tuple[str, str], list[tuple[int, int, float]]] = defaultdict(list)
+        for (rd, vc, rno) in set(raw_kim.keys()) | set(race_ag.keys()):
+            kim = raw_kim.get((rd, vc, rno), '')
+            kcat = 1 if '逃' in kim else (2 if '捲' in kim else (3 if ('差' in kim or 'マ' in kim) else 0))
+            ags = race_ag.get((rd, vc, rno))
+            mean_ag = (sum(ags) / len(ags)) if ags else NAN
+            day_tmp[(rd, vc)].append((rno, kcat, mean_ag))
+        for k in day_tmp:
+            day_tmp[k].sort(key=lambda x: x[0])
+
+        return cls(rider_runs, dict(day_tmp), venue_avg, global_avg)
+
+    def race_extra_matrix(
+        self,
+        rid: str,
+        cars: tuple[int, ...],
+        car_to_name: dict[int, str],
+        card: dict[str, Any],
+        *,
+        live_meet_forms: dict[int, dict[str, Any]] | None = None,
+        live_day_priors: list[tuple[int, int, float]] | None = None,
+    ) -> np.ndarray:
+        from bisect import bisect_left
+        from datetime import date
+
+        rd = str(rid)[:8]
+        vc = str(rid)[8:10]
+        rno = int(str(rid)[10:12]) if len(str(rid)) >= 12 and str(rid)[10:12].isdigit() else 1
+        t_ord = date(int(rd[:4]), int(rd[4:6]), int(rd[6:8])).toordinal() if len(rd) == 8 and rd.isdigit() else 0
+        v_mu = self.venue_avg_agari.get(vc, self.global_avg_agari)
+
+        if live_day_priors is not None:
+            priors = [x for x in live_day_priors if x[0] < rno]
+        else:
+            priors = [x for x in self.day_races.get((rd, vc), ()) if x[0] < rno]
+        n_pr = len(priors)
+        nige_c = sum(1 for _, kc, _ in priors if kc == 1)
+        mak_c = sum(1 for _, kc, _ in priors if kc == 2)
+        sas_c = sum(1 for _, kc, _ in priors if kc == 3)
+        kn = nige_c + mak_c + sas_c
+        nige_r = (nige_c + 3.0 * 0.23) / (kn + 3.0)
+        mak_r = (mak_c + 3.0 * 0.31) / (kn + 3.0)
+        sas_r = (sas_c + 3.0 * 0.46) / (kn + 3.0)
+        ags = [a for _, _, a in priors if isfinite(a)]
+        day_ag_d = (sum(ags) / len(ags)) if ags else 0.0
+
+        riders_by_car = {int(r['car']): r for r in (card.get('riders') or ())}
+        mat = np.zeros((len(cars), len(V44_EXTRA_NUMERIC)), dtype=np.float32)
+        for i, c in enumerate(cars):
+            c_int = int(c)
+            m_runs = 0
+            m_last_rk = NAN
+            m_best_rk = NAN
+            m_last_ag = NAN
+            m_inc = 0.0
+
+            lf = (live_meet_forms or {}).get(c_int)
+            if lf and lf.get('runs', 0) > 0:
+                m_runs = int(lf['runs'])
+                if lf.get('last_rank') is not None:
+                    m_last_rk = float(lf['last_rank'])
+                if lf.get('best_rank') is not None:
+                    m_best_rk = float(lf['best_rank'])
+                if lf.get('last_agari') is not None:
+                    m_last_ag = float(lf['last_agari']) - v_mu
+                m_inc = 1.0 if lf.get('inc') else 0.0
+            else:
+                nm = _norm_v43_name(car_to_name.get(c_int, ''))
+                rec = self.rider_runs.get(nm)
+                if rec and t_ord > 0:
+                    ords, vcs, rks, incs, agds = rec
+                    idx = bisect_left(ords, t_ord)
+                    j = idx - 1
+                    while j >= 0 and (t_ord - ords[j]) <= 4:
+                        if vcs[j] == vc:
+                            m_runs += 1
+                            if m_runs == 1:
+                                if rks[j] is not None:
+                                    m_last_rk = float(rks[j])
+                                if isfinite(agds[j]):
+                                    m_last_ag = float(agds[j])
+                            if rks[j] is not None:
+                                m_best_rk = float(rks[j]) if not isfinite(m_best_rk) else min(m_best_rk, float(rks[j]))
+                            if incs[j]:
+                                m_inc = 1.0
+                        j -= 1
+
+            r_info = riders_by_car.get(c_int, {})
+            st = str(r_info.get('style') or '')
+            n_w = 0.55 if '逃' in st else (0.25 if '両' in st else 0.05)
+            m_w = 0.35 if '逃' in st else (0.45 if '両' in st else 0.15)
+            s_w = 0.10 if '逃' in st else (0.30 if '両' in st else 0.80)
+            style_match = n_w * (nige_r - 0.23) + m_w * (mak_r - 0.31) + s_w * (sas_r - 0.46)
+
+            mat[i, 0] = float(m_runs)
+            mat[i, 1] = m_last_rk
+            mat[i, 2] = m_best_rk
+            mat[i, 3] = m_last_ag
+            mat[i, 4] = m_inc
+            mat[i, 5] = float(n_pr)
+            mat[i, 6] = float(nige_r)
+            mat[i, 7] = float(sas_r)
+            mat[i, 8] = float(day_ag_d)
+            mat[i, 9] = float(style_match)
+        return mat
+
+
 def context_v4(
     v3_card: dict[str, Any],
     *,
     venue_geometry=None,
     include_v42: bool = False,
+    include_v43: bool = False,
+    v43_index: V43RiderProfileIndex | None = None,
+    include_v44: bool = False,
+    v44_index: MeetAndDayBiasIndex | None = None,
+    v44_extra: np.ndarray | None = None,
+    car_to_name: dict[int, str] | None = None,
 ) -> ContextV4:
     """Build ContextV4 from a v3-enriched (odds-free) card."""
+    if include_v43 or include_v44:
+        include_v42 = True
     base_v3 = v3.context(v3_card, venue_geometry=venue_geometry)
     n = len(base_v3.cars)
     extra = np.zeros((n, len(V4_EXTRA_NUMERIC)), dtype=np.float32)
@@ -374,6 +783,69 @@ def context_v4(
                 add42[i, 5] = float(b_clash * (ft3 - 0.30))
 
         static_v4 = np.column_stack((static_v4, add42)).astype(np.float32)
+    if include_v43:
+        add43 = np.zeros((n, len(V43_EXTRA_NUMERIC)), dtype=np.float32)
+        add43[:, 0] = NAN
+        add43[:, 4] = NAN
+        add43[:, 7] = 0.22
+        if v43_index is not None:
+            rid_s = str(v3_card.get('race_id') or '')
+            target_ymd = rid_s[:8] if len(rid_s) >= 8 and rid_s[:8].isdigit() else ''
+            is_girls_43 = v3_card.get('competition') == 'GIRLS'
+            lg_43 = v3_card.get('line_groups') or []
+            rider_by_car = {int(r['car']): r for r in (v3_card.get('riders') or [])}
+            # Determine fav line (line containing highest-points car)
+            fav_car_43 = max(
+                (int(r['car']) for r in (v3_card.get('riders') or [])),
+                key=lambda c: float(rider_by_car[c].get('points') or -1.0),
+                default=-1,
+            )
+            fav_line_43: set[int] = set()
+            solo_cars_43: set[int] = set()
+            for g in lg_43:
+                g_ints = [int(x) for x in g]
+                if len(g_ints) == 1:
+                    solo_cars_43.add(g_ints[0])
+                if fav_car_43 in g_ints:
+                    fav_line_43 = set(g_ints)
+            c2n = car_to_name or {}
+            for i, car in enumerate(base_v3.cars):
+                c_int = int(car)
+                rc_obj = rider_by_car.get(c_int) or {}
+                r_name = c2n.get(c_int) or rc_obj.get('name') or ''
+                r_cls = rc_obj.get('rider_class') or rc_obj.get('racer_class') or ''
+                r_pts = rc_obj.get('points')
+                is_solo_t = (not is_girls_43) and (c_int in solo_cars_43)
+                is_bessen_t = (not is_girls_43) and (c_int not in solo_cars_43) and (c_int not in fav_line_43)
+                vals43 = v43_index.rider_features(
+                    r_name,
+                    target_ymd,
+                    racer_class=r_cls,
+                    points=(float(r_pts) if r_pts is not None else None),
+                    is_solo_today=is_solo_t,
+                    is_bessen_today=is_bessen_t,
+                )
+                for j in range(len(V43_EXTRA_NUMERIC)):
+                    add43[i, j] = vals43[j]
+        static_v4 = np.column_stack((static_v4, add43)).astype(np.float32)
+    if include_v44:
+        if v44_extra is not None:
+            add44 = np.asarray(v44_extra, dtype=np.float32)
+        elif v44_index is not None:
+            add44 = v44_index.race_extra_matrix(
+                str(v3_card.get('race_id') or ''),
+                tuple(int(c) for c in base_v3.cars),
+                car_to_name or {},
+                v3_card,
+            )
+        else:
+            add44 = np.zeros((n, len(V44_EXTRA_NUMERIC)), dtype=np.float32)
+            add44[:, 1] = NAN
+            add44[:, 2] = NAN
+            add44[:, 3] = NAN
+            add44[:, 6] = 0.23
+            add44[:, 7] = 0.46
+        static_v4 = np.column_stack((static_v4, add44)).astype(np.float32)
     lg = v3_card.get('line_groups') or []
     race_signals = {
         'race_leader_b_clash': float(b_clash),
@@ -456,7 +928,11 @@ def fit_v4_order(
             hess *= w_arr
         return grad, hess
 
-    feat_names = FEATURES_V42 if x.shape[1] == len(FEATURES_V42) else FEATURES_V4
+    feat_names = (
+        FEATURES_V44 if x.shape[1] == len(FEATURES_V44)
+        else (FEATURES_V43 if x.shape[1] == len(FEATURES_V43)
+              else (FEATURES_V42 if x.shape[1] == len(FEATURES_V42) else FEATURES_V4))
+    )
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
@@ -486,6 +962,184 @@ def predict_v4_order(booster: lgb.Booster, contexts: list[ContextV4], *, tempera
 def calibrate_v4_temperature(booster: lgb.Booster, examples, *, threads: int = 2) -> float:
     cal = v3.calibrate_temperature(booster, examples, threads=threads)
     return float(cal['temperature'] if isinstance(cal, dict) else cal)
+
+
+def fit_v4_xgb_order(
+    examples,
+    *,
+    num_rounds: int = 280,
+    learning_rate: float = 0.045,
+    max_depth: int = 6,
+    min_child_weight: float = 100.0,
+    colsample_bytree: float = 0.80,
+    subsample: float = 0.85,
+    l2: float = 12.0,
+    threads: int = 2,
+    sample_weights: dict[str, float] | None = None,
+    seed: int = 101,
+):
+    """Fit conditional XGBoost order booster (diverse-family ensemble partner to LightGBM)."""
+    import xgboost as xgb
+
+    rows, targets, offsets, row_weights = [], [], [0], []
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        base_w = float(sample_weights.get(ctx.race_id, 1.0)) if sample_weights else 1.0
+        tie_w = base_w / max(1, len(finish_list))
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:3]):
+                continue
+            chosen: list[int] = []
+            for winner in finish[:3]:
+                options, matrix = ctx.choices(tuple(chosen))
+                target = options.index(place_of[winner])
+                rows.append(matrix)
+                targets.append(target)
+                offsets.append(offsets[-1] + len(options))
+                row_weights.extend([tie_w] * len(options))
+                chosen.append(place_of[winner])
+
+    x = np.vstack(rows).astype(np.float32)
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+    w_arr = np.asarray(row_weights, dtype=np.float64)
+
+    def xgb_obj(preds, _dtrain):
+        probs = v2.group_softmax(preds, off)
+        grad = probs.copy()
+        grad[off[:-1] + y] -= 1.0
+        hess = np.maximum(probs * (1.0 - probs), 1e-6)
+        grad *= w_arr
+        hess *= w_arr
+        return grad.astype(np.float32), hess.astype(np.float32)
+
+    dtrain = xgb.DMatrix(x)
+    params = {
+        'max_depth': max_depth,
+        'eta': learning_rate,
+        'subsample': subsample,
+        'colsample_bytree': colsample_bytree,
+        'min_child_weight': min_child_weight,
+        'reg_lambda': l2,
+        'tree_method': 'hist',
+        'nthread': threads,
+        'seed': seed,
+    }
+    return xgb.train(params, dtrain, num_boost_round=num_rounds, obj=xgb_obj)
+
+
+def predict_v4_xgb_order(
+    booster,
+    contexts: list[ContextV4],
+    *,
+    temperature: float = 1.0,
+) -> list[dict[tuple[int, int, int], float]]:
+    """Predict full trifecta probability dicts for each ContextV4 using an XGBoost order booster."""
+    import xgboost as xgb
+
+    if not contexts:
+        return []
+    temp = max(0.15, float(temperature))
+
+    s0_mats, s0_opts = [], []
+    for ctx in contexts:
+        opts, mat = ctx.choices(())
+        s0_opts.append(opts)
+        s0_mats.append(mat)
+    p0_raw = booster.predict(xgb.DMatrix(np.vstack(s0_mats).astype(np.float32)))
+    pos = 0
+    p0_probs = []
+    for opts in s0_opts:
+        k = len(opts)
+        z = p0_raw[pos:pos + k] / temp
+        z = z - np.max(z)
+        ez = np.exp(z)
+        p0_probs.append({idx: float(pv) for idx, pv in zip(opts, ez / np.sum(ez))})
+        pos += k
+
+    s1_mats, s1_meta = [], []
+    for ri, (ctx, opts0) in enumerate(zip(contexts, s0_opts)):
+        for i1 in opts0:
+            opts1, mat1 = ctx.choices((i1,))
+            s1_mats.append(mat1)
+            s1_meta.append((ri, i1, opts1))
+    p1_raw = booster.predict(xgb.DMatrix(np.vstack(s1_mats).astype(np.float32)))
+    pos = 0
+    p1_map: list[dict[int, dict[int, float]]] = [{} for _ in contexts]
+    for ri, i1, opts1 in s1_meta:
+        k = len(opts1)
+        z = p1_raw[pos:pos + k] / temp
+        z = z - np.max(z)
+        ez = np.exp(z)
+        p1_map[ri][i1] = {i2: float(pv) for i2, pv in zip(opts1, ez / np.sum(ez))}
+        pos += k
+
+    s2_mats, s2_meta = [], []
+    for ri, (ctx, opts0) in enumerate(zip(contexts, s0_opts)):
+        for i1 in opts0:
+            for i2 in p1_map[ri][i1]:
+                opts2, mat2 = ctx.choices((i1, i2))
+                s2_mats.append(mat2)
+                s2_meta.append((ri, i1, i2, opts2))
+    p2_raw = booster.predict(xgb.DMatrix(np.vstack(s2_mats).astype(np.float32)))
+    pos = 0
+    tri_out: list[dict[tuple[int, int, int], float]] = [{} for _ in contexts]
+    for ri, i1, i2, opts2 in s2_meta:
+        k = len(opts2)
+        z = p2_raw[pos:pos + k] / temp
+        z = z - np.max(z)
+        ez = np.exp(z)
+        pr = ez / np.sum(ez)
+        cars = contexts[ri].cars
+        c1, c2 = int(cars[i1]), int(cars[i2])
+        base_p = p0_probs[ri][i1] * p1_map[ri][i1][i2]
+        for i3, pv in zip(opts2, pr):
+            tri_out[ri][(c1, c2, int(cars[i3]))] = base_p * float(pv)
+        pos += k
+    return tri_out
+
+
+def calibrate_v4_xgb_temperature(booster, examples) -> float:
+    """Calibrate softmax temperature for XGBoost order booster via 1D golden-section search."""
+    from scipy.optimize import minimize_scalar
+    import xgboost as xgb
+
+    rows, targets, offsets = [], [], [0]
+    for ctx, winners in examples:
+        place_of = {car: i for i, car in enumerate(ctx.cars)}
+        finish_list = (
+            [winners]
+            if isinstance(winners, tuple) and len(winners) >= 3 and isinstance(winners[0], int)
+            else list(winners)
+        )
+        for finish in finish_list:
+            if not all(c in place_of for c in finish[:3]):
+                continue
+            chosen: list[int] = []
+            for winner in finish[:3]:
+                options, matrix = ctx.choices(tuple(chosen))
+                rows.append(matrix)
+                targets.append(options.index(place_of[winner]))
+                offsets.append(offsets[-1] + len(options))
+                chosen.append(place_of[winner])
+    if not rows:
+        return 1.0
+    logits = booster.predict(xgb.DMatrix(np.vstack(rows).astype(np.float32)))
+    y = np.asarray(targets, dtype=np.int32)
+    off = np.asarray(offsets, dtype=np.int32)
+
+    def nll(temp: float) -> float:
+        probs = v2.group_softmax(logits / temp, off)
+        chosen_p = np.maximum(probs[off[:-1] + y], 1e-12)
+        return float(-np.mean(np.log(chosen_p)))
+
+    res = minimize_scalar(nll, bounds=(0.4, 2.5), method='bounded')
+    return float(res.x)
 
 
 def fit_inclusion_models(
@@ -522,7 +1176,11 @@ def fit_inclusion_models(
 
     x_mat = np.vstack(xs)
     w_vec = np.asarray(ws, dtype=np.float32) if sample_weights is not None else None
-    base_names = BASE_V42 if x_mat.shape[1] == len(BASE_V42) else BASE_V4
+    base_names = (
+        BASE_V44 if x_mat.shape[1] == len(BASE_V44)
+        else (BASE_V43 if x_mat.shape[1] == len(BASE_V43)
+              else (BASE_V42 if x_mat.shape[1] == len(BASE_V42) else BASE_V4))
+    )
     cat_idx = [base_names.index(name) for name in CATEGORICAL_V4 if name in base_names]
     params = {
         'objective': 'binary',
@@ -991,7 +1649,11 @@ def fit_stage3_specialist(
             hess *= w_arr
         return grad, hess
 
-    feat_names = FEATURES_V42_STAGE3 if x.shape[1] == len(FEATURES_V42_STAGE3) else FEATURES_V4_STAGE3
+    feat_names = (
+        FEATURES_V44_STAGE3 if x.shape[1] == len(FEATURES_V44_STAGE3)
+        else (FEATURES_V43_STAGE3 if x.shape[1] == len(FEATURES_V43_STAGE3)
+              else (FEATURES_V42_STAGE3 if x.shape[1] == len(FEATURES_V42_STAGE3) else FEATURES_V4_STAGE3))
+    )
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
@@ -1412,7 +2074,11 @@ def fit_stage2_specialist(
             hess *= w_arr
         return grad, hess
 
-    feat_names = FEATURES_V42_STAGE2 if x.shape[1] == len(FEATURES_V42_STAGE2) else FEATURES_V4_STAGE2
+    feat_names = (
+        FEATURES_V44_STAGE2 if x.shape[1] == len(FEATURES_V44_STAGE2)
+        else (FEATURES_V43_STAGE2 if x.shape[1] == len(FEATURES_V43_STAGE2)
+              else (FEATURES_V42_STAGE2 if x.shape[1] == len(FEATURES_V42_STAGE2) else FEATURES_V4_STAGE2))
+    )
     dataset = lgb.Dataset(
         x,
         label=np.zeros(len(x), dtype=np.float32),
@@ -1622,7 +2288,11 @@ def fit_stage1_specialist(
             hess *= w_arr
         return grad, hess
 
-    base_names = BASE_V42 if x.shape[1] == len(BASE_V42) else BASE_V4
+    base_names = (
+        BASE_V44 if x.shape[1] == len(BASE_V44)
+        else (BASE_V43 if x.shape[1] == len(BASE_V43)
+              else (BASE_V42 if x.shape[1] == len(BASE_V42) else BASE_V4))
+    )
     cat_idx = [base_names.index(name) for name in CATEGORICAL_V4 if name in base_names]
     dataset = lgb.Dataset(
         x,

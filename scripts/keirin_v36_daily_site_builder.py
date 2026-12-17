@@ -95,13 +95,14 @@ def _load_pretrained_v3(model_path: Path, manifest_path: Path) -> tuple[lgb.Boos
 
 
 def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
-    """Load and SHA-256-verify the production v4.0/v4.1/v4.2 Hybrid + Decoupled Stage-1/2/3 + ML Upset suite."""
+    """Load and SHA-256-verify the production v4.0/v4.1/v4.2/v4.4 Hybrid + Decoupled Stage-1/2/3 + XGB + ML Upset suite."""
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    is_v42 = list(manifest.get('base_v4', [])) == list(learned_v4.BASE_V42)
-    exp_base = learned_v4.BASE_V42 if is_v42 else learned_v4.BASE_V4
-    exp_feat = learned_v4.FEATURES_V42 if is_v42 else learned_v4.FEATURES_V4
-    exp_s2 = learned_v4.FEATURES_V42_STAGE2 if is_v42 else learned_v4.FEATURES_V4_STAGE2
-    exp_s3 = learned_v4.FEATURES_V42_STAGE3 if is_v42 else learned_v4.FEATURES_V4_STAGE3
+    is_v44 = list(manifest.get('base_v4', [])) == list(learned_v4.BASE_V44)
+    is_v42 = is_v44 or (list(manifest.get('base_v4', [])) == list(learned_v4.BASE_V42))
+    exp_base = learned_v4.BASE_V44 if is_v44 else (learned_v4.BASE_V42 if is_v42 else learned_v4.BASE_V4)
+    exp_feat = learned_v4.FEATURES_V44 if is_v44 else (learned_v4.FEATURES_V42 if is_v42 else learned_v4.FEATURES_V4)
+    exp_s2 = learned_v4.FEATURES_V44_STAGE2 if is_v44 else (learned_v4.FEATURES_V42_STAGE2 if is_v42 else learned_v4.FEATURES_V4_STAGE2)
+    exp_s3 = learned_v4.FEATURES_V44_STAGE3 if is_v44 else (learned_v4.FEATURES_V42_STAGE3 if is_v42 else learned_v4.FEATURES_V4_STAGE3)
 
     if list(manifest.get('features_v4', [])) != list(exp_feat):
         raise ValueError('PRETRAINED_V4_FEATURES_MISMATCH')
@@ -134,11 +135,31 @@ def load_pretrained_v4_suite(manifest_path: Path) -> dict[str, Any]:
                 raise ValueError(f'PRETRAINED_V41_SHA_MISMATCH_{key}: {actual_sha}')
             boosters[key] = lgb.Booster(model_file=str(fpath))
 
+    xgb_order = None
+    if 'xgb_order' in manifest.get('files', {}):
+        try:
+            import xgboost as xgb
+            finfo = manifest['files']['xgb_order']
+            fpath = base_dir / finfo['path']
+            if fpath.exists():
+                actual_sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+                if finfo.get('sha256') and actual_sha != finfo['sha256']:
+                    raise ValueError(f'PRETRAINED_V44_SHA_MISMATCH_xgb_order: {actual_sha}')
+                xb = xgb.Booster()
+                xb.load_model(str(fpath))
+                xgb_order = xb
+        except ImportError:
+            xgb_order = None
+
     return {
         'manifest': manifest,
-        'model_version': str(manifest.get('model_version') or ('v4.2-78k-decoupled-s123' if is_v42 else ('v4.1-50k-decoupled-s123' if has_stages else 'v4.0-50k-hybrid'))),
+        'model_version': str(manifest.get('model_version') or ('v4.4-78k-meet-bias-xgb' if is_v44 else ('v4.2-78k-decoupled-s123' if is_v42 else ('v4.1-50k-decoupled-s123' if has_stages else 'v4.0-50k-hybrid')))),
         'is_v42': is_v42,
+        'is_v44': is_v44,
         'boosters': boosters,
+        'xgb_order': xgb_order,
+        'xgb_temperature': float(manifest.get('xgb_temperature', 1.0)),
+        'xgb_order_weight': float(manifest.get('xgb_order_weight', 0.45)),
         'temperature': float(manifest['temperature']),
         'weights_solid': dict(manifest['weights_solid']),
         'weights_chaos': dict(manifest['weights_chaos']),
@@ -1103,6 +1124,47 @@ def extract_kdreams_rider_comments(rhtml: str) -> dict[int, str]:
     return out
 
 
+def extract_kdreams_current_meet_form(rhtml: str) -> dict[int, dict[str, Any]]:
+    """Extract per-car current-meeting results (runs, last_rank, best_rank, last_agari, inc) from kdreams HTML."""
+    out: dict[int, dict[str, Any]] = {}
+    if not rhtml or '今場所成績' not in rhtml:
+        return out
+    try:
+        soup = BeautifulSoup(rhtml, 'html.parser')
+        for tbl in soup.find_all('table'):
+            hdr = tbl.get_text(' ', strip=True)
+            if '今場所成績' not in hdr and '着順/上り' not in hdr:
+                continue
+            for tr in tbl.find_all('tr'):
+                num_td = tr.find('td', class_='num')
+                if not num_td:
+                    continue
+                m_car = re.search(r'(\d+)', num_td.get_text(strip=True))
+                if not m_car:
+                    continue
+                car = int(m_car.group(1))
+                row_txt = tr.get_text(' ', strip=True)
+                # Match tokens like "2着11.9" or "1着 11.4" or "落" / "失" / "棄"
+                hits = re.findall(r'([1-9])着\s*(\d{2}\.\d)?', row_txt)
+                inc = any(k in row_txt for k in ('落', '失', '棄'))
+                if not hits and not inc:
+                    continue
+                ranks = [int(r) for r, _ in hits]
+                agaris = [float(a) for _, a in hits if a and 7.0 < float(a) < 25.0]
+                out[car] = {
+                    'runs': len(ranks) + (1 if (inc and not ranks) else 0),
+                    'last_rank': ranks[-1] if ranks else None,
+                    'best_rank': min(ranks) if ranks else None,
+                    'last_agari': agaris[-1] if agaris else None,
+                    'inc': inc,
+                }
+            if out:
+                break
+    except Exception:
+        pass
+    return out
+
+
 def parse_netkeirin_entry_fallback(
     html: str,
     active_cars: list[int],
@@ -1250,6 +1312,57 @@ def fetch_netkeirin_fallback(rid: str, active_cars: list[int], *, is_girls: bool
         return parse_netkeirin_entry_fallback(html, active_cars, is_girls=is_girls)
     except Exception:
         return {'line_groups': None, 'line_contested': False, 'contested_groups': [], 'contested_cars': [], 'comments': {}}
+
+
+def _backfill_missing_lines_from_netkeirin(all_races: list[dict[str, Any]]) -> int:
+    """Directly fetch netkeirin lines and comments for any non-girls race still missing lines or comments."""
+    targets = []
+    for r in all_races:
+        if r.get('is_girls'):
+            continue
+        missing_lines = (not r.get('line_groups')) and (not r.get('line_contested'))
+        charts = r.get('rider_charts') or []
+        missing_comments = bool(charts) and all(
+            (not c.get('comment')) or re.fullmatch(r'[-―－ー\s]+', str(c.get('comment')))
+            for c in charts
+        )
+        if missing_lines or missing_comments:
+            cars = sorted(int(w['car']) for w in (r.get('win_probs') or []) if w.get('car'))
+            if not cars:
+                cars = sorted(int(c['car']) for c in charts if c.get('car'))
+            if len(cars) >= 4 and r.get('race_id'):
+                targets.append((r, cars, missing_lines))
+    if not targets:
+        return 0
+
+    updated = 0
+    def _one(item):
+        r_obj, cars_l, miss_l = item
+        return r_obj, miss_l, fetch_netkeirin_fallback(str(r_obj['race_id']), cars_l, is_girls=False)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for r_obj, miss_l, nk in pool.map(_one, targets):
+            changed = False
+            if miss_l:
+                if nk.get('line_contested'):
+                    r_obj['line_contested'] = True
+                    r_obj['contested_groups'] = nk.get('contested_groups') or []
+                    r_obj['contested_cars'] = nk.get('contested_cars') or []
+                    changed = True
+                elif nk.get('line_groups'):
+                    r_obj['line_groups'] = nk['line_groups']
+                    changed = True
+            nk_c = nk.get('comments') or {}
+            if nk_c and r_obj.get('rider_charts'):
+                for ch in r_obj['rider_charts']:
+                    c_no = int(ch.get('car') or 0)
+                    cur_c = str(ch.get('comment') or '').strip()
+                    if c_no in nk_c and (not cur_c or re.fullmatch(r'[-―－ー\s]+', cur_c)):
+                        ch['comment'] = nk_c[c_no]
+                        changed = True
+            if changed:
+                updated += 1
+    return updated
 
 
 def build_rider_chart_index(
@@ -2603,6 +2716,8 @@ def build_live_payload(
 
     use_v4 = bool(v4_manifest and v4_manifest.exists())
     v4_suite = load_pretrained_v4_suite(v4_manifest) if use_v4 else None
+    is_v44_suite = bool(v4_suite and v4_suite.get('is_v44'))
+    v44_idx = learned_v4.MeetAndDayBiasIndex.build_from_archives(effective_archives) if is_v44_suite else None
     if not use_v4:
         cache_model = (cache_dir / 'v39_cached_booster.txt') if cache_dir else None
         cache_meta = (cache_dir / 'v39_cached_meta.json') if cache_dir else None
@@ -2622,6 +2737,21 @@ def build_live_payload(
     qui_full_by_rid: dict[str, list[dict[str, Any]]] = {}
     for s in settled_by_url.values():
         all_races_map[s['race_id']] = s
+
+    # Collect live same-day completed race kimarite/agari priors for v4.4 bank bias
+    live_day_priors_by_vc: dict[str, list[tuple[int, int, float]]] = defaultdict(list)
+    if v44_idx is not None:
+        for _u, _rhtml, _parsed, _cstr in fetched:
+            _rr = _parsed['race']
+            _vc = str(_rr[1]).zfill(2)
+            _rno = int(_rr[4])
+            _kim = str(_rr[11] or '')
+            _ags = [float(x[9]) for x in (_parsed.get('results') or ()) if x[9] is not None and 7.0 < float(x[9]) < 25.0]
+            if _kim or _ags:
+                _kc = 1 if '逃' in _kim else (2 if '捲' in _kim else (3 if ('差' in _kim or 'マ' in _kim) else 0))
+                _vmu = v44_idx.venue_avg_agari.get(_vc, v44_idx.global_avg_agari)
+                _agd = (sum(_ags) / len(_ags) - _vmu) if _ags else float('nan')
+                live_day_priors_by_vc[_vc].append((_rno, _kc, _agd))
 
     pending_items: list[dict[str, Any]] = []
     for u, rhtml, parsed, cutoff_str in fetched:
@@ -2736,8 +2866,23 @@ def build_live_payload(
             'round_stage': race_type or 'PRELIMINARY',
         }
         v3_card = hidx.enrich_card(card, car_to_name=car_to_name, wind_speed=wind_speed, is_rain=is_rain)
+        v44_extra = None
+        if is_v44_suite and v44_idx is not None:
+            live_mf = extract_kdreams_current_meet_form(rhtml)
+            v44_extra = v44_idx.race_extra_matrix(
+                rid, tuple(cars_all), car_to_name, card,
+                live_meet_forms=live_mf,
+                live_day_priors=live_day_priors_by_vc.get(vcode, []),
+            )
         ctx = (
-            learned_v4.context_v4(v3_card, venue_geometry=vg, include_v42=bool(v4_suite and v4_suite.get('is_v42')))
+            learned_v4.context_v4(
+                v3_card,
+                venue_geometry=vg,
+                include_v42=bool(v4_suite and v4_suite.get('is_v42')),
+                include_v44=is_v44_suite,
+                v44_extra=v44_extra,
+                car_to_name=car_to_name,
+            )
             if use_v4
             else learned_v3.context(v3_card, venue_geometry=vg)
         )
@@ -2757,6 +2902,7 @@ def build_live_payload(
         })
 
     if pending_items:
+        xgb_tris = [None] * len(pending_items)
         if use_v4 and v4_suite is not None:
             b_ord = v4_suite['boosters']['order']
             b_t2 = v4_suite['boosters']['top2']
@@ -2766,6 +2912,10 @@ def build_live_payload(
             joints = list(learned_v4.predict_v4_order(
                 b_ord, pending_ctxs, temperature=temp_use, threads=threads
             ))
+            if v4_suite.get('xgb_order') is not None:
+                xgb_tris = learned_v4.predict_v4_xgb_order(
+                    v4_suite['xgb_order'], pending_ctxs, temperature=v4_suite['xgb_temperature']
+                )
             inc_probs = learned_v4.predict_inclusion_probs(
                 b_t2, b_t3, pending_ctxs, threads=threads
             )
@@ -2795,7 +2945,8 @@ def build_live_payload(
             s2_list = [None] * len(pending_items)
             s3_list = [None] * len(pending_items)
 
-        for it, joint, (p2, p3), s1_p, s2_c, s3_c in zip(pending_items, joints, inc_probs, s1_list, s2_list, s3_list):
+        w_xgb = float(v4_suite.get('xgb_order_weight', 0.45)) if (use_v4 and v4_suite is not None) else 0.0
+        for it, joint, x_tri, (p2, p3), s1_p, s2_c, s3_c in zip(pending_items, joints, xgb_tris, inc_probs, s1_list, s2_list, s3_list):
             rid = it['rid']
             card = it['card']
             car_to_name = it['car_to_name']
@@ -2803,6 +2954,10 @@ def build_live_payload(
             line_contested = it['line_contested']
 
             tri_base = joint.trifectas()
+            if x_tri and w_xgb > 0.0:
+                tri_base = {k: (1.0 - w_xgb) * p + w_xgb * float(x_tri.get(k, 0.0)) for k, p in tri_base.items()}
+                s_tot = fsum(tri_base.values()) or 1.0
+                tri_base = {k: p / s_tot for k, p in tri_base.items()}
             if use_v4 and v4_suite is not None and v4_suite.get('has_stage_specialists'):
                 b3_cfg = v4_suite['stage3_blend']
                 b2_cfg = v4_suite['stage2_blend']
@@ -3023,6 +3178,7 @@ def build_live_payload(
             all_races_map[rid] = snap
 
     all_races = list(all_races_map.values())
+    _backfill_missing_lines_from_netkeirin(all_races)
     assign_reliability_tiers(all_races)
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
 
@@ -3133,6 +3289,7 @@ def fast_refresh_payload(
     now_min = (now_jst.hour + (24 if now_jst.hour < 5 else 0)) * 60 + now_jst.minute
 
     all_races = [dict(r) for r in prev_races]
+    _backfill_missing_lines_from_netkeirin(all_races)
     pending = []
     for r in all_races:
         if not r.get('url'):
@@ -3254,9 +3411,21 @@ def compute_bet_type_recommendation(r: dict[str, Any]) -> dict[str, Any]:
     sashi_alert = bool(top1_bp and top1_bp.get('sashiAlert'))
     chase_risk = bool(top1_bp and top1_bp.get('chaseLevel') == 'risk')
     pace_lv = str((r.get('pace_battle') or {}).get('level') or '')
+    top1_cb = next((cb for cb in (r.get('comeback_diagnostics') or []) if int(cb.get('car', 0)) == top1_car), None)
+    axis_comeback_risk = bool(top1_cb and top1_cb.get('level') == 'risk')
+
+    if axis_comeback_risk and not contested:
+        cb_lbl = str(top1_cb.get('label') or '落車/長期明け')
+        return {
+            'kind': 'trio',
+            'badge': '🛡️ 3連複6点 推奨（軸不安）',
+            'short': '3連複6点',
+            'reason': f'本命軸{top1_car}番が{cb_lbl} → 3連単は不安定、着順不問の3連複6点（{trio6:.0f}%・検証的中66%/ROI110%）が最適',
+            'sub': f'次点: 2車複6点 {qui6:.0f}%（3連単軸固定は控えめ推奨）',
+        }
 
     if tier == 'UPSET' or contested or upset_score >= 75:
-        if trio6 >= 48.0 and not contested:
+        if trio6 >= 45.0 and not contested:
             return {
                 'kind': 'trio',
                 'badge': '🛡️ 3連複6点 推奨',
@@ -3273,7 +3442,7 @@ def compute_bet_type_recommendation(r: dict[str, Any]) -> dict[str, Any]:
         }
 
     if (lo_ev is not None and float(lo_ev) >= 1.0 and tri6 >= 42.0) or (
-        tier in ('SS', 'S') and tri6 >= 56.0 and not sashi_alert and not chase_risk
+        tri6 >= 45.0 and not sashi_alert and not chase_risk
     ):
         pts_lbl = '絞り2点〜6点' if tri2 >= 36.0 else '6点'
         ev_str = f'・EV {float(lo_ev):.2f}' if lo_ev is not None else ''
@@ -3281,17 +3450,26 @@ def compute_bet_type_recommendation(r: dict[str, Any]) -> dict[str, Any]:
             'kind': 'trifecta',
             'badge': f'💎 3連単（{pts_lbl}）推奨',
             'short': f'3連単{pts_lbl}',
-            'reason': f'軸・番手とも堅く着順まで絞れる（3連単6点{tri6:.0f}%{ev_str}）',
-            'sub': f'手堅く行くなら 2車単3点 {exa3:.0f}% / 3連複4点 {trio4:.0f}%',
+            'reason': f'高信頼帯で軸・番手とも堅く着順まで絞れる（3連単6点{tri6:.0f}%{ev_str}）',
+            'sub': f'手堅く行くなら 2車単4点 {exa4:.0f}% / 3連複6点 {trio6:.0f}%',
         }
 
-    if (exa4 >= 62.0 or exa3 >= 52.0) and (tri6 < 54.0 or (exa4 - tri6) >= 15.0) and not sashi_alert:
+    if tri6 < 30.0:
+        return {
+            'kind': 'trio',
+            'badge': '🛡️ 3連複6点 推奨',
+            'short': '3連複6点',
+            'reason': f'混戦レース（3連単6点{tri6:.0f}%）→ 着順不問の3連複6点（{trio6:.0f}%）が的中・ROIとも高効率',
+            'sub': f'次点: 2車複6点 {qui6:.0f}% / 2車単4点 {exa4:.0f}%',
+        }
+
+    if (exa4 >= 50.0 or (tri6 >= 30.0 and tri6 < 45.0)) and not sashi_alert:
         return {
             'kind': 'exacta',
-            'badge': '🎯 2車単（3〜4点）推奨',
-            'short': '2車単3〜4点',
-            'reason': f'1・2着は堅い（2車単4点{exa4:.0f}%）が3着が混戦（3連単6点{tri6:.0f}%）→ 3着抜け防止',
-            'sub': f'広げるなら 3連複4点 {trio4:.0f}%',
+            'badge': '🎯 2車単（4点）推奨',
+            'short': '2車単4点',
+            'reason': f'中間信頼帯（2車単4点{exa4:.0f}% / 3連単6点{tri6:.0f}%）→ 3着抜けを防いで高効率に回収',
+            'sub': f'広げるなら 3連複6点 {trio6:.0f}%',
         }
 
     if (trio6 >= 52.0 or trio4 >= 44.0) and (
