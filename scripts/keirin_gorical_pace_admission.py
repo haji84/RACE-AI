@@ -1,7 +1,7 @@
 """Admit one automatic rolling calibration for the same closed official inputs."""
 
 from datetime import datetime, time, timedelta, timezone
-from itertools import islice
+from itertools import chain, islice
 import json
 import os
 from pathlib import Path
@@ -30,6 +30,21 @@ RUNTIME = {
 READY = 'READY_CLOSED_PACE_WINDOW'
 READY_UNVERIFIED = 'READY_CLOSED_PACE_WINDOW_HISTORY_UNVERIFIED'
 MAX_PRIOR_PROOFS = 8
+MAX_PRIOR_RELEASE_PROOFS = 2
+MAX_RELEASE_DIFF_PATHS = 24
+RELEASE_HISTORY_DEPTH = 24
+RELEASE_REMOTE = 'https://github.com/haji84/RACE-AI.git'
+COVERAGE_HOLD = 'HELD_PAIRED_EVALUATION_COVERAGE'
+# These workflows do not run pace. Their historical outputs are checked separately by exact
+# official tree identity. The retained men's inventory only runs in its own research mode.
+PACE_ISOLATED_PATHS = {
+    '.github/workflows/keirin-gorical-research.yml',
+    '.github/workflows/keirin-gorical-score.yml',
+    '.github/workflows/keirin-nationwide-ab-auto.yml',
+    'docs/KEIRIN_GORICAL_611.md',
+    'race_ai/gorical/retained_mens_rider_venue.py',
+}
+EDITORIAL_REGISTRATION = re.compile(r'docs/evidence/gorical-611/editorial-winner/[0-9]{12}(?:\.sealed)?\.json')
 MAX_LATE_APPEND_READBACKS = 16
 CLOSED_VERDICTS = {'RETROSPECTIVE_REJECTED', 'FUTURE_VALIDATION_REQUIRED'}
 LATE_RESULT_NOTICE = 'keirin-gorical-pace-late-results-ready'
@@ -171,6 +186,37 @@ def _only_late_result_appends(repo, previous, current, fit_day, today):
     return True
 
 
+def _coverage_releases_compatible(repo, previous_head, head):
+    if not all(type(sha) is str and archive.COMMIT.fullmatch(sha) for sha in (previous_head, head)):
+        return False
+    safe_git = ('--no-replace-objects', '--no-lazy-fetch')
+    ancestor = (*safe_git, 'merge-base', '--is-ancestor', previous_head, head)
+    if archive._cmd(repo, *ancestor, okay=True, timeout=5)[0]:
+        if archive._cmd(repo, *safe_git, 'rev-parse', '--is-shallow-repository', timeout=5)[1] != 'true':
+            return False
+        # Checkout has no persisted credentials. Fetch only bounded history of the trusted release,
+        # without moving branch refs or searching/fetching any untrusted SHA from the run list.
+        archive._cmd(repo, *safe_git, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+                     '--filter=blob:none', f'--deepen={RELEASE_HISTORY_DEPTH}', RELEASE_REMOTE, head, timeout=12)
+        if archive._cmd(repo, *ancestor, okay=True, timeout=5)[0]:
+            return False
+    _, delta = archive._cmd(repo, *safe_git, 'diff-tree', '--no-commit-id', '--raw', '--no-abbrev',
+                            '--no-renames', '-r', '-z', previous_head, head, '--', timeout=8)
+    if not delta:
+        return True
+    fields = delta.split('\0', 2 * MAX_RELEASE_DIFF_PATHS + 1)
+    if fields[-1] or len(fields) % 2 != 1 or len(fields) > 2 * MAX_RELEASE_DIFF_PATHS + 1:
+        return False
+    for metadata, path in zip(fields[:-1:2], fields[1::2]):
+        regular_file = re.fullmatch(r':(?:100644|000000) (?:100644|000000) [0-9a-f]{40} [0-9a-f]{40} [AMD]',
+                                    metadata)
+        isolated = path in PACE_ISOLATED_PATHS or re.fullmatch(r'tests/test_[a-z0-9_]+\.py', path)
+        editorial_addition = metadata.endswith(' A') and EDITORIAL_REGISTRATION.fullmatch(path)
+        if not (regular_file and (isolated or editorial_addition)):
+            return False
+    return True
+
+
 def _completed_rolling_pins(client, head, current_id, now, fit_day, evaluation_days):
     history = client.json(RUNS)
     rows, total = history.get('workflow_runs'), history.get('total_count')
@@ -181,22 +227,27 @@ def _completed_rolling_pins(client, head, current_id, now, fit_day, evaluation_d
     _need(total <= len(dated) or min(at for at, _ in dated).astimezone(JST).date() < today,
           'GORICAL_PACE_HISTORY_INCOMPLETE')
     recent = sorted(dated, key=lambda item: item[0], reverse=True)
-    comparable = (row for at, row in recent if at <= now and at.astimezone(JST).date() == today
-                  and row.get('id') != current_id and row.get('head_sha') == head
+    comparable = [row for at, row in recent if at <= now and at.astimezone(JST).date() == today
+                  and row.get('id') != current_id and type(row.get('head_sha')) is str
+                  and archive.COMMIT.fullmatch(row['head_sha'])
                   and row.get('head_branch') == 'main' and row.get('event') in EVENTS
-                  and row.get('status') == 'completed' and row.get('conclusion') == 'success')
-    for row in islice(comparable, MAX_PRIOR_PROOFS):
-        proof = read_pace_evidence(client, str(row['id']), str(row['run_attempt']), head)
+                  and row.get('status') == 'completed' and row.get('conclusion') == 'success']
+    same_release = (row for row in comparable if row['head_sha'] == head)
+    earlier_release = (row for row in comparable if row['head_sha'] != head)
+    for row in chain(islice(same_release, MAX_PRIOR_PROOFS), islice(earlier_release, MAX_PRIOR_RELEASE_PROOFS)):
+        producer_head = row['head_sha']
+        proof = read_pace_evidence(client, str(row['id']), str(row['run_attempt']), producer_head)
         if proof is None:
             continue
         report = proof['report']
         bound = report.get('paired_races_upper_bound')
-        closed_shortfall = (report['state'] == 'HELD_PAIRED_EVALUATION_COVERAGE'
+        closed_shortfall = (report['state'] == COVERAGE_HOLD
                             and type(bound) is int and 0 <= bound < EVALUATION_MIN_RACES)
-        if (report['kind'] == 'verdict' and (report['state'] in CLOSED_VERDICTS or closed_shortfall)
+        closed_verdict = producer_head == head and report['state'] in CLOSED_VERDICTS
+        if (report['kind'] == 'verdict' and (closed_verdict or closed_shortfall)
                 and report['missing_days'] == [] and report['fit_day'] == fit_day.isoformat()
                 and report['evaluation_days'] == evaluation_days):
-            yield report['official_index_commit'], report['state']
+            yield report['official_index_commit'], report['state'], producer_head
 
 
 def automatic_pace_decision(repo, client, env, *, now):
@@ -224,13 +275,16 @@ def automatic_pace_decision(repo, client, env, *, now):
     dates = [(fit_day + timedelta(days=offset)).isoformat() for offset in range(1, 5)]
     try:
         current_scope = None
-        for pin, state in _completed_rolling_pins(client, head, int(run_id), now, fit_day, dates):
+        for pin, state, producer_head in _completed_rolling_pins(client, head, int(run_id), now, fit_day, dates):
             if current_scope is None:
                 if current is None:
                     current = official.fetch_partial_head(repo, with_ancestry=True)
                 current_scope = _official_scope(repo, current, fit_day, today)
             if current_scope == _official_scope(repo, pin, fit_day, today):
-                return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'
+                if producer_head == head or (current_scope and _coverage_releases_compatible(repo, producer_head, head)):
+                    return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'
+                # An incompatible release must compute. Do not deepen the checkout for further runs.
+                return READY
             # A coverage hold is eligible for another evaluation whenever its official inputs change.
             if state in CLOSED_VERDICTS and _only_late_result_appends(repo, pin, current, fit_day, today):
                 return 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW'

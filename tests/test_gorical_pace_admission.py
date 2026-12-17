@@ -4,6 +4,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -16,6 +17,10 @@ HEAD = 'a' * 40
 SOURCE_HEAD = 'b' * 40
 OLD_PIN = 'c' * 40
 CURRENT_PIN = 'd' * 40
+EDITORIAL_BEFORE = '9b5e0d282f559278a11925ab8f55e27bd27cea64'
+EDITORIAL_AFTER = '79a5fb74715992a8ad969e7ac24aecf5d0712c03'
+MEASURED_BEFORE = '46048760c7a3ef2f8ba3de6163bce3364e55744c'
+MEASURED_AFTER = '042bca2a78b2025a62fc1dd8d2bf37b98094ac3d'
 AT = datetime.fromisoformat('2026-12-03T01:07:00+09:00')
 REPO = {'id': 1416489937, 'full_name': 'haji84/RACE-AI'}
 SOURCE_RUN = '/actions/runs/11/attempts/1'
@@ -251,11 +256,92 @@ class PaceAdmissionTests(TestCase):
             self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
             fetch.assert_not_called()
 
-            authentic.return_value = verdict
-            self.priors[0]['head_sha'] = SOURCE_HEAD
-            fetch.reset_mock()
-            self.assertEqual(self.decide(), 'READY_CLOSED_PACE_WINDOW')
-            fetch.assert_not_called()
+    def test_cross_release_only_reuses_bound_with_exact_authenticated_scope_and_compatibility(self):
+        self.env['GITHUB_EVENT_NAME'] = 'schedule'
+        self.priors = [dict(id=21, run_attempt=1, event='schedule', head_sha=SOURCE_HEAD, head_branch='main',
+                            status='completed', conclusion='success', created_at='2026-12-02T16:00:00Z')]
+        report = dict(kind='verdict', state='HELD_PAIRED_EVALUATION_COVERAGE', missing_days=[], fit_day='2026-11-28',
+                      evaluation_days=['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
+                      official_index_commit=OLD_PIN, paired_races_upper_bound=98)
+        with (patch.object(admission, 'read_pace_evidence', return_value={'report': report}) as evidence,
+              patch.object(admission.official, 'fetch_partial_head', return_value=CURRENT_PIN) as fetch,
+              patch.object(admission, '_official_scope', return_value='same official tree') as scope,
+              patch.object(admission, '_coverage_releases_compatible', return_value=True) as compatible,
+              patch.object(admission, '_only_late_result_appends') as late):
+            self.assertEqual(self.decide(), 'SKIP_IDENTICAL_CLOSED_PACE_WINDOW')
+            evidence.assert_called_once_with(self.client, '21', '1', SOURCE_HEAD)
+            compatible.assert_called_once_with(self.repo, SOURCE_HEAD, HEAD)
+
+            compatible.reset_mock()
+            scope.side_effect = ['updated official history', 'old official history']
+            self.assertEqual(self.decide(), admission.READY)
+            compatible.assert_not_called()
+            late.assert_not_called()
+
+            scope.side_effect = None
+            compatible.return_value = False
+            self.assertEqual(self.decide(), admission.READY)
+            compatible.side_effect = ValueError
+            self.assertEqual(self.decide(), admission.READY_UNVERIFIED)
+
+            for change in ({'paired_races_upper_bound': 100}, {'state': 'RETROSPECTIVE_REJECTED'},
+                           {'state': 'FUTURE_VALIDATION_REQUIRED'}, {'missing_days': ['2026-12-02']},
+                           {'fit_day': '2026-11-27'}, {'evaluation_days': []}):
+                with self.subTest(change=change):
+                    evidence.return_value = {'report': dict(report, **change)}
+                    fetch.reset_mock()
+                    self.assertEqual(self.decide(), admission.READY)
+                    fetch.assert_not_called()
+
+    def test_release_compatibility_uses_actual_git_objects_and_rejects_unknown_paths(self):
+        def git(repo, *args):
+            return subprocess.run(['git', *args], cwd=repo, check=True, text=True,
+                                  capture_output=True).stdout.strip()
+
+        def commit(path, text):
+            target = self.repo / path
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_text(text)
+            git(self.repo, 'add', path)
+            git(self.repo, 'commit', '-qm', path)
+            return git(self.repo, 'rev-parse', 'HEAD')
+
+        git(self.repo, 'init', '-q')
+        git(self.repo, 'config', 'user.name', 'Test')
+        git(self.repo, 'config', 'user.email', 'test@example.invalid')
+        old = commit('race_ai/gorical/model.py', 'first')
+        commit('tests/test_unrelated.py', 'tests')
+        commit('.github/workflows/keirin-gorical-research.yml', 'research workflow')
+        isolated = commit('race_ai/gorical/retained_mens_rider_venue.py', 'isolated research')
+        current = commit('race_ai/gorical/model.py', 'second')
+        self.assertTrue(admission._coverage_releases_compatible(self.repo, old, isolated))
+        self.assertFalse(admission._coverage_releases_compatible(self.repo, old, current))
+        self.assertFalse(admission._coverage_releases_compatible(self.repo, current, old))
+        self.assertFalse(admission._coverage_releases_compatible(self.repo, '0' * 40, current))
+        other_evidence = commit('docs/evidence/gorical-611/model.json', '{}')
+        self.assertFalse(admission._coverage_releases_compatible(self.repo, current, other_evidence))
+
+        # CI's shallow checkout can restore just the required ancestor.
+        shallow = self.repo / 'shallow'
+        git(self.repo, 'clone', '-q', '--depth=1', self.repo.as_uri(), str(shallow))
+        self.assertEqual(git(shallow, 'rev-parse', '--is-shallow-repository'), 'true')
+        with patch.object(admission, 'RELEASE_REMOTE', self.repo.as_uri()):
+            self.assertTrue(admission._coverage_releases_compatible(shallow, old, isolated))
+        self.assertEqual(git(shallow, 'rev-parse', 'HEAD'), other_evidence)
+
+    def test_protected_editorial_registration_release_is_isolated(self):
+        repo = Path(__file__).resolve().parents[1]
+        if any(admission.archive._cmd(repo, 'cat-file', '-e', sha + '^{commit}', okay=True)[0]
+               for sha in (EDITORIAL_BEFORE, EDITORIAL_AFTER)):
+            self.skipTest('protected historical revision objects absent')
+        self.assertTrue(admission._coverage_releases_compatible(repo, EDITORIAL_BEFORE, EDITORIAL_AFTER))
+
+    def test_measured_release_pair_with_shared_runtime_changes_remains_compute(self):
+        repo = Path(__file__).resolve().parents[1]
+        if any(admission.archive._cmd(repo, 'cat-file', '-e', sha + '^{commit}', okay=True)[0]
+               for sha in (MEASURED_BEFORE, MEASURED_AFTER)):
+            self.skipTest('protected historical revision objects absent')
+        self.assertFalse(admission._coverage_releases_compatible(repo, MEASURED_BEFORE, MEASURED_AFTER))
 
     def test_closed_rolling_window_reuses_only_proven_post_cutoff_appends(self):
         self.env['GITHUB_EVENT_NAME'] = 'schedule'
