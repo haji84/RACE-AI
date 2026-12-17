@@ -1,0 +1,84 @@
+"""Unit tests for WINTICKET public Keirin provider."""
+from datetime import datetime, timedelta, timezone
+
+from scripts import keirin_winticket_provider as wt
+
+JST = timezone(timedelta(hours=9))
+
+
+def test_collect_races_from_json_cups_and_schedules():
+    payload = {
+        'cups': [
+            {
+                'id': '2026121581',
+                'venueId': '81',
+                'startDate': '2026-12-15',
+                'schedules': [
+                    {'index': 3, 'date': '2026-12-17', 'races': [{'number': 5}, {'number': 9}]},
+                ],
+            }
+        ]
+    }
+    found = {}
+    wt._collect_races_from_json(payload, '20261217', found)
+    assert ('81', 5) in found
+    assert ('81', 9) in found
+    ref = found[('81', 5)]
+    assert ref['slug'] == 'kokura'
+    assert ref['index'] == 3
+    assert ref['result_url'] == 'https://www.winticket.jp/keirin/kokura/raceresult/2026121581/3/5'
+
+
+def test_parse_winticket_lines_and_comments_normal_and_seri():
+    data = {
+        'entries': [
+            {'number': 1, 'comment': '自力で頑張ります'},
+            {'number': 2, 'comment': '1番の後ろへ'},
+            {'number': 3, 'comment': '単騎で一発狙う'},
+        ],
+        'linePrediction': [[1, 2], [4, 5], [6, 7], [3]],
+    }
+    res = wt.parse_winticket_lines_and_comments_from_json(data, [1, 2, 3, 4, 5, 6, 7])
+    assert res['line_groups'] == [[1, 2], [4, 5], [6, 7], [3]]
+    assert not res['line_contested']
+    assert res['comments'][1] == '自力で頑張ります'
+    assert res['comments'][2] == '1番の後ろへ'
+
+    # Contested (競り) formation
+    seri_data = {
+        'lines': [[[1], [2, 5]], [[4], [6]], [[3], [7]]],
+    }
+    res2 = wt.parse_winticket_lines_and_comments_from_json(seri_data, [1, 2, 3, 4, 5, 6, 7])
+    assert res2['line_contested'] is True
+    assert res2['contested_cars'] == [2, 5]
+
+
+def test_parse_winticket_settlement_from_json_and_html():
+    now = datetime(2026, 12, 17, 22, 15, tzinfo=JST)
+    payload = {
+        'payouts': [
+            {'betType': 'trifecta', 'numbers': [3, 1, 5], 'payout': 6300, 'popularity': 24},
+            {'betType': 'exacta', 'numbers': [3, 1], 'payout': 2070, 'popularity': 8},
+            {'betType': 'trio', 'numbers': [5, 1, 3], 'payout': 410, 'popularity': 1},
+            {'betType': 'quinella', 'numbers': [3, 1], 'payout': 300, 'popularity': 1},
+        ]
+    }
+    s = wt.parse_winticket_settlement_from_json(payload, now)
+    assert s is not None
+    assert s['tri_combo'] == '3-1-5' and s['tri_payout'] == 6300 and s['tri_popularity'] == 24
+    assert s['exa_combo'] == '3-1' and s['exa_payout'] == 2070
+    assert s['trio_combo'] == '1=3=5' and s['trio_payout'] == 410
+    assert s['qui_combo'] == '1=3' and s['qui_payout'] == 300
+
+    html = """
+    <html><body><table>
+      <tr><td>3連単</td><td>4-2-1</td><td>2,670円</td><td>9番人気</td></tr>
+      <tr><td>2車単</td><td>4-2</td><td>450円</td><td>1番人気</td></tr>
+      <tr><td>3連複</td><td>1=2=4</td><td>1,020円</td><td>6番人気</td></tr>
+      <tr><td>2車複</td><td>2=4</td><td>220円</td><td>1番人気</td></tr>
+    </table></body></html>
+    """
+    s2 = wt.parse_winticket_settlement_from_html(html, now)
+    assert s2 is not None
+    assert s2['tri_combo'] == '4-2-1' and s2['tri_payout'] == 2670 and s2['tri_popularity'] == 9
+    assert s2['qui_combo'] == '2=4' and s2['qui_payout'] == 220
