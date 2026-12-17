@@ -444,6 +444,107 @@ def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, A
     }
 
 
+def parse_kdreams_harailist_html(html: str, now_jst: datetime) -> dict[tuple[str, int], dict[str, Any]]:
+    """Parse kdreams /harailist/YYYY/MM/DD/ into {(short_venue_name, rno): raw_settlement}."""
+    soup = BeautifulSoup(html, 'html.parser')
+    by_vr: dict[tuple[str, int], dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: {'3連単': [], '2車単': [], '3連複': [], '2車複': []}
+    )
+    bet_types = ('3連単', '2車単', '3連複', '2車複')
+    cur_btype: str | None = None
+    cur_venue: str | None = None
+
+    for el in soup.find_all(['h2', 'h3', 'h4', 'p', 'div', 'table']):
+        if el.name in ('h2', 'h3', 'h4', 'p', 'div'):
+            # Only inspect leaf-ish headings to avoid matching whole-page wrappers
+            if el.find('table'):
+                continue
+            txt = el.get_text(' ', strip=True)
+            if not txt or len(txt) > 40:
+                continue
+            if txt in bet_types:
+                cur_btype = txt
+                continue
+            m_v = re.search(r'([一-龥ぁ-んァ-ヶー]{2,6})競輪', txt)
+            if m_v:
+                cur_venue = _short_venue_name(m_v.group(1))
+                continue
+        elif el.name == 'table' and cur_btype in bet_types and cur_venue:
+            rows = el.find_all('tr')
+            for tr in rows:
+                cells = [c.get_text(' ', strip=True) for c in tr.find_all(['th', 'td'])]
+                if len(cells) < 4:
+                    continue
+                m_r = re.match(r'^(\d{1,2})R$', cells[0])
+                if not m_r:
+                    continue
+                rno = int(m_r.group(1))
+                combos = re.findall(r'\d(?:[-=]\d){1,2}', cells[1])
+                pays = [int(x.replace(',', '')) for x in re.findall(r'\d[\d,]*', cells[2])]
+                pops = [int(x) for x in re.findall(r'\d+', cells[3])]
+                if not combos or not pays:
+                    continue
+                for idx, cb in enumerate(combos):
+                    pay = pays[idx] if idx < len(pays) else pays[0]
+                    pop = pops[idx] if idx < len(pops) else None
+                    if cur_btype in ('3連複', '2車複'):
+                        nums = sorted(x for x in cb.replace('-', '=').split('=') if x.isdigit())
+                        cb_norm = '='.join(nums) if nums else cb
+                    else:
+                        cb_norm = cb.replace('=', '-')
+                    by_vr[(cur_venue, rno)][cur_btype].append({
+                        'combo': cb_norm,
+                        'payout': pay,
+                        'popularity': pop,
+                    })
+
+    out: dict[tuple[str, int], dict[str, Any]] = {}
+    for key, bmap in by_vr.items():
+        tri_items = bmap['3連単']
+        exa_items = bmap['2車単']
+        trio_items = bmap['3連複']
+        qui_items = bmap['2車複']
+        if not tri_items and not exa_items:
+            continue
+        primary_tri = tri_items[0] if tri_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_exa = exa_items[0] if exa_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_trio = trio_items[0] if trio_items else {'combo': '', 'payout': None, 'popularity': None}
+        primary_qui = qui_items[0] if qui_items else {'combo': '', 'payout': None, 'popularity': None}
+        out[key] = {
+            'settled_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
+            'settled_hm': now_jst.strftime('%H:%M'),
+            'tri_combo': primary_tri['combo'],
+            'tri_payout': primary_tri['payout'],
+            'tri_popularity': primary_tri['popularity'],
+            'tri_all': tri_items,
+            'exa_combo': primary_exa['combo'],
+            'exa_payout': primary_exa['payout'],
+            'exa_popularity': primary_exa['popularity'],
+            'exa_all': exa_items,
+            'trio_combo': primary_trio['combo'],
+            'trio_payout': primary_trio['payout'],
+            'trio_all': trio_items,
+            'qui_combo': primary_qui['combo'],
+            'qui_payout': primary_qui['payout'],
+            'qui_all': qui_items,
+        }
+    return out
+
+
+def fetch_kdreams_harailist_settlements(ymd: str, now_jst: datetime) -> dict[tuple[str, int], dict[str, Any]]:
+    """Fetch single-page kdreams /harailist/YYYY/MM/DD/ as settlement fallback."""
+    if len(ymd) != 8 or not ymd.isdigit():
+        return {}
+    url = f'https://keirin.kdreams.jp/harailist/{ymd[:4]}/{ymd[4:6]}/{ymd[6:8]}/'
+    try:
+        html = bf._fetch_html(url, retries=2, timeout=20.0)
+        return parse_kdreams_harailist_html(html, now_jst)
+    except Exception as exc:
+        print(f'HARAILIST_FETCH_ERR {url}: {exc!r}', flush=True)
+        return {}
+
+
+
 def reconcile_race_settlement(race: dict[str, Any], raw_settlement: dict[str, Any]) -> dict[str, Any]:
     """Reconcile all bet types (3連単 2/動的/6/10/12/穴, 2車単 3/4/6, 3連複 4/6, 2車複 4/6)."""
     tri_all = raw_settlement.get('tri_all') or (
@@ -1310,7 +1411,8 @@ def fetch_netkeirin_fallback(rid: str, active_cars: list[int], *, is_girls: bool
             if '並び予想' in alt or '出走表' in alt:
                 html = alt
         return parse_netkeirin_entry_fallback(html, active_cars, is_girls=is_girls)
-    except Exception:
+    except Exception as exc:
+        print(f'NETKEIRIN_FETCH_ERR {rid}: {exc!r}', flush=True)
         return {'line_groups': None, 'line_contested': False, 'contested_groups': [], 'contested_cars': [], 'comments': {}}
 
 
@@ -3241,7 +3343,13 @@ def fast_refresh_payload(
     day_label_ja = _format_day_ja(now_jst)
     now_hm = now_jst.strftime('%H:%M')
 
-    if str(prev.get('today_ymd', '')) != today_ymd:
+    prev_ymd = str(prev.get('today_ymd', ''))
+    yesterday_ymd = (now_jst - timedelta(days=1)).strftime('%Y%m%d')
+    is_midnight_carryover = (now_jst.hour < 6) and (prev_ymd == yesterday_ymd)
+    if is_midnight_carryover:
+        today_ymd = prev_ymd
+        day_label_ja = str(prev.get('day_label_ja') or _format_day_ja(now_jst - timedelta(days=1)))
+    elif prev_ymd != today_ymd:
         return None
     prev_races = prev.get('all_races') or []
     if not prev_races:
@@ -3256,10 +3364,10 @@ def fast_refresh_payload(
             hh += 24
         return hh * 60 + mm
 
-    now_min = (now_jst.hour + (24 if now_jst.hour < 5 else 0)) * 60 + now_jst.minute
+    now_min = (now_jst.hour + (24 if now_jst.hour < 6 else 0)) * 60 + now_jst.minute
 
     # Only force full AI rebuild on algo bump for future upcoming races; never block settlement of finished races
-    if any(
+    if not is_midnight_carryover and any(
         r.get('upset_algo_v') != SITE_ALGO_VERSION
         and not r.get('settlement')
         and (_cutoff_minutes(r.get('cutoff_jst') or '') or 0) > now_min + 5
@@ -3268,19 +3376,20 @@ def fast_refresh_payload(
         return None
 
     known_urls = {str(r.get('url', '')).split('?')[0] for r in prev_races if r.get('url')}
-    try:
-        rc_html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
-        rc_soup = BeautifulSoup(rc_html, 'html.parser')
-        live_urls = {
-            (a['href'] if a['href'].startswith('http') else f"{bf.BASE_URL}{a['href']}").split('?')[0]
-            for a in rc_soup.find_all('a', href=True)
-            if '/racedetail/' in a['href']
-        }
-        # If new races opened on kdreams that aren't scored yet, trigger full AI scoring
-        if live_urls - known_urls:
-            return None
-    except Exception:
-        pass
+    if not is_midnight_carryover:
+        try:
+            rc_html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
+            rc_soup = BeautifulSoup(rc_html, 'html.parser')
+            live_urls = {
+                (a['href'] if a['href'].startswith('http') else f"{bf.BASE_URL}{a['href']}").split('?')[0]
+                for a in rc_soup.find_all('a', href=True)
+                if '/racedetail/' in a['href']
+            }
+            # If new races opened on kdreams that aren't scored yet, trigger full AI scoring
+            if live_urls - known_urls:
+                return None
+        except Exception:
+            pass
 
     # Preserve full 36-pair quinella tables from previous Dokanto!4two payload
     prev_qui_full_by_rid: dict[str, list[dict[str, Any]]] = {}
@@ -3314,12 +3423,13 @@ def fast_refresh_payload(
         u = str(r['url']).split('?')[0]
         try:
             return (r['race_id'], u, cmin, bf._fetch_html(u))
-        except Exception:
+        except Exception as exc:
+            print(f'FAST_REFRESH_FETCH_ERR {r["race_id"]} {u}: {exc!r}', flush=True)
             return (r['race_id'], u, cmin, None)
 
     fetched_map: dict[str, tuple[str, int | None, str | None]] = {}
     if pending:
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             for rid, u, cmin, rhtml in pool.map(_fetch_html_only, pending):
                 fetched_map[rid] = (u, cmin, rhtml)
 
@@ -3346,15 +3456,16 @@ def fast_refresh_payload(
                     cars = [int(e[4]) for e in (parsed.get('entries') or [])]
 
         # Detect any new scratch/withdrawal (欠場・欠車) on unsettled races -> trigger full AI re-prediction!
-        live_scratches = detect_kdreams_scratches(rhtml)
-        prev_scratches = [int(c) for c in (r.get('scratched_cars') or [])]
-        if set(live_scratches) != set(prev_scratches) or (set(live_scratches) & set(cars)):
-            print(
-                f'[fast-refresh] Scratch detected in {rid} (prev={prev_scratches} -> live={live_scratches}); '
-                f'escalating to full AI re-prediction',
-                flush=True,
-            )
-            return None
+        if not is_midnight_carryover:
+            live_scratches = detect_kdreams_scratches(rhtml)
+            prev_scratches = [int(c) for c in (r.get('scratched_cars') or [])]
+            if set(live_scratches) != set(prev_scratches) or (set(live_scratches) & set(cars)):
+                print(
+                    f'[fast-refresh] Scratch detected in {rid} (prev={prev_scratches} -> live={live_scratches}); '
+                    f'escalating to full AI re-prediction',
+                    flush=True,
+                )
+                return None
 
         live_odds = extract_live_odds_post_prediction(rhtml, cars)
         if live_odds.get('3t'):
@@ -3364,6 +3475,24 @@ def fast_refresh_payload(
                 budget=1000,
                 now_hm=now_hm,
             )
+
+    # Single-request fallback via kdreams /harailist/YYYY/MM/DD/ for any past-cutoff race still unsettled
+    still_unsettled_past = [
+        r for r in all_races
+        if (not r.get('settlement') or r['settlement'].get('tri_payout') is None)
+        and ((_cutoff_minutes(r.get('cutoff_jst') or '') or 0) <= now_min - 5)
+    ]
+    if still_unsettled_past:
+        harai_map = fetch_kdreams_harailist_settlements(today_ymd, now_jst)
+        if harai_map:
+            settled_via_harai = 0
+            for r in still_unsettled_past:
+                key = (_short_venue_name(r.get('venue_name') or ''), int(r.get('rno') or 0))
+                raw_s = harai_map.get(key)
+                if raw_s is not None:
+                    r['settlement'] = reconcile_race_settlement(r, raw_s)
+                    settled_via_harai += 1
+            print(f'HARAILIST_FALLBACK ymd={today_ymd} available={len(harai_map)} settled={settled_via_harai}', flush=True)
 
     assign_reliability_tiers(all_races)
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))

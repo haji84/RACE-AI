@@ -134,6 +134,11 @@ jobs:
           set -euo pipefail
           site_out="$RUNNER_TEMP/keirin-v36-site"
           gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
+          race_cnt="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d.get("all_races") or []))' "$site_out/today_v36.json" 2>/dev/null || echo 0)"
+          if [ "$race_cnt" = "0" ]; then
+            echo "Skipping gh-pages publish: 0 races in built payload (preserving existing live site)."
+            exit 0
+          fi
           cp "$site_out/index.html" "$gh_dir/index.html"
           cp "$site_out/today_v36.json" "$gh_dir/today_v36.json"
           if [ -f "$site_out/client_data.json" ]; then
@@ -235,6 +240,11 @@ jobs:
                 --top-n 10
             elif [ "$rc" -ne 0 ]; then
               echo "Cycle ${cycle}: refresh failed with rc=${rc}, continuing next cycle"
+              continue
+            fi
+            race_cnt="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d.get("all_races") or []))' "$site_out/today_v36.json" 2>/dev/null || echo 0)"
+            if [ "$race_cnt" = "0" ]; then
+              echo "Cycle ${cycle}: skipping gh-pages publish (0 races built; preserving existing live site)."
               continue
             fi
             cp "$site_out/index.html" "$gh_dir/index.html"
