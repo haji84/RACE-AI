@@ -1096,11 +1096,145 @@ def extract_kdreams_rider_comments(rhtml: str) -> dict[int, str]:
                 continue
             car = int(m.group(1))
             txt = re.sub(r'\s+', ' ', c_td.get_text(' ', strip=True)).strip()
-            if txt and txt not in ('-', '―', '－'):
+            if txt and not re.fullmatch(r'[-―－ー\s]+', txt):
                 out[car] = txt
     except Exception:
         pass
     return out
+
+
+def parse_netkeirin_entry_fallback(
+    html: str,
+    active_cars: list[int],
+    *,
+    is_girls: bool = False,
+) -> dict[str, Any]:
+    """Extract fallback line predictions and per-car comments from netkeirin entry HTML."""
+    result: dict[str, Any] = {
+        'line_groups': None,
+        'line_contested': False,
+        'contested_groups': [],
+        'contested_cars': [],
+        'comments': {},
+    }
+    if not html:
+        return result
+    try:
+        soup = BeautifulSoup(html, 'html.parser')
+        cars_sorted = sorted(int(c) for c in active_cars)
+        cars_set = set(cars_sorted)
+
+        # 1. Rider comments from RaceCard table rows
+        comments: dict[int, str] = {}
+        for tr in soup.find_all('tr'):
+            tds = tr.find_all('td', recursive=False)
+            if len(tds) < 6:
+                continue
+            # Find car number in first 3 cells
+            car = None
+            for cell in tds[:3]:
+                cls_s = ' '.join(cell.get('class') or []).lower()
+                t = re.sub(r'\s+', '', cell.get_text(strip=True))
+                if ('car' in cls_s or 'umaban' in cls_s or 'syaban' in cls_s) and re.fullmatch(r'[1-9]', t):
+                    car = int(t)
+                    break
+            if car is None and len(tds) >= 15:
+                t1 = re.sub(r'\s+', '', tds[1].get_text(strip=True))
+                if re.fullmatch(r'[1-9]', t1):
+                    car = int(t1)
+            if car is None or car not in cars_set:
+                continue
+            # Find comment cell
+            c_txt = ''
+            for cell in reversed(tds):
+                cls_s = ' '.join(cell.get('class') or []).lower()
+                if 'comment' in cls_s or 'coment' in cls_s:
+                    c_txt = re.sub(r'\s+', ' ', cell.get_text(' ', strip=True)).strip()
+                    break
+            if not c_txt and len(tds) >= 18:
+                cand = re.sub(r'\s+', ' ', tds[-1].get_text(' ', strip=True)).strip()
+                if cand and not re.fullmatch(r'[\d.%+\-―－ー\s]+', cand) and len(cand) <= 120:
+                    c_txt = cand
+            if c_txt and not re.fullmatch(r'[-―－ー\s]+', c_txt):
+                comments[car] = c_txt
+        result['comments'] = comments
+
+        # 2. Line predictions from 並び予想 container (men's races only)
+        if is_girls:
+            result['line_groups'] = [[c] for c in cars_sorted]
+            return result
+
+        line_box = None
+        for sel in (
+            '.Line_Prediction', '.LinePrediction', '.Predict_Line',
+            '.LineBox', '.Line_Box', '[class*="LinePredict"]', '[class*="Formation"]',
+        ):
+            found = soup.select_one(sel)
+            if found:
+                line_box = found
+                break
+        if line_box is None:
+            for hdr in soup.find_all(['h2', 'h3', 'h4', 'dt', 'p', 'div']):
+                if hdr.get_text(strip=True) == '並び予想':
+                    sib = hdr.find_next_sibling()
+                    if sib:
+                        line_box = sib
+                        break
+                    if hdr.parent:
+                        line_box = hdr.parent
+                        break
+
+        if line_box is not None:
+            box_txt = line_box.get_text(' ', strip=True)
+            is_contested = ('競り' in box_txt) or bool(line_box.select('[class*="seri"], [class*="Seri"], [class*="Contest"]'))
+            groups: list[list[int]] = []
+            contested_cars: set[int] = set()
+
+            # Group containers are typically <ul> or direct child <div>/<dl> blocks
+            grp_nodes = line_box.select('ul, .Line_Group, .LineGroup, [class*="LineItem"]')
+            if not grp_nodes:
+                grp_nodes = [ch for ch in line_box.find_all(['div', 'dl', 'p'], recursive=False)]
+            for gn in grp_nodes:
+                g_cars: list[int] = []
+                items = gn.find_all(['li', 'dd', 'span'], recursive=True)
+                if not items:
+                    items = [gn]
+                seen_local: set[int] = set()
+                for it in items:
+                    it_txt = re.sub(r'\s+', ' ', it.get_text(' ', strip=True)).strip()
+                    m = re.match(r'^([1-9])(?:\s|\D|$)', it_txt)
+                    if m:
+                        c = int(m.group(1))
+                        if c in cars_set and c not in seen_local:
+                            seen_local.add(c)
+                            g_cars.append(c)
+                            it_cls = ' '.join(it.get('class') or []).lower()
+                            if '競' in it_txt or 'seri' in it_cls:
+                                contested_cars.add(c)
+                if g_cars:
+                    groups.append(g_cars)
+
+            flat = [c for g in groups for c in g]
+            if sorted(flat) == cars_sorted:
+                if is_contested or contested_cars:
+                    result['line_contested'] = True
+                    result['contested_groups'] = groups
+                    result['contested_cars'] = sorted(contested_cars)
+                else:
+                    result['line_groups'] = groups
+    except Exception:
+        pass
+    return result
+
+
+def fetch_netkeirin_fallback(rid: str, active_cars: list[int], *, is_girls: bool = False) -> dict[str, Any]:
+    """Fetch netkeirin entry page for a single race as fallback when kdreams lacks lines or comments."""
+    url = f'https://keirin.netkeiba.com/race/entry/?race_id={rid}'
+    try:
+        html = bf._fetch_html(url)
+        return parse_netkeirin_entry_fallback(html, active_cars, is_girls=is_girls)
+    except Exception:
+        return {'line_groups': None, 'line_contested': False, 'contested_groups': [], 'contested_cars': [], 'comments': {}}
 
 
 def build_rider_chart_index(
@@ -2552,6 +2686,22 @@ def build_live_payload(
             contested_groups = [[c for _, c in sorted(v)] for _, v in sorted(by_lno.items())]
             contested_cars = sorted(c_set)
 
+        comments_map = extract_kdreams_rider_comments(rhtml)
+        need_nk_lines = (not is_girls) and (line_groups is None) and (not line_contested)
+        need_nk_comments = len(comments_map) < max(2, len(cars_all) // 2)
+        if need_nk_lines or need_nk_comments:
+            nk = fetch_netkeirin_fallback(rid, cars_all, is_girls=is_girls)
+            if need_nk_lines:
+                if nk.get('line_contested'):
+                    line_contested = True
+                    contested_groups = nk.get('contested_groups') or []
+                    contested_cars = nk.get('contested_cars') or []
+                elif nk.get('line_groups'):
+                    line_groups = nk['line_groups']
+            for c_k, c_v in (nk.get('comments') or {}).items():
+                if c_k not in comments_map and c_v:
+                    comments_map[c_k] = c_v
+
         comp = (
             'GIRLS' if is_girls
             else ('S_CLASS' if any((r['rider_class'] or '').startswith('S') for r in riders) else 'A1_A2')
@@ -2577,7 +2727,7 @@ def build_live_payload(
             'cutoff_str': cutoff_str, 'card': card, 'ctx': ctx, 'cars_all': cars_all,
             'scratched_cars': scratched_cars,
             'entries': parsed['entries'],
-            'comments': extract_kdreams_rider_comments(rhtml),
+            'comments': comments_map,
             'car_to_name': car_to_name, 'line_groups': line_groups,
             'line_contested': bool(line_contested),
             'contested_groups': contested_groups,
@@ -4899,7 +5049,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '</div>' +
         renderRiderChartsHtml(race) +
         picksSectionHtml +
-        '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
+        '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">Kドリームス ↗</a></div>' +
+        (() => {{
+          const sm = String(race.url || '').match(/kdreams\\.jp\\/([a-z]+)\\//i);
+          const wtUrl = sm ? ('https://www.winticket.jp/keirin/' + sm[1] + '/predictions') : 'https://www.winticket.jp/keirin';
+          const nkUrl = 'https://keirin.netkeiba.com/race/entry/?race_id=' + encodeURIComponent(race.id);
+          return '<div class="act-grid" style="margin-top:6px;"><a class="act-btn" href="' + wtUrl + '" target="_blank" rel="noopener noreferrer">🗣️ WINTICKET(前検/後コメ) ↗</a><a class="act-btn" href="' + nkUrl + '" target="_blank" rel="noopener noreferrer">📋 netkeirin出走表 ↗</a></div>';
+        }})()
       );
 
       const seriHeadBadge = race.contested
