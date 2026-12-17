@@ -2582,7 +2582,8 @@ def build_live_payload(
                 tm = re.search(r'(\d{2}:\d{2})', rsoup.get_text(' ', strip=True))
                 cutoff_str = tm.group(1) if tm else ''
             return (u, rhtml, parsed, cutoff_str)
-        except Exception:
+        except Exception as exc:
+            print(f'FETCH_CARD_ERR {u}: {exc!r}', flush=True)
             return None
 
     fetched = []
