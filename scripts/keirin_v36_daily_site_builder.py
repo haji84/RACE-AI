@@ -2531,6 +2531,26 @@ def build_live_payload(
         line_groups, line_contested = learned_v3.parse_kdreams_line_predictions(
             filtered_lp, cars_all, is_girls=is_girls
         )
+        contested_groups: list[list[int]] = []
+        contested_cars: list[int] = []
+        if line_contested and filtered_lp:
+            by_lno: dict[int, list[tuple[int, int]]] = defaultdict(list)
+            c_set: set[int] = set()
+            for row in filtered_lp:
+                if isinstance(row, dict):
+                    lno = int(row.get('line_no') or 0)
+                    pos = int(row.get('position_in_line') or 0)
+                    cno = int(row.get('kumiban') or row.get('car') or 0)
+                    role = str(row.get('role') or '')
+                else:
+                    lno, pos, cno = int(row[4]), int(row[5]), int(row[7])
+                    role = str(row[8] or '') if len(row) > 8 else ''
+                if lno > 0 and cno > 0:
+                    by_lno[lno].append((pos, cno))
+                    if '競' in role:
+                        c_set.add(cno)
+            contested_groups = [[c for _, c in sorted(v)] for _, v in sorted(by_lno.items())]
+            contested_cars = sorted(c_set)
 
         comp = (
             'GIRLS' if is_girls
@@ -2559,7 +2579,10 @@ def build_live_payload(
             'entries': parsed['entries'],
             'comments': extract_kdreams_rider_comments(rhtml),
             'car_to_name': car_to_name, 'line_groups': line_groups,
-            'line_contested': bool(line_contested), 'raw_settlement': raw_settlement,
+            'line_contested': bool(line_contested),
+            'contested_groups': contested_groups,
+            'contested_cars': contested_cars,
+            'raw_settlement': raw_settlement,
             'frozen': frozen,
         })
 
@@ -2783,6 +2806,8 @@ def build_live_payload(
                 'field_size': len(card['riders']),
                 'line_groups': line_groups,
                 'line_contested': line_contested,
+                'contested_groups': it.get('contested_groups') or [],
+                'contested_cars': it.get('contested_cars') or [],
                 'v3_top1_car': v_top1,
                 'v3_top1_name': car_to_name.get(v_top1, ''),
                 'win_probs': win_probs,
@@ -3207,6 +3232,8 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'cutoff': r.get('cutoff_jst') or '--:--',
             'lines': r.get('line_groups') or [],
             'contested': bool(r.get('line_contested')),
+            'contestedGroups': r.get('contested_groups') or [],
+            'contestedCars': r.get('contested_cars') or [],
             'agreed': bool(r.get('models_agreed', True)),
             'top1Car': int(r.get('v3_top1_car', 1)),
             'top1Name': r.get('v3_top1_name') or '',
@@ -4538,7 +4565,31 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return '<span class="tier tier-sub">📌 押さえ</span>';
     }}
 
-    function linesHtml(lines) {{
+    function linesHtml(lines, contested, contestedGroups, contestedCars) {{
+      if (contested) {{
+        const cSet = new Set((contestedCars || []).map(Number));
+        const grps = (contestedGroups && contestedGroups.length) ? contestedGroups : (lines || []);
+        if (grps.length) {{
+          const rendered = grps.map(g => {{
+            let out = '';
+            let i = 0;
+            while (i < g.length) {{
+              if (cSet.has(Number(g[i]))) {{
+                const run = [];
+                while (i < g.length && cSet.has(Number(g[i]))) {{ run.push(g[i]); i++; }}
+                out += '<span style="display:inline-flex;align-items:center;gap:2px;padding:1px 5px;border-radius:6px;background:rgba(220,38,38,0.14);border:1px solid rgba(220,38,38,0.45);font-size:10px;font-weight:800;color:#dc2626;">[' +
+                  run.map(c => '<span class="car car-' + c + '">' + c + '</span>').join('⚔') + '競り]</span>';
+              }} else {{
+                out += '<span class="car car-' + g[i] + '">' + g[i] + '</span>';
+                i++;
+              }}
+            }}
+            return '<span class="line-pill">' + out + '</span>';
+          }}).join('<span class="muted">・</span>');
+          return '<div class="lines"><span class="muted" style="font-weight:800">←</span>' + rendered + '</div>';
+        }}
+        return '<div class="muted" style="color:#dc2626;font-weight:800;">⚠️ 競り発生（並び不確定）</div>';
+      }}
       if (!lines || !lines.length) return '<div class="muted">並び予想なし</div>';
       return '<div class="lines"><span class="muted" style="font-weight:800">←</span>' +
         lines.map(g => '<span class="line-pill">' + g.map(c => '<span class="car car-' + c + '">' + c + '</span>').join('') + '</span>').join('<span class="muted">・</span>') +
@@ -4837,13 +4888,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       );
 
       const detailHtml = !isExpanded ? '' : (
-        '<div class="subbox">' + linesHtml(race.lines) +
+        '<div class="subbox">' + linesHtml(race.lines, race.contested, race.contestedGroups, race.contestedCars) +
         '<div class="row" style="border-top:1px solid var(--border);padding-top:6px;"><span class="muted">AI本命軸' + (race.agreed ? '（2モデル一致）' : '（見解割れ）') + '</span><span style="font-weight:800;display:inline-flex;align-items:center;gap:5px;"><span class="car car-' + race.top1Car + '">' + race.top1Car + '</span>' + race.top1Name + '</span></div>' +
         renderPaceBattleHtml(race) +
         renderLineBanteHtml(race) +
         renderComebackHtml(race) +
         renderDarkHorseAlertsHtml(race) +
-        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり</div>' : '') +
+        (race.contested ? '<div class="bante risk"><strong>⚠️ 競り発生：</strong>番手競りあり' + ((race.contestedCars && race.contestedCars.length) ? '（' + race.contestedCars.join('・') + '番）' : '') + '</div>' : '') +
         renderManualScratchBar(race) +
         '</div>' +
         renderRiderChartsHtml(race) +
@@ -4851,8 +4902,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '<div class="act-grid"><button type="button" class="act-btn ' + (isBought ? 'bought' : '') + '" data-buy="' + race.id + '">' + (isBought ? '✅ 購入メモ済' : '☑️ 購入メモ') + '</button><a class="act-btn primary" href="' + race.url + '" target="_blank" rel="noopener noreferrer">出走表・オッズ ↗</a></div>'
       );
 
+      const seriHeadBadge = race.contested
+        ? ' <span class="badge" style="background:rgba(220,38,38,0.14);color:#dc2626;border:1px solid rgba(220,38,38,0.4);">⚠️ 競り' + ((race.contestedCars && race.contestedCars.length) ? ' ' + race.contestedCars.join('⚔') : '') + '</span>'
+        : '';
+
       return '<article id="rc-' + race.id + '" class="' + cardCls + '">' +
-        '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span> <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
+        '<div class="row"><div><span class="' + badgeCls(race) + '">' + race.badge + '</span>' + seriHeadBadge + ' <span class="muted">' + race.raceType + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + race.venue + ' ' + race.rno + 'R</div></div><div style="text-align:right">' + statusPill + '<div class="muted" style="margin-top:3px;">AI荒れ ' + race.upsetScore + '%</div></div></div>' +
         renderBetRecHtml(race) +
         renderScratchBannerHtml(race) +
         settlementBannerHtml(race) +
