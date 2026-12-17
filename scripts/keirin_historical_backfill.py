@@ -230,23 +230,45 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
 
     # 2. Line predictions from first .line_position box
     line_preds = []
-    lp_box = soup.select_one('.line_position')
+    lp_box = soup.select_one('.line_position_inner') or soup.select_one('.line_position')
     if lp_box:
         groups: list[list[tuple[int, str]]] = []
         current: list[tuple[int, str]] = []
-        for sp in lp_box.find_all('span', class_='icon_p'):
+        in_bracket = False
+        nodes = lp_box.select(':scope > span.icon_p, :scope > span.bracket_open, :scope > span.bracket_close, :scope > span[class*="seri"]')
+        if not nodes:
+            nodes = lp_box.find_all('span', class_=lambda c: c and any(k in c for k in ('icon_p', 'bracket_open', 'bracket_close', 'seri')))
+        for sp in nodes:
             cls_list = sp.get('class') or []
+            cls_joined = ' '.join(cls_list).lower()
             txt = _nfkc(sp.get_text(' ', strip=True))
-            if 'space' in cls_list or not txt:
+            if 'bracket_open' in cls_joined or txt in ('(', '[', '（', '［'):
+                in_bracket = True
+                continue
+            if 'bracket_close' in cls_joined or txt in (')', ']', '）', '］'):
+                in_bracket = False
+                continue
+            if 'space' in cls_list:
                 if current:
                     groups.append(current)
                     current = []
+                in_bracket = False
                 continue
-            if txt.startswith('←'):
+            if not txt or txt.startswith('←'):
+                continue
+            is_seri_node = in_bracket or ('seri' in cls_joined) or ('競' in txt)
+            # Check for stacked multi-car seri cell (e.g. "2 5" or "2/5")
+            multi = re.findall(r'[1-9]', txt)
+            if len(multi) >= 2 and re.fullmatch(r'[1-9](?:[\s/・]+[1-9])+(?:\s*競り?)?', txt):
+                for mc in multi:
+                    current.append((int(mc), '競り'))
                 continue
             cm = re.match(r'^([1-9])\s*(.*)$', txt)
             if cm:
-                current.append((int(cm.group(1)), cm.group(2).strip()))
+                role = cm.group(2).strip()
+                if is_seri_node and '競' not in role:
+                    role = '競り' if not role else f'{role}・競り'
+                current.append((int(cm.group(1)), role))
         if current:
             groups.append(current)
         for lno, grp in enumerate(groups, start=1):
