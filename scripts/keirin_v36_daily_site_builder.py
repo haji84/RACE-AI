@@ -2687,7 +2687,7 @@ def build_live_payload(
         try:
             rhtml = bf._fetch_html(u)
             parsed = bf.parse_racedetail_html(rhtml, u, today_ymd)
-            if not parsed or not parsed['entries']:
+            if not parsed or (not parsed['entries'] and not parsed.get('results') and not parsed.get('payouts')):
                 return None
             rsoup = BeautifulSoup(rhtml, 'html.parser')
             cutoff_m = re.search(
@@ -2768,7 +2768,7 @@ def build_live_payload(
         raw_settlement = extract_settlement(parsed, now_jst)
 
         frozen = prev_snapshots.get(rid)
-        if frozen is not None and raw_settlement is not None and frozen.get('upset_algo_v') == SITE_ALGO_VERSION:
+        if frozen is not None and raw_settlement is not None:
             updated_race = dict(frozen)
             updated_race['settlement'] = reconcile_race_settlement(updated_race, raw_settlement)
             all_races_map[rid] = updated_race
@@ -3246,7 +3246,25 @@ def fast_refresh_payload(
     prev_races = prev.get('all_races') or []
     if not prev_races:
         return None
-    if any(r.get('upset_algo_v') != SITE_ALGO_VERSION for r in prev_races):
+
+    def _cutoff_minutes(hm: str) -> int | None:
+        m = re.match(r'^(\d{1,2}):(\d{2})$', (hm or '').strip())
+        if not m:
+            return None
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if hh < 5:
+            hh += 24
+        return hh * 60 + mm
+
+    now_min = (now_jst.hour + (24 if now_jst.hour < 5 else 0)) * 60 + now_jst.minute
+
+    # Only force full AI rebuild on algo bump for future upcoming races; never block settlement of finished races
+    if any(
+        r.get('upset_algo_v') != SITE_ALGO_VERSION
+        and not r.get('settlement')
+        and (_cutoff_minutes(r.get('cutoff_jst') or '') or 0) > now_min + 5
+        for r in prev_races
+    ):
         return None
 
     known_urls = {str(r.get('url', '')).split('?')[0] for r in prev_races if r.get('url')}
@@ -3276,17 +3294,6 @@ def fast_refresh_payload(
                     {'combo': str(p['combo']), 'prob': float(p['pct']) / 100.0}
                     for p in lg['pairs']
                 ]
-
-    def _cutoff_minutes(hm: str) -> int | None:
-        m = re.match(r'^(\d{1,2}):(\d{2})$', (hm or '').strip())
-        if not m:
-            return None
-        hh, mm = int(m.group(1)), int(m.group(2))
-        if hh < 5:
-            hh += 24
-        return hh * 60 + mm
-
-    now_min = (now_jst.hour + (24 if now_jst.hour < 5 else 0)) * 60 + now_jst.minute
 
     all_races = [dict(r) for r in prev_races]
     _backfill_missing_lines_from_netkeirin(all_races)
