@@ -2901,13 +2901,17 @@ def build_live_payload(
 
     prev_snapshots = _load_prev_snapshots(prev_json_path, today_ymd)
 
-    html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
-    soup = BeautifulSoup(html, 'html.parser')
-    url_set = {
-        (a['href'] if a['href'].startswith('http') else f"{bf.BASE_URL}{a['href']}").split('?')[0]
-        for a in soup.find_all('a', href=True)
-        if '/racedetail/' in a['href']
-    }
+    url_set: set[str] = set()
+    try:
+        html = bf._fetch_html('https://keirin.kdreams.jp/racecard/')
+        soup = BeautifulSoup(html, 'html.parser')
+        url_set = {
+            (a['href'] if a['href'].startswith('http') else f"{bf.BASE_URL}{a['href']}").split('?')[0]
+            for a in soup.find_all('a', href=True)
+            if '/racedetail/' in a['href']
+        }
+    except Exception as exc:
+        print(f'KDREAMS_RACECARD_ERR: {exc!r}', flush=True)
     for snap in prev_snapshots.values():
         if snap.get('url'):
             url_set.add(str(snap['url']).split('?')[0])
@@ -2959,6 +2963,11 @@ def build_live_payload(
         for res in pool.map(fetch_card, urls_to_fetch):
             if res is not None:
                 fetched.append(res)
+
+    # Full racecard fallback: if K-dreams returned 0 cards (e.g. DERUCA maintenance), fetch from WINTICKET
+    if not fetched and not settled_by_url:
+        print(f'KDREAMS_EMPTY_FALLBACK_TO_WINTICKET ymd={today_ymd}', flush=True)
+        fetched = wt_provider.fetch_winticket_full_cards(today_ymd)
 
     vg = learned_v2.load_venue_geometry()
     hidx = learned_v3.RiderHistoryIndex.build_from_archives(effective_archives)

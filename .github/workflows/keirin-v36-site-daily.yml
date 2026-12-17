@@ -64,6 +64,12 @@ jobs:
           git worktree add "$RUNNER_TEMP/gh-pages" origin/gh-pages
           mkdir -p "$RUNNER_TEMP/gh-pages/keirin-v36"
 
+      - name: Verify WINTICKET fallback connectivity (workflow_dispatch diagnostic)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          PYTHONPATH=. python3 scripts/keirin_winticket_provider.py "$(TZ=Asia/Tokyo date '+%Y%m%d')" || true
+
       - name: Try ultra-fast (~10s) live odds & settlement refresh first
         id: fast
         shell: bash
