@@ -2560,7 +2560,11 @@ def build_live_payload(
             matched is not None
             and matched.get('settlement')
             and matched['settlement'].get('tri_payout') is not None
-            and matched.get('upset_algo_v') == SITE_ALGO_VERSION
+            and (
+                matched.get('upset_algo_v') == SITE_ALGO_VERSION
+                or bool(matched.get('line_groups'))
+                or bool(matched.get('line_contested'))
+            )
         ):
             settled_by_url[u] = matched
         else:
@@ -2587,7 +2591,7 @@ def build_live_payload(
             return None
 
     fetched = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         for res in pool.map(fetch_card, urls_to_fetch):
             if res is not None:
                 fetched.append(res)
@@ -3013,6 +3017,10 @@ def build_live_payload(
                 race_obj['settlement'] = reconcile_race_settlement(race_obj, it['raw_settlement'])
 
             all_races_map[rid] = race_obj
+
+    for rid, snap in prev_snapshots.items():
+        if rid not in all_races_map:
+            all_races_map[rid] = snap
 
     all_races = list(all_races_map.values())
     assign_reliability_tiers(all_races)
