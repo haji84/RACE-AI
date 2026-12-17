@@ -235,9 +235,10 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
         groups: list[list[tuple[int, str]]] = []
         current: list[tuple[int, str]] = []
         in_bracket = False
-        nodes = lp_box.select(':scope > span.icon_p, :scope > span.bracket_open, :scope > span.bracket_close, :scope > span[class*="seri"]')
-        if not nodes:
-            nodes = lp_box.find_all('span', class_=lambda c: c and any(k in c for k in ('icon_p', 'bracket_open', 'bracket_close', 'seri')))
+        nodes = [
+            sp for sp in lp_box.find_all('span')
+            if any(k in ' '.join(sp.get('class') or []).lower() for k in ('icon_p', 'bracket_open', 'bracket_close', 'seri'))
+        ]
         for sp in nodes:
             cls_list = sp.get('class') or []
             cls_joined = ' '.join(cls_list).lower()
