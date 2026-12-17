@@ -1189,7 +1189,7 @@ def parse_netkeirin_entry_fallback(
         # 1. Rider comments from RaceCard table rows
         comments: dict[int, str] = {}
         for tr in soup.find_all('tr'):
-            tds = tr.find_all('td', recursive=False)
+            tds = tr.find_all(['th', 'td'], recursive=False)
             if len(tds) < 6:
                 continue
             # Find car number in first 3 cells
