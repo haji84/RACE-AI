@@ -3421,10 +3421,11 @@ def fast_refresh_payload(
     def _fetch_html_only(item: tuple[dict[str, Any], int | None]):
         r, cmin = item
         u = str(r['url']).split('?')[0]
+        fetch_u = f'{u}?pageType=showResult' if (cmin is None or cmin <= now_min + 5) else u
         try:
-            return (r['race_id'], u, cmin, bf._fetch_html(u))
+            return (r['race_id'], u, cmin, bf._fetch_html(fetch_u))
         except Exception as exc:
-            print(f'FAST_REFRESH_FETCH_ERR {r["race_id"]} {u}: {exc!r}', flush=True)
+            print(f'FAST_REFRESH_FETCH_ERR {r["race_id"]} {fetch_u}: {exc!r}', flush=True)
             return (r['race_id'], u, cmin, None)
 
     fetched_map: dict[str, tuple[str, int | None, str | None]] = {}
@@ -3433,6 +3434,7 @@ def fast_refresh_payload(
             for rid, u, cmin, rhtml in pool.map(_fetch_html_only, pending):
                 fetched_map[rid] = (u, cmin, rhtml)
 
+    diag_printed = 0
     for r in all_races:
         rid = r['race_id']
         if rid not in fetched_map:
@@ -3452,6 +3454,15 @@ def fast_refresh_payload(
                 if raw_settlement is not None:
                     r['settlement'] = reconcile_race_settlement(r, raw_settlement)
                     continue
+                if diag_printed < 2:
+                    t_m = re.search(r'<title[^>]*>(.*?)</title>', rhtml, re.S | re.I)
+                    ttl = re.sub(r'\s+', ' ', t_m.group(1)).strip()[:60] if t_m else ''
+                    print(
+                        f'DIAG_UNSETTLED rid={rid} len={len(rhtml)} res={len(parsed.get("results") or [])} '
+                        f'pay={len(parsed.get("payouts") or [])} has_refund={"refund_table" in rhtml} title={ttl!r}',
+                        flush=True,
+                    )
+                    diag_printed += 1
                 if not cars:
                     cars = [int(e[4]) for e in (parsed.get('entries') or [])]
 
@@ -3484,15 +3495,18 @@ def fast_refresh_payload(
     ]
     if still_unsettled_past:
         harai_map = fetch_kdreams_harailist_settlements(today_ymd, now_jst)
-        if harai_map:
-            settled_via_harai = 0
-            for r in still_unsettled_past:
-                key = (_short_venue_name(r.get('venue_name') or ''), int(r.get('rno') or 0))
-                raw_s = harai_map.get(key)
-                if raw_s is not None:
-                    r['settlement'] = reconcile_race_settlement(r, raw_s)
-                    settled_via_harai += 1
-            print(f'HARAILIST_FALLBACK ymd={today_ymd} available={len(harai_map)} settled={settled_via_harai}', flush=True)
+        settled_via_harai = 0
+        for r in still_unsettled_past:
+            key = (_short_venue_name(r.get('venue_name') or ''), int(r.get('rno') or 0))
+            raw_s = harai_map.get(key)
+            if raw_s is not None:
+                r['settlement'] = reconcile_race_settlement(r, raw_s)
+                settled_via_harai += 1
+        print(
+            f'HARAILIST_FALLBACK ymd={today_ymd} still_unsettled={len(still_unsettled_past)} '
+            f'available={len(harai_map)} settled={settled_via_harai}',
+            flush=True,
+        )
 
     assign_reliability_tiers(all_races)
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
