@@ -11,9 +11,11 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import re
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from bs4 import BeautifulSoup
@@ -48,25 +50,50 @@ SLUG_TO_VCODE: dict[str, str] = {slug: vc for vc, (slug, _) in VENUE_MAP.items()
 JA_TO_VCODE: dict[str, str] = {ja: vc for vc, (_, ja) in VENUE_MAP.items()}
 
 
-def _http_get(url: str, *, accept: str = 'application/json, text/html;q=0.9,*/*;q=0.8', timeout: float = 15.0) -> tuple[int, str]:
-    req = urllib.request.Request(
-        url,
-        headers={
+def fetch_bytes_via_jp_relay(
+    url: str,
+    *,
+    accept: str = 'application/json, text/html;q=0.9,*/*;q=0.8',
+    referer: str = 'https://www.winticket.jp/keirin/',
+    timeout: float = 15.0,
+) -> tuple[int, bytes, str]:
+    """Fetch `url` through `JP_RELAY_URL` (Japan-region relay) when set, else directly."""
+    relay_base = (os.environ.get('JP_RELAY_URL') or '').strip().rstrip('/')
+    relay_secret = (os.environ.get('JP_RELAY_SECRET') or '').strip()
+    if relay_base:
+        target_url = f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}'
+        headers = {
+            'User-Agent': USER_AGENT,
+            'Accept': accept,
+            'X-Target-Accept': accept,
+            'X-Target-Referer': referer,
+        }
+        if relay_secret:
+            headers['X-Relay-Secret'] = relay_secret
+    else:
+        target_url = url
+        headers = {
             'User-Agent': USER_AGENT,
             'Accept': accept,
             'Accept-Language': 'ja,en-US;q=0.8,en;q=0.7',
-            'Referer': 'https://www.winticket.jp/keirin/',
-        },
-    )
+            'Referer': referer,
+        }
+    req = urllib.request.Request(target_url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
-            return int(resp.status), raw.decode('utf-8', 'ignore')
+            ctype = str(resp.headers.get('Content-Type') or '')
+            return int(resp.status), raw, ctype
     except urllib.error.HTTPError as exc:
-        return int(exc.code), ''
+        return int(exc.code), b'', ''
     except Exception as exc:
         print(f'WINTICKET_HTTP_ERR {url}: {exc!r}', flush=True)
-        return 0, ''
+        return 0, b'', ''
+
+
+def _http_get(url: str, *, accept: str = 'application/json, text/html;q=0.9,*/*;q=0.8', timeout: float = 15.0) -> tuple[int, str]:
+    status, raw, _ = fetch_bytes_via_jp_relay(url, accept=accept, timeout=timeout)
+    return status, raw.decode('utf-8', 'ignore') if raw else ''
 
 
 def _extract_embedded_json(html: str) -> list[dict[str, Any]]:

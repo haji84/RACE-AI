@@ -108,3 +108,43 @@ def test_parse_winticket_racecard_to_parsed():
     assert len(parsed['line_predictions']) == 7
     assert parsed['source_provider'] == 'winticket'
 
+
+def test_jp_relay_allowlist_and_secret_routing(monkeypatch):
+    from scripts.jp_relay import app as relay_app
+
+    assert relay_app.validate_target_url('https://api.winticket.jp/v1/keirin/cups?date=20261218') is not None
+    assert relay_app.validate_target_url('https://www.winticket.jp/keirin/racecard') is not None
+    assert relay_app.validate_target_url('https://keirin.netkeiba.com/race/entry/?race_id=202612188101') is not None
+    assert relay_app.validate_target_url('https://www.oddspark.com/keirin/ALLRaceResult.do?joCode=81&kaisaiBi=20261218') is not None
+    # Disallow non-https, credentials, custom ports, and arbitrary hosts
+    assert relay_app.validate_target_url('http://www.winticket.jp/keirin/') is None
+    assert relay_app.validate_target_url('https://evil.example.com/foo') is None
+    assert relay_app.validate_target_url('https://www.winticket.jp.evil.com/foo') is None
+    assert relay_app.validate_target_url('https://user:pass@www.winticket.jp/keirin/') is None
+    assert relay_app.validate_target_url('https://www.winticket.jp:8443/keirin/') is None
+
+    captured = {}
+    class _FakeResp:
+        status = 200
+        headers = {'Content-Type': 'application/json'}
+        def read(self):
+            return b'{"ok":true}'
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def _fake_urlopen(req, timeout=15.0):
+        captured['url'] = req.full_url
+        captured['secret'] = req.get_header('X-relay-secret')
+        return _FakeResp()
+
+    monkeypatch.setenv('JP_RELAY_URL', 'https://keirin-jp-relay-test.a.run.app/')
+    monkeypatch.setenv('JP_RELAY_SECRET', 's3cr3t')
+    monkeypatch.setattr(wt.urllib.request, 'urlopen', _fake_urlopen)
+    st, raw, ctype = wt.fetch_bytes_via_jp_relay('https://api.winticket.jp/v1/keirin/cups?date=20261218')
+    assert st == 200 and raw == b'{"ok":true}' and 'json' in ctype
+    assert captured['url'].startswith('https://keirin-jp-relay-test.a.run.app/fetch?url=https%3A%2F%2Fapi.winticket.jp')
+    assert captured['secret'] == 's3cr3t'
+
+

@@ -37,6 +37,9 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 345
+    env:
+      JP_RELAY_URL: ${{ secrets.JP_RELAY_URL }}
+      JP_RELAY_SECRET: ${{ secrets.JP_RELAY_SECRET }}
     steps:
       - name: Checkout main repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
