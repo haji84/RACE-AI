@@ -671,14 +671,16 @@ def parse_oddspark_all_results_html(html: str, now_jst: datetime) -> dict[int, d
 
 def fetch_oddspark_venue_settlements(vcode: str, ymd: str, now_jst: datetime) -> dict[int, dict[str, Any]]:
     """Fetch OddsPark ALLRaceResult.do for a single venue/day as independent settlement fallback."""
-    import urllib.request
     vc = str(vcode).zfill(2)
     url = f'https://www.oddspark.com/keirin/ALLRaceResult.do?joCode={vc}&kaisaiBi={ymd}'
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': bf.USER_AGENT})
-        with urllib.request.urlopen(req, timeout=20.0) as resp:
-            raw = resp.read()
-            ctype = str(resp.headers.get('Content-Type') or '').lower()
+        status, raw, ctype = wt_provider.fetch_bytes_via_jp_relay(
+            url, accept='text/html,*/*;q=0.8', referer='https://www.oddspark.com/keirin/', timeout=20.0
+        )
+        if status != 200 or not raw:
+            print(f'ODDSPARK_FETCH_ERR vc={vc} {url}: status={status}', flush=True)
+            return {}
+        ctype = ctype.lower()
         enc = 'cp932' if ('shift_jis' in ctype or 'sjis' in ctype) else 'utf-8'
         html = raw.decode(enc, 'ignore')
         if '払戻' not in html and enc != 'cp932':
@@ -1541,13 +1543,15 @@ def parse_netkeirin_entry_fallback(
 
 def fetch_netkeirin_fallback(rid: str, active_cars: list[int], *, is_girls: bool = False) -> dict[str, Any]:
     """Fetch netkeirin entry page for a single race as fallback when kdreams lacks lines or comments."""
-    import urllib.request
     url = f'https://keirin.netkeiba.com/race/entry/?race_id={rid}'
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': bf.USER_AGENT})
-        with urllib.request.urlopen(req, timeout=12.0) as resp:
-            raw = resp.read()
-            ctype = str(resp.headers.get('Content-Type') or '').lower()
+        status, raw, ctype = wt_provider.fetch_bytes_via_jp_relay(
+            url, accept='text/html,*/*;q=0.8', referer='https://keirin.netkeiba.com/', timeout=12.0
+        )
+        if status != 200 or not raw:
+            print(f'NETKEIRIN_FETCH_ERR {rid}: status={status}', flush=True)
+            return {'line_groups': None, 'line_contested': False, 'contested_groups': [], 'contested_cars': [], 'comments': {}}
+        ctype = ctype.lower()
         head_ascii = raw[:2048].decode('ascii', 'ignore').lower()
         enc = 'utf-8'
         if 'euc-jp' in ctype or 'euc_jp' in ctype or 'euc-jp' in head_ascii or 'euc_jp' in head_ascii:
