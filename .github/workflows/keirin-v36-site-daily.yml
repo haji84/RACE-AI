@@ -205,16 +205,20 @@ jobs:
           gh_dir="$RUNNER_TEMP/gh-pages/keirin-v36"
           base_url="https://raw.githubusercontent.com/sumidatadayoshi/keirin-data/${ARCHIVE_COMMIT}/data"
           for cycle in $(seq 1 72); do
-            jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
-            if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
-              echo "Overnight quiet window (${jst_hm} JST) -> ending continuous poll cleanly."
-              break
-            fi
             sleep 240
             jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
+            # Overnight quiet window (00:20–06:54 JST): sleep without scraping, but KEEP the 24/7 baton chain alive!
             if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
-              echo "Overnight quiet window (${jst_hm} JST) -> ending continuous poll cleanly."
-              break
+              echo "Cycle ${cycle}/72: overnight quiet sleep (${jst_hm} JST) -> waiting for 06:55 JST morning build."
+              continue
+            fi
+            # Late night (>= 23:35 JST) with all races already settled: quiet sleep until 06:55 JST
+            if [ "$jst_hm" -ge 2335 ] && [ -f "$gh_dir/client_data.json" ]; then
+              pending_cnt="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=d.get("races") or []; print(sum(1 for x in r if not x.get("settlement")) if r else 1)' "$gh_dir/client_data.json" || echo 1)"
+              if [ "$pending_cnt" = "0" ]; then
+                echo "Cycle ${cycle}/72: all races settled late night (${jst_hm} JST) -> quiet sleep."
+                continue
+              fi
             fi
             echo "=== Live poll cycle ${cycle}/72 ($(TZ=Asia/Tokyo date '+%H:%M JST')) ==="
             set +e
@@ -227,7 +231,7 @@ jobs:
             rc=$?
             set -e
             if [ "$rc" -eq 2 ]; then
-              echo "Cycle ${cycle}: scratch/new race detected -> running full v4.2 AI re-prediction"
+              echo "Cycle ${cycle}: new day / scratch / new race detected -> running full v4.4 AI scoring"
               mkdir -p "$work" /tmp/keirin_recent_cache
               if [ ! -f "$work/keirin.db" ]; then
                 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -292,17 +296,9 @@ jobs:
                 git push origin HEAD:gh-pages
               fi
             )
-            # If late night (>= 23:35 JST) and all today's races are settled, stop early
-            if [ "$jst_hm" -ge 2335 ] && [ -f "$gh_dir/client_data.json" ]; then
-              pending_cnt="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=d.get("races") or []; print(sum(1 for x in r if not x.get("settlement")) if r else 1)' "$gh_dir/client_data.json" || echo 1)"
-              if [ "$pending_cnt" = "0" ]; then
-                echo "All races settled late night (${jst_hm} JST) -> ending continuous poll cleanly."
-                break
-              fi
-            fi
           done
 
-      - name: Baton relay to next 5h cycle (zero-stall self-chaining)
+      - name: Baton relay to next 5h cycle (24/7 zero-stall self-chaining)
         if: always() && !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.continuous != 'false'))
         env:
           ACTIONS_PAT: ${{ secrets.ACTIONS_PAT }}
@@ -310,10 +306,6 @@ jobs:
         run: |
           set -euo pipefail
           jst_hm=$((10#$(TZ=Asia/Tokyo date '+%H%M')))
-          if [ "$jst_hm" -ge 20 ] && [ "$jst_hm" -lt 655 ]; then
-            echo "Overnight quiet window (${jst_hm} JST) -> skipping baton relay until morning."
-            exit 0
-          fi
           if [ -z "${ACTIONS_PAT:-}" ]; then
             echo "ACTIONS_PAT secret not configured yet; skipping self-chaining baton relay."
             exit 0
