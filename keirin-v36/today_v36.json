@@ -1,12 +1,12 @@
 {
   "model_suite": "v4.4-78k-meet-bias-xgb",
   "today_ymd": "20261220",
-  "generated_at_jst": "2026-12-20 18:14 JST",
+  "generated_at_jst": "2026-12-20 18:18 JST",
   "day_label_ja": "2026年12月20日（日）",
-  "updated_hm": "18:14",
+  "updated_hm": "18:18",
   "total_discovered": 61,
   "total_scored": 61,
-  "total_upcoming_clean": 24,
+  "total_upcoming_clean": 23,
   "eligible_7car_agreed": 35,
   "contested_auto_skipped": [
     {
@@ -23826,68 +23826,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "18:14",
+        "source_hm": "18:18",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.69倍 / 全体EV 0.89 / 最大EV 1.50）",
-        "composite_odds": 2.69,
-        "plan_ev": 0.89,
-        "best_ev": 1.5,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.60倍 / 全体EV 0.86 / 最大EV 1.47）",
+        "composite_odds": 2.6,
+        "plan_ev": 0.86,
+        "best_ev": 1.47,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "1-7-4",
             "prob": 0.1117,
-            "odds": 10.8,
-            "ev": 1.21,
+            "odds": 10.4,
+            "ev": 1.16,
             "stake": 300,
-            "payout": 3240,
-            "profit": 2240
+            "payout": 3120,
+            "profit": 2120
           },
           {
             "combo": "7-1-4",
             "prob": 0.058,
-            "odds": 25.9,
-            "ev": 1.5,
+            "odds": 25.3,
+            "ev": 1.47,
             "stake": 100,
-            "payout": 2590,
-            "profit": 1590
+            "payout": 2530,
+            "profit": 1530
           },
           {
             "combo": "1-7-3",
             "prob": 0.0479,
-            "odds": 13.4,
-            "ev": 0.64,
+            "odds": 13.0,
+            "ev": 0.62,
             "stake": 200,
-            "payout": 2680,
-            "profit": 1680
+            "payout": 2600,
+            "profit": 1600
           },
           {
             "combo": "1-7-9",
             "prob": 0.0387,
-            "odds": 11.7,
-            "ev": 0.45,
+            "odds": 11.1,
+            "ev": 0.43,
             "stake": 200,
-            "payout": 2340,
-            "profit": 1340
+            "payout": 2220,
+            "profit": 1220
           },
           {
             "combo": "7-1-3",
             "prob": 0.0327,
-            "odds": 28.2,
-            "ev": 0.92,
+            "odds": 27.9,
+            "ev": 0.91,
             "stake": 100,
-            "payout": 2820,
-            "profit": 1820
+            "payout": 2790,
+            "profit": 1790
           },
           {
             "combo": "1-7-2",
             "prob": 0.0285,
-            "odds": 22.0,
-            "ev": 0.63,
+            "odds": 21.4,
+            "ev": 0.61,
             "stake": 100,
-            "payout": 2200,
-            "profit": 1200
+            "payout": 2140,
+            "profit": 1140
           }
         ]
       },
@@ -45519,7 +45519,75 @@
           "tag": "3番手突抜"
         }
       ],
-      "settlement": null,
+      "settlement": {
+        "settled_at_jst": "2026-12-20 18:18 JST",
+        "settled_hm": "18:18",
+        "tri_combo": "7-2-9",
+        "tri_payout": 61910,
+        "tri_popularity": 113,
+        "tri_all": [
+          {
+            "combo": "7-2-9",
+            "payout": 61910,
+            "popularity": 113
+          }
+        ],
+        "exa_combo": "7-2",
+        "exa_payout": 14270,
+        "exa_popularity": 26,
+        "exa_all": [
+          {
+            "combo": "7-2",
+            "payout": 14270,
+            "popularity": 26
+          }
+        ],
+        "trio_combo": "2=7=9",
+        "trio_payout": 6240,
+        "trio_all": [
+          {
+            "combo": "2=7=9",
+            "payout": 6240,
+            "popularity": 13
+          }
+        ],
+        "qui_combo": "2=7",
+        "qui_payout": 7990,
+        "qui_all": [
+          {
+            "combo": "2=7",
+            "payout": 7990,
+            "popularity": 16
+          }
+        ],
+        "hit_2": false,
+        "hit_dyn": false,
+        "hit_6": false,
+        "hit_10": false,
+        "hit_12": false,
+        "hit_exa3": false,
+        "hit_exa4": false,
+        "hit_exa6": false,
+        "hit_trio4": false,
+        "hit_trio6": false,
+        "hit_qui4": false,
+        "hit_qui6": false,
+        "hit_upset": false,
+        "hit_rank": null,
+        "merihari6_stake": 1000,
+        "merihari6_return": 0,
+        "merihari6_profit": -1000,
+        "squeeze2_stake": 1000,
+        "squeeze2_return": 0,
+        "trio6_return": 0,
+        "qui6_return": 0,
+        "exa3_return": 0,
+        "exa6_return": 0,
+        "is_big_upset": true,
+        "is_mid_upset": true,
+        "result_badge": "❌ 不的中",
+        "status_kind": "miss"
+      },
       "rank_tier": "UPSET",
       "is_ss_plus": false,
       "rank_badge": "💥 波乱警戒",
@@ -50935,7 +51003,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "18:14",
+        "source_hm": "18:18",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 3.55倍 / 全体EV 0.66 / 最大EV 1.30）",
         "composite_odds": 3.55,
@@ -52898,10 +52966,10 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "18:14",
+        "source_hm": "18:18",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 7.03倍 / 全体EV 1.19 / 最大EV 1.89）",
-        "composite_odds": 7.03,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 7.04倍 / 全体EV 1.19 / 最大EV 1.89）",
+        "composite_odds": 7.04,
         "plan_ev": 1.19,
         "best_ev": 1.89,
         "is_early_thin_pool": false,
@@ -52910,56 +52978,56 @@
           {
             "combo": "3-7-1",
             "prob": 0.0418,
-            "odds": 17.5,
-            "ev": 0.73,
+            "odds": 17.6,
+            "ev": 0.74,
             "stake": 400,
-            "payout": 7000,
-            "profit": 6000
+            "payout": 7040,
+            "profit": 6040
           },
           {
             "combo": "3-7-2",
             "prob": 0.0332,
-            "odds": 28.4,
-            "ev": 0.94,
+            "odds": 28.5,
+            "ev": 0.95,
             "stake": 200,
-            "payout": 5680,
-            "profit": 4680
+            "payout": 5700,
+            "profit": 4700
           },
           {
             "combo": "7-3-1",
             "prob": 0.0291,
-            "odds": 65.0,
+            "odds": 64.9,
             "ev": 1.89,
             "stake": 100,
-            "payout": 6500,
-            "profit": 5500
+            "payout": 6490,
+            "profit": 5490
           },
           {
             "combo": "7-3-2",
             "prob": 0.022,
-            "odds": 83.4,
-            "ev": 1.83,
+            "odds": 82.5,
+            "ev": 1.81,
             "stake": 100,
-            "payout": 8340,
-            "profit": 7340
+            "payout": 8250,
+            "profit": 7250
           },
           {
             "combo": "3-7-8",
             "prob": 0.0204,
-            "odds": 81.1,
+            "odds": 80.7,
             "ev": 1.65,
             "stake": 100,
-            "payout": 8110,
-            "profit": 7110
+            "payout": 8070,
+            "profit": 7070
           },
           {
             "combo": "3-7-5",
             "prob": 0.0173,
-            "odds": 97.6,
-            "ev": 1.69,
+            "odds": 98.1,
+            "ev": 1.7,
             "stake": 100,
-            "payout": 9760,
-            "profit": 8760
+            "payout": 9810,
+            "profit": 8810
           }
         ]
       },
@@ -67171,9 +67239,9 @@
       "k3OnSale": false,
       "k5OnSale": false,
       "coSelect7": 2100,
-      "co5": 51975,
+      "co5": 57225,
       "coRandom7": 24499950,
-      "co4two": 2956500,
+      "co4two": 2967300,
       "deadlines": {
         "3": "19:32",
         "5": "18:36",
@@ -67834,8 +67902,8 @@
             "predPct": 0.8,
             "breakevenYen": 200963,
             "status": "miss",
-            "passed": 0,
-            "settled": 1,
+            "passed": 1,
+            "settled": 2,
             "totalLegs": 7,
             "legs": [
               {
@@ -67895,8 +67963,8 @@
                     "pct": 11.1
                   }
                 ],
-                "winnerCar": null,
-                "status": "pending"
+                "winnerCar": 7,
+                "status": "pass"
               },
               {
                 "rno": 8,
@@ -67982,8 +68050,8 @@
             "predPct": 1.2,
             "breakevenYen": 257769,
             "status": "miss",
-            "passed": 0,
-            "settled": 1,
+            "passed": 1,
+            "settled": 2,
             "totalLegs": 7,
             "legs": [
               {
@@ -68043,8 +68111,8 @@
                     "pct": 11.1
                   }
                 ],
-                "winnerCar": null,
-                "status": "pending"
+                "winnerCar": 7,
+                "status": "pass"
               },
               {
                 "rno": 8,
@@ -68135,8 +68203,8 @@
             "predPct": 1.9,
             "breakevenYen": 330878,
             "status": "miss",
-            "passed": 0,
-            "settled": 1,
+            "passed": 1,
+            "settled": 2,
             "totalLegs": 7,
             "legs": [
               {
@@ -68196,8 +68264,8 @@
                     "pct": 11.1
                   }
                 ],
-                "winnerCar": null,
-                "status": "pending"
+                "winnerCar": 7,
+                "status": "pass"
               },
               {
                 "rno": 8,
@@ -74556,8 +74624,8 @@
   "results_summary": {
     "overall": {
       "total": 61,
-      "settled": 37,
-      "upcoming": 24,
+      "settled": 38,
+      "upcoming": 23,
       "hit2": 8,
       "hit6": 14,
       "hit10": 15,
@@ -74567,24 +74635,24 @@
       "hit_trio6": 23,
       "hit_qui6": 27,
       "hit_upset": 4,
-      "hit2_pct": 21.6,
-      "hit6_pct": 37.8,
-      "hit10_pct": 40.5,
-      "hit12_pct": 43.2,
-      "hit_exa3_pct": 45.9,
-      "hit_exa4_pct": 56.8,
-      "hit_trio6_pct": 62.2,
-      "hit_qui6_pct": 73.0,
-      "hit_upset_pct": 10.8,
-      "trio6_roi_pct": 84.8,
-      "qui6_roi_pct": 67.0,
-      "big_upset_count": 10,
-      "mid_upset_count": 17,
-      "mid_upset_pct": 45.9,
-      "merihari6_stake": 37000,
+      "hit2_pct": 21.1,
+      "hit6_pct": 36.8,
+      "hit10_pct": 39.5,
+      "hit12_pct": 42.1,
+      "hit_exa3_pct": 44.7,
+      "hit_exa4_pct": 55.3,
+      "hit_trio6_pct": 60.5,
+      "hit_qui6_pct": 71.1,
+      "hit_upset_pct": 10.5,
+      "trio6_roi_pct": 82.5,
+      "qui6_roi_pct": 65.2,
+      "big_upset_count": 11,
+      "mid_upset_count": 18,
+      "mid_upset_pct": 47.4,
+      "merihari6_stake": 38000,
       "merihari6_return": 35510,
-      "merihari6_profit": -1490,
-      "merihari6_roi_pct": 96.0
+      "merihari6_profit": -2490,
+      "merihari6_roi_pct": 93.4
     },
     "ss_s": {
       "total": 4,
@@ -74749,8 +74817,8 @@
       },
       "UPSET": {
         "total": 24,
-        "settled": 11,
-        "upcoming": 13,
+        "settled": 12,
+        "upcoming": 12,
         "hit2": 0,
         "hit6": 1,
         "hit10": 1,
@@ -74761,23 +74829,23 @@
         "hit_qui6": 5,
         "hit_upset": 0,
         "hit2_pct": 0.0,
-        "hit6_pct": 9.1,
-        "hit10_pct": 9.1,
-        "hit12_pct": 9.1,
-        "hit_exa3_pct": 18.2,
-        "hit_exa4_pct": 27.3,
-        "hit_trio6_pct": 36.4,
-        "hit_qui6_pct": 45.5,
+        "hit6_pct": 8.3,
+        "hit10_pct": 8.3,
+        "hit12_pct": 8.3,
+        "hit_exa3_pct": 16.7,
+        "hit_exa4_pct": 25.0,
+        "hit_trio6_pct": 33.3,
+        "hit_qui6_pct": 41.7,
         "hit_upset_pct": 0.0,
-        "trio6_roi_pct": 117.7,
-        "qui6_roi_pct": 44.7,
-        "big_upset_count": 6,
-        "mid_upset_count": 11,
+        "trio6_roi_pct": 107.9,
+        "qui6_roi_pct": 41.0,
+        "big_upset_count": 7,
+        "mid_upset_count": 12,
         "mid_upset_pct": 100.0,
-        "merihari6_stake": 11000,
+        "merihari6_stake": 12000,
         "merihari6_return": 6000,
-        "merihari6_profit": -5000,
-        "merihari6_roi_pct": 54.5
+        "merihari6_profit": -6000,
+        "merihari6_roi_pct": 50.0
       }
     }
   },
@@ -74785,11 +74853,11 @@
     {
       "date_ymd": "20261220",
       "day_label_ja": "2026年12月20日（日）",
-      "settled": 37,
+      "settled": 38,
       "total": 61,
-      "overall_hit6_pct": 37.8,
-      "overall_hit12_pct": 43.2,
-      "overall_roi_pct": 96.0,
+      "overall_hit6_pct": 36.8,
+      "overall_hit12_pct": 42.1,
+      "overall_roi_pct": 93.4,
       "ss_s_settled": 4,
       "ss_s_hit6": 2,
       "ss_s_hit12": 2,
