@@ -1,9 +1,9 @@
 {
   "model_suite": "v4.4-78k-meet-bias-xgb",
   "today_ymd": "20261221",
-  "generated_at_jst": "2026-12-21 10:14 JST",
+  "generated_at_jst": "2026-12-21 10:17 JST",
   "day_label_ja": "2026年12月21日（月）",
-  "updated_hm": "10:14",
+  "updated_hm": "10:17",
   "total_discovered": 61,
   "total_scored": 61,
   "total_upcoming_clean": 57,
@@ -836,23 +836,23 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.62倍 / 全体EV 1.21 / 最大EV 2.57）",
-        "composite_odds": 1.62,
-        "plan_ev": 1.21,
-        "best_ev": 2.57,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.63倍 / 全体EV 1.22 / 最大EV 2.59）",
+        "composite_odds": 1.63,
+        "plan_ev": 1.22,
+        "best_ev": 2.59,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "4-1-6",
             "prob": 0.2139,
-            "odds": 12.0,
-            "ev": 2.57,
+            "odds": 12.1,
+            "ev": 2.59,
             "stake": 100,
-            "payout": 1200,
-            "profit": 200
+            "payout": 1210,
+            "profit": 210
           },
           {
             "combo": "4-1-2",
@@ -884,20 +884,20 @@
           {
             "combo": "1-4-6",
             "prob": 0.0315,
-            "odds": 64.5,
-            "ev": 2.03,
+            "odds": 65.2,
+            "ev": 2.05,
             "stake": 100,
-            "payout": 6450,
-            "profit": 5450
+            "payout": 6520,
+            "profit": 5520
           },
           {
             "combo": "4-1-5",
             "prob": 0.0312,
-            "odds": 37.8,
-            "ev": 1.18,
+            "odds": 38.2,
+            "ev": 1.19,
             "stake": 100,
-            "payout": 3780,
-            "profit": 2780
+            "payout": 3820,
+            "profit": 2820
           }
         ]
       },
@@ -1827,41 +1827,50 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "COMPRESS",
-        "verdict_ja": "🎯 トリガミ回避のため 3点へ自動圧縮（合成 1.18倍 / 全体EV 0.71 / 最大EV 2.48）",
-        "composite_odds": 1.18,
-        "plan_ev": 0.71,
-        "best_ev": 2.48,
+        "verdict_ja": "🎯 トリガミ回避のため 4点へ自動圧縮（合成 1.20倍 / 全体EV 0.88 / 最大EV 2.21）",
+        "composite_odds": 1.2,
+        "plan_ev": 0.88,
+        "best_ev": 2.21,
         "is_early_thin_pool": false,
-        "recommended_count": 3,
+        "recommended_count": 4,
         "ev_plan": [
           {
             "combo": "1-4-7",
             "prob": 0.411,
-            "odds": 1.4,
-            "ev": 0.58,
-            "stake": 800,
-            "payout": 1120,
-            "profit": 120
+            "odds": 1.5,
+            "ev": 0.62,
+            "stake": 700,
+            "payout": 1050,
+            "profit": 50
           },
           {
             "combo": "1-4-2",
             "prob": 0.1177,
-            "odds": 11.7,
-            "ev": 1.38,
+            "odds": 10.5,
+            "ev": 1.24,
             "stake": 100,
-            "payout": 1170,
-            "profit": 170
+            "payout": 1050,
+            "profit": 50
           },
           {
             "combo": "4-1-7",
             "prob": 0.0506,
-            "odds": 22.4,
-            "ev": 1.13,
+            "odds": 20.2,
+            "ev": 1.02,
             "stake": 100,
-            "payout": 2240,
-            "profit": 1240
+            "payout": 2020,
+            "profit": 1020
+          },
+          {
+            "combo": "1-4-6",
+            "prob": 0.0451,
+            "odds": 49.0,
+            "ev": 2.21,
+            "stake": 100,
+            "payout": 4900,
+            "profit": 3900
           }
         ]
       },
@@ -11265,23 +11274,23 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.62倍 / 全体EV 1.21 / 最大EV 2.57）",
-        "composite_odds": 1.62,
-        "plan_ev": 1.21,
-        "best_ev": 2.57,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.63倍 / 全体EV 1.22 / 最大EV 2.59）",
+        "composite_odds": 1.63,
+        "plan_ev": 1.22,
+        "best_ev": 2.59,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "4-1-6",
             "prob": 0.2139,
-            "odds": 12.0,
-            "ev": 2.57,
+            "odds": 12.1,
+            "ev": 2.59,
             "stake": 100,
-            "payout": 1200,
-            "profit": 200
+            "payout": 1210,
+            "profit": 210
           },
           {
             "combo": "4-1-2",
@@ -11313,20 +11322,20 @@
           {
             "combo": "1-4-6",
             "prob": 0.0315,
-            "odds": 64.5,
-            "ev": 2.03,
+            "odds": 65.2,
+            "ev": 2.05,
             "stake": 100,
-            "payout": 6450,
-            "profit": 5450
+            "payout": 6520,
+            "profit": 5520
           },
           {
             "combo": "4-1-5",
             "prob": 0.0312,
-            "odds": 37.8,
-            "ev": 1.18,
+            "odds": 38.2,
+            "ev": 1.19,
             "stake": 100,
-            "payout": 3780,
-            "profit": 2780
+            "payout": 3820,
+            "profit": 2820
           }
         ]
       },
@@ -12256,41 +12265,50 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "COMPRESS",
-        "verdict_ja": "🎯 トリガミ回避のため 3点へ自動圧縮（合成 1.18倍 / 全体EV 0.71 / 最大EV 2.48）",
-        "composite_odds": 1.18,
-        "plan_ev": 0.71,
-        "best_ev": 2.48,
+        "verdict_ja": "🎯 トリガミ回避のため 4点へ自動圧縮（合成 1.20倍 / 全体EV 0.88 / 最大EV 2.21）",
+        "composite_odds": 1.2,
+        "plan_ev": 0.88,
+        "best_ev": 2.21,
         "is_early_thin_pool": false,
-        "recommended_count": 3,
+        "recommended_count": 4,
         "ev_plan": [
           {
             "combo": "1-4-7",
             "prob": 0.411,
-            "odds": 1.4,
-            "ev": 0.58,
-            "stake": 800,
-            "payout": 1120,
-            "profit": 120
+            "odds": 1.5,
+            "ev": 0.62,
+            "stake": 700,
+            "payout": 1050,
+            "profit": 50
           },
           {
             "combo": "1-4-2",
             "prob": 0.1177,
-            "odds": 11.7,
-            "ev": 1.38,
+            "odds": 10.5,
+            "ev": 1.24,
             "stake": 100,
-            "payout": 1170,
-            "profit": 170
+            "payout": 1050,
+            "profit": 50
           },
           {
             "combo": "4-1-7",
             "prob": 0.0506,
-            "odds": 22.4,
-            "ev": 1.13,
+            "odds": 20.2,
+            "ev": 1.02,
             "stake": 100,
-            "payout": 2240,
-            "profit": 1240
+            "payout": 2020,
+            "profit": 1020
+          },
+          {
+            "combo": "1-4-6",
+            "prob": 0.0451,
+            "odds": 49.0,
+            "ev": 2.21,
+            "stake": 100,
+            "payout": 4900,
+            "profit": 3900
           }
         ]
       },
@@ -26430,32 +26448,32 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.06倍 / 全体EV 1.76 / 最大EV 4.32）",
-        "composite_odds": 4.06,
-        "plan_ev": 1.76,
-        "best_ev": 4.32,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 3.98倍 / 全体EV 1.71 / 最大EV 4.23）",
+        "composite_odds": 3.98,
+        "plan_ev": 1.71,
+        "best_ev": 4.23,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "7-1-6",
             "prob": 0.1029,
-            "odds": 42.0,
-            "ev": 4.32,
+            "odds": 41.1,
+            "ev": 4.23,
             "stake": 100,
-            "payout": 4200,
-            "profit": 3200
+            "payout": 4110,
+            "profit": 3110
           },
           {
             "combo": "1-7-6",
             "prob": 0.1016,
-            "odds": 40.5,
-            "ev": 4.11,
+            "odds": 38.4,
+            "ev": 3.9,
             "stake": 100,
-            "payout": 4050,
-            "profit": 3050
+            "payout": 3840,
+            "profit": 2840
           },
           {
             "combo": "1-7-4",
@@ -26469,29 +26487,29 @@
           {
             "combo": "7-1-4",
             "prob": 0.0596,
-            "odds": 16.1,
-            "ev": 0.96,
+            "odds": 16.6,
+            "ev": 0.99,
             "stake": 200,
-            "payout": 3220,
-            "profit": 2220
+            "payout": 3320,
+            "profit": 2320
           },
           {
             "combo": "1-7-3",
             "prob": 0.0526,
-            "odds": 25.1,
-            "ev": 1.32,
+            "odds": 24.9,
+            "ev": 1.31,
             "stake": 200,
-            "payout": 5020,
-            "profit": 4020
+            "payout": 4980,
+            "profit": 3980
           },
           {
             "combo": "1-7-2",
             "prob": 0.0453,
-            "odds": 24.4,
-            "ev": 1.11,
+            "odds": 21.8,
+            "ev": 0.99,
             "stake": 200,
-            "payout": 4880,
-            "profit": 3880
+            "payout": 4360,
+            "profit": 3360
           }
         ]
       },
@@ -31889,7 +31907,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.66倍 / 全体EV 1.15 / 最大EV 1.98）",
         "composite_odds": 2.66,
@@ -32865,7 +32883,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "COMPRESS",
         "verdict_ja": "🎯 トリガミ回避のため 4点へ自動圧縮（合成 1.90倍 / 全体EV 0.64 / 最大EV 1.57）",
         "composite_odds": 1.9,
@@ -51431,7 +51449,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.96倍 / 全体EV 0.82 / 最大EV 1.48）",
         "composite_odds": 2.96,
@@ -62464,7 +62482,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "10:14",
+        "source_hm": "10:17",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 9.27倍 / 全体EV 1.69 / 最大EV 2.58）",
         "composite_odds": 9.27,
@@ -75237,8 +75255,8 @@
       "k5OnSale": false,
       "coSelect7": 2550,
       "co5": 3075,
-      "coRandom7": 25550250,
-      "co4two": 3570900,
+      "coRandom7": 25556850,
+      "co4two": 3577650,
       "deadlines": {
         "3": "19:32",
         "5": "18:36",
