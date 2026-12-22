@@ -1,0 +1,230 @@
+{
+  "delivery": {
+    "additional_owner_messages_during_research": 0,
+    "completed_fit_attempts": 4,
+    "data_extraction_corrections": 2,
+    "final_fit_and_replay_seconds": 26.2,
+    "regression": {
+      "failed": 0,
+      "log_sha256": "a5707d08496ed898491f5f5c62954478f7a8792b6ef53abc0cd50231f716e098",
+      "passed": 491
+    },
+    "scope_to_research_evidence_seconds": 1054.3,
+    "token_usage": "UNAVAILABLE"
+  },
+  "evaluation": {
+    "encrypted_model_sha256": "493b3c2e7d7578976cd76026ee79b4e2b9e3210e06229ff0cfd3cf64b06de7c8",
+    "holdout": {
+      "evaluable_races": 80,
+      "event_hit1": 20,
+      "event_hit3": 39,
+      "event_loss": 3.2287904164839025,
+      "event_prior_loss": 3.5952846645052956,
+      "events": 105,
+      "races": 80,
+      "timed_events": 17,
+      "timing_hits": 13,
+      "timing_loss": 0.581290041769823,
+      "timing_prior_hits": 8,
+      "timing_prior_loss": 1.0577878548225212
+    },
+    "holdout_by_kind": {
+      "BANTE_MAKURI": {
+        "observed": 9,
+        "timed_in_report": 1,
+        "top3_scenario": 0
+      },
+      "KAMASHI": {
+        "observed": 5,
+        "timed_in_report": 3,
+        "top3_scenario": 0
+      },
+      "MAKURI": {
+        "observed": 50,
+        "timed_in_report": 8,
+        "top3_scenario": 26
+      },
+      "OSAE": {
+        "observed": 1,
+        "timed_in_report": 1,
+        "top3_scenario": 0
+      },
+      "TOBITSUKI": {
+        "observed": 16,
+        "timed_in_report": 0,
+        "top3_scenario": 0
+      },
+      "TSUPPARI": {
+        "observed": 24,
+        "timed_in_report": 6,
+        "top3_scenario": 16
+      }
+    },
+    "holdout_label_sha256": "279b7bad49348f533438c8ad692f768db00c91d9c21ce0cd410b2d6de04254f9",
+    "owner_key_restoration_performed": false,
+    "run_seconds": 26.2,
+    "runtime": {
+      "available_scenarios": 54,
+      "feature_input_sha256": "daa38f474cdd115998590d27f9f4f647be7c4a8784b717dee170464b14e71100",
+      "model_sha256": "1f841ef08fd4a398ef5c62429286603e04db080b29ecd975482ca533d630e260",
+      "status": "REAL_RACE_FORECAST_MATCHED_FROZEN_STUDY"
+    },
+    "scope": "ONE_DOCUMENTED_EVENT_CONDITIONAL_ON_REPORTING_AND_SUPPORTED_CLASS"
+  },
+  "frozen_comparison": {
+    "all_target_labels_closed_until_freeze": true,
+    "forecast_sha256": "5dfa4e8a11b3506461b1e1a49fc4a5cc69bcb05d66b25c10d92f13cca8eae704",
+    "model_sha256": "1f841ef08fd4a398ef5c62429286603e04db080b29ecd975482ca533d630e260",
+    "roster_conditioned_races": 80
+  },
+  "joint_actor_tactic_phase_top3": {
+    "races": 16,
+    "top3": 9
+  },
+  "minimum_training_count_per_class": 3,
+  "pins": {
+    "collector": "0aeeb9dbd8465395d6eda693b0c6810ed3a768260ffe35110597d8c3264e3521",
+    "final_score": "b66d24f80ab0df10815d25a4279b3e6ba4e66e201507a1806501bed18a8d65bd",
+    "learner": "621cf274ecf7a992e8ca0473dd1e636f6f48ec9d7c1b986f8db96f6821d31892",
+    "parser": "fd1e1e3ce4461665e9626242df448fc6d1ad004075acd94b204cc722a3266006",
+    "replay_driver": "450ba3818ac89b923bf2ddca895185a20e93c8cd8c6e6d8cb233e8e5fb047f7a",
+    "sources": "f3d0b5feca8b26c7cea25918865db12b2a363d780f95ba1f7323e6e7b4099531"
+  },
+  "production_limits": [
+    "WHOLE_RACE_EVENT_RATE_UNOBSERVED",
+    "EXPLICIT_RETALIATION_RETENTION_AND_SEPARATION_LABELS_NEEDED",
+    "FINISH_DISTRIBUTION_AND_FIXED_TICKET_EVALUATION_NOT_PERFORMED"
+  ],
+  "production_promoted": false,
+  "scope": "JKA_REPORT_ATTRIBUTED_EVENTS_RETROSPECTIVE_RESEARCH",
+  "source_collection": {
+    "held_years": {
+      "2024": {
+        "BANTE_MAKURI": 6,
+        "KAMASHI": 8,
+        "MAKURI": 59,
+        "OSAE": 1,
+        "TOBITSUKI": 14,
+        "TSUPPARI": 38,
+        "annotated_races": 93,
+        "no_attributed_actions": 72,
+        "numbered_report_sections": 230,
+        "phase_BELL": 2,
+        "phase_FINAL_BACK": 1,
+        "phase_FINAL_HOME": 4,
+        "phase_RED_BOARD": 11,
+        "timed_KAMASHI": 2,
+        "timed_MAKURI": 5,
+        "timed_TSUPPARI": 11,
+        "unbound_sections": 65
+      },
+      "2025": {
+        "BANTE_MAKURI": 6,
+        "KAMASHI": 7,
+        "MAKURI": 56,
+        "OSAE": 2,
+        "TOBITSUKI": 21,
+        "TSUPPARI": 43,
+        "annotated_races": 97,
+        "no_attributed_actions": 74,
+        "numbered_report_sections": 272,
+        "phase_BELL": 3,
+        "phase_FINAL_BACK": 1,
+        "phase_FINAL_HOME": 7,
+        "phase_RED_BOARD": 22,
+        "timed_KAMASHI": 3,
+        "timed_MAKURI": 5,
+        "timed_OSAE": 1,
+        "timed_TOBITSUKI": 1,
+        "timed_TSUPPARI": 23,
+        "unbound_sections": 101
+      },
+      "2026": {
+        "BANTE_MAKURI": 9,
+        "KAMASHI": 5,
+        "MAKURI": 50,
+        "OSAE": 1,
+        "TOBITSUKI": 16,
+        "TSUPPARI": 24,
+        "annotated_races": 80,
+        "no_attributed_actions": 76,
+        "numbered_report_sections": 262,
+        "phase_BELL": 2,
+        "phase_FINAL_BACK": 2,
+        "phase_FINAL_HOME": 7,
+        "phase_RED_BOARD": 8,
+        "timed_BANTE_MAKURI": 1,
+        "timed_KAMASHI": 3,
+        "timed_MAKURI": 8,
+        "timed_OSAE": 1,
+        "timed_TSUPPARI": 6,
+        "unbound_sections": 106
+      }
+    },
+    "observation_sha256": "6105f51d69763874a12416cdb35e3b9859ba2e7da96ce8a812a8059ed34e4a8c",
+    "source_pages": 105
+  },
+  "training": {
+    "admitted_kinds": [
+      "KAMASHI",
+      "TSUPPARI",
+      "MAKURI",
+      "OSAE",
+      "BANTE_MAKURI",
+      "TOBITSUKI"
+    ],
+    "admitted_timing": [
+      "RED_BOARD",
+      "BELL",
+      "FINAL_HOME"
+    ],
+    "archive_label_sha256": "46dff3eed3c5aa93856ebe697c5f92462426ce9420661219af45a49671a07e09",
+    "feature_names": [
+      "points_relative",
+      "style_nige",
+      "style_ryo",
+      "style_oi",
+      "history_form_last10",
+      "history_same_venue_form",
+      "history_venue_half_lap_mean",
+      "history_venue_half_lap_missing",
+      "line_known",
+      "line_size_fraction",
+      "line_position_fraction",
+      "history_profile_opponent_strength_vs_field",
+      "history_profile_teammate_strength_vs_field",
+      "history_profile_b_rate",
+      "history_profile_b_count",
+      "history_dt_rival_pressure",
+      "history_dt_rival_strength_gap"
+    ],
+    "fit_events": {
+      "BANTE_MAKURI": 12,
+      "KAMASHI": 15,
+      "MAKURI": 115,
+      "OSAE": 3,
+      "TOBITSUKI": 35,
+      "TSUPPARI": 81
+    },
+    "fit_phases": {
+      "BELL": 5,
+      "FINAL_BACK": 2,
+      "FINAL_CORNER": 0,
+      "FINAL_HOME": 11,
+      "RED_BOARD": 33
+    },
+    "fit_races": 190,
+    "fit_timed_events": 49,
+    "freeze_seconds": 16.4,
+    "held": {},
+    "model_sha256": "1f841ef08fd4a398ef5c62429286603e04db080b29ecd975482ca533d630e260",
+    "scope": "ONE_DOCUMENTED_EVENT_CONDITIONAL_ON_REPORTING_AND_SUPPORTED_CLASS",
+    "training_feature_sha256": "f098f1c0558c97cd6746e99decca4bd60da541180fdcba32d0ba4fb703ae1764"
+  },
+  "verified": {
+    "additional_public_report_spot_checks": 3,
+    "independent_recount": true,
+    "source_selected_defects_corrected": 4,
+    "tactical_snapshot_owner_decrypt": false
+  }
+}

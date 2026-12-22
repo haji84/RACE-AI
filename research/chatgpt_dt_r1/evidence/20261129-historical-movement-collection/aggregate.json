@@ -1,0 +1,600 @@
+{
+  "admitted": {
+    "complete_all_rider_all_phases": 0,
+    "distinct_races": 52,
+    "facts": {
+      "documented_public_player_checkpoint": 85,
+      "official_report_explicit_movement": 23
+    },
+    "new_previously_unobserved_by_year": {
+      "2024": 13,
+      "2025": 13
+    },
+    "new_previously_unobserved_races": 26,
+    "remaining_unobserved_races": 47958,
+    "result_join_readback_count": 108
+  },
+  "baseline": {
+    "revision": "fd899a694996c6c12654f1b332f7b62c2b8b191e",
+    "uncompressed_ledger_sha256": {
+      "2024": "82c5d2cd1bfe61c86d81675a8ba880265caea6592c470ed3ca929273018b80c5",
+      "2025": "3806e3bc2c66074bf0c1603e6ead14b618120a5122da8b426ed953a750a032a8"
+    },
+    "unobserved_held_races": 47984
+  },
+  "editorial_archive": {
+    "aggregate_exact_textual_candidate_kinds": {
+      "BANTE_MAKURI": 90,
+      "FOLLOWED": 3106,
+      "FOLLOWED_MOVE": 1068,
+      "KAMASHI": 614,
+      "LOST_WHEEL": 2629,
+      "MAKURI": 909,
+      "PACER_WAS_PASSED": 1510,
+      "TOBITSUKI": 16,
+      "TOOK_LEAD": 64,
+      "TSUPPARI": 1256
+    },
+    "index_columns": [
+      "car",
+      "archive_physical_line_number",
+      "placement",
+      "result_status"
+    ],
+    "index_plaintext_sha256": "3357c32d9d2a6979d5dbd3e2f6344cce8c2ffd9fdee91e3411d6b03fa4bf0577",
+    "markdown_quoted_text_included": false,
+    "model_ingestion_review": "HOLD_PROVIDER_REUSE_UNCONFIRMED",
+    "months": {
+      "2024_01": {
+        "archive_rows": 16093,
+        "candidate_partner_named": 155,
+        "candidate_phase_nonempty": 24,
+        "exact_textual_candidate_previously_unobserved_races": 452,
+        "exact_textual_candidate_races": 452,
+        "exact_textual_candidate_rows": 545,
+        "held_no_active_rider_remark": 3,
+        "indexed_previously_unobserved_races": 1041,
+        "indexed_previously_unobserved_riders": 7487,
+        "indexed_races": 1041,
+        "indexed_riders": 7487,
+        "remarks_present": 7519,
+        "with_remarks": 1044
+      },
+      "2024_02": {
+        "archive_rows": 15618,
+        "candidate_partner_named": 202,
+        "candidate_phase_nonempty": 21,
+        "exact_textual_candidate_previously_unobserved_races": 462,
+        "exact_textual_candidate_races": 462,
+        "exact_textual_candidate_rows": 594,
+        "held_no_active_rider_remark": 7,
+        "indexed_previously_unobserved_races": 967,
+        "indexed_previously_unobserved_riders": 7014,
+        "indexed_races": 967,
+        "indexed_riders": 7014,
+        "remarks_present": 7078,
+        "with_remarks": 974
+      },
+      "2024_03": {
+        "archive_rows": 16368,
+        "candidate_partner_named": 143,
+        "candidate_phase_nonempty": 20,
+        "exact_textual_candidate_previously_unobserved_races": 411,
+        "exact_textual_candidate_races": 411,
+        "exact_textual_candidate_rows": 492,
+        "indexed_previously_unobserved_races": 983,
+        "indexed_previously_unobserved_riders": 7154,
+        "indexed_races": 983,
+        "indexed_riders": 7154,
+        "remarks_present": 7163,
+        "with_remarks": 983
+      },
+      "2024_04": {
+        "archive_rows": 16141,
+        "candidate_partner_named": 161,
+        "candidate_phase_nonempty": 17,
+        "exact_textual_candidate_previously_unobserved_races": 391,
+        "exact_textual_candidate_races": 401,
+        "exact_textual_candidate_rows": 496,
+        "indexed_previously_unobserved_races": 933,
+        "indexed_previously_unobserved_riders": 6666,
+        "indexed_races": 961,
+        "indexed_riders": 6918,
+        "remarks_present": 6926,
+        "with_remarks": 961
+      },
+      "2024_05": {
+        "archive_rows": 16766,
+        "candidate_partner_named": 187,
+        "candidate_phase_nonempty": 24,
+        "exact_textual_candidate_previously_unobserved_races": 414,
+        "exact_textual_candidate_races": 430,
+        "exact_textual_candidate_rows": 542,
+        "indexed_previously_unobserved_races": 1013,
+        "indexed_previously_unobserved_riders": 7246,
+        "indexed_races": 1040,
+        "indexed_riders": 7489,
+        "remarks_present": 7495,
+        "with_remarks": 1040
+      },
+      "2024_06": {
+        "archive_rows": 16541,
+        "candidate_partner_named": 169,
+        "candidate_phase_nonempty": 41,
+        "exact_textual_candidate_previously_unobserved_races": 373,
+        "exact_textual_candidate_races": 410,
+        "exact_textual_candidate_rows": 514,
+        "indexed_previously_unobserved_races": 920,
+        "indexed_previously_unobserved_riders": 6652,
+        "indexed_races": 995,
+        "indexed_riders": 7317,
+        "remarks_present": 7328,
+        "with_remarks": 995
+      },
+      "2024_07": {
+        "archive_rows": 17250,
+        "candidate_partner_named": 210,
+        "candidate_phase_nonempty": 30,
+        "exact_textual_candidate_previously_unobserved_races": 423,
+        "exact_textual_candidate_races": 436,
+        "exact_textual_candidate_rows": 547,
+        "held_no_active_rider_remark": 2,
+        "indexed_previously_unobserved_races": 1012,
+        "indexed_previously_unobserved_riders": 7221,
+        "indexed_races": 1038,
+        "indexed_riders": 7453,
+        "remarks_present": 7477,
+        "with_remarks": 1040
+      },
+      "2024_08": {
+        "archive_rows": 16894,
+        "candidate_partner_named": 193,
+        "candidate_phase_nonempty": 32,
+        "exact_textual_candidate_previously_unobserved_races": 421,
+        "exact_textual_candidate_races": 447,
+        "exact_textual_candidate_rows": 569,
+        "held_no_active_rider_remark": 3,
+        "indexed_previously_unobserved_races": 1054,
+        "indexed_previously_unobserved_riders": 7576,
+        "indexed_races": 1101,
+        "indexed_riders": 7997,
+        "remarks_present": 8022,
+        "with_remarks": 1104
+      },
+      "2024_09": {
+        "archive_rows": 16549,
+        "candidate_partner_named": 161,
+        "candidate_phase_nonempty": 14,
+        "exact_textual_candidate_previously_unobserved_races": 393,
+        "exact_textual_candidate_races": 413,
+        "exact_textual_candidate_rows": 493,
+        "indexed_previously_unobserved_races": 924,
+        "indexed_previously_unobserved_riders": 6641,
+        "indexed_races": 960,
+        "indexed_riders": 6965,
+        "remarks_present": 6971,
+        "with_remarks": 960
+      },
+      "2024_10": {
+        "archive_rows": 16638,
+        "candidate_partner_named": 190,
+        "candidate_phase_nonempty": 39,
+        "exact_textual_candidate_previously_unobserved_races": 393,
+        "exact_textual_candidate_races": 414,
+        "exact_textual_candidate_rows": 528,
+        "indexed_previously_unobserved_races": 969,
+        "indexed_previously_unobserved_riders": 6980,
+        "indexed_races": 1000,
+        "indexed_riders": 7259,
+        "remarks_present": 7264,
+        "with_remarks": 1000
+      },
+      "2024_11": {
+        "archive_rows": 16151,
+        "candidate_partner_named": 176,
+        "candidate_phase_nonempty": 20,
+        "exact_textual_candidate_previously_unobserved_races": 394,
+        "exact_textual_candidate_races": 407,
+        "exact_textual_candidate_rows": 510,
+        "indexed_previously_unobserved_races": 860,
+        "indexed_previously_unobserved_riders": 6242,
+        "indexed_races": 890,
+        "indexed_riders": 6510,
+        "remarks_present": 6519,
+        "with_remarks": 890
+      },
+      "2024_12": {
+        "archive_rows": 15988,
+        "candidate_partner_named": 168,
+        "candidate_phase_nonempty": 20,
+        "exact_textual_candidate_previously_unobserved_races": 354,
+        "exact_textual_candidate_races": 370,
+        "exact_textual_candidate_rows": 461,
+        "indexed_previously_unobserved_races": 819,
+        "indexed_previously_unobserved_riders": 5890,
+        "indexed_races": 848,
+        "indexed_riders": 6149,
+        "remarks_present": 6166,
+        "with_remarks": 848
+      },
+      "2025_01": {
+        "archive_rows": 16589,
+        "candidate_partner_named": 201,
+        "candidate_phase_nonempty": 21,
+        "exact_textual_candidate_previously_unobserved_races": 388,
+        "exact_textual_candidate_races": 405,
+        "exact_textual_candidate_rows": 532,
+        "indexed_previously_unobserved_races": 862,
+        "indexed_previously_unobserved_riders": 6185,
+        "indexed_races": 897,
+        "indexed_riders": 6500,
+        "remarks_present": 6506,
+        "with_remarks": 897
+      },
+      "2025_02": {
+        "archive_rows": 15192,
+        "candidate_partner_named": 129,
+        "candidate_phase_nonempty": 15,
+        "exact_textual_candidate_previously_unobserved_races": 273,
+        "exact_textual_candidate_races": 283,
+        "exact_textual_candidate_rows": 353,
+        "indexed_previously_unobserved_races": 713,
+        "indexed_previously_unobserved_riders": 5150,
+        "indexed_races": 738,
+        "indexed_riders": 5375,
+        "remarks_present": 5381,
+        "with_remarks": 738
+      },
+      "2025_03": {
+        "archive_rows": 16601,
+        "candidate_partner_named": 177,
+        "candidate_phase_nonempty": 25,
+        "exact_textual_candidate_previously_unobserved_races": 349,
+        "exact_textual_candidate_races": 359,
+        "exact_textual_candidate_rows": 468,
+        "held_no_active_rider_remark": 1,
+        "indexed_previously_unobserved_races": 794,
+        "indexed_previously_unobserved_riders": 5889,
+        "indexed_races": 815,
+        "indexed_riders": 6077,
+        "remarks_present": 6096,
+        "with_remarks": 816
+      },
+      "2025_04": {
+        "archive_rows": 15423,
+        "candidate_partner_named": 153,
+        "candidate_phase_nonempty": 22,
+        "exact_textual_candidate_previously_unobserved_races": 311,
+        "exact_textual_candidate_races": 330,
+        "exact_textual_candidate_rows": 417,
+        "held_no_active_rider_remark": 1,
+        "indexed_previously_unobserved_races": 704,
+        "indexed_previously_unobserved_riders": 5096,
+        "indexed_races": 731,
+        "indexed_riders": 5339,
+        "remarks_present": 5350,
+        "with_remarks": 732
+      },
+      "2025_05": {
+        "archive_rows": 16518,
+        "candidate_partner_named": 148,
+        "candidate_phase_nonempty": 30,
+        "exact_textual_candidate_previously_unobserved_races": 346,
+        "exact_textual_candidate_races": 355,
+        "exact_textual_candidate_rows": 455,
+        "indexed_previously_unobserved_races": 738,
+        "indexed_previously_unobserved_riders": 5339,
+        "indexed_races": 765,
+        "indexed_riders": 5582,
+        "remarks_present": 5588,
+        "with_remarks": 765
+      },
+      "2025_06": {
+        "archive_rows": 16377,
+        "candidate_partner_named": 107,
+        "candidate_phase_nonempty": 22,
+        "exact_textual_candidate_previously_unobserved_races": 254,
+        "exact_textual_candidate_races": 283,
+        "exact_textual_candidate_rows": 360,
+        "indexed_previously_unobserved_races": 656,
+        "indexed_previously_unobserved_riders": 4816,
+        "indexed_races": 718,
+        "indexed_riders": 5363,
+        "remarks_present": 5370,
+        "with_remarks": 718
+      },
+      "2025_07": {
+        "archive_rows": 17227,
+        "candidate_partner_named": 134,
+        "candidate_phase_nonempty": 19,
+        "exact_textual_candidate_previously_unobserved_races": 269,
+        "exact_textual_candidate_races": 283,
+        "exact_textual_candidate_rows": 368,
+        "indexed_previously_unobserved_races": 664,
+        "indexed_previously_unobserved_riders": 4842,
+        "indexed_races": 696,
+        "indexed_riders": 5124,
+        "remarks_present": 5134,
+        "with_remarks": 696
+      },
+      "2025_08": {
+        "archive_rows": 16405,
+        "candidate_partner_named": 149,
+        "candidate_phase_nonempty": 20,
+        "exact_textual_candidate_previously_unobserved_races": 344,
+        "exact_textual_candidate_races": 351,
+        "exact_textual_candidate_rows": 456,
+        "indexed_previously_unobserved_races": 743,
+        "indexed_previously_unobserved_riders": 5442,
+        "indexed_races": 753,
+        "indexed_riders": 5522,
+        "remarks_present": 5524,
+        "with_remarks": 753
+      },
+      "2025_09": {
+        "archive_rows": 16636,
+        "candidate_partner_named": 131,
+        "candidate_phase_nonempty": 16,
+        "exact_textual_candidate_previously_unobserved_races": 298,
+        "exact_textual_candidate_races": 316,
+        "exact_textual_candidate_rows": 383,
+        "held_no_active_rider_remark": 3,
+        "indexed_previously_unobserved_races": 664,
+        "indexed_previously_unobserved_riders": 4695,
+        "indexed_races": 693,
+        "indexed_riders": 4956,
+        "remarks_present": 4985,
+        "with_remarks": 696
+      },
+      "2025_10": {
+        "archive_rows": 16429,
+        "candidate_partner_named": 124,
+        "candidate_phase_nonempty": 23,
+        "exact_textual_candidate_previously_unobserved_races": 0,
+        "exact_textual_candidate_races": 301,
+        "exact_textual_candidate_rows": 380,
+        "indexed_previously_unobserved_races": 0,
+        "indexed_previously_unobserved_riders": 0,
+        "indexed_races": 682,
+        "indexed_riders": 5005,
+        "remarks_present": 5016,
+        "with_remarks": 682
+      },
+      "2025_11": {
+        "archive_rows": 15796,
+        "candidate_partner_named": 152,
+        "candidate_phase_nonempty": 15,
+        "exact_textual_candidate_previously_unobserved_races": 22,
+        "exact_textual_candidate_races": 326,
+        "exact_textual_candidate_rows": 417,
+        "indexed_previously_unobserved_races": 44,
+        "indexed_previously_unobserved_riders": 307,
+        "indexed_races": 717,
+        "indexed_riders": 5093,
+        "remarks_present": 5100,
+        "with_remarks": 717
+      },
+      "2025_12": {
+        "archive_rows": 15898,
+        "candidate_partner_named": 111,
+        "candidate_phase_nonempty": 13,
+        "exact_textual_candidate_previously_unobserved_races": 0,
+        "exact_textual_candidate_races": 313,
+        "exact_textual_candidate_rows": 382,
+        "held_no_active_rider_remark": 1,
+        "indexed_previously_unobserved_races": 0,
+        "indexed_previously_unobserved_riders": 0,
+        "indexed_races": 698,
+        "indexed_riders": 4956,
+        "remarks_present": 4978,
+        "with_remarks": 699
+      }
+    },
+    "repository": "Kenseimk/keirin-data",
+    "revision": "8ba8316329c145aea55b5ada529b0af7b0d94c48",
+    "sources": {
+      "2024_01": {
+        "git_sha": "f93d84ef94a0efdece48583583ddc3c2bf7d8a71",
+        "path": "keirin_data/2024_01_keirin.csv",
+        "sha256": "12b63604c953d0f1f1d1d44c5cf37109a1731459399a124fa791b4b8e309d523",
+        "size": 3325837
+      },
+      "2024_02": {
+        "git_sha": "39de6bdde3c68dacd78fd605b2d1fc7ffc95d336",
+        "path": "keirin_data/2024_02_keirin.csv",
+        "sha256": "82d169e4d0f1180166df04d9da68a652357ae284e85af18558d72df7a68d6e7c",
+        "size": 3212197
+      },
+      "2024_03": {
+        "git_sha": "b8b25a3fb5c774dd0df6239677ebe1b819b3fd93",
+        "path": "keirin_data/2024_03_keirin.csv",
+        "sha256": "77c99d8b06efc82d7a643c7b537342e1c3e0cd2689aa948309c68c96f39b35c3",
+        "size": 3366306
+      },
+      "2024_04": {
+        "git_sha": "a01d74d62c60dc85f72ef87f3aaf3482a1d5f9de",
+        "path": "keirin_data/2024_04_keirin.csv",
+        "sha256": "699d8663e74c4aad64b74425d0ddbb225183a372f13edca8d8a32f487b0dcb5d",
+        "size": 3317479
+      },
+      "2024_05": {
+        "git_sha": "e435d9b715b6ced742cbd0a68a434226d2db3ded",
+        "path": "keirin_data/2024_05_keirin.csv",
+        "sha256": "cd05d7741b61736ca83191cccac740938982e0047a1a1f1ed01a78c70fcd8c59",
+        "size": 3442702
+      },
+      "2024_06": {
+        "git_sha": "3999caf32f53e85dcee8a6a9d3851d596a9a5c88",
+        "path": "keirin_data/2024_06_keirin.csv",
+        "sha256": "4a18cbaf5085b6a67741573880d24d396ced855a7194126cc54df4775c7674d0",
+        "size": 3398001
+      },
+      "2024_07": {
+        "git_sha": "2b9acf77c559a6c6723f133f04cdad6f8eff218c",
+        "path": "keirin_data/2024_07_keirin.csv",
+        "sha256": "a786fc21a408c51d2bf3801de7200fe99e8e715fb0b80f1528975a22250fc98e",
+        "size": 3542365
+      },
+      "2024_08": {
+        "git_sha": "f5b5ccf2848731c8c9c172a36dac536d9a9eaaf8",
+        "path": "keirin_data/2024_08_keirin.csv",
+        "sha256": "f657e51c15857203e3758f7053150453b1ec62faf7e260949f6974a5a6a1049a",
+        "size": 3474528
+      },
+      "2024_09": {
+        "git_sha": "5e34d505305b6e393265287620708d9ff24325c6",
+        "path": "keirin_data/2024_09_keirin.csv",
+        "sha256": "da64e318034d36565ea8b239c866d1012ed63de20cac7c1fbfbd006c3f83a917",
+        "size": 3404225
+      },
+      "2024_10": {
+        "git_sha": "258152a98e3662667bcd28da9364e0a9d07cf64d",
+        "path": "keirin_data/2024_10_keirin.csv",
+        "sha256": "1d4959ee799a48a2ce857919189cbbbe5a06f730202301ce905aa2f74b1f6eb6",
+        "size": 3427022
+      },
+      "2024_11": {
+        "git_sha": "cd0ec661495f28539a6ed33e3ab3038e5eb44322",
+        "path": "keirin_data/2024_11_keirin.csv",
+        "sha256": "a823e6e60db25a992fa8cf85cebb54ee6b8ce4f477b2a9985ce26f294ca216ac",
+        "size": 3298158
+      },
+      "2024_12": {
+        "git_sha": "20eed60f3f5d8d152a92ce89095cdecc49b514cb",
+        "path": "keirin_data/2024_12_keirin.csv",
+        "sha256": "a8275b792cd28203eecbe5acc9e043e62eaf1d5805d811fb8314070de8ed6d7c",
+        "size": 3266713
+      },
+      "2025_01": {
+        "git_sha": "0a650c08395a7ed0dab3f33912ff376e837e13dc",
+        "path": "keirin_data/2025_01_keirin.csv",
+        "sha256": "0965725db617d3e823c6ca4095aa5448f4635871a2408079aec0de950d603529",
+        "size": 3401847
+      },
+      "2025_02": {
+        "git_sha": "8de4e0c663168d605b1e93b8b5dc91d7ef0cc11f",
+        "path": "keirin_data/2025_02_keirin.csv",
+        "sha256": "4a3dd89ce93a0eeb02797625accdad44bb0fec161b50081270a0832a5c0ae9f1",
+        "size": 3080587
+      },
+      "2025_03": {
+        "git_sha": "be08e6129beb1ade68595ccaf290386c32f13b1d",
+        "path": "keirin_data/2025_03_keirin.csv",
+        "sha256": "02f4b81516e4a9eb76398cb7dda41076bc36be513ef3fb93ada0ac40f58f18ba",
+        "size": 3384825
+      },
+      "2025_04": {
+        "git_sha": "f4e5357aadc09a3e93ea83dbcbb455ca615c81af",
+        "path": "keirin_data/2025_04_keirin.csv",
+        "sha256": "c0f7bf10edddf72cb80a933a44a56e700b9e73c1b29903c877fec317bee0d71a",
+        "size": 3136844
+      },
+      "2025_05": {
+        "git_sha": "3a36d8476bf572f60cc5bc97313776bf104614ee",
+        "path": "keirin_data/2025_05_keirin.csv",
+        "sha256": "89f5fa8a7a1c57f6c13ae00ebd435a8b6c3929a1cc8324bb8825a4903d257a76",
+        "size": 3357140
+      },
+      "2025_06": {
+        "git_sha": "b46a7e30f2851969b2a66ffe269b73c57305d78a",
+        "path": "keirin_data/2025_06_keirin.csv",
+        "sha256": "cb84947c2f39d9bad2772e0bb009dc46764a5d3860a781da152ca92bcf564c93",
+        "size": 3325033
+      },
+      "2025_07": {
+        "git_sha": "122fb9c649d80af8e1cbbae8f53fe7cf68a24984",
+        "path": "keirin_data/2025_07_keirin.csv",
+        "sha256": "fcc9a51da6e7ac9b19422f213899145e6414e8cc2b2a7bfa770042b6d3c8d232",
+        "size": 3504793
+      },
+      "2025_08": {
+        "git_sha": "49f5311a03a543740cc3c07ef07ebe6c4654a168",
+        "path": "keirin_data/2025_08_keirin.csv",
+        "sha256": "f661413e56799eb09b75ae766fc999e50fe5e01e446791e4e5f0db2bc3d1bd92",
+        "size": 3334575
+      },
+      "2025_09": {
+        "git_sha": "4e9c0bf7c4b0012141d446f5eebb133ff0fa3407",
+        "path": "keirin_data/2025_09_keirin.csv",
+        "sha256": "e61f604fe77e030f75b865f0de84c9932138e80ce14b4879f80a89dd18777e7d",
+        "size": 3369411
+      },
+      "2025_10": {
+        "git_sha": "c780d60618f2fd2474f42fc4379550ba37814855",
+        "path": "keirin_data/2025_10_keirin.csv",
+        "sha256": "f7185f06f1c00cd5b1ac9a744eea6a2f933e1221439fdb8493cdc9f988f91b72",
+        "size": 3341014
+      },
+      "2025_11": {
+        "git_sha": "355bf816e5185ce7b9cc9842a50444ca0e47b2e9",
+        "path": "keirin_data/2025_11_keirin.csv",
+        "sha256": "1c03b19d388252419dd888aa8e3d77e0d2b6a5f38f241d1f74e0709c1a07cdfe",
+        "size": 3205910
+      },
+      "2025_12": {
+        "git_sha": "fb3cbcdad87d23a946d7254b2ddea69aa106ad9b",
+        "path": "keirin_data/2025_12_keirin.csv",
+        "sha256": "d744fed3522ccce1a53b4c6feff1f84ca77ff981777e73458e4b87ced5391447",
+        "size": 3223984
+      }
+    },
+    "totals": {
+      "archive_rows": 392088,
+      "candidate_partner_named": 3831,
+      "candidate_phase_nonempty": 543,
+      "exact_textual_candidate_previously_unobserved_races": 7735,
+      "exact_textual_candidate_races": 8958,
+      "exact_textual_candidate_rows": 11262,
+      "held_no_active_rider_remark": 21,
+      "indexed_previously_unobserved_races": 18077,
+      "indexed_previously_unobserved_riders": 130530,
+      "indexed_races": 20727,
+      "indexed_riders": 150604,
+      "remarks_present": 150956,
+      "with_remarks": 20748
+    }
+  },
+  "encrypted_artifacts": {
+    "confirmed_delta": {
+      "bytes": 13758,
+      "jsonl_plaintext_sha256": "cbb9419e2f9e49de1c76d2b474cc8e87f3cf0ecb62d9a892c4790212bf1ca582",
+      "name": "observed-movement-delta.sealed.json",
+      "row_count": 108,
+      "sha256": "c8cbd73ea1ada5b8d0d50e1ef575aa19b12c751f3e85bc61afd8540e219f2e96"
+    },
+    "held_archive_pointers": {
+      "bytes": 1826454,
+      "jsonl_plaintext_sha256": "3357c32d9d2a6979d5dbd3e2f6344cce8c2ffd9fdee91e3411d6b03fa4bf0577",
+      "name": "historical-comment-index.sealed.json",
+      "row_count": 20727,
+      "sha256": "5385541d39d04418521b6987dfe8385303fba6f6aec8a7f1f9eb933c138fa0e9"
+    },
+    "remaining_scope": {
+      "bytes": 218334,
+      "jsonl_plaintext_sha256": "87f43029365df81924a800e824670799b039ad78cd6b9110c8047dfdf9b959f4",
+      "name": "unobserved-race-scope.sealed.json",
+      "row_count": 47958,
+      "sha256": "e55cfd0687248199555e533b4f44c83c48e0afe0fbcd8adaeede2c96517bcb20"
+    }
+  },
+  "proof": {
+    "independent_review": "original report clauses, camera-position notes and exact rider/result linkage checked",
+    "player_notes_revision": "979e7d89722883d39b57bf51df0e15bfb885914a",
+    "player_notes_sha256": "5b94663ed835818baf26dd532f1ac92ecef74f1dbbd3e078e3634cc054863f07",
+    "report_catalog_sha256": "23cdeeafc3e865b4f3cae8c6750d9e54964c99839b5fb7c605485345a17c1ed2"
+  },
+  "remaining": {
+    "full_race_film_acquired_this_pass": 0,
+    "provider_readiness": "PENDING_GENUINE_PROVIDER_AVAILABILITY_AND_SCOPE",
+    "venue_count": 41,
+    "with_archived_comment_pointer": 18068,
+    "with_either_pointer": 21400,
+    "with_existing_replay_button_pointer": 5249
+  },
+  "scope": {
+    "actual_held_races": 55234,
+    "census_races": 55241,
+    "period_end": "2025-12-31",
+    "period_start": "2024-01-01"
+  }
+}

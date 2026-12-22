@@ -1,0 +1,2056 @@
+{
+  "all_24_months_have_line_training_examples": true,
+  "all_registered_races_line_covered": false,
+  "archive_asset": {
+    "asset_id": 426349557,
+    "bytes": 100343808,
+    "candidate_race_ids": 14150,
+    "repository": "haruqube/keirin-ai-predictor",
+    "sha256": "188a04241809a41ae9f7bfac3861225666361c6d3cb81e3387ddf4815e6b14e0"
+  },
+  "control_fit_sha256": "a99c2f8f1cd601e733434edfd25c8944b73cda1e8ae147540bb500de39659308",
+  "finish_labels": 54709,
+  "fit_before": "2026-01-01",
+  "fit_sha256": "804b06ba48cf99b934a8ba2a34cea6559daa350cb720a5fd83201e206057ef00",
+  "history_input_sha256": "26c7d777f7f9ddd960d514c8e20bca6979b9981f85e91024d0a12f6a93fa4552",
+  "independent_day_resampling_intervals": 18,
+  "independent_labels_sha256": "0f2fecb42221d68caef3dd99fdd357c63174124b2fd11e45b2d620a30e6c9e8e",
+  "independent_metric_cells": 144,
+  "independent_roster_sha256": "1e75f4c867d1a35dfd1f55be00079fa2df85b575f5f90ef4694bb9839f24c221",
+  "independent_score_sha256": "64194baf00c93794f193df2f88cddd72e77ef2db6a01005cea80581dc649afd4",
+  "lineup_labels": 14287,
+  "model": {
+    "actual_owner_decryption_verified": false,
+    "model_sha256": "1716deb9ff1abf28c3735e3a262c2935862bdeb73b2fcf768613d0d640273f13",
+    "owner_envelope_validation": true,
+    "owner_key_fingerprint": "1963d13558d115ce261f224b97d385bd09c65a70c91fb23237f91aa9840bb3a1",
+    "sealed_model_bytes": 21482,
+    "sealed_model_sha256": "bf1defc9bab2744694ca7a5011951a8013245018864c9184d0e4fc90c81899f7"
+  },
+  "months": {
+    "2024-01": {
+      "added_release_line": 462,
+      "ambiguous_order": 53,
+      "archive_missing": 1480,
+      "known_line": 462,
+      "labeled": 2260,
+      "line_labeled": 456,
+      "not_applicable": 162,
+      "registered": 2283,
+      "roster_cars": 50,
+      "roster_names": 76
+    },
+    "2024-02": {
+      "added_release_line": 454,
+      "ambiguous_order": 72,
+      "archive_missing": 1429,
+      "known_line": 454,
+      "labeled": 2162,
+      "line_labeled": 448,
+      "not_applicable": 158,
+      "registered": 2200,
+      "roster_cars": 36,
+      "roster_names": 51
+    },
+    "2024-03": {
+      "added_release_line": 418,
+      "ambiguous_order": 67,
+      "archive_missing": 1531,
+      "known_line": 418,
+      "labeled": 2282,
+      "line_labeled": 416,
+      "not_applicable": 163,
+      "registered": 2298,
+      "roster_cars": 40,
+      "roster_names": 79
+    },
+    "2024-04": {
+      "added_release_line": 368,
+      "ambiguous_order": 45,
+      "archive_missing": 1591,
+      "known_line": 368,
+      "labeled": 2271,
+      "line_labeled": 365,
+      "not_applicable": 169,
+      "registered": 2288,
+      "roster_cars": 39,
+      "roster_names": 76
+    },
+    "2024-05": {
+      "added_release_line": 353,
+      "ambiguous_order": 71,
+      "archive_missing": 1673,
+      "known_line": 353,
+      "labeled": 2355,
+      "line_labeled": 352,
+      "not_applicable": 186,
+      "registered": 2374,
+      "roster_cars": 39,
+      "roster_names": 52
+    },
+    "2024-06": {
+      "added_release_line": 434,
+      "ambiguous_order": 42,
+      "archive_missing": 1571,
+      "known_line": 434,
+      "labeled": 2307,
+      "line_labeled": 433,
+      "not_applicable": 174,
+      "registered": 2317,
+      "roster_cars": 36,
+      "roster_names": 60
+    },
+    "2024-07": {
+      "added_release_line": 394,
+      "ambiguous_order": 41,
+      "archive_missing": 1725,
+      "known_line": 394,
+      "labeled": 2419,
+      "line_labeled": 388,
+      "not_applicable": 195,
+      "registered": 2442,
+      "roster_cars": 31,
+      "roster_names": 56
+    },
+    "2024-08": {
+      "added_release_line": 309,
+      "ambiguous_order": 21,
+      "archive_missing": 1781,
+      "known_line": 309,
+      "labeled": 2353,
+      "line_labeled": 306,
+      "not_applicable": 185,
+      "registered": 2387,
+      "roster_cars": 41,
+      "roster_names": 50
+    },
+    "2024-09": {
+      "added_release_line": 280,
+      "ambiguous_order": 30,
+      "archive_missing": 1776,
+      "known_line": 280,
+      "labeled": 2308,
+      "line_labeled": 277,
+      "not_applicable": 186,
+      "registered": 2331,
+      "roster_cars": 21,
+      "roster_names": 38
+    },
+    "2024-10": {
+      "added_release_line": 299,
+      "ambiguous_order": 22,
+      "archive_missing": 1749,
+      "known_line": 299,
+      "labeled": 2324,
+      "line_labeled": 296,
+      "not_applicable": 186,
+      "registered": 2336,
+      "roster_cars": 28,
+      "roster_names": 52
+    },
+    "2024-11": {
+      "added_release_line": 463,
+      "ambiguous_order": 54,
+      "archive_missing": 1470,
+      "known_line": 463,
+      "labeled": 2242,
+      "line_labeled": 461,
+      "not_applicable": 179,
+      "registered": 2268,
+      "roster_cars": 45,
+      "roster_names": 57
+    },
+    "2024-12": {
+      "added_release_line": 429,
+      "ambiguous_order": 68,
+      "archive_missing": 1502,
+      "known_line": 429,
+      "labeled": 2244,
+      "line_labeled": 425,
+      "not_applicable": 173,
+      "registered": 2259,
+      "roster_cars": 44,
+      "roster_names": 43
+    },
+    "2025-01": {
+      "added_release_line": 511,
+      "ambiguous_order": 62,
+      "archive_missing": 1492,
+      "known_line": 511,
+      "labeled": 2346,
+      "line_labeled": 510,
+      "not_applicable": 181,
+      "registered": 2360,
+      "roster_cars": 42,
+      "roster_names": 72
+    },
+    "2025-02": {
+      "added_release_line": 480,
+      "ambiguous_order": 39,
+      "archive_missing": 1352,
+      "known_line": 480,
+      "labeled": 2095,
+      "line_labeled": 478,
+      "not_applicable": 174,
+      "registered": 2140,
+      "roster_cars": 29,
+      "roster_names": 66
+    },
+    "2025-03": {
+      "added_release_line": 460,
+      "ambiguous_order": 54,
+      "archive_missing": 1522,
+      "known_line": 460,
+      "labeled": 2266,
+      "line_labeled": 458,
+      "not_applicable": 183,
+      "registered": 2311,
+      "roster_cars": 35,
+      "roster_names": 57
+    },
+    "2025-04": {
+      "added_release_line": 367,
+      "ambiguous_order": 50,
+      "archive_missing": 1536,
+      "known_line": 367,
+      "labeled": 2158,
+      "line_labeled": 364,
+      "not_applicable": 162,
+      "registered": 2177,
+      "roster_cars": 41,
+      "roster_names": 21
+    },
+    "2025-05": {
+      "added_release_line": 276,
+      "ambiguous_order": 44,
+      "archive_missing": 1761,
+      "known_line": 276,
+      "labeled": 2311,
+      "line_labeled": 276,
+      "not_applicable": 188,
+      "registered": 2330,
+      "roster_cars": 38,
+      "roster_names": 23
+    },
+    "2025-06": {
+      "added_release_line": 362,
+      "ambiguous_order": 55,
+      "archive_missing": 1619,
+      "known_line": 362,
+      "labeled": 2280,
+      "line_labeled": 362,
+      "not_applicable": 175,
+      "registered": 2294,
+      "roster_cars": 25,
+      "roster_names": 58
+    },
+    "2025-07": {
+      "added_release_line": 379,
+      "ambiguous_order": 53,
+      "archive_missing": 1716,
+      "known_line": 379,
+      "labeled": 2410,
+      "line_labeled": 375,
+      "not_applicable": 183,
+      "registered": 2430,
+      "roster_cars": 29,
+      "roster_names": 70
+    },
+    "2025-08": {
+      "added_release_line": 475,
+      "ambiguous_order": 49,
+      "archive_missing": 1518,
+      "known_line": 475,
+      "labeled": 2284,
+      "line_labeled": 473,
+      "not_applicable": 187,
+      "registered": 2302,
+      "roster_cars": 45,
+      "roster_names": 28
+    },
+    "2025-09": {
+      "added_release_line": 457,
+      "ambiguous_order": 56,
+      "archive_missing": 1554,
+      "known_line": 457,
+      "labeled": 2321,
+      "line_labeled": 453,
+      "not_applicable": 182,
+      "registered": 2348,
+      "roster_cars": 38,
+      "roster_names": 61
+    },
+    "2025-10": {
+      "known_line": 2087,
+      "labeled": 2271,
+      "line_labeled": 2062,
+      "registered": 2297,
+      "retained_primary_contested": 32,
+      "retained_primary_not_applicable": 176,
+      "retained_primary_partial": 2,
+      "retained_primary_used": 2087
+    },
+    "2025-11": {
+      "added_release_line": 11,
+      "ambiguous_order": 2,
+      "archive_missing": 151,
+      "known_line": 1854,
+      "labeled": 2207,
+      "line_labeled": 1841,
+      "not_applicable": 12,
+      "registered": 2222,
+      "retained_primary_contested": 30,
+      "retained_primary_not_applicable": 166,
+      "retained_primary_partial": 6,
+      "retained_primary_used": 1843,
+      "roster_cars": 1
+    },
+    "2025-12": {
+      "known_line": 2025,
+      "labeled": 2233,
+      "line_labeled": 2012,
+      "registered": 2247,
+      "retained_primary_contested": 30,
+      "retained_primary_not_applicable": 189,
+      "retained_primary_partial": 3,
+      "retained_primary_used": 2025
+    }
+  },
+  "prediction_cli_readback": {
+    "case_day": "2026-01-01",
+    "exacta_count": 42,
+    "feature_sha256": "b6e4ad0c8ceef256e343f1ea73e8bdd239854f768a71d1664538a44110e2d2ac",
+    "model_sha256": "1716deb9ff1abf28c3735e3a262c2935862bdeb73b2fcf768613d0d640273f13",
+    "pre_cutoff": false,
+    "prediction_sha256": "25a2cf3c292f722a19bae32b804e8af9f921f451b52bdaa875908318cc0d3dec",
+    "status": "READY_AND_MATCHED_ARCHIVE_REPLAY",
+    "tri_count": 210
+  },
+  "private_score_sha256": "28af040575e38af558a1335ad6bbd3edde27604b806c2135c1e7942b902edb2f",
+  "production_promotion": false,
+  "q4_control_model_sha256": "93dd8f939aac83c76f5b8204f48f476e6256481b945fcaa36ae034387506cd9a",
+  "related_tests_passed": 475,
+  "replay": {
+    "on": {
+      "coverage": {
+        "2t_MISSING": 5,
+        "2t_VALID": 3503,
+        "3t_MISSING": 5,
+        "3t_VALID": 3503,
+        "registered": 3508
+      },
+      "paired_intervals": {
+        "all": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.2566314278784945,
+              0.4031097034264325
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.030906324438495,
+              3.5133110437558703
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.45314227253817435,
+              0.14568870724146152
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -9.283817413435237,
+              2.2755918832802
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.3142992068034999,
+              0.8302735706639895
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.802976592203996,
+              1.3642837814231048
+            ]
+          }
+        },
+        "known_lines": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.28753993610223644,
+              0.3831509460993375
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.2065388902666727,
+              3.812470536517971
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.5018820577164366,
+              0.16233898044144876
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -10.321920062381562,
+              2.525388736064722
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.41348929403278334,
+              0.8621172413793096
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -3.419543312935801,
+              1.419464730883733
+            ]
+          }
+        },
+        "other_lines": {
+          "2t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              0.911854103343465
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.0,
+              2.462006079027356
+            ]
+          },
+          "3t-1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              0.0
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "3t-8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              0.0,
+              1.4367816091954022
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              0.08699952255908332,
+              4.608968328603333
+            ]
+          }
+        }
+      },
+      "payout_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+      "readback_prediction_sha256": "edc3130b656cf5dcb861f722c7ed10109ad281cce1d6b90e548ff9029cdeb218",
+      "scored": {
+        "all": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 23.9223522694833,
+                "hits": 838,
+                "net": -1607500,
+                "payout": 7150000,
+                "races": 3503,
+                "return_percent": 81.64430488153012,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 23.75107051099058,
+                "hits": 832,
+                "net": -1701750,
+                "payout": 7055750,
+                "races": 3503,
+                "return_percent": 80.56808449900086,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 23.80816443048815,
+                "hits": 834,
+                "net": -1598500,
+                "payout": 7159000,
+                "races": 3503,
+                "return_percent": 81.74707393662575,
+                "stake": 8757500
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 37.853268626891236,
+                "hits": 1326,
+                "net": -1843420,
+                "payout": 6914080,
+                "races": 3503,
+                "return_percent": 78.95038538395661,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 38.05309734513274,
+                "hits": 1333,
+                "net": -1871010,
+                "payout": 6886490,
+                "races": 3503,
+                "return_percent": 78.635341136169,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 38.08164430488153,
+                "hits": 1334,
+                "net": -1772320,
+                "payout": 6985180,
+                "races": 3503,
+                "return_percent": 79.76226091921211,
+                "stake": 8757500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 11.704253497002568,
+                "hits": 410,
+                "net": -997750,
+                "payout": 7759750,
+                "races": 3503,
+                "return_percent": 88.60690836425921,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 11.732800456751356,
+                "hits": 411,
+                "net": -783250,
+                "payout": 7974250,
+                "races": 3503,
+                "return_percent": 91.05623751070512,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 11.590065658007422,
+                "hits": 406,
+                "net": -1047750,
+                "payout": 7709750,
+                "races": 3503,
+                "return_percent": 88.03596916928348,
+                "stake": 8757500
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 47.701969740222665,
+                "hits": 1671,
+                "net": -1944670,
+                "payout": 6812830,
+                "races": 3503,
+                "return_percent": 77.79423351413074,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 47.6163288609763,
+                "hits": 1668,
+                "net": -1861770,
+                "payout": 6895730,
+                "races": 3503,
+                "return_percent": 78.74085069940051,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 47.73051669997145,
+                "hits": 1672,
+                "net": -1935530,
+                "payout": 6821970,
+                "races": 3503,
+                "return_percent": 77.89860119897232,
+                "stake": 8757500
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 19.297744790179845,
+                "hits": 676,
+                "net": -1214170,
+                "payout": 7543330,
+                "races": 3503,
+                "return_percent": 86.13565515272623,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 18.89808735369683,
+                "hits": 662,
+                "net": -1109050,
+                "payout": 7648450,
+                "races": 3503,
+                "return_percent": 87.33599771624321,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 19.212103910933486,
+                "hits": 673,
+                "net": -1261590,
+                "payout": 7495910,
+                "races": 3503,
+                "return_percent": 85.59417642021124,
+                "stake": 8757500
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 28.20439623180131,
+                "hits": 988,
+                "net": -1462230,
+                "payout": 7295270,
+                "races": 3503,
+                "return_percent": 83.30311161861262,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 28.118755352554953,
+                "hits": 985,
+                "net": -1367580,
+                "payout": 7389920,
+                "races": 3503,
+                "return_percent": 84.38389951470168,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 28.432771909791608,
+                "hits": 996,
+                "net": -1396150,
+                "payout": 7361350,
+                "races": 3503,
+                "return_percent": 84.05766485869255,
+                "stake": 8757500
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 39.85155580930631,
+                "hits": 1396,
+                "net": -1823490,
+                "payout": 6934010,
+                "races": 3503,
+                "return_percent": 79.17796174707394,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 39.708821010562374,
+                "hits": 1391,
+                "net": -1761420,
+                "payout": 6996080,
+                "races": 3503,
+                "return_percent": 79.88672566371682,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 39.965743648301455,
+                "hits": 1400,
+                "net": -1822020,
+                "payout": 6935480,
+                "races": 3503,
+                "return_percent": 79.19474735940622,
+                "stake": 8757500
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 42.2495004282044,
+                "hits": 1480,
+                "net": -1799140,
+                "payout": 6958360,
+                "races": 3503,
+                "return_percent": 79.45600913502712,
+                "stake": 8757500
+              },
+              "q4_only": {
+                "hit_percent": 42.078218669711674,
+                "hits": 1474,
+                "net": -1746450,
+                "payout": 7011050,
+                "races": 3503,
+                "return_percent": 80.05766485869255,
+                "stake": 8757500
+              },
+              "two_year_extended": {
+                "hit_percent": 42.078218669711674,
+                "hits": 1474,
+                "net": -1852870,
+                "payout": 6904630,
+                "races": 3503,
+                "return_percent": 78.8424778761062,
+                "stake": 8757500
+              }
+            }
+          }
+        },
+        "known_lines": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 23.95304568527919,
+                "hits": 755,
+                "net": -1225500,
+                "payout": 6654500,
+                "races": 3152,
+                "return_percent": 84.44796954314721,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 23.85786802030457,
+                "hits": 752,
+                "net": -1298000,
+                "payout": 6582000,
+                "races": 3152,
+                "return_percent": 83.52791878172589,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.889593908629443,
+                "hits": 753,
+                "net": -1201500,
+                "payout": 6678500,
+                "races": 3152,
+                "return_percent": 84.75253807106598,
+                "stake": 7880000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 37.46827411167513,
+                "hits": 1181,
+                "net": -1507380,
+                "payout": 6372620,
+                "races": 3152,
+                "return_percent": 80.87081218274112,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 37.753807106598984,
+                "hits": 1190,
+                "net": -1517840,
+                "payout": 6362160,
+                "races": 3152,
+                "return_percent": 80.73807106598984,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 37.848984771573605,
+                "hits": 1193,
+                "net": -1418160,
+                "payout": 6461840,
+                "races": 3152,
+                "return_percent": 82.00304568527919,
+                "stake": 7880000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 11.99238578680203,
+                "hits": 378,
+                "net": -672500,
+                "payout": 7207500,
+                "races": 3152,
+                "return_percent": 91.46573604060913,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 12.055837563451776,
+                "hits": 380,
+                "net": -419250,
+                "payout": 7460750,
+                "races": 3152,
+                "return_percent": 94.67956852791878,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.897208121827411,
+                "hits": 375,
+                "net": -683750,
+                "payout": 7196250,
+                "races": 3152,
+                "return_percent": 91.32296954314721,
+                "stake": 7880000
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 46.82741116751269,
+                "hits": 1476,
+                "net": -1694780,
+                "payout": 6185220,
+                "races": 3152,
+                "return_percent": 78.49263959390863,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 46.7005076142132,
+                "hits": 1472,
+                "net": -1592360,
+                "payout": 6287640,
+                "races": 3152,
+                "return_percent": 79.79238578680203,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.859137055837564,
+                "hits": 1477,
+                "net": -1669120,
+                "payout": 6210880,
+                "races": 3152,
+                "return_percent": 78.81827411167512,
+                "stake": 7880000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 19.47969543147208,
+                "hits": 614,
+                "net": -880880,
+                "payout": 6999120,
+                "races": 3152,
+                "return_percent": 88.82131979695431,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 19.098984771573605,
+                "hits": 602,
+                "net": -751770,
+                "payout": 7128230,
+                "races": 3152,
+                "return_percent": 90.45977157360406,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 19.416243654822335,
+                "hits": 612,
+                "net": -908390,
+                "payout": 6971610,
+                "races": 3152,
+                "return_percent": 88.4722081218274,
+                "stake": 7880000
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 28.140862944162436,
+                "hits": 887,
+                "net": -1147030,
+                "payout": 6732970,
+                "races": 3152,
+                "return_percent": 85.44378172588833,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 28.04568527918782,
+                "hits": 884,
+                "net": -1034390,
+                "payout": 6845610,
+                "races": 3152,
+                "return_percent": 86.87322335025381,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 28.45812182741117,
+                "hits": 897,
+                "net": -1049920,
+                "payout": 6830080,
+                "races": 3152,
+                "return_percent": 86.6761421319797,
+                "stake": 7880000
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 39.1497461928934,
+                "hits": 1234,
+                "net": -1555660,
+                "payout": 6324340,
+                "races": 3152,
+                "return_percent": 80.25812182741117,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 39.118020304568525,
+                "hits": 1233,
+                "net": -1457250,
+                "payout": 6422750,
+                "races": 3152,
+                "return_percent": 81.50697969543147,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 39.34010152284264,
+                "hits": 1240,
+                "net": -1532570,
+                "payout": 6347430,
+                "races": 3152,
+                "return_percent": 80.5511421319797,
+                "stake": 7880000
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 41.59263959390863,
+                "hits": 1311,
+                "net": -1534210,
+                "payout": 6345790,
+                "races": 3152,
+                "return_percent": 80.53032994923858,
+                "stake": 7880000
+              },
+              "q4_only": {
+                "hit_percent": 41.49746192893401,
+                "hits": 1308,
+                "net": -1451040,
+                "payout": 6428960,
+                "races": 3152,
+                "return_percent": 81.58578680203046,
+                "stake": 7880000
+              },
+              "two_year_extended": {
+                "hit_percent": 41.434010152284266,
+                "hits": 1306,
+                "net": -1567950,
+                "payout": 6312050,
+                "races": 3152,
+                "return_percent": 80.1021573604061,
+                "stake": 7880000
+              }
+            }
+          }
+        },
+        "other_lines": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 23.646723646723647,
+                "hits": 83,
+                "net": -382000,
+                "payout": 495500,
+                "races": 351,
+                "return_percent": 56.46723646723647,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 22.79202279202279,
+                "hits": 80,
+                "net": -403750,
+                "payout": 473750,
+                "races": 351,
+                "return_percent": 53.98860398860399,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 23.076923076923077,
+                "hits": 81,
+                "net": -397000,
+                "payout": 480500,
+                "races": 351,
+                "return_percent": 54.75783475783476,
+                "stake": 877500
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 41.31054131054131,
+                "hits": 145,
+                "net": -336040,
+                "payout": 541460,
+                "races": 351,
+                "return_percent": 61.70484330484331,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 40.74074074074074,
+                "hits": 143,
+                "net": -353170,
+                "payout": 524330,
+                "races": 351,
+                "return_percent": 59.752706552706556,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 40.17094017094017,
+                "hits": 141,
+                "net": -354160,
+                "payout": 523340,
+                "races": 351,
+                "return_percent": 59.639886039886036,
+                "stake": 877500
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 9.116809116809117,
+                "hits": 32,
+                "net": -325250,
+                "payout": 552250,
+                "races": 351,
+                "return_percent": 62.934472934472936,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 8.831908831908832,
+                "hits": 31,
+                "net": -364000,
+                "payout": 513500,
+                "races": 351,
+                "return_percent": 58.51851851851852,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 8.831908831908832,
+                "hits": 31,
+                "net": -364000,
+                "payout": 513500,
+                "races": 351,
+                "return_percent": 58.51851851851852,
+                "stake": 877500
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 55.55555555555556,
+                "hits": 195,
+                "net": -249890,
+                "payout": 627610,
+                "races": 351,
+                "return_percent": 71.52250712250712,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 55.84045584045584,
+                "hits": 196,
+                "net": -269410,
+                "payout": 608090,
+                "races": 351,
+                "return_percent": 69.2980056980057,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 55.55555555555556,
+                "hits": 195,
+                "net": -266410,
+                "payout": 611090,
+                "races": 351,
+                "return_percent": 69.63988603988604,
+                "stake": 877500
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 17.663817663817664,
+                "hits": 62,
+                "net": -333290,
+                "payout": 544210,
+                "races": 351,
+                "return_percent": 62.018233618233616,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 17.094017094017094,
+                "hits": 60,
+                "net": -357280,
+                "payout": 520220,
+                "races": 351,
+                "return_percent": 59.28433048433048,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 17.37891737891738,
+                "hits": 61,
+                "net": -353200,
+                "payout": 524300,
+                "races": 351,
+                "return_percent": 59.74928774928775,
+                "stake": 877500
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 28.774928774928775,
+                "hits": 101,
+                "net": -315200,
+                "payout": 562300,
+                "races": 351,
+                "return_percent": 64.07977207977208,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 28.774928774928775,
+                "hits": 101,
+                "net": -333190,
+                "payout": 544310,
+                "races": 351,
+                "return_percent": 62.02962962962963,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 28.205128205128204,
+                "hits": 99,
+                "net": -346230,
+                "payout": 531270,
+                "races": 351,
+                "return_percent": 60.54358974358974,
+                "stake": 877500
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 46.15384615384615,
+                "hits": 162,
+                "net": -267830,
+                "payout": 609670,
+                "races": 351,
+                "return_percent": 69.47806267806268,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 45.01424501424501,
+                "hits": 158,
+                "net": -304170,
+                "payout": 573330,
+                "races": 351,
+                "return_percent": 65.33675213675214,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 45.58404558404558,
+                "hits": 160,
+                "net": -289450,
+                "payout": 588050,
+                "races": 351,
+                "return_percent": 67.01424501424502,
+                "stake": 877500
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 48.148148148148145,
+                "hits": 169,
+                "net": -264930,
+                "payout": 612570,
+                "races": 351,
+                "return_percent": 69.80854700854701,
+                "stake": 877500
+              },
+              "q4_only": {
+                "hit_percent": 47.293447293447294,
+                "hits": 166,
+                "net": -295410,
+                "payout": 582090,
+                "races": 351,
+                "return_percent": 66.33504273504273,
+                "stake": 877500
+              },
+              "two_year_extended": {
+                "hit_percent": 47.863247863247864,
+                "hits": 168,
+                "net": -284920,
+                "payout": 592580,
+                "races": 351,
+                "return_percent": 67.53048433048433,
+                "stake": 877500
+              }
+            }
+          }
+        }
+      }
+    },
+    "q1": {
+      "coverage": {
+        "2t_MISSING": 41,
+        "2t_VALID": 6696,
+        "3t_MISSING": 41,
+        "3t_VALID": 6696,
+        "registered": 6737
+      },
+      "paired_intervals": {
+        "all": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.34386613832425417,
+              0.14959087027960935
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.4220068902492877,
+              1.321212787978549
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.41623309053069724,
+              0.1183095056274502
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.6290005735589332,
+              6.2478425147279575
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.10517341444942044,
+              0.5333154811661743
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.8301865828726533,
+              1.5651572109731307
+            ]
+          }
+        },
+        "known_lines": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.40990326282997214,
+              0.13223304500421626
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.5703820789806346,
+              1.4056604085099618
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.4678558320487411,
+              0.09986975650529613
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -3.1801815630681953,
+              6.684797599519011
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.1006377920758665,
+              0.6109996451401863
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -1.890305829419528,
+              1.7859427798621923
+            ]
+          }
+        },
+        "other_lines": {
+          "2t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.29985007496251875,
+              0.9523809523809524
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.6697650758416573,
+              2.7533830620855904
+            ]
+          },
+          "3t-1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.3262642740619902,
+              0.7144400988060908
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -0.8176422522656366,
+              7.205678973717146
+            ]
+          },
+          "3t-8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.8535459402641624,
+              0.5008556624474455
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -3.757160120845922,
+              1.3825929339477712
+            ]
+          }
+        }
+      },
+      "payout_sha256": "3c422d0f20d7285625eb12b61ba5c64b7da1726e330ad27bb8dbceaf2563b36e",
+      "readback_prediction_sha256": "d417f183e20c934785e9334ead62b5c9d39c67f93ca7739519f77514a8d8c0ab",
+      "scored": {
+        "all": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 23.820191158900837,
+                "hits": 1595,
+                "net": -3873000,
+                "payout": 12867000,
+                "races": 6696,
+                "return_percent": 76.86379928315412,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 23.879928315412187,
+                "hits": 1599,
+                "net": -3786000,
+                "payout": 12954000,
+                "races": 6696,
+                "return_percent": 77.38351254480287,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.79032258064516,
+                "hits": 1593,
+                "net": -3795000,
+                "payout": 12945000,
+                "races": 6696,
+                "return_percent": 77.32974910394265,
+                "stake": 16740000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 37.72401433691756,
+                "hits": 2526,
+                "net": -3981960,
+                "payout": 12758040,
+                "races": 6696,
+                "return_percent": 76.21290322580646,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 37.58960573476703,
+                "hits": 2517,
+                "net": -4029840,
+                "payout": 12710160,
+                "races": 6696,
+                "return_percent": 75.9268817204301,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 37.69414575866189,
+                "hits": 2524,
+                "net": -4012740,
+                "payout": 12727260,
+                "races": 6696,
+                "return_percent": 76.02903225806452,
+                "stake": 16740000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 12.007168458781361,
+                "hits": 804,
+                "net": -2462750,
+                "payout": 14277250,
+                "races": 6696,
+                "return_percent": 85.28823178016727,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 12.051971326164875,
+                "hits": 807,
+                "net": -2744500,
+                "payout": 13995500,
+                "races": 6696,
+                "return_percent": 83.60513739545998,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.9026284348865,
+                "hits": 797,
+                "net": -2473750,
+                "payout": 14266250,
+                "races": 6696,
+                "return_percent": 85.22252090800478,
+                "stake": 16740000
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 48.13321385902031,
+                "hits": 3223,
+                "net": -3517880,
+                "payout": 13222120,
+                "races": 6696,
+                "return_percent": 78.98518518518519,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 47.99880525686977,
+                "hits": 3214,
+                "net": -3569450,
+                "payout": 13170550,
+                "races": 6696,
+                "return_percent": 78.67712066905615,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 48.058542413381126,
+                "hits": 3218,
+                "net": -3581440,
+                "payout": 13158560,
+                "races": 6696,
+                "return_percent": 78.60549581839905,
+                "stake": 16740000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 18.906810035842295,
+                "hits": 1266,
+                "net": -3031010,
+                "payout": 13708990,
+                "races": 6696,
+                "return_percent": 81.89360812425329,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 18.832138590203105,
+                "hits": 1261,
+                "net": -3294580,
+                "payout": 13445420,
+                "races": 6696,
+                "return_percent": 80.31911589008364,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 19.026284348864994,
+                "hits": 1274,
+                "net": -2962150,
+                "payout": 13777850,
+                "races": 6696,
+                "return_percent": 82.30495818399044,
+                "stake": 16740000
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 28.330346475507767,
+                "hits": 1897,
+                "net": -3279960,
+                "payout": 13460040,
+                "races": 6696,
+                "return_percent": 80.40645161290323,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 27.822580645161292,
+                "hits": 1863,
+                "net": -3328750,
+                "payout": 13411250,
+                "races": 6696,
+                "return_percent": 80.11499402628435,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 28.12126642771804,
+                "hits": 1883,
+                "net": -3267860,
+                "payout": 13472140,
+                "races": 6696,
+                "return_percent": 80.47873357228195,
+                "stake": 16740000
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 39.7700119474313,
+                "hits": 2663,
+                "net": -3613890,
+                "payout": 13126110,
+                "races": 6696,
+                "return_percent": 78.41164874551971,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 39.66547192353644,
+                "hits": 2656,
+                "net": -3638010,
+                "payout": 13101990,
+                "races": 6696,
+                "return_percent": 78.26756272401434,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 39.87455197132616,
+                "hits": 2670,
+                "net": -3658400,
+                "payout": 13081600,
+                "races": 6696,
+                "return_percent": 78.1457586618877,
+                "stake": 16740000
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 42.204301075268816,
+                "hits": 2826,
+                "net": -3571510,
+                "payout": 13168490,
+                "races": 6696,
+                "return_percent": 78.66481481481482,
+                "stake": 16740000
+              },
+              "q4_only": {
+                "hit_percent": 42.18936678614098,
+                "hits": 2825,
+                "net": -3614170,
+                "payout": 13125830,
+                "races": 6696,
+                "return_percent": 78.40997610513739,
+                "stake": 16740000
+              },
+              "two_year_extended": {
+                "hit_percent": 42.45818399044205,
+                "hits": 2843,
+                "net": -3517760,
+                "payout": 13222240,
+                "races": 6696,
+                "return_percent": 78.98590203106332,
+                "stake": 16740000
+              }
+            }
+          }
+        },
+        "known_lines": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 23.107438016528924,
+                "hits": 1398,
+                "net": -3456000,
+                "payout": 11669000,
+                "races": 6050,
+                "return_percent": 77.15041322314049,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 23.206611570247933,
+                "hits": 1404,
+                "net": -3330500,
+                "payout": 11794500,
+                "races": 6050,
+                "return_percent": 77.98016528925619,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 23.074380165289256,
+                "hits": 1396,
+                "net": -3344000,
+                "payout": 11781000,
+                "races": 6050,
+                "return_percent": 77.89090909090909,
+                "stake": 15125000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 36.72727272727273,
+                "hits": 2222,
+                "net": -3533220,
+                "payout": 11591780,
+                "races": 6050,
+                "return_percent": 76.63986776859504,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 36.62809917355372,
+                "hits": 2216,
+                "net": -3557900,
+                "payout": 11567100,
+                "races": 6050,
+                "return_percent": 76.47669421487603,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 36.743801652892564,
+                "hits": 2223,
+                "net": -3540920,
+                "payout": 11584080,
+                "races": 6050,
+                "return_percent": 76.58895867768595,
+                "stake": 15125000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 11.438016528925619,
+                "hits": 692,
+                "net": -2162750,
+                "payout": 12962250,
+                "races": 6050,
+                "return_percent": 85.70082644628098,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 11.454545454545455,
+                "hits": 693,
+                "net": -2492750,
+                "payout": 12632250,
+                "races": 6050,
+                "return_percent": 83.51900826446281,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 11.272727272727273,
+                "hits": 682,
+                "net": -2260250,
+                "payout": 12864750,
+                "races": 6050,
+                "return_percent": 85.05619834710744,
+                "stake": 15125000
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 46.54545454545455,
+                "hits": 2816,
+                "net": -3122830,
+                "payout": 12002170,
+                "races": 6050,
+                "return_percent": 79.35319008264463,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 46.33057851239669,
+                "hits": 2803,
+                "net": -3213720,
+                "payout": 11911280,
+                "races": 6050,
+                "return_percent": 78.75226446280992,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.396694214876035,
+                "hits": 2807,
+                "net": -3227670,
+                "payout": 11897330,
+                "races": 6050,
+                "return_percent": 78.66003305785124,
+                "stake": 15125000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 18.24793388429752,
+                "hits": 1104,
+                "net": -2600210,
+                "payout": 12524790,
+                "races": 6050,
+                "return_percent": 82.80852892561984,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 18.198347107438018,
+                "hits": 1101,
+                "net": -2877410,
+                "payout": 12247590,
+                "races": 6050,
+                "return_percent": 80.97580165289256,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 18.39669421487603,
+                "hits": 1113,
+                "net": -2564150,
+                "payout": 12560850,
+                "races": 6050,
+                "return_percent": 83.04694214876034,
+                "stake": 15125000
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 27.68595041322314,
+                "hits": 1675,
+                "net": -2751430,
+                "payout": 12373570,
+                "races": 6050,
+                "return_percent": 81.80872727272727,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 27.173553719008265,
+                "hits": 1644,
+                "net": -2793030,
+                "payout": 12331970,
+                "races": 6050,
+                "return_percent": 81.53368595041323,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 27.50413223140496,
+                "hits": 1664,
+                "net": -2746860,
+                "payout": 12378140,
+                "races": 6050,
+                "return_percent": 81.83894214876032,
+                "stake": 15125000
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 38.52892561983471,
+                "hits": 2331,
+                "net": -3153240,
+                "payout": 11971760,
+                "races": 6050,
+                "return_percent": 79.15213223140496,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 38.396694214876035,
+                "hits": 2323,
+                "net": -3197630,
+                "payout": 11927370,
+                "races": 6050,
+                "return_percent": 78.85864462809917,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 38.64462809917355,
+                "hits": 2338,
+                "net": -3204640,
+                "payout": 11920360,
+                "races": 6050,
+                "return_percent": 78.81229752066116,
+                "stake": 15125000
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 40.69421487603306,
+                "hits": 2462,
+                "net": -3147280,
+                "payout": 11977720,
+                "races": 6050,
+                "return_percent": 79.19153719008264,
+                "stake": 15125000
+              },
+              "q4_only": {
+                "hit_percent": 40.62809917355372,
+                "hits": 2458,
+                "net": -3233260,
+                "payout": 11891740,
+                "races": 6050,
+                "return_percent": 78.62307438016529,
+                "stake": 15125000
+              },
+              "two_year_extended": {
+                "hit_percent": 40.94214876033058,
+                "hits": 2477,
+                "net": -3142450,
+                "payout": 11982550,
+                "races": 6050,
+                "return_percent": 79.22347107438017,
+                "stake": 15125000
+              }
+            }
+          }
+        },
+        "other_lines": {
+          "2t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 30.4953560371517,
+                "hits": 197,
+                "net": -417000,
+                "payout": 1198000,
+                "races": 646,
+                "return_percent": 74.17956656346749,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 30.185758513931887,
+                "hits": 195,
+                "net": -455500,
+                "payout": 1159500,
+                "races": 646,
+                "return_percent": 71.79566563467492,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 30.4953560371517,
+                "hits": 197,
+                "net": -451000,
+                "payout": 1164000,
+                "races": 646,
+                "return_percent": 72.07430340557275,
+                "stake": 1615000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 47.05882352941177,
+                "hits": 304,
+                "net": -448740,
+                "payout": 1166260,
+                "races": 646,
+                "return_percent": 72.21424148606812,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 46.59442724458204,
+                "hits": 301,
+                "net": -471940,
+                "payout": 1143060,
+                "races": 646,
+                "return_percent": 70.77770897832818,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 46.59442724458204,
+                "hits": 301,
+                "net": -471820,
+                "payout": 1143180,
+                "races": 646,
+                "return_percent": 70.78513931888546,
+                "stake": 1615000
+              }
+            }
+          },
+          "3t": {
+            "1": {
+              "original_2025": {
+                "hit_percent": 17.3374613003096,
+                "hits": 112,
+                "net": -300000,
+                "payout": 1315000,
+                "races": 646,
+                "return_percent": 81.42414860681114,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 17.647058823529413,
+                "hits": 114,
+                "net": -251750,
+                "payout": 1363250,
+                "races": 646,
+                "return_percent": 84.41176470588235,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 17.80185758513932,
+                "hits": 115,
+                "net": -213500,
+                "payout": 1401500,
+                "races": 646,
+                "return_percent": 86.78018575851394,
+                "stake": 1615000
+              }
+            },
+            "12": {
+              "original_2025": {
+                "hit_percent": 63.0030959752322,
+                "hits": 407,
+                "net": -395050,
+                "payout": 1219950,
+                "races": 646,
+                "return_percent": 75.53869969040248,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 63.62229102167183,
+                "hits": 411,
+                "net": -355730,
+                "payout": 1259270,
+                "races": 646,
+                "return_percent": 77.9733746130031,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 63.62229102167183,
+                "hits": 411,
+                "net": -353770,
+                "payout": 1261230,
+                "races": 646,
+                "return_percent": 78.09473684210526,
+                "stake": 1615000
+              }
+            },
+            "2": {
+              "original_2025": {
+                "hit_percent": 25.077399380804952,
+                "hits": 162,
+                "net": -430800,
+                "payout": 1184200,
+                "races": 646,
+                "return_percent": 73.3250773993808,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 24.76780185758514,
+                "hits": 160,
+                "net": -417170,
+                "payout": 1197830,
+                "races": 646,
+                "return_percent": 74.16904024767801,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 24.922600619195048,
+                "hits": 161,
+                "net": -398000,
+                "payout": 1217000,
+                "races": 646,
+                "return_percent": 75.3560371517028,
+                "stake": 1615000
+              }
+            },
+            "4": {
+              "original_2025": {
+                "hit_percent": 34.36532507739938,
+                "hits": 222,
+                "net": -528530,
+                "payout": 1086470,
+                "races": 646,
+                "return_percent": 67.27368421052631,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 33.90092879256966,
+                "hits": 219,
+                "net": -535720,
+                "payout": 1079280,
+                "races": 646,
+                "return_percent": 66.82848297213623,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 33.90092879256966,
+                "hits": 219,
+                "net": -521000,
+                "payout": 1094000,
+                "races": 646,
+                "return_percent": 67.73993808049535,
+                "stake": 1615000
+              }
+            },
+            "8": {
+              "original_2025": {
+                "hit_percent": 51.39318885448916,
+                "hits": 332,
+                "net": -460650,
+                "payout": 1154350,
+                "races": 646,
+                "return_percent": 71.47678018575851,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 51.54798761609907,
+                "hits": 333,
+                "net": -440380,
+                "payout": 1174620,
+                "races": 646,
+                "return_percent": 72.73188854489165,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 51.39318885448916,
+                "hits": 332,
+                "net": -453760,
+                "payout": 1161240,
+                "races": 646,
+                "return_percent": 71.90340557275542,
+                "stake": 1615000
+              }
+            },
+            "9": {
+              "original_2025": {
+                "hit_percent": 56.34674922600619,
+                "hits": 364,
+                "net": -424230,
+                "payout": 1190770,
+                "races": 646,
+                "return_percent": 73.73188854489165,
+                "stake": 1615000
+              },
+              "q4_only": {
+                "hit_percent": 56.811145510835914,
+                "hits": 367,
+                "net": -380910,
+                "payout": 1234090,
+                "races": 646,
+                "return_percent": 76.41424148606811,
+                "stake": 1615000
+              },
+              "two_year_extended": {
+                "hit_percent": 56.656346749226,
+                "hits": 366,
+                "net": -375310,
+                "payout": 1239690,
+                "races": 646,
+                "return_percent": 76.7609907120743,
+                "stake": 1615000
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "scope": "RETROSPECTIVE_RESEARCH_REUSED_2026_EVALUATION_NOT_PROSPECTIVE",
+  "years": {
+    "2024": {
+      "added_release_line": 4663,
+      "ambiguous_order": 586,
+      "applicable_without_verified_order": 21004,
+      "archive_missing": 19278,
+      "known_line": 4663,
+      "labeled": 27527,
+      "line_labeled": 4623,
+      "line_not_applicable": 2116,
+      "not_applicable": 2116,
+      "registered": 27783,
+      "roster_cars": 450,
+      "roster_names": 690
+    },
+    "2025": {
+      "added_release_line": 3778,
+      "ambiguous_order": 464,
+      "applicable_without_verified_order": 15567,
+      "archive_missing": 14221,
+      "known_line": 9733,
+      "labeled": 27182,
+      "line_labeled": 9664,
+      "line_not_applicable": 2158,
+      "not_applicable": 1627,
+      "registered": 27458,
+      "retained_primary_contested": 92,
+      "retained_primary_not_applicable": 531,
+      "retained_primary_partial": 11,
+      "retained_primary_used": 5955,
+      "roster_cars": 323,
+      "roster_names": 456
+    }
+  }
+}
