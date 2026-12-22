@@ -1,0 +1,92 @@
+"""Unit tests for Keirin v4.6 Deep Chaos Module (Pillars #2 through #8)."""
+from __future__ import annotations
+
+from race_ai import keirin_v46_deep_chaos as v46
+
+
+def test_same_day_venue_bias_and_odds_drops():
+    races = [
+        {'venue_name': '立川', 'rno': 1, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
+         'settlement': {'tri_combo': '3-1-5', 'kimarite': '差し'}},
+        {'venue_name': '立川', 'rno': 2, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
+         'settlement': {'tri_combo': '5-3-2', 'kimarite': '差し'}},
+        {'venue_name': '立川', 'rno': 3, 'line_groups': [[1, 2], [3, 4], [5, 6, 7]],
+         'settlement': {'tri_combo': '2-5-1', 'kimarite': '差し'}},
+        # Later race (rno 8) must NOT leak into rno 5
+        {'venue_name': '立川', 'rno': 8, 'line_groups': [[1, 2], [3, 4]],
+         'settlement': {'tri_combo': '1-2-3', 'kimarite': '逃げ'}},
+    ]
+    bias = v46.compute_same_day_venue_bias(races, '立川', current_rno=5)
+    assert bias['n'] == 3
+    assert bias['day_cross_rate'] > 0.70
+    assert 'スジ違い多発' in bias['label']
+
+    drops = v46.track_live_odds_drops(
+        prev_odds_2t={'1-2': 5.0, '4-7': 45.0},
+        curr_odds_2t={'1-2': 4.8, '4-7': 18.0},
+        prev_odds_3t={'4-7-2': 180.0},
+        curr_odds_3t={'4-7-2': 75.0},
+    )
+    assert len(drops) == 2
+    assert drops[0]['combo'] == '4-7' and drops[0]['ratio'] == 2.5
+
+
+def test_bank_perimeter_and_timeband():
+    assert v46.get_bank_perimeter('大宮') == 500
+    assert v46.get_bank_perimeter('松戸') == 333
+    assert v46.get_bank_perimeter('立川') == 400
+    assert v46.get_timeband_code('ミッドナイト競輪', '21:10') == 2
+    assert v46.get_timeband_code('F2ナイター', '18:30') == 1
+    assert v46.get_timeband_code('モーニング7', '09:00') == 3
+
+
+def test_v46_deep_chaos_end_to_end_with_bundle():
+    bundle = v46.load_v46_deep_bundle()
+    assert bundle is not None
+    assert len(bundle.riders) >= 2000
+    assert len(bundle.pairs) >= 10000
+    assert len(bundle.h2h) >= 30000
+
+    # Pick real rider names from bundle to exercise synergy/profile lookup
+    sample_names = list(bundle.riders.keys())[:7]
+    car_to_name = {i + 1: sample_names[i] for i in range(7)}
+
+    card = {
+        'venue_name': '大宮',
+        'title': 'ミッドナイト競輪',
+        'race_type': 'A級特選',
+        'cutoff_jst': '21:20',
+        'is_girls': False,
+        'line_groups': [[1, 2], [3, 4], [5, 6], [7]],
+        'riders': [
+            {'car': i + 1, 'name': sample_names[i], 'points': 88.0 - i * 0.3,
+             'style': ('逃' if i in (0, 2, 4) else '追'), 'gear': 3.92 + (0.08 if i == 0 else 0.0)}
+            for i in range(7)
+        ],
+    }
+    cars = list(range(1, 8))
+    base_tri = {}
+    for a in cars:
+        for b in cars:
+            if b == a:
+                continue
+            for c in cars:
+                if c in (a, b):
+                    continue
+                base_tri[(a, b, c)] = (10 - a) * (9 - b) * (8 - c)
+    s = sum(base_tri.values())
+    base_tri = {k: v / s for k, v in base_tri.items()}
+
+    res = v46.enhance_race_with_v46_deep_chaos(
+        base_tri=base_tri,
+        card=card,
+        car_to_name=car_to_name,
+        same_day_bias={'n': 4, 'day_sashi_rate': 0.65, 'day_nige_rate': 0.15, 'day_cross_rate': 0.65, 'label': '本日大宮スジ違い多発(3/4R)'},
+        odds_drop_alerts=[{'bet': '2車単', 'combo': '5-7', 'prev': 40.0, 'curr': 16.0, 'ratio': 2.5, 'label': '2車単5-7(40.0→16.0倍/2.5x急落)'}],
+        bundle=bundle,
+    )
+    assert res['verdict_code'] in ('PLAY', 'CAUTIOUS', 'KEN')
+    assert 0.0 < res['readable_pct'] < 100.0
+    assert res['nn_top1_car'] in cars
+    assert abs(sum(res['refined_tri'].values()) - 1.0) < 1e-6
+    assert any('ミッドナイト' in t for t in res['deep_tags'])
