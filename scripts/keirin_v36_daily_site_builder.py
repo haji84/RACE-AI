@@ -42,6 +42,7 @@ from race_ai import keirin_public_live_odds as live_odds_mod
 from race_ai import keirin_stacking_ensemble as stacking
 from race_ai import keirin_v4_upset_ensemble as learned_v4
 from race_ai import keirin_v45_chaos_engine as v45_chaos
+from race_ai import keirin_v46_deep_chaos as v46_deep
 from scripts import keirin_historical_backfill as bf
 from scripts import keirin_winticket_provider as wt_provider
 from scripts import keirin_learned_order_v2_study as v2_study
@@ -60,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 16
+SITE_ALGO_VERSION = 17
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -3273,6 +3274,7 @@ def build_live_payload(
                     'venue_name': it['vname'],
                     'race_type': it['race_type'],
                     'grade': it['grade'],
+                    'cutoff_jst': it.get('cutoff_str', ''),
                     'wind_speed': it.get('wind_speed'),
                     'weather': it.get('weather'),
                 }
@@ -3287,12 +3289,28 @@ def build_live_payload(
                     mk_ord = learned_v4.derive_markets_from_stacked(v45_res['regime_tri'], gamma_trio=0.0, gamma_quinella=0.0)
                     mk_unord = mk_ord
 
+                # v4.6 Deep Chaos (Pillars #2, #4, #5, #6, #7, #8 — 100% odds-free base pass)
+                same_day_pool = list(prev_snapshots.values()) + list(all_races_map.values())
+                same_day_bias = v46_deep.compute_same_day_venue_bias(same_day_pool, it['vname'], it['rno'])
+                v46_res = v46_deep.enhance_race_with_v46_deep_chaos(
+                    base_tri=mk_ord['trifecta'],
+                    card=v45_card,
+                    car_to_name=car_to_name,
+                    v45_res=v45_res,
+                    same_day_bias=same_day_bias,
+                    odds_drop_alerts=[],
+                )
+                if v45_res.get('v45_active') and v46_res.get('refined_tri'):
+                    mk_ord = learned_v4.derive_markets_from_stacked(v46_res['refined_tri'], gamma_trio=0.0, gamma_quinella=0.0)
+                    mk_unord = mk_ord
+
                 tri_ranked = sorted(mk_ord['trifecta'].items(), key=lambda kv: (-kv[1], kv[0]))
                 exa_ranked = sorted(mk_ord['exacta'].items(), key=lambda kv: (-kv[1], kv[0]))
                 trio_ranked = sorted(mk_unord['trio'].items(), key=lambda kv: (-kv[1], kv[0]))
                 qui_ranked = sorted(mk_unord['quinella'].items(), key=lambda kv: (-kv[1], kv[0]))
             else:
                 v45_res = {}
+                v46_res = {}
                 v45_card = card
                 mk_all = learned_v4.derive_markets_from_stacked(tri_base, gamma_trio=0.0, gamma_quinella=0.0)
                 tri_ranked = sorted(mk_all['trifecta'].items(), key=lambda kv: (-kv[1], kv[0]))
@@ -3393,12 +3411,27 @@ def build_live_payload(
             ]
 
             # STRICTLY POST-PREDICTION: extract live odds (never used in model!) & compute torigami-free EV plan
+            live_odds_snap: dict[str, Any] | None = None
+            odds_drop_alerts: list[dict[str, Any]] = []
             if it['raw_settlement'] is None:
                 live_odds = extract_live_odds_post_prediction(it['rhtml'], it['cars_all'])
                 live_odds_summary = build_torigami_free_ev_plan(
                     trifecta_top12, live_odds.get('3t') or {}, budget=1000, now_hm=now_hm,
                 )
-                # Pillar 3: Post-prediction Smart-Money odds divergence & multi-bet calibration
+                # Pillar #3: Track time-series odds drops against previous snapshot
+                prev_snap = prev_snapshots.get(rid) or {}
+                prev_lo = prev_snap.get('live_odds_snapshot') or {}
+                odds_drop_alerts = v46_deep.track_live_odds_drops(
+                    prev_lo.get('2t'), live_odds.get('2t'),
+                    prev_lo.get('3t'), live_odds.get('3t'),
+                )
+                if live_odds.get('2t') or live_odds.get('3t'):
+                    live_odds_snap = {
+                        'hm': now_hm,
+                        '2t': dict(sorted((live_odds.get('2t') or {}).items(), key=lambda kv: kv[1])[:36]),
+                        '3t': dict(sorted((live_odds.get('3t') or {}).items(), key=lambda kv: kv[1])[:40]),
+                    }
+                # Pillar 3 (v4.5): Post-prediction Smart-Money odds divergence & multi-bet calibration
                 if use_v4 and v45_res and live_odds.get('2t'):
                     v45_post = v45_chaos.enhance_race_with_v45_chaos(
                         ctx=it['ctx'],
@@ -3435,6 +3468,16 @@ def build_live_payload(
                 'multibet_qui6': v45_res.get('multibet_qui6') or [],
                 'comment_notes': (v45_res.get('comment_nlp') or {}).get('notes') or [],
             } if v45_res else None
+
+            v46_summary = {
+                'chaos_verdict': v46_res.get('chaos_verdict', ''),
+                'verdict_code': v46_res.get('verdict_code', 'NORMAL'),
+                'readable_pct': v46_res.get('readable_pct', 0.0),
+                'nn_top1_car': v46_res.get('nn_top1_car'),
+                'same_day_bias': v46_res.get('same_day_bias') or {},
+                'odds_drop_alerts': odds_drop_alerts,
+                'deep_tags': v46_res.get('deep_tags') or [],
+            } if v46_res else None
 
             frozen = it['frozen']
             snapshot_kind = '当日遡及照合' if (it['raw_settlement'] is not None and frozen is None) else '事前確定'
@@ -3477,7 +3520,9 @@ def build_live_payload(
                 'trio_top10': trio_top10,
                 'quinella_top6': quinella_top6,
                 'live_odds_summary': live_odds_summary,
+                'live_odds_snapshot': live_odds_snap,
                 'v45_chaos': v45_summary,
+                'v46_deep': v46_summary,
                 'snapshot_kind': snapshot_kind,
                 'predicted_at_jst': (
                     frozen.get('predicted_at_jst')
@@ -4055,6 +4100,7 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             ],
             'liveOdds': lo,
             'v45Chaos': r.get('v45_chaos') or None,
+            'v46Deep': r.get('v46_deep') or None,
             'settlement': st_js,
             'url': r.get('url', 'https://keirin.kdreams.jp/racecard/'),
         })
@@ -5962,14 +6008,23 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         }}
 
         let v45Html = '';
-        if (r.v45Chaos) {{
-          const vc = r.v45Chaos;
+        if (r.v45Chaos || r.v46Deep) {{
+          const vc = r.v45Chaos || {{}};
+          const vd = r.v46Deep || {{}};
           const rp = vc.regime_probs || {{}};
+          const verdictColor = vd.verdict_code === 'KEN' ? '#f87171' : (vd.verdict_code === 'PLAY' ? '#34d399' : '#fbbf24');
+          const verdictHtml = vd.chaos_verdict
+            ? '<div style="margin-top:3px;font-size:11px;font-weight:800;color:' + verdictColor + ';">' + vd.chaos_verdict + '（読解度 ' + (vd.readable_pct || 0) + '%・NN推し:' + (vd.nn_top1_car || '-') + '番）</div>'
+            : '';
           const smHtml = (vc.smart_money_alerts && vc.smart_money_alerts.length)
             ? '<div style="margin-top:4px;font-size:11px;color:#fbbf24;font-weight:800;">💰 玄人買い穴馬: ' + vc.smart_money_alerts.map(a => a.label).join(' / ') + '</div>'
             : '';
-          const trigHtml = (vc.triggers && vc.triggers.length)
-            ? '<div class="exa-wrap" style="margin-top:4px;">' + vc.triggers.map(t => '<span class="reason-chip">🔥 ' + t + '</span>').join('') + '</div>'
+          const dropHtml = (vd.odds_drop_alerts && vd.odds_drop_alerts.length)
+            ? '<div style="margin-top:4px;font-size:11px;color:#fb923c;font-weight:800;">📉 大口急落: ' + vd.odds_drop_alerts.map(a => a.label).join(' / ') + '</div>'
+            : '';
+          const allTrigs = (vc.triggers || []).concat(vd.deep_tags || []);
+          const trigHtml = allTrigs.length
+            ? '<div class="exa-wrap" style="margin-top:4px;">' + allTrigs.map(t => '<span class="reason-chip">🔥 ' + t + '</span>').join('') + '</div>'
             : '';
           const chigireHtml = (vc.chigire6_picks && vc.chigire6_picks.length)
             ? '<div style="margin-top:5px;font-size:11px;"><b style="color:#f472b6;">⚡ U2番手ちぎれ6点:</b> ' + vc.chigire6_picks.map(x => x.combo).join(' / ') + '</div>'
@@ -5981,9 +6036,10 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             ? '<div style="margin-top:4px;font-size:11px;color:var(--ok);"><b>🛡️ 波乱的中重視:</b> 3連複6点 [' + vc.multibet_trio6.map(x => x.combo).join(' / ') + '] ・ 2車複6点 [' + (vc.multibet_qui6 || []).map(x => x.combo).join(' / ') + ']</div>'
             : '';
           v45Html = '<div class="subbox" style="border:1px solid rgba(244,114,182,.35);background:rgba(131,24,67,.12);">' +
-            '<div style="font-size:12px;font-weight:800;color:#f472b6;">🔥 v4.5 波乱5本柱解析（万車危険 ' + (vc.man_shaken_pct || 0) + '% / 本命飛び ' + (vc.fav_fade_pct || 0) + '%）</div>' +
+            '<div style="font-size:12px;font-weight:800;color:#f472b6;">🔥 v4.6 波乱フル解析（万車危険 ' + (vc.man_shaken_pct || 0) + '% / 本命飛び ' + (vc.fav_fade_pct || 0) + '%）</div>' +
+            verdictHtml +
             '<div class="muted" style="font-size:11px;margin-top:2px;">展開予測: スジ ' + (rp.suji || 0) + '% / ちぎれ ' + (rp.chigire || 0) + '% / 共倒れ差し ' + (rp.chaos_collapse || 0) + '%</div>' +
-            trigHtml + smHtml + chigireHtml + ffHtml + mbHtml +
+            trigHtml + smHtml + dropHtml + chigireHtml + ffHtml + mbHtml +
             '</div>';
         }}
 

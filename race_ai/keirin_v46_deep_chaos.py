@@ -1,0 +1,445 @@
+"""Keirin v4.6 Deep Chaos Module (Pillars #2 through #8).
+
+Implements all seven advanced chaos-accuracy upgrades:
+  #2 Same-day real-time venue kimarite & cross-line bias (rno < current rno)
+  #3 Live odds time-series drop tracker (detects 30m -> 10m -> 3m smart-money drops)
+  #4 Start-taking (S-rate) / Back-taking (B-rate) & Midnight car-1 front-receive rule
+  #5 Gear-ratio change (gear_diff) + Bank perimeter (333/400/500m) & Timeband affinity
+  #6 "Readable Chaos" vs "Unreadable Dice-Roll Chaos (見送り/ケン)" classifier
+  #7 Line-mate 1-2 synergy & head-to-head (H2H) clash history lookup
+  #8 Pure-NumPy Multi-Rider Self-Attention Set-ListNet Neural Network ensemble
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+import gzip
+import json
+from math import fsum, log
+from pathlib import Path
+from typing import Any
+
+import lightgbm as lgb
+import numpy as np
+
+from race_ai import keirin_v45_chaos_engine as v45
+
+MOD_DIR = Path(__file__).resolve().parent / 'models'
+DEFAULT_KEN_PATH = MOD_DIR / 'keirin_v46_ken_classifier.txt'
+DEFAULT_NET_PATH = MOD_DIR / 'keirin_v46_set_attention.npz'
+DEFAULT_PROF_PATH = MOD_DIR / 'keirin_v46_rider_profile.json.gz'
+
+BANK_333 = {'前橋', '松戸', '小田原', '伊東', '富山', '奈良', '防府'}
+BANK_500 = {'大宮', '宇都宮', '高知'}
+
+
+def get_bank_perimeter(venue_name: str) -> int:
+    vn = str(venue_name or '').replace(' レース詳細', '').strip()
+    if vn in BANK_333:
+        return 333
+    if vn in BANK_500:
+        return 500
+    return 400
+
+
+def get_timeband_code(title: str, cutoff_jst: str = '') -> int:
+    s = str(title or '')
+    if 'ミッドナイト' in s or 'ＭＮ' in s or 'MN' in s:
+        return 2
+    if 'ナイター' in s:
+        return 1
+    if 'モーニング' in s:
+        return 3
+    if cutoff_jst:
+        try:
+            hh = int(str(cutoff_jst).split(':')[0])
+            if hh >= 20:
+                return 2
+            if hh >= 17:
+                return 1
+            if hh <= 10:
+                return 3
+        except Exception:
+            pass
+    return 0
+
+
+def _norm_name(name: str) -> str:
+    return str(name or '').replace(' ', '').replace('\u3000', '').strip()
+
+
+def compute_same_day_venue_bias(
+    races_same_day: list[dict[str, Any]],
+    venue_name: str,
+    current_rno: int,
+) -> dict[str, Any]:
+    """Pillar #2: Real-time same-day venue bias from earlier settled races (rno < current_rno)."""
+    vn = str(venue_name or '').strip()
+    n = 0
+    sashi = 0
+    nige = 0
+    cross = 0
+    for r in (races_same_day or []):
+        if str(r.get('venue_name') or '').strip() != vn:
+            continue
+        if int(r.get('rno') or 99) >= int(current_rno):
+            continue
+        st = r.get('settlement')
+        if not isinstance(st, dict) or not st.get('tri_combo'):
+            continue
+        n += 1
+        kim = str(st.get('kimarite') or '')
+        if '差' in kim:
+            sashi += 1
+        elif '逃' in kim:
+            nige += 1
+        # Check cross-line 1-2 from line_groups
+        lgs = r.get('line_groups') or []
+        ctl = {int(c): li for li, g in enumerate(lgs) for c in g}
+        parts = [int(x) for x in str(st['tri_combo']).split('-') if x.isdigit()]
+        if len(parts) >= 2 and ctl and ctl.get(parts[0], -parts[0]) != ctl.get(parts[1], -parts[1]):
+            cross += 1
+
+    day_sashi = (sashi + 0.9) / (n + 2.0)
+    day_nige = (nige + 0.5) / (n + 2.0)
+    day_cross = (cross + 0.9) / (n + 2.0)
+    label = ''
+    if n >= 3:
+        if day_cross >= 0.62:
+            label = f'本日{vn}スジ違い多発({cross}/{n}R)'
+        elif day_sashi >= 0.60:
+            label = f'本日{vn}差し有利傾向({sashi}/{n}R)'
+        elif day_nige >= 0.45:
+            label = f'本日{vn}先行残り傾向({nige}/{n}R)'
+    return {
+        'n': n,
+        'day_sashi_rate': round(day_sashi, 3),
+        'day_nige_rate': round(day_nige, 3),
+        'day_cross_rate': round(day_cross, 3),
+        'label': label,
+    }
+
+
+def track_live_odds_drops(
+    prev_odds_2t: dict[str, float] | None,
+    curr_odds_2t: dict[str, float] | None,
+    prev_odds_3t: dict[str, float] | None = None,
+    curr_odds_3t: dict[str, float] | None = None,
+    min_drop_ratio: float = 1.35,
+) -> list[dict[str, Any]]:
+    """Pillar #3: Detect sharp time-series odds drops (prev -> curr) indicating late smart money."""
+    alerts: list[dict[str, Any]] = []
+    if prev_odds_2t and curr_odds_2t:
+        for comb, curr_v in curr_odds_2t.items():
+            prev_v = prev_odds_2t.get(comb)
+            if not prev_v or not curr_v or curr_v <= 0 or prev_v <= 0:
+                continue
+            ratio = float(prev_v) / float(curr_v)
+            if ratio >= min_drop_ratio and curr_v <= 60.0:
+                alerts.append({
+                    'bet': '2車単',
+                    'combo': comb,
+                    'prev': round(float(prev_v), 1),
+                    'curr': round(float(curr_v), 1),
+                    'ratio': round(ratio, 2),
+                    'label': f'2車単{comb}({prev_v:.1f}→{curr_v:.1f}倍/{ratio:.1f}x急落)',
+                })
+    if prev_odds_3t and curr_odds_3t:
+        for comb, curr_v in curr_odds_3t.items():
+            prev_v = prev_odds_3t.get(comb)
+            if not prev_v or not curr_v or curr_v <= 0 or prev_v <= 0:
+                continue
+            ratio = float(prev_v) / float(curr_v)
+            if ratio >= (min_drop_ratio + 0.15) and curr_v <= 150.0:
+                alerts.append({
+                    'bet': '3連単',
+                    'combo': comb,
+                    'prev': round(float(prev_v), 1),
+                    'curr': round(float(curr_v), 1),
+                    'ratio': round(ratio, 2),
+                    'label': f'3連単{comb}({prev_v:.1f}→{curr_v:.1f}倍/{ratio:.1f}x急落)',
+                })
+    alerts.sort(key=lambda x: -x['ratio'])
+    return alerts[:4]
+
+
+class SetAttentionInference:
+    """Pure-NumPy forward pass for Pillar #8 Self-Attention Set-ListNet."""
+    def __init__(self, weights: dict[str, np.ndarray]):
+        self.p = weights
+        self.D = int(weights['b_in'].shape[0])
+
+    @classmethod
+    def load_npz(cls, path: Path) -> 'SetAttentionInference':
+        data = np.load(str(path))
+        return cls({k: data[k].astype(np.float32) for k in data.files})
+
+    def predict_probs(self, X: np.ndarray) -> np.ndarray:
+        Z0 = X @ self.p['W_in'] + self.p['b_in']
+        H0 = np.maximum(0.0, Z0)
+        Q = H0 @ self.p['W_q']
+        K = H0 @ self.p['W_k']
+        V = H0 @ self.p['W_v']
+        S = (Q @ K.T) / np.sqrt(self.D)
+        S = S - S.max(axis=1, keepdims=True)
+        E = np.exp(S)
+        A = E / (E.sum(axis=1, keepdims=True) + 1e-9)
+        C = A @ V
+        H1 = H0 + np.maximum(0.0, C @ self.p['W_o'])
+        logits = H1 @ self.p['W_out'] + self.p['b_out']
+        ex = np.exp(logits - logits.max(axis=0, keepdims=True))
+        return ex / (ex.sum(axis=0, keepdims=True) + 1e-9)
+
+
+@dataclass
+class V46DeepBundle:
+    ken_model: lgb.Booster
+    set_net: SetAttentionInference
+    riders: dict[str, dict[str, Any]]
+    pairs: dict[str, list[int]]
+    h2h: dict[str, list[int]]
+
+
+_V46_CACHE: dict[str, V46DeepBundle] = {}
+
+
+def load_v46_deep_bundle(
+    ken_path: Path = DEFAULT_KEN_PATH,
+    net_path: Path = DEFAULT_NET_PATH,
+    prof_path: Path = DEFAULT_PROF_PATH,
+) -> V46DeepBundle | None:
+    key = f'{ken_path}|{net_path}|{prof_path}'
+    if key in _V46_CACHE:
+        return _V46_CACHE[key]
+    if not (ken_path.exists() and net_path.exists() and prof_path.exists()):
+        return None
+    with gzip.open(prof_path, 'rt', encoding='utf-8') as f:
+        prof = json.load(f)
+    bundle = V46DeepBundle(
+        ken_model=lgb.Booster(model_file=str(ken_path)),
+        set_net=SetAttentionInference.load_npz(net_path),
+        riders=prof.get('riders') or {},
+        pairs=prof.get('pairs') or {},
+        h2h=prof.get('h2h') or {},
+    )
+    _V46_CACHE[key] = bundle
+    return bundle
+
+
+def enhance_race_with_v46_deep_chaos(
+    *,
+    base_tri: dict[tuple[int, int, int], float],
+    card: dict[str, Any],
+    car_to_name: dict[int, str],
+    v45_res: dict[str, Any] | None = None,
+    same_day_bias: dict[str, Any] | None = None,
+    odds_drop_alerts: list[dict[str, Any]] | None = None,
+    bundle: V46DeepBundle | None = None,
+    w_nn: float = 0.08,
+) -> dict[str, Any]:
+    """Run Pillars #2-#8 on a race and return deep chaos diagnostics + refined distribution."""
+    if bundle is None:
+        bundle = load_v46_deep_bundle()
+    if bundle is None or not base_tri:
+        return {}
+
+    riders_list = card.get('riders') or []
+    line_groups = card.get('line_groups') or []
+    ctl = {int(c): li for li, g in enumerate(line_groups) for c in g}
+    by_l: dict[int, list[int]] = defaultdict(list)
+    for c, li in ctl.items():
+        by_l[li].append(c)
+    llen = {li: len(g) for li, g in by_l.items()}
+
+    p1: dict[int, float] = defaultdict(float)
+    p2: dict[int, float] = defaultdict(float)
+    p3: dict[int, float] = defaultdict(float)
+    cross_p = 0.0
+    for (a, b, c), p in base_tri.items():
+        p1[a] += p
+        p2[b] += p
+        p3[c] += p
+        if ctl and ctl.get(a, -a) != ctl.get(b, -b):
+            cross_p += p
+
+    vals = sorted(base_tri.values(), reverse=True)
+    top6 = fsum(vals[:6])
+    top12 = fsum(vals[:12])
+    r1_ord = [c for c, _ in sorted(p1.items(), key=lambda kv: -kv[1])]
+    fav1 = r1_ord[0]
+    f1_p = p1[fav1]
+    f2_p = p1[r1_ord[1]] if len(r1_ord) > 1 else 0.0
+    f3_p = p1[r1_ord[2]] if len(r1_ord) > 2 else 0.0
+    ent1 = -fsum(p * log(p) for p in p1.values() if p > 1e-9)
+
+    vname = str(card.get('venue_name') or card.get('venue') or '')
+    blen = get_bank_perimeter(vname)
+    tb = get_timeband_code(str(card.get('title') or card.get('race_type') or ''), str(card.get('cutoff_jst') or ''))
+    dv = same_day_bias or {'n': 0, 'day_sashi_rate': 0.45, 'day_nige_rate': 0.25, 'day_cross_rate': 0.45, 'label': ''}
+
+    n_cars = len(riders_list) or len(p1)
+    is_girls = bool(card.get('is_girls'))
+    k7, k9, _ = v45.classify_komagire(n_cars, is_girls, line_groups)
+    sizes = sorted(llen.values(), reverse=True) if llen else []
+    ng = len(sizes)
+    nm_l = sum(1 for s in sizes if s >= 2)
+    ns_l = sum(1 for s in sizes if s == 1)
+    mx = sizes[0] if sizes else 0
+
+    rider_by_car = {int(r['car']): r for r in riders_list if r.get('car') is not None}
+    pts_list = sorted((float(r['points']) for r in riders_list if r.get('points') is not None), reverse=True)
+    pts_top = pts_list[0] if pts_list else 0.0
+    g13 = (pts_list[0] - pts_list[2]) if len(pts_list) >= 3 else 0.0
+    n_nige = sum(1 for r in riders_list if '逃' in str(r.get('style') or r.get('kyaku_shitsu') or ''))
+
+    # Pillars #4, #5, #7: Per-rider signals & feature matrix for Pillar #8 Set-Attention NN
+    cars = sorted(p1.keys())
+    f1_line = ctl.get(fav1, -999) if ctl else -999
+    rows = []
+    start_leader = None
+    best_s_rate = -1.0
+    gear_alerts: list[str] = []
+    bank_specialists: list[str] = []
+    synergy_notes: list[str] = []
+    h2h_notes: list[str] = []
+
+    for car in cars:
+        rd = rider_by_car.get(car, {})
+        nm = _norm_name(car_to_name.get(car) or rd.get('name') or '')
+        prof = bundle.riders.get(nm) or {}
+        s_rate = float(prof.get('sr', 0.10))
+        b_rate = float(prof.get('br', 0.10))
+        if s_rate > best_s_rate:
+            best_s_rate = s_rate
+            start_leader = car
+
+        curr_g = float(rd.get('gear') or rd.get('gear_ratio') or prof.get('g', 3.92) or 3.92)
+        last_g = float(prof.get('g', curr_g))
+        gdiff = curr_g - last_g
+        if abs(gdiff) >= 0.07:
+            gear_alerts.append(f'{car}番ギア{"UP" if gdiff > 0 else "DOWN"}({last_g:.2f}→{curr_g:.2f})')
+
+        bn_t3 = float((prof.get('b') or {}).get(str(blen), 0.30))
+        tb_t3 = float((prof.get('t') or {}).get(str(tb), 0.30))
+        if blen in (333, 500) and bn_t3 >= 0.55 and int(prof.get('n', 0)) >= 8:
+            bank_specialists.append(f'{car}番({blen}m適性{bn_t3*100:.0f}%)')
+
+        cl = ctl.get(car, -car) if ctl else -car
+        clen = llen.get(cl, 0)
+        best_syn = 0.20
+        if cl in by_l and len(by_l[cl]) >= 2 and nm:
+            for mt in by_l[cl]:
+                if mt == car:
+                    continue
+                mnm = _norm_name(car_to_name.get(mt) or '')
+                if mnm:
+                    a_k, b_k = sorted((nm, mnm))
+                    pv = bundle.pairs.get(f'{a_k}|{b_k}')
+                    if pv:
+                        sr_p = (pv[0] + 0.8) / (pv[1] + 4.0)
+                        if sr_p > best_syn:
+                            best_syn = sr_p
+                        if car < mt and pv[1] >= 4 and (pv[0] / pv[1]) >= 0.45:
+                            synergy_notes.append(f'{car}-{mt}黄金連携({pv[0]}/{pv[1]}回ワンツー)')
+
+        hw = ht = 0.0
+        if nm:
+            for oc in cars:
+                if oc == car:
+                    continue
+                onm = _norm_name(car_to_name.get(oc) or '')
+                if not onm:
+                    continue
+                a_k, b_k = sorted((nm, onm))
+                hv = bundle.h2h.get(f'{a_k}|{b_k}')
+                if hv:
+                    w_ab, tot_ab = hv
+                    w_me = w_ab if nm == a_k else (tot_ab - w_ab)
+                    hw += w_me
+                    ht += tot_ab
+        h2h_r = (hw + 1.0) / (ht + 2.0)
+        if ht >= 8 and (hw / ht) >= 0.65:
+            h2h_notes.append(f'{car}番直接対決強({int(hw)}/{int(ht)}勝)')
+
+        st_str = str(rd.get('style') or rd.get('kyaku_shitsu') or '')
+        pts_v = float(rd.get('points') or 0.0)
+        rows.append([
+            p1[car], p2[car], p3[car],
+            p1[car], p2[car], p3[car],
+            (pts_top - pts_v) / 10.0,
+            int('逃' in st_str or st_str == 'NIGE'),
+            int('両' in st_str or st_str == 'ALLROUND'),
+            int('追' in st_str or st_str in ('MARK', 'SASHI')),
+            clen / 4.0, int(clen == 1), int(bool(ctl) and cl == f1_line and car != fav1), int(car == fav1),
+            s_rate, b_rate, int(tb == 2 and car == 1), car / 9.0,
+            gdiff * 5.0, bn_t3, tb_t3, best_syn, h2h_r,
+            float(dv['day_sashi_rate']), float(dv['day_nige_rate']), float(dv['day_cross_rate']),
+            top6, n_nige / 5.0,
+        ])
+
+    # Pillar #6: "Readable Chaos" vs "Unreadable Dice-Roll (見送り/ケン)" Classifier
+    u1_agree = 1
+    if v45_res and v45_res.get('cross12_picks'):
+        u1_agree = int(str(v45_res['cross12_picks'][0]['combo']).startswith(f'{fav1}-'))
+    ken_vec = np.array([[
+        top6, top12, f1_p, f2_p, f1_p - f2_p, f1_p - f3_p,
+        ent1, cross_p, n_cars, int(is_girls), ng, nm_l, ns_l, mx, k7, k9,
+        n_nige, u1_agree, blen / 500.0, tb,
+        float(dv['day_sashi_rate']), float(dv['day_nige_rate']), float(dv['day_cross_rate']),
+        float(dv['n']) / 12.0, g13,
+    ]], dtype=np.float32)
+    readable_prob = float(bundle.ken_model.predict(ken_vec)[0])
+    if top6 >= 0.30:
+        chaos_verdict = '堅実〜標準(v4.4軸)'
+        verdict_code = 'NORMAL'
+    elif readable_prob >= 0.34:
+        chaos_verdict = '🔥 読める波乱・勝負OK'
+        verdict_code = 'PLAY'
+    elif readable_prob >= 0.27:
+        chaos_verdict = '⚠️ 標準波乱・厳選推奨'
+        verdict_code = 'CAUTIOUS'
+    else:
+        chaos_verdict = '🚫 サイコロ波乱・見送り(ケン)推奨'
+        verdict_code = 'KEN'
+
+    # Pillar #8: Pure-NumPy Set-Attention Neural Net residual blend (light w_nn=0.08 on chaos races!)
+    refined_tri = base_tri
+    nn_top1_car = fav1
+    if rows:
+        P_nn = bundle.set_net.predict_probs(np.array(rows, dtype=np.float32))
+        p1_nn = {c: float(P_nn[i, 0]) for i, c in enumerate(cars)}
+        p2_nn = {c: float(P_nn[i, 1]) for i, c in enumerate(cars)}
+        p3_nn = {c: float(P_nn[i, 2]) for i, c in enumerate(cars)}
+        nn_top1_car = max(p1_nn, key=p1_nn.get)
+        if top6 < 0.30 and w_nn > 0.0:
+            blended = {}
+            for t, pt in base_tri.items():
+                a, b, c = t
+                pn = p1_nn.get(a, 1e-4) * p2_nn.get(b, 1e-4) * p3_nn.get(c, 1e-4)
+                blended[t] = (max(1e-9, pt) ** (1.0 - w_nn)) * (max(1e-9, pn) ** w_nn)
+            sb = fsum(blended.values()) or 1.0
+            refined_tri = {t: v / sb for t, v in blended.items()}
+
+    # Build concise tags for UI
+    deep_tags: list[str] = []
+    if dv.get('label'):
+        deep_tags.append(dv['label'])
+    if tb == 2:
+        deep_tags.append('ミッドナイト(1番車前受け優位)')
+    elif start_leader is not None and best_s_rate >= 0.22:
+        deep_tags.append(f'初手S最有力:{start_leader}番(S率{best_s_rate*100:.0f}%)')
+    deep_tags.extend(gear_alerts[:2])
+    deep_tags.extend(bank_specialists[:2])
+    deep_tags.extend(synergy_notes[:2])
+    deep_tags.extend(h2h_notes[:2])
+
+    return {
+        'chaos_verdict': chaos_verdict,
+        'verdict_code': verdict_code,
+        'readable_pct': round(readable_prob * 100.0, 1),
+        'nn_top1_car': nn_top1_car,
+        'same_day_bias': dv,
+        'odds_drop_alerts': odds_drop_alerts or [],
+        'deep_tags': deep_tags[:6],
+        'refined_tri': refined_tri,
+    }
