@@ -114,3 +114,58 @@ def test_ev_selection_and_kelly_plan():
     res_low = v46.compute_ev_selection_and_kelly_plan(tri, odds_3t=low_odds, k=12, budget=2400)
     assert res_low['ev_code'] == 'EV_LOW'
 
+
+def test_v50_core_calibration():
+    v50_bundle = v46.load_v50_core_bundle()
+    assert v50_bundle is not None
+    v46_bundle = v46.load_v46_deep_bundle()
+    assert v46_bundle is not None
+
+    sample_names = list(v46_bundle.riders.keys())[:7]
+    car_to_name = {i + 1: sample_names[i] for i in range(7)}
+    card = {
+        'venue_name': '立川',
+        'title': 'F1 ナイター',
+        'race_type': 'S級特選',
+        'cutoff_jst': '18:30',
+        'weather': '晴',
+        'wind_speed': '3.5m',
+        'is_girls': False,
+        'line_groups': [[1, 2], [3, 4], [5, 6], [7]],
+        'riders': [
+            {'car': i + 1, 'name': sample_names[i], 'points': 105.0 - i * 1.2,
+             'style': ('逃' if i in (0, 2) else ('両' if i == 4 else '追')),
+             'gear': 3.92}
+            for i in range(7)
+        ],
+    }
+    cars = list(range(1, 8))
+    base_tri = {}
+    for a in cars:
+        for b in cars:
+            if b == a:
+                continue
+            for c in cars:
+                if c in (a, b):
+                    continue
+                base_tri[(a, b, c)] = (10 - a) * (9 - b) * (8 - c)
+    s = sum(base_tri.values())
+    base_tri = {k: v / s for k, v in base_tri.items()}
+
+    calibrated = v46.apply_v50_core_calibration(
+        base_tri,
+        card,
+        car_to_name,
+        same_day_bias={'n': 5, 'day_sashi_rate': 0.60, 'day_nige_rate': 0.20, 'day_cross_rate': 0.55},
+        v46_bundle=v46_bundle,
+        v50_bundle=v50_bundle,
+        alpha=0.75,
+    )
+    assert len(calibrated) == len(base_tri)
+    assert abs(sum(calibrated.values()) - 1.0) < 1e-6
+    assert all(v > 0.0 for v in calibrated.values())
+    # Calibration actually shifts probabilities away from raw base_tri
+    max_diff = max(abs(calibrated[k] - base_tri[k]) for k in base_tri)
+    assert max_diff > 1e-4
+
+

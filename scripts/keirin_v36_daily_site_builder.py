@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 18
+SITE_ALGO_VERSION = 19
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -3268,7 +3268,7 @@ def build_live_payload(
                 mk_ord = learned_v4.derive_markets_from_stacked(tri_stacked, gamma_trio=0.0, gamma_quinella=0.0)
                 mk_unord = learned_v4.derive_markets_from_stacked(tri_base, gamma_trio=0.0, gamma_quinella=0.0)
 
-                # v4.5 All-5-Pillars Chaos Engine (100% odds-free base pass: Mixture of Regimes + Env + Comment NLP)
+                # v5.0 Core Feature Upgrade (47-feature S/B/Gear/Bank/Synergy/H2H/SameDay calibration on ALL races, 100% odds-free)
                 v45_card = {
                     **card,
                     'venue_name': it['vname'],
@@ -3278,6 +3278,20 @@ def build_live_payload(
                     'wind_speed': it.get('wind_speed'),
                     'weather': it.get('weather'),
                 }
+                same_day_pool = list(prev_snapshots.values()) + list(all_races_map.values())
+                same_day_bias = v46_deep.compute_same_day_venue_bias(same_day_pool, it['vname'], it['rno'])
+                tri_v50 = v46_deep.apply_v50_core_calibration(
+                    mk_ord['trifecta'],
+                    v45_card,
+                    car_to_name,
+                    same_day_bias=same_day_bias,
+                    alpha=0.75,
+                )
+                if tri_v50 is not mk_ord['trifecta']:
+                    mk_ord = learned_v4.derive_markets_from_stacked(tri_v50, gamma_trio=0.0, gamma_quinella=0.0)
+                    mk_unord = mk_ord
+
+                # v4.5 All-5-Pillars Chaos Engine (100% odds-free base pass: Mixture of Regimes + Env + Comment NLP)
                 v45_res = v45_chaos.enhance_race_with_v45_chaos(
                     ctx=it['ctx'],
                     base_tri=mk_ord['trifecta'],
@@ -3290,8 +3304,6 @@ def build_live_payload(
                     mk_unord = mk_ord
 
                 # v4.6 Deep Chaos (Pillars #2, #4, #5, #6, #7, #8 — 100% odds-free base pass)
-                same_day_pool = list(prev_snapshots.values()) + list(all_races_map.values())
-                same_day_bias = v46_deep.compute_same_day_venue_bias(same_day_pool, it['vname'], it['rno'])
                 v46_res = v46_deep.enhance_race_with_v46_deep_chaos(
                     base_tri=mk_ord['trifecta'],
                     card=v45_card,
@@ -3573,7 +3585,11 @@ def build_live_payload(
     jusho_meetings = build_jusho_meetings(all_races, jusho_meta, qui_full_by_rid=qui_full_by_rid)
 
     return {
-        'model_suite': v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k',
+        'model_suite': (
+            'v5.0-78k-hybrid'
+            if (use_v4 and v4_suite is not None and v46_deep.load_v50_core_bundle() is not None)
+            else (v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k')
+        ),
         'today_ymd': today_ymd,
         'generated_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
         'day_label_ja': day_label_ja,
