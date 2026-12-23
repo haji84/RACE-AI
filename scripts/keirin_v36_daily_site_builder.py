@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 17
+SITE_ALGO_VERSION = 18
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -3413,11 +3413,21 @@ def build_live_payload(
             # STRICTLY POST-PREDICTION: extract live odds (never used in model!) & compute torigami-free EV plan
             live_odds_snap: dict[str, Any] | None = None
             odds_drop_alerts: list[dict[str, Any]] = []
+            ev_kelly: dict[str, Any] = {'available': False, 'ev_code': 'NO_ODDS', 'ev_verdict': '', 'basket_ev_pct': None, 'kelly_plan': []}
             if it['raw_settlement'] is None:
                 live_odds = extract_live_odds_post_prediction(it['rhtml'], it['cars_all'])
                 live_odds_summary = build_torigami_free_ev_plan(
                     trifecta_top12, live_odds.get('3t') or {}, budget=1000, now_hm=now_hm,
                 )
+                # Step 1: Post-prediction EV race selection & fixed-ticket Kelly-tilt allocation
+                if use_v4 and (live_odds.get('3t') or live_odds.get('2t')):
+                    ev_kelly = v46_deep.compute_ev_selection_and_kelly_plan(
+                        mk_ord['trifecta'],
+                        odds_3t=live_odds.get('3t'),
+                        odds_2t=live_odds.get('2t'),
+                        k=12,
+                        budget=2400,
+                    )
                 # Pillar #3: Track time-series odds drops against previous snapshot
                 prev_snap = prev_snapshots.get(rid) or {}
                 prev_lo = prev_snap.get('live_odds_snapshot') or {}
@@ -3477,6 +3487,7 @@ def build_live_payload(
                 'same_day_bias': v46_res.get('same_day_bias') or {},
                 'odds_drop_alerts': odds_drop_alerts,
                 'deep_tags': v46_res.get('deep_tags') or [],
+                'ev_kelly': ev_kelly,
             } if v46_res else None
 
             frozen = it['frozen']
@@ -6022,6 +6033,13 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           const dropHtml = (vd.odds_drop_alerts && vd.odds_drop_alerts.length)
             ? '<div style="margin-top:4px;font-size:11px;color:#fb923c;font-weight:800;">📉 大口急落: ' + vd.odds_drop_alerts.map(a => a.label).join(' / ') + '</div>'
             : '';
+          const ek = vd.ev_kelly || {{}};
+          const evCol = ek.ev_code === 'EV_STRONG' ? '#34d399' : (ek.ev_code === 'EV_OK' ? '#fbbf24' : '#94a3b8');
+          const evKellyHtml = ek.available
+            ? '<div style="margin-top:4px;font-size:11px;"><b style="color:' + evCol + ';">' + ek.ev_verdict + '</b>' +
+              (ek.kelly_plan && ek.kelly_plan.length ? '<div class="muted" style="font-size:10.5px;margin-top:1px;">ケリー傾斜上位: ' + ek.kelly_plan.slice(0, 6).map(x => x.combo + '(' + x.stake + '円)').join(' / ') + '</div>' : '') +
+              '</div>'
+            : '';
           const allTrigs = (vc.triggers || []).concat(vd.deep_tags || []);
           const trigHtml = allTrigs.length
             ? '<div class="exa-wrap" style="margin-top:4px;">' + allTrigs.map(t => '<span class="reason-chip">🔥 ' + t + '</span>').join('') + '</div>'
@@ -6037,7 +6055,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
             : '';
           v45Html = '<div class="subbox" style="border:1px solid rgba(244,114,182,.35);background:rgba(131,24,67,.12);">' +
             '<div style="font-size:12px;font-weight:800;color:#f472b6;">🔥 v4.6 波乱フル解析（万車危険 ' + (vc.man_shaken_pct || 0) + '% / 本命飛び ' + (vc.fav_fade_pct || 0) + '%）</div>' +
-            verdictHtml +
+            verdictHtml + evKellyHtml +
             '<div class="muted" style="font-size:11px;margin-top:2px;">展開予測: スジ ' + (rp.suji || 0) + '% / ちぎれ ' + (rp.chigire || 0) + '% / 共倒れ差し ' + (rp.chaos_collapse || 0) + '%</div>' +
             trigHtml + smHtml + dropHtml + chigireHtml + ffHtml + mbHtml +
             '</div>';

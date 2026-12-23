@@ -443,3 +443,115 @@ def enhance_race_with_v46_deep_chaos(
         'deep_tags': deep_tags[:6],
         'refined_tri': refined_tri,
     }
+
+
+def compute_ev_selection_and_kelly_plan(
+    tri_probs: dict[tuple[int, int, int], float],
+    *,
+    odds_3t: dict[str, float] | None = None,
+    odds_2t: dict[str, float] | None = None,
+    k: int = 12,
+    budget: int = 1200,
+) -> dict[str, Any]:
+    """Strictly post-prediction fixed-ticket EV race selector & Kelly-tilt allocator.
+
+    Keeps ticket count strictly fixed at ``k`` and total stake strictly equal to ``budget``
+    (100-yen increments, >=100 yen per ticket). Uses live 3連単 odds directly when available,
+    falling back to 2車単-implied 3連単 odds proxy ``(odds_2t / P(c3|c1,c2)) * 0.90``.
+    """
+    if not tri_probs or (not odds_3t and not odds_2t):
+        return {
+            'available': False,
+            'ev_code': 'NO_ODDS',
+            'ev_verdict': '',
+            'basket_ev_pct': None,
+            'kelly_plan': [],
+        }
+
+    exa_p: dict[str, float] = defaultdict(float)
+    for (a, b, c), p in tri_probs.items():
+        exa_p[f'{a}-{b}'] += float(p)
+
+    ranked = sorted(tri_probs.items(), key=lambda kv: -kv[1])[:k]
+    if not ranked:
+        return {
+            'available': False,
+            'ev_code': 'NO_ODDS',
+            'ev_verdict': '',
+            'basket_ev_pct': None,
+            'kelly_plan': [],
+        }
+
+    o3 = odds_3t or {}
+    o2 = odds_2t or {}
+    rows: list[dict[str, Any]] = []
+    valid_ev_cnt = 0
+    for t, p in ranked:
+        comb = f'{t[0]}-{t[1]}-{t[2]}'
+        ek = f'{t[0]}-{t[1]}'
+        ov = float(o3.get(comb) or 0.0)
+        if ov <= 0.0 and o2.get(ek):
+            p3_cond = float(p) / max(1e-6, exa_p[ek])
+            ov = (float(o2[ek]) / max(0.08, p3_cond)) * 0.90
+        ev = float(p) * ov if ov > 0.0 else 0.0
+        if ov > 0.0:
+            valid_ev_cnt += 1
+        rows.append({'combo': comb, 'prob': float(p), 'odds': ov, 'ev': ev})
+
+    if valid_ev_cnt == 0:
+        return {
+            'available': False,
+            'ev_code': 'NO_ODDS',
+            'ev_verdict': '',
+            'basket_ev_pct': None,
+            'kelly_plan': [],
+        }
+
+    basket_ev = fsum(r['ev'] for r in rows) / max(1, len(rows))
+    if basket_ev >= 1.10:
+        ev_code = 'EV_STRONG'
+        ev_verdict = f'💎 EV超厳選・勝負推奨（期待回収 {basket_ev*100:.0f}%）'
+    elif basket_ev >= 0.95:
+        ev_code = 'EV_OK'
+        ev_verdict = f'🔥 EV合格・参加OK（期待回収 {basket_ev*100:.0f}%）'
+    else:
+        ev_code = 'EV_LOW'
+        ev_verdict = f'⚠️ EV不足・見送り推奨（期待回収 {basket_ev*100:.0f}%）'
+
+    # Kelly-tilt allocation keeping EXACT budget in 100-yen units (>=100 yen each)
+    n_tix = len(rows)
+    eff_budget = max(n_tix * 100, (int(budget) // 100) * 100)
+    base_units = [1] * n_tix
+    rem_units = (eff_budget // 100) - n_tix
+    if rem_units > 0:
+        w_raw = [max(1e-9, (r['prob'] ** 1.5) * (max(0.5, r['ev']) ** 0.5)) for r in rows]
+        sw = fsum(w_raw) or 1.0
+        exact_extra = [rem_units * (w / sw) for w in w_raw]
+        fl = [int(x) for x in exact_extra]
+        leftover = rem_units - sum(fl)
+        order = sorted(range(n_tix), key=lambda i: (-w_raw[i], i))
+        for idx in order[:leftover]:
+            fl[idx] += 1
+        stakes = [(base_units[i] + fl[i]) * 100 for i in range(n_tix)]
+    else:
+        stakes = [100] * n_tix
+
+    kelly_plan = [
+        {
+            'combo': r['combo'],
+            'prob': round(r['prob'] * 100.0, 2),
+            'odds': round(r['odds'], 1) if r['odds'] > 0 else None,
+            'ev': round(r['ev'], 2),
+            'stake': stakes[i],
+        }
+        for i, r in enumerate(rows)
+    ]
+    return {
+        'available': True,
+        'ev_code': ev_code,
+        'ev_verdict': ev_verdict,
+        'basket_ev_pct': round(basket_ev * 100.0, 1),
+        'budget': sum(stakes),
+        'kelly_plan': kelly_plan,
+    }
+
