@@ -90,3 +90,27 @@ def test_v46_deep_chaos_end_to_end_with_bundle():
     assert res['nn_top1_car'] in cars
     assert abs(sum(res['refined_tri'].values()) - 1.0) < 1e-6
     assert any('ミッドナイト' in t for t in res['deep_tags'])
+
+
+def test_ev_selection_and_kelly_plan():
+    # 12 tickets with generous live 3連単 odds -> EV_STRONG and exact budget conservation
+    tri = {(1, 2, c): 0.04 for c in range(3, 8)}
+    tri.update({(2, 1, c): 0.03 for c in range(3, 8)})
+    tri.update({(3, 1, 2): 0.025, (3, 2, 1): 0.025})
+    odds_3t = {f'{a}-{b}-{c}': (45.0 if a == 1 else 35.0) for (a, b, c) in tri}
+
+    res = v46.compute_ev_selection_and_kelly_plan(tri, odds_3t=odds_3t, k=12, budget=2400)
+    assert res['available'] is True
+    assert res['ev_code'] == 'EV_STRONG'
+    assert res['budget'] == 2400
+    assert len(res['kelly_plan']) == 12
+    assert sum(x['stake'] for x in res['kelly_plan']) == 2400
+    assert all(x['stake'] >= 100 and x['stake'] % 100 == 0 for x in res['kelly_plan'])
+    # Higher prob x EV ticket gets larger stake than lower ticket
+    assert res['kelly_plan'][0]['stake'] > res['kelly_plan'][-1]['stake']
+
+    # Low odds -> EV_LOW
+    low_odds = {f'{a}-{b}-{c}': 12.0 for (a, b, c) in tri}
+    res_low = v46.compute_ev_selection_and_kelly_plan(tri, odds_3t=low_odds, k=12, budget=2400)
+    assert res_low['ev_code'] == 'EV_LOW'
+
