@@ -1,12 +1,12 @@
 {
   "model_suite": "v5.0-78k-hybrid",
   "today_ymd": "20261223",
-  "generated_at_jst": "2026-12-23 20:53 JST",
+  "generated_at_jst": "2026-12-23 20:57 JST",
   "day_label_ja": "2026年12月23日（水）",
-  "updated_hm": "20:53",
+  "updated_hm": "20:57",
   "total_discovered": 90,
   "total_scored": 90,
-  "total_upcoming_clean": 17,
+  "total_upcoming_clean": 16,
   "eligible_7car_agreed": 68,
   "contested_auto_skipped": [
     {
@@ -792,68 +792,50 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
-        "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.48倍 / 全体EV 0.88 / 最大EV 1.11）",
-        "composite_odds": 1.48,
-        "plan_ev": 0.88,
-        "best_ev": 1.11,
+        "source_hm": "20:57",
+        "verdict": "COMPRESS",
+        "verdict_ja": "🎯 トリガミ回避のため 4点へ自動圧縮（合成 1.45倍 / 全体EV 0.84 / 最大EV 1.12）",
+        "composite_odds": 1.45,
+        "plan_ev": 0.84,
+        "best_ev": 1.12,
         "is_early_thin_pool": false,
-        "recommended_count": 6,
+        "recommended_count": 4,
         "ev_plan": [
           {
             "combo": "1-4-2",
             "prob": 0.2706,
-            "odds": 4.1,
-            "ev": 1.11,
-            "stake": 300,
-            "payout": 1230,
-            "profit": 230
+            "odds": 3.5,
+            "ev": 0.95,
+            "stake": 400,
+            "payout": 1400,
+            "profit": 400
           },
           {
             "combo": "4-1-2",
             "prob": 0.1391,
-            "odds": 5.8,
-            "ev": 0.81,
-            "stake": 200,
-            "payout": 1160,
-            "profit": 160
+            "odds": 4.3,
+            "ev": 0.6,
+            "stake": 300,
+            "payout": 1290,
+            "profit": 290
           },
           {
             "combo": "1-2-4",
             "prob": 0.1251,
-            "odds": 7.5,
-            "ev": 0.94,
+            "odds": 6.7,
+            "ev": 0.84,
             "stake": 200,
-            "payout": 1500,
-            "profit": 500
+            "payout": 1340,
+            "profit": 340
           },
           {
             "combo": "1-4-3",
             "prob": 0.0264,
-            "odds": 39.3,
-            "ev": 1.04,
+            "odds": 42.5,
+            "ev": 1.12,
             "stake": 100,
-            "payout": 3930,
-            "profit": 2930
-          },
-          {
-            "combo": "2-1-4",
-            "prob": 0.0242,
-            "odds": 18.6,
-            "ev": 0.45,
-            "stake": 100,
-            "payout": 1860,
-            "profit": 860
-          },
-          {
-            "combo": "1-4-5",
-            "prob": 0.0216,
-            "odds": 20.9,
-            "ev": 0.45,
-            "stake": 100,
-            "payout": 2090,
-            "profit": 1090
+            "payout": 4250,
+            "profit": 3250
           }
         ]
       },
@@ -1935,68 +1917,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 3.09倍 / 全体EV 1.65 / 最大EV 2.84）",
-        "composite_odds": 3.09,
-        "plan_ev": 1.65,
-        "best_ev": 2.84,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.36倍 / 全体EV 1.18 / 最大EV 1.90）",
+        "composite_odds": 2.36,
+        "plan_ev": 1.18,
+        "best_ev": 1.9,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "3-5-2",
             "prob": 0.2632,
-            "odds": 10.8,
-            "ev": 2.84,
+            "odds": 7.2,
+            "ev": 1.9,
             "stake": 300,
-            "payout": 3240,
-            "profit": 2240
+            "payout": 2160,
+            "profit": 1160
           },
           {
             "combo": "3-2-5",
             "prob": 0.067,
-            "odds": 22.0,
-            "ev": 1.47,
+            "odds": 19.3,
+            "ev": 1.29,
             "stake": 100,
-            "payout": 2200,
-            "profit": 1200
+            "payout": 1930,
+            "profit": 930
           },
           {
             "combo": "5-3-2",
             "prob": 0.066,
-            "odds": 21.5,
-            "ev": 1.42,
+            "odds": 13.5,
+            "ev": 0.89,
             "stake": 200,
-            "payout": 4300,
-            "profit": 3300
+            "payout": 2700,
+            "profit": 1700
           },
           {
             "combo": "3-5-1",
             "prob": 0.0621,
-            "odds": 25.2,
-            "ev": 1.56,
+            "odds": 18.0,
+            "ev": 1.12,
             "stake": 100,
-            "payout": 2520,
-            "profit": 1520
+            "payout": 1800,
+            "profit": 800
           },
           {
             "combo": "3-1-5",
             "prob": 0.0332,
-            "odds": 34.8,
-            "ev": 1.16,
+            "odds": 28.3,
+            "ev": 0.94,
             "stake": 100,
-            "payout": 3480,
-            "profit": 2480
+            "payout": 2830,
+            "profit": 1830
           },
           {
             "combo": "3-1-4",
             "prob": 0.0319,
-            "odds": 14.1,
-            "ev": 0.45,
+            "odds": 14.8,
+            "ev": 0.47,
             "stake": 200,
-            "payout": 2820,
-            "profit": 1820
+            "payout": 2960,
+            "profit": 1960
           }
         ]
       },
@@ -3111,68 +3093,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.77倍 / 全体EV 1.44 / 最大EV 2.11）",
-        "composite_odds": 2.77,
-        "plan_ev": 1.44,
-        "best_ev": 2.11,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.54倍 / 全体EV 1.33 / 最大EV 1.99）",
+        "composite_odds": 2.54,
+        "plan_ev": 1.33,
+        "best_ev": 1.99,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "1-2-7",
             "prob": 0.1539,
-            "odds": 13.7,
-            "ev": 2.11,
+            "odds": 12.9,
+            "ev": 1.99,
             "stake": 200,
-            "payout": 2740,
-            "profit": 1740
+            "payout": 2580,
+            "profit": 1580
           },
           {
             "combo": "2-1-7",
             "prob": 0.0985,
-            "odds": 14.8,
-            "ev": 1.46,
+            "odds": 12.5,
+            "ev": 1.23,
             "stake": 200,
-            "payout": 2960,
-            "profit": 1960
+            "payout": 2500,
+            "profit": 1500
           },
           {
             "combo": "1-2-3",
             "prob": 0.0929,
-            "odds": 14.3,
-            "ev": 1.33,
+            "odds": 13.2,
+            "ev": 1.23,
             "stake": 200,
-            "payout": 2860,
-            "profit": 1860
+            "payout": 2640,
+            "profit": 1640
           },
           {
             "combo": "1-2-4",
             "prob": 0.0828,
-            "odds": 16.7,
-            "ev": 1.38,
+            "odds": 16.0,
+            "ev": 1.32,
             "stake": 200,
-            "payout": 3340,
-            "profit": 2340
+            "payout": 3200,
+            "profit": 2200
           },
           {
             "combo": "2-1-3",
             "prob": 0.0445,
-            "odds": 22.2,
-            "ev": 0.99,
+            "odds": 19.7,
+            "ev": 0.88,
             "stake": 100,
-            "payout": 2220,
-            "profit": 1220
+            "payout": 1970,
+            "profit": 970
           },
           {
             "combo": "2-1-4",
             "prob": 0.0392,
-            "odds": 21.7,
-            "ev": 0.85,
+            "odds": 21.4,
+            "ev": 0.84,
             "stake": 100,
-            "payout": 2170,
-            "profit": 1170
+            "payout": 2140,
+            "profit": 1140
           }
         ]
       },
@@ -3519,1101 +3501,6 @@
       "solid_rank_order": 12,
       "confidence_order": 12,
       "upset_order": 70
-    },
-    {
-      "race_id": "202612235301",
-      "venue_name": "奈良",
-      "rno": 1,
-      "race_type": "チャレンジ一般",
-      "grade": "F2",
-      "is_girls": false,
-      "cutoff_jst": "20:50",
-      "field_size": 6,
-      "line_groups": [
-        [
-          1,
-          6,
-          2
-        ],
-        [
-          4,
-          3,
-          5
-        ]
-      ],
-      "line_contested": false,
-      "contested_groups": [],
-      "contested_cars": [],
-      "v3_top1_car": 1,
-      "v3_top1_name": "宮田 龍一",
-      "win_probs": [
-        {
-          "car": 1,
-          "name": "宮田 龍一",
-          "prob": 0.7408
-        },
-        {
-          "car": 4,
-          "name": "佐藤 康恭",
-          "prob": 0.0943
-        },
-        {
-          "car": 6,
-          "name": "黒木 誠一",
-          "prob": 0.0582
-        },
-        {
-          "car": 2,
-          "name": "山中 貴雄",
-          "prob": 0.0503
-        },
-        {
-          "car": 3,
-          "name": "亀井 道佳",
-          "prob": 0.0423
-        },
-        {
-          "car": 5,
-          "name": "須藤 雄太",
-          "prob": 0.0141
-        }
-      ],
-      "models_agreed": true,
-      "bante_resilience": "6番 黒木 誠一（🔴 千切れ警戒・追走率56% / 前依存・共倒れ注意（前沈み時3着内12%））",
-      "bante_type": "risk",
-      "line_bante_profiles": [
-        {
-          "line": [
-            1,
-            6,
-            2
-          ],
-          "leadCar": 1,
-          "banteCar": 6,
-          "banteName": "黒木 誠一",
-          "follow2Pct": 39.5,
-          "follow3Pct": 56.1,
-          "sashiWinPct": 6.1,
-          "sashiAlert": false,
-          "ptsGap": 7.1,
-          "chaseLevel": "risk",
-          "chaseLabel": "🔴 千切れ警戒",
-          "resLabel": "共倒れ注意",
-          "resFull": "前依存・共倒れ注意（前沈み時3着内12%）",
-          "resType": "risk",
-          "note": "得点-7.1・59歳",
-          "trailing": [
-            {
-              "pos": 3,
-              "car": 2,
-              "name": "山中 貴雄",
-              "follow2Pct": 22.4,
-              "follow3Pct": 64.7,
-              "tsukiWinPct": 4.6,
-              "tsukiAlert": false,
-              "ptsGap": 0.2,
-              "chaseLevel": "mid",
-              "chaseLabel": "🟡 追走◯",
-              "note": "ズブ注意・番手千切れ連動"
-            }
-          ]
-        },
-        {
-          "line": [
-            4,
-            3,
-            5
-          ],
-          "leadCar": 4,
-          "banteCar": 3,
-          "banteName": "亀井 道佳",
-          "follow2Pct": 42.4,
-          "follow3Pct": 64.1,
-          "sashiWinPct": 3.1,
-          "sashiAlert": false,
-          "ptsGap": -2.0,
-          "chaseLevel": "mid",
-          "chaseLabel": "🟡 追走◯",
-          "resLabel": "標準マーク",
-          "resFull": "標準マーク型（前沈み時3着内38%）",
-          "resType": "standard",
-          "note": "格上+2.0",
-          "trailing": [
-            {
-              "pos": 3,
-              "car": 5,
-              "name": "須藤 雄太",
-              "follow2Pct": 7.5,
-              "follow3Pct": 35.0,
-              "tsukiWinPct": 1.0,
-              "tsukiAlert": false,
-              "ptsGap": 2.2,
-              "chaseLevel": "mid",
-              "chaseLabel": "🟡 追走◯",
-              "note": ""
-            }
-          ]
-        }
-      ],
-      "pace_battle": {
-        "level": "warn",
-        "label": "🟡 先行踏み合い注意",
-        "summary": "先行候補が複数おり、主導権争いで終盤失速の可能性",
-        "bClashPct": 34,
-        "nigeCount": 1,
-        "runners": [
-          {
-            "car": 1,
-            "name": "宮田 龍一",
-            "bCount": 6,
-            "lineLen": 3
-          }
-        ]
-      },
-      "comeback_diagnostics": [],
-      "rider_charts": [
-        {
-          "car": 1,
-          "name": "宮田 龍一",
-          "pref": "大阪",
-          "age": 24,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "逃",
-          "role": "先行",
-          "pts": 71.9,
-          "bCnt": 6,
-          "mark": "◎",
-          "comment": "自力。",
-          "radar": [
-            79,
-            65,
-            51,
-            58,
-            52,
-            90
-          ],
-          "p1": 74.1,
-          "p2": 85.6,
-          "p3": 91.0,
-          "rankDist": [
-            74.1,
-            11.5,
-            5.3,
-            3.4,
-            3.0,
-            2.6
-          ],
-          "recent": [
-            "7",
-            "3",
-            "1",
-            "2",
-            "7",
-            "4",
-            "2"
-          ],
-          "vN": 8,
-          "vW3": 3,
-          "vPct": 37.5,
-          "skills": [
-            {
-              "lbl": "🔥 踏み合い強い(B時3連対70%)",
-              "cls": "ok"
-            },
-            {
-              "lbl": "💥 格上食い(下位評価3着内39%)",
-              "cls": "purple"
-            },
-            {
-              "lbl": "⚔️ 別線キラー(3着内46%・1着31%)",
-              "cls": "purple"
-            }
-          ],
-          "dhAlert": null,
-          "h2h": "",
-          "tactic": "【先行・逃】AI評価は1着74%・3着内91%。奈良バンクは3/8走で3連対38%。直近B6回と主導権意欲が高い。"
-        },
-        {
-          "car": 2,
-          "name": "山中 貴雄",
-          "pref": "愛知",
-          "age": 50,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "追",
-          "role": "3番手",
-          "pts": 71.7,
-          "bCnt": 0,
-          "mark": "×",
-          "comment": "近畿勢へ。",
-          "radar": [
-            22,
-            31,
-            98,
-            53,
-            43,
-            71
-          ],
-          "p1": 5.0,
-          "p2": 24.7,
-          "p3": 60.0,
-          "rankDist": [
-            5.0,
-            19.7,
-            35.2,
-            14.3,
-            13.3,
-            12.4
-          ],
-          "recent": [
-            "5",
-            "7",
-            "1",
-            "6",
-            "3",
-            "4",
-            "3"
-          ],
-          "vN": 20,
-          "vW3": 5,
-          "vPct": 25.0,
-          "skills": [],
-          "dhAlert": null,
-          "h2h": "",
-          "tactic": "【3番手・追】AI評価は1着5%・3着内60%。奈良バンクは5/20走で3連対25%。番手追走は🟡 追走◯(65%)。"
-        },
-        {
-          "car": 3,
-          "name": "亀井 道佳",
-          "pref": "宮城",
-          "age": 49,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "追",
-          "role": "番手",
-          "pts": 69.0,
-          "bCnt": 0,
-          "mark": "注",
-          "comment": "佐藤君。",
-          "radar": [
-            22,
-            28,
-            98,
-            58,
-            25,
-            71
-          ],
-          "p1": 4.2,
-          "p2": 21.0,
-          "p3": 40.0,
-          "rankDist": [
-            4.2,
-            16.8,
-            19.0,
-            20.3,
-            20.0,
-            19.7
-          ],
-          "recent": [
-            "4",
-            "4",
-            "3",
-            "4",
-            "5",
-            "3",
-            "3"
-          ],
-          "vN": 5,
-          "vW3": 0,
-          "vPct": 0.0,
-          "skills": [
-            {
-              "lbl": "🕳️ ヒモ穴職人(2・3着35%)",
-              "cls": "warn"
-            }
-          ],
-          "dhAlert": {
-            "tag": "🕳️ ヒモ穴候補",
-            "detail": "下位評価68走で2・3着35%（3連単のヒモ注意）",
-            "score": 35.3
-          },
-          "h2h": "vs 1番 宮田 龍一：0勝2敗（2戦）",
-          "tactic": "【番手・追】AI評価は1着4%・3着内40%。奈良バンクは0/5走で3連対0%。番手追走は🟡 追走◯(64%)。🕳️ ヒモ穴候補：下位評価68走で2・3着35%（3連単のヒモ注意）。直接対決はvs 1番 宮田 龍一：0勝2敗（2戦）。"
-        },
-        {
-          "car": 4,
-          "name": "佐藤 康恭",
-          "pref": "福島",
-          "age": 40,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "両",
-          "role": "先行",
-          "pts": 67.0,
-          "bCnt": 3,
-          "mark": "△",
-          "comment": "自力自在。",
-          "radar": [
-            41,
-            77,
-            53,
-            49,
-            55,
-            62
-          ],
-          "p1": 9.4,
-          "p2": 26.8,
-          "p3": 40.0,
-          "rankDist": [
-            9.4,
-            17.3,
-            13.2,
-            20.3,
-            20.0,
-            19.7
-          ],
-          "recent": [
-            "3",
-            "7",
-            "1",
-            "6",
-            "4",
-            "4",
-            "6"
-          ],
-          "vN": 2,
-          "vW3": 1,
-          "vPct": 50.0,
-          "skills": [
-            {
-              "lbl": "🔥 踏み合い強い(B時3連対60%)",
-              "cls": "ok"
-            }
-          ],
-          "dhAlert": null,
-          "h2h": "",
-          "tactic": "【先行・両】AI評価は1着9%・3着内40%。"
-        },
-        {
-          "car": 5,
-          "name": "須藤 雄太",
-          "pref": "千葉",
-          "age": 43,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "追",
-          "role": "3番手",
-          "pts": 66.8,
-          "bCnt": 0,
-          "mark": "▲",
-          "comment": "東北勢へ。",
-          "radar": [
-            22,
-            28,
-            48,
-            53,
-            34,
-            48
-          ],
-          "p1": 1.4,
-          "p2": 6.6,
-          "p3": 18.7,
-          "rankDist": [
-            1.4,
-            5.1,
-            12.1,
-            25.7,
-            27.1,
-            28.5
-          ],
-          "recent": [
-            "4",
-            "6",
-            "3",
-            "4",
-            "5",
-            "2",
-            "5"
-          ],
-          "vN": 8,
-          "vW3": 1,
-          "vPct": 12.5,
-          "skills": [],
-          "dhAlert": null,
-          "h2h": "",
-          "tactic": "【3番手・追】AI評価は1着1%・3着内19%。奈良バンクは1/8走で3連対12%。番手追走は🟡 追走◯(35%)。"
-        },
-        {
-          "car": 6,
-          "name": "黒木 誠一",
-          "pref": "兵庫",
-          "age": 59,
-          "kyu": "A",
-          "cls": "A3",
-          "style": "両",
-          "role": "番手",
-          "pts": 64.8,
-          "bCnt": 0,
-          "mark": "○",
-          "comment": "宮田君。",
-          "radar": [
-            22,
-            46,
-            93,
-            37,
-            44,
-            64
-          ],
-          "p1": 5.8,
-          "p2": 35.3,
-          "p3": 50.4,
-          "rankDist": [
-            5.8,
-            29.5,
-            15.1,
-            17.3,
-            16.5,
-            15.8
-          ],
-          "recent": [
-            "5",
-            "5",
-            "欠",
-            "6",
-            "6",
-            "7",
-            "3"
-          ],
-          "vN": 11,
-          "vW3": 3,
-          "vPct": 27.3,
-          "skills": [
-            {
-              "lbl": "⚠️ 千切れ注意(追走56%)",
-              "cls": "err"
-            }
-          ],
-          "dhAlert": null,
-          "h2h": "",
-          "tactic": "【番手・両】AI評価は1着6%・3着内50%。奈良バンクは3/11走で3連対27%。番手追走は🔴 千切れ警戒(56%)。"
-        }
-      ],
-      "scratched_cars": [],
-      "top2_prob": 0.316,
-      "dyn_prob": 0.3827,
-      "top6_prob": 0.5017,
-      "top8_prob": 0.5674,
-      "top10_prob": 0.6289,
-      "top12_prob": 0.681,
-      "squeeze_2": [
-        {
-          "combo": "1-6-2",
-          "prob": 0.2314,
-          "stake": 800
-        },
-        {
-          "combo": "1-2-6",
-          "prob": 0.0846,
-          "stake": 200
-        }
-      ],
-      "dynamic_picks": [
-        {
-          "combo": "1-6-2",
-          "prob": 0.2314,
-          "stake": 600
-        },
-        {
-          "combo": "1-2-6",
-          "prob": 0.0846,
-          "stake": 200
-        },
-        {
-          "combo": "1-4-3",
-          "prob": 0.0667,
-          "stake": 200
-        }
-      ],
-      "trifecta_top12": [
-        {
-          "combo": "1-6-2",
-          "prob": 0.2314,
-          "stake_6pt_1000yen": 400
-        },
-        {
-          "combo": "1-2-6",
-          "prob": 0.0846,
-          "stake_6pt_1000yen": 200
-        },
-        {
-          "combo": "1-4-3",
-          "prob": 0.0667,
-          "stake_6pt_1000yen": 100
-        },
-        {
-          "combo": "1-4-2",
-          "prob": 0.0417,
-          "stake_6pt_1000yen": 100
-        },
-        {
-          "combo": "1-2-3",
-          "prob": 0.0399,
-          "stake_6pt_1000yen": 100
-        },
-        {
-          "combo": "1-3-4",
-          "prob": 0.0374,
-          "stake_6pt_1000yen": 100
-        },
-        {
-          "combo": "6-1-2",
-          "prob": 0.033,
-          "stake_6pt_1000yen": 0
-        },
-        {
-          "combo": "1-2-4",
-          "prob": 0.0327,
-          "stake_6pt_1000yen": 0
-        },
-        {
-          "combo": "1-3-2",
-          "prob": 0.0313,
-          "stake_6pt_1000yen": 0
-        },
-        {
-          "combo": "1-6-3",
-          "prob": 0.0302,
-          "stake_6pt_1000yen": 0
-        },
-        {
-          "combo": "1-6-4",
-          "prob": 0.0275,
-          "stake_6pt_1000yen": 0
-        },
-        {
-          "combo": "1-3-5",
-          "prob": 0.0246,
-          "stake_6pt_1000yen": 0
-        }
-      ],
-      "exacta_top4": [
-        {
-          "combo": "1-6",
-          "prob": 0.302
-        },
-        {
-          "combo": "1-2",
-          "prob": 0.173
-        },
-        {
-          "combo": "1-4",
-          "prob": 0.1462
-        },
-        {
-          "combo": "1-3",
-          "prob": 0.1091
-        }
-      ],
-      "exacta_top6": [
-        {
-          "combo": "1-6",
-          "prob": 0.302
-        },
-        {
-          "combo": "1-2",
-          "prob": 0.173
-        },
-        {
-          "combo": "1-4",
-          "prob": 0.1462
-        },
-        {
-          "combo": "1-3",
-          "prob": 0.1091
-        },
-        {
-          "combo": "6-1",
-          "prob": 0.0419
-        },
-        {
-          "combo": "4-3",
-          "prob": 0.0375
-        }
-      ],
-      "trio_top10": [
-        {
-          "combo": "1=2=6",
-          "prob": 0.3778
-        },
-        {
-          "combo": "1=3=4",
-          "prob": 0.1345
-        },
-        {
-          "combo": "1=2=4",
-          "prob": 0.0965
-        },
-        {
-          "combo": "1=2=3",
-          "prob": 0.083
-        },
-        {
-          "combo": "1=4=6",
-          "prob": 0.0604
-        },
-        {
-          "combo": "1=3=6",
-          "prob": 0.0527
-        },
-        {
-          "combo": "1=3=5",
-          "prob": 0.04
-        },
-        {
-          "combo": "3=4=5",
-          "prob": 0.0326
-        },
-        {
-          "combo": "1=4=5",
-          "prob": 0.0322
-        },
-        {
-          "combo": "1=2=5",
-          "prob": 0.0292
-        }
-      ],
-      "quinella_top6": [
-        {
-          "combo": "1=6",
-          "prob": 0.3438
-        },
-        {
-          "combo": "1=2",
-          "prob": 0.201
-        },
-        {
-          "combo": "1=4",
-          "prob": 0.1791
-        },
-        {
-          "combo": "1=3",
-          "prob": 0.1183
-        },
-        {
-          "combo": "3=4",
-          "prob": 0.0506
-        },
-        {
-          "combo": "1=5",
-          "prob": 0.0366
-        }
-      ],
-      "live_odds_summary": {
-        "available": true,
-        "source_hm": "20:53",
-        "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.77倍 / 全体EV 0.89 / 最大EV 0.99）",
-        "composite_odds": 1.77,
-        "plan_ev": 0.89,
-        "best_ev": 0.99,
-        "is_early_thin_pool": false,
-        "recommended_count": 6,
-        "ev_plan": [
-          {
-            "combo": "1-6-2",
-            "prob": 0.2314,
-            "odds": 3.8,
-            "ev": 0.88,
-            "stake": 400,
-            "payout": 1520,
-            "profit": 520
-          },
-          {
-            "combo": "1-2-6",
-            "prob": 0.0846,
-            "odds": 9.4,
-            "ev": 0.8,
-            "stake": 200,
-            "payout": 1880,
-            "profit": 880
-          },
-          {
-            "combo": "1-4-3",
-            "prob": 0.0667,
-            "odds": 14.1,
-            "ev": 0.94,
-            "stake": 100,
-            "payout": 1410,
-            "profit": 410
-          },
-          {
-            "combo": "1-4-2",
-            "prob": 0.0417,
-            "odds": 23.8,
-            "ev": 0.99,
-            "stake": 100,
-            "payout": 2380,
-            "profit": 1380
-          },
-          {
-            "combo": "1-2-3",
-            "prob": 0.0399,
-            "odds": 22.5,
-            "ev": 0.9,
-            "stake": 100,
-            "payout": 2250,
-            "profit": 1250
-          },
-          {
-            "combo": "1-3-4",
-            "prob": 0.0374,
-            "odds": 25.5,
-            "ev": 0.95,
-            "stake": 100,
-            "payout": 2550,
-            "profit": 1550
-          }
-        ]
-      },
-      "live_odds_snapshot": {
-        "hm": "16:33",
-        "2t": {
-          "1-2": 4.1,
-          "1-4": 7.7,
-          "1-6": 7.7,
-          "6-1": 10.3,
-          "4-2": 15.5,
-          "1-3": 15.5,
-          "6-3": 15.5,
-          "2-1": 20.7,
-          "3-1": 20.7,
-          "5-2": 20.7,
-          "6-2": 20.7,
-          "2-3": 20.7,
-          "3-6": 20.7,
-          "3-2": 31.1,
-          "6-4": 31.1,
-          "2-5": 31.1,
-          "6-5": 31.1,
-          "2-6": 31.1,
-          "4-3": 62.2,
-          "5-3": 62.2,
-          "2-4": 62.2,
-          "3-4": 62.2,
-          "3-5": 62.2,
-          "4-6": 62.2
-        },
-        "3t": {
-          "1-2-4": 10.6,
-          "1-2-3": 13.0,
-          "1-4-2": 18.8,
-          "1-4-3": 19.5,
-          "1-6-2": 20.5,
-          "1-2-6": 20.9,
-          "1-3-4": 25.1,
-          "1-3-2": 25.7,
-          "4-1-2": 32.3,
-          "2-6-3": 36.5,
-          "1-3-5": 37.7,
-          "4-1-6": 41.9,
-          "1-4-6": 43.5,
-          "1-6-4": 45.2,
-          "5-1-4": 45.2,
-          "1-4-5": 47.1,
-          "3-1-2": 51.4,
-          "6-1-2": 53.8,
-          "4-2-1": 59.5,
-          "1-5-3": 62.8,
-          "1-5-2": 66.5,
-          "1-2-5": 66.5,
-          "2-3-1": 66.5,
-          "2-1-3": 66.5,
-          "3-5-1": 66.5,
-          "4-1-3": 66.5,
-          "6-2-1": 70.7,
-          "3-4-1": 75.4,
-          "3-1-5": 80.8,
-          "4-3-2": 80.8,
-          "6-1-4": 80.8,
-          "1-3-6": 87.0,
-          "2-1-5": 94.3,
-          "2-1-6": 94.3,
-          "4-3-1": 94.3,
-          "4-3-5": 94.3,
-          "2-5-3": 102.8,
-          "2-3-5": 102.8,
-          "1-6-3": 113.1,
-          "1-6-5": 113.1
-        }
-      },
-      "v45_chaos": {
-        "active": false,
-        "man_shaken_pct": 11.9,
-        "fav_fade_pct": 4.5,
-        "komagire_label": "",
-        "regime_probs": {
-          "suji": 59.8,
-          "chigire": 29.0,
-          "chaos_collapse": 11.2
-        },
-        "triggers": [],
-        "smart_money_alerts": [],
-        "chigire6_picks": [],
-        "cross12_picks": [],
-        "fav_fade12_picks": [],
-        "multibet_trio6": [
-          {
-            "combo": "1=2=6",
-            "prob": 38.49
-          },
-          {
-            "combo": "1=3=4",
-            "prob": 10.94
-          },
-          {
-            "combo": "1=2=4",
-            "prob": 10.51
-          },
-          {
-            "combo": "1=2=3",
-            "prob": 8.74
-          },
-          {
-            "combo": "1=4=6",
-            "prob": 5.68
-          },
-          {
-            "combo": "1=3=6",
-            "prob": 4.52
-          }
-        ],
-        "multibet_qui6": [
-          {
-            "combo": "1=6",
-            "prob": 30.13
-          },
-          {
-            "combo": "1=2",
-            "prob": 25.18
-          },
-          {
-            "combo": "1=4",
-            "prob": 16.45
-          },
-          {
-            "combo": "1=3",
-            "prob": 8.65
-          },
-          {
-            "combo": "1=5",
-            "prob": 5.33
-          },
-          {
-            "combo": "2=6",
-            "prob": 3.96
-          }
-        ],
-        "comment_notes": []
-      },
-      "v46_deep": {
-        "chaos_verdict": "堅実〜標準(v4.4軸)",
-        "verdict_code": "NORMAL",
-        "readable_pct": 45.4,
-        "nn_top1_car": 1,
-        "same_day_bias": {
-          "n": 0,
-          "day_sashi_rate": 0.45,
-          "day_nige_rate": 0.25,
-          "day_cross_rate": 0.45,
-          "label": ""
-        },
-        "odds_drop_alerts": [
-          {
-            "bet": "2車単",
-            "combo": "3-6",
-            "prev": 40.5,
-            "curr": 20.7,
-            "ratio": 1.96,
-            "label": "2車単3-6(40.5→20.7倍/2.0x急落)"
-          }
-        ],
-        "deep_tags": [
-          "ミッドナイト(1番車前受け優位)",
-          "6番ギアUP(3.77→3.92)"
-        ],
-        "ev_kelly": {
-          "available": true,
-          "ev_code": "EV_STRONG",
-          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 155%）",
-          "basket_ev_pct": 154.7,
-          "budget": 2400,
-          "kelly_plan": [
-            {
-              "combo": "1-6-2",
-              "prob": 23.14,
-              "odds": 20.5,
-              "ev": 4.74,
-              "stake": 1000
-            },
-            {
-              "combo": "1-2-6",
-              "prob": 8.46,
-              "odds": 20.9,
-              "ev": 1.77,
-              "stake": 300
-            },
-            {
-              "combo": "1-4-3",
-              "prob": 6.67,
-              "odds": 19.5,
-              "ev": 1.3,
-              "stake": 200
-            },
-            {
-              "combo": "1-4-2",
-              "prob": 4.17,
-              "odds": 18.8,
-              "ev": 0.78,
-              "stake": 100
-            },
-            {
-              "combo": "1-2-3",
-              "prob": 3.99,
-              "odds": 13.0,
-              "ev": 0.52,
-              "stake": 100
-            },
-            {
-              "combo": "1-3-4",
-              "prob": 3.74,
-              "odds": 25.1,
-              "ev": 0.94,
-              "stake": 100
-            },
-            {
-              "combo": "6-1-2",
-              "prob": 3.3,
-              "odds": 53.8,
-              "ev": 1.78,
-              "stake": 100
-            },
-            {
-              "combo": "1-2-4",
-              "prob": 3.27,
-              "odds": 10.6,
-              "ev": 0.35,
-              "stake": 100
-            },
-            {
-              "combo": "1-3-2",
-              "prob": 3.13,
-              "odds": 25.7,
-              "ev": 0.8,
-              "stake": 100
-            },
-            {
-              "combo": "1-6-3",
-              "prob": 3.02,
-              "odds": 113.1,
-              "ev": 3.41,
-              "stake": 100
-            },
-            {
-              "combo": "1-6-4",
-              "prob": 2.75,
-              "odds": 45.2,
-              "ev": 1.24,
-              "stake": 100
-            },
-            {
-              "combo": "1-3-5",
-              "prob": 2.46,
-              "odds": 37.7,
-              "ev": 0.93,
-              "stake": 100
-            }
-          ]
-        }
-      },
-      "snapshot_kind": "事前確定",
-      "predicted_at_jst": "2026-12-23 07:02 JST",
-      "url": "https://keirin.kdreams.jp/nara/racedetail/5320261221030001/",
-      "upset_algo_v": 19,
-      "upset_ml_used": true,
-      "upset_score": 35,
-      "big_upset_pct": 13,
-      "upset_level": "堅実寄り",
-      "upset_archetype": "本命失速・展開分岐型",
-      "upset_reasons": [
-        "得点最上位選手に直近失速・落車明けリスク",
-        "軸ライン番手が共倒れ傾向"
-      ],
-      "upset_dark_horses": [
-        {
-          "car": 6,
-          "name": "黒木 誠一",
-          "pts_rank": 6,
-          "win_prob": 0.0609,
-          "top3_prob": 0.5319,
-          "tag": "番手差し・切替警戒"
-        },
-        {
-          "car": 4,
-          "name": "佐藤 康恭",
-          "pts_rank": 4,
-          "win_prob": 0.0884,
-          "top3_prob": 0.3865,
-          "tag": "別線先行・捲り強襲"
-        },
-        {
-          "car": 3,
-          "name": "亀井 道佳",
-          "pts_rank": 3,
-          "win_prob": 0.0309,
-          "top3_prob": 0.3716,
-          "tag": "番手差し・切替警戒"
-        }
-      ],
-      "upset_picks": [
-        {
-          "combo": "1-2-3",
-          "prob": 0.0399,
-          "tag": "3番手突抜"
-        },
-        {
-          "combo": "1-4-2",
-          "prob": 0.0417,
-          "tag": "スジ違い"
-        },
-        {
-          "combo": "1-3-4",
-          "prob": 0.0374,
-          "tag": "スジ違い"
-        },
-        {
-          "combo": "1-2-4",
-          "prob": 0.0327,
-          "tag": "3番手突抜"
-        },
-        {
-          "combo": "1-3-2",
-          "prob": 0.0313,
-          "tag": "スジ違い"
-        },
-        {
-          "combo": "1-4-6",
-          "prob": 0.0213,
-          "tag": "スジ違い"
-        }
-      ],
-      "settlement": null,
-      "rank_tier": "S",
-      "is_ss_plus": false,
-      "rank_badge": "🔥 主力S",
-      "solid_rank_order": 13,
-      "confidence_order": 13,
-      "upset_order": 82
     },
     {
       "race_id": "202612235308",
@@ -16073,6 +14960,1169 @@
       "solid_rank_order": 10,
       "confidence_order": 10,
       "upset_order": 85
+    },
+    {
+      "race_id": "202612235301",
+      "venue_name": "奈良",
+      "rno": 1,
+      "race_type": "チャレンジ一般",
+      "grade": "F2",
+      "is_girls": false,
+      "cutoff_jst": "20:50",
+      "field_size": 6,
+      "line_groups": [
+        [
+          1,
+          6,
+          2
+        ],
+        [
+          4,
+          3,
+          5
+        ]
+      ],
+      "line_contested": false,
+      "contested_groups": [],
+      "contested_cars": [],
+      "v3_top1_car": 1,
+      "v3_top1_name": "宮田 龍一",
+      "win_probs": [
+        {
+          "car": 1,
+          "name": "宮田 龍一",
+          "prob": 0.7408
+        },
+        {
+          "car": 4,
+          "name": "佐藤 康恭",
+          "prob": 0.0943
+        },
+        {
+          "car": 6,
+          "name": "黒木 誠一",
+          "prob": 0.0582
+        },
+        {
+          "car": 2,
+          "name": "山中 貴雄",
+          "prob": 0.0503
+        },
+        {
+          "car": 3,
+          "name": "亀井 道佳",
+          "prob": 0.0423
+        },
+        {
+          "car": 5,
+          "name": "須藤 雄太",
+          "prob": 0.0141
+        }
+      ],
+      "models_agreed": true,
+      "bante_resilience": "6番 黒木 誠一（🔴 千切れ警戒・追走率56% / 前依存・共倒れ注意（前沈み時3着内12%））",
+      "bante_type": "risk",
+      "line_bante_profiles": [
+        {
+          "line": [
+            1,
+            6,
+            2
+          ],
+          "leadCar": 1,
+          "banteCar": 6,
+          "banteName": "黒木 誠一",
+          "follow2Pct": 39.5,
+          "follow3Pct": 56.1,
+          "sashiWinPct": 6.1,
+          "sashiAlert": false,
+          "ptsGap": 7.1,
+          "chaseLevel": "risk",
+          "chaseLabel": "🔴 千切れ警戒",
+          "resLabel": "共倒れ注意",
+          "resFull": "前依存・共倒れ注意（前沈み時3着内12%）",
+          "resType": "risk",
+          "note": "得点-7.1・59歳",
+          "trailing": [
+            {
+              "pos": 3,
+              "car": 2,
+              "name": "山中 貴雄",
+              "follow2Pct": 22.4,
+              "follow3Pct": 64.7,
+              "tsukiWinPct": 4.6,
+              "tsukiAlert": false,
+              "ptsGap": 0.2,
+              "chaseLevel": "mid",
+              "chaseLabel": "🟡 追走◯",
+              "note": "ズブ注意・番手千切れ連動"
+            }
+          ]
+        },
+        {
+          "line": [
+            4,
+            3,
+            5
+          ],
+          "leadCar": 4,
+          "banteCar": 3,
+          "banteName": "亀井 道佳",
+          "follow2Pct": 42.4,
+          "follow3Pct": 64.1,
+          "sashiWinPct": 3.1,
+          "sashiAlert": false,
+          "ptsGap": -2.0,
+          "chaseLevel": "mid",
+          "chaseLabel": "🟡 追走◯",
+          "resLabel": "標準マーク",
+          "resFull": "標準マーク型（前沈み時3着内38%）",
+          "resType": "standard",
+          "note": "格上+2.0",
+          "trailing": [
+            {
+              "pos": 3,
+              "car": 5,
+              "name": "須藤 雄太",
+              "follow2Pct": 7.5,
+              "follow3Pct": 35.0,
+              "tsukiWinPct": 1.0,
+              "tsukiAlert": false,
+              "ptsGap": 2.2,
+              "chaseLevel": "mid",
+              "chaseLabel": "🟡 追走◯",
+              "note": ""
+            }
+          ]
+        }
+      ],
+      "pace_battle": {
+        "level": "warn",
+        "label": "🟡 先行踏み合い注意",
+        "summary": "先行候補が複数おり、主導権争いで終盤失速の可能性",
+        "bClashPct": 34,
+        "nigeCount": 1,
+        "runners": [
+          {
+            "car": 1,
+            "name": "宮田 龍一",
+            "bCount": 6,
+            "lineLen": 3
+          }
+        ]
+      },
+      "comeback_diagnostics": [],
+      "rider_charts": [
+        {
+          "car": 1,
+          "name": "宮田 龍一",
+          "pref": "大阪",
+          "age": 24,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "逃",
+          "role": "先行",
+          "pts": 71.9,
+          "bCnt": 6,
+          "mark": "◎",
+          "comment": "自力。",
+          "radar": [
+            79,
+            65,
+            51,
+            58,
+            52,
+            90
+          ],
+          "p1": 74.1,
+          "p2": 85.6,
+          "p3": 91.0,
+          "rankDist": [
+            74.1,
+            11.5,
+            5.3,
+            3.4,
+            3.0,
+            2.6
+          ],
+          "recent": [
+            "7",
+            "3",
+            "1",
+            "2",
+            "7",
+            "4",
+            "2"
+          ],
+          "vN": 8,
+          "vW3": 3,
+          "vPct": 37.5,
+          "skills": [
+            {
+              "lbl": "🔥 踏み合い強い(B時3連対70%)",
+              "cls": "ok"
+            },
+            {
+              "lbl": "💥 格上食い(下位評価3着内39%)",
+              "cls": "purple"
+            },
+            {
+              "lbl": "⚔️ 別線キラー(3着内46%・1着31%)",
+              "cls": "purple"
+            }
+          ],
+          "dhAlert": null,
+          "h2h": "",
+          "tactic": "【先行・逃】AI評価は1着74%・3着内91%。奈良バンクは3/8走で3連対38%。直近B6回と主導権意欲が高い。"
+        },
+        {
+          "car": 2,
+          "name": "山中 貴雄",
+          "pref": "愛知",
+          "age": 50,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "追",
+          "role": "3番手",
+          "pts": 71.7,
+          "bCnt": 0,
+          "mark": "×",
+          "comment": "近畿勢へ。",
+          "radar": [
+            22,
+            31,
+            98,
+            53,
+            43,
+            71
+          ],
+          "p1": 5.0,
+          "p2": 24.7,
+          "p3": 60.0,
+          "rankDist": [
+            5.0,
+            19.7,
+            35.2,
+            14.3,
+            13.3,
+            12.4
+          ],
+          "recent": [
+            "5",
+            "7",
+            "1",
+            "6",
+            "3",
+            "4",
+            "3"
+          ],
+          "vN": 20,
+          "vW3": 5,
+          "vPct": 25.0,
+          "skills": [],
+          "dhAlert": null,
+          "h2h": "",
+          "tactic": "【3番手・追】AI評価は1着5%・3着内60%。奈良バンクは5/20走で3連対25%。番手追走は🟡 追走◯(65%)。"
+        },
+        {
+          "car": 3,
+          "name": "亀井 道佳",
+          "pref": "宮城",
+          "age": 49,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "追",
+          "role": "番手",
+          "pts": 69.0,
+          "bCnt": 0,
+          "mark": "注",
+          "comment": "佐藤君。",
+          "radar": [
+            22,
+            28,
+            98,
+            58,
+            25,
+            71
+          ],
+          "p1": 4.2,
+          "p2": 21.0,
+          "p3": 40.0,
+          "rankDist": [
+            4.2,
+            16.8,
+            19.0,
+            20.3,
+            20.0,
+            19.7
+          ],
+          "recent": [
+            "4",
+            "4",
+            "3",
+            "4",
+            "5",
+            "3",
+            "3"
+          ],
+          "vN": 5,
+          "vW3": 0,
+          "vPct": 0.0,
+          "skills": [
+            {
+              "lbl": "🕳️ ヒモ穴職人(2・3着35%)",
+              "cls": "warn"
+            }
+          ],
+          "dhAlert": {
+            "tag": "🕳️ ヒモ穴候補",
+            "detail": "下位評価68走で2・3着35%（3連単のヒモ注意）",
+            "score": 35.3
+          },
+          "h2h": "vs 1番 宮田 龍一：0勝2敗（2戦）",
+          "tactic": "【番手・追】AI評価は1着4%・3着内40%。奈良バンクは0/5走で3連対0%。番手追走は🟡 追走◯(64%)。🕳️ ヒモ穴候補：下位評価68走で2・3着35%（3連単のヒモ注意）。直接対決はvs 1番 宮田 龍一：0勝2敗（2戦）。"
+        },
+        {
+          "car": 4,
+          "name": "佐藤 康恭",
+          "pref": "福島",
+          "age": 40,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "両",
+          "role": "先行",
+          "pts": 67.0,
+          "bCnt": 3,
+          "mark": "△",
+          "comment": "自力自在。",
+          "radar": [
+            41,
+            77,
+            53,
+            49,
+            55,
+            62
+          ],
+          "p1": 9.4,
+          "p2": 26.8,
+          "p3": 40.0,
+          "rankDist": [
+            9.4,
+            17.3,
+            13.2,
+            20.3,
+            20.0,
+            19.7
+          ],
+          "recent": [
+            "3",
+            "7",
+            "1",
+            "6",
+            "4",
+            "4",
+            "6"
+          ],
+          "vN": 2,
+          "vW3": 1,
+          "vPct": 50.0,
+          "skills": [
+            {
+              "lbl": "🔥 踏み合い強い(B時3連対60%)",
+              "cls": "ok"
+            }
+          ],
+          "dhAlert": null,
+          "h2h": "",
+          "tactic": "【先行・両】AI評価は1着9%・3着内40%。"
+        },
+        {
+          "car": 5,
+          "name": "須藤 雄太",
+          "pref": "千葉",
+          "age": 43,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "追",
+          "role": "3番手",
+          "pts": 66.8,
+          "bCnt": 0,
+          "mark": "▲",
+          "comment": "東北勢へ。",
+          "radar": [
+            22,
+            28,
+            48,
+            53,
+            34,
+            48
+          ],
+          "p1": 1.4,
+          "p2": 6.6,
+          "p3": 18.7,
+          "rankDist": [
+            1.4,
+            5.1,
+            12.1,
+            25.7,
+            27.1,
+            28.5
+          ],
+          "recent": [
+            "4",
+            "6",
+            "3",
+            "4",
+            "5",
+            "2",
+            "5"
+          ],
+          "vN": 8,
+          "vW3": 1,
+          "vPct": 12.5,
+          "skills": [],
+          "dhAlert": null,
+          "h2h": "",
+          "tactic": "【3番手・追】AI評価は1着1%・3着内19%。奈良バンクは1/8走で3連対12%。番手追走は🟡 追走◯(35%)。"
+        },
+        {
+          "car": 6,
+          "name": "黒木 誠一",
+          "pref": "兵庫",
+          "age": 59,
+          "kyu": "A",
+          "cls": "A3",
+          "style": "両",
+          "role": "番手",
+          "pts": 64.8,
+          "bCnt": 0,
+          "mark": "○",
+          "comment": "宮田君。",
+          "radar": [
+            22,
+            46,
+            93,
+            37,
+            44,
+            64
+          ],
+          "p1": 5.8,
+          "p2": 35.3,
+          "p3": 50.4,
+          "rankDist": [
+            5.8,
+            29.5,
+            15.1,
+            17.3,
+            16.5,
+            15.8
+          ],
+          "recent": [
+            "5",
+            "5",
+            "欠",
+            "6",
+            "6",
+            "7",
+            "3"
+          ],
+          "vN": 11,
+          "vW3": 3,
+          "vPct": 27.3,
+          "skills": [
+            {
+              "lbl": "⚠️ 千切れ注意(追走56%)",
+              "cls": "err"
+            }
+          ],
+          "dhAlert": null,
+          "h2h": "",
+          "tactic": "【番手・両】AI評価は1着6%・3着内50%。奈良バンクは3/11走で3連対27%。番手追走は🔴 千切れ警戒(56%)。"
+        }
+      ],
+      "scratched_cars": [],
+      "top2_prob": 0.316,
+      "dyn_prob": 0.3827,
+      "top6_prob": 0.5017,
+      "top8_prob": 0.5674,
+      "top10_prob": 0.6289,
+      "top12_prob": 0.681,
+      "squeeze_2": [
+        {
+          "combo": "1-6-2",
+          "prob": 0.2314,
+          "stake": 800
+        },
+        {
+          "combo": "1-2-6",
+          "prob": 0.0846,
+          "stake": 200
+        }
+      ],
+      "dynamic_picks": [
+        {
+          "combo": "1-6-2",
+          "prob": 0.2314,
+          "stake": 600
+        },
+        {
+          "combo": "1-2-6",
+          "prob": 0.0846,
+          "stake": 200
+        },
+        {
+          "combo": "1-4-3",
+          "prob": 0.0667,
+          "stake": 200
+        }
+      ],
+      "trifecta_top12": [
+        {
+          "combo": "1-6-2",
+          "prob": 0.2314,
+          "stake_6pt_1000yen": 400
+        },
+        {
+          "combo": "1-2-6",
+          "prob": 0.0846,
+          "stake_6pt_1000yen": 200
+        },
+        {
+          "combo": "1-4-3",
+          "prob": 0.0667,
+          "stake_6pt_1000yen": 100
+        },
+        {
+          "combo": "1-4-2",
+          "prob": 0.0417,
+          "stake_6pt_1000yen": 100
+        },
+        {
+          "combo": "1-2-3",
+          "prob": 0.0399,
+          "stake_6pt_1000yen": 100
+        },
+        {
+          "combo": "1-3-4",
+          "prob": 0.0374,
+          "stake_6pt_1000yen": 100
+        },
+        {
+          "combo": "6-1-2",
+          "prob": 0.033,
+          "stake_6pt_1000yen": 0
+        },
+        {
+          "combo": "1-2-4",
+          "prob": 0.0327,
+          "stake_6pt_1000yen": 0
+        },
+        {
+          "combo": "1-3-2",
+          "prob": 0.0313,
+          "stake_6pt_1000yen": 0
+        },
+        {
+          "combo": "1-6-3",
+          "prob": 0.0302,
+          "stake_6pt_1000yen": 0
+        },
+        {
+          "combo": "1-6-4",
+          "prob": 0.0275,
+          "stake_6pt_1000yen": 0
+        },
+        {
+          "combo": "1-3-5",
+          "prob": 0.0246,
+          "stake_6pt_1000yen": 0
+        }
+      ],
+      "exacta_top4": [
+        {
+          "combo": "1-6",
+          "prob": 0.302
+        },
+        {
+          "combo": "1-2",
+          "prob": 0.173
+        },
+        {
+          "combo": "1-4",
+          "prob": 0.1462
+        },
+        {
+          "combo": "1-3",
+          "prob": 0.1091
+        }
+      ],
+      "exacta_top6": [
+        {
+          "combo": "1-6",
+          "prob": 0.302
+        },
+        {
+          "combo": "1-2",
+          "prob": 0.173
+        },
+        {
+          "combo": "1-4",
+          "prob": 0.1462
+        },
+        {
+          "combo": "1-3",
+          "prob": 0.1091
+        },
+        {
+          "combo": "6-1",
+          "prob": 0.0419
+        },
+        {
+          "combo": "4-3",
+          "prob": 0.0375
+        }
+      ],
+      "trio_top10": [
+        {
+          "combo": "1=2=6",
+          "prob": 0.3778
+        },
+        {
+          "combo": "1=3=4",
+          "prob": 0.1345
+        },
+        {
+          "combo": "1=2=4",
+          "prob": 0.0965
+        },
+        {
+          "combo": "1=2=3",
+          "prob": 0.083
+        },
+        {
+          "combo": "1=4=6",
+          "prob": 0.0604
+        },
+        {
+          "combo": "1=3=6",
+          "prob": 0.0527
+        },
+        {
+          "combo": "1=3=5",
+          "prob": 0.04
+        },
+        {
+          "combo": "3=4=5",
+          "prob": 0.0326
+        },
+        {
+          "combo": "1=4=5",
+          "prob": 0.0322
+        },
+        {
+          "combo": "1=2=5",
+          "prob": 0.0292
+        }
+      ],
+      "quinella_top6": [
+        {
+          "combo": "1=6",
+          "prob": 0.3438
+        },
+        {
+          "combo": "1=2",
+          "prob": 0.201
+        },
+        {
+          "combo": "1=4",
+          "prob": 0.1791
+        },
+        {
+          "combo": "1=3",
+          "prob": 0.1183
+        },
+        {
+          "combo": "3=4",
+          "prob": 0.0506
+        },
+        {
+          "combo": "1=5",
+          "prob": 0.0366
+        }
+      ],
+      "live_odds_summary": {
+        "available": true,
+        "source_hm": "20:53",
+        "verdict": "OK",
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.77倍 / 全体EV 0.89 / 最大EV 0.99）",
+        "composite_odds": 1.77,
+        "plan_ev": 0.89,
+        "best_ev": 0.99,
+        "is_early_thin_pool": false,
+        "recommended_count": 6,
+        "ev_plan": [
+          {
+            "combo": "1-6-2",
+            "prob": 0.2314,
+            "odds": 3.8,
+            "ev": 0.88,
+            "stake": 400,
+            "payout": 1520,
+            "profit": 520
+          },
+          {
+            "combo": "1-2-6",
+            "prob": 0.0846,
+            "odds": 9.4,
+            "ev": 0.8,
+            "stake": 200,
+            "payout": 1880,
+            "profit": 880
+          },
+          {
+            "combo": "1-4-3",
+            "prob": 0.0667,
+            "odds": 14.1,
+            "ev": 0.94,
+            "stake": 100,
+            "payout": 1410,
+            "profit": 410
+          },
+          {
+            "combo": "1-4-2",
+            "prob": 0.0417,
+            "odds": 23.8,
+            "ev": 0.99,
+            "stake": 100,
+            "payout": 2380,
+            "profit": 1380
+          },
+          {
+            "combo": "1-2-3",
+            "prob": 0.0399,
+            "odds": 22.5,
+            "ev": 0.9,
+            "stake": 100,
+            "payout": 2250,
+            "profit": 1250
+          },
+          {
+            "combo": "1-3-4",
+            "prob": 0.0374,
+            "odds": 25.5,
+            "ev": 0.95,
+            "stake": 100,
+            "payout": 2550,
+            "profit": 1550
+          }
+        ]
+      },
+      "live_odds_snapshot": {
+        "hm": "16:33",
+        "2t": {
+          "1-2": 4.1,
+          "1-4": 7.7,
+          "1-6": 7.7,
+          "6-1": 10.3,
+          "4-2": 15.5,
+          "1-3": 15.5,
+          "6-3": 15.5,
+          "2-1": 20.7,
+          "3-1": 20.7,
+          "5-2": 20.7,
+          "6-2": 20.7,
+          "2-3": 20.7,
+          "3-6": 20.7,
+          "3-2": 31.1,
+          "6-4": 31.1,
+          "2-5": 31.1,
+          "6-5": 31.1,
+          "2-6": 31.1,
+          "4-3": 62.2,
+          "5-3": 62.2,
+          "2-4": 62.2,
+          "3-4": 62.2,
+          "3-5": 62.2,
+          "4-6": 62.2
+        },
+        "3t": {
+          "1-2-4": 10.6,
+          "1-2-3": 13.0,
+          "1-4-2": 18.8,
+          "1-4-3": 19.5,
+          "1-6-2": 20.5,
+          "1-2-6": 20.9,
+          "1-3-4": 25.1,
+          "1-3-2": 25.7,
+          "4-1-2": 32.3,
+          "2-6-3": 36.5,
+          "1-3-5": 37.7,
+          "4-1-6": 41.9,
+          "1-4-6": 43.5,
+          "1-6-4": 45.2,
+          "5-1-4": 45.2,
+          "1-4-5": 47.1,
+          "3-1-2": 51.4,
+          "6-1-2": 53.8,
+          "4-2-1": 59.5,
+          "1-5-3": 62.8,
+          "1-5-2": 66.5,
+          "1-2-5": 66.5,
+          "2-3-1": 66.5,
+          "2-1-3": 66.5,
+          "3-5-1": 66.5,
+          "4-1-3": 66.5,
+          "6-2-1": 70.7,
+          "3-4-1": 75.4,
+          "3-1-5": 80.8,
+          "4-3-2": 80.8,
+          "6-1-4": 80.8,
+          "1-3-6": 87.0,
+          "2-1-5": 94.3,
+          "2-1-6": 94.3,
+          "4-3-1": 94.3,
+          "4-3-5": 94.3,
+          "2-5-3": 102.8,
+          "2-3-5": 102.8,
+          "1-6-3": 113.1,
+          "1-6-5": 113.1
+        }
+      },
+      "v45_chaos": {
+        "active": false,
+        "man_shaken_pct": 11.9,
+        "fav_fade_pct": 4.5,
+        "komagire_label": "",
+        "regime_probs": {
+          "suji": 59.8,
+          "chigire": 29.0,
+          "chaos_collapse": 11.2
+        },
+        "triggers": [],
+        "smart_money_alerts": [],
+        "chigire6_picks": [],
+        "cross12_picks": [],
+        "fav_fade12_picks": [],
+        "multibet_trio6": [
+          {
+            "combo": "1=2=6",
+            "prob": 38.49
+          },
+          {
+            "combo": "1=3=4",
+            "prob": 10.94
+          },
+          {
+            "combo": "1=2=4",
+            "prob": 10.51
+          },
+          {
+            "combo": "1=2=3",
+            "prob": 8.74
+          },
+          {
+            "combo": "1=4=6",
+            "prob": 5.68
+          },
+          {
+            "combo": "1=3=6",
+            "prob": 4.52
+          }
+        ],
+        "multibet_qui6": [
+          {
+            "combo": "1=6",
+            "prob": 30.13
+          },
+          {
+            "combo": "1=2",
+            "prob": 25.18
+          },
+          {
+            "combo": "1=4",
+            "prob": 16.45
+          },
+          {
+            "combo": "1=3",
+            "prob": 8.65
+          },
+          {
+            "combo": "1=5",
+            "prob": 5.33
+          },
+          {
+            "combo": "2=6",
+            "prob": 3.96
+          }
+        ],
+        "comment_notes": []
+      },
+      "v46_deep": {
+        "chaos_verdict": "堅実〜標準(v4.4軸)",
+        "verdict_code": "NORMAL",
+        "readable_pct": 45.4,
+        "nn_top1_car": 1,
+        "same_day_bias": {
+          "n": 0,
+          "day_sashi_rate": 0.45,
+          "day_nige_rate": 0.25,
+          "day_cross_rate": 0.45,
+          "label": ""
+        },
+        "odds_drop_alerts": [
+          {
+            "bet": "2車単",
+            "combo": "3-6",
+            "prev": 40.5,
+            "curr": 20.7,
+            "ratio": 1.96,
+            "label": "2車単3-6(40.5→20.7倍/2.0x急落)"
+          }
+        ],
+        "deep_tags": [
+          "ミッドナイト(1番車前受け優位)",
+          "6番ギアUP(3.77→3.92)"
+        ],
+        "ev_kelly": {
+          "available": true,
+          "ev_code": "EV_STRONG",
+          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 155%）",
+          "basket_ev_pct": 154.7,
+          "budget": 2400,
+          "kelly_plan": [
+            {
+              "combo": "1-6-2",
+              "prob": 23.14,
+              "odds": 20.5,
+              "ev": 4.74,
+              "stake": 1000
+            },
+            {
+              "combo": "1-2-6",
+              "prob": 8.46,
+              "odds": 20.9,
+              "ev": 1.77,
+              "stake": 300
+            },
+            {
+              "combo": "1-4-3",
+              "prob": 6.67,
+              "odds": 19.5,
+              "ev": 1.3,
+              "stake": 200
+            },
+            {
+              "combo": "1-4-2",
+              "prob": 4.17,
+              "odds": 18.8,
+              "ev": 0.78,
+              "stake": 100
+            },
+            {
+              "combo": "1-2-3",
+              "prob": 3.99,
+              "odds": 13.0,
+              "ev": 0.52,
+              "stake": 100
+            },
+            {
+              "combo": "1-3-4",
+              "prob": 3.74,
+              "odds": 25.1,
+              "ev": 0.94,
+              "stake": 100
+            },
+            {
+              "combo": "6-1-2",
+              "prob": 3.3,
+              "odds": 53.8,
+              "ev": 1.78,
+              "stake": 100
+            },
+            {
+              "combo": "1-2-4",
+              "prob": 3.27,
+              "odds": 10.6,
+              "ev": 0.35,
+              "stake": 100
+            },
+            {
+              "combo": "1-3-2",
+              "prob": 3.13,
+              "odds": 25.7,
+              "ev": 0.8,
+              "stake": 100
+            },
+            {
+              "combo": "1-6-3",
+              "prob": 3.02,
+              "odds": 113.1,
+              "ev": 3.41,
+              "stake": 100
+            },
+            {
+              "combo": "1-6-4",
+              "prob": 2.75,
+              "odds": 45.2,
+              "ev": 1.24,
+              "stake": 100
+            },
+            {
+              "combo": "1-3-5",
+              "prob": 2.46,
+              "odds": 37.7,
+              "ev": 0.93,
+              "stake": 100
+            }
+          ]
+        }
+      },
+      "snapshot_kind": "事前確定",
+      "predicted_at_jst": "2026-12-23 07:02 JST",
+      "url": "https://keirin.kdreams.jp/nara/racedetail/5320261221030001/",
+      "upset_algo_v": 19,
+      "upset_ml_used": true,
+      "upset_score": 35,
+      "big_upset_pct": 13,
+      "upset_level": "堅実寄り",
+      "upset_archetype": "本命失速・展開分岐型",
+      "upset_reasons": [
+        "得点最上位選手に直近失速・落車明けリスク",
+        "軸ライン番手が共倒れ傾向"
+      ],
+      "upset_dark_horses": [
+        {
+          "car": 6,
+          "name": "黒木 誠一",
+          "pts_rank": 6,
+          "win_prob": 0.0609,
+          "top3_prob": 0.5319,
+          "tag": "番手差し・切替警戒"
+        },
+        {
+          "car": 4,
+          "name": "佐藤 康恭",
+          "pts_rank": 4,
+          "win_prob": 0.0884,
+          "top3_prob": 0.3865,
+          "tag": "別線先行・捲り強襲"
+        },
+        {
+          "car": 3,
+          "name": "亀井 道佳",
+          "pts_rank": 3,
+          "win_prob": 0.0309,
+          "top3_prob": 0.3716,
+          "tag": "番手差し・切替警戒"
+        }
+      ],
+      "upset_picks": [
+        {
+          "combo": "1-2-3",
+          "prob": 0.0399,
+          "tag": "3番手突抜"
+        },
+        {
+          "combo": "1-4-2",
+          "prob": 0.0417,
+          "tag": "スジ違い"
+        },
+        {
+          "combo": "1-3-4",
+          "prob": 0.0374,
+          "tag": "スジ違い"
+        },
+        {
+          "combo": "1-2-4",
+          "prob": 0.0327,
+          "tag": "3番手突抜"
+        },
+        {
+          "combo": "1-3-2",
+          "prob": 0.0313,
+          "tag": "スジ違い"
+        },
+        {
+          "combo": "1-4-6",
+          "prob": 0.0213,
+          "tag": "スジ違い"
+        }
+      ],
+      "settlement": {
+        "settled_at_jst": "2026-12-23 20:57 JST",
+        "settled_hm": "20:57",
+        "tri_combo": "1-6-2",
+        "tri_payout": 380,
+        "tri_popularity": 1,
+        "tri_all": [
+          {
+            "combo": "1-6-2",
+            "payout": 380,
+            "popularity": 1
+          }
+        ],
+        "exa_combo": "1-6",
+        "exa_payout": 290,
+        "exa_popularity": 1,
+        "exa_all": [
+          {
+            "combo": "1-6",
+            "payout": 290,
+            "popularity": 1
+          }
+        ],
+        "trio_combo": "1=2=6",
+        "trio_payout": 210,
+        "trio_all": [
+          {
+            "combo": "1=2=6",
+            "payout": 210,
+            "popularity": 1
+          }
+        ],
+        "qui_combo": "1=6",
+        "qui_payout": 210,
+        "qui_all": [
+          {
+            "combo": "1=6",
+            "payout": 210,
+            "popularity": 1
+          }
+        ],
+        "hit_2": true,
+        "hit_dyn": true,
+        "hit_6": true,
+        "hit_10": true,
+        "hit_12": true,
+        "hit_exa3": true,
+        "hit_exa4": true,
+        "hit_exa6": true,
+        "hit_trio4": true,
+        "hit_trio6": true,
+        "hit_qui4": true,
+        "hit_qui6": true,
+        "hit_upset": false,
+        "hit_rank": 1,
+        "merihari6_stake": 1000,
+        "merihari6_return": 1520,
+        "merihari6_profit": 520,
+        "squeeze2_stake": 1000,
+        "squeeze2_return": 3040,
+        "trio6_return": 210,
+        "qui6_return": 210,
+        "exa3_return": 290,
+        "exa6_return": 290,
+        "is_big_upset": false,
+        "is_mid_upset": false,
+        "result_badge": "💎 2点絞り的中",
+        "status_kind": "hit6"
+      },
+      "rank_tier": "S",
+      "is_ss_plus": false,
+      "rank_badge": "🔥 主力S",
+      "solid_rank_order": 13,
+      "confidence_order": 13,
+      "upset_order": 82
     }
   ],
   "all_races": [
@@ -22598,68 +22648,50 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
-        "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.48倍 / 全体EV 0.88 / 最大EV 1.11）",
-        "composite_odds": 1.48,
-        "plan_ev": 0.88,
-        "best_ev": 1.11,
+        "source_hm": "20:57",
+        "verdict": "COMPRESS",
+        "verdict_ja": "🎯 トリガミ回避のため 4点へ自動圧縮（合成 1.45倍 / 全体EV 0.84 / 最大EV 1.12）",
+        "composite_odds": 1.45,
+        "plan_ev": 0.84,
+        "best_ev": 1.12,
         "is_early_thin_pool": false,
-        "recommended_count": 6,
+        "recommended_count": 4,
         "ev_plan": [
           {
             "combo": "1-4-2",
             "prob": 0.2706,
-            "odds": 4.1,
-            "ev": 1.11,
-            "stake": 300,
-            "payout": 1230,
-            "profit": 230
+            "odds": 3.5,
+            "ev": 0.95,
+            "stake": 400,
+            "payout": 1400,
+            "profit": 400
           },
           {
             "combo": "4-1-2",
             "prob": 0.1391,
-            "odds": 5.8,
-            "ev": 0.81,
-            "stake": 200,
-            "payout": 1160,
-            "profit": 160
+            "odds": 4.3,
+            "ev": 0.6,
+            "stake": 300,
+            "payout": 1290,
+            "profit": 290
           },
           {
             "combo": "1-2-4",
             "prob": 0.1251,
-            "odds": 7.5,
-            "ev": 0.94,
+            "odds": 6.7,
+            "ev": 0.84,
             "stake": 200,
-            "payout": 1500,
-            "profit": 500
+            "payout": 1340,
+            "profit": 340
           },
           {
             "combo": "1-4-3",
             "prob": 0.0264,
-            "odds": 39.3,
-            "ev": 1.04,
+            "odds": 42.5,
+            "ev": 1.12,
             "stake": 100,
-            "payout": 3930,
-            "profit": 2930
-          },
-          {
-            "combo": "2-1-4",
-            "prob": 0.0242,
-            "odds": 18.6,
-            "ev": 0.45,
-            "stake": 100,
-            "payout": 1860,
-            "profit": 860
-          },
-          {
-            "combo": "1-4-5",
-            "prob": 0.0216,
-            "odds": 20.9,
-            "ev": 0.45,
-            "stake": 100,
-            "payout": 2090,
-            "profit": 1090
+            "payout": 4250,
+            "profit": 3250
           }
         ]
       },
@@ -28197,68 +28229,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 3.09倍 / 全体EV 1.65 / 最大EV 2.84）",
-        "composite_odds": 3.09,
-        "plan_ev": 1.65,
-        "best_ev": 2.84,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.36倍 / 全体EV 1.18 / 最大EV 1.90）",
+        "composite_odds": 2.36,
+        "plan_ev": 1.18,
+        "best_ev": 1.9,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "3-5-2",
             "prob": 0.2632,
-            "odds": 10.8,
-            "ev": 2.84,
+            "odds": 7.2,
+            "ev": 1.9,
             "stake": 300,
-            "payout": 3240,
-            "profit": 2240
+            "payout": 2160,
+            "profit": 1160
           },
           {
             "combo": "3-2-5",
             "prob": 0.067,
-            "odds": 22.0,
-            "ev": 1.47,
+            "odds": 19.3,
+            "ev": 1.29,
             "stake": 100,
-            "payout": 2200,
-            "profit": 1200
+            "payout": 1930,
+            "profit": 930
           },
           {
             "combo": "5-3-2",
             "prob": 0.066,
-            "odds": 21.5,
-            "ev": 1.42,
+            "odds": 13.5,
+            "ev": 0.89,
             "stake": 200,
-            "payout": 4300,
-            "profit": 3300
+            "payout": 2700,
+            "profit": 1700
           },
           {
             "combo": "3-5-1",
             "prob": 0.0621,
-            "odds": 25.2,
-            "ev": 1.56,
+            "odds": 18.0,
+            "ev": 1.12,
             "stake": 100,
-            "payout": 2520,
-            "profit": 1520
+            "payout": 1800,
+            "profit": 800
           },
           {
             "combo": "3-1-5",
             "prob": 0.0332,
-            "odds": 34.8,
-            "ev": 1.16,
+            "odds": 28.3,
+            "ev": 0.94,
             "stake": 100,
-            "payout": 3480,
-            "profit": 2480
+            "payout": 2830,
+            "profit": 1830
           },
           {
             "combo": "3-1-4",
             "prob": 0.0319,
-            "odds": 14.1,
-            "ev": 0.45,
+            "odds": 14.8,
+            "ev": 0.47,
             "stake": 200,
-            "payout": 2820,
-            "profit": 1820
+            "payout": 2960,
+            "profit": 1960
           }
         ]
       },
@@ -29373,68 +29405,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.77倍 / 全体EV 1.44 / 最大EV 2.11）",
-        "composite_odds": 2.77,
-        "plan_ev": 1.44,
-        "best_ev": 2.11,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.54倍 / 全体EV 1.33 / 最大EV 1.99）",
+        "composite_odds": 2.54,
+        "plan_ev": 1.33,
+        "best_ev": 1.99,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "1-2-7",
             "prob": 0.1539,
-            "odds": 13.7,
-            "ev": 2.11,
+            "odds": 12.9,
+            "ev": 1.99,
             "stake": 200,
-            "payout": 2740,
-            "profit": 1740
+            "payout": 2580,
+            "profit": 1580
           },
           {
             "combo": "2-1-7",
             "prob": 0.0985,
-            "odds": 14.8,
-            "ev": 1.46,
+            "odds": 12.5,
+            "ev": 1.23,
             "stake": 200,
-            "payout": 2960,
-            "profit": 1960
+            "payout": 2500,
+            "profit": 1500
           },
           {
             "combo": "1-2-3",
             "prob": 0.0929,
-            "odds": 14.3,
-            "ev": 1.33,
+            "odds": 13.2,
+            "ev": 1.23,
             "stake": 200,
-            "payout": 2860,
-            "profit": 1860
+            "payout": 2640,
+            "profit": 1640
           },
           {
             "combo": "1-2-4",
             "prob": 0.0828,
-            "odds": 16.7,
-            "ev": 1.38,
+            "odds": 16.0,
+            "ev": 1.32,
             "stake": 200,
-            "payout": 3340,
-            "profit": 2340
+            "payout": 3200,
+            "profit": 2200
           },
           {
             "combo": "2-1-3",
             "prob": 0.0445,
-            "odds": 22.2,
-            "ev": 0.99,
+            "odds": 19.7,
+            "ev": 0.88,
             "stake": 100,
-            "payout": 2220,
-            "profit": 1220
+            "payout": 1970,
+            "profit": 970
           },
           {
             "combo": "2-1-4",
             "prob": 0.0392,
-            "odds": 21.7,
-            "ev": 0.85,
+            "odds": 21.4,
+            "ev": 0.84,
             "stake": 100,
-            "payout": 2170,
-            "profit": 1170
+            "payout": 2140,
+            "profit": 1140
           }
         ]
       },
@@ -30869,7 +30901,75 @@
           "tag": "スジ違い"
         }
       ],
-      "settlement": null,
+      "settlement": {
+        "settled_at_jst": "2026-12-23 20:57 JST",
+        "settled_hm": "20:57",
+        "tri_combo": "1-6-2",
+        "tri_payout": 380,
+        "tri_popularity": 1,
+        "tri_all": [
+          {
+            "combo": "1-6-2",
+            "payout": 380,
+            "popularity": 1
+          }
+        ],
+        "exa_combo": "1-6",
+        "exa_payout": 290,
+        "exa_popularity": 1,
+        "exa_all": [
+          {
+            "combo": "1-6",
+            "payout": 290,
+            "popularity": 1
+          }
+        ],
+        "trio_combo": "1=2=6",
+        "trio_payout": 210,
+        "trio_all": [
+          {
+            "combo": "1=2=6",
+            "payout": 210,
+            "popularity": 1
+          }
+        ],
+        "qui_combo": "1=6",
+        "qui_payout": 210,
+        "qui_all": [
+          {
+            "combo": "1=6",
+            "payout": 210,
+            "popularity": 1
+          }
+        ],
+        "hit_2": true,
+        "hit_dyn": true,
+        "hit_6": true,
+        "hit_10": true,
+        "hit_12": true,
+        "hit_exa3": true,
+        "hit_exa4": true,
+        "hit_exa6": true,
+        "hit_trio4": true,
+        "hit_trio6": true,
+        "hit_qui4": true,
+        "hit_qui6": true,
+        "hit_upset": false,
+        "hit_rank": 1,
+        "merihari6_stake": 1000,
+        "merihari6_return": 1520,
+        "merihari6_profit": 520,
+        "squeeze2_stake": 1000,
+        "squeeze2_return": 3040,
+        "trio6_return": 210,
+        "qui6_return": 210,
+        "exa3_return": 290,
+        "exa6_return": 290,
+        "is_big_upset": false,
+        "is_mid_upset": false,
+        "result_badge": "💎 2点絞り的中",
+        "status_kind": "hit6"
+      },
       "rank_tier": "S",
       "is_ss_plus": false,
       "rank_badge": "🔥 主力S",
@@ -36550,7 +36650,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 3.69倍 / 全体EV 1.79 / 最大EV 3.02）",
         "composite_odds": 3.69,
@@ -62249,50 +62349,50 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.17倍 / 全体EV 1.59 / 最大EV 2.35）",
-        "composite_odds": 4.17,
-        "plan_ev": 1.59,
-        "best_ev": 2.35,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.15倍 / 全体EV 1.61 / 最大EV 2.41）",
+        "composite_odds": 4.15,
+        "plan_ev": 1.61,
+        "best_ev": 2.41,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "3-2-6",
             "prob": 0.1095,
-            "odds": 21.5,
-            "ev": 2.35,
+            "odds": 22.0,
+            "ev": 2.41,
             "stake": 200,
-            "payout": 4300,
-            "profit": 3300
+            "payout": 4400,
+            "profit": 3400
           },
           {
             "combo": "2-3-6",
             "prob": 0.1076,
-            "odds": 18.7,
-            "ev": 2.01,
+            "odds": 19.0,
+            "ev": 2.04,
             "stake": 200,
-            "payout": 3740,
-            "profit": 2740
+            "payout": 3800,
+            "profit": 2800
           },
           {
             "combo": "3-2-1",
             "prob": 0.0531,
-            "odds": 33.3,
-            "ev": 1.77,
+            "odds": 32.4,
+            "ev": 1.72,
             "stake": 100,
-            "payout": 3330,
-            "profit": 2330
+            "payout": 3240,
+            "profit": 2240
           },
           {
             "combo": "2-3-1",
             "prob": 0.043,
-            "odds": 14.1,
-            "ev": 0.61,
+            "odds": 13.6,
+            "ev": 0.58,
             "stake": 300,
-            "payout": 4230,
-            "profit": 3230
+            "payout": 4080,
+            "profit": 3080
           },
           {
             "combo": "1-3-2",
@@ -62306,11 +62406,11 @@
           {
             "combo": "3-2-4",
             "prob": 0.0327,
-            "odds": 68.8,
-            "ev": 2.25,
+            "odds": 72.7,
+            "ev": 2.38,
             "stake": 100,
-            "payout": 6880,
-            "profit": 5880
+            "payout": 7270,
+            "profit": 6270
           }
         ]
       },
@@ -77901,7 +78001,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.61倍 / 全体EV 1.68 / 最大EV 2.79）",
         "composite_odds": 4.61,
@@ -100256,68 +100356,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.63倍 / 全体EV 1.04 / 最大EV 1.30）",
-        "composite_odds": 4.63,
-        "plan_ev": 1.04,
-        "best_ev": 1.3,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.43倍 / 全体EV 1.00 / 最大EV 1.32）",
+        "composite_odds": 4.43,
+        "plan_ev": 1.0,
+        "best_ev": 1.32,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "2-3-1",
             "prob": 0.0524,
-            "odds": 24.7,
-            "ev": 1.29,
+            "odds": 23.0,
+            "ev": 1.21,
             "stake": 200,
-            "payout": 4940,
-            "profit": 3940
+            "payout": 4600,
+            "profit": 3600
           },
           {
             "combo": "1-4-2",
             "prob": 0.0472,
-            "odds": 27.5,
-            "ev": 1.3,
+            "odds": 28.0,
+            "ev": 1.32,
             "stake": 200,
-            "payout": 5500,
-            "profit": 4500
+            "payout": 5600,
+            "profit": 4600
           },
           {
             "combo": "1-2-3",
             "prob": 0.0338,
-            "odds": 24.8,
-            "ev": 0.84,
+            "odds": 23.8,
+            "ev": 0.8,
             "stake": 200,
-            "payout": 4960,
-            "profit": 3960
+            "payout": 4760,
+            "profit": 3760
           },
           {
             "combo": "1-4-3",
             "prob": 0.0332,
-            "odds": 33.7,
-            "ev": 1.12,
+            "odds": 34.4,
+            "ev": 1.14,
             "stake": 100,
-            "payout": 3370,
-            "profit": 2370
+            "payout": 3440,
+            "profit": 2440
           },
           {
             "combo": "2-3-4",
             "prob": 0.0318,
-            "odds": 24.3,
-            "ev": 0.77,
+            "odds": 21.6,
+            "ev": 0.69,
             "stake": 200,
-            "payout": 4860,
-            "profit": 3860
+            "payout": 4320,
+            "profit": 3320
           },
           {
             "combo": "2-1-3",
             "prob": 0.0248,
-            "odds": 36.0,
-            "ev": 0.89,
+            "odds": 34.3,
+            "ev": 0.85,
             "stake": 100,
-            "payout": 3600,
-            "profit": 2600
+            "payout": 3430,
+            "profit": 2430
           }
         ]
       },
@@ -106716,7 +106816,7 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
         "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 7.52倍 / 全体EV 1.82 / 最大EV 2.75）",
         "composite_odds": 7.52,
@@ -113512,68 +113612,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "20:53",
+        "source_hm": "20:57",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 5.44倍 / 全体EV 1.06 / 最大EV 1.94）",
-        "composite_odds": 5.44,
-        "plan_ev": 1.06,
-        "best_ev": 1.94,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 6.17倍 / 全体EV 1.22 / 最大EV 2.31）",
+        "composite_odds": 6.17,
+        "plan_ev": 1.22,
+        "best_ev": 2.31,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "3-2-4",
             "prob": 0.0804,
-            "odds": 13.4,
-            "ev": 1.08,
+            "odds": 15.2,
+            "ev": 1.22,
             "stake": 400,
-            "payout": 5360,
-            "profit": 4360
+            "payout": 6080,
+            "profit": 5080
           },
           {
             "combo": "2-3-4",
             "prob": 0.0283,
-            "odds": 31.5,
-            "ev": 0.89,
+            "odds": 37.3,
+            "ev": 1.06,
             "stake": 100,
-            "payout": 3150,
-            "profit": 2150
+            "payout": 3730,
+            "profit": 2730
           },
           {
             "combo": "3-2-1",
             "prob": 0.0211,
-            "odds": 22.9,
-            "ev": 0.48,
+            "odds": 25.1,
+            "ev": 0.53,
             "stake": 200,
-            "payout": 4580,
-            "profit": 3580
+            "payout": 5020,
+            "profit": 4020
           },
           {
             "combo": "3-2-7",
             "prob": 0.0162,
-            "odds": 119.9,
-            "ev": 1.94,
+            "odds": 142.3,
+            "ev": 2.31,
             "stake": 100,
-            "payout": 11990,
-            "profit": 10990
+            "payout": 14230,
+            "profit": 13230
           },
           {
             "combo": "1-5-2",
             "prob": 0.0159,
-            "odds": 90.5,
-            "ev": 1.44,
+            "odds": 109.8,
+            "ev": 1.75,
             "stake": 100,
-            "payout": 9050,
-            "profit": 8050
+            "payout": 10980,
+            "profit": 9980
           },
           {
             "combo": "1-5-3",
             "prob": 0.0156,
-            "odds": 68.8,
-            "ev": 1.07,
+            "odds": 74.4,
+            "ev": 1.16,
             "stake": 100,
-            "payout": 6880,
-            "profit": 5880
+            "payout": 7440,
+            "profit": 6440
           }
         ]
       },
@@ -132414,7 +132514,7 @@
       "k3OnSale": false,
       "k5OnSale": false,
       "coSelect7": 4200,
-      "co5": 5400,
+      "co5": 5700,
       "coRandom7": 5913000,
       "co4two": 0,
       "deadlines": {
@@ -142379,67 +142479,67 @@
   "results_summary": {
     "overall": {
       "total": 90,
-      "settled": 73,
-      "upcoming": 17,
-      "hit2": 15,
-      "hit6": 24,
-      "hit10": 29,
-      "hit12": 36,
-      "hit_exa3": 29,
-      "hit_exa4": 37,
-      "hit_trio6": 50,
-      "hit_qui6": 62,
+      "settled": 74,
+      "upcoming": 16,
+      "hit2": 16,
+      "hit6": 25,
+      "hit10": 30,
+      "hit12": 37,
+      "hit_exa3": 30,
+      "hit_exa4": 38,
+      "hit_trio6": 51,
+      "hit_qui6": 63,
       "hit_upset": 7,
-      "hit2_pct": 20.5,
-      "hit6_pct": 32.9,
-      "hit10_pct": 39.7,
-      "hit12_pct": 49.3,
-      "hit_exa3_pct": 39.7,
-      "hit_exa4_pct": 50.7,
-      "hit_trio6_pct": 68.5,
-      "hit_qui6_pct": 84.9,
-      "hit_upset_pct": 9.6,
-      "trio6_roi_pct": 72.4,
-      "qui6_roi_pct": 100.0,
+      "hit2_pct": 21.6,
+      "hit6_pct": 33.8,
+      "hit10_pct": 40.5,
+      "hit12_pct": 50.0,
+      "hit_exa3_pct": 40.5,
+      "hit_exa4_pct": 51.4,
+      "hit_trio6_pct": 68.9,
+      "hit_qui6_pct": 85.1,
+      "hit_upset_pct": 9.5,
+      "trio6_roi_pct": 71.9,
+      "qui6_roi_pct": 99.2,
       "big_upset_count": 17,
       "mid_upset_count": 38,
-      "mid_upset_pct": 52.1,
-      "merihari6_stake": 73000,
-      "merihari6_return": 36760,
-      "merihari6_profit": -36240,
-      "merihari6_roi_pct": 50.4
+      "mid_upset_pct": 51.4,
+      "merihari6_stake": 74000,
+      "merihari6_return": 38280,
+      "merihari6_profit": -35720,
+      "merihari6_roi_pct": 51.7
     },
     "ss_s": {
       "total": 14,
-      "settled": 9,
-      "upcoming": 5,
-      "hit2": 3,
-      "hit6": 5,
-      "hit10": 6,
-      "hit12": 6,
-      "hit_exa3": 5,
-      "hit_exa4": 6,
-      "hit_trio6": 8,
-      "hit_qui6": 8,
+      "settled": 10,
+      "upcoming": 4,
+      "hit2": 4,
+      "hit6": 6,
+      "hit10": 7,
+      "hit12": 7,
+      "hit_exa3": 6,
+      "hit_exa4": 7,
+      "hit_trio6": 9,
+      "hit_qui6": 9,
       "hit_upset": 0,
-      "hit2_pct": 33.3,
-      "hit6_pct": 55.6,
-      "hit10_pct": 66.7,
-      "hit12_pct": 66.7,
-      "hit_exa3_pct": 55.6,
-      "hit_exa4_pct": 66.7,
-      "hit_trio6_pct": 88.9,
-      "hit_qui6_pct": 88.9,
+      "hit2_pct": 40.0,
+      "hit6_pct": 60.0,
+      "hit10_pct": 70.0,
+      "hit12_pct": 70.0,
+      "hit_exa3_pct": 60.0,
+      "hit_exa4_pct": 70.0,
+      "hit_trio6_pct": 90.0,
+      "hit_qui6_pct": 90.0,
       "hit_upset_pct": 0.0,
-      "trio6_roi_pct": 59.3,
-      "qui6_roi_pct": 57.2,
+      "trio6_roi_pct": 56.8,
+      "qui6_roi_pct": 55.0,
       "big_upset_count": 1,
       "mid_upset_count": 2,
-      "mid_upset_pct": 22.2,
-      "merihari6_stake": 9000,
-      "merihari6_return": 4840,
-      "merihari6_profit": -4160,
-      "merihari6_roi_pct": 53.8
+      "mid_upset_pct": 20.0,
+      "merihari6_stake": 10000,
+      "merihari6_return": 6360,
+      "merihari6_profit": -3640,
+      "merihari6_roi_pct": 63.6
     },
     "by_tier": {
       "SS": {
@@ -142476,35 +142576,35 @@
       },
       "S": {
         "total": 14,
-        "settled": 9,
-        "upcoming": 5,
-        "hit2": 3,
-        "hit6": 5,
-        "hit10": 6,
-        "hit12": 6,
-        "hit_exa3": 5,
-        "hit_exa4": 6,
-        "hit_trio6": 8,
-        "hit_qui6": 8,
+        "settled": 10,
+        "upcoming": 4,
+        "hit2": 4,
+        "hit6": 6,
+        "hit10": 7,
+        "hit12": 7,
+        "hit_exa3": 6,
+        "hit_exa4": 7,
+        "hit_trio6": 9,
+        "hit_qui6": 9,
         "hit_upset": 0,
-        "hit2_pct": 33.3,
-        "hit6_pct": 55.6,
-        "hit10_pct": 66.7,
-        "hit12_pct": 66.7,
-        "hit_exa3_pct": 55.6,
-        "hit_exa4_pct": 66.7,
-        "hit_trio6_pct": 88.9,
-        "hit_qui6_pct": 88.9,
+        "hit2_pct": 40.0,
+        "hit6_pct": 60.0,
+        "hit10_pct": 70.0,
+        "hit12_pct": 70.0,
+        "hit_exa3_pct": 60.0,
+        "hit_exa4_pct": 70.0,
+        "hit_trio6_pct": 90.0,
+        "hit_qui6_pct": 90.0,
         "hit_upset_pct": 0.0,
-        "trio6_roi_pct": 59.3,
-        "qui6_roi_pct": 57.2,
+        "trio6_roi_pct": 56.8,
+        "qui6_roi_pct": 55.0,
         "big_upset_count": 1,
         "mid_upset_count": 2,
-        "mid_upset_pct": 22.2,
-        "merihari6_stake": 9000,
-        "merihari6_return": 4840,
-        "merihari6_profit": -4160,
-        "merihari6_roi_pct": 53.8
+        "mid_upset_pct": 20.0,
+        "merihari6_stake": 10000,
+        "merihari6_return": 6360,
+        "merihari6_profit": -3640,
+        "merihari6_roi_pct": 63.6
       },
       "A": {
         "total": 46,
@@ -142608,17 +142708,17 @@
     {
       "date_ymd": "20261223",
       "day_label_ja": "2026年12月23日（水）",
-      "settled": 73,
+      "settled": 74,
       "total": 90,
-      "overall_hit6_pct": 32.9,
-      "overall_hit12_pct": 49.3,
-      "overall_roi_pct": 50.4,
-      "ss_s_settled": 9,
-      "ss_s_hit6": 5,
-      "ss_s_hit12": 6,
-      "ss_s_hit_exa4": 6,
-      "ss_s_roi_pct": 53.8,
-      "ss_s_profit": -4160,
+      "overall_hit6_pct": 33.8,
+      "overall_hit12_pct": 50.0,
+      "overall_roi_pct": 51.7,
+      "ss_s_settled": 10,
+      "ss_s_hit6": 6,
+      "ss_s_hit12": 7,
+      "ss_s_hit_exa4": 7,
+      "ss_s_roi_pct": 63.6,
+      "ss_s_profit": -3640,
       "ss_settled": 0,
       "ss_hit6": 0,
       "ss_hit12": 0,
