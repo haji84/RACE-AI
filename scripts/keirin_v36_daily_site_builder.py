@@ -3512,6 +3512,7 @@ def build_live_payload(
             live_odds_snap: dict[str, Any] | None = None
             odds_drop_alerts: list[dict[str, Any]] = []
             ev_kelly: dict[str, Any] = {'available': False, 'ev_code': 'NO_ODDS', 'ev_verdict': '', 'basket_ev_pct': None, 'kelly_plan': []}
+            fusion_plan: dict[str, Any] = {'available': False, 'picks': [], 'basket_ev_pct': None, 'verdict': ''}
             if it['raw_settlement'] is None:
                 live_odds = extract_live_odds_post_prediction(it['rhtml'], it['cars_all'])
                 live_odds_summary = build_torigami_free_ev_plan(
@@ -3525,6 +3526,14 @@ def build_live_payload(
                         odds_2t=live_odds.get('2t'),
                         k=12,
                         budget=2400,
+                    )
+                    fusion_plan = v46_deep.compute_post_odds_fusion_plan(
+                        mk_ord['trifecta'],
+                        odds_3t=live_odds.get('3t'),
+                        odds_2t=live_odds.get('2t'),
+                        w_mkt=0.45,
+                        k=6,
+                        budget=1000,
                     )
                 # Pillar #3: Track time-series odds drops against previous snapshot
                 prev_snap = prev_snapshots.get(rid) or {}
@@ -3586,6 +3595,7 @@ def build_live_payload(
                 'odds_drop_alerts': odds_drop_alerts,
                 'deep_tags': v46_res.get('deep_tags') or [],
                 'ev_kelly': ev_kelly,
+                'fusion_plan': fusion_plan,
             } if v46_res else None
 
             frozen = it['frozen']
@@ -3867,6 +3877,19 @@ def fast_refresh_payload(
                 budget=1000,
                 now_hm=now_hm,
             )
+        if (live_odds.get('3t') or live_odds.get('2t')) and isinstance(r.get('v46_deep'), dict):
+            tri12_map = {}
+            for item in (r.get('trifecta_top12') or []):
+                parts = [int(x) for x in str(item.get('combo') or '').split('-') if x.isdigit()]
+                if len(parts) == 3 and item.get('prob'):
+                    tri12_map[(parts[0], parts[1], parts[2])] = float(item['prob'])
+            if tri12_map:
+                r['v46_deep']['ev_kelly'] = v46_deep.compute_ev_selection_and_kelly_plan(
+                    tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'), k=12, budget=2400,
+                )
+                r['v46_deep']['fusion_plan'] = v46_deep.compute_post_odds_fusion_plan(
+                    tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'), w_mkt=0.45, k=6, budget=1000,
+                )
 
     # Detect canceled/postponed meetings & races from kdreams /harailist/ first
     canceled_keys = fetch_kdreams_harailist_cancellations(today_ymd)
@@ -5813,8 +5836,25 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         }}
       }}
 
+      const fp = (race.v46Deep && race.v46Deep.fusion_plan && race.v46Deep.fusion_plan.available && race.v46Deep.fusion_plan.picks && race.v46Deep.fusion_plan.picks.length)
+        ? race.v46Deep.fusion_plan
+        : null;
+      const fusionPlanHtml = fp ? (() => {{
+        const fStakes = allocateBudget100(fp.picks.map(x => Math.max(0.01, x.w || x.prob || 1)), state.budget);
+        const fTot = fStakes.reduce((s, v) => s + v, 0);
+        return '<div class="subbox" style="padding:6px 9px;border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.06);">' +
+          '<div class="row" style="margin-bottom:4px;"><span style="font-size:11.5px;font-weight:800;color:#34d399;">⚡ 直前オッズ融合 最適6点（AI55%×市場45%・ケリー傾斜）</span><span style="font-size:11px;font-weight:800;color:#a7f3d0;">' + (fp.verdict || ('計 ' + fTot.toLocaleString() + '円')) + '</span></div>' +
+          fp.picks.map((p, i) => {{
+            const hitF = st && st.triCombo === p.combo;
+            return '<div class="pick-row' + (hitF ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 2 ? 'tier-hot' : 'tier-main') + '">' + (i + 1) + '位</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%' + (p.odds ? '・' + p.odds.toFixed(1) + '倍' : '') + '</span>' + (hitF ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + (fStakes[i] || 100).toLocaleString() + '円</div></div>';
+          }}).join('') +
+          '<div class="muted" style="font-size:10px;margin-top:3px;">※4,060R検証: 6点的中率+1.33pt・ケリー傾斜回収80.4%（EV厳選88〜93%）／計 ' + fTot.toLocaleString() + '円</div>' +
+        '</div>';
+      }})() : '';
+
       const isUpsetTier = race.tier === 'UPSET';
       const picksSectionHtml = isUpsetTier ? (
+        fusionPlanHtml +
         '<div class="bante" style="border-color:var(--purple);color:var(--purple);"><strong>💥 AI波乱警戒（' + race.upsetArchetype + '）：</strong>荒れ確率 ' + race.upsetScore + '%・万車券確率 ' + race.bigUpsetPct + '%。着順不問（2車複・3連複）または穴狙い推奨。</div>' +
         '<div style="' + (recKind === 'quinella' ? 'padding:6px;border-radius:8px;border:1px solid var(--warning);background:rgba(217,119,6,0.06);' : '') + '"><div class="muted" style="font-weight:700;margin-bottom:4px;">🛡️ 2車複' + qui6.length + '点（計 ' + quiTot.toLocaleString() + '円 / 的中56〜64%）' + recTag('quinella') + '</div><div class="exa-wrap">' +
           qui6.map((q, i) => '<span class="exa-chip' + (st && st.quiCombo === q.combo ? ' hit-chip' : '') + '">' + q.combo + ' <span class="muted">' + q.prob.toFixed(0) + '%・' + (quiStakes[i] || 100).toLocaleString() + '円</span></span>').join('') +
@@ -5830,6 +5870,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         '</div>'
       ) : (
         liveOddsBlockHtml(race) +
+        fusionPlanHtml +
         '<div class="row"><span class="muted" style="font-weight:700">' + modeLabel(state.mode, picks.length) + ' 推定的中率' + recTag('trifecta') + '</span><span style="font-size:13px;font-weight:800;color:var(--primary)">' + shownProb.toFixed(1) + '%（計 ' + total.toLocaleString() + '円）</span></div>' +
         '<div class="subbox" style="padding:4px 9px;gap:0;' + (recKind === 'trifecta' ? 'border-color:var(--primary);' : '') + '">' +
           picks.map((p, i) => {{

@@ -211,4 +211,22 @@ def test_build_meeting_agari_lookup(tmp_path):
     assert lu['山田太郎']['meet_ashi_amashi'] == 0
 
 
+def test_post_odds_fusion_plan():
+    tri = {(1, 2, c): 0.08 for c in range(3, 8)}
+    tri.update({(2, 1, c): 0.05 for c in range(3, 8)})
+    tri.update({(3, 1, 2): 0.04, (3, 2, 1): 0.04, (4, 1, 2): 0.03})
+    s = sum(tri.values())
+    tri = {k: v / s for k, v in tri.items()}
+    odds_3t = {f'{a}-{b}-{c}': (18.0 if a == 1 else (9.0 if a == 2 else 30.0)) for (a, b, c) in tri}
+
+    res = v46.compute_post_odds_fusion_plan(tri, odds_3t=odds_3t, w_mkt=0.45, k=6, budget=1200)
+    assert res['available'] is True
+    assert len(res['picks']) == 6
+    assert res['budget'] == 1200
+    assert sum(p['stake'] for p in res['picks']) == 1200
+    assert all(p['stake'] >= 100 and p['stake'] % 100 == 0 for p in res['picks'])
+    assert res['basket_ev_pct'] is not None and res['basket_ev_pct'] > 0
+
+
+
 
