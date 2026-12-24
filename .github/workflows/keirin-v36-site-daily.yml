@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ARCHIVE_COMMIT: '2a1260fb0940ad11160b56a36f9c24cc4fb2f6d2'
+  ARCHIVE_COMMIT: 'main'
   OPENBLAS_NUM_THREADS: '1'
   OMP_NUM_THREADS: '1'
   PYTHONDONTWRITEBYTECODE: '1'

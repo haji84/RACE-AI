@@ -80,6 +80,8 @@ def compute_same_day_venue_bias(
     """Pillar #2: Real-time same-day venue bias from earlier settled races (rno < current_rno)."""
     vn = str(venue_name or '').strip()
     n = 0
+    n_kim = 0
+    n_cross = 0
     sashi = 0
     nige = 0
     cross = 0
@@ -92,31 +94,35 @@ def compute_same_day_venue_bias(
         if not isinstance(st, dict) or not st.get('tri_combo'):
             continue
         n += 1
-        kim = str(st.get('kimarite') or '')
-        if '差' in kim:
-            sashi += 1
-        elif '逃' in kim:
-            nige += 1
+        kim = str(st.get('kimarite') or '').strip()
+        if kim:
+            n_kim += 1
+            if '差' in kim:
+                sashi += 1
+            elif '逃' in kim:
+                nige += 1
         # Check cross-line 1-2 from line_groups
         lgs = r.get('line_groups') or []
         ctl = {int(c): li for li, g in enumerate(lgs) for c in g}
         parts = [int(x) for x in str(st['tri_combo']).split('-') if x.isdigit()]
-        if len(parts) >= 2 and ctl and ctl.get(parts[0], -parts[0]) != ctl.get(parts[1], -parts[1]):
-            cross += 1
+        if len(parts) >= 2 and ctl:
+            n_cross += 1
+            if ctl.get(parts[0], -parts[0]) != ctl.get(parts[1], -parts[1]):
+                cross += 1
 
-    day_sashi = (sashi + 0.9) / (n + 2.0)
-    day_nige = (nige + 0.5) / (n + 2.0)
-    day_cross = (cross + 0.9) / (n + 2.0)
+    day_sashi = (sashi + 0.9) / (n_kim + 2.0)
+    day_nige = (nige + 0.5) / (n_kim + 2.0)
+    day_cross = (cross + 0.9) / (n_cross + 2.0)
     label = ''
-    if n >= 3:
-        if day_cross >= 0.62:
-            label = f'本日{vn}スジ違い多発({cross}/{n}R)'
-        elif day_sashi >= 0.60:
-            label = f'本日{vn}差し有利傾向({sashi}/{n}R)'
-        elif day_nige >= 0.45:
-            label = f'本日{vn}先行残り傾向({nige}/{n}R)'
+    if n_cross >= 3 and day_cross >= 0.62:
+        label = f'本日{vn}スジ違い多発({cross}/{n_cross}R)'
+    elif n_kim >= 3 and day_sashi >= 0.60:
+        label = f'本日{vn}差し有利傾向({sashi}/{n_kim}R)'
+    elif n_kim >= 3 and day_nige >= 0.45:
+        label = f'本日{vn}先行残り傾向({nige}/{n_kim}R)'
     return {
         'n': n,
+        'n_kim': n_kim,
         'day_sashi_rate': round(day_sashi, 3),
         'day_nige_rate': round(day_nige, 3),
         'day_cross_rate': round(day_cross, 3),

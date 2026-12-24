@@ -18,8 +18,20 @@ def test_same_day_venue_bias_and_odds_drops():
     ]
     bias = v46.compute_same_day_venue_bias(races, '立川', current_rno=5)
     assert bias['n'] == 3
+    assert bias['n_kim'] == 3
     assert bias['day_cross_rate'] > 0.70
     assert 'スジ違い多発' in bias['label']
+
+    # When kimarite is missing (e.g. harailist-only settlement), sashi/nige stay at neutral prior
+    no_kim_races = [
+        {'venue_name': '武雄', 'rno': i, 'line_groups': [[1, 2], [3, 4], [5, 6]],
+         'settlement': {'tri_combo': '3-1-5', 'kimarite': ''}}
+        for i in (1, 2, 3, 4)
+    ]
+    bias_nk = v46.compute_same_day_venue_bias(no_kim_races, '武雄', current_rno=6)
+    assert bias_nk['n'] == 4 and bias_nk['n_kim'] == 0
+    assert bias_nk['day_sashi_rate'] == 0.45
+    assert bias_nk['day_nige_rate'] == 0.25
 
     drops = v46.track_live_odds_drops(
         prev_odds_2t={'1-2': 5.0, '4-7': 45.0},
