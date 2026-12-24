@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 21
+SITE_ALGO_VERSION = 22
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -3675,7 +3675,7 @@ def build_live_payload(
 
     return {
         'model_suite': (
-            'v5.0-78k-hybrid'
+            'v5.1-78k-hybrid'
             if (use_v4 and v4_suite is not None and v46_deep.load_v50_core_bundle() is not None)
             else (v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k')
         ),

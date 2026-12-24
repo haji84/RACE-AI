@@ -661,6 +661,7 @@ V50_RIDER_FEATS = [
     'oi_x_day_sashi', 'nige_x_day_nige', 'oi_x_wind', 'oi_x_long',
     'meet_ag_fast', 'meet_ag_diff', 'meet_ashi_amashi', 'oi_x_ashi_amashi',
     'top6', 'n_cars', 'k7', 'k9', 'n_nige', 'wind', 'is_rain', 'rtype',
+    's_rate_rel', 'b_rate_rel', 'bank_t3_rel', 'h2h_rel', 'p1_gap_f1', 'p2_share',
 ]
 
 
@@ -874,6 +875,22 @@ def apply_v50_core_calibration(
             ioi * dsr, inige * dnr, ioi * max(0.0, wind), ioi * vlong,
             ag_fast, ag_diff, ashi_amashi, (ioi or iryo) * ashi_amashi,
             top6, n_cars, int(k7), int(k9), nnige, wind, is_rain, rtype,
+        ])
+
+    # v5.1: append 6 within-race relative features (exact match to V50_RIDER_FEATS[47:53])
+    f1_p = p1[fav1]
+    sr_m = fsum(r[20] for r in rows) / len(rows)
+    br_m = fsum(r[21] for r in rows) / len(rows)
+    bt_m = fsum(r[24] for r in rows) / len(rows)
+    h2_m = fsum(r[27] for r in rows) / len(rows)
+    for r in rows:
+        r.extend([
+            r[20] - sr_m,
+            r[21] - br_m,
+            r[24] - bt_m,
+            r[27] - h2_m,
+            f1_p - r[0],
+            r[1] / max(1e-4, r[0] + r[1]),
         ])
 
     X = np.array(rows, dtype=np.float32)
