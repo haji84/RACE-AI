@@ -33,6 +33,7 @@ jobs:
           python -m pip install --disable-pip-version-check \
             -r research/chatgpt_dt_r1/requirements.txt \
             'lightgbm==4.6.0' \
+            'beautifulsoup4>=4.12,<5' \
             'pytest>=8,<9'
 
       - name: Download latest daily Keirin archive DBs (main)
@@ -54,6 +55,8 @@ jobs:
           work="$RUNNER_TEMP/keirin-refresh"
           PYTHONPATH=. python3 scripts/keirin_daily_profile_refresh.py \
             --dbs "$work/keirin.db" "$work/keirin_2026q4.db" \
+            --backfill-recent-days 2 \
+            --recent-db "$work/recent_2d.db" \
             --out race_ai/models/keirin_v46_rider_profile.json.gz
 
       - name: Verify v4.6/v5.0 unit tests pass with refreshed profile

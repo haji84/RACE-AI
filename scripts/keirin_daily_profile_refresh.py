@@ -245,9 +245,29 @@ def main() -> None:
     ap.add_argument('--dbs', nargs='+', required=True, help='Paths to SQLite archive DBs (e.g. keirin.db keirin_2026q4.db)')
     ap.add_argument('--out', default=str(DEFAULT_PROF_PATH), help='Output .json.gz path')
     ap.add_argument('--min-date', default='20250101', help='Minimum race_date YYYYMMDD')
+    ap.add_argument('--backfill-recent-days', type=int, default=0, help='Also backfill last N days (JST) from kdreams to close any external DB lag')
+    ap.add_argument('--recent-db', default='/tmp/keirin_profile_recent.db', help='Temp SQLite DB path for kdreams recent backfill')
     args = ap.parse_args()
 
-    prof = build_rider_profile_from_dbs([Path(p) for p in args.dbs], min_race_date=args.min_date)
+    db_list = [Path(p) for p in args.dbs]
+    if args.backfill_recent_days > 0:
+        from datetime import timedelta
+        from scripts import keirin_historical_backfill as bf
+        jst = timezone(timedelta(hours=9))
+        now_jst = datetime.now(jst)
+        end_dt = now_jst - timedelta(days=1)
+        start_dt = now_jst - timedelta(days=args.backfill_recent_days)
+        recent_db = Path(args.recent_db)
+        bf.backfill_range(
+            db_path=recent_db,
+            start_date=start_dt.strftime('%Y-%m-%d'),
+            end_date=end_dt.strftime('%Y-%m-%d'),
+            delay_sec=0.08,
+        )
+        if recent_db.exists():
+            db_list.append(recent_db)
+
+    prof = build_rider_profile_from_dbs(db_list, min_race_date=args.min_date)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_suffix('.tmp.gz')
