@@ -181,3 +181,34 @@ def test_v50_core_calibration():
     assert max_diff > 1e-4
 
 
+def test_build_meeting_agari_lookup(tmp_path):
+    import sqlite3
+    db = tmp_path / 'sample.db'
+    con = sqlite3.connect(str(db))
+    con.execute('CREATE TABLE results (race_date TEXT, venue_code TEXT, rno INT, kumiban INT, racer_name TEXT, rank INT, agari TEXT)')
+    # Yesterday race: car 5 finished 5th with fastest agari (11.1) -> ashi_amashi=1
+    con.executemany(
+        'INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+            ('20261223', '75', 1, 1, '山田太郎', 1, '11.8'),
+            ('20261223', '75', 1, 2, '佐藤花子', 2, '11.6'),
+            ('20261223', '75', 1, 3, '鈴木一郎', 3, '11.9'),
+            ('20261223', '75', 1, 5, '田中脚余', 5, '11.1'),
+            # Same-day race (20261224) must NOT leak!
+            ('20261224', '75', 1, 1, '未来選手', 4, '10.9'),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    lu = v46.build_meeting_agari_lookup([db], '20261224')
+    assert '未来選手' not in lu
+    assert lu['田中脚余']['meet_ag_fast'] == 1
+    assert lu['田中脚余']['meet_ashi_amashi'] == 1
+    assert lu['田中脚余']['last_ag_rank'] == 1
+    assert lu['田中脚余']['last_fin_rank'] == 5
+    assert lu['田中脚余']['meet_ag_diff'] > 0.3
+    assert lu['山田太郎']['meet_ashi_amashi'] == 0
+
+
+

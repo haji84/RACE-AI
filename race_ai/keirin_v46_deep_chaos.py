@@ -72,6 +72,82 @@ def _norm_name(name: str) -> str:
     return str(name or '').replace(' ', '').replace('\u3000', '').strip()
 
 
+def build_meeting_agari_lookup(
+    archive_paths: list[Path],
+    target_ymd: str,
+    max_days_back: int = 3,
+) -> dict[str, dict[str, Any]]:
+    """Build per-rider same-meeting recent agari rank & ashi-amashi (脚余し) lookup from SQLite archives.
+
+    Strictly uses races with ``0 < (target_date - race_date) <= max_days_back`` (zero leakage).
+    """
+    import sqlite3
+    from datetime import datetime, timedelta
+
+    if len(str(target_ymd)) != 8 or not str(target_ymd).isdigit():
+        return {}
+    try:
+        t_dt = datetime.strptime(str(target_ymd), '%Y%m%d')
+    except Exception:
+        return {}
+    min_ymd = (t_dt - timedelta(days=max_days_back)).strftime('%Y%m%d')
+    max_ymd = (t_dt - timedelta(days=1)).strftime('%Y%m%d')
+
+    # Group results by (race_date, venue_code, rno) deduplicated across DBs
+    race_res: dict[tuple[str, str, int], dict[int, tuple[str, int, float]]] = {}
+    for db in (archive_paths or []):
+        p = Path(db)
+        if not p.exists():
+            continue
+        try:
+            con = sqlite3.connect(str(p))
+            cur = con.cursor()
+            rows = cur.execute(
+                'SELECT race_date, venue_code, rno, kumiban, racer_name, rank, agari '
+                'FROM results WHERE race_date >= ? AND race_date <= ?',
+                (min_ymd, max_ymd),
+            ).fetchall()
+            con.close()
+        except Exception:
+            continue
+        for rdate, vc, rno, car, rname, rk, ag in rows:
+            if car is None or ag in (None, '', '-'):
+                continue
+            try:
+                ci = int(car)
+                rki = int(rk) if rk not in (None, '') else 9
+                agf = float(ag)
+            except Exception:
+                continue
+            if not (8.0 <= agf <= 20.0):
+                continue
+            nm = _norm_name(rname)
+            if not nm:
+                continue
+            key = (str(rdate), str(vc).zfill(2), int(rno))
+            race_res.setdefault(key, {})[ci] = (nm, rki, agf)
+
+    out: dict[str, dict[str, Any]] = {}
+    for key in sorted(race_res.keys()):
+        ymd = key[0]
+        cmap = race_res[key]
+        if len(cmap) < 3:
+            continue
+        ag_mean = fsum(v[2] for v in cmap.values()) / len(cmap)
+        ordered = sorted(cmap.items(), key=lambda kv: kv[1][2])
+        for ag_rank, (_car, (nm, fin_rk, agf)) in enumerate(ordered, start=1):
+            out[nm] = {
+                'last_ymd': ymd,
+                'meet_ag_fast': int(ag_rank <= 2),
+                'meet_ag_diff': round(ag_mean - agf, 3),
+                'meet_ashi_amashi': int(ag_rank <= 2 and fin_rk >= 4),
+                'last_ag_rank': ag_rank,
+                'last_fin_rank': fin_rk,
+                'last_agari': round(agf, 1),
+            }
+    return out
+
+
 def compute_same_day_venue_bias(
     races_same_day: list[dict[str, Any]],
     venue_name: str,
@@ -434,6 +510,13 @@ def enhance_race_with_v46_deep_chaos(
     deep_tags: list[str] = []
     if dv.get('label'):
         deep_tags.append(dv['label'])
+    for car in cars:
+        rd = rider_by_car.get(car, {})
+        st_str = str(rd.get('style') or rd.get('kyaku_shitsu') or '')
+        if int(rd.get('meet_ashi_amashi') or 0) == 1 and ('追' in st_str or '両' in st_str or st_str in ('MARK', 'SASHI', 'ALLROUND')):
+            ag_rk = rd.get('last_ag_rank') or 1
+            fn_rk = rd.get('last_fin_rank') or 4
+            deep_tags.append(f'🔥脚余し:{car}番(前日上がり{ag_rk}位/{fn_rk}着)')
     if tb == 2:
         deep_tags.append('ミッドナイト(1番車前受け優位)')
     elif start_leader is not None and best_s_rate >= 0.22:
