@@ -550,6 +550,79 @@ def fetch_kdreams_harailist_settlements(ymd: str, now_jst: datetime) -> dict[tup
         return {}
 
 
+def parse_kdreams_harailist_cancellations(html: str) -> set[tuple[str, int]]:
+    """Detect canceled/postponed (開催中止・順延) (short_venue, rno) pairs from kdreams /harailist/ HTML."""
+    soup = BeautifulSoup(html, 'html.parser')
+    canceled: set[tuple[str, int]] = set()
+    for li in soup.select('li'):
+        v_el = li.select_one('.velodrome')
+        if not v_el:
+            continue
+        v_txt = v_el.get_text(' ', strip=True)
+        m_v = re.search(r'([一-龥ぁ-んァ-ヶー]{2,6})競輪', v_txt)
+        v_short = _short_venue_name(m_v.group(1) if m_v else v_txt)
+        if not v_short:
+            continue
+        rows = li.select('tr')
+        rem_span = 0
+        for tr in rows:
+            race_td = tr.select_one('td.race') or tr.find('td')
+            if not race_td:
+                continue
+            m_r = re.match(r'^(\d{1,2})R$', race_td.get_text(' ', strip=True))
+            if not m_r:
+                continue
+            rno = int(m_r.group(1))
+            canc_td = tr.select_one('td.canceled')
+            if canc_td is None:
+                for td in tr.find_all('td')[1:]:
+                    txt = td.get_text(' ', strip=True)
+                    if '中止' in txt or '順延' in txt:
+                        canc_td = td
+                        break
+            if canc_td is not None:
+                canceled.add((v_short, rno))
+                try:
+                    span = int(canc_td.get('rowspan') or 1)
+                except Exception:
+                    span = 1
+                if span > 1:
+                    rem_span = max(rem_span, span - 1)
+            elif rem_span > 0:
+                canceled.add((v_short, rno))
+                rem_span -= 1
+    return canceled
+
+
+def fetch_kdreams_harailist_cancellations(ymd: str) -> set[tuple[str, int]]:
+    """Fetch canceled/postponed (short_venue, rno) pairs from kdreams /harailist/YYYY/MM/DD/."""
+    if len(ymd) != 8 or not ymd.isdigit():
+        return set()
+    url = f'https://keirin.kdreams.jp/harailist/{ymd[:4]}/{ymd[4:6]}/{ymd[6:8]}/'
+    try:
+        html = bf._fetch_html(url, retries=2, timeout=15.0)
+        return parse_kdreams_harailist_cancellations(html)
+    except Exception:
+        return set()
+
+
+def _apply_cancellations(races: list[dict[str, Any]], canceled_keys: set[tuple[str, int]]) -> int:
+    """Mark matching unsettled races with is_canceled=True; returns count of canceled races."""
+    cnt = 0
+    for r in races:
+        st = r.get('settlement')
+        if st and st.get('tri_combo'):
+            r['is_canceled'] = False
+            r['cancel_reason'] = ''
+            continue
+        key = (_short_venue_name(r.get('venue_name') or ''), int(r.get('rno') or 0))
+        if key in canceled_keys:
+            r['is_canceled'] = True
+            r['cancel_reason'] = '開催中止・順延'
+            cnt += 1
+    return cnt
+
+
 def _extract_oddspark_combos(td: Any, *, unordered: bool) -> list[str]:
     """Extract combo strings (e.g. '3-2-1' or '1=2=3') from an OddsPark payout combo <td>."""
     if td is None:
@@ -3568,6 +3641,9 @@ def build_live_payload(
             all_races_map[rid] = snap
 
     all_races = list(all_races_map.values())
+    canceled_keys = fetch_kdreams_harailist_cancellations(today_ymd)
+    if canceled_keys:
+        _apply_cancellations(all_races, canceled_keys)
     wt_provider.backfill_lines_and_comments_from_winticket(today_ymd, all_races)
     _backfill_missing_lines_from_netkeirin(all_races)
     assign_reliability_tiers(all_races)
@@ -3781,10 +3857,18 @@ def fast_refresh_payload(
                 now_hm=now_hm,
             )
 
+    # Detect canceled/postponed meetings & races from kdreams /harailist/ first
+    canceled_keys = fetch_kdreams_harailist_cancellations(today_ymd)
+    if canceled_keys:
+        canc_cnt = _apply_cancellations(all_races, canceled_keys)
+        if canc_cnt:
+            print(f'HARAILIST_CANCELED ymd={today_ymd} canceled_races={canc_cnt}/{len(all_races)}', flush=True)
+
     # Single-request fallback via kdreams /harailist/YYYY/MM/DD/ for any past-cutoff race still unsettled
     still_unsettled_past = [
         r for r in all_races
-        if (not r.get('settlement') or r['settlement'].get('tri_payout') is None)
+        if not r.get('is_canceled')
+        and (not r.get('settlement') or r['settlement'].get('tri_payout') is None)
         and ((_cutoff_minutes(r.get('cutoff_jst') or '') or 0) <= now_min - 5)
     ]
     if still_unsettled_past:
@@ -4130,6 +4214,8 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
             'liveOdds': lo,
             'v45Chaos': r.get('v45_chaos') or None,
             'v46Deep': r.get('v46_deep') or None,
+            'isCanceled': bool(r.get('is_canceled')),
+            'cancelReason': str(r.get('cancel_reason') or ''),
             'settlement': st_js,
             'url': r.get('url', 'https://keirin.kdreams.jp/racecard/'),
         })
@@ -4139,11 +4225,15 @@ def build_client_data(payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get('jusho_meetings') is not None
         else build_jusho_meetings(all_races)
     )
+    canceled_races = [r for r in races_js if r.get('isCanceled')]
+    canceled_venues = sorted({r['venue'] for r in canceled_races if r.get('venue')})
     return {
         'todayYmd': str(payload.get('today_ymd') or ''),
         'dayLabel': day_label,
         'updatedHm': updated_hm,
         'totalScored': len(races_js),
+        'canceledCount': len(canceled_races),
+        'canceledVenues': canceled_venues,
         'venues': sorted(venues_set),
         'races': races_js,
         'jusho': jusho_list,
@@ -4450,6 +4540,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         <button type="button" id="btn-back-today" class="pill-btn hidden" style="padding:3px 9px;font-size:11px;background:var(--primary);color:#fff;border-color:var(--primary);">今日に戻る ↩</button>
       </div>
       <div id="archive-banner" class="hidden" style="margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--warning-bg);border:1px solid var(--warning);color:var(--gold);font-size:11px;font-weight:800;"></div>
+      <div id="cancel-banner" class="hidden" style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:12px;font-weight:800;line-height:1.45;"></div>
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">全レース</div><div class="kpi-val" id="k-total">0R</div></div>
         <div class="kpi-box"><div class="muted">勝負SS/S</div><div class="kpi-val" style="color:var(--primary)" id="k-ss">0R</div></div>
@@ -4797,14 +4888,33 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       document.getElementById('k-total').textContent = DATA.totalScored + 'R';
       document.getElementById('k-ss').textContent = sssRaces.length + 'R';
       document.getElementById('k-upset').textContent = upsetListAll.length + 'R';
-      document.getElementById('k-settled').textContent = settledAll.length + 'R';
+      const cancAll = DATA.races.filter(r => Boolean(r.isCanceled));
+      const cancBanner = document.getElementById('cancel-banner');
+      if (cancBanner) {{
+        if (cancAll.length > 0) {{
+          const cVenues = (DATA.canceledVenues && DATA.canceledVenues.length)
+            ? DATA.canceledVenues
+            : Array.from(new Set(cancAll.map(r => r.venue)));
+          const isAllCanc = cancAll.length >= DATA.races.length && DATA.races.length > 0;
+          cancBanner.textContent = isAllCanc
+            ? '⛔ 本日は全会場 開催中止・順延（' + cVenues.join('・') + ' / 計' + cancAll.length + 'R）'
+            : '⛔ 開催中止・順延あり：' + cVenues.join('・') + '（計' + cancAll.length + 'R中止）';
+          cancBanner.classList.remove('hidden');
+        }} else {{
+          cancBanner.classList.add('hidden');
+          cancBanner.textContent = '';
+        }}
+      }}
+      document.getElementById('k-settled').textContent = cancAll.length >= DATA.races.length && DATA.races.length > 0
+        ? '中止'
+        : settledAll.length + 'R';
 
       document.getElementById('cnt-p-all').textContent = sssRaces.length;
-      document.getElementById('cnt-p-ev').textContent = sssRaces.filter(r => !r.settlement && isEvOkRace(r)).length;
+      document.getElementById('cnt-p-ev').textContent = sssRaces.filter(r => !r.settlement && !r.isCanceled && isEvOkRace(r)).length;
       document.getElementById('cnt-p-ss').textContent = ssRaces.length;
       document.getElementById('cnt-p-s').textContent = sRaces.length;
       document.getElementById('cnt-a-all').textContent = DATA.races.length;
-      document.getElementById('cnt-a-ev').textContent = DATA.races.filter(r => !r.settlement && isEvOkRace(r)).length;
+      document.getElementById('cnt-a-ev').textContent = DATA.races.filter(r => !r.settlement && !r.isCanceled && isEvOkRace(r)).length;
       document.getElementById('cnt-a-ss').textContent = ssRaces.length;
       document.getElementById('cnt-a-s').textContent = sRaces.length;
       document.getElementById('cnt-a-a').textContent = DATA.races.filter(r => r.tier === 'A').length;
@@ -5662,7 +5772,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           ? ' card-refhit'
           : (race.isSsPlus ? ' card-ssp' : (race.tier === 'UPSET' ? ' card-upset' : ''))));
       let statusPill = '<span class="chip-time">発走 ' + race.cutoff + '</span>';
-      if (st && stStage) {{
+      if (race.isCanceled) {{
+        statusPill = '<span class="badge" style="background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.45);">⛔ ' + (race.cancelReason || '開催中止') + '</span>';
+      }} else if (st && stStage) {{
         if (stStage.stage === 'rec_hit') {{
           statusPill = '<span class="badge badge-hit">🎯 推奨的中</span>';
         }} else if (stStage.stage === 'ref_hit') {{
@@ -6080,7 +6192,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         }}
 
         return '<article class="card card-upset">' +
-          '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span> <span class="muted">' + r.upsetArchetype + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R <span class="muted" style="font-size:12px">' + r.raceType + '</span></div></div><div style="text-align:right"><div style="font-size:15px;font-weight:800;color:' + barColor + '">荒れ ' + r.upsetScore + '%</div><div class="muted">万車券 ' + r.bigUpsetPct + '%・' + r.cutoff + '</div></div></div>' +
+          '<div class="row"><div><span class="badge badge-upset">' + lvlBadge + '</span>' + (r.isCanceled ? ' <span class="badge" style="background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.45);">⛔ ' + (r.cancelReason || '開催中止') + '</span>' : '') + ' <span class="muted">' + r.upsetArchetype + '</span><div style="font-size:17px;font-weight:800;margin-top:3px;">' + r.venue + ' ' + r.rno + 'R <span class="muted" style="font-size:12px">' + r.raceType + '</span></div></div><div style="text-align:right"><div style="font-size:15px;font-weight:800;color:' + barColor + '">荒れ ' + r.upsetScore + '%</div><div class="muted">万車券 ' + r.bigUpsetPct + '%・' + r.cutoff + '</div></div></div>' +
           '<div class="meter-bg"><div class="meter-fg" style="width:' + r.upsetScore + '%;background:' + barColor + '"></div></div>' +
           '<div class="exa-wrap">' + r.upsetReasons.map(x => '<span class="reason-chip">⚡ ' + x + '</span>').join('') + '</div>' +
           renderBetRecHtml(r) +
