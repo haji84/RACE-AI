@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 19
+SITE_ALGO_VERSION = 20
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -427,9 +427,12 @@ def extract_settlement(parsed: dict[str, Any], now_jst: datetime) -> dict[str, A
     primary_exa = exa_items[0] if exa_items else {'combo': '', 'payout': None, 'popularity': None}
     primary_trio = trio_items[0] if trio_items else {'combo': '', 'payout': None, 'popularity': None}
     primary_qui = qui_items[0] if qui_items else {'combo': '', 'payout': None, 'popularity': None}
+    race_row = parsed.get('race') or ()
+    kimarite = str(race_row[11] or '').strip() if len(race_row) > 11 else ''
     return {
         'settled_at_jst': now_jst.strftime('%Y-%m-%d %H:%M JST'),
         'settled_hm': now_jst.strftime('%H:%M'),
+        'kimarite': kimarite,
         'tri_combo': primary_tri['combo'],
         'tri_payout': primary_tri['payout'],
         'tri_popularity': primary_tri['popularity'],
@@ -3291,7 +3294,7 @@ def build_live_payload(
                     mk_ord = learned_v4.derive_markets_from_stacked(tri_v50, gamma_trio=0.0, gamma_quinella=0.0)
                     mk_unord = mk_ord
 
-                # v4.5 All-5-Pillars Chaos Engine (100% odds-free base pass: Mixture of Regimes + Env + Comment NLP)
+                # v4.5 All-5-Pillars Chaos Engine (diagnostics & dedicated chaos picks only — do NOT overwrite main v5.0 6pt/12pt picks!)
                 v45_res = v45_chaos.enhance_race_with_v45_chaos(
                     ctx=it['ctx'],
                     base_tri=mk_ord['trifecta'],
@@ -3299,9 +3302,6 @@ def build_live_payload(
                     comments_by_car=it.get('comments') or {},
                     odds_exa=None,
                 )
-                if v45_res.get('v45_active') and v45_res.get('regime_tri'):
-                    mk_ord = learned_v4.derive_markets_from_stacked(v45_res['regime_tri'], gamma_trio=0.0, gamma_quinella=0.0)
-                    mk_unord = mk_ord
 
                 # v4.6 Deep Chaos (Pillars #2, #4, #5, #6, #7, #8 — 100% odds-free base pass)
                 v46_res = v46_deep.enhance_race_with_v46_deep_chaos(
@@ -3312,7 +3312,9 @@ def build_live_payload(
                     same_day_bias=same_day_bias,
                     odds_drop_alerts=[],
                 )
-                if v45_res.get('v45_active') and v46_res.get('refined_tri'):
+                # Only apply light v4.6 NN blend on ultra-chaos (top6 < 22%, proven +0.8pt ROI on 8,504R OOS)
+                top6_v50 = sum(sorted(mk_ord['trifecta'].values(), reverse=True)[:6])
+                if top6_v50 < 0.22 and v46_res.get('refined_tri'):
                     mk_ord = learned_v4.derive_markets_from_stacked(v46_res['refined_tri'], gamma_trio=0.0, gamma_quinella=0.0)
                     mk_unord = mk_ord
 
