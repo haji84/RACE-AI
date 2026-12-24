@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 20
+SITE_ALGO_VERSION = 21
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -2980,6 +2980,7 @@ def build_live_payload(
         )
         if recent_db.exists():
             effective_archives.append(recent_db)
+    meeting_agari = v46_deep.build_meeting_agari_lookup(effective_archives, today_ymd)
 
     prev_snapshots = _load_prev_snapshots(prev_json_path, today_ymd)
 
@@ -3344,9 +3345,19 @@ def build_live_payload(
                 mk_ord = learned_v4.derive_markets_from_stacked(tri_stacked, gamma_trio=0.0, gamma_quinella=0.0)
                 mk_unord = learned_v4.derive_markets_from_stacked(tri_base, gamma_trio=0.0, gamma_quinella=0.0)
 
-                # v5.0 Core Feature Upgrade (47-feature S/B/Gear/Bank/Synergy/H2H/SameDay calibration on ALL races, 100% odds-free)
+                # v5.0 Core Feature Upgrade (47-feature S/B/Gear/Bank/Synergy/H2H/SameDay/MeetingAgari calibration on ALL races, 100% odds-free)
+                enriched_v50_riders = []
+                for rd in (card.get('riders') or []):
+                    c_no = int(rd['car']) if rd.get('car') is not None else -1
+                    nm_clean = str(car_to_name.get(c_no) or rd.get('name') or '').replace(' ', '').replace('\u3000', '').strip()
+                    ag_info = meeting_agari.get(nm_clean) if nm_clean else None
+                    if ag_info:
+                        enriched_v50_riders.append({**rd, **ag_info})
+                    else:
+                        enriched_v50_riders.append(rd)
                 v45_card = {
                     **card,
+                    'riders': enriched_v50_riders,
                     'venue_name': it['vname'],
                     'race_type': it['race_type'],
                     'grade': it['grade'],
@@ -4594,7 +4605,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         <div class="sticky-filter">
           <div class="pill-wrap">
             <button type="button" class="pill-btn active" data-prank="ALL">すべて (<span id="cnt-p-all">0</span>)</button>
-            <button type="button" class="pill-btn" data-prank="EV">💎EV1.0+ (<span id="cnt-p-ev">0</span>)</button>
+            <button type="button" class="pill-btn" data-prank="GOLDEN">💎勝負厳選 (<span id="cnt-p-gold">0</span>)</button>
+            <button type="button" class="pill-btn" data-prank="EV">✨EV1.0+ (<span id="cnt-p-ev">0</span>)</button>
             <button type="button" class="pill-btn" data-prank="SS">👑SS (<span id="cnt-p-ss">0</span>)</button>
             <button type="button" class="pill-btn" data-prank="S">🔥S (<span id="cnt-p-s">0</span>)</button>
           </div>
@@ -4625,7 +4637,8 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         <div class="sticky-filter">
           <div class="pill-wrap">
             <button type="button" class="pill-btn active" data-atier="ALL">全件 (<span id="cnt-a-all">0</span>)</button>
-            <button type="button" class="pill-btn" data-atier="EV">💎EV1.0+ (<span id="cnt-a-ev">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="GOLDEN">💎勝負厳選 (<span id="cnt-a-gold">0</span>)</button>
+            <button type="button" class="pill-btn" data-atier="EV">✨EV1.0+ (<span id="cnt-a-ev">0</span>)</button>
             <button type="button" class="pill-btn" data-atier="SS">👑SS (<span id="cnt-a-ss">0</span>)</button>
             <button type="button" class="pill-btn" data-atier="S">🔥S (<span id="cnt-a-s">0</span>)</button>
             <button type="button" class="pill-btn" data-atier="A">⭐A (<span id="cnt-a-a">0</span>)</button>
@@ -4864,6 +4877,16 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       return ev !== null && ev >= 1.0;
     }}
 
+    function isGoldenPickRace(r) {{
+      if (r.isCanceled) return false;
+      const vd = r.v46Deep || {{}};
+      if (vd.verdict_code === 'KEN') return false;
+      if (r.liveOdds && r.liveOdds.verdict === 'SKIP') return false;
+      if (vd.ev_kelly && vd.ev_kelly.ev_code === 'EV_STRONG') return true;
+      const ev = racePlanEv(r);
+      return ev !== null && ev >= 1.10;
+    }}
+
     function populateVenueSelect(selId, currentVal) {{
       const el = document.getElementById(selId);
       if (!el) return;
@@ -4910,10 +4933,14 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         : settledAll.length + 'R';
 
       document.getElementById('cnt-p-all').textContent = sssRaces.length;
+      const pGoldEl = document.getElementById('cnt-p-gold');
+      if (pGoldEl) pGoldEl.textContent = sssRaces.filter(r => !r.settlement && isGoldenPickRace(r)).length;
       document.getElementById('cnt-p-ev').textContent = sssRaces.filter(r => !r.settlement && !r.isCanceled && isEvOkRace(r)).length;
       document.getElementById('cnt-p-ss').textContent = ssRaces.length;
       document.getElementById('cnt-p-s').textContent = sRaces.length;
       document.getElementById('cnt-a-all').textContent = DATA.races.length;
+      const aGoldEl = document.getElementById('cnt-a-gold');
+      if (aGoldEl) aGoldEl.textContent = DATA.races.filter(r => !r.settlement && isGoldenPickRace(r)).length;
       document.getElementById('cnt-a-ev').textContent = DATA.races.filter(r => !r.settlement && !r.isCanceled && isEvOkRace(r)).length;
       document.getElementById('cnt-a-ss').textContent = ssRaces.length;
       document.getElementById('cnt-a-s').textContent = sRaces.length;
@@ -6044,11 +6071,12 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       renderEvRadar();
       let list = sssRaces.filter(r => {{
         if (state.picksRank === 'ALL') return true;
-        if (state.picksRank === 'EV') return !r.settlement && isEvOkRace(r);
+        if (state.picksRank === 'GOLDEN') return !r.settlement && isGoldenPickRace(r);
+        if (state.picksRank === 'EV') return !r.settlement && !r.isCanceled && isEvOkRace(r);
         return r.tier === state.picksRank;
       }});
       if (state.picksVenue !== 'ALL') list = list.filter(r => r.venue === state.picksVenue);
-      if (state.picksStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
+      if (state.picksStatus === 'UPCOMING') list = list.filter(r => !r.settlement && !r.isCanceled);
       if (state.picksStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list = list.slice().sort((a, b) => {{
         if (state.picksSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
@@ -6068,10 +6096,11 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
 
     function renderAllTab() {{
       let list = DATA.races.slice();
-      if (state.allTier === 'EV') list = list.filter(r => !r.settlement && isEvOkRace(r));
+      if (state.allTier === 'GOLDEN') list = list.filter(r => !r.settlement && isGoldenPickRace(r));
+      else if (state.allTier === 'EV') list = list.filter(r => !r.settlement && !r.isCanceled && isEvOkRace(r));
       else if (state.allTier !== 'ALL') list = list.filter(r => r.tier === state.allTier);
       if (state.allVenue !== 'ALL') list = list.filter(r => r.venue === state.allVenue);
-      if (state.allStatus === 'UPCOMING') list = list.filter(r => !r.settlement);
+      if (state.allStatus === 'UPCOMING') list = list.filter(r => !r.settlement && !r.isCanceled);
       if (state.allStatus === 'SETTLED') list = list.filter(r => Boolean(r.settlement));
       list.sort((a, b) => {{
         if (state.allSort === 'time') return (cutoffSortKey(a.cutoff) - cutoffSortKey(b.cutoff)) || a.venue.localeCompare(b.venue) || (a.rno - b.rno);
