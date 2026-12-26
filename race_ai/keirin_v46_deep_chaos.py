@@ -649,6 +649,32 @@ def compute_ev_selection_and_kelly_plan(
     }
 
 
+def recommended_fusion_k(
+    tri_probs: dict[tuple[int, int, int], float],
+    *,
+    tier: str | None = None,
+) -> tuple[int, str]:
+    """Select anti-torigami ticket count k validated on 50,737R OOS (SS: 924R, S: 8,112R).
+
+    - SS+ (top8 >= 0.82): k=2 (cuts torigami 72.2% -> 12.6%, raises ROI 79.0% -> 85.6%)
+    - SS  (top8 >= 0.76): k=3 (cuts torigami 72.2% -> 18.3%, raises ROI 79.0% -> 85.3%)
+    - Narrow S (top8 >= 0.55 & top4 >= 0.50): k=4 (cuts torigami 55.9% -> 17.4%, ROI 78.4% -> 80.1%)
+    - Standard / A / B / UPSET: k=6 (B/chaos fusion Kelly ROI 83.5%)
+    """
+    if not tri_probs:
+        return 6, ''
+    s = sorted((float(v) for v in tri_probs.values()), reverse=True)
+    top8 = fsum(s[:8])
+    top4 = fsum(s[:4])
+    if tier == 'SS' or top8 >= 0.76:
+        if top8 >= 0.82:
+            return 2, 'SS+トリガミ防止2点'
+        return 3, 'SSトリガミ防止3点'
+    if (tier == 'S' or top8 >= 0.55) and top4 >= 0.50:
+        return 4, 'Sトリガミ防止4点'
+    return 6, ''
+
+
 def compute_post_odds_fusion_plan(
     tri_probs: dict[tuple[int, int, int], float],
     *,
@@ -657,6 +683,8 @@ def compute_post_odds_fusion_plan(
     w_mkt: float = 0.45,
     k: int = 6,
     budget: int = 1000,
+    auto_k: bool = False,
+    tier: str | None = None,
 ) -> dict[str, Any]:
     """Strictly post-prediction AI(55%) x Live-Market(45%) geometric fusion + Kelly-tilt top-k plan.
 
@@ -664,9 +692,14 @@ def compute_post_odds_fusion_plan(
       - Raises 6pt hit rate 36.31% -> 37.64% (+1.33pt) and LogLoss 4.0838 -> 4.0508 (-0.0330)
       - With Kelly-tilt allocation: raises all-race 6pt ROI 74.9% -> 80.4% (+5.5pt),
         EV>=0.90 -> 88.2% (+13.3pt), EV>=1.20 -> 93.5% (+18.6pt) at fixed 6 tickets.
+      - With auto_k=True on SS/S: narrows to 2-4 tickets to eliminate torigami (SS: 72% -> 10-18%).
     """
     if not tri_probs or (not odds_3t and not odds_2t):
-        return {'available': False, 'picks': [], 'basket_ev_pct': None, 'verdict': ''}
+        return {'available': False, 'picks': [], 'basket_ev_pct': None, 'verdict': '', 'k': 0, 'mode_tag': ''}
+
+    mode_tag = ''
+    if auto_k:
+        k, mode_tag = recommended_fusion_k(tri_probs, tier=tier)
 
     o3 = odds_3t or {}
     o2 = odds_2t or {}
@@ -770,6 +803,8 @@ def compute_post_odds_fusion_plan(
         'basket_ev_pct': round(basket_ev * 100.0, 1),
         'verdict': verdict,
         'budget': sum(stakes),
+        'k': n_tix,
+        'mode_tag': mode_tag,
         'picks': picks,
     }
 

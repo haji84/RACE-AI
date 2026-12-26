@@ -228,5 +228,52 @@ def test_post_odds_fusion_plan():
     assert res['basket_ev_pct'] is not None and res['basket_ev_pct'] > 0
 
 
+def test_anti_torigami_auto_k():
+    # SS+ (top8 >= 0.82) -> k=2
+    ss_plus = {(1, 2, 3): 0.48, (1, 2, 4): 0.20, (1, 3, 2): 0.10, (2, 1, 3): 0.08, (1, 2, 5): 0.05}
+    k, tag = v46.recommended_fusion_k(ss_plus)
+    assert k == 2 and '2点' in tag
+
+    # SS (0.76 <= top8 < 0.82) -> k=3
+    ss = {(1, 2, c): 0.11 for c in range(3, 8)}  # 5 * 0.11 = 0.55
+    ss.update({(2, 1, 3): 0.08, (2, 1, 4): 0.08, (1, 3, 2): 0.07})  # top8 = 0.78
+    ss.update({(3, 1, c): 0.04 for c in range(2, 8)})
+    k, tag = v46.recommended_fusion_k(ss)
+    assert k == 3 and '3点' in tag
+
+    # Narrow S (top8 >= 0.55 & top4 >= 0.50) -> k=4
+    narrow_s = {(1, 2, 3): 0.18, (1, 2, 4): 0.15, (2, 1, 3): 0.10, (1, 3, 2): 0.09}  # top4 = 0.52
+    narrow_s.update({(1, 2, 5): 0.05, (2, 1, 4): 0.04, (3, 1, 2): 0.04, (3, 2, 1): 0.04})  # top8 = 0.69
+    narrow_s.update({(4, 1, c): 0.05 for c in range(2, 8)})
+    k, tag = v46.recommended_fusion_k(narrow_s)
+    assert k == 4 and '4点' in tag
+
+    # A/B (spread out) -> k=6
+    wide = {(a, b, 7): 0.04 for a in range(1, 6) for b in range(1, 6) if a != b}
+    k, tag = v46.recommended_fusion_k(wide)
+    assert k == 6 and tag == ''
+
+    # End-to-end auto_k inside compute_post_odds_fusion_plan
+    odds_3t = {f'{a}-{b}-{c}': 3.5 for (a, b, c) in ss_plus}
+    plan = v46.compute_post_odds_fusion_plan(ss_plus, odds_3t=odds_3t, budget=1000, auto_k=True)
+    assert plan['available'] is True
+    assert plan['k'] == 2 and len(plan['picks']) == 2
+    assert sum(p['stake'] for p in plan['picks']) == 1000
+
+
+def test_postponed_kdreams_racedetail_rno_parsing():
+    from scripts import keirin_historical_backfill as bf
+    for url, expected_rno in [
+        ('https://keirin.kdreams.jp/beppu/racedetail/8620261224030001/', 1),
+        ('https://keirin.kdreams.jp/hiratsuka/racedetail/3520261225010101/', 1),
+        ('https://keirin.kdreams.jp/hiratsuka/racedetail/3520261225010112/', 12),
+        ('https://keirin.kdreams.jp/matsusaka/racedetail/4720261224010207/', 7),
+    ]:
+        parsed = bf.parse_racedetail_html('<html><title>平塚競輪</title></html>', url, '20261226')
+        assert parsed is not None
+        assert parsed['race'][4] == expected_rno
+
+
+
 
 
