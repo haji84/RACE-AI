@@ -3087,7 +3087,7 @@ def build_live_payload(
         for _u, _rhtml, _parsed, _cstr in fetched:
             _rr = _parsed['race']
             _vc = str(_rr[1]).zfill(2)
-            _rno = int(_rr[4])
+            _rno = int(_rr[4]) % 100
             _kim = str(_rr[11] or '')
             _ags = [float(x[9]) for x in (_parsed.get('results') or ()) if x[9] is not None and 7.0 < float(x[9]) < 25.0]
             if _kim or _ags:
@@ -3101,7 +3101,7 @@ def build_live_payload(
         race_row = parsed['race']
         vcode = str(race_row[1]).zfill(2)
         vname = str(race_row[3] or '').replace(' レース詳細', '').strip()
-        rno = int(race_row[4])
+        rno = int(race_row[4]) % 100
         race_type, grade, is_girls = str(race_row[6] or ''), str(race_row[7] or ''), bool(race_row[8])
         wind_speed = race_row[10]
         w_str = str(race_row[9] or '')
