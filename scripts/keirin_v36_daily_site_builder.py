@@ -3534,6 +3534,7 @@ def build_live_payload(
                         w_mkt=0.45,
                         k=6,
                         budget=1000,
+                        auto_k=True,
                     )
                 # Pillar #3: Track time-series odds drops against previous snapshot
                 prev_snap = prev_snapshots.get(rid) or {}
@@ -3888,7 +3889,8 @@ def fast_refresh_payload(
                     tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'), k=12, budget=2400,
                 )
                 r['v46_deep']['fusion_plan'] = v46_deep.compute_post_odds_fusion_plan(
-                    tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'), w_mkt=0.45, k=6, budget=1000,
+                    tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'),
+                    w_mkt=0.45, k=6, budget=1000, auto_k=True, tier=r.get('rank_tier'),
                 )
 
     # Detect canceled/postponed meetings & races from kdreams /harailist/ first
@@ -4039,16 +4041,27 @@ def compute_bet_type_recommendation(r: dict[str, Any]) -> dict[str, Any]:
             'sub': f'参考: 3連複6点 {trio6:.0f}%（見送りも有効）',
         }
 
+    if tier == 'SS' and not sashi_alert and not chase_risk:
+        pts_lbl = '厚張り2点' if tri2 >= 42.0 else '厚張り2〜3点'
+        ev_str = f'・EV {float(lo_ev):.2f}' if lo_ev is not None else ''
+        return {
+            'kind': 'trifecta',
+            'badge': f'💎 3連単（{pts_lbl}・トリガミ防止）推奨',
+            'short': f'3連単{pts_lbl}',
+            'reason': f'SS帯は6点だと72%トリガミ → 厚張り2〜3点絞り（検証回収85.5%・トリガミ13〜18%{ev_str}）が最適',
+            'sub': f'参考: 3連単6点的中率{tri6:.0f}%（買いすぎ注意・資金配分必須）',
+        }
+
     if (lo_ev is not None and float(lo_ev) >= 1.0 and tri6 >= 42.0) or (
         tri6 >= 45.0 and not sashi_alert and not chase_risk
     ):
-        pts_lbl = '絞り2点〜6点' if tri2 >= 36.0 else '6点'
+        pts_lbl = '絞り2〜4点（トリガミ防止）' if (tier == 'S' and tri2 >= 36.0) else ('絞り2点〜6点' if tri2 >= 36.0 else '6点')
         ev_str = f'・EV {float(lo_ev):.2f}' if lo_ev is not None else ''
         return {
             'kind': 'trifecta',
             'badge': f'💎 3連単（{pts_lbl}）推奨',
             'short': f'3連単{pts_lbl}',
-            'reason': f'高信頼帯で軸・番手とも堅く着順まで絞れる（3連単6点{tri6:.0f}%{ev_str}）',
+            'reason': f'高信頼帯で軸・番手とも堅く着順まで絞れる（3連単6点{tri6:.0f}%{ev_str}・S帯は2〜4点絞りでトリガミ大幅減）',
             'sub': f'手堅く行くなら 2車単4点 {exa4:.0f}% / 3連複6点 {trio6:.0f}%',
         }
 
@@ -5843,7 +5856,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         const fStakes = allocateBudget100(fp.picks.map(x => Math.max(0.01, x.w || x.prob || 1)), state.budget);
         const fTot = fStakes.reduce((s, v) => s + v, 0);
         return '<div class="subbox" style="padding:6px 9px;border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.06);">' +
-          '<div class="row" style="margin-bottom:4px;"><span style="font-size:11.5px;font-weight:800;color:#34d399;">⚡ 直前オッズ融合 最適6点（AI55%×市場45%・ケリー傾斜）</span><span style="font-size:11px;font-weight:800;color:#a7f3d0;">' + (fp.verdict || ('計 ' + fTot.toLocaleString() + '円')) + '</span></div>' +
+          '<div class="row" style="margin-bottom:4px;"><span style="font-size:11.5px;font-weight:800;color:#34d399;">⚡ 直前オッズ融合 最適' + fp.picks.length + '点（' + (fp.mode_tag ? fp.mode_tag + '・' : '') + 'AI55%×市場45%・ケリー傾斜）</span><span style="font-size:11px;font-weight:800;color:#a7f3d0;">' + (fp.verdict || ('計 ' + fTot.toLocaleString() + '円')) + '</span></div>' +
           fp.picks.map((p, i) => {{
             const hitF = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (hitF ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 2 ? 'tier-hot' : 'tier-main') + '">' + (i + 1) + '位</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%' + (p.odds ? '・' + p.odds.toFixed(1) + '倍' : '') + '</span>' + (hitF ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + (fStakes[i] || 100).toLocaleString() + '円</div></div>';
