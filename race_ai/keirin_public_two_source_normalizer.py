@@ -169,6 +169,16 @@ def _count(value):
     return num
 
 
+def _netkeirin_race_fields(parts):
+    """Read model fields from the shared 23-column printed entry layout."""
+    need(parts[4] and len(parts[4])<=160, "RIDER_NAME_ON_SOURCE_REQUIRED")
+    need(parts[6] and len(parts[6])<=10, "SOURCE_STYLE_REQUIRED")
+    return dict(car=int(parts[1]), athlete_id=None, mark_rank=_mark(parts[3],9),
+                competition_points=_float(parts[5],lo=0,hi=150),
+                recent_form_score=_float(parts[18],lo=0,hi=100)/100,
+                h_count=_count(parts[8]), b_count=_count(parts[9]), style=_style(parts[6]))
+
+
 def parse_netkeirin(*,raw,source_url,race_id,captured_at):
     """Printed 23-field paper-mark racecard only. Unsupported layouts HOLD."""
     _url_role(source_url,"net",race_id)
@@ -182,30 +192,8 @@ def parse_netkeirin(*,raw,source_url,race_id,captured_at):
         # escape/makuri/sashi/mark/1st/2nd/3rd/other/win/2nd/3rd/gear/comment
         if len(parts)!=23 or not re.fullmatch(r"[1-9]",parts[1]):
             continue
-        try:
-            car=int(parts[1])
-            if not 1<=car<=9:
-                continue
-            mark=_mark(parts[3],9)
-            points=_float(parts[5],lo=0,hi=150)
-            home=_count(parts[8]);back=_count(parts[9])
-            win=_float(parts[18],lo=0,hi=100)/100
-            need(parts[4] and len(parts[4])<=160,
-                 "RIDER_NAME_ON_SOURCE_REQUIRED")
-            need(parts[6] and len(parts[6])<=10,
-                 "SOURCE_STYLE_REQUIRED")
-        except PublicPageNormalizeError:
-            # If it resembles a rider row but is malformed, reject page.
-            raise
-        normalized={
-            "car":car,
-            "athlete_id":None,  # provider-local ID is not official registration.
-            "mark_rank":mark,
-            "competition_points":points,
-            # Win rate is a literal last-four-month observed percentage.
-            # It is NOT an inference about the last two appearances.
-            "recent_form_score":win,
-            "h_count":home,"b_count":back,"style":_style(parts[6])}
+        normalized=_netkeirin_race_fields(parts)
+        car=normalized['car']
         if car in found:
             # Responsive desktop/mobile pages often repeat the exact same
             # racecard table. Admit strictly identical duplicate rows only.
