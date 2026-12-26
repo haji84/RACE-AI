@@ -140,7 +140,8 @@ def parse_racedetail_html(html: str, url: str, race_date: str) -> dict | None:
     if not m:
         return None
     venue_slug, venue_code, _, _, rno_str = m.groups()
-    rno = int(rno_str)
+    # kdreams 4-digit suffix is PP+RR where PP=postponement days (00/01/02...) and RR=race number (01..12)
+    rno = int(rno_str[-2:])
     soup = BeautifulSoup(html, 'html.parser')
     now_iso = datetime.now(JST).isoformat(timespec='seconds')
 
