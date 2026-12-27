@@ -147,7 +147,7 @@ def _kdreams_riders(content, *, entry_statistics=False):
     return riders, scratches
 
 
-def _netkeirin_riders(document, url, race_id):
+def _selected_netkeirin_card_and_table(document, url, race_id):
     selected = _one(document.select('div.RaceList_NameBox > div.RaceList_NameBox_inner'),
                     'NETKEIRIN_SELECTED_ENTRY_REQUIRED')
     tab = _one(selected.parent.select('a.Active'), 'NETKEIRIN_SELECTED_RACE_TAB_REQUIRED')
@@ -157,6 +157,11 @@ def _netkeirin_riders(document, url, race_id):
     table = _one(document.select('div.RaceCard_PlayerList01 > div.RaceCard_Simple_Table_Static > '
                                  'table#RaceCard_Table_Static.RaceCard_Table'),
                  'NETKEIRIN_SELECTED_ENTRY_TABLE_REQUIRED')
+    return selected, table
+
+
+def _netkeirin_riders(document, url, race_id):
+    _, table = _selected_netkeirin_card_and_table(document, url, race_id)
     names, scratches = {}, set()
     for row in _table_rows(table):
         if 'PlayerList' not in row.get('class', []):
