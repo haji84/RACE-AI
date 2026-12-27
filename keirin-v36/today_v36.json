@@ -1,9 +1,9 @@
 {
   "model_suite": "v5.1-78k-hybrid",
   "today_ymd": "20261227",
-  "generated_at_jst": "2026-12-27 13:34 JST",
+  "generated_at_jst": "2026-12-27 13:38 JST",
   "day_label_ja": "2026年12月27日（日）",
-  "updated_hm": "13:34",
+  "updated_hm": "13:38",
   "total_discovered": 81,
   "total_scored": 81,
   "total_upcoming_clean": 68,
@@ -17347,12 +17347,12 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.28倍 / 全体EV 1.24 / 最大EV 1.70）",
-        "composite_odds": 2.28,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.27倍 / 全体EV 1.24 / 最大EV 1.68）",
+        "composite_odds": 2.27,
         "plan_ev": 1.24,
-        "best_ev": 1.7,
+        "best_ev": 1.68,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
@@ -17377,38 +17377,38 @@
           {
             "combo": "1-7-3",
             "prob": 0.0823,
-            "odds": 20.6,
-            "ev": 1.7,
+            "odds": 20.4,
+            "ev": 1.68,
             "stake": 100,
-            "payout": 2060,
-            "profit": 1060
+            "payout": 2040,
+            "profit": 1040
           },
           {
             "combo": "7-1-2",
             "prob": 0.0637,
-            "odds": 11.2,
-            "ev": 0.71,
+            "odds": 11.0,
+            "ev": 0.7,
             "stake": 200,
-            "payout": 2240,
-            "profit": 1240
+            "payout": 2200,
+            "profit": 1200
           },
           {
             "combo": "7-1-5",
             "prob": 0.0313,
-            "odds": 36.6,
-            "ev": 1.15,
+            "odds": 37.3,
+            "ev": 1.17,
             "stake": 100,
-            "payout": 3660,
-            "profit": 2660
+            "payout": 3730,
+            "profit": 2730
           },
           {
             "combo": "7-2-1",
             "prob": 0.0261,
-            "odds": 21.9,
+            "odds": 21.7,
             "ev": 0.57,
             "stake": 100,
-            "payout": 2190,
-            "profit": 1190
+            "payout": 2170,
+            "profit": 1170
           }
         ]
       },
@@ -17576,7 +17576,7 @@
           "available": true,
           "ev_code": "EV_OK",
           "ev_verdict": "🔥 EV合格・参加OK（期待回収 96%）",
-          "basket_ev_pct": 96.1,
+          "basket_ev_pct": 95.6,
           "budget": 2400,
           "kelly_plan": [
             {
@@ -17596,70 +17596,70 @@
             {
               "combo": "1-7-3",
               "prob": 8.23,
-              "odds": 20.6,
-              "ev": 1.7,
+              "odds": 20.4,
+              "ev": 1.68,
               "stake": 300
             },
             {
               "combo": "7-1-2",
               "prob": 6.37,
-              "odds": 11.2,
-              "ev": 0.71,
+              "odds": 11.0,
+              "ev": 0.7,
               "stake": 100
             },
             {
               "combo": "7-1-5",
               "prob": 3.13,
-              "odds": 36.6,
-              "ev": 1.15,
+              "odds": 37.3,
+              "ev": 1.17,
               "stake": 100
             },
             {
               "combo": "7-2-1",
               "prob": 2.61,
-              "odds": 21.9,
+              "odds": 21.7,
               "ev": 0.57,
               "stake": 100
             },
             {
               "combo": "1-7-4",
               "prob": 2.11,
-              "odds": 49.4,
-              "ev": 1.04,
+              "odds": 48.5,
+              "ev": 1.02,
               "stake": 100
             },
             {
               "combo": "7-4-1",
               "prob": 2.07,
-              "odds": 35.4,
+              "odds": 35.5,
               "ev": 0.73,
               "stake": 100
             },
             {
               "combo": "7-3-1",
               "prob": 1.99,
-              "odds": 49.8,
-              "ev": 0.99,
+              "odds": 48.1,
+              "ev": 0.96,
               "stake": 100
             },
             {
               "combo": "7-1-6",
               "prob": 1.88,
-              "odds": 26.3,
+              "odds": 26.2,
               "ev": 0.49,
               "stake": 100
             },
             {
               "combo": "7-2-4",
               "prob": 1.7,
-              "odds": 28.3,
-              "ev": 0.48,
+              "odds": 28.6,
+              "ev": 0.49,
               "stake": 100
             },
             {
               "combo": "1-7-2",
               "prob": 1.58,
-              "odds": 43.7,
+              "odds": 43.6,
               "ev": 0.69,
               "stake": 100
             }
@@ -17667,58 +17667,58 @@
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 172.6,
-          "verdict": "💎 融合超厳選（期待回収 173%）",
+          "basket_ev_pct": 172.0,
+          "verdict": "💎 融合超厳選（期待回収 172%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
           "picks": [
             {
               "combo": "7-1-3",
-              "prob": 33.73,
+              "prob": 33.67,
               "odds": 6.2,
               "ev": 2.09,
-              "w": 0.5809,
+              "w": 0.5804,
               "stake": 400
             },
             {
               "combo": "7-1-4",
-              "prob": 12.68,
+              "prob": 12.65,
               "odds": 14.9,
               "ev": 1.89,
-              "w": 0.1388,
+              "w": 0.1387,
               "stake": 200
             },
             {
               "combo": "7-1-2",
-              "prob": 11.87,
-              "odds": 11.2,
-              "ev": 1.33,
-              "w": 0.1026,
+              "prob": 11.95,
+              "odds": 11.0,
+              "ev": 1.31,
+              "w": 0.1031,
               "stake": 100
             },
             {
               "combo": "1-7-3",
-              "prob": 10.39,
-              "odds": 20.6,
-              "ev": 2.14,
-              "w": 0.1133,
+              "prob": 10.42,
+              "odds": 20.4,
+              "ev": 2.13,
+              "w": 0.1136,
               "stake": 100
             },
             {
               "combo": "7-2-1",
-              "prob": 5.38,
-              "odds": 21.9,
-              "ev": 1.18,
+              "prob": 5.39,
+              "odds": 21.7,
+              "ev": 1.17,
               "w": 0.0315,
               "stake": 100
             },
             {
               "combo": "7-1-5",
-              "prob": 4.71,
-              "odds": 36.6,
-              "ev": 1.73,
-              "w": 0.0329,
+              "prob": 4.67,
+              "odds": 37.3,
+              "ev": 1.74,
+              "w": 0.0327,
               "stake": 100
             }
           ]
@@ -18595,68 +18595,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.80倍 / 全体EV 1.18 / 最大EV 2.07）",
-        "composite_odds": 1.8,
-        "plan_ev": 1.18,
-        "best_ev": 2.07,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.59倍 / 全体EV 0.97 / 最大EV 2.41）",
+        "composite_odds": 1.59,
+        "plan_ev": 0.97,
+        "best_ev": 2.41,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "4-1-7",
             "prob": 0.1784,
-            "odds": 10.5,
-            "ev": 1.87,
-            "stake": 200,
-            "payout": 2100,
-            "profit": 1100
+            "odds": 11.7,
+            "ev": 2.09,
+            "stake": 100,
+            "payout": 1170,
+            "profit": 170
           },
           {
             "combo": "4-1-5",
             "prob": 0.1512,
-            "odds": 10.9,
-            "ev": 1.65,
+            "odds": 7.2,
+            "ev": 1.09,
             "stake": 200,
-            "payout": 2180,
-            "profit": 1180
+            "payout": 1440,
+            "profit": 440
           },
           {
             "combo": "4-1-3",
             "prob": 0.083,
-            "odds": 18.5,
-            "ev": 1.54,
-            "stake": 100,
-            "payout": 1850,
-            "profit": 850
+            "odds": 11.0,
+            "ev": 0.91,
+            "stake": 200,
+            "payout": 2200,
+            "profit": 1200
           },
           {
             "combo": "1-4-7",
             "prob": 0.0472,
-            "odds": 7.3,
-            "ev": 0.34,
+            "odds": 7.6,
+            "ev": 0.36,
             "stake": 200,
-            "payout": 1460,
-            "profit": 460
+            "payout": 1520,
+            "profit": 520
           },
           {
             "combo": "1-4-5",
             "prob": 0.0398,
-            "odds": 6.3,
-            "ev": 0.25,
+            "odds": 6.0,
+            "ev": 0.24,
             "stake": 200,
-            "payout": 1260,
-            "profit": 260
+            "payout": 1200,
+            "profit": 200
           },
           {
             "combo": "4-1-2",
             "prob": 0.0363,
-            "odds": 56.9,
-            "ev": 2.07,
+            "odds": 66.4,
+            "ev": 2.41,
             "stake": 100,
-            "payout": 5690,
-            "profit": 4690
+            "payout": 6640,
+            "profit": 5640
           }
         ]
       },
@@ -18828,150 +18828,150 @@
         "ev_kelly": {
           "available": true,
           "ev_code": "EV_STRONG",
-          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 122%）",
-          "basket_ev_pct": 122.4,
+          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 120%）",
+          "basket_ev_pct": 120.1,
           "budget": 2400,
           "kelly_plan": [
             {
               "combo": "4-1-7",
               "prob": 17.84,
-              "odds": 10.5,
-              "ev": 1.87,
-              "stake": 600
+              "odds": 11.7,
+              "ev": 2.09,
+              "stake": 700
             },
             {
               "combo": "4-1-5",
               "prob": 15.12,
-              "odds": 10.9,
-              "ev": 1.65,
+              "odds": 7.2,
+              "ev": 1.09,
               "stake": 500
             },
             {
               "combo": "4-1-3",
               "prob": 8.3,
-              "odds": 18.5,
-              "ev": 1.54,
+              "odds": 11.0,
+              "ev": 0.91,
               "stake": 300
             },
             {
               "combo": "1-4-7",
               "prob": 4.72,
-              "odds": 7.3,
-              "ev": 0.34,
+              "odds": 7.6,
+              "ev": 0.36,
               "stake": 100
             },
             {
               "combo": "1-4-5",
               "prob": 3.98,
-              "odds": 6.3,
-              "ev": 0.25,
+              "odds": 6.0,
+              "ev": 0.24,
               "stake": 100
             },
             {
               "combo": "4-1-2",
               "prob": 3.63,
-              "odds": 56.9,
-              "ev": 2.07,
-              "stake": 200
+              "odds": 66.4,
+              "ev": 2.41,
+              "stake": 100
             },
             {
               "combo": "4-7-1",
               "prob": 3.46,
-              "odds": 39.6,
-              "ev": 1.37,
+              "odds": 47.2,
+              "ev": 1.63,
               "stake": 100
             },
             {
               "combo": "1-4-3",
               "prob": 2.29,
-              "odds": 11.6,
-              "ev": 0.27,
+              "odds": 11.4,
+              "ev": 0.26,
               "stake": 100
             },
             {
               "combo": "4-5-1",
               "prob": 2.23,
-              "odds": 70.5,
-              "ev": 1.57,
+              "odds": 64.3,
+              "ev": 1.43,
               "stake": 100
             },
             {
               "combo": "4-1-6",
               "prob": 2.16,
-              "odds": 61.7,
-              "ev": 1.33,
+              "odds": 48.8,
+              "ev": 1.05,
               "stake": 100
             },
             {
               "combo": "4-7-3",
               "prob": 1.99,
-              "odds": 55.3,
-              "ev": 1.1,
+              "odds": 65.7,
+              "ev": 1.31,
               "stake": 100
             },
             {
               "combo": "4-7-5",
               "prob": 1.61,
-              "odds": 82.4,
-              "ev": 1.33,
+              "odds": 101.3,
+              "ev": 1.63,
               "stake": 100
             }
           ]
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 142.7,
-          "verdict": "💎 融合超厳選（期待回収 143%）",
+          "basket_ev_pct": 123.4,
+          "verdict": "💎 融合超厳選（期待回収 123%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
           "picks": [
             {
-              "combo": "4-1-7",
-              "prob": 20.94,
-              "odds": 10.5,
-              "ev": 2.2,
-              "w": 0.3608,
-              "stake": 300
-            },
-            {
               "combo": "4-1-5",
-              "prob": 18.8,
-              "odds": 10.9,
-              "ev": 2.05,
-              "w": 0.2974,
+              "prob": 21.54,
+              "odds": 7.2,
+              "ev": 1.55,
+              "w": 0.3207,
               "stake": 300
             },
             {
-              "combo": "1-4-7",
-              "prob": 11.87,
-              "odds": 7.3,
-              "ev": 0.87,
-              "w": 0.0932,
+              "combo": "4-1-7",
+              "prob": 18.97,
+              "odds": 11.7,
+              "ev": 2.22,
+              "w": 0.3326,
+              "stake": 300
+            },
+            {
+              "combo": "4-1-3",
+              "prob": 12.8,
+              "odds": 11.0,
+              "ev": 1.41,
+              "w": 0.146,
               "stake": 100
             },
             {
               "combo": "1-4-5",
-              "prob": 11.55,
-              "odds": 6.3,
-              "ev": 0.73,
-              "w": 0.0808,
+              "prob": 11.22,
+              "odds": 6.0,
+              "ev": 0.67,
+              "w": 0.078,
               "stake": 100
             },
             {
-              "combo": "4-1-3",
-              "prob": 10.65,
-              "odds": 18.5,
-              "ev": 1.97,
-              "w": 0.1312,
+              "combo": "1-4-7",
+              "prob": 11.08,
+              "odds": 7.6,
+              "ev": 0.84,
+              "w": 0.0877,
               "stake": 100
             },
             {
               "combo": "1-4-3",
-              "prob": 6.47,
-              "odds": 11.6,
-              "ev": 0.75,
-              "w": 0.0366,
+              "prob": 6.2,
+              "odds": 11.4,
+              "ev": 0.71,
+              "w": 0.035,
               "stake": 100
             }
           ]
@@ -48119,12 +48119,12 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.28倍 / 全体EV 1.24 / 最大EV 1.70）",
-        "composite_odds": 2.28,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.27倍 / 全体EV 1.24 / 最大EV 1.68）",
+        "composite_odds": 2.27,
         "plan_ev": 1.24,
-        "best_ev": 1.7,
+        "best_ev": 1.68,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
@@ -48149,38 +48149,38 @@
           {
             "combo": "1-7-3",
             "prob": 0.0823,
-            "odds": 20.6,
-            "ev": 1.7,
+            "odds": 20.4,
+            "ev": 1.68,
             "stake": 100,
-            "payout": 2060,
-            "profit": 1060
+            "payout": 2040,
+            "profit": 1040
           },
           {
             "combo": "7-1-2",
             "prob": 0.0637,
-            "odds": 11.2,
-            "ev": 0.71,
+            "odds": 11.0,
+            "ev": 0.7,
             "stake": 200,
-            "payout": 2240,
-            "profit": 1240
+            "payout": 2200,
+            "profit": 1200
           },
           {
             "combo": "7-1-5",
             "prob": 0.0313,
-            "odds": 36.6,
-            "ev": 1.15,
+            "odds": 37.3,
+            "ev": 1.17,
             "stake": 100,
-            "payout": 3660,
-            "profit": 2660
+            "payout": 3730,
+            "profit": 2730
           },
           {
             "combo": "7-2-1",
             "prob": 0.0261,
-            "odds": 21.9,
+            "odds": 21.7,
             "ev": 0.57,
             "stake": 100,
-            "payout": 2190,
-            "profit": 1190
+            "payout": 2170,
+            "profit": 1170
           }
         ]
       },
@@ -48348,7 +48348,7 @@
           "available": true,
           "ev_code": "EV_OK",
           "ev_verdict": "🔥 EV合格・参加OK（期待回収 96%）",
-          "basket_ev_pct": 96.1,
+          "basket_ev_pct": 95.6,
           "budget": 2400,
           "kelly_plan": [
             {
@@ -48368,70 +48368,70 @@
             {
               "combo": "1-7-3",
               "prob": 8.23,
-              "odds": 20.6,
-              "ev": 1.7,
+              "odds": 20.4,
+              "ev": 1.68,
               "stake": 300
             },
             {
               "combo": "7-1-2",
               "prob": 6.37,
-              "odds": 11.2,
-              "ev": 0.71,
+              "odds": 11.0,
+              "ev": 0.7,
               "stake": 100
             },
             {
               "combo": "7-1-5",
               "prob": 3.13,
-              "odds": 36.6,
-              "ev": 1.15,
+              "odds": 37.3,
+              "ev": 1.17,
               "stake": 100
             },
             {
               "combo": "7-2-1",
               "prob": 2.61,
-              "odds": 21.9,
+              "odds": 21.7,
               "ev": 0.57,
               "stake": 100
             },
             {
               "combo": "1-7-4",
               "prob": 2.11,
-              "odds": 49.4,
-              "ev": 1.04,
+              "odds": 48.5,
+              "ev": 1.02,
               "stake": 100
             },
             {
               "combo": "7-4-1",
               "prob": 2.07,
-              "odds": 35.4,
+              "odds": 35.5,
               "ev": 0.73,
               "stake": 100
             },
             {
               "combo": "7-3-1",
               "prob": 1.99,
-              "odds": 49.8,
-              "ev": 0.99,
+              "odds": 48.1,
+              "ev": 0.96,
               "stake": 100
             },
             {
               "combo": "7-1-6",
               "prob": 1.88,
-              "odds": 26.3,
+              "odds": 26.2,
               "ev": 0.49,
               "stake": 100
             },
             {
               "combo": "7-2-4",
               "prob": 1.7,
-              "odds": 28.3,
-              "ev": 0.48,
+              "odds": 28.6,
+              "ev": 0.49,
               "stake": 100
             },
             {
               "combo": "1-7-2",
               "prob": 1.58,
-              "odds": 43.7,
+              "odds": 43.6,
               "ev": 0.69,
               "stake": 100
             }
@@ -48439,58 +48439,58 @@
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 172.6,
-          "verdict": "💎 融合超厳選（期待回収 173%）",
+          "basket_ev_pct": 172.0,
+          "verdict": "💎 融合超厳選（期待回収 172%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
           "picks": [
             {
               "combo": "7-1-3",
-              "prob": 33.73,
+              "prob": 33.67,
               "odds": 6.2,
               "ev": 2.09,
-              "w": 0.5809,
+              "w": 0.5804,
               "stake": 400
             },
             {
               "combo": "7-1-4",
-              "prob": 12.68,
+              "prob": 12.65,
               "odds": 14.9,
               "ev": 1.89,
-              "w": 0.1388,
+              "w": 0.1387,
               "stake": 200
             },
             {
               "combo": "7-1-2",
-              "prob": 11.87,
-              "odds": 11.2,
-              "ev": 1.33,
-              "w": 0.1026,
+              "prob": 11.95,
+              "odds": 11.0,
+              "ev": 1.31,
+              "w": 0.1031,
               "stake": 100
             },
             {
               "combo": "1-7-3",
-              "prob": 10.39,
-              "odds": 20.6,
-              "ev": 2.14,
-              "w": 0.1133,
+              "prob": 10.42,
+              "odds": 20.4,
+              "ev": 2.13,
+              "w": 0.1136,
               "stake": 100
             },
             {
               "combo": "7-2-1",
-              "prob": 5.38,
-              "odds": 21.9,
-              "ev": 1.18,
+              "prob": 5.39,
+              "odds": 21.7,
+              "ev": 1.17,
               "w": 0.0315,
               "stake": 100
             },
             {
               "combo": "7-1-5",
-              "prob": 4.71,
-              "odds": 36.6,
-              "ev": 1.73,
-              "w": 0.0329,
+              "prob": 4.67,
+              "odds": 37.3,
+              "ev": 1.74,
+              "w": 0.0327,
               "stake": 100
             }
           ]
@@ -49367,68 +49367,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.80倍 / 全体EV 1.18 / 最大EV 2.07）",
-        "composite_odds": 1.8,
-        "plan_ev": 1.18,
-        "best_ev": 2.07,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 1.59倍 / 全体EV 0.97 / 最大EV 2.41）",
+        "composite_odds": 1.59,
+        "plan_ev": 0.97,
+        "best_ev": 2.41,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "4-1-7",
             "prob": 0.1784,
-            "odds": 10.5,
-            "ev": 1.87,
-            "stake": 200,
-            "payout": 2100,
-            "profit": 1100
+            "odds": 11.7,
+            "ev": 2.09,
+            "stake": 100,
+            "payout": 1170,
+            "profit": 170
           },
           {
             "combo": "4-1-5",
             "prob": 0.1512,
-            "odds": 10.9,
-            "ev": 1.65,
+            "odds": 7.2,
+            "ev": 1.09,
             "stake": 200,
-            "payout": 2180,
-            "profit": 1180
+            "payout": 1440,
+            "profit": 440
           },
           {
             "combo": "4-1-3",
             "prob": 0.083,
-            "odds": 18.5,
-            "ev": 1.54,
-            "stake": 100,
-            "payout": 1850,
-            "profit": 850
+            "odds": 11.0,
+            "ev": 0.91,
+            "stake": 200,
+            "payout": 2200,
+            "profit": 1200
           },
           {
             "combo": "1-4-7",
             "prob": 0.0472,
-            "odds": 7.3,
-            "ev": 0.34,
+            "odds": 7.6,
+            "ev": 0.36,
             "stake": 200,
-            "payout": 1460,
-            "profit": 460
+            "payout": 1520,
+            "profit": 520
           },
           {
             "combo": "1-4-5",
             "prob": 0.0398,
-            "odds": 6.3,
-            "ev": 0.25,
+            "odds": 6.0,
+            "ev": 0.24,
             "stake": 200,
-            "payout": 1260,
-            "profit": 260
+            "payout": 1200,
+            "profit": 200
           },
           {
             "combo": "4-1-2",
             "prob": 0.0363,
-            "odds": 56.9,
-            "ev": 2.07,
+            "odds": 66.4,
+            "ev": 2.41,
             "stake": 100,
-            "payout": 5690,
-            "profit": 4690
+            "payout": 6640,
+            "profit": 5640
           }
         ]
       },
@@ -49600,150 +49600,150 @@
         "ev_kelly": {
           "available": true,
           "ev_code": "EV_STRONG",
-          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 122%）",
-          "basket_ev_pct": 122.4,
+          "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 120%）",
+          "basket_ev_pct": 120.1,
           "budget": 2400,
           "kelly_plan": [
             {
               "combo": "4-1-7",
               "prob": 17.84,
-              "odds": 10.5,
-              "ev": 1.87,
-              "stake": 600
+              "odds": 11.7,
+              "ev": 2.09,
+              "stake": 700
             },
             {
               "combo": "4-1-5",
               "prob": 15.12,
-              "odds": 10.9,
-              "ev": 1.65,
+              "odds": 7.2,
+              "ev": 1.09,
               "stake": 500
             },
             {
               "combo": "4-1-3",
               "prob": 8.3,
-              "odds": 18.5,
-              "ev": 1.54,
+              "odds": 11.0,
+              "ev": 0.91,
               "stake": 300
             },
             {
               "combo": "1-4-7",
               "prob": 4.72,
-              "odds": 7.3,
-              "ev": 0.34,
+              "odds": 7.6,
+              "ev": 0.36,
               "stake": 100
             },
             {
               "combo": "1-4-5",
               "prob": 3.98,
-              "odds": 6.3,
-              "ev": 0.25,
+              "odds": 6.0,
+              "ev": 0.24,
               "stake": 100
             },
             {
               "combo": "4-1-2",
               "prob": 3.63,
-              "odds": 56.9,
-              "ev": 2.07,
-              "stake": 200
+              "odds": 66.4,
+              "ev": 2.41,
+              "stake": 100
             },
             {
               "combo": "4-7-1",
               "prob": 3.46,
-              "odds": 39.6,
-              "ev": 1.37,
+              "odds": 47.2,
+              "ev": 1.63,
               "stake": 100
             },
             {
               "combo": "1-4-3",
               "prob": 2.29,
-              "odds": 11.6,
-              "ev": 0.27,
+              "odds": 11.4,
+              "ev": 0.26,
               "stake": 100
             },
             {
               "combo": "4-5-1",
               "prob": 2.23,
-              "odds": 70.5,
-              "ev": 1.57,
+              "odds": 64.3,
+              "ev": 1.43,
               "stake": 100
             },
             {
               "combo": "4-1-6",
               "prob": 2.16,
-              "odds": 61.7,
-              "ev": 1.33,
+              "odds": 48.8,
+              "ev": 1.05,
               "stake": 100
             },
             {
               "combo": "4-7-3",
               "prob": 1.99,
-              "odds": 55.3,
-              "ev": 1.1,
+              "odds": 65.7,
+              "ev": 1.31,
               "stake": 100
             },
             {
               "combo": "4-7-5",
               "prob": 1.61,
-              "odds": 82.4,
-              "ev": 1.33,
+              "odds": 101.3,
+              "ev": 1.63,
               "stake": 100
             }
           ]
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 142.7,
-          "verdict": "💎 融合超厳選（期待回収 143%）",
+          "basket_ev_pct": 123.4,
+          "verdict": "💎 融合超厳選（期待回収 123%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
           "picks": [
             {
-              "combo": "4-1-7",
-              "prob": 20.94,
-              "odds": 10.5,
-              "ev": 2.2,
-              "w": 0.3608,
-              "stake": 300
-            },
-            {
               "combo": "4-1-5",
-              "prob": 18.8,
-              "odds": 10.9,
-              "ev": 2.05,
-              "w": 0.2974,
+              "prob": 21.54,
+              "odds": 7.2,
+              "ev": 1.55,
+              "w": 0.3207,
               "stake": 300
             },
             {
-              "combo": "1-4-7",
-              "prob": 11.87,
-              "odds": 7.3,
-              "ev": 0.87,
-              "w": 0.0932,
+              "combo": "4-1-7",
+              "prob": 18.97,
+              "odds": 11.7,
+              "ev": 2.22,
+              "w": 0.3326,
+              "stake": 300
+            },
+            {
+              "combo": "4-1-3",
+              "prob": 12.8,
+              "odds": 11.0,
+              "ev": 1.41,
+              "w": 0.146,
               "stake": 100
             },
             {
               "combo": "1-4-5",
-              "prob": 11.55,
-              "odds": 6.3,
-              "ev": 0.73,
-              "w": 0.0808,
+              "prob": 11.22,
+              "odds": 6.0,
+              "ev": 0.67,
+              "w": 0.078,
               "stake": 100
             },
             {
-              "combo": "4-1-3",
-              "prob": 10.65,
-              "odds": 18.5,
-              "ev": 1.97,
-              "w": 0.1312,
+              "combo": "1-4-7",
+              "prob": 11.08,
+              "odds": 7.6,
+              "ev": 0.84,
+              "w": 0.0877,
               "stake": 100
             },
             {
               "combo": "1-4-3",
-              "prob": 6.47,
-              "odds": 11.6,
-              "ev": 0.75,
-              "w": 0.0366,
+              "prob": 6.2,
+              "odds": 11.4,
+              "ev": 0.71,
+              "w": 0.035,
               "stake": 100
             }
           ]
@@ -89680,10 +89680,10 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.44倍 / 全体EV 0.75 / 最大EV 2.34）",
-        "composite_odds": 2.44,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 2.45倍 / 全体EV 0.75 / 最大EV 2.34）",
+        "composite_odds": 2.45,
         "plan_ev": 0.75,
         "best_ev": 2.34,
         "is_early_thin_pool": false,
@@ -89710,20 +89710,20 @@
           {
             "combo": "1-7-4",
             "prob": 0.0384,
-            "odds": 15.3,
-            "ev": 0.59,
+            "odds": 15.5,
+            "ev": 0.6,
             "stake": 200,
-            "payout": 3060,
-            "profit": 2060
+            "payout": 3100,
+            "profit": 2100
           },
           {
             "combo": "1-7-2",
             "prob": 0.0264,
-            "odds": 30.4,
-            "ev": 0.8,
+            "odds": 30.6,
+            "ev": 0.81,
             "stake": 100,
-            "payout": 3040,
-            "profit": 2040
+            "payout": 3060,
+            "profit": 2060
           },
           {
             "combo": "3-6-5",
@@ -89737,11 +89737,11 @@
           {
             "combo": "7-1-4",
             "prob": 0.025,
-            "odds": 14.3,
+            "odds": 14.4,
             "ev": 0.36,
             "stake": 200,
-            "payout": 2860,
-            "profit": 1860
+            "payout": 2880,
+            "profit": 1880
           }
         ]
       },
@@ -90044,7 +90044,7 @@
           "available": true,
           "ev_code": "EV_STRONG",
           "ev_verdict": "💎 EV超厳選・勝負推奨（期待回収 123%）",
-          "basket_ev_pct": 123.5,
+          "basket_ev_pct": 123.4,
           "budget": 2400,
           "kelly_plan": [
             {
@@ -90064,15 +90064,15 @@
             {
               "combo": "1-7-4",
               "prob": 3.84,
-              "odds": 15.3,
-              "ev": 0.59,
+              "odds": 15.5,
+              "ev": 0.6,
               "stake": 200
             },
             {
               "combo": "1-7-2",
               "prob": 2.64,
-              "odds": 30.4,
-              "ev": 0.8,
+              "odds": 30.6,
+              "ev": 0.81,
               "stake": 100
             },
             {
@@ -90085,7 +90085,7 @@
             {
               "combo": "7-1-4",
               "prob": 2.5,
-              "odds": 14.3,
+              "odds": 14.4,
               "ev": 0.36,
               "stake": 100
             },
@@ -90099,35 +90099,35 @@
             {
               "combo": "7-3-1",
               "prob": 1.87,
-              "odds": 31.2,
+              "odds": 31.1,
               "ev": 0.58,
               "stake": 100
             },
             {
               "combo": "6-3-5",
               "prob": 1.86,
-              "odds": 291.4,
-              "ev": 5.42,
+              "odds": 290.9,
+              "ev": 5.41,
               "stake": 300
             },
             {
               "combo": "3-1-7",
               "prob": 1.81,
-              "odds": 30.9,
-              "ev": 0.56,
+              "odds": 30.5,
+              "ev": 0.55,
               "stake": 100
             },
             {
               "combo": "3-7-1",
               "prob": 1.8,
-              "odds": 32.6,
-              "ev": 0.59,
+              "odds": 32.1,
+              "ev": 0.58,
               "stake": 100
             },
             {
               "combo": "1-7-6",
               "prob": 1.73,
-              "odds": 96.7,
+              "odds": 96.5,
               "ev": 1.67,
               "stake": 100
             }
@@ -90135,18 +90135,18 @@
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 175.2,
-          "verdict": "💎 融合超厳選（期待回収 175%）",
+          "basket_ev_pct": 175.7,
+          "verdict": "💎 融合超厳選（期待回収 176%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
           "picks": [
             {
               "combo": "1-7-3",
-              "prob": 22.73,
+              "prob": 22.74,
               "odds": 8.9,
               "ev": 2.02,
-              "w": 0.3992,
+              "w": 0.3996,
               "stake": 300
             },
             {
@@ -90154,31 +90154,31 @@
               "prob": 17.64,
               "odds": 8.4,
               "ev": 1.48,
-              "w": 0.2322,
+              "w": 0.2324,
               "stake": 200
             },
             {
               "combo": "1-7-4",
-              "prob": 11.34,
-              "odds": 15.3,
-              "ev": 1.73,
-              "w": 0.1375,
+              "prob": 11.28,
+              "odds": 15.5,
+              "ev": 1.75,
+              "w": 0.1371,
               "stake": 200
             },
             {
               "combo": "7-1-4",
-              "prob": 9.23,
-              "odds": 14.3,
-              "ev": 1.32,
-              "w": 0.0875,
+              "prob": 9.21,
+              "odds": 14.4,
+              "ev": 1.33,
+              "w": 0.0874,
               "stake": 100
             },
             {
               "combo": "1-7-2",
-              "prob": 6.77,
-              "odds": 30.4,
-              "ev": 2.06,
-              "w": 0.0741,
+              "prob": 6.76,
+              "odds": 30.6,
+              "ev": 2.07,
+              "w": 0.074,
               "stake": 100
             },
             {
@@ -90186,7 +90186,7 @@
               "prob": 6.71,
               "odds": 28.2,
               "ev": 1.89,
-              "w": 0.0695,
+              "w": 0.0696,
               "stake": 100
             }
           ]
@@ -106932,68 +106932,68 @@
       ],
       "live_odds_summary": {
         "available": true,
-        "source_hm": "13:34",
+        "source_hm": "13:38",
         "verdict": "OK",
-        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.52倍 / 全体EV 1.04 / 最大EV 1.76）",
-        "composite_odds": 4.52,
-        "plan_ev": 1.04,
-        "best_ev": 1.76,
+        "verdict_ja": "✅ 勝負OK・トリガミなし（6点 合成 4.48倍 / 全体EV 1.03 / 最大EV 1.73）",
+        "composite_odds": 4.48,
+        "plan_ev": 1.03,
+        "best_ev": 1.73,
         "is_early_thin_pool": false,
         "recommended_count": 6,
         "ev_plan": [
           {
             "combo": "4-1-3",
             "prob": 0.0956,
-            "odds": 13.2,
-            "ev": 1.26,
+            "odds": 13.1,
+            "ev": 1.25,
             "stake": 300,
-            "payout": 3960,
-            "profit": 2960
+            "payout": 3930,
+            "profit": 2930
           },
           {
             "combo": "1-4-3",
             "prob": 0.0368,
-            "odds": 20.3,
-            "ev": 0.75,
+            "odds": 20.0,
+            "ev": 0.74,
             "stake": 200,
-            "payout": 4060,
-            "profit": 3060
+            "payout": 4000,
+            "profit": 3000
           },
           {
             "combo": "4-3-1",
             "prob": 0.0256,
-            "odds": 25.9,
-            "ev": 0.66,
+            "odds": 25.4,
+            "ev": 0.65,
             "stake": 200,
-            "payout": 5180,
-            "profit": 4180
+            "payout": 5080,
+            "profit": 4080
           },
           {
             "combo": "2-5-6",
             "prob": 0.0235,
-            "odds": 74.7,
-            "ev": 1.76,
+            "odds": 73.5,
+            "ev": 1.73,
             "stake": 100,
-            "payout": 7470,
-            "profit": 6470
+            "payout": 7350,
+            "profit": 6350
           },
           {
             "combo": "4-1-7",
             "prob": 0.0228,
-            "odds": 35.2,
-            "ev": 0.8,
+            "odds": 35.7,
+            "ev": 0.81,
             "stake": 100,
-            "payout": 3520,
-            "profit": 2520
+            "payout": 3570,
+            "profit": 2570
           },
           {
             "combo": "5-2-6",
             "prob": 0.0195,
-            "odds": 62.5,
-            "ev": 1.22,
+            "odds": 63.3,
+            "ev": 1.23,
             "stake": 100,
-            "payout": 6250,
-            "profit": 5250
+            "payout": 6330,
+            "profit": 5330
           }
         ]
       },
@@ -107286,49 +107286,49 @@
           "available": true,
           "ev_code": "EV_OK",
           "ev_verdict": "🔥 EV合格・参加OK（期待回収 106%）",
-          "basket_ev_pct": 106.0,
+          "basket_ev_pct": 106.1,
           "budget": 2400,
           "kelly_plan": [
             {
               "combo": "4-1-3",
               "prob": 9.56,
-              "odds": 13.2,
-              "ev": 1.26,
+              "odds": 13.1,
+              "ev": 1.25,
               "stake": 800
             },
             {
               "combo": "1-4-3",
               "prob": 3.68,
-              "odds": 20.3,
-              "ev": 0.75,
+              "odds": 20.0,
+              "ev": 0.74,
               "stake": 300
             },
             {
               "combo": "4-3-1",
               "prob": 2.56,
-              "odds": 25.9,
-              "ev": 0.66,
+              "odds": 25.4,
+              "ev": 0.65,
               "stake": 200
             },
             {
               "combo": "2-5-6",
               "prob": 2.35,
-              "odds": 74.7,
-              "ev": 1.76,
+              "odds": 73.5,
+              "ev": 1.73,
               "stake": 200
             },
             {
               "combo": "4-1-7",
               "prob": 2.28,
-              "odds": 35.2,
-              "ev": 0.8,
+              "odds": 35.7,
+              "ev": 0.81,
               "stake": 200
             },
             {
               "combo": "5-2-6",
               "prob": 1.95,
-              "odds": 62.5,
-              "ev": 1.22,
+              "odds": 63.3,
+              "ev": 1.23,
               "stake": 100
             },
             {
@@ -107341,44 +107341,44 @@
             {
               "combo": "4-7-1",
               "prob": 1.78,
-              "odds": 75.2,
-              "ev": 1.34,
+              "odds": 76.2,
+              "ev": 1.36,
               "stake": 100
             },
             {
               "combo": "4-7-3",
               "prob": 1.71,
-              "odds": 76.6,
-              "ev": 1.31,
+              "odds": 77.5,
+              "ev": 1.33,
               "stake": 100
             },
             {
               "combo": "1-3-4",
               "prob": 1.65,
-              "odds": 35.2,
-              "ev": 0.58,
+              "odds": 33.8,
+              "ev": 0.56,
               "stake": 100
             },
             {
               "combo": "5-6-2",
               "prob": 1.4,
-              "odds": 141.2,
-              "ev": 1.98,
+              "odds": 144.8,
+              "ev": 2.03,
               "stake": 100
             },
             {
               "combo": "3-4-1",
               "prob": 1.31,
-              "odds": 30.2,
-              "ev": 0.4,
+              "odds": 29.4,
+              "ev": 0.39,
               "stake": 100
             }
           ]
         },
         "fusion_plan": {
           "available": true,
-          "basket_ev_pct": 267.7,
-          "verdict": "💎 融合超厳選（期待回収 268%）",
+          "basket_ev_pct": 265.3,
+          "verdict": "💎 融合超厳選（期待回収 265%）",
           "budget": 1000,
           "k": 6,
           "mode_tag": "",
@@ -107386,49 +107386,49 @@
             {
               "combo": "4-1-3",
               "prob": 26.53,
-              "odds": 13.2,
-              "ev": 3.5,
-              "w": 0.5306,
+              "odds": 13.1,
+              "ev": 3.48,
+              "w": 0.5303,
               "stake": 400
             },
             {
               "combo": "1-4-3",
-              "prob": 12.93,
-              "odds": 20.3,
-              "ev": 2.62,
-              "w": 0.1632,
+              "prob": 12.97,
+              "odds": 20.0,
+              "ev": 2.59,
+              "w": 0.1634,
               "stake": 200
             },
             {
               "combo": "4-3-1",
-              "prob": 9.49,
-              "odds": 25.9,
-              "ev": 2.46,
-              "w": 0.1018,
+              "prob": 9.54,
+              "odds": 25.4,
+              "ev": 2.42,
+              "w": 0.1021,
               "stake": 100
             },
             {
               "combo": "4-1-7",
-              "prob": 7.76,
-              "odds": 35.2,
-              "ev": 2.73,
-              "w": 0.0817,
+              "prob": 7.68,
+              "odds": 35.7,
+              "ev": 2.74,
+              "w": 0.0811,
               "stake": 100
             },
             {
               "combo": "4-1-2",
-              "prob": 6.92,
+              "prob": 6.9,
               "odds": 35.6,
               "ev": 2.46,
-              "w": 0.0655,
+              "w": 0.0653,
               "stake": 100
             },
             {
               "combo": "1-3-4",
-              "prob": 6.49,
-              "odds": 35.2,
-              "ev": 2.29,
-              "w": 0.0572,
+              "prob": 6.59,
+              "odds": 33.8,
+              "ev": 2.23,
+              "w": 0.0578,
               "stake": 100
             }
           ]
@@ -129500,8 +129500,8 @@
       "k3OnSale": false,
       "k5OnSale": false,
       "coSelect7": 2700,
-      "co5": 948750,
-      "coRandom7": 29270700,
+      "co5": 951150,
+      "coRandom7": 29270850,
       "co4two": 0,
       "deadlines": {
         "3": "22:06",
@@ -136653,7 +136653,7 @@
       "k5OnSale": false,
       "coSelect7": 11100,
       "co5": 14250,
-      "coRandom7": 48549300,
+      "coRandom7": 48550350,
       "co4two": 0,
       "deadlines": {
         "3": "19:34",
