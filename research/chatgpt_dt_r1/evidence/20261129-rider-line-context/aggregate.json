@@ -1,0 +1,2087 @@
+{
+  "combined_payout_comparison": {
+    "all/2t/1": {
+      "line_context": {
+        "hit_percent": 24.021962937542895,
+        "hits": 2450,
+        "payout": 20162750,
+        "races": 10199,
+        "return_percent": 79.07736052554172,
+        "stake": 25497500
+      },
+      "linked_context": {
+        "hit_percent": 23.75723110108834,
+        "hits": 2423,
+        "payout": 19734250,
+        "races": 10199,
+        "return_percent": 77.39680360819688,
+        "stake": 25497500
+      }
+    },
+    "all/3t/1": {
+      "line_context": {
+        "hit_percent": 12.040396117266399,
+        "hits": 1228,
+        "payout": 22516000,
+        "races": 10199,
+        "return_percent": 88.30669673497401,
+        "stake": 25497500
+      },
+      "linked_context": {
+        "hit_percent": 11.805078929306795,
+        "hits": 1204,
+        "payout": 22083000,
+        "races": 10199,
+        "return_percent": 86.60849102853221,
+        "stake": 25497500
+      }
+    },
+    "all/3t/8": {
+      "line_context": {
+        "hit_percent": 40.150995195607415,
+        "hits": 4095,
+        "payout": 20401240,
+        "races": 10199,
+        "return_percent": 80.01270712814981,
+        "stake": 25497500
+      },
+      "linked_context": {
+        "hit_percent": 39.96470242180606,
+        "hits": 4076,
+        "payout": 20185900,
+        "races": 10199,
+        "return_percent": 79.1681537405628,
+        "stake": 25497500
+      }
+    }
+  },
+  "control_code_revision": "039faab6b8ec5f4b42427e89986c74909e150624",
+  "cutoff": "2026-01-01",
+  "decision": "RETAIN_113_LINEAR_RELATIONSHIP_STUDY;_LINKED_119_DID_NOT_PASS_FIXED_TICKET_COMPARISON",
+  "delivery": {
+    "abandoned_runs": 1,
+    "agent_and_lead_total_tokens": "UNAVAILABLE",
+    "first_abandoned_run_observed_minimum_seconds": 88.4,
+    "individual_comparison_elapsed_seconds_including_replay": 218.1,
+    "linked_comparison_elapsed_seconds_including_replay": 216.2,
+    "owner_followup_messages": 6,
+    "recorded_at": "2026-11-29T04:28:38.509196+00:00",
+    "regression": {
+      "failed": 0,
+      "log_sha256": "22f0315c9bf0c7a40347fe2cbdf9c2c8d97ccd9c16f3aa43b44f0ae3db35f109",
+      "passed": 484
+    },
+    "scope_to_research_evidence_seconds": 538.6
+  },
+  "evaluated": {
+    "on": "2026-10-01/2026-11-22",
+    "q1": "2026-01-01/2026-03-31"
+  },
+  "evaluation": {
+    "budget_yen": 2500,
+    "periods": {
+      "on": {
+        "coverage": {
+          "2t_MISSING": 5,
+          "2t_VALID": 3503,
+          "3t_MISSING": 5,
+          "3t_VALID": 3503,
+          "known_lines": 3157,
+          "registrations": 3508
+        },
+        "decisions": {
+          "individual_context": {
+            "line_hits": 1962,
+            "line_loss": 0.8425766560165202,
+            "line_n": 3146,
+            "line_top2_brier": 0.31108180935175117,
+            "line_top2_n": 3135,
+            "win_hits": 1513,
+            "win_loss": 1.4845671154015003,
+            "win_n": 3497
+          },
+          "line_context": {
+            "line_hits": 1982,
+            "line_loss": 0.8397597212008799,
+            "line_n": 3146,
+            "line_top2_brier": 0.2242469633441699,
+            "line_top2_n": 3135,
+            "win_hits": 1585,
+            "win_loss": 1.4309893392358315,
+            "win_n": 3497
+          },
+          "linked_context": {
+            "line_hits": 1978,
+            "line_loss": 0.8397610398395695,
+            "line_n": 3146,
+            "line_top2_brier": 0.22428288847271352,
+            "line_top2_n": 3135,
+            "win_hits": 1583,
+            "win_loss": 1.4285944021996604,
+            "win_n": 3497
+          },
+          "points_form": {
+            "line_hits": 1929,
+            "line_loss": 0.8568466579982529,
+            "line_n": 3146,
+            "line_top2_brier": 0.3098462175433617,
+            "line_top2_n": 3135,
+            "win_hits": 1479,
+            "win_loss": 1.504774773236827,
+            "win_n": 3497
+          }
+        },
+        "history_sha256": "8a5cb4cae71827c0a437fe759945ba639eee2a180366354d3bef3450c8c05461",
+        "linked_decisions_sha256": "d3b4887729c4021662c353379f3cf054c7478d089225a486cc1566748cf15caa",
+        "paired_intervals": {
+          "2t/1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.3985197836606889,
+              0.2907822041291073
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.3806720113088775,
+              2.1649941968304005
+            ]
+          },
+          "3t/1": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.31718569780853517,
+              0.25330884730072034
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -3.7282450128296545,
+              5.333175124707066
+            ]
+          },
+          "3t/8": {
+            "day_count": 48,
+            "hit_pp_ci95": [
+              -0.7443458345261953,
+              0.057754227357303345
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.60937010641613,
+              2.4193890572584986
+            ]
+          }
+        },
+        "payout_metrics": {
+          "all/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 24.150727947473595,
+              "hits": 846,
+              "net": -1677750,
+              "paid_winners": 846,
+              "payout": 7079750,
+              "profitable_races": 845,
+              "races": 3503,
+              "refund": 10000,
+              "return_percent": 80.8421353125892,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 24.09363402797602,
+              "hits": 844,
+              "net": -1687750,
+              "paid_winners": 844,
+              "payout": 7069750,
+              "profitable_races": 843,
+              "races": 3503,
+              "refund": 7500,
+              "return_percent": 80.72794747359406,
+              "stake": 8757500
+            }
+          },
+          "all/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 279,
+              "hit_percent": 38.3671139023694,
+              "hits": 1344,
+              "net": -1794210,
+              "paid_winners": 1346,
+              "payout": 6963290,
+              "profitable_races": 1065,
+              "races": 3503,
+              "refund": 10000,
+              "return_percent": 79.51230373965173,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 282,
+              "hit_percent": 38.31001998287182,
+              "hits": 1342,
+              "net": -1816690,
+              "paid_winners": 1344,
+              "payout": 6940810,
+              "profitable_races": 1060,
+              "races": 3503,
+              "refund": 8100,
+              "return_percent": 79.25560947759064,
+              "stake": 8757500
+            }
+          },
+          "all/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 11.932629174992863,
+              "hits": 418,
+              "net": -764500,
+              "paid_winners": 418,
+              "payout": 7993000,
+              "profitable_races": 418,
+              "races": 3503,
+              "refund": 12500,
+              "return_percent": 91.27033970882101,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 11.904082215244076,
+              "hits": 417,
+              "net": -689750,
+              "paid_winners": 417,
+              "payout": 8067750,
+              "profitable_races": 417,
+              "races": 3503,
+              "refund": 10000,
+              "return_percent": 92.12389380530973,
+              "stake": 8757500
+            }
+          },
+          "all/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 667,
+              "hit_percent": 48.073080216956896,
+              "hits": 1684,
+              "net": -1816860,
+              "paid_winners": 1690,
+              "payout": 6940640,
+              "profitable_races": 1012,
+              "races": 3503,
+              "refund": 8900,
+              "return_percent": 79.25366828432772,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 675,
+              "hit_percent": 47.958892377961746,
+              "hits": 1680,
+              "net": -1823060,
+              "paid_winners": 1686,
+              "payout": 6934440,
+              "profitable_races": 1000,
+              "races": 3503,
+              "refund": 8700,
+              "return_percent": 79.18287182415072,
+              "stake": 8757500
+            }
+          },
+          "all/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 36,
+              "hit_percent": 19.6117613474165,
+              "hits": 687,
+              "net": -954460,
+              "paid_winners": 688,
+              "payout": 7803040,
+              "profitable_races": 651,
+              "races": 3503,
+              "refund": 11900,
+              "return_percent": 89.1012275192692,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 34,
+              "hit_percent": 19.383385669426207,
+              "hits": 679,
+              "net": -1034150,
+              "paid_winners": 680,
+              "payout": 7723350,
+              "profitable_races": 645,
+              "races": 3503,
+              "refund": 10600,
+              "return_percent": 88.19126463031687,
+              "stake": 8757500
+            }
+          },
+          "all/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 154,
+              "hit_percent": 28.090208392806165,
+              "hits": 984,
+              "net": -1398670,
+              "paid_winners": 987,
+              "payout": 7358830,
+              "profitable_races": 830,
+              "races": 3503,
+              "refund": 10100,
+              "return_percent": 84.02888952326578,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 155,
+              "hit_percent": 28.2329431915501,
+              "hits": 989,
+              "net": -1342930,
+              "paid_winners": 992,
+              "payout": 7414570,
+              "profitable_races": 834,
+              "races": 3503,
+              "refund": 9000,
+              "return_percent": 84.66537253782472,
+              "stake": 8757500
+            }
+          },
+          "all/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 398,
+              "hit_percent": 40.079931487296605,
+              "hits": 1404,
+              "net": -1695620,
+              "paid_winners": 1410,
+              "payout": 7061880,
+              "profitable_races": 1003,
+              "races": 3503,
+              "refund": 9200,
+              "return_percent": 80.63808164430488,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 400,
+              "hit_percent": 39.73736797031116,
+              "hits": 1392,
+              "net": -1715910,
+              "paid_winners": 1397,
+              "payout": 7041590,
+              "profitable_races": 989,
+              "races": 3503,
+              "refund": 8700,
+              "return_percent": 80.40639451898373,
+              "stake": 8757500
+            }
+          },
+          "all/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 474,
+              "hit_percent": 42.22095346845561,
+              "hits": 1479,
+              "net": -1653580,
+              "paid_winners": 1485,
+              "payout": 7103920,
+              "profitable_races": 1002,
+              "races": 3503,
+              "refund": 9100,
+              "return_percent": 81.11812731944048,
+              "stake": 8757500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3503,
+              "full_refund_races": 0,
+              "hit_but_loss": 476,
+              "hit_percent": 41.73565515272623,
+              "hits": 1462,
+              "net": -1695960,
+              "paid_winners": 1468,
+              "payout": 7061540,
+              "profitable_races": 983,
+              "races": 3503,
+              "refund": 8800,
+              "return_percent": 80.63419925777904,
+              "stake": 8757500
+            }
+          },
+          "known_lines/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 24.30203045685279,
+              "hits": 766,
+              "net": -1271500,
+              "paid_winners": 766,
+              "payout": 6608500,
+              "profitable_races": 765,
+              "races": 3152,
+              "refund": 7500,
+              "return_percent": 83.86421319796955,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 24.238578680203045,
+              "hits": 764,
+              "net": -1281500,
+              "paid_winners": 764,
+              "payout": 6598500,
+              "profitable_races": 763,
+              "races": 3152,
+              "refund": 5000,
+              "return_percent": 83.73730964467005,
+              "stake": 7880000
+            }
+          },
+          "known_lines/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 240,
+              "hit_percent": 38.13451776649746,
+              "hits": 1202,
+              "net": -1435840,
+              "paid_winners": 1204,
+              "payout": 6444160,
+              "profitable_races": 962,
+              "races": 3152,
+              "refund": 7500,
+              "return_percent": 81.77868020304568,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 242,
+              "hit_percent": 38.00761421319797,
+              "hits": 1198,
+              "net": -1463660,
+              "paid_winners": 1200,
+              "payout": 6416340,
+              "profitable_races": 956,
+              "races": 3152,
+              "refund": 5600,
+              "return_percent": 81.4256345177665,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 12.277918781725889,
+              "hits": 387,
+              "net": -400500,
+              "paid_winners": 387,
+              "payout": 7479500,
+              "profitable_races": 387,
+              "races": 3152,
+              "refund": 10000,
+              "return_percent": 94.91751269035532,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 12.246192893401016,
+              "hits": 386,
+              "net": -325750,
+              "paid_winners": 386,
+              "payout": 7554250,
+              "profitable_races": 386,
+              "races": 3152,
+              "refund": 7500,
+              "return_percent": 95.86611675126903,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 563,
+              "hit_percent": 47.20812182741117,
+              "hits": 1488,
+              "net": -1553590,
+              "paid_winners": 1494,
+              "payout": 6326410,
+              "profitable_races": 920,
+              "races": 3152,
+              "refund": 6700,
+              "return_percent": 80.28439086294416,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 571,
+              "hit_percent": 47.11294416243655,
+              "hits": 1485,
+              "net": -1555450,
+              "paid_winners": 1491,
+              "payout": 6324550,
+              "profitable_races": 909,
+              "races": 3152,
+              "refund": 6500,
+              "return_percent": 80.26078680203045,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 33,
+              "hit_percent": 19.860406091370557,
+              "hits": 626,
+              "net": -600660,
+              "paid_winners": 627,
+              "payout": 7279340,
+              "profitable_races": 593,
+              "races": 3152,
+              "refund": 9400,
+              "return_percent": 92.37741116751269,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 31,
+              "hit_percent": 19.606598984771573,
+              "hits": 618,
+              "net": -680350,
+              "paid_winners": 619,
+              "payout": 7199650,
+              "profitable_races": 587,
+              "races": 3152,
+              "refund": 8100,
+              "return_percent": 91.36611675126903,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 127,
+              "hit_percent": 28.109137055837564,
+              "hits": 886,
+              "net": -1046180,
+              "paid_winners": 889,
+              "payout": 6833820,
+              "profitable_races": 759,
+              "races": 3152,
+              "refund": 8300,
+              "return_percent": 86.7236040609137,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 128,
+              "hit_percent": 28.236040609137056,
+              "hits": 890,
+              "net": -994670,
+              "paid_winners": 893,
+              "payout": 6885330,
+              "profitable_races": 762,
+              "races": 3152,
+              "refund": 7200,
+              "return_percent": 87.3772842639594,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 327,
+              "hit_percent": 39.43527918781726,
+              "hits": 1243,
+              "net": -1406540,
+              "paid_winners": 1249,
+              "payout": 6473460,
+              "profitable_races": 913,
+              "races": 3152,
+              "refund": 7000,
+              "return_percent": 82.1505076142132,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 330,
+              "hit_percent": 39.08629441624365,
+              "hits": 1232,
+              "net": -1424990,
+              "paid_winners": 1237,
+              "payout": 6455010,
+              "profitable_races": 899,
+              "races": 3152,
+              "refund": 6500,
+              "return_percent": 81.91637055837563,
+              "stake": 7880000
+            }
+          },
+          "known_lines/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 396,
+              "hit_percent": 41.6243654822335,
+              "hits": 1312,
+              "net": -1367530,
+              "paid_winners": 1318,
+              "payout": 6512470,
+              "profitable_races": 913,
+              "races": 3152,
+              "refund": 6900,
+              "return_percent": 82.64555837563452,
+              "stake": 7880000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 3152,
+              "full_refund_races": 0,
+              "hit_but_loss": 400,
+              "hit_percent": 41.148477157360404,
+              "hits": 1297,
+              "net": -1406030,
+              "paid_winners": 1303,
+              "payout": 6473970,
+              "profitable_races": 894,
+              "races": 3152,
+              "refund": 6600,
+              "return_percent": 82.15697969543147,
+              "stake": 7880000
+            }
+          },
+          "other_lines/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 22.79202279202279,
+              "hits": 80,
+              "net": -406250,
+              "paid_winners": 80,
+              "payout": 471250,
+              "profitable_races": 80,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 53.7037037037037,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 22.79202279202279,
+              "hits": 80,
+              "net": -406250,
+              "paid_winners": 80,
+              "payout": 471250,
+              "profitable_races": 80,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 53.7037037037037,
+              "stake": 877500
+            }
+          },
+          "other_lines/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 39,
+              "hit_percent": 40.45584045584046,
+              "hits": 142,
+              "net": -358370,
+              "paid_winners": 142,
+              "payout": 519130,
+              "profitable_races": 103,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 59.16011396011396,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 40,
+              "hit_percent": 41.02564102564103,
+              "hits": 144,
+              "net": -353030,
+              "paid_winners": 144,
+              "payout": 524470,
+              "profitable_races": 104,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 59.76866096866097,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 8.831908831908832,
+              "hits": 31,
+              "net": -364000,
+              "paid_winners": 31,
+              "payout": 513500,
+              "profitable_races": 31,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 58.51851851851852,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 8.831908831908832,
+              "hits": 31,
+              "net": -364000,
+              "paid_winners": 31,
+              "payout": 513500,
+              "profitable_races": 31,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 58.51851851851852,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 104,
+              "hit_percent": 55.84045584045584,
+              "hits": 196,
+              "net": -263270,
+              "paid_winners": 196,
+              "payout": 614230,
+              "profitable_races": 92,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 69.9977207977208,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 104,
+              "hit_percent": 55.55555555555556,
+              "hits": 195,
+              "net": -267610,
+              "paid_winners": 195,
+              "payout": 609890,
+              "profitable_races": 91,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 69.5031339031339,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 3,
+              "hit_percent": 17.37891737891738,
+              "hits": 61,
+              "net": -353800,
+              "paid_winners": 61,
+              "payout": 523700,
+              "profitable_races": 58,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 59.680911680911684,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 3,
+              "hit_percent": 17.37891737891738,
+              "hits": 61,
+              "net": -353800,
+              "paid_winners": 61,
+              "payout": 523700,
+              "profitable_races": 58,
+              "races": 351,
+              "refund": 2500,
+              "return_percent": 59.680911680911684,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 27,
+              "hit_percent": 27.92022792022792,
+              "hits": 98,
+              "net": -352490,
+              "paid_winners": 98,
+              "payout": 525010,
+              "profitable_races": 71,
+              "races": 351,
+              "refund": 1800,
+              "return_percent": 59.83019943019943,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 27,
+              "hit_percent": 28.205128205128204,
+              "hits": 99,
+              "net": -348260,
+              "paid_winners": 99,
+              "payout": 529240,
+              "profitable_races": 72,
+              "races": 351,
+              "refund": 1800,
+              "return_percent": 60.31225071225071,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 71,
+              "hit_percent": 45.86894586894587,
+              "hits": 161,
+              "net": -289080,
+              "paid_winners": 161,
+              "payout": 588420,
+              "profitable_races": 90,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 67.05641025641026,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 70,
+              "hit_percent": 45.58404558404558,
+              "hits": 160,
+              "net": -290920,
+              "paid_winners": 160,
+              "payout": 586580,
+              "profitable_races": 90,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 66.84672364672365,
+              "stake": 877500
+            }
+          },
+          "other_lines/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 78,
+              "hit_percent": 47.578347578347575,
+              "hits": 167,
+              "net": -286050,
+              "paid_winners": 167,
+              "payout": 591450,
+              "profitable_races": 89,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 67.4017094017094,
+              "stake": 877500
+            },
+            "linked_context": {
+              "bets_with_valid_result": 351,
+              "full_refund_races": 0,
+              "hit_but_loss": 76,
+              "hit_percent": 47.00854700854701,
+              "hits": 165,
+              "net": -289930,
+              "paid_winners": 165,
+              "payout": 587570,
+              "profitable_races": 89,
+              "races": 351,
+              "refund": 2200,
+              "return_percent": 66.95954415954417,
+              "stake": 877500
+            }
+          }
+        },
+        "payout_sha256": "0b490270271d1ea8314d8dec5642d18eaaab86c91fe2ba2d05b3adce2ddc1dbc",
+        "rider_decisions_sha256": "21da8223685446f1293f2d612df6aac95fbbf497426f7f5eaa97eb4b606a1ef4"
+      },
+      "q1": {
+        "coverage": {
+          "2t_MISSING": 41,
+          "2t_VALID": 6696,
+          "3t_MISSING": 41,
+          "3t_VALID": 6696,
+          "known_lines": 6085,
+          "registrations": 6737
+        },
+        "decisions": {
+          "individual_context": {
+            "line_hits": 3777,
+            "line_loss": 0.8538169147491996,
+            "line_n": 6033,
+            "line_top2_brier": 0.30140444990456433,
+            "line_top2_n": 6018,
+            "win_hits": 2952,
+            "win_loss": 1.4802945029667354,
+            "win_n": 6677
+          },
+          "line_context": {
+            "line_hits": 3827,
+            "line_loss": 0.8485579608293791,
+            "line_n": 6033,
+            "line_top2_brier": 0.22892570726597353,
+            "line_top2_n": 6018,
+            "win_hits": 3069,
+            "win_loss": 1.43406878968967,
+            "win_n": 6677
+          },
+          "linked_context": {
+            "line_hits": 3823,
+            "line_loss": 0.8493687104049046,
+            "line_n": 6033,
+            "line_top2_brier": 0.22874065193544638,
+            "line_top2_n": 6018,
+            "win_hits": 3086,
+            "win_loss": 1.4350735260638983,
+            "win_n": 6677
+          },
+          "points_form": {
+            "line_hits": 3745,
+            "line_loss": 0.8656262419920302,
+            "line_n": 6033,
+            "line_top2_brier": 0.30115882952856443,
+            "line_top2_n": 6018,
+            "win_hits": 2917,
+            "win_loss": 1.498698979022164,
+            "win_n": 6677
+          }
+        },
+        "history_sha256": "3fb997c1e836db53ce70af05ac0c9b443ca37e3cf6da42e5096022e53343e235",
+        "linked_decisions_sha256": "20418036d2d94a2781c4ad15f56b4f5db168fe9b3632c7743747d4de2bf9bfa3",
+        "paired_intervals": {
+          "2t/1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.7299323367896855,
+              -0.030038712539181892
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -4.668258194167084,
+              -0.3783243061585405
+            ]
+          },
+          "3t/1": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.6213982954403254,
+              -0.06055032708679397
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -7.656818062191803,
+              2.192878387212714
+            ]
+          },
+          "3t/8": {
+            "day_count": 90,
+            "hit_pp_ci95": [
+              -0.4611869749477604,
+              0.2585325659955728
+            ],
+            "resamples": 8000,
+            "roi_pp_ci95": [
+              -2.9905663772600004,
+              0.7039607089666622
+            ]
+          }
+        },
+        "payout_metrics": {
+          "all/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 23.954599761051373,
+              "hits": 1604,
+              "net": -3657000,
+              "paid_winners": 1604,
+              "payout": 13083000,
+              "profitable_races": 1601,
+              "races": 6696,
+              "refund": 17500,
+              "return_percent": 78.15412186379929,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 23.581242532855438,
+              "hits": 1579,
+              "net": -4075500,
+              "paid_winners": 1579,
+              "payout": 12664500,
+              "profitable_races": 1576,
+              "races": 6696,
+              "refund": 15000,
+              "return_percent": 75.65412186379929,
+              "stake": 16740000
+            }
+          },
+          "all/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 528,
+              "hit_percent": 37.96296296296296,
+              "hits": 2542,
+              "net": -3809520,
+              "paid_winners": 2548,
+              "payout": 12930480,
+              "profitable_races": 2014,
+              "races": 6696,
+              "refund": 17500,
+              "return_percent": 77.24301075268818,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 533,
+              "hit_percent": 38.17204301075269,
+              "hits": 2556,
+              "net": -3989640,
+              "paid_winners": 2562,
+              "payout": 12750360,
+              "profitable_races": 2023,
+              "races": 6696,
+              "refund": 16800,
+              "return_percent": 76.16702508960573,
+              "stake": 16740000
+            }
+          },
+          "all/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 12.096774193548388,
+              "hits": 810,
+              "net": -2217000,
+              "paid_winners": 810,
+              "payout": 14523000,
+              "profitable_races": 810,
+              "races": 6696,
+              "refund": 20000,
+              "return_percent": 86.75627240143369,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 11.753285543608124,
+              "hits": 787,
+              "net": -2724750,
+              "paid_winners": 787,
+              "payout": 14015250,
+              "profitable_races": 787,
+              "races": 6696,
+              "refund": 20000,
+              "return_percent": 83.72311827956989,
+              "stake": 16740000
+            }
+          },
+          "all/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 1222,
+              "hit_percent": 48.19295101553166,
+              "hits": 3227,
+              "net": -3397310,
+              "paid_winners": 3241,
+              "payout": 13342690,
+              "profitable_races": 1997,
+              "races": 6696,
+              "refund": 20000,
+              "return_percent": 79.70543608124254,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 1240,
+              "hit_percent": 48.11827956989247,
+              "hits": 3222,
+              "net": -3671730,
+              "paid_winners": 3235,
+              "payout": 13068270,
+              "profitable_races": 1974,
+              "races": 6696,
+              "refund": 19600,
+              "return_percent": 78.06612903225806,
+              "stake": 16740000
+            }
+          },
+          "all/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 62,
+              "hit_percent": 18.966547192353644,
+              "hits": 1270,
+              "net": -2881560,
+              "paid_winners": 1271,
+              "payout": 13858440,
+              "profitable_races": 1208,
+              "races": 6696,
+              "refund": 21200,
+              "return_percent": 82.78637992831541,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 65,
+              "hit_percent": 19.190561529271207,
+              "hits": 1285,
+              "net": -3063690,
+              "paid_winners": 1286,
+              "payout": 13676310,
+              "profitable_races": 1220,
+              "races": 6696,
+              "refund": 21800,
+              "return_percent": 81.6983870967742,
+              "stake": 16740000
+            }
+          },
+          "all/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 297,
+              "hit_percent": 28.06152927120669,
+              "hits": 1879,
+              "net": -3199980,
+              "paid_winners": 1886,
+              "payout": 13540020,
+              "profitable_races": 1582,
+              "races": 6696,
+              "refund": 20700,
+              "return_percent": 80.884229390681,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 306,
+              "hit_percent": 28.195937873357227,
+              "hits": 1888,
+              "net": -3373180,
+              "paid_winners": 1895,
+              "payout": 13366820,
+              "profitable_races": 1582,
+              "races": 6696,
+              "refund": 20400,
+              "return_percent": 79.84958183990442,
+              "stake": 16740000
+            }
+          },
+          "all/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 752,
+              "hit_percent": 40.18817204301075,
+              "hits": 2691,
+              "net": -3400640,
+              "paid_winners": 2703,
+              "payout": 13339360,
+              "profitable_races": 1935,
+              "races": 6696,
+              "refund": 19500,
+              "return_percent": 79.68554360812425,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 763,
+              "hit_percent": 40.08363201911589,
+              "hits": 2684,
+              "net": -3595690,
+              "paid_winners": 2696,
+              "payout": 13144310,
+              "profitable_races": 1917,
+              "races": 6696,
+              "refund": 19100,
+              "return_percent": 78.52037037037037,
+              "stake": 16740000
+            }
+          },
+          "all/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 906,
+              "hit_percent": 42.38351254480287,
+              "hits": 2838,
+              "net": -3383320,
+              "paid_winners": 2851,
+              "payout": 13356680,
+              "profitable_races": 1926,
+              "races": 6696,
+              "refund": 19700,
+              "return_percent": 79.78900836320192,
+              "stake": 16740000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6696,
+              "full_refund_races": 0,
+              "hit_but_loss": 923,
+              "hit_percent": 42.38351254480287,
+              "hits": 2838,
+              "net": -3567940,
+              "paid_winners": 2851,
+              "payout": 13172060,
+              "profitable_races": 1909,
+              "races": 6696,
+              "refund": 19600,
+              "return_percent": 78.68614097968937,
+              "stake": 16740000
+            }
+          },
+          "known_lines/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 23.272727272727273,
+              "hits": 1408,
+              "net": -3196000,
+              "paid_winners": 1408,
+              "payout": 11929000,
+              "profitable_races": 1405,
+              "races": 6050,
+              "refund": 17500,
+              "return_percent": 78.8694214876033,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 22.859504132231404,
+              "hits": 1383,
+              "net": -3614500,
+              "paid_winners": 1383,
+              "payout": 11510500,
+              "profitable_races": 1380,
+              "races": 6050,
+              "refund": 15000,
+              "return_percent": 76.10247933884297,
+              "stake": 15125000
+            }
+          },
+          "known_lines/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 445,
+              "hit_percent": 37.00826446280992,
+              "hits": 2239,
+              "net": -3338440,
+              "paid_winners": 2245,
+              "payout": 11786560,
+              "profitable_races": 1794,
+              "races": 6050,
+              "refund": 16900,
+              "return_percent": 77.92766942148761,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 452,
+              "hit_percent": 37.27272727272727,
+              "hits": 2255,
+              "net": -3513640,
+              "paid_winners": 2261,
+              "payout": 11611360,
+              "profitable_races": 1803,
+              "races": 6050,
+              "refund": 16800,
+              "return_percent": 76.76932231404959,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 11.50413223140496,
+              "hits": 696,
+              "net": -1971250,
+              "paid_winners": 696,
+              "payout": 13153750,
+              "profitable_races": 696,
+              "races": 6050,
+              "refund": 20000,
+              "return_percent": 86.96694214876032,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 11.140495867768594,
+              "hits": 674,
+              "net": -2466500,
+              "paid_winners": 674,
+              "payout": 12658500,
+              "profitable_races": 674,
+              "races": 6050,
+              "refund": 20000,
+              "return_percent": 83.69256198347108,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 1016,
+              "hit_percent": 46.56198347107438,
+              "hits": 2817,
+              "net": -3038530,
+              "paid_winners": 2829,
+              "payout": 12086470,
+              "profitable_races": 1796,
+              "races": 6050,
+              "refund": 18200,
+              "return_percent": 79.91054545454546,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 1032,
+              "hit_percent": 46.46280991735537,
+              "hits": 2811,
+              "net": -3312420,
+              "paid_winners": 2822,
+              "payout": 11812580,
+              "profitable_races": 1774,
+              "races": 6050,
+              "refund": 17800,
+              "return_percent": 78.09970247933884,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 50,
+              "hit_percent": 18.31404958677686,
+              "hits": 1108,
+              "net": -2475610,
+              "paid_winners": 1109,
+              "payout": 12649390,
+              "profitable_races": 1058,
+              "races": 6050,
+              "refund": 21200,
+              "return_percent": 83.6323305785124,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 53,
+              "hit_percent": 18.545454545454547,
+              "hits": 1122,
+              "net": -2659940,
+              "paid_winners": 1123,
+              "payout": 12465060,
+              "profitable_races": 1069,
+              "races": 6050,
+              "refund": 21800,
+              "return_percent": 82.41361983471074,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 249,
+              "hit_percent": 27.43801652892562,
+              "hits": 1660,
+              "net": -2665080,
+              "paid_winners": 1666,
+              "payout": 12459920,
+              "profitable_races": 1411,
+              "races": 6050,
+              "refund": 20400,
+              "return_percent": 82.37963636363637,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 257,
+              "hit_percent": 27.58677685950413,
+              "hits": 1669,
+              "net": -2833280,
+              "paid_winners": 1675,
+              "payout": 12291720,
+              "profitable_races": 1412,
+              "races": 6050,
+              "refund": 20100,
+              "return_percent": 81.26757024793389,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 625,
+              "hit_percent": 38.95867768595041,
+              "hits": 2357,
+              "net": -2949160,
+              "paid_winners": 2367,
+              "payout": 12175840,
+              "profitable_races": 1730,
+              "races": 6050,
+              "refund": 18500,
+              "return_percent": 80.50142148760331,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 634,
+              "hit_percent": 38.84297520661157,
+              "hits": 2350,
+              "net": -3138710,
+              "paid_winners": 2360,
+              "payout": 11986290,
+              "profitable_races": 1714,
+              "races": 6050,
+              "refund": 18100,
+              "return_percent": 79.24819834710743,
+              "stake": 15125000
+            }
+          },
+          "known_lines/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 746,
+              "hit_percent": 40.84297520661157,
+              "hits": 2471,
+              "net": -3006660,
+              "paid_winners": 2482,
+              "payout": 12118340,
+              "profitable_races": 1722,
+              "races": 6050,
+              "refund": 18500,
+              "return_percent": 80.12125619834711,
+              "stake": 15125000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 6050,
+              "full_refund_races": 0,
+              "hit_but_loss": 762,
+              "hit_percent": 40.84297520661157,
+              "hits": 2471,
+              "net": -3184580,
+              "paid_winners": 2482,
+              "payout": 11940420,
+              "profitable_races": 1706,
+              "races": 6050,
+              "refund": 18400,
+              "return_percent": 78.9449256198347,
+              "stake": 15125000
+            }
+          },
+          "other_lines/2t/1": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 30.340557275541794,
+              "hits": 196,
+              "net": -461000,
+              "paid_winners": 196,
+              "payout": 1154000,
+              "profitable_races": 196,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 71.45510835913312,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 30.340557275541794,
+              "hits": 196,
+              "net": -461000,
+              "paid_winners": 196,
+              "payout": 1154000,
+              "profitable_races": 196,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 71.45510835913312,
+              "stake": 1615000
+            }
+          },
+          "other_lines/2t/2": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 83,
+              "hit_percent": 46.90402476780186,
+              "hits": 303,
+              "net": -471080,
+              "paid_winners": 303,
+              "payout": 1143920,
+              "profitable_races": 220,
+              "races": 646,
+              "refund": 600,
+              "return_percent": 70.83095975232199,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 81,
+              "hit_percent": 46.59442724458204,
+              "hits": 301,
+              "net": -476000,
+              "paid_winners": 301,
+              "payout": 1139000,
+              "profitable_races": 220,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 70.52631578947368,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/1": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 17.647058823529413,
+              "hits": 114,
+              "net": -245750,
+              "paid_winners": 114,
+              "payout": 1369250,
+              "profitable_races": 114,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 84.78328173374614,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 0,
+              "hit_percent": 17.492260061919506,
+              "hits": 113,
+              "net": -258250,
+              "paid_winners": 113,
+              "payout": 1356750,
+              "profitable_races": 113,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 84.0092879256966,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/12": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 206,
+              "hit_percent": 63.46749226006192,
+              "hits": 410,
+              "net": -358780,
+              "paid_winners": 412,
+              "payout": 1256220,
+              "profitable_races": 201,
+              "races": 646,
+              "refund": 1800,
+              "return_percent": 77.78452012383902,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 208,
+              "hit_percent": 63.62229102167183,
+              "hits": 411,
+              "net": -359310,
+              "paid_winners": 413,
+              "payout": 1255690,
+              "profitable_races": 200,
+              "races": 646,
+              "refund": 1800,
+              "return_percent": 77.7517027863777,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/2": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 12,
+              "hit_percent": 25.077399380804952,
+              "hits": 162,
+              "net": -405950,
+              "paid_winners": 162,
+              "payout": 1209050,
+              "profitable_races": 150,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 74.86377708978328,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 12,
+              "hit_percent": 25.23219814241486,
+              "hits": 163,
+              "net": -403750,
+              "paid_winners": 163,
+              "payout": 1211250,
+              "profitable_races": 151,
+              "races": 646,
+              "refund": 0,
+              "return_percent": 75.0,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/4": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 48,
+              "hit_percent": 33.90092879256966,
+              "hits": 219,
+              "net": -534900,
+              "paid_winners": 220,
+              "payout": 1080100,
+              "profitable_races": 171,
+              "races": 646,
+              "refund": 300,
+              "return_percent": 66.87925696594428,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 49,
+              "hit_percent": 33.90092879256966,
+              "hits": 219,
+              "net": -539900,
+              "paid_winners": 220,
+              "payout": 1075100,
+              "profitable_races": 170,
+              "races": 646,
+              "refund": 300,
+              "return_percent": 66.56965944272446,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/8": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 127,
+              "hit_percent": 51.702786377708975,
+              "hits": 334,
+              "net": -451480,
+              "paid_winners": 336,
+              "payout": 1163520,
+              "profitable_races": 205,
+              "races": 646,
+              "refund": 1000,
+              "return_percent": 72.04458204334365,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 129,
+              "hit_percent": 51.702786377708975,
+              "hits": 334,
+              "net": -456980,
+              "paid_winners": 336,
+              "payout": 1158020,
+              "profitable_races": 203,
+              "races": 646,
+              "refund": 1000,
+              "return_percent": 71.70402476780185,
+              "stake": 1615000
+            }
+          },
+          "other_lines/3t/9": {
+            "line_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 160,
+              "hit_percent": 56.811145510835914,
+              "hits": 367,
+              "net": -376660,
+              "paid_winners": 369,
+              "payout": 1238340,
+              "profitable_races": 204,
+              "races": 646,
+              "refund": 1200,
+              "return_percent": 76.67739938080496,
+              "stake": 1615000
+            },
+            "linked_context": {
+              "bets_with_valid_result": 646,
+              "full_refund_races": 0,
+              "hit_but_loss": 161,
+              "hit_percent": 56.811145510835914,
+              "hits": 367,
+              "net": -383360,
+              "paid_winners": 369,
+              "payout": 1231640,
+              "profitable_races": 203,
+              "races": 646,
+              "refund": 1200,
+              "return_percent": 76.2625386996904,
+              "stake": 1615000
+            }
+          }
+        },
+        "payout_sha256": "3c422d0f20d7285625eb12b61ba5c64b7da1726e330ad27bb8dbceaf2563b36e",
+        "rider_decisions_sha256": "6bde15addce6a8ac7e4b3de0fec642f8db85db1aed62db7ad50e9557e355b1ac"
+      }
+    }
+  },
+  "independent_evidence_pins": {
+    "archive_feature_availability": "26f63c0078330eaf2806cc5435125eca849501adfca6afaf20309164f6599bb7",
+    "baseline_independent_readback": "4654fb4c76125276a4b72611169c89ffa66ac7ca3659a9d4d43326c9085494ef",
+    "candidate_independent_readback": "d9999d6832ea399798a585c834752f9cbfe971b1efc46e874f129f582568571c",
+    "primary_B_label_overlap": "5bb4394da0efae75ee6ba8e6efda3159cab8e8a09cd262b7cfa1a2122fdba435"
+  },
+  "linked_fit": {
+    "added_nonzero_weights": 24,
+    "baseline_feature_fingerprint_matched": "863649d5bf15a4f6b55b1af46adcbc24785101425a7843519a02d5b70a747495",
+    "baseline_model_sha256": "146bff3530c48fb8deff3f0246f22950e0c468537489ddb20ec38e00d16b7117",
+    "candidate_feature_module_sha256": "ab249ed57f213baca90940b278a82f3cf20a11b8edfe949af36d1e19c1d61f3b",
+    "driver_sha256": "023b93fe088ff2c8384277824c8aff728df7992f4a3fe2c5b8617e8536af4243",
+    "elapsed_seconds": 173.0,
+    "fit": {
+      "cohort": "retrospective_archived_inputs_no_pre_cutoff_attestation",
+      "created_at": "2026-11-29T04:26:14.396641+00:00",
+      "feature_digest_required": true,
+      "feature_mask": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "fit_before_day": "2026-01-01",
+      "input_races": 55241,
+      "iterations": 91,
+      "no_top3_label": 532,
+      "objective": 5.168782750701188,
+      "optimizer_converged": true,
+      "optimizer_message": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+      "ridge": 0.01,
+      "training_fingerprint": "d68c89a2c1f84501203963b2485987bb4e75ef367bb55a5645224a2c5354e5e3",
+      "training_first_day": "2024-01-01",
+      "training_last_day": "2025-12-31",
+      "training_races": 54709,
+      "use_pairs": true
+    },
+    "labeled_races_with_feature": {
+      "line_context_bank_agari_gap_to_predecessor": 11496,
+      "line_context_bank_agari_pair_observed": 11517,
+      "line_context_own_class_form_as_second": 14066,
+      "line_context_own_class_form_as_third": 11979,
+      "line_context_teammate_class_form_vs_field": 14102,
+      "line_context_venue_form_gap_to_predecessor": 11515,
+      "line_races": 14287,
+      "paired_bank_agari_races": 11517
+    },
+    "model_file_sha256": "795f45980bbdd749f0c8d5e679bda8536784435607e69a1fe098507e6504ebbb",
+    "model_sha256": "fd7b776841461643f0a1eabdb7698f7de86d66d197a45cbc63bb5b5231ba68f3"
+  },
+  "matched_individual_fit": {
+    "active_individual_features": [
+      "points",
+      "points_relative",
+      "points_gap_to_best",
+      "points_rank_fraction",
+      "points_missing",
+      "age",
+      "age_relative",
+      "gear_ratio",
+      "gear_missing",
+      "style_nige",
+      "style_ryo",
+      "style_oi",
+      "class_s",
+      "class_a12",
+      "class_a3",
+      "class_l1",
+      "class_unknown",
+      "field_fraction",
+      "history_entries_log",
+      "history_starts_log",
+      "history_numeric_log",
+      "history_missing",
+      "history_identity_unknown",
+      "history_numeric_fraction",
+      "history_rest_days_log",
+      "history_rest_missing",
+      "history_starts_7d",
+      "history_starts_30d",
+      "history_form_last5",
+      "history_win_last5",
+      "history_top2_last5",
+      "history_top3_last5",
+      "history_count_last5",
+      "history_form_last10",
+      "history_win_last10",
+      "history_top2_last10",
+      "history_top3_last10",
+      "history_count_last10",
+      "history_form_last20",
+      "history_win_last20",
+      "history_top2_last20",
+      "history_top3_last20",
+      "history_count_last20",
+      "history_form_last30",
+      "history_win_last30",
+      "history_top2_last30",
+      "history_top3_last30",
+      "history_count_last30",
+      "history_form_relative",
+      "history_same_class_form",
+      "history_same_class_log",
+      "history_same_class_missing",
+      "history_same_venue_form",
+      "history_same_venue_log",
+      "history_same_venue_missing",
+      "history_incident_rate",
+      "history_incident_missing",
+      "history_half_lap_mean",
+      "history_half_lap_log",
+      "history_half_lap_missing",
+      "history_venue_half_lap_mean",
+      "history_venue_half_lap_log",
+      "history_venue_half_lap_missing"
+    ],
+    "input_payouts": false,
+    "input_races": 55241,
+    "labeled_races": 54709,
+    "models": {
+      "individual_context": "04ddc1c0d806ad333314bf859c9079225fea1ceaf9a448204efb8a10f7dbc015",
+      "line_context": "146bff3530c48fb8deff3f0246f22950e0c468537489ddb20ec38e00d16b7117",
+      "points_form": "d2d18dfcc6e64635a7d15d00c55e8823dae6500226030b56b426ba7e47df62f6"
+    },
+    "prior_control_features_reproduced": "6dfc359e69314b67ba18a8a21a8d6a43089af18f6455f815c6b08503029409c1",
+    "source_sha256": "3046a0444b2852423717c85c6c8ac901d4f475a9a3c9ac6c00f7af31c9ffcf16",
+    "training_first": "2024-01-01",
+    "training_last": "2025-12-31"
+  },
+  "production_promotion": false,
+  "required_physical_labels": {
+    "hold_wheel_after_front_accelerates_at_second": "NO_ADMITTED_TRAINING_COHORT",
+    "hold_wheel_after_front_accelerates_at_third": "NO_ADMITTED_TRAINING_COHORT",
+    "second_initiates_own_attack_after_front_lost": "NO_ADMITTED_TRAINING_COHORT"
+  },
+  "runtime_readback": {
+    "case_day": "2026-01-01",
+    "case_projection_sha256": "d252c33cd39e5f6b105954244bcb6554e755a0f17686f85d090a34c26b314fa3",
+    "exactas": 42,
+    "feature_sha256": "45a0ae2b963c7979fb448bb3f5db44efe7e7f83d11eb769cd4bb664e99b677a9",
+    "fixture_key_round_trip_with_exact_weights": true,
+    "owner_key_decryption_performed": false,
+    "riders": 7,
+    "sealed_models": {
+      "individual-context": {
+        "model_sha256": "04ddc1c0d806ad333314bf859c9079225fea1ceaf9a448204efb8a10f7dbc015",
+        "owner_spki_sha256": "1963d13558d115ce261f224b97d385bd09c65a70c91fb23237f91aa9840bb3a1",
+        "sha256": "a1e6b62626beab221ed7822e193bcfc6847ee1fa3ddcbc096a0c619e4a5f36f6"
+      },
+      "linked-context": {
+        "model_sha256": "fd7b776841461643f0a1eabdb7698f7de86d66d197a45cbc63bb5b5231ba68f3",
+        "owner_spki_sha256": "1963d13558d115ce261f224b97d385bd09c65a70c91fb23237f91aa9840bb3a1",
+        "sha256": "0713ee3210a51cc7c700ac38045adf2d8434df41aa5ce4ab90fa5d2aadb1ad66"
+      }
+    },
+    "status": "READY_MATCHED_FROZEN_REAL_REPLAY",
+    "trifectas": 210
+  },
+  "scope": "RETROSPECTIVE_ARCHIVE_DEVELOPMENT_ONLY"
+}

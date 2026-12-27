@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
+from itertools import groupby
 import os
 from pathlib import Path
 import sys
@@ -67,7 +68,12 @@ def main(argv=None):
                          help='Strict comparison: bind every forecast to the registry source/history/context snapshots; missing evidence is a counted HOLD.')
     compare.add_argument('--output', type=Path, required=True)
     forecast = sub.add_parser('forecast', help='Predict a normalized record using a pinned model and earlier history.')
-    forecast.add_argument('--model', type=Path, required=True)
+    forecast_model = forecast.add_mutually_exclusive_group(required=True)
+    forecast_model.add_argument('--model', type=Path)
+    forecast_model.add_argument('--sealed-line-model', type=Path,
+                                help='An owner-encrypted archive line research candidate.')
+    forecast.add_argument('--sealed-line-model-sha256', help='Pinned SHA-256 of the encrypted candidate.')
+    forecast.add_argument('--private-key-env', default='RACE_AI_KEIRIN_PRIVATE_RSA_PEM')
     forecast.add_argument('--record', type=Path, required=True)
     forecast.add_argument('--history', type=Path, required=True)
     forecast.add_argument('--at', help='Authenticated current prediction time; never use on retrospective inputs.')
@@ -161,28 +167,57 @@ def main(argv=None):
         write_private_json(args.output, report)
         print(json.dumps({'status': 'COMPARISON_SAVED', 'expected_models': args.model_id}))
     elif args.command == 'forecast':
-        from .features import build_features, require_history_available
+        from .archive_rider_profile import ARCHIVE_PROFILE_LAYOUT, archived_profile_target
+        from .features import FEATURE_NAMES, build_features, require_history_available
         from .model import RankModel, digest
-        model = RankModel.from_dict(json.loads(args.model.read_text()))
+        if (args.sealed_line_model is None) != (args.sealed_line_model_sha256 is None):
+            raise ValueError('SEALED_LINE_MODEL_AND_DIGEST_REQUIRED_TOGETHER')
+        if args.sealed_line_model is not None:
+            from .archive_line_training import open_archive_line_model
+            from race_ai.keirin_official_run_history import MAX_CIPHER_BYTES
+            key = os.environ.get(args.private_key_env)
+            if not key:
+                raise ValueError('OWNER_RSA_PRIVATE_KEY_REQUIRED')
+            with args.sealed_line_model.open('rb') as handle:
+                cipher = handle.read(MAX_CIPHER_BYTES + 1)
+            model = open_archive_line_model(cipher, key.encode(), expected_sha256=args.sealed_line_model_sha256)
+        else:
+            model = RankModel.from_dict(json.loads(args.model.read_text()))
         row = json.loads(args.record.read_text())
         history = json.loads(args.history.read_text())
         if any(r['day'] >= row['day'] for r in history):
             raise ValueError('HISTORY_MUST_PRECEDE_TARGET_DAY')
         if row.get('cohort') == 'prospective':
             require_history_available(history, args.at)
-        features = build_features(history + [row])
-        target = next(r for r in features if r['race_id'] == row['race_id'])
+        archive_profile = model.feature_names == ARCHIVE_PROFILE_LAYOUT
+        if archive_profile:
+            target = archived_profile_target(row, history)
+        else:
+            features = build_features(history + [row])
+            target = next(r for r in features if r['race_id'] == row['race_id'])
         from .agari import augment_agari, uses_agari
         declared = model.fit_meta.get('context', {})
         if (declared.get('venue_file_sha256') and not args.venues) or (declared.get('timing_file_sha256') and not args.timings):
             raise ValueError('FEATURE_SCHEMA_CONTEXT_SIDECARS_REQUIRED')
         target = _context([target], args, args.at or args.analysis_at,
             force=bool(declared.get('weather_file_sha256')) and any(n.startswith(('context_', 'history_observed_')) for n in model.feature_names))[0]
-        if uses_agari(model.feature_names):
+        if not archive_profile and uses_agari(model.feature_names):
             target = augment_agari([target])[0]
         from .abilities import augment_abilities, uses_abilities, favorite_failure
-        if uses_abilities(model.feature_names):
+        if not archive_profile and uses_abilities(model.feature_names):
             target=augment_abilities([target])[0]
+        from .rider_line_context import LINE_CONTEXT_NAMES, augment_line_context
+        from .rider_line_history import LINE_RELATIONSHIP_NAMES, LineRelationshipHistory
+        relationships = FEATURE_NAMES + LINE_RELATIONSHIP_NAMES
+        line_context = relationships + LINE_CONTEXT_NAMES
+        if model.feature_names in (relationships, line_context):
+            lineup_history = LineRelationshipHistory()
+            for _, day_history in groupby(sorted(history, key=lambda race: race['day']),
+                                          key=lambda race: race['day']):
+                lineup_history.update_day(day_history)
+            target = lineup_history.augment(target)
+            if model.feature_names == line_context:
+                target = augment_line_context(target)
         prediction = forecast_row(model, target, prediction_at=args.at, full=True)
         prediction['explanation'] = model.explain(target) if prediction['status'] == 'READY' else []
         if prediction['status'] == 'READY':
