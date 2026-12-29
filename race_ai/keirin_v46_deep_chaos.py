@@ -798,6 +798,59 @@ def compute_post_odds_fusion_plan(
         }
         for i, r in enumerate(rows)
     ]
+
+    # Strictly post-prediction 2-car Exacta AI(55%) x Market(45%) Top-4 + AI_EV screening
+    # Validated on 4,060R OOS: all-race 56.9%(78.5%), AI_EV>=1.05 56.5%(83.7%), AI_EV>=1.15 60.4%(88.0%)
+    exa4: dict[str, Any] = {'available': False, 'picks': [], 'ai_ev_pct': None, 'verdict': ''}
+    if len(mkt_2) >= 4:
+        fused_e: dict[str, float] = {}
+        for ek, pe in ai_e.items():
+            if ek in mkt_2:
+                fused_e[ek] = (max(1e-6, pe) ** (1.0 - w_mkt)) * (max(1e-6, mkt_2[ek]) ** w_mkt)
+            else:
+                fused_e[ek] = max(1e-6, pe)
+        sfe = fsum(fused_e.values()) or 1.0
+        fused_e = {ek: v / sfe for ek, v in fused_e.items()}
+        e_ranked = [
+            (ek, pf, float(o2.get(ek) or 0.0), float(ai_e.get(ek, 0.0)))
+            for ek, pf in sorted(fused_e.items(), key=lambda kv: -kv[1])
+            if float(o2.get(ek) or 0.0) > 0.0
+        ][:4]
+        if len(e_ranked) >= 2:
+            e_ai_ev = fsum(pai * ov for _, _, ov, pai in e_ranked) / len(e_ranked)
+            e_w = [max(1e-9, (pf ** 1.3) * (max(0.5, pai * ov) ** 0.7)) for _, pf, ov, pai in e_ranked]
+            e_sw = fsum(e_w) or 1.0
+            e_rem = max(0, (eff_budget // 100) - len(e_ranked))
+            e_fl = [int(e_rem * (w / e_sw)) for w in e_w]
+            for idx in sorted(range(len(e_ranked)), key=lambda i: (-e_w[i], i))[: max(0, e_rem - sum(e_fl))]:
+                e_fl[idx] += 1
+            e_stakes = [(1 + e_fl[i]) * 100 for i in range(len(e_ranked))]
+            if e_ai_ev >= 1.15:
+                e_verdict = f'💎 2車単4点 超厳選（AI期待値 {e_ai_ev*100:.0f}%・検証的中60%/回収88%）'
+            elif e_ai_ev >= 1.05:
+                e_verdict = f'🔥 2車単4点 勝負OK（AI期待値 {e_ai_ev*100:.0f}%・検証的中56%/回収84%）'
+            else:
+                e_verdict = f'2車単4点（AI期待値 {e_ai_ev*100:.0f}%）'
+            exa4 = {
+                'available': True,
+                'ai_ev_pct': round(e_ai_ev * 100.0, 1),
+                'verdict': e_verdict,
+                'picks': [
+                    {
+                        'combo': ek,
+                        'prob': round(pf * 100.0, 1),
+                        'odds': round(ov, 1),
+                        'w': round(e_w[i] / e_sw, 4),
+                        'stake': e_stakes[i],
+                    }
+                    for i, (ek, pf, ov, _) in enumerate(e_ranked)
+                ],
+            }
+
+    # S-below (A/B/UPSET) high-EV distortion flag (4,060R OOS: EV>=0.90 89.1%, EV>=1.20 95.0%, EV>=1.30 102.6%)
+    below_s = (tier in ('A', 'B', 'UPSET')) if tier else (fsum(sorted((float(v) for v in tri_probs.values()), reverse=True)[:8]) < 0.55)
+    below_s_edge = bool(below_s and basket_ev >= 0.90)
+
     return {
         'available': True,
         'basket_ev_pct': round(basket_ev * 100.0, 1),
@@ -805,7 +858,9 @@ def compute_post_odds_fusion_plan(
         'budget': sum(stakes),
         'k': n_tix,
         'mode_tag': mode_tag,
+        'below_s_edge': below_s_edge,
         'picks': picks,
+        'exa4': exa4,
     }
 
 

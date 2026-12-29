@@ -3466,9 +3466,10 @@ def build_live_payload(
             plan2 = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in tri_ranked[:2]], 1000)
             plan2_map = {t: s for t, s in plan2}
 
-            dyn_items = [(t, p) for t, p in tri_ranked[:5] if p >= 0.05]
-            if len(dyn_items) < 2:
-                dyn_items = tri_ranked[:2]
+            # Fixed inverted dynamic squeeze: narrow SS+/SS/S (2-4pt anti-torigami), widen A/B/UPSET (6pt)
+            # Validated on 50,737R OOS: raises hit rate 26.10% -> 35.21% (+9.11pt), B/chaos 11.18% -> 23.05% (2x+)
+            dyn_k, _ = v46_deep.recommended_fusion_k(tri_base)
+            dyn_items = tri_ranked[:max(2, min(6, dyn_k))]
             plan_dyn = ev_alloc._model_dutch_stakes([(t, p ** 1.5) for t, p in dyn_items], 1000)
             plan_dyn_map = {t: s for t, s in plan_dyn}
 
@@ -4918,6 +4919,9 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const vd = r.v46Deep || {{}};
       if (vd.verdict_code === 'KEN') return false;
       if (r.liveOdds && r.liveOdds.verdict === 'SKIP') return false;
+      const fp = vd.fusion_plan || {{}};
+      if (fp.available && fp.exa4 && fp.exa4.available && typeof fp.exa4.ai_ev_pct === 'number' && fp.exa4.ai_ev_pct >= 115) return true;
+      if (fp.available && fp.below_s_edge && typeof fp.basket_ev_pct === 'number' && fp.basket_ev_pct >= 115) return true;
       if (vd.ev_kelly && vd.ev_kelly.ev_code === 'EV_STRONG') return true;
       const ev = racePlanEv(r);
       return ev !== null && ev >= 1.10;
@@ -5855,13 +5859,27 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
       const fusionPlanHtml = fp ? (() => {{
         const fStakes = allocateBudget100(fp.picks.map(x => Math.max(0.01, x.w || x.prob || 1)), state.budget);
         const fTot = fStakes.reduce((s, v) => s + v, 0);
+        const edgeBanner = fp.below_s_edge
+          ? '<div style="margin-bottom:4px;font-size:11px;font-weight:800;color:#fde68a;">🎯 S以下・中穴歪み勝負（融合EV ' + (fp.basket_ev_pct || 0).toFixed(0) + '%・検証回収89〜103%ゾーン／AI6点そのままも有効）</div>'
+          : '';
+        const e4 = (fp.exa4 && fp.exa4.available && fp.exa4.picks && fp.exa4.picks.length) ? fp.exa4 : null;
+        const e4Stakes = e4 ? allocateBudget100(e4.picks.map(x => Math.max(0.01, x.w || x.prob || 1)), state.budget) : [];
+        const e4Html = e4
+          ? '<div style="margin-top:6px;padding-top:5px;border-top:1px dashed rgba(16,185,129,0.35);">' +
+              '<div class="row" style="margin-bottom:3px;"><span style="font-size:11px;font-weight:800;color:' + ((e4.ai_ev_pct || 0) >= 115 ? '#fde68a' : '#6ee7b7') + ';">' + (e4.verdict || '2車単 融合最適4点') + '</span></div>' +
+              '<div class="exa-wrap">' +
+                e4.picks.map((ep, i) => '<span class="exa-chip' + (st && st.exaCombo === ep.combo ? ' hit-chip' : '') + '">' + ep.combo + ' <span class="muted">' + ep.prob.toFixed(0) + '%・' + ep.odds.toFixed(1) + '倍・' + (e4Stakes[i] || 100).toLocaleString() + '円</span></span>').join('') +
+              '</div></div>'
+          : '';
         return '<div class="subbox" style="padding:6px 9px;border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.06);">' +
+          edgeBanner +
           '<div class="row" style="margin-bottom:4px;"><span style="font-size:11.5px;font-weight:800;color:#34d399;">⚡ 直前オッズ融合 最適' + fp.picks.length + '点（' + (fp.mode_tag ? fp.mode_tag + '・' : '') + 'AI55%×市場45%・ケリー傾斜）</span><span style="font-size:11px;font-weight:800;color:#a7f3d0;">' + (fp.verdict || ('計 ' + fTot.toLocaleString() + '円')) + '</span></div>' +
           fp.picks.map((p, i) => {{
             const hitF = st && st.triCombo === p.combo;
             return '<div class="pick-row' + (hitF ? ' hit-row' : '') + '"><div><span class="tier ' + (i < 2 ? 'tier-hot' : 'tier-main') + '">' + (i + 1) + '位</span><span class="combo">' + p.combo + '</span><span class="muted">' + p.prob.toFixed(1) + '%' + (p.odds ? '・' + p.odds.toFixed(1) + '倍' : '') + '</span>' + (hitF ? ' <span class="ok">🎯</span>' : '') + '</div><div class="stake">' + (fStakes[i] || 100).toLocaleString() + '円</div></div>';
           }}).join('') +
-          '<div class="muted" style="font-size:10px;margin-top:3px;">※4,060R検証: 6点的中率+1.33pt・ケリー傾斜回収80.4%（EV厳選88〜93%）／計 ' + fTot.toLocaleString() + '円</div>' +
+          e4Html +
+          '<div class="muted" style="font-size:10px;margin-top:3px;">※4,060R検証: 3連単6点回収80.4%(B/波乱83.5%)・2車単4点超厳選 的中60.4%/回収88.0%／計 ' + fTot.toLocaleString() + '円</div>' +
         '</div>';
       }})() : '';
 

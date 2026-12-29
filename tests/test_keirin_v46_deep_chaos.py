@@ -274,6 +274,24 @@ def test_postponed_kdreams_racedetail_rno_parsing():
         assert parsed['race'][4] == expected_rno
 
 
+def test_fusion_exa4_and_below_s_edge():
+    # Spread-out B-tier probabilities + attractive 2-car exacta odds
+    tri = {(a, b, c): 0.025 for a in range(1, 5) for b in range(1, 5) for c in range(5, 7) if a != b}
+    s = sum(tri.values())
+    tri = {k: v / s for k, v in tri.items()}
+    odds_2t = {f'{a}-{b}': (16.0 if a == 1 else 22.0) for a in range(1, 5) for b in range(1, 5) if a != b}
+    plan = v46.compute_post_odds_fusion_plan(tri, odds_2t=odds_2t, budget=1000, auto_k=True, tier='B')
+    assert plan['available'] is True
+    assert plan['k'] == 6
+    assert plan['below_s_edge'] is True
+    assert plan['exa4']['available'] is True
+    assert len(plan['exa4']['picks']) == 4
+    assert plan['exa4']['ai_ev_pct'] >= 115.0
+    assert '超厳選' in plan['exa4']['verdict']
+    assert sum(p['stake'] for p in plan['exa4']['picks']) == 1000
+
+
+
 
 
 
