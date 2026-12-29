@@ -864,6 +864,8 @@ def compute_post_odds_fusion_plan(
     }
 
 
+FORECAST_MARK_SCORE: dict[str, float] = {'◎': 5.0, '○': 4.0, '▲': 3.0, '△': 2.0, '×': 1.0, '注': 1.5}
+
 V50_RIDER_FEATS = [
     'p1', 'p2', 'p3', 'log_p1', 'log_p2', 'log_p3',
     'u1_p1', 'u2_p2', 'u2_p3', 'u1_minus_p1', 'u2_minus_p2',
@@ -877,6 +879,12 @@ V50_RIDER_FEATS = [
     'meet_ag_fast', 'meet_ag_diff', 'meet_ashi_amashi', 'oi_x_ashi_amashi',
     'top6', 'n_cars', 'k7', 'k9', 'n_nige', 'wind', 'is_rain', 'rtype',
     's_rate_rel', 'b_rate_rel', 'bank_t3_rel', 'h2h_rel', 'p1_gap_f1', 'p2_share',
+    'line_no_norm', 'is_front_line', 'is_mid_line', 'is_rear_line',
+    'is_front_leader', 'is_front_bante', 'is_rear_leader',
+    'role_senko', 'role_osae', 'role_jizai', 'role_kamashi_makuri',
+    'role_seri_inmachi', 'role_oiage', 'line_lead_is_senko',
+    'race_n_senko_roles', 'front_line_size',
+    'fmark_score', 'fmark_is_honmei', 'fmark_diff_max',
 ]
 
 
@@ -1108,7 +1116,82 @@ def apply_v50_core_calibration(
             r[1] / max(1e-4, r[0] + r[1]),
         ])
 
+    # v5.4: append 16 Shukai start-order/tactical-role + 3 pre-race forecast-mark features (indices 53..71)
+    # Parse line_predictions map (car -> (line_no, pos, line_size, role)), falling back to line_groups order
+    lp_map: dict[int, tuple[int, int, int, str]] = {}
+    raw_lp = card.get('line_predictions') or {}
+    if isinstance(raw_lp, dict):
+        for k_c, val in raw_lp.items():
+            try:
+                ci = int(k_c)
+                if isinstance(val, dict):
+                    lp_map[ci] = (int(val.get('line_no') or 0), int(val.get('pos') or 0), int(val.get('line_size') or 1), str(val.get('role') or ''))
+                elif isinstance(val, (list, tuple)) and len(val) >= 4:
+                    lp_map[ci] = (int(val[0] or 0), int(val[1] or 0), int(val[2] or 1), str(val[3] or ''))
+            except Exception:
+                continue
+    elif isinstance(raw_lp, list):
+        for row_lp in raw_lp:
+            if isinstance(row_lp, (list, tuple)) and len(row_lp) >= 9:
+                try:
+                    lp_map[int(row_lp[7])] = (int(row_lp[4] or 0), int(row_lp[5] or 0), int(row_lp[6] or 1), str(row_lp[8] or '').strip())
+                except Exception:
+                    continue
+    if not lp_map and line_groups:
+        for li, grp in enumerate(line_groups, start=1):
+            for pi, ci in enumerate(grp, start=1):
+                lp_map[int(ci)] = (li, pi, len(grp), '')
+
+    max_lno = max((v[0] for v in lp_map.values() if v[0] > 0), default=0)
+    lead_role_by_lno: dict[int, str] = {}
+    front_line_size = 0
+    race_n_senko_roles = 0
+    for c in cars:
+        lno, lpos, lsize, role = lp_map.get(c, (0, 0, 1, ''))
+        if lpos == 1 and lno > 0:
+            lead_role_by_lno[lno] = role
+            if lno == 1:
+                front_line_size = lsize
+        if role in ('先行', '押え先', 'カマシ'):
+            race_n_senko_roles += 1
+
+    fmark_raw: dict[int, str] = {}
+    raw_fm = card.get('forecast_marks') or {}
+    if isinstance(raw_fm, dict):
+        for k_c, v_m in raw_fm.items():
+            try:
+                fmark_raw[int(k_c)] = str(v_m or '').strip()
+            except Exception:
+                continue
+    for c in cars:
+        if c not in fmark_raw:
+            fmark_raw[c] = str((rider_by_car.get(c) or {}).get('forecast_mark') or '').strip()
+    fmarks = {c: FORECAST_MARK_SCORE.get(fmark_raw.get(c, ''), 0.0) for c in cars}
+    max_fmark = max(fmarks.values()) if fmarks else 0.0
+
+    for i, c in enumerate(cars):
+        lno, lpos, lsize, role = lp_map.get(c, (0, 0, 1, ''))
+        line_no_norm = (lno - 1.0) / max(1.0, max_lno - 1.0) if (lno > 0 and max_lno >= 2) else 0.5
+        is_front = float(lno == 1 and max_lno >= 2)
+        is_rear = float(lno == max_lno and max_lno >= 2)
+        is_mid = float(1 < lno < max_lno)
+        lead_role = lead_role_by_lno.get(lno, '')
+        fm = fmarks[c]
+        rows[i].extend([
+            line_no_norm, is_front, is_mid, is_rear,
+            float(is_front > 0.5 and lpos == 1), float(is_front > 0.5 and lpos == 2),
+            float(is_rear > 0.5 and lpos == 1),
+            float(role == '先行'), float(role == '押え先'), float(role == '自在'),
+            float(role in ('カマシ', 'まくり')), float(role in ('競り', 'イン待')), float(role == '追上'),
+            float(lead_role in ('先行', '押え先', 'カマシ')),
+            float(race_n_senko_roles), float(front_line_size),
+            fm, float(fmark_raw.get(c, '') == '◎'), fm - max_fmark,
+        ])
+
     X = np.array(rows, dtype=np.float32)
+    n_expected = v50_bundle.stage1.num_feature()
+    if X.shape[1] > n_expected:
+        X = X[:, :n_expected]
     q1_arr = v50_bundle.stage1.predict(X)
     q2_arr = v50_bundle.stage2.predict(X)
     q3_arr = v50_bundle.stage3.predict(X)
@@ -1135,5 +1218,59 @@ def apply_v50_core_calibration(
         out[(a, b, c)] = p * mult
     st = fsum(out.values()) or 1.0
     return {k: v / st for k, v in out.items()}
+
+
+def extract_comment_intent_tags(
+    comments_by_car: dict[int, str] | None,
+    line_predictions: list[tuple[Any, ...]] | None = None,
+) -> list[str]:
+    """Build concise, structured tactical intent tags from rider comments & Shukai start-order."""
+    tags: list[str] = []
+    if line_predictions:
+        front_cars = []
+        front_role = ''
+        for row in line_predictions:
+            if isinstance(row, (list, tuple)) and len(row) >= 9 and int(row[4] or 0) == 1:
+                front_cars.append((int(row[5] or 0), int(row[7]), str(row[8] or '')))
+        front_cars.sort()
+        if front_cars:
+            f_str = '-'.join(str(c) for _, c, _ in front_cars)
+            front_role = front_cars[0][2]
+            role_txt = f'({front_role})' if front_role else ''
+            tags.append(f'🚦初手前受け {f_str}{role_txt}')
+
+    if not comments_by_car:
+        return tags[:4]
+
+    senko_cars, seri_cars, hot_cars, cold_cars, gear_cars = [], [], [], [], []
+    for car, raw_txt in sorted(comments_by_car.items()):
+        txt = str(raw_txt or '').strip()
+        if not txt:
+            continue
+        if any(k in txt for k in ('先行', '積極的', '主導権', '逃げる', '突っ張', '出し切る', '駆ける')):
+            senko_cars.append(car)
+        if any(k in txt for k in ('粘', '競', 'イン', '番手勝負', '飛び付', '分断')):
+            seri_cars.append(car)
+        if any(k in txt for k in ('絶好調', '脚は良', '感じは良', '軽', '悪くない', '仕上が', '手応え', '余裕')):
+            hot_cars.append(car)
+        if any(k in txt for k in ('重い', '重た', '疲れ', '不調', '良くない', '病み上', '落車', '痛み', 'セッティング出')):
+            cold_cars.append(car)
+        if any(k in txt for k in ('新車', 'フレーム', 'セッティング', 'ギア', 'サドル', 'ハンドル')):
+            gear_cars.append(car)
+
+    if len(senko_cars) >= 2:
+        tags.append(f'🔥先行意欲{len(senko_cars)}車(' + ','.join(f'{c}番' for c in senko_cars[:3]) + ')')
+    elif len(senko_cars) == 1:
+        tags.append(f'🚀先行宣言 {senko_cars[0]}番')
+    if seri_cars:
+        tags.append('⚔️粘り/分断宣言 ' + ','.join(f'{c}番' for c in seri_cars[:2]))
+    if hot_cars:
+        tags.append('💪好気配 ' + ','.join(f'{c}番' for c in hot_cars[:2]))
+    if cold_cars:
+        tags.append('⚠️重め/不安 ' + ','.join(f'{c}番' for c in cold_cars[:2]))
+    elif gear_cars:
+        tags.append('🔧セッティング変更 ' + ','.join(f'{c}番' for c in gear_cars[:2]))
+    return tags[:4]
+
 
 

@@ -61,7 +61,7 @@ TIER_LABELS = {
     'B': '📌 参考B',
     'UPSET': '💥 波乱警戒',
 }
-SITE_ALGO_VERSION = 22
+SITE_ALGO_VERSION = 23
 
 MONTHLY_VERIFIED = [
     {'ym': '2025年10月', 'ss': 69, 't6': 79.7, 't10': 87.0, 't12': 88.4, 'e4': 94.2},
@@ -3237,6 +3237,8 @@ def build_live_payload(
             'entries': parsed['entries'],
             'comments': comments_map,
             'car_to_name': car_to_name, 'line_groups': line_groups,
+            'raw_lp': raw_lp,
+            'forecast_marks': {int(e[4]): str(e[18] or '').strip() for e in parsed['entries'] if e[4] is not None and len(e) > 18},
             'line_contested': bool(line_contested),
             'contested_groups': contested_groups,
             'contested_cars': contested_cars,
@@ -3364,6 +3366,8 @@ def build_live_payload(
                     'cutoff_jst': it.get('cutoff_str', ''),
                     'wind_speed': it.get('wind_speed'),
                     'weather': it.get('weather'),
+                    'line_predictions': it.get('raw_lp') or [],
+                    'forecast_marks': it.get('forecast_marks') or {},
                 }
                 same_day_pool = list(prev_snapshots.values()) + list(all_races_map.values())
                 same_day_bias = v46_deep.compute_same_day_venue_bias(same_day_pool, it['vname'], it['rno'])
@@ -3595,7 +3599,10 @@ def build_live_payload(
                 'nn_top1_car': v46_res.get('nn_top1_car'),
                 'same_day_bias': v46_res.get('same_day_bias') or {},
                 'odds_drop_alerts': odds_drop_alerts,
-                'deep_tags': v46_res.get('deep_tags') or [],
+                'deep_tags': (
+                    v46_deep.extract_comment_intent_tags(it.get('comments'), it.get('raw_lp'))
+                    + [t for t in (v46_res.get('deep_tags') or []) if t]
+                )[:6],
                 'ev_kelly': ev_kelly,
                 'fusion_plan': fusion_plan,
             } if v46_res else None
@@ -3687,7 +3694,7 @@ def build_live_payload(
 
     return {
         'model_suite': (
-            'v5.1-78k-hybrid'
+            'v5.4-78k-shukai-hybrid'
             if (use_v4 and v4_suite is not None and v46_deep.load_v50_core_bundle() is not None)
             else (v4_suite['model_version'] if (use_v4 and v4_suite is not None) else 'v3.9-50k')
         ),

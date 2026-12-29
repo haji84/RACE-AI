@@ -291,6 +291,26 @@ def test_fusion_exa4_and_below_s_edge():
     assert sum(p['stake'] for p in plan['exa4']['picks']) == 1000
 
 
+def test_comment_intent_tags():
+    raw_lp = [
+        ('20261229', '43', '岐阜', 1, 1, 1, 3, 1, '先行', 'now'),
+        ('20261229', '43', '岐阜', 1, 1, 2, 3, 4, '追込', 'now'),
+        ('20261229', '43', '岐阜', 1, 2, 1, 2, 5, '押え先', 'now'),
+    ]
+    comments = {
+        1: '積極的に先行して主導権を取りたい。感じは良い。',
+        5: '前々に踏んでイン粘りも視野。',
+        7: '少し重いのでセッティング見直す。',
+    }
+    tags = v46.extract_comment_intent_tags(comments, raw_lp)
+    joined = ' '.join(tags)
+    assert '初手前受け 1-4(先行)' in joined
+    assert '先行宣言 1番' in joined
+    assert '粘り/分断宣言 5番' in joined
+    assert '好気配 1番' in joined
+
+
+
 
 
 
