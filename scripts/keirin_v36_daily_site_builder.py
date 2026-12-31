@@ -3515,6 +3515,7 @@ def build_live_payload(
 
             # STRICTLY POST-PREDICTION: extract live odds (never used in model!) & compute torigami-free EV plan
             live_odds_snap: dict[str, Any] | None = None
+            odds_history: list[dict[str, Any]] = []
             odds_drop_alerts: list[dict[str, Any]] = []
             ev_kelly: dict[str, Any] = {'available': False, 'ev_code': 'NO_ODDS', 'ev_verdict': '', 'basket_ev_pct': None, 'kelly_plan': []}
             fusion_plan: dict[str, Any] = {'available': False, 'picks': [], 'basket_ev_pct': None, 'verdict': ''}
@@ -3541,13 +3542,24 @@ def build_live_payload(
                         budget=1000,
                         auto_k=True,
                     )
-                # Pillar #3: Track time-series odds drops against previous snapshot
+                # Pillar #3: Accumulate time-series odds snapshots (30m->15m->5m->cutoff) & detect smart-money drops
                 prev_snap = prev_snapshots.get(rid) or {}
-                prev_lo = prev_snap.get('live_odds_snapshot') or {}
-                odds_drop_alerts = v46_deep.track_live_odds_drops(
-                    prev_lo.get('2t'), live_odds.get('2t'),
-                    prev_lo.get('3t'), live_odds.get('3t'),
+                cmin_b = _cutoff_minutes(it.get('cutoff_str') or '')
+                now_min_b = now_jst.hour * 60 + now_jst.minute
+                mins_left_b = (cmin_b - now_min_b) if cmin_b is not None else None
+                odds_history, odds_drop_alerts = v46_deep.record_odds_timeseries_snapshot(
+                    prev_snap.get('odds_history'),
+                    hm=now_hm,
+                    mins_to_cutoff=mins_left_b,
+                    odds_2t=live_odds.get('2t'),
+                    odds_3t=live_odds.get('3t'),
                 )
+                if not odds_drop_alerts:
+                    prev_lo = prev_snap.get('live_odds_snapshot') or {}
+                    odds_drop_alerts = v46_deep.track_live_odds_drops(
+                        prev_lo.get('2t'), live_odds.get('2t'),
+                        prev_lo.get('3t'), live_odds.get('3t'),
+                    )
                 if live_odds.get('2t') or live_odds.get('3t'):
                     live_odds_snap = {
                         'hm': now_hm,
@@ -3658,6 +3670,7 @@ def build_live_payload(
                     else now_jst.strftime('%Y-%m-%d %H:%M JST')
                 ),
                 'url': it['u'],
+                'odds_history': odds_history if it['raw_settlement'] is None else (prev_snapshots.get(rid) or {}).get('odds_history', []),
                 **upset_prof,
                 'settlement': None,
             }
@@ -3677,6 +3690,14 @@ def build_live_payload(
     wt_provider.backfill_lines_and_comments_from_winticket(today_ymd, all_races)
     _backfill_missing_lines_from_netkeirin(all_races)
     assign_reliability_tiers(all_races)
+    for r_m in all_races:
+        if isinstance(r_m.get('v46_deep'), dict):
+            r_m['v46_deep']['meta_router'] = v46_deep.compute_unified_bet_router(
+                r_m['v46_deep'].get('fusion_plan'),
+                tier=str(r_m.get('rank_tier') or 'B'),
+                verdict_code=str(r_m['v46_deep'].get('verdict_code') or 'NORMAL'),
+                odds_drop_alerts=r_m['v46_deep'].get('odds_drop_alerts') or [],
+            )
     all_races.sort(key=lambda x: (x.get('confidence_order', 999), x.get('cutoff_jst') or '99:99'))
 
     contested_list = [
@@ -3887,6 +3908,16 @@ def fast_refresh_payload(
                 now_hm=now_hm,
             )
         if (live_odds.get('3t') or live_odds.get('2t')) and isinstance(r.get('v46_deep'), dict):
+            mins_left_f = (cmin - now_min) if cmin is not None else None
+            r['odds_history'], drop_alerts = v46_deep.record_odds_timeseries_snapshot(
+                r.get('odds_history'),
+                hm=now_hm,
+                mins_to_cutoff=mins_left_f,
+                odds_2t=live_odds.get('2t'),
+                odds_3t=live_odds.get('3t'),
+            )
+            if drop_alerts:
+                r['v46_deep']['odds_drop_alerts'] = drop_alerts
             tri12_map = {}
             for item in (r.get('trifecta_top12') or []):
                 parts = [int(x) for x in str(item.get('combo') or '').split('-') if x.isdigit()]
@@ -3899,6 +3930,12 @@ def fast_refresh_payload(
                 r['v46_deep']['fusion_plan'] = v46_deep.compute_post_odds_fusion_plan(
                     tri12_map, odds_3t=live_odds.get('3t'), odds_2t=live_odds.get('2t'),
                     w_mkt=0.45, k=6, budget=1000, auto_k=True, tier=r.get('rank_tier'),
+                )
+                r['v46_deep']['meta_router'] = v46_deep.compute_unified_bet_router(
+                    r['v46_deep']['fusion_plan'],
+                    tier=str(r.get('rank_tier') or 'B'),
+                    verdict_code=str(r['v46_deep'].get('verdict_code') or 'NORMAL'),
+                    odds_drop_alerts=r['v46_deep'].get('odds_drop_alerts') or [],
                 )
 
     # Detect canceled/postponed meetings & races from kdreams /harailist/ first
@@ -5860,10 +5897,17 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
         }}
       }}
 
+      const mr = (race.v46Deep && race.v46Deep.meta_router && race.v46Deep.meta_router.badge) ? race.v46Deep.meta_router : null;
+      const metaRouterHtml = mr
+        ? '<div class="subbox" style="padding:5px 9px;margin-bottom:5px;border-color:' + (mr.action === 'KEN' ? 'rgba(248,113,113,0.45)' : 'rgba(250,204,21,0.55)') + ';background:' + (mr.action === 'KEN' ? 'rgba(248,113,113,0.08)' : 'rgba(250,204,21,0.08)') + ';">' +
+            '<div style="font-size:11.5px;font-weight:800;color:' + (mr.action === 'KEN' ? '#fca5a5' : '#fde047') + ';">🧭 統合メタAI：' + mr.badge + '</div>' +
+            '<div class="muted" style="font-size:10.5px;margin-top:2px;">' + (mr.reason || '') + '</div>' +
+          '</div>'
+        : '';
       const fp = (race.v46Deep && race.v46Deep.fusion_plan && race.v46Deep.fusion_plan.available && race.v46Deep.fusion_plan.picks && race.v46Deep.fusion_plan.picks.length)
         ? race.v46Deep.fusion_plan
         : null;
-      const fusionPlanHtml = fp ? (() => {{
+      const fusionPlanHtml = metaRouterHtml + (fp ? (() => {{
         const fStakes = allocateBudget100(fp.picks.map(x => Math.max(0.01, x.w || x.prob || 1)), state.budget);
         const fTot = fStakes.reduce((s, v) => s + v, 0);
         const edgeBanner = fp.below_s_edge
@@ -5888,7 +5932,7 @@ def render_standalone_html(payload: dict[str, Any]) -> str:
           e4Html +
           '<div class="muted" style="font-size:10px;margin-top:3px;">※4,060R検証: 3連単6点回収80.4%(B/波乱83.5%)・2車単4点超厳選 的中60.4%/回収88.0%／計 ' + fTot.toLocaleString() + '円</div>' +
         '</div>';
-      }})() : '';
+      }})() : '');
 
       const isUpsetTier = race.tier === 'UPSET';
       const picksSectionHtml = isUpsetTier ? (

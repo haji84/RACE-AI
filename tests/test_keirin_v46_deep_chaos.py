@@ -310,6 +310,41 @@ def test_comment_intent_tags():
     assert '好気配 1番' in joined
 
 
+def test_odds_timeseries_and_unified_router():
+    h, alerts0 = v46.record_odds_timeseries_snapshot(
+        None, hm='14:30', mins_to_cutoff=25,
+        odds_2t={'1-2': 12.0, '2-1': 8.0}, odds_3t={'1-2-3': 30.0},
+    )
+    assert len(h) == 1 and alerts0 == []
+    # Sharp drop 12.0 -> 7.0 (1.71x) triggers smart-money alert
+    h, alerts1 = v46.record_odds_timeseries_snapshot(
+        h, hm='14:45', mins_to_cutoff=10,
+        odds_2t={'1-2': 7.0, '2-1': 8.5}, odds_3t={'1-2-3': 18.0},
+    )
+    assert len(h) == 2
+    assert any(a['combo'] == '1-2' for a in alerts1)
+
+    # Router branches
+    r_exa = v46.compute_unified_bet_router(
+        {'available': True, 'basket_ev_pct': 82.0, 'exa4': {'available': True, 'ai_ev_pct': 118.0}},
+        tier='A', odds_drop_alerts=alerts1,
+    )
+    assert r_exa['action'] == 'EXA4_STRONG' and r_exa['is_play'] is True and '急落検知' in r_exa['reason']
+
+    r_edge = v46.compute_unified_bet_router(
+        {'available': True, 'basket_ev_pct': 125.0, 'exa4': {'available': True, 'ai_ev_pct': 95.0}},
+        tier='B',
+    )
+    assert r_edge['action'] == 'TRI6_EDGE' and r_edge['is_play'] is True
+
+    r_ken = v46.compute_unified_bet_router(
+        {'available': True, 'basket_ev_pct': 74.0, 'exa4': {'available': True, 'ai_ev_pct': 82.0}},
+        tier='B',
+    )
+    assert r_ken['action'] == 'KEN' and r_ken['is_play'] is False
+
+
+
 
 
 
