@@ -56,6 +56,7 @@ class WholeShortlistTests(unittest.TestCase):
         band = subject.assess(today, context, subject.fit(historical, day=target.isoformat()), joint=law(today))
         self.assertEqual(band['state'], 'GRADED')
         self.assertAlmostEqual(band['probability'], .40)
+        self.assertEqual(band['validation']['probability_basis'], 'CALIBRATED_JOINT')
 
     def test_scenario_and_snapshot_context_features_can_be_used_without_rank_probabilities(self):
         day = '2026-12-06'
@@ -75,7 +76,7 @@ class WholeShortlistTests(unittest.TestCase):
         self.assertEqual(features['lines'], '2/2/1')
         self.assertEqual(features['possible_leaders'], '2')
 
-    def test_fitting_uses_the_whole_list_and_weak_evidence_has_low_confidence_without_a_probability(self):
+    def test_a_shared_whole_list_rate_does_not_give_a_race_specific_probability(self):
         target = date(2026, 12, 6)
         examples = []
         for offset in range(10, 0, -1):
@@ -88,8 +89,8 @@ class WholeShortlistTests(unittest.TestCase):
         today, context = example(target.isoformat())
         fitted = subject.fit(examples, day=target.isoformat())
         grade = subject.assess(today, context, fitted)
-        self.assertEqual((grade['state'], grade['grade']), ('GRADED', 'LOW'))
-        self.assertAlmostEqual(grade['probability'], 5 / 12)
+        self.assertEqual((grade['state'], grade['grade'], grade['probability']),
+                         ('EVIDENCE_LIMITED_RACE_CONTEXT', 'LOW', None))
         self.assertEqual((grade['validation']['hits'], grade['validation']['n']), (20, 48))
         one_pick, one_context = example(target.isoformat(), picks=((1, 2, 3),))
         one_point = subject.assess(one_pick, one_context, fitted)
@@ -108,17 +109,21 @@ class WholeShortlistTests(unittest.TestCase):
         for offset in range(21, 0, -1):
             day = (target - timedelta(days=offset)).isoformat()
             for index in range(1, 5):
-                selection, context = example(day, index=index, model='gorical', revision=f'{offset:064x}')
+                venue = 23 if index <= 2 else 61
+                selection, context = example(day, index=index, venue=venue, model='gorical', revision=f'{offset:064x}')
                 selection = replace(selection, policy='gorical-verified-shortlist', calibration_revision='c' * 64)
-                winner = (2, 3, 1) if index <= 2 else (3, 2, 1)
+                winner = (2, 3, 1) if index == 3 or (index == 1 and offset % 5) else (3, 2, 1)
                 observations.append(subject.Observation(selection, context, f'{day}T12:00:00+09:00', (winner,)))
-        upcoming, context = example(target.isoformat(), model='gorical', revision='e' * 64)
+        upcoming, context = example(target.isoformat(), venue=61, model='gorical', revision='e' * 64)
         upcoming = replace(upcoming, policy='gorical-verified-shortlist', calibration_revision='c' * 64)
         fit = subject.fit(observations, day=target.isoformat())
         rating = subject.assess(upcoming, context, fit)
         self.assertEqual(rating['state'], 'GRADED')
         self.assertEqual(rating['validation']['n'], 44)
         self.assertAlmostEqual(rating['probability'], .50)
+        self.assertEqual(rating['validation']['probability_basis'], 'RACE_CONTEXT_VALIDATED')
+        other = replace(upcoming, race_id=upcoming.race_id[:8] + '23' + upcoming.race_id[-2:])
+        self.assertAlmostEqual(subject.assess(other, subject.race_context(other), fit)['probability'], .40)
         for changed in (replace(upcoming, calibration_revision=''), replace(upcoming, calibration_revision='d' * 64),
                         replace(upcoming, tickets=((1, 2, 3),))):
             self.assertIsNone(subject.assess(changed, context, fit)['probability'])
@@ -129,6 +134,17 @@ class WholeShortlistTests(unittest.TestCase):
         frozen = subject.freeze_row(upcoming, rating, target.isoformat()+'T10:00:00+09:00')
         self.assertEqual(frozen['revision'], 'e' * 64)
         self.assertEqual(subject.from_frozen(frozen).calibration_revision, 'c' * 64)
+
+        # Swapping the held-out venue outcomes keeps the same actual hit count
+        # but removes the context model's advantage over the shared rate.
+        validate_from = target - timedelta(days=11)
+        reversed_context = [replace(obs, context=subject.race_context(replace(
+            obs.selection, race_id=obs.selection.race_id[:8] +
+            ('61' if obs.selection.race_id[8:10] == '23' else '23') + obs.selection.race_id[-2:])))
+            if obs.selection.race_day >= validate_from else obs for obs in observations]
+        weak = subject.assess(upcoming, context, subject.fit(reversed_context, day=target.isoformat()))
+        self.assertEqual((weak['state'], weak['probability']), ('EVIDENCE_LIMITED_RACE_CONTEXT', None))
+        self.assertEqual(weak['validation']['hits'], rating['validation']['hits'])
 
     def test_freeze_is_compare_and_append_only_before_cutoff(self):
         selection, _ = example('2026-12-06')
