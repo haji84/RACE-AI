@@ -2950,6 +2950,16 @@ def _update_history_summary(
     return [by_day[k] for k in sorted(by_day.keys(), reverse=True)[:30]]
 
 
+def _cutoff_minutes(hm: str) -> int | None:
+    m = re.match(r'^(\d{1,2}):(\d{2})$', (hm or '').strip())
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if hh < 5:
+        hh += 24
+    return hh * 60 + mm
+
+
 def build_live_payload(
     archive_paths: list[Path],
     *,
